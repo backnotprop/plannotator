@@ -1,8 +1,8 @@
 /**
- * Plannotator Inbox: every word an agent reads about a plan card (core inbox-plan-block.ts). DRAFTS: the owner
- * approves agent-facing words before they ship; each is listed with Where / Before / After in
- * `.ops/keep/plan-card-20261210/WORDS.md`. `INBOX_PLAN_GUIDE_DRAFT` and `INBOX_PLAN_HELP_DRAFT` are not wired into any
- * tool text or `--help` yet: agents can already send a `:::plan` block (it is read whenever present).
+ * Plannotator Inbox: the words an agent reads about a plan card (core inbox-plan-block.ts): the reply's lead line, the
+ * refusals, and the block's `--help` syntax. The sentence that says when to send a plan is `INBOX_PLAN_GUIDE` in the
+ * connection contract (packages/shared/inbox/connection.ts), which every copy of send_message's body reads, the Claude
+ * Code mod's byte copy included (it can import only its own folder).
  *
  * Pure: no I/O.
  */
@@ -56,12 +56,8 @@ export function inboxPlanWindowRefusal(body: Record<string, unknown>): string | 
 }
 
 /**
- * DRAFT, not wired: the one sentence that tells agents the block exists (study § "The agent sentence"). Where it would
- * go: send_message's `body` description and the `plannotator` skill's Inbox section.
+ * The block's syntax, in `plannotator inbox --help` (its block syntaxes) and alone as `plannotator inbox --help plan`
+ * (apps/hook/server/inbox-help-before-after.ts). Words approved by the owner, 2026-12-10.
  */
-export const INBOX_PLAN_GUIDE_DRAFT =
-  "For work with several steps that needs the person's go-ahead, keep writing your full plan as a file and attach it, then add the plan's 3–7 short steps on top so the person can read the short version and press Start; for a small task, just do it or ask, with no plan.";
-
-/** DRAFT, not wired: the block's syntax line for `plannotator inbox --help`. */
-export const INBOX_PLAN_HELP_DRAFT =
-  "A plan to start: a `:::plan` block, its first line the plan in one sentence, then `1. <step>` lines (indented lines under a step are its detail: markdown, a fenced mermaid or html; an indented `Needs you: <what>` line marks what the step needs from the person), an unindented `### <phase>` line between steps to group them, and `Full plan: <attached file name>`; close with `:::`. The person presses Start (its steps become this thread's checklist) or sends it back with comments.";
+export const INBOX_PLAN_HELP =
+  "A plan to start: a `:::plan` block, its first line the plan in one sentence, then `1. <step>` lines, each title under 80 characters as it becomes a checklist line (indented lines under a step are its detail: markdown, a fenced mermaid or html; an indented `Needs you: <what>` line marks what the step needs from the person), an unindented `### <phase>` line between steps to group them, and `Full plan: <attached file name>`; close with `:::`. The person presses Start (its steps become this thread's checklist) or sends it back with comments.";

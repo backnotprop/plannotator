@@ -9,7 +9,7 @@
  * than the plan ("also attached the mock"): the plan's answer rides the reply to the plan's session, naming the plan
  * (`plan: { outcome, message_id }`; the store reads that message, shared/inbox/plan-reply.ts).
  */
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { useEndedSessions } from '../components/ReplyRoute';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { planCommentPlaces, planFiles } from './planModel';
@@ -69,7 +69,7 @@ export interface PlanThread {
   sendWord: string | undefined;
 }
 
-type Held = { thread: string; mark: PlanSendMark; via: 'list' | 'route'; box: string; picked: unknown };
+type Held = { thread: string; mark: PlanSendMark; via: 'list' | 'route'; box: string; picked: unknown; byPick?: boolean };
 
 export function usePlanThread(input: PlanThreadInput): PlanThread {
   const held = useRef<Held | undefined>(undefined);
@@ -78,22 +78,39 @@ export function usePlanThread(input: PlanThreadInput): PlanThread {
    * (ReplyRecipient.tsx), before the click, yet the click is the press's next Send, never a close with no pick.
    */
   const gesture = useRef(false);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     if (!input.listOpen) return;
     gesture.current = false;
     const down = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      gesture.current = held.current?.via === 'list' && !!target?.closest('[data-reply-send], [data-plan-card] .ib-pc-foot button');
+      // Only the held plan's own press buttons and the box's Send; never Change something or another card.
+      const own = held.current ? `[data-plan-card="${held.current.mark.message_id}"] :is([data-plan-start],[data-plan-start-anyway],[data-plan-send-back])` : '';
+      gesture.current = held.current?.via === 'list' && !!target?.closest(own ? `[data-reply-send], ${own}` : '[data-reply-send]');
     };
     document.addEventListener('pointerdown', down, true);
     return () => document.removeEventListener('pointerdown', down, true);
   }, [input.listOpen]);
+  // That pointer cancelled (a touch scroll that started on the button): no click comes, so the press it kept is dropped.
+  useEffect(() => {
+    const cancel = () => {
+      if (!gesture.current) return;
+      gesture.current = false;
+      if (held.current?.via === 'list' && !held.current.byPick) held.current = undefined;
+      redraw();
+    };
+    document.addEventListener('pointercancel', cancel, true);
+    return () => document.removeEventListener('pointercancel', cancel, true);
+  }, []);
   // The choice closed with no pick (Escape, a press outside it, Back): the press is dropped, never kept for a later
-  // Send. Closed by a pick: the box as it is now (words typed while it was open) is the box the Send must carry.
+  // Send. Closed by a pick: the box as it is now (words typed while it was open) is the box the Send must carry, and
+  // the box's Send is drawn again so it reads the press's label against that box.
   useEffect(() => {
     const kept = held.current;
     if (input.listOpen || kept?.via !== 'list') return;
-    held.current = kept.picked === input.picked && !gesture.current ? undefined : { ...kept, box: input.box() };
+    const byPick = kept.picked !== input.picked;
+    held.current = !byPick && !gesture.current ? undefined : { ...kept, box: input.box(), byPick };
+    if (held.current) redraw();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input.listOpen]);
   useEffect(() => {

@@ -6,7 +6,9 @@
  * - Start pressed again while its list was open only asked again, where a second Send goes on;
  * - a Start pressed before the plan's session was read went to an ended author with no choice;
  * - the box's Send reading "Send" while it is the press's next step, and the press lost when that Send's own
- *   pointerdown closed the list before its click.
+ *   pointerdown closed the list before its click;
+ * - "Change something" or a cancelled pointer on Send kept the press (Send read "Start" and could carry it), and the
+ *   box's Send read "Send" after words typed meanwhile and a pick, though that Send carried the Start.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
@@ -136,9 +138,33 @@ test.skipIf(!hasDom)('words typed while the press\'s list is open go with the St
   expect(list()).not.toBeNull();
   await type('Use staging first.');
   await pick('ses_other');
+  // The Send that carries the Start says so, though the box changed while the list was open.
+  expect(text(sendButton())).toBe('Start');
   await press(sendButton()!);
   expect(posted).toHaveLength(1);
   expect(posted[0]).toMatchObject({ words: 'Use staging first.', plan: { outcome: 'start', message_id: PLAN_ID }, to: { session: 'ses_other' } });
+});
+
+/** A pointer that goes down on `el` (closing the open list) and is then cancelled (a touch scroll): no click. */
+async function cancelled(el: HTMLElement) {
+  await act(async () => void el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  await act(async () => void el.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })));
+  await settle();
+}
+
+test.skipIf(!hasDom)("only the plan's own press is the press's next Send: Change something, or a Send that never clicks, drops it", async () => {
+  sessions = ENDED;
+  await render([ROOT, PLAN]);
+  await start();
+  expect(text(sendButton())).toBe('Start');
+  await cancelled(document.querySelector<HTMLButtonElement>(`[data-plan-card="${PLAN_ID}"] [data-plan-change]`)!);
+  expect(list()).toBeNull();
+  expect(text(sendButton())).toBe('Send');
+  await start();
+  expect(text(sendButton())).toBe('Start');
+  await cancelled(sendButton()!);
+  expect(list()).toBeNull();
+  expect(text(sendButton())).toBe('Send');
 });
 
 test.skipIf(!hasDom)('Start pressed again while its list is open goes on, as a second Send does', async () => {

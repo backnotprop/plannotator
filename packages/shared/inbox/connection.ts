@@ -750,6 +750,14 @@ export const INBOX_CHANGE_RULE =
   'A question that proposes a change (words, a screen, code, a setting) shows it: `Where: <what it is and where the person sees it>`, then `Before:` and `After:`, each the whole sentence, paragraph or screenshot it sits in (the card marks the change; `Before: none` when nothing is there). Several places: repeat the three lines per place. A choice that is its own version or change gets its own `After:` (and `Before:`) under it. A new feature or a prototype skips these (send pictures), and so does a choice the person never sees, such as a library. More forms (several places, pictures, a version per choice): `plannotator inbox --help before-after`.'
 
 /**
+ * When an agent sends a plan (a `:::plan` block, the Inbox's plan card; words approved by the owner, 2026-12-10):
+ * only when the person asked to plan first. Its own paragraph on every copy of send_message's body, after the action
+ * item's; it ends by naming the help topic that prints the block's syntax (INBOX_PLAN_HELP, core inbox-plan-words.ts).
+ */
+export const INBOX_PLAN_GUIDE =
+  'When the person asks you to plan first or to get their go-ahead before you build, keep writing your full plan as a file and attach it, then add the plan\'s 3–7 short steps on top so they can read the short version and press Start. Otherwise don\'t send a plan: just do the work or ask. Syntax: `plannotator inbox --help plan`.'
+
+/**
  * Options another agent designs (the owner approved these words 2026-11-11, from the clean-room eval of picture
  * choices): ask it for what each option needs, then send its options as one question, not its report. On every copy
  * of send_message's body, after the option lines.
@@ -929,6 +937,8 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
       INBOX_DELEGATED_OPTIONS_RULE,
       '',
       'Only for a true blocker the person must go and do outside this chat, that you cannot do yourself (approve a deploy, sign in, touch a security key, merge a PR you cannot merge), write a `:::action` block: first line the order, then why. Each command the person must run goes in the why in its own fenced code block (```), one block per command in the order to run them, so each gets a copy button. Optional: `Where: <url>`, `Stopped:`, `Watching: <what you watch>`. Never for a decision or a question, for what you can do yourself, or as a checklist or status update; most messages need none. Done, Can\'t do it or Skip comes back under "Action items you asked for". Skipped means the person chose not to do it: carry on without it where you can, say what stays blocked, and don\'t ask for it again unless they bring it up.',
+      '',
+      INBOX_PLAN_GUIDE,
       '',
       'Blocks fenced as `mermaid` or `dot` draw as diagrams; one fenced as `html` draws as a live, sandboxed page in the message (chart, SVG, mock; https libraries load). Leave its background transparent; use var(--foreground), var(--chart-1)…var(--chart-5). Let content set its height: no vh units or height:100% on html or body.',
       '',
