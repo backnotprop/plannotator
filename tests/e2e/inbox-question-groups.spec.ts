@@ -165,11 +165,17 @@ test('the full card draws its three groups; Details opens; another pick keeps Wh
 test('badges beside their text on a wide card, above it on a phone; no "Based on" without previews or Details', async () => {
   const card = await open('Backup window', PLAIN.replace('use?\n', 'use?\nStakes: every developer\'s local setup, and the proxy that two teams share\nHolds up: the demo\n'));
   await expect(card.locator('[data-question-group-caption]')).toHaveText(['Your options']);
-  const boxes = async (row: string) => {
-    const badge = (await card.locator(`[data-question-row="${row}"] [data-question-badge]`).boundingBox())!;
-    const words = (await card.locator(`[data-question-part="${row}"]`).boundingBox())!;
-    return { badge, words };
-  };
+  // Both boxes are read in one frame: on a phone the thread pane slides in (inbox.css `ib-push`, translateX 28px to 0
+  // with a long ease-out tail), so two separate reads a frame apart see the pane at different offsets (2.08 px apart
+  // was seen) while the badge and its words share one left edge.
+  const boxes = (row: string) =>
+    card.evaluate((el, part) => {
+      const rect = (selector: string) => {
+        const r = el.querySelector(selector)!.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      };
+      return { badge: rect(`[data-question-row="${part}"] [data-question-badge]`), words: rect(`[data-question-part="${part}"]`) };
+    }, row);
   // Wide: one badge column (both badges as wide as the widest), each badge left of its words.
   const [stakes, holds] = [await boxes('stakes'), await boxes('holds-up')];
   expect(stakes.badge.x + stakes.badge.width).toBeLessThan(stakes.words.x);
