@@ -251,11 +251,40 @@ describe('CI tiers', () => {
         expect(Boolean(evaluate(checks, { github, needs: { plan: { outputs: { mode: 'all' } } } })), `${name}: checks`).toBe(true);
       }
     });
+  });
 
-    test('nothing in test.yml decides on the event payload\'s draft flag', () => {
-      const code = readFileSync(join(WF_DIR, 'test.yml'), 'utf8').split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
-      expect(code).not.toContain('pull_request.draft');
-    });
+  test('every called workflow gets from its caller every permission its jobs ask for (else GitHub rejects the run before it starts)', () => {
+    type Perms = Record<string, string> | string | undefined;
+    const RANK: Record<string, number> = { none: 0, read: 1, write: 2 };
+    /** A permission block as scope -> level; `read-all` / `write-all` cover every scope. */
+    const level = (perms: Perms, scope: string) =>
+      typeof perms === 'string' ? (perms === 'write-all' ? 2 : perms === 'read-all' ? 1 : 0) : RANK[perms?.[scope] ?? 'none']!;
+    const scopes = (perms: Perms) => (typeof perms === 'object' && perms ? Object.keys(perms) : []);
+    let calls = 0;
+    for (const file of readdirSync(WF_DIR).filter((f) => f.endsWith('.yml'))) {
+      const caller = Bun.YAML.parse(readFileSync(join(WF_DIR, file), 'utf8')) as Workflow & { permissions?: Perms };
+      for (const [id, job] of Object.entries(caller.jobs)) {
+        const called = job.uses?.match(/^\.\/\.github\/workflows\/(.+\.yml)$/)?.[1];
+        if (!called) continue;
+        calls++;
+        const granted = (job as { permissions?: Perms }).permissions ?? caller.permissions;
+        const target = Bun.YAML.parse(readFileSync(join(WF_DIR, called), 'utf8')) as Workflow & { permissions?: Perms };
+        for (const [calledId, calledJob] of Object.entries(target.jobs)) {
+          const asked = (calledJob as { permissions?: Perms }).permissions ?? target.permissions;
+          for (const scope of scopes(asked)) {
+            expect(level(granted, scope), `${file} job ${id} -> ${called} job ${calledId}: ${scope}`).toBeGreaterThanOrEqual(level(asked, scope));
+          }
+        }
+      }
+    }
+    expect(calls, 'heavy.yml calls its suites').toBeGreaterThanOrEqual(CALLED.length);
+  });
+
+  test('no workflow decides on the event payload\'s draft flag (the event\'s copy of a PR can be stale)', () => {
+    for (const file of readdirSync(WF_DIR).filter((f) => f.endsWith('.yml'))) {
+      const code = readFileSync(join(WF_DIR, file), 'utf8').split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+      expect(code, file).not.toContain('pull_request.draft');
+    }
   });
 
   test('release.yml: nothing is attested, released or published without a green heavy run on the tagged commit', () => {

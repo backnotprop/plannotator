@@ -373,12 +373,11 @@ describe('the workflow', () => {
     expect(wf.on.pull_request_target).toBeUndefined();
   });
 
-  test('the plan job picks the slice; the shards run it only when it is not empty and the PR is not a draft, on GitHub runners', () => {
+  test('the plan job picks the slice; the shards run it whenever it is not empty, on GitHub runners', () => {
     expect(wf.jobs.plan.steps?.some((s) => s.run?.trim() === 'bun run scripts/e2e-slice.ts plan')).toBe(true);
     const slice = wf.jobs.slice;
     expect(slice.needs).toEqual(['plan']);
-    expect(slice.if).toContain("needs.plan.outputs.count != '0'");
-    expect(slice.if).toContain('github.event.pull_request.draft');
+    expect(slice.if).toBe("${{ needs.plan.outputs.count != '0' }}");
     expect(slice['runs-on']).toBe('ubuntu-24.04');
     expect(slice.strategy?.matrix?.shard).toBe('${{ fromJSON(needs.plan.outputs.matrix) }}');
     const steps = slice.steps ?? [];
