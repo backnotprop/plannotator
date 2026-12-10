@@ -50,4 +50,4 @@ export const INBOX_PLAN_GUIDE_DRAFT =
 
 /** DRAFT, not wired: the block's syntax line for `plannotator inbox --help`. */
 export const INBOX_PLAN_HELP_DRAFT =
-  "A plan to start: a `:::plan` block, its first line the plan in one sentence, then `1. <step>` lines (indented lines under a step are its detail: markdown, a fenced mermaid or html), and `Full plan: <attached file name>`; close with `:::`. The person presses Start (its steps become this thread's checklist) or sends it back with comments.";
+  "A plan to start: a `:::plan` block, its first line the plan in one sentence, then `1. <step>` lines (indented lines under a step are its detail: markdown, a fenced mermaid or html; an indented `Needs you: <what>` line marks what the step needs from the person), an unindented `### <phase>` line between steps to group them, and `Full plan: <attached file name>`; close with `:::`. The person presses Start (its steps become this thread's checklist) or sends it back with comments.";
