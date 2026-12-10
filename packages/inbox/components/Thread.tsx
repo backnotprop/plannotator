@@ -203,6 +203,7 @@ import { clearPhoneHead, fitPhoneHead } from '../headFit';
 import { useInboxTypeKey } from '../inboxFont';
 import { openCounts, openQuestionsShown, reaskItemLabel,skipToggledAnswer, threadOpenActions, threadOpenQuestions, type OpenQuestion } from '../openQuestions';
 import { newUuid } from '../uuid';
+import { planHoldsFiles, planMessageOf, planPartKey, PlanWaitingChip, usePlanThread, usePlanWaiting, type PlanSendMark } from '../plan/usePlanThread';
 import { ShortcutHint, useShortcutAria, useShortcutHintShown, withShortcut } from '../shortcuts/hint';
 import { lastInput, traversedJustNow } from '../lastInput';
 import { bareKeyAllowed, inOverlay, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
@@ -216,7 +217,7 @@ import { sentCommentWordsOf, useSentReplies } from '../thread/useSentReplies';
 import { useKeptScroll } from '../thread/keptScroll';
 import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePane';
 import { leftoverWords } from '../thread/leftover';
-import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendTargetAnswerIds, sendTargetsOf, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
+import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendContentsOf, sendTargetsOf, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
 import { carriedFile, FilePanePending, fileNamedIn } from '../thread/filePending';
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
@@ -1224,7 +1225,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** Counts the Sends that started posting: a Send that waited for the ended check goes only if none started meanwhile. */
   const sendStarts = useRef(0);
   /** The newest render's `send`: a Send that waited for the ended check goes on with the state of now, not of the press. */
-  const latestSend = useRef<(options?: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> }) => Promise<void>>(async () => {});
+  const latestSend = useRef<(options?: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark }) => Promise<void>>(async () => {});
   /** What the route choice is for: a reply, or a Re-ask (the same choice, its own words). */
   const [routeFor, setRouteFor] = useState<'reply' | 'reask'>('reply');
   const reaskRef = useRef<HTMLButtonElement>(null);
@@ -2896,9 +2897,11 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
    * the person must read in the thread first (a replaced pick's guard, where an ended session's reply goes)
    * takes them there, on the device's route.
    */
-  const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> } = {}): Promise<void> => {
+  const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark } = {}): Promise<void> => {
     const byChord = sentByChord.current;
     sentByChord.current = false;
+    // A plan card's Start / Send back, this Send's own (plan/usePlanThread.ts); a new press asks again where an ended session's reply goes (its list open: a second Send).
+    const planMark = planThread.markOf(options, () => void (rcptAsked.current = false));
     if (sending || voice.busy || voice.others.busyNow() || checkingEnded.current) return;
     if (sendingAnywhere.current) {
       setError('Your reply in another thread is still sending. Send again in a moment.');
@@ -2915,19 +2918,19 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     }
     let gateEnded = askerEnded;
     let gateAsking = asking;
-    if (!options.routed && !askerEnded && !resolved && !options.endedChecked && otherEnded.unchecked) {
+    if (!options.routed && !askerEnded && !resolved && !options.endedChecked && (otherEnded.unchecked || (!!planMark && planThread.unchecked))) {
       checkingEnded.current = true;
       const starts = sendStarts.current;
       const startedOn = thread.thread_id;
       let ended: ReadonlySet<string>;
       try {
-        ended = await otherEnded.check();
+        ended = new Set([...(await otherEnded.check()), ...(planMark ? await planThread.check() : [])]);
       } finally {
         checkingEnded.current = false;
       }
       if (sendStarts.current !== starts || threadRef.current.thread_id !== startedOn) return;
       sentByChord.current = byChord;
-      return latestSend.current({ ...options, endedChecked: ended });
+      return latestSend.current({ ...options, plan: planMark, endedChecked: ended });
     }
     if (!options.routed && !askerEnded && !resolved && options.endedChecked) {
       const found = options.endedChecked;
@@ -2938,21 +2941,20 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       }
     }
     const gateOtherLive = gateAsking !== null && othersLive(gateAsking, live).length > 0;
+    const planEnded = planThread.endedOf(planMark, options.endedChecked); // unaimed, its Send asks where it goes, though a later agent wrote last
     /** This Send's sessions that ended, with what the read it waited for found (its state may not show it yet). */
-    const sendEnded = new Set([...endedSends, ...(options.endedChecked && !resolved ? otherSessions.filter((s) => options.endedChecked!.has(s.session)).map((s) => s.session) : [])]);
+    const sendEnded = new Set([...endedSends, ...(planEnded ? [planEnded.session] : []), ...(options.endedChecked && !resolved ? otherSessions.filter((s) => options.endedChecked!.has(s.session)).map((s) => s.session) : [])]);
+    const empty = !planMark && picksCount === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
     if (pillActive && !options.routed) {
-      const gone = rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended');
-      const reaches = sendCarries || rcptChosen.some((r) => sendEnded.has(r.session));
+      const gone = (rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended')) || (!!planEnded && !rcptPicked);
+      const reaches = sendCarries || !!planEnded || rcptChosen.some((r) => sendEnded.has(r.session));
       if (gone && reaches && rcptAgents.some((r) => r.state === 'live' || r.state === 'old') && !rcptAsked.current) {
-        const empty = picksCount === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
-        if (empty) {
-          setError('Write a reply or pick an answer first.');
-          return;
-        }
+        if (empty) return void setError('Write a reply or pick an answer first.');
         rcptAsked.current = true;
         setError(null);
         if (!box.open) openBox();
         setRcptOpen(true);
+        planThread.hold(planMark, 'list');
         if (options.stayFull) fileToThread();
         return;
       }
@@ -2960,18 +2962,16 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       if (lead && sendCarries && !rcptAlone(lead)) {
         if (!box.open) openBox();
         setRcptOpen(true);
+        planThread.hold(planMark, 'list');
         if (options.stayFull) fileToThread();
         return;
       }
     }
     if (!pillActive && gateEnded && gateOtherLive && gateAsking && !options.routed) {
-      const empty = picksCount === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
-      if (empty) {
-        setError('Write a reply or pick an answer first.');
-        return;
-      }
+      if (empty) return void setError('Write a reply or pick an answer first.');
       setError(null);
       setRoute((current) => mergeRouteRows({ ...current, open: true, error: null, focus: current.focus + 1 }, gateAsking, live));
+      planThread.hold(planMark, 'route');
       if (options.stayFull) fileToThread();
       return;
     }
@@ -3136,7 +3136,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       // that asked them, with no words, and the words go only to the aimed one. Each half keeps its own key.
       const wordsTo = aimed && !aimedAt && carries ? aimedAway : undefined;
       // A comment on another session's message rides a reply to that message (routeSendAnnotations).
-      const { targets, carried } = routeReplyContents(current, plain, pendingAnnotations, words !== '' || uploads.length > 0);
+      const { targets, carried } = routeReplyContents(current, plain, pendingAnnotations, words !== '' || uploads.length > 0, planMessageOf(planMark, current.messages));
       if (targets.length === 0) {
         setError('Write a reply or pick an answer first.');
         return;
@@ -3159,6 +3159,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         }
       }
       const lastKey = parts.at(-1)!.key;
+      const planKey = planPartKey(parts, planMark, current.messages); // the reply to the plan's session carries the card's answer
       // The message the words answer, with its time as this window shows it (approval "inbox-reply-quote").
       const sendQuote = quoteToSend(quoteRef.current, current.messages);
       // Every tag of this Send (the words', the pill's other recipients' and every carried comment's), once each, on the last reply.
@@ -3186,19 +3187,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       // A retry whose words, files or annotations changed, or that carries a pick or skip the last try did
       // not: each reply carrying them is a new one (a replay of the old key would drop the new answer). A pick
       // that went with the last try and is now sent only leaves the list, which keeps the key.
-      const contents = new Map<string, SentContents>(
-        parts.map((p) => [
-          p.key,
-          {
-            value: JSON.stringify([
-              p.target.message.id,
-              p.key === lastKey ? [words, uploads, sendTags.get(lastKey) ?? [], p.wordsTo ?? null, sendQuote ?? null] : [],
-              p.own.map((r) => [r.id, r.updated_at]),
-            ]),
-            answers: sendTargetAnswerIds(p.target),
-          },
-        ]),
-      );
+      const contents = sendContentsOf(parts, (p) => (p.key === lastKey ? [words, uploads, sendTags.get(lastKey) ?? [], p.wordsTo ?? null, sendQuote ?? null] : null), (p) => (p.key === planKey ? planMark : undefined));
       for (const id of replyKeysToRenew(sendContents.current, contents)) sendKeys.current.set(id, newUuid());
       sendContents.current = contents;
       sentKeys = { keys: sendKeys.current, contents };
@@ -3230,6 +3219,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           // The message the words answer (approval "inbox-reply-quote") rides the reply that carries them.
           ...(last && sendQuote && words.trim() !== '' ? { quote: sendQuote } : {}),
           ...(tags.length > 0 ? { tags } : {}),
+          ...(part.key === planKey && planMark ? { plan: planMark } : {}),
           // The reply that carries the box's words: their draft goes with the Send (that draft, or one holding exactly these words when the `updated_at` they were saved as is not known here).
           ...(last && sendClears ? { clear_draft: draftSavedAs ?? '' } : {}),
           // Only a message an ended session of this Send asked goes to the session picked; an answer to a live session's message still goes to that session. The words aimed with the pill at a session that never wrote here go to it alone.
@@ -3729,6 +3719,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const openQFromServer = resolved && !cameBack ? { questions: [], replaced: 0 } : threadOpenQuestions(thread.messages, liveMessage);
   // Its open action items too (owner, 2026-10-30): counted beside the questions and listed after them.
   const openActions = resolved && !cameBack ? [] : threadOpenActions(thread.messages, liveMessage);
+  const planWaiting = usePlanWaiting(thread.messages, resolved && !cameBack); // and a plan waiting for Start (plan/PlanWaiting.tsx)
   // A pick still being saved shows on its row at once, as on its card (a Skip from the list goes quiet: "Skipped").
   const openQ = {
     ...openQFromServer,
@@ -4341,7 +4332,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A phone's header gives way one step at a time so it stays on one line with room for the subject (headFit.ts):
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
   const headRef = useRef<HTMLDivElement>(null);
-  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total)].join('|');
+  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0))].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
@@ -4418,6 +4409,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick, markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
   const acts = useRef(newest);
   acts.current = newest;
+  const planThread = usePlanThread({ thread, listOpen: rcptOpen, picked: rcptAim.picked, routeOpen: route.open, box: () => `${boxWords()}\n${replyUploads.join()}`, parked, resuming: resumingSession, files: attachments, records, steps: stepLists, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, send: (plan) => latestSend.current({ plan }), change: (m) => acts.current.replyToMessage(m) });
   // A diagram's part quoted into the reply box (ask/diagramPartActions.tsx): ↩ with those words, where ↩ shows (MessageHead).
   useDiagramQuoteHost((id) => thread.messages.some((m) => m.id === id && liveMessage(m)), (id, words) => { const m = thread.messages.find((x) => x.id === id); if (m) acts.current.replyToMessage(m, words); });
   const reactApi = useMessageReactApi({ thread, onAck, agentOf: authors.nameOf, liveOf: liveMessage, reply: (m) => acts.current.replyToMessage(m), onToast, onChanged, announce });
@@ -4602,7 +4594,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 rule, `threadChipName`; in Reviews, `barName`) with its heading after it, muted, else its heading; cut, a
                 tap opens it whole (thread/ThreadBarTitle.tsx). The pane's h2, the focus target when focus has nowhere else to go. */}
             <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />{!artifactsOn && swarmUi.button}
-            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total} />}
+            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0)} />}
             {/* The thread's PRs (approval "inbox-pr-binding"): Artifacts' sibling, right before it (the owner, 2026-12-09), at its icon's size;
                 none, no button (the ⋯ menu's Add a pull request shows it with its card open on the Add field). */}
             {!artifactsOn && pullsOffered && (
@@ -5000,7 +4992,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     onSide={onSide} />
                 )}
                 {/* An agent's files, and the person's own (compose): the same tiles and viewers. */}
-                {(message.attachments?.length ?? 0) > 0 && (
+                {(message.attachments?.length ?? 0) > 0 && !planHoldsFiles(message) && (
                   <AttachmentTiles
                     attachments={attachments.filter((a) => a.message_id === message.id)}
                     annotationCounts={countsByPath}
@@ -5242,7 +5234,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           />
         ) : box.open ? (
           // The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here.
-          <ReplyBox {...replyComposer.box.props} />
+          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord} />
         ) : route.open && asking ? (
           routeChoice
         ) : (
@@ -5305,7 +5297,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               {/* 👍 Looks good beside Reply: sent to the agent after the Undo window; hidden while a question waits.
                   Before the checklist: the actions first, the status after. */}
               {/* With its tray of reactions (approval "inbox-reaction-tray"): one click still marks it Looks good. */}
-              {ackOffered && !waiting && !draftKept && (
+              {ackOffered && !waiting && !planWaiting && !draftKept && (
                 <ReactionTray
                   messageId={ackTarget!.id}
                   agent={authors.nameOf(ackTarget!)}
@@ -5349,7 +5341,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   skip={waiting && unanswered.length > 0 ? { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen } : null}
                 />
               )}
-              {/* The agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
+              {/* A plan waiting for Start (plan/PlanWaiting.tsx), then the agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
+              <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
               {stepLists.length > 0 && (
                 <StepsButton
                   lists={stepLists}

@@ -57,7 +57,9 @@ import {
   withInboxActionsSection,
   parseInboxActionBlocks,
   parseInboxDoneRef,
+  inboxPlanWaiting,
 } from "@plannotator/core/inbox-actions";
+import { planPlanReply } from "./plan-reply";
 import {
   inboxId,
   INBOX_ACK_LABEL,
@@ -504,6 +506,12 @@ export interface InboxReplyInput {
    * how many of the review's comments the reply carries.
    */
   review_verdict?: unknown;
+  /**
+   * The person's answer to an agent's `:::plan` (shared/inbox/plan-reply.ts): `{ outcome: "start" | "send_back" |
+   * "start_anyway", message_id? }`, `message_id` the plan's message (this reply's target, or an earlier message of its
+   * session; the target when absent). Kept on the reply as `plan_result`, with a lead line first.
+   */
+  plan?: unknown;
 }
 
 /** The person's Re-ask (approval "inbox-reask"): ask the agent for its open questions again, in one message. */
@@ -2828,6 +2836,8 @@ export class InboxStore {
       guide: messages.some((m) => m.guide != null),
       ...(messages.filter((m) => m.guide != null).at(-1)?.guide?.walkthrough ? { guide_walkthrough: true } : {}),
       ...(guideUnanswered ? { guide_unanswered: true as const } : {}),
+      // An agent's plan waits for Start or Send back (core inbox-plan-block.ts): Waiting on you, as an open question.
+      ...((root.resolved_at === null || backFromArchive) && inboxPlanWaiting(messages, isInboxNote) ? { plan_waiting: true as const } : {}),
       last_agent_at: lastAgentAt,
       ...(root.started_by_person && root.to ? { addressee: { host: root.to.host, session: root.to.session } } : {}),
       // One session too when a script's post started the thread (`inboxScriptAuthor`; it has no session of its own):
@@ -6091,7 +6101,10 @@ export class InboxStore {
     const reviewCommentsOf = [...new Set(carried.filter((record) => !!record.guide && this.messages.get(record.message_id)?.guide?.review).map((record) => record.message_id))];
     // The action items whose Done or Can't do it waits in the draft go with this Send (approval "inbox-action-items-in-reply").
     const stagedActions = this.planStagedActions(message, input.actions);
-    if (plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
+    // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts): checked before anything is written. The
+    // plan is the message `plan.message_id` names: the reply may answer a later message of the plan's session.
+    const planReply = planPlanReply({ raw: input.plan, message, thread: this.threadMessages(message.thread_id), carried, carriesWords: words.trim() !== "" || feedback !== "", stepsOf: (session) => this.stepsOf(message.thread_id, session), to: input.handoff?.to ?? input.to });
+    if (!planReply && plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
       // A Send meant only to skip, whose questions closed meanwhile
       // (answered, replaced, a Mark read), or only to carry action items that left the draft meanwhile
       // (taken back, sent from another window, the agent saw it done with no note): nothing to write, not a refusal.
@@ -6174,13 +6187,13 @@ export class InboxStore {
     const replyParts = { questions: [], sent: [], earlier: [], messages: groups, replyTo: message.id, words: quotedWords, stillOpen };
     const replyBody = composeInboxReplyBody(replyParts);
     const actionsSection = this.stagedActionsSection(message, actionsSent, stillOpen);
-    const body = [withInboxActionsSection(replyBody, actionsSection), feedback]
+    const body = [planReply?.lead ?? "", withInboxActionsSection(replyBody, actionsSection), feedback]
       .filter((part) => part !== "")
       .join("\n\n");
     // Where the store wrote the still-open sentence: a wake may leave out that paragraph, never one the person typed.
     const composed = inboxReplyStillOpenOf(replyParts);
     const opened = withInboxActionsSection(composed.head, actionsSection.split("\n\n")[0] ?? "");
-    const stillOpenAt = opened === "" ? 0 : opened.length + 2;
+    const stillOpenAt = (planReply ? planReply.lead.length + 2 : 0) + (opened === "" ? 0 : opened.length + 2);
 
     // The questions first, so whoever reads the reply finds them already sent.
     // If any of these writes fails, the questions written so far are put back
@@ -6226,6 +6239,7 @@ export class InboxStore {
         ? { handoff: { from: handoff.from ? { host: handoff.from.host, session: handoff.from.session } : null, ...(handoff.label ? { label: handoff.label } : {}), at } }
         : {}),
       ...(verdict ? { review_verdict: verdict } : {}),
+      ...(planReply ? { plan_result: { ...planReply.result, at } } : {}),
       ...(viewing ? { viewing } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),
@@ -6256,6 +6270,8 @@ export class InboxStore {
       throw error;
     }
     this.endSnooze(message.thread_id);
+    // Start: the plan's steps become the checklist of the agent the reply goes to (all todo; it marks them as it works).
+    if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: planReply.agent, steps: planReply.checklist });
     // The person's words as typed: never the picks, the action items or the feedback the Send adds.
     if (input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
     return { reply, questions: this.questionsOf(message.id), replayed: false };
