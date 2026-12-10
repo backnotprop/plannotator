@@ -145,12 +145,19 @@ test.skipIf(!hasDom)('another agent wrote after the plan: comments only on the f
 
 test.skipIf(!hasDom)("the person's own reply after Start reads what they did, never the agent's lead line", async () => {
   const lead = `The person started your plan (message ${PLAN_ID}, version 1): go ahead. Its 3 steps are now this thread's checklist: update them as you work.`;
-  const reply = msg(REPLY_ID, `${lead}\n\nStart with the table.`, { kind: 'person' }, { reply_to: PLAN_ID, plan_result: { message_id: PLAN_ID, outcome: 'start', version: 1, comments: 0, checklist: true, at: AT } });
+  // As the store writes it: the lead first, and the words the person typed kept apart (`own_words`, drawn as theirs).
+  const started = { message_id: PLAN_ID, outcome: 'start', version: 1, comments: 0, checklist: true, at: AT } as const;
+  const reply = msg(REPLY_ID, `${lead}\n\nStart with the table.`, { kind: 'person' }, { reply_to: PLAN_ID, plan_result: started, own_words: 'Start with the table.' });
   await render([ROOT, plan(), reply]);
-  const bubble = text(document.querySelector(`[data-message-article="${REPLY_ID}"]`));
-  expect(bubble).toContain('Started the plan');
-  expect(bubble).toContain('Start with the table.');
+  const bubble = text(document.querySelector(`[data-message-article="${REPLY_ID}"] .ib-body`));
+  expect(bubble.startsWith('Started the plan')).toBe(true);
+  expect(bubble.endsWith('Start with the table.')).toBe(true);
   expect(bubble).not.toContain('your plan (message');
+  act(() => root?.unmount());
+  host?.remove();
+  // Start with nothing typed: the bubble still says what the person did.
+  await render([ROOT, plan(), msg(REPLY_ID, lead, { kind: 'person' }, { reply_to: PLAN_ID, plan_result: started, own_words: '' })]);
+  expect(text(document.querySelector(`[data-message-article="${REPLY_ID}"] .ib-body`))).toBe('Started the plan');
 });
 
 test.skipIf(!hasDom)('a bold title draws bold without its marks; past 12 steps a note says so and the rest stay as text; names keep their start and extension', async () => {

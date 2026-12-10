@@ -258,6 +258,17 @@ export function inboxPlanShownBody(message: { body: string; plan_result?: Pick<I
   return end < 0 ? did : `${did}\n\n${message.body.slice(end + 2)}`;
 }
 
+/**
+ * The same for a reply the window draws by its own words (`own_words`, the person's words kept apart at send: empty
+ * for a Start with nothing typed): what they did first, then what they typed. Unchanged without `plan_result`.
+ */
+export function inboxPlanShownWords<M extends { body: string; own_words?: string; plan_result?: Pick<InboxPlanResult, "outcome" | "comments"> | null }>(message: M): M {
+  const did = inboxPlanDidWords(message);
+  if (!did) return message;
+  const own = typeof message.own_words === "string" ? { own_words: [did, message.own_words.trim()].filter((part) => part !== "").join("\n\n") } : {};
+  return { ...message, body: inboxPlanShownBody(message), ...own };
+}
+
 /** A thread message as the plan's state reads it. */
 export interface InboxPlanMessageLike {
   id: string;
