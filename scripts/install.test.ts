@@ -3698,6 +3698,25 @@ describe("binary replacement is safe while plannotator is running", () => {
     expect(aside).toBeGreaterThan(0);
     expect(place).toBeGreaterThan(aside);
   });
+
+  // No cmd.exe runner covers the swap (install.ps1's is driven under PowerShell above), so this pins its shape: a
+  // failed rename-aside loops back to try again, with a wait, before the new exe is moved in, and the failure after
+  // the retries tells the person what to do.
+  test("install.cmd retries a failed rename-aside before moving the new exe in, then says what to do", () => {
+    const script = readScript("install.cmd");
+    const label = script.indexOf("\n:AsideRetry\n");
+    const aside = script.indexOf('move /y "!INSTALL_PATH!" "!INSTALL_PATH!.old"');
+    const wait = script.indexOf("ping -n 2 127.0.0.1", aside);
+    const again = script.indexOf("goto :AsideRetry", aside);
+    const place = script.indexOf('move /y "!TEMP_FILE!" "!INSTALL_PATH!"');
+    expect(label).toBeGreaterThan(0);
+    expect(aside).toBeGreaterThan(label);
+    expect(wait).toBeGreaterThan(aside);
+    expect(again).toBeGreaterThan(wait);
+    expect(place).toBeGreaterThan(again);
+    const failure = script.slice(place, script.indexOf("exit /b 1", place));
+    expect(failure).toContain('if "!ASIDE_FAILED!"=="1" echo Close other Plannotator windows or wait a moment and run the update again. >&2');
+  });
 });
 
 describe("latest tag is parsed by key, not by line (#1655)", () => {
@@ -7408,6 +7427,43 @@ describe.skipIf(PS_SHELLS.length === 0)("install.ps1 always leaves a plannotator
       expect(readFileSync(join(dir, "plannotator.exe"), "utf8")).toBe("new binary");
       expect(readdirSync(dir)).toEqual(["plannotator.exe"]);
       expect(existsSync(tmpFile)).toBe(false);
+    }, QWEN_PS_TIMEOUT_MS);
+
+    // Windows refuses to overwrite a running exe, and another program (antivirus) can make renaming it fail for a
+    // moment. This stand-in Move-Item does both: renaming plannotator.exe aside fails the first $asideFails times,
+    // and moving anything onto plannotator.exe fails while it is still there.
+    const heldExeMoveItem = (asideFails: number) => [
+      `$script:asideTries = 0`,
+      `function Move-Item {`,
+      `    [CmdletBinding()] param([switch]$Force, [Parameter(Position = 0)][string]$Path, [Parameter(Position = 1)][string]$Destination, [string]$LiteralPath)`,
+      `    $from = if ($LiteralPath) { $LiteralPath } else { $Path }`,
+      `    if ($from -eq $targetExe) { $script:asideTries++; if ($script:asideTries -le ${asideFails}) { throw "held by another program" } }`,
+      `    if ($Destination -eq $targetExe -and (Test-Path -LiteralPath $targetExe)) { throw "the file is in use" }`,
+      `    Microsoft.PowerShell.Management\\Move-Item -Force:$Force -LiteralPath $from -Destination $Destination -ErrorAction Stop`,
+      `}`,
+    ].join("\n");
+
+    test(`install.ps1 (${name}): a rename-aside that fails for a moment is retried and the update goes through`, () => {
+      const dir = installDirWith({ "plannotator.exe": "old binary" });
+      const tmpFile = join(installDirWith({ "download.tmp": "new binary" }), "download.tmp");
+      const region = `${heldExeMoveItem(3)}\n${swap()}\nWrite-Output "asideTries=$script:asideTries"`;
+      const r = runPs1Region(shell, region, { installDir: dir, tmpFile });
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).toContain("asideTries=4");
+      expect(readFileSync(join(dir, "plannotator.exe"), "utf8")).toBe("new binary");
+      expect(readdirSync(dir)).toEqual(["plannotator.exe"]);
+    }, QWEN_PS_TIMEOUT_MS);
+
+    test(`install.ps1 (${name}): a rename-aside that keeps failing stops after the retries, keeps the old binary and says what to do`, () => {
+      const dir = installDirWith({ "plannotator.exe": "old binary" });
+      const tmpFile = join(installDirWith({ "download.tmp": "new binary" }), "download.tmp");
+      const region = `${heldExeMoveItem(1000)}\ntry {\n${swap()}\n} finally { Write-Output "asideTries=$script:asideTries" }`;
+      const r = runPs1Region(shell, region, { installDir: dir, tmpFile });
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("asideTries=10");
+      expect(r.out).toContain("Close other Plannotator windows or wait a moment and run the update again.");
+      expect(readFileSync(join(dir, "plannotator.exe"), "utf8")).toBe("old binary");
+      expect(readdirSync(dir)).toEqual(["plannotator.exe"]);
     }, QWEN_PS_TIMEOUT_MS);
   }
 });
