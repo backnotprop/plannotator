@@ -5,9 +5,10 @@
  *   bun run scripts/e2e-slice.ts plan       # the plan job of .github/workflows/e2e-slice.yml
  *   bun run scripts/e2e-slice.ts shard <k>  # one shard of it, in the Playwright image
  *
- * Every PR runs a small slice of tests/e2e/*.spec.ts, about ten minutes on up
- * to SLICE_MAX_SHARDS shards; the whole suite runs on main (inbox-e2e.yml),
- * and `ci:e2e` / `ci:e2e-all` still run it on a PR. The slice, in this order:
+ * A small slice of tests/e2e/*.spec.ts for a branch, run by hand
+ * (`gh workflow run e2e-slice.yml --ref <branch>`), about ten minutes on up to
+ * SLICE_MAX_SHARDS shards; the whole suite runs in the heavy run (heavy.yml,
+ * which calls inbox-e2e.yml), on main and on a branch by hand. The slice, in this order:
  *
  *  1. the spec files the change adds or edits;
  *  2. the specs named on an `e2e:` line in the PR body (file names or globs
@@ -497,7 +498,7 @@ function plan(): void {
   console.log(text);
   if (env.GITHUB_STEP_SUMMARY) {
     const draft = env.PR_DRAFT === 'true' && count > 0 ? '\n_A draft PR: the slice runs once the PR is ready for review._\n' : '';
-    const line = '\nAdd specs with an `e2e:` line in the PR body (file names or globs under tests/e2e). The full suite: add the `ci:e2e` label when the PR is ready to merge.\n';
+    const line = '\nAdd specs with an `e2e:` line in the PR body (file names or globs under tests/e2e). The full suite runs in the heavy run: `gh workflow run heavy.yml --ref <branch>`.\n';
     appendFileSync(env.GITHUB_STEP_SUMMARY, `## Browser specs: the PR slice\n\n${describeSlice(slice, true)}${draft}${line}`);
   }
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, planOutputs(slice));

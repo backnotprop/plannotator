@@ -33,18 +33,23 @@ permissions:
 # Two tiers (the owner, 2026-12-10: "we need to merge direct to main without
 # heavy test loads. Those can run at interval on main and before release").
 #
-# LIGHT, on every PR and every push to main: the plan, Checks, and only the
-# unit and DOM tests the plan says the change affects, in at most
-# LIGHT_MAX_LANES lanes. When the plan's answer is "all" (or needs more lanes
-# than that) a light run is Checks and the smoke lane instead
-# (LIGHT_SMOKE in scripts/ci-affected.ts). A push to main plans every commit
-# since the last main commit whose Test run passed (the commit deploy.yml
-# diffs from) as a PR would; the range is never just the parent (a newer push
-# replaces a waiting run and a failed run's commits are tested again). No
-# earlier passed run or an API error gives the smoke lane.
+# LIGHT, on every PR and every push to main: the plan, Checks, the tree-wide
+# lane (the tests at the top of tests/ and the tree-scanning tests, counted as
+# one lane), and the unit and DOM tests the plan says the change affects, in
+# at most LIGHT_MAX_LANES lanes. When the plan's answer is "all" (or needs
+# more lanes than that) a light run is Checks, the tree-wide lane and the
+# PR's own tests: the test files it changes or adds and the tests next to the
+# source files it changes, in at most LIGHT_OWN_LANES more lanes (lightPlan
+# in scripts/ci-affected.ts). A push to main plans every commit since the last
+# main commit whose Test run passed (the commit deploy.yml diffs from) as a PR
+# would; the range is never just the parent (a newer push replaces a waiting
+# run and a failed run's commits are tested again). No earlier passed run or
+# an API error gives Checks and the tree-wide lane. A PR with the `ci:full`
+# label, or the repo variable CI_AFFECTED=off, runs every lane instead.
 #
 # HEAVY, never on a PR or a push: the full unit and DOM lanes, the Website
-# build, OpenCode 2, the Claude Code mod engine harness and guides.show. The
+# build (a website-only PR or push runs the Website job too), OpenCode 2, the
+# Claude Code mod engine harness and guides.show. The
 # heavy run (heavy.yml: main every 3 hours, by hand, required before a
 # release) calls this workflow; a manual run of this workflow with no
 # as_if_changed is heavy too (one given as_if_changed previews a PR's light
@@ -60,9 +65,9 @@ permissions:
 # (the lockfile, a manifest, a tsconfig, a bunfig, a test helper or setup, a
 # workflow, the picker itself, a deleted or renamed code file, an unknown kind
 # of file, an import it cannot resolve, its own failure) it runs everything,
-# on a PR and on a light push alike. A docs-only PR or push
-# (scripts/ci-docs-only.sh) runs no job here but the plan (and guides-show,
-# whose own gate builds on every push). A website-only PR or push (the
+# on a PR and on a light push alike (as the light tier above runs it). A
+# docs-only PR or push (scripts/ci-docs-only.sh) runs no job here but the
+# plan (guides-show runs in the heavy run only). A website-only PR or push (the
 # marketing site, with docs at most: websiteOnly in scripts/ci-affected.ts)
 # runs no app test suite: no Checks, no unit or DOM lane, no gated job, only
 # the site job below (the site's build, its own tests, the tests the change

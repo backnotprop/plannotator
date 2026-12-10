@@ -30,13 +30,16 @@
  * would; a base it cannot read gives `all`. A docs-only change (the allowlist
  * of scripts/ci-docs-only.sh) gives `docs`: only the plan job and Gitleaks run.
  * A website-only change (websiteOnly: the marketing site, with docs at most)
- * gives `site`: no Checks, only the site's own tests, the tests the change
- * reaches and the core guards.
+ * gives `site`: no Checks, only test.yml's Website job (the site's build, its
+ * own tests, the tests the change reaches and the core guards).
  *
  * Tiers (test.yml): a light run (every PR and push to main) never runs the
- * full lanes: `all`, or a subset over LIGHT_MAX_LANES lanes, becomes `smoke`
- * (Checks and the smoke lane, lightPlan) unless CI_AFFECTED=off. A heavy run
- * (CI_TIER=heavy: heavy.yml's call, a manual run) is `all` without planning.
+ * full lanes. It always has the tree-wide lane (lightFixed, counted as one
+ * lane); `all`, or a subset over LIGHT_MAX_LANES lanes, becomes `smoke`: that
+ * lane and the PR's own tests (ownTests) in at most LIGHT_OWN_LANES more
+ * (lightPlan). CI_AFFECTED=off and a PR's `ci:full` label run every lane
+ * (lightRun). A heavy run (CI_TIER=heavy: heavy.yml's call, a manual run) is
+ * `all` without planning.
  *
  * scripts/ci-affected-map.test.ts holds the workflows to this map: every job has
  * an entry, every gated job reads its gate so that a failed gate runs it, and
