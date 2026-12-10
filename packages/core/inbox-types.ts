@@ -4920,6 +4920,16 @@ export interface InboxVoiceKeyState {
 
 export type InboxLinearKeyState = InboxVoiceKeyState;
 
+/**
+ * Settings → Accounts → Plannotator (`GET /api/inbox/account`): this computer's sign-in to a Plannotator account.
+ * Never the key. `relay_needs_sign_in`: the relay refused a device for want of this computer's pass.
+ */
+export type InboxAccountView =
+  | { state: "signed_out"; error: string | null; relay_needs_sign_in: boolean }
+  | { state: "signing_in"; flow: "browser"; error: null }
+  | { state: "signing_in"; flow: "code"; user_code: string; verification_uri: string; verification_uri_complete: string; error: null }
+  | { state: "signed_in"; name: string; email: string; computer: string; error: string | null };
+
 /** Settings → Voice (`GET /api/inbox/settings` `voice`). */
 export interface InboxVoiceSettings {
   on: boolean;

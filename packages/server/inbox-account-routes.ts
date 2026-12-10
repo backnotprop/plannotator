@@ -10,15 +10,12 @@
  *
  * Never the key: answers carry the account's name and email, this computer's name, and the code being shown.
  */
+import type { InboxAccountView } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { ACCOUNT_UNREACHABLE, AccountUnreachableError, type AccountFetch, type PlannotatorAccount } from "./plannotator-account";
 import { browserSignIn, deviceSignIn, SignInError, SIGN_IN_WORDS, type DeviceCode } from "./plannotator-account-login";
 
-export type InboxAccountView =
-  | { state: "signed_out"; error: string | null; relay_needs_sign_in: boolean }
-  | { state: "signing_in"; flow: "browser"; error: null }
-  | { state: "signing_in"; flow: "code"; user_code: string; verification_uri: string; verification_uri_complete: string; error: null }
-  | { state: "signed_in"; name: string; email: string; computer: string; error: string | null };
+export type { InboxAccountView };
 
 /** Said after a sign-out the service did not hear. */
 export const SIGNED_OUT_HERE = "Signed out on this computer. Couldn't reach the sign-in service to end the sign-in there.";
