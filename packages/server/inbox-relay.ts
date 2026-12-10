@@ -55,6 +55,10 @@ import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
 import { AGENT_PLATFORM } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
 import { inboxPushSummary, sizedPushEnvelope } from "./inbox-relay-push";
+import { jwtClaims } from "./plannotator-account";
+
+/** The header a person's relay pass travels in (relay and sign-in contract, "Tying mailboxes and phones to an account"). */
+export const RELAY_ACCOUNT_HEADER = "X-Plannotator-Account";
 
 export { apnsBody } from "./inbox-relay-push";
 
@@ -169,6 +173,8 @@ export interface InboxRelayFile {
   url: string;
   mailbox_id: string;
   secret: string;
+  /** The account and sign-in the mailbox was tied to (a claim, or a mailbox made with a pass); absent while untied. */
+  account?: { sub: string; sid: string };
 }
 
 export function relayUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -204,6 +210,8 @@ interface HelloFrame {
   version?: unknown;
   /** `topic` (relay 1.1): the phone registered its app's topic through the 1.1 route. */
   devices: { device_id: string; cursor: number; carriage: boolean; apns: boolean; topic?: boolean }[];
+  /** Device ids a removal dropped from this mailbox in the last 30 days; absent when none. */
+  removed?: unknown;
 }
 
 /** Relay 1.1: a phone started or stopped naming its app's topic. */
@@ -282,7 +290,20 @@ export interface InboxRelayContext {
   rows?: () => readonly InboxListRow[];
   /** The clock `not_after` is read against (tests). */
   now?: () => number;
+  /**
+   * This computer's sign-in (plannotator-account.ts). Signed in, its relay pass ties the mailbox (made with it, or
+   * claimed once) and goes with each device registered while the mailbox is tied. Absent or signed out: as before.
+   */
+  account?: { signedIn: () => boolean; relayToken: () => Promise<string | null>; meta: () => { computer_id: string } | null };
+  /** A device the relay dropped for good (`hello.removed`, `409 device_removed`): deleted here with its pairing and keys. Default: the store's revoke. */
+  dropDevice?: (deviceId: string) => void;
 }
+
+/** A relay answer's error code (`{ code }`, or `{ error }` as a word). */
+const relayCode = async (answer: Response): Promise<string> => {
+  const body = (await answer.clone().json().catch(() => null)) as { code?: unknown; error?: unknown } | null;
+  return typeof body?.code === "string" ? body.code : typeof body?.error === "string" ? body.error : "";
+};
 
 export function createInboxRelay(context: InboxRelayContext) {
   const log = context.log ?? ((line: string) => process.stderr.write(`relay: ${line}\n`));
@@ -317,13 +338,66 @@ export function createInboxRelay(context: InboxRelayContext) {
   /** Frames are handled one at a time, in arrival order, across reconnects too: a command handed over again waits for the first to finish. */
   let frames: Promise<void> = Promise.resolve();
 
-  const call = (method: string, path: string, bearer: string | null, body?: unknown, url = mailbox?.url): Promise<Response> =>
+  const call = (method: string, path: string, bearer: string | null, body?: unknown, url = mailbox?.url, pass?: string | null): Promise<Response> =>
     fetch(`${url}${path}`, {
       method,
-      headers: { ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      headers: {
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+        ...(pass ? { [RELAY_ACCOUNT_HEADER]: pass } : {}),
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(RELAY_REQUEST_MS),
     });
+
+  // ── This computer's sign-in (relay and sign-in contract, "Tying mailboxes and phones to an account") ──
+  /** The relay refused a device for want of a pass (`401 account_required` on a tied mailbox): the window says to sign in again. */
+  let accountRequired = false;
+  /** The sign-in a claim was last tried for in this run: one try per sign-in per run, whatever it answered. */
+  let claimTried: string | null = null;
+  let claiming: Promise<void> | null = null;
+  /** This computer's relay pass, or null (signed out, or the sign-in service not reached: the call goes without it). */
+  const ownPass = async (): Promise<string | null> => (context.account?.signedIn() ? await context.account.relayToken().catch(() => null) : null);
+  const tieOf = (pass: string): { sub: string; sid: string } | null => {
+    const claims = jwtClaims(pass);
+    return typeof claims?.sub === "string" && typeof claims.sid === "string" ? { sub: claims.sub, sid: claims.sid } : null;
+  };
+  const saveTie = (tie: { sub: string; sid: string } | null) => {
+    if (!mailbox) return;
+    const { account: _old, ...rest } = mailbox;
+    mailbox = tie ? { ...rest, account: tie } : rest;
+    writeRelayFile(context.dataDir, mailbox);
+  };
+  /** Delete a device the relay dropped for good: here too, with its pairing and keys, and never registered again. */
+  const drop = (deviceId: string) => {
+    if (!devices.get(deviceId) || devices.get(deviceId)!.revoked_at !== null) return;
+    sent.delete(deviceId);
+    log(`dropped ${deviceId}`);
+    if (context.dropDevice) context.dropDevice(deviceId);
+    else devices.revoke(deviceId, new Date().toISOString());
+  };
+
+  /**
+   * `POST /v1/mailboxes/<id>/claim`, once per sign-in: ties a mailbox made before the person signed in, keeping its id.
+   * Safe to repeat at the relay; here it is tried once per sign-in per run, and remembered in relay.json once it took.
+   */
+  const claimDue = (): string | null => {
+    const sid = context.account?.signedIn() ? (context.account.meta()?.computer_id ?? null) : null;
+    return !mailbox || !sid || claimTried === sid || mailbox.account?.sid === sid ? null : sid;
+  };
+  const claim = async (): Promise<void> => {
+    const sid = claimDue();
+    if (!mailbox || !sid) return;
+    claimTried = sid;
+    const pass = await ownPass();
+    if (!pass) return;
+    const answer = await call("POST", mailboxPath("/claim"), mailbox.secret, undefined, mailbox.url, pass).catch(() => null);
+    log(`claim ${answer ? `${answer.status}${answer.ok ? "" : ` ${await relayCode(answer)}`}` : "failed"}`);
+    if (answer?.status === 204) {
+      saveTie(tieOf(pass));
+      accountRequired = false;
+    }
+  };
 
   /** The mailbox, made on the first call that needs one. Null when the relay cannot be reached. */
   const ensureMailbox = (): Promise<InboxRelayFile | null> => {
@@ -332,14 +406,18 @@ export function createInboxRelay(context: InboxRelayContext) {
       const url = context.url ?? relayUrl();
       const secret = randomBytes(32).toString("base64url");
       try {
-        const answer = await call("POST", "/v1/mailboxes", null, { secret_sha256: sha256Hex(secret) }, url);
+        // Signed in: the mailbox is made tied to the account. Without a pass: untied, as before.
+        const pass = await ownPass();
+        const answer = await call("POST", "/v1/mailboxes", null, { secret_sha256: sha256Hex(secret) }, url, pass);
         if (answer.status !== 201) {
           log(`mailbox not made: ${answer.status}`);
           reachable = false;
           return null;
         }
         const { mailbox_id } = (await answer.json()) as { mailbox_id: string };
-        mailbox = { v: 1, url, mailbox_id, secret };
+        const tie = pass ? tieOf(pass) : null;
+        mailbox = { v: 1, url, mailbox_id, secret, ...(tie ? { account: tie } : {}) };
+        if (tie) claimTried = tie.sid;
         writeRelayFile(context.dataDir, mailbox);
         log(`mailbox ${mailbox_id}`);
         return mailbox;
@@ -356,21 +434,40 @@ export function createInboxRelay(context: InboxRelayContext) {
 
   const mailboxPath = (rest: string) => `/v1/mailboxes/${mailbox!.mailbox_id}${rest}`;
 
-  /** Register one phone by the SHA-256 of its relay secret, with the store cursor now. */
-  const register = async (device: InboxDevice): Promise<void> => {
+  /**
+   * Register one phone by the SHA-256 of its relay secret, with the store cursor now. A pass goes with it: the phone's
+   * own (`account_token` at pairing, used this once), else, while the mailbox is tied, this computer's, except for a
+   * phone pairing without one, which a tied mailbox refuses (`account_required`, said back to the phone). A device the
+   * relay dropped for good (`409 device_removed`) is deleted here and not tried again.
+   */
+  const register = async (device: InboxDevice, pairing?: { accountToken: string | null }): Promise<"ok" | "account_required" | "failed"> => {
     const secret = devices.secret(device.id);
-    if (!mailbox || !secret) return;
+    if (!mailbox || !secret) return "failed";
     const { relaySecret } = await deriveRelayKeys(secret, device.id);
     const cursor = store.cursor();
     const agent = device.platform === AGENT_PLATFORM;
     const body = agent
       ? { secret_sha256: sha256Hex(relaySecret), cursor, kind: "agent", signal_sha256: sha256Hex(await deriveRelaySignalToken(secret, device.id)) }
       : { secret_sha256: sha256Hex(relaySecret), cursor };
-    const answer = await call("PUT", mailboxPath(`/devices/${device.id}`), mailbox.secret, body);
-    log(`register ${device.id} ${answer.status}`);
-    if (agent) return;
+    const phonePairing = pairing !== undefined && !agent;
+    const pass = pairing?.accountToken ?? (mailbox.account && !phonePairing ? await ownPass() : null);
+    const answer = await call("PUT", mailboxPath(`/devices/${device.id}`), mailbox.secret, body, mailbox.url, pass);
+    const code = answer.ok ? "" : await relayCode(answer);
+    log(`register ${device.id} ${answer.status}${code ? ` ${code}` : ""}`);
+    if (answer.status === 409 && code === "device_removed") {
+      drop(device.id);
+      return "failed";
+    }
+    if (answer.status === 401 && code === "account_required") {
+      // A phone pairing without its pass: the phone is told. Anything else: this computer has no pass to give.
+      if (!phonePairing) accountRequired = true;
+      return "account_required";
+    }
+    if (answer.ok && pass && !pairing?.accountToken) accountRequired = false;
+    if (agent || !answer.ok) return answer.ok ? "ok" : "failed";
     // On an open socket the phone is carried from here; otherwise the next hello lists it with this cursor.
-    if (answer.ok && socket?.readyState === WebSocket.OPEN && !sent.has(device.id)) sent.set(device.id, cursor);
+    if (socket?.readyState === WebSocket.OPEN && !sent.has(device.id)) sent.set(device.id, cursor);
+    return "ok";
   };
 
   const remove = async (deviceId: string): Promise<void> => {
@@ -386,6 +483,8 @@ export function createInboxRelay(context: InboxRelayContext) {
     log(`hello ${frame.devices.length}`);
     sent.clear();
     topics.clear();
+    // Devices a removal dropped (a sign-out, a computer or an account removed): deleted here, never registered again.
+    if (Array.isArray(frame.removed)) for (const id of frame.removed) if (typeof id === "string") drop(id);
     for (const entry of frame.devices) if (entry.topic === true) topics.add(entry.device_id);
     const listed = new Set<string>();
     for (const entry of frame.devices) {
@@ -615,7 +714,17 @@ export function createInboxRelay(context: InboxRelayContext) {
 
   /** The one socket, open while the mailbox has a paired device; it reconnects when it drops. */
   const connect = () => {
-    if (stopped || socket || retry || !mailbox || served().length === 0) return;
+    if (stopped || socket || retry || claiming || !mailbox || served().length === 0) return;
+    // Signed in since the mailbox was made or last claimed: claim it first, so this socket's registrations are tied.
+    if (claimDue()) {
+      claiming = claim()
+        .catch(() => log("claim failed"))
+        .finally(() => {
+          claiming = null;
+          connect();
+        });
+      return;
+    }
     const url = `${mailbox.url.replace(/^http/, "ws")}${mailboxPath("/socket")}`;
     // Bun's WebSocket takes headers: the Inbox's bearer goes in Authorization, never in the URL.
     const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${mailbox.secret}` } } as unknown as string[]) as RelaySocket;
@@ -628,6 +737,8 @@ export function createInboxRelay(context: InboxRelayContext) {
       socket = null;
       sent.clear();
       reachable = false;
+      // A claim that did not take is tried again on the next connect.
+      claimTried = null;
       if (reason) {
         log(reason);
         ws.terminate();
@@ -800,14 +911,41 @@ export function createInboxRelay(context: InboxRelayContext) {
 
   return {
     /** A phone just paired: the mailbox (made now when there is none), its registration, the socket. Null when the relay cannot be reached. */
-    async paired(device: InboxDevice): Promise<{ url: string; mailbox_id: string } | null> {
+    async paired(device: InboxDevice, accountToken: string | null = null): Promise<{ url: string; mailbox_id: string } | { refused: "account_required" } | null> {
       const made = await ensureMailbox();
       if (!made) return null;
+      // A tied mailbox made before this sign-in is claimed before the phone is registered in it.
+      if (claimDue()) await (claiming ?? claim()).catch(() => log("claim failed"));
       // A registration that fails here is made when the socket next says hello.
-      await register(device).catch(() => log(`register ${device.id} failed`));
+      const registered = await register(device, { accountToken }).catch(() => {
+        log(`register ${device.id} failed`);
+        return "failed" as const;
+      });
+      if (registered === "account_required" && device.platform !== AGENT_PLATFORM) return { refused: "account_required" };
       connect();
       return { url: made.url, mailbox_id: made.mailbox_id };
     },
+    /**
+     * This computer signed in or out (plannotator-account.ts `onChange`). Signed in: the mailbox is claimed now.
+     * Signed out: the relay unties it on its own (the sign-out removes this sign-in there), so it is untied here too.
+     */
+    accountChanged(): void {
+      if (!context.account?.signedIn()) {
+        if (mailbox?.account) saveTie(null);
+        claimTried = null;
+        return;
+      }
+      accountRequired = false;
+      if (claimDue() && !claiming) {
+        claiming = claim()
+          .catch(() => log("claim failed"))
+          .finally(() => {
+            claiming = null;
+          });
+      }
+    },
+    /** The relay refused a device for want of this computer's pass (`401 account_required`): it needs to sign in again. */
+    accountRequired: (): boolean => accountRequired && !context.account?.signedIn(),
     /** A phone was removed on the computer or by itself: gone from the relay with all it held. */
     revoked(device: InboxDevice): void {
       // One that fails here is removed when the socket next says hello.

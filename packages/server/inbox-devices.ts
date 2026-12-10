@@ -738,7 +738,8 @@ export interface InboxDevicesContext {
   probes?: Partial<PairingProbes>;
   /** The relay (packages/server/inbox-relay.ts): told of each pairing, whose answer carries the mailbox, and of each removal. */
   relay?: {
-    paired: (device: InboxDevice) => Promise<{ url: string; mailbox_id: string } | null>;
+    /** `accountToken`: the phone's relay pass from pairing (`account_token`). `refused`: a tied mailbox wanted one. */
+    paired: (device: InboxDevice, accountToken?: string | null) => Promise<{ url: string; mailbox_id: string } | { refused: "account_required" } | null>;
     revoked: (device: InboxDevice) => void;
   };
   /** Phones on (PLANNOTATOR_INBOX_PHONES): the whole phone surface. Off: the door serves linked machines only. Default true. */
@@ -1169,6 +1170,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     const platform = checkInboxThreadName(body.platform);
     if (!platform.ok) throw new InboxError("validation_error", `platform: ${platform.message}`, { field: "platform" });
     const secret = typeof body.secret === "string" && body.secret ? body.secret : null;
+    const accountToken = typeof body.account_token === "string" && body.account_token && body.account_token.length <= 8192 ? body.account_token : null;
     const code = typeof body.code === "string" && body.code ? body.code : null;
     if (platform.name === MACHINE_PLATFORM) {
       // Machines link over the tailnet only: never by a code, or at all, over the Wi-Fi.
@@ -1204,7 +1206,13 @@ export function createInboxDevices(context: InboxDevicesContext) {
     const token = `tok_${randomBytes(32).toString("base64url")}`;
     const device = devices.add({ id: inboxId("dev"), name: byName.name, platform: platform.name, token, secret: open.secret, at: now().toISOString() });
     // The relay (section 4): the mailbox, made at the first pairing, and this phone registered there; null when it cannot be reached.
-    const relay = (await context.relay?.paired(device)) ?? null;
+    // `account_token`: the phone's own relay pass, presented once on its registration and not kept. A mailbox tied to
+    // an account takes no phone without one, and the phone is told so.
+    const relay = (await context.relay?.paired(device, accountToken)) ?? null;
+    if (relay && "refused" in relay) {
+      revoke(device);
+      return refuse(401, "account_required", "Sign in on this phone first, then pair again.");
+    }
     return json({ device: publicDevice(device), token, secret: open.secret, computer: computer(), addresses: addresses(), relay }, 201);
   };
 
@@ -2283,7 +2291,10 @@ export function createInboxDevices(context: InboxDevicesContext) {
       devices.setCarriage(device.id, false, at);
       return { device: devices.get(device.id) ?? device, token, secret };
     },
-    relay: async (device: InboxDevice): Promise<{ url: string; mailbox_id: string } | null> => (await context.relay?.paired(device)) ?? null,
+    relay: async (device: InboxDevice): Promise<{ url: string; mailbox_id: string } | null> => {
+      const relay = (await context.relay?.paired(device)) ?? null;
+      return relay && "refused" in relay ? null : relay;
+    },
     byToken: (token: string): InboxDevice | null => {
       const device = devices.byToken(token);
       return device?.platform === AGENT_PLATFORM ? device : null;
@@ -2305,5 +2316,11 @@ export function createInboxDevices(context: InboxDevicesContext) {
     },
   };
 
-  return { door, asDevice, doorReach, windowRoute, startTailnet, stopTailnet, startLan: lan.start, stopLan: lan.stop, devices, machineDoor, agentDevices };
+  /** A device the relay dropped for good (inbox-relay.ts): removed here as Remove does, its streams ended. */
+  const dropDevice = (id: string) => {
+    const device = devices.get(id);
+    if (device && device.revoked_at === null && device.platform !== MACHINE_PLATFORM) revoke(device);
+  };
+
+  return { door, asDevice, doorReach, windowRoute, startTailnet, stopTailnet, startLan: lan.start, stopLan: lan.stop, devices, machineDoor, agentDevices, dropDevice };
 }
