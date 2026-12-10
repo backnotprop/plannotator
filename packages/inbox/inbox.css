@@ -13092,6 +13092,15 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 :is(.ib-nrow .ib-l3, .ib-m3):has(.ib-prc .ib-cnt) { overflow: visible; }
 :is(.ib-nrow .ib-l3, .ib-m3):has(.ib-prc .ib-cnt) > .ib-pv { overflow: hidden; }
 @media (pointer: coarse) { .ib-prmark::before { content: ''; position: absolute; inset: -14px -10px; } }
+/* The Done pile (DoneEnd.tsx): how a row ended, at the PR mark's place, quietly; a checklist's end muted. */
+.ib-done-end { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; color: var(--foreground); }
+.ib-row .ib-cw .ib-done-end { margin-left: 8px; }
+.ib-row .ib-cw .ib-done-end .ib-prmark { margin-left: 0; }
+.ib-done-end[data-done-end="steps"] { color: var(--muted-foreground); }
+/* A phone's bands are flush: the Done band keeps the desktop's gap under the Snoozed band, so the two never touch. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-lbody .ib-group[data-section-id="snoozed"] + .ib-group[data-section-id="done"] { margin-top: 12px; }
+}
 /* The thread's button, left of Artifacts, at its icon's size. */
 .pn-inbox .ib-iconbtn.ib-prbtn { flex: none; }
 .ib-prbtn .ib-prc:has(.ib-cnt) { margin-right: 3px; }
