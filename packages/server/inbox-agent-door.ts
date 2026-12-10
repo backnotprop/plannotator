@@ -319,7 +319,8 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
         if (named) call.project_path = named.root;
         else call.all_projects ??= true;
       } else if (tool === "read_thread") {
-        if (typeof call.thread_id !== "string" && typeof call.message_id !== "string") call.project_path = named?.root ?? EVERY_PROJECT;
+        // `id` is read as thread_id (inbox-mcp-mend.ts): a read of one thread, not a list.
+        if (typeof call.thread_id !== "string" && typeof call.message_id !== "string" && typeof call.id !== "string") call.project_path = named?.root ?? EVERY_PROJECT;
       } else if (tool === "card") {
         call.project_path = named?.root ?? cardProjectRoot(agent, call);
       } else if (tool === "routine") {
