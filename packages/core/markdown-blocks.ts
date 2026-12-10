@@ -19,6 +19,9 @@ import {
 } from './markdown-structure';
 import { FOOTNOTE_DEF_RE, FOOTNOTE_INDENTED_RE, footnoteKey, referencedDefinitionLabels } from './markdown-footnotes';
 
+// A table block's cells, importable beside the splitter that makes the block.
+export { parseTableContent } from './markdown-table';
+
 export type AlertKind = 'note' | 'tip' | 'warning' | 'caution' | 'important';
 
 export interface Block {
