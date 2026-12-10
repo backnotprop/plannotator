@@ -6,7 +6,7 @@
  * (components/Thread.tsx) draws what these decide.
  */
 
-import { isInboxActionReport, isInboxAssistantRelay, isInboxNote, isInboxRunDivider, type InboxMessageWire, type InboxQuestion, type InboxThread } from './inbox-types';
+import { isInboxActionReport, isInboxAssistantRelay, isInboxNote, isInboxRunDivider, type InboxAnnotationRecord, type InboxMessageWire, type InboxQuestion, type InboxThread } from './inbox-types';
 import { QUESTION_ANSWERS_HEADING, type QuestionAnswer } from './question-block';
 import { INBOX_STILL_OPEN_LINE, inboxQuestionWaitsForList, sliceText } from './inbox-questions';
 import { withoutInboxSkillsBlock } from './skill-reference-block';
@@ -16,6 +16,9 @@ import { withoutInboxThreadMentions } from './inbox-thread-mention';
 import { parseInboxRunBlocks, parseInboxSecretBlocks } from './inbox-run-blocks';
 import { skillReactionText } from './inbox-skill-reaction';
 import { inboxPlanDidWords } from './inbox-plan-block';
+import { INBOX_ACTIONS_HEADING } from './inbox-actions';
+import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, INBOX_PULL_FEEDBACK_TITLE_LINE } from './inbox-review';
+import { codeFenceCloseIndex } from './markdown-structure';
 
 /**
  * Where "new since you looked" starts: the seq of the person's last look at
@@ -219,12 +222,55 @@ function answeredParts(questions: readonly InboxQuestion[]): AnsweredPart[] {
 const ANSWERS_HEADING_LINE = new RegExp(`^#{1,6}\\s+${QUESTION_ANSWERS_HEADING}\\s*$`);
 
 /**
+ * The sections a Send appends after the person's words: the action items' report, and the feedback the comments
+ * carry (on the agent's messages, the person's own, the attached files, a guided review, a running site, a pull
+ * request review). The Inbox's words around the person's comments, never words the person typed.
+ */
+const SEND_APPENDED_HEADINGS: ReadonlySet<string> = new Set([
+  `## ${INBOX_ACTIONS_HEADING}`,
+  `# ${INBOX_MESSAGE_FEEDBACK_TITLE}`,
+  `# ${INBOX_OWN_MESSAGE_FEEDBACK_TITLE}`,
+  `# ${INBOX_ATTACHMENT_FEEDBACK_TITLE}`,
+  `# ${INBOX_GUIDE_FEEDBACK_TITLE}`,
+  `# ${INBOX_LIVE_SITE_FEEDBACK_TITLE}`,
+]);
+
+/**
+ * `text` cut where a Send's own sections start: at one of their headings, at the start or after a blank line, never
+ * inside a code fence. The person's own headings and fenced `# comments` stay. Shared's `personWords` cuts the same way.
+ * (Here, not in inbox-last-sent.ts, which re-exports it: `replyWords` cuts with it and inbox-last-sent imports this file.)
+ */
+export function inboxBeforeSendSections(text: string): string {
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*```/.test(lines[i]!)) {
+      i = codeFenceCloseIndex(lines, i);
+      continue;
+    }
+    const line = lines[i]!.trimEnd();
+    if ((SEND_APPENDED_HEADINGS.has(line) || INBOX_PULL_FEEDBACK_TITLE_LINE.test(line)) && (i === 0 || lines[i - 1]!.trim() === '')) return lines.slice(0, i).join('\n');
+  }
+  return text;
+}
+
+/** What a reply that only carried the Send's own sections says when its comments cannot be read (no words, answers or files). */
+export const SENT_COMMENTS = 'Sent comments';
+
+/** The body carries one of the Send's own sections (`inboxBeforeSendSections` cuts something). */
+export function carriesSendSections(body: string): boolean {
+  const text = withoutInboxSkillsBlock(body);
+  return inboxBeforeSendSections(text) !== text;
+}
+
+/**
  * A person's reply without what the store wrote around the person's words
  * (core's `composeInboxReplyBody`): the leading "Answered N questions." / "Skipped N questions." /
  * "Answered N questions, skipped M." and
  * everything from the "Answers to your questions" heading on (the answers,
  * then the annotations' feedback), or, on a reply that answered nothing,
- * from the "No questions answered yet; …" line on, the skills block the
+ * from the "No questions answered yet; …" line on, the sections a Send
+ * appends after the words (the comments' feedback, the action items' report:
+ * `inboxBeforeSendSections`), the skills block the
  * window pasted at the end (a human-only skill's SKILL.md text), and the
  * lead a quoting reply opens with (`withoutInboxReplyQuoteLead`).
  */
@@ -232,7 +278,8 @@ export function replyWords(body: string): string {
   // A mentioned thread (inbox-thread-mention.ts) reads as its title; the list after the words is the agent's.
   const lines = withoutInboxThreadMentions(withoutInboxSkillsBlock(body)).split(/\r?\n/);
   const at = lines.findIndex((line) => ANSWERS_HEADING_LINE.test(line.trim()) || INBOX_STILL_OPEN_LINE.test(line.trim()));
-  const kept = (at >= 0 ? lines.slice(0, at) : lines).join('\n');
+  // A reply with comments and no answers has no answers heading: its feedback starts at the Send's own heading.
+  const kept = inboxBeforeSendSections((at >= 0 ? lines.slice(0, at) : lines).join('\n'));
   // A quoting reply's lead ("Replying to your message from …", inbox-reply-quote.ts) is the agent's, not the person's words.
   return withoutInboxReplyQuoteLead(kept.replace(/^\s*(?:Answered \d+ questions?(?:, skipped \d+)?|Skipped \d+ questions?)\.\s*/, ''));
 }
@@ -243,13 +290,18 @@ export function replyWords(body: string): string {
  * back. Otherwise its first words; a message that is only a question block,
  * its first live question's prompt. A person's reply shows its own words;
  * with none, the answers it sent (from `messages`, the thread); else the
- * names of the files it carries; else its first words.
+ * comments it carried (`comments`, read only then); else the names of the
+ * files it carries; else, when it only carried the Send's own sections
+ * (comments the caller cannot read), "Sent comments"; else its first words.
+ * Never the Inbox's feedback text read as the person's words.
  */
 export function foldSnippet(
   message: InboxMessageWire,
   messages: readonly InboxMessageWire[] = [message],
   // `firstWords` with its defaults; a caller that draws a long thread on every refresh can pass one that keeps its answers.
   words: (markdown: string) => string = firstWords,
+  /** The words of the comments a person's reply carried, oldest first (the records with its `sent_reply_id`). */
+  comments: (replyId: string) => readonly string[] = () => [],
 ): FoldSnippet {
   if (message.author.kind === 'person') {
     // A Re-ask note: what the person did, not the instructions the agent got.
@@ -277,9 +329,13 @@ export function foldSnippet(
     if (said) return { kind: 'words', text: said };
     const sent = messages.flatMap((m) => (m.questions ?? []).filter((q) => q.sent_reply_id === message.id && q.answer !== null));
     if (sent.length > 0) return { kind: 'answers', parts: answeredParts(sent) };
+    // Only comments: they are the person's words (inbox-last-sent.ts reads them the same way).
+    const commented = words(comments(message.id).join('\n\n'));
+    if (commented) return { kind: 'words', text: commented };
     // Files pasted in with no words: name them, not the still-open line the agent reads.
     const files = message.attachments ?? [];
     if (files.length > 0) return { kind: 'words', text: files.map((file) => file.name).join(', ') };
+    if (carriesSendSections(message.body)) return { kind: 'words', text: SENT_COMMENTS };
     return { kind: 'words', text: words(withoutInboxSkillsBlock(message.body)) };
   }
   const questions = (message.questions ?? []).filter(live);
@@ -292,6 +348,13 @@ export function foldSnippet(
   const todo = (message.actions ?? []).find((a) => a.state !== 'superseded');
   if (!first && todo) return { kind: 'words', text: `Action item: ${plainPrompt(todo.prompt)}` };
   return { kind: 'words', text: first };
+}
+
+/** The words of the comments a reply carried (`sent_reply_id`, not removed), oldest first: `foldSnippet`'s `comments`. */
+export function sentCommentWords(records: readonly InboxAnnotationRecord[], replyId: string): string[] {
+  const carried = records.filter((record) => record.sent_reply_id === replyId && record.removed_at === null);
+  carried.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  return carried.flatMap((record) => (typeof record.annotation.text === 'string' && record.annotation.text.trim() ? [record.annotation.text] : []));
 }
 
 /** The snippet as one line of text, whole: a line's title and its screen-reader label. */

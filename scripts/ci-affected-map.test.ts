@@ -799,8 +799,15 @@ describe('the real graph', () => {
     // Without apps/pi-extension/generated (no vendor.sh run here), plan() adds every Pi test, which tips a change to a
     // packages/ file over the full-lanes threshold. That fallback is not what this case is about, so then it plans on
     // the same graph marked as vendored; the missing copies' edges reach only Pi's own tests, never tests/mobile-*.
-    const wg: Graph = generated ? g : { ...g, files: [...g.files, 'apps/pi-extension/generated/(not vendored here)'] };
-    const picks = (path: string) => plan(wg, { changes: [ch(path)], docsOnly: false }).tests.filter((t) => t.path.startsWith('tests/mobile-') && t.path !== 'tests/mobile-flows.test.ts').map((t) => t.path);
+    // A file most of the window's tests import (inbox-types.ts) reaches over the same threshold as the suite grows: the
+    // graph also gets as many test files again that nothing imports, so the plan is always the reached subset.
+    const unreached = testFiles(g).map((_, i) => `tests/(unreached ${i}).test.ts`);
+    const wg: Graph = { ...g, files: [...g.files, ...unreached, ...(generated ? [] : ['apps/pi-extension/generated/(not vendored here)'])] };
+    const picks = (path: string) => {
+      const p = plan(wg, { changes: [ch(path)], docsOnly: false });
+      expect(p.mode, path).toBe('subset');
+      return p.tests.filter((t) => t.path.startsWith('tests/mobile-') && t.path !== 'tests/mobile-flows.test.ts').map((t) => t.path);
+    };
     for (const changed of ['packages/core/inbox-wire-models.ts', 'packages/core/inbox-types.ts', 'packages/core/inbox-scheduled-types.ts', 'packages/server/inbox-devices.ts', 'packages/core/inbox-delivery-line.ts', 'packages/inbox/api.ts', 'packages/inbox/sharedEvents.ts', 'packages/inbox/components/Thread.tsx', 'packages/ui/components/Viewer.tsx']) {
       expect(picks(changed), changed).toEqual([]);
     }

@@ -16,6 +16,7 @@ import { useStarPop } from '../starPop';
 import type { MachinesModel } from '../machines';
 import { AgentsSection, GogglesMark } from '../agents/AgentsSection';
 import { TagsSection, type TagsSectionProps } from './TagsSection';
+import { SuperSection } from '../super/SuperSection';
 import { TagIcon } from './InitiativePeek';
 import { useInboxAgents } from '../agentsList';
 import { useSidebarSections, type SidebarSection } from '../sidebarSections';
@@ -812,6 +813,8 @@ export function Sidebar(props: SidebarProps) {
             rememberFolds={props.rememberSections !== false}
           />
         )}
+        {/* Super threads (super/SuperSection.tsx), folded under Agents: nothing while its switch is off. */}
+        <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />
         {tagsShown && props.tags && sheetSection('tags',
           <TagsSection
             tags={props.tags.tags}

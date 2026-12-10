@@ -258,6 +258,7 @@ import type { ComposioFetch } from "./inbox-super-composio";
 import type { SuperCurateLauncher, SuperCurateSessionDeliverResult } from "./inbox-super-curate";
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
+import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
 import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
@@ -708,6 +709,8 @@ export interface InboxServerOptions {
   superPerThreadGapMs?: number;
   superBurstThreshold?: number;
   superNow?: () => number;
+  /** Tests and the sandbox: the terminal Super Threads' "Sign in" opens (inbox-super-signin.ts). Default: Terminal, or none under a test. */
+  superSignInTerminal?: SignInTerminal;
   /** Tests: injected Super Threads agent-curates controls (never start real agents in unit tests). */
   superCurateLauncher?: SuperCurateLauncher;
   superCurateSessionDeliver?: (input: {
@@ -6406,6 +6409,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     log: (line) => process.stderr.write(`${line}\n`),
   });
   superThreads.changed();
+  const superSignInTerminal = oncePerSignIn(options.superSignInTerminal ?? (underTest ? noSignInTerminal : systemSignInTerminal()));
   scheduled.sync();
   void scheduledCap.syncLoginAtStart();
   // One set of Capabilities switches across linked computers (inbox-capability-set.ts): a switch an env var, the build
@@ -8932,6 +8936,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           readBody,
           via,
           farWindow,
+          here: (r) => thisComputersWindow(r, via),
+          signInTerminal: superSignInTerminal,
           fromDeviceDoor: fromDeviceDoor.has(req),
         });
         if (answer) return answer;

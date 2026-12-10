@@ -9,6 +9,7 @@ import { inboxRowPreview } from "./inbox-row-preview";
 import { inboxLastSentText } from "./inbox-last-sent";
 import { inboxPlanReplyLead } from "./inbox-plan-words";
 import { inboxPlanShownBody } from "./inbox-plan-block";
+import { INBOX_MESSAGE_FEEDBACK_TITLE } from "./inbox-review";
 import type { InboxMessage, InboxMessageWire } from "./inbox-types";
 
 const PLAN_ID = "msg_01M4XXVG0ZCPSD10B1KPG7DPMB";
@@ -46,6 +47,18 @@ for (const c of CASES) {
     for (const said of [inboxRowPreview({ message }), inboxLastSentText(message)]) expect(said).not.toContain("your plan (message");
   });
 }
+
+test("a plan reply's carried comments never replace what the person did; a comments-only reply still shows its comments", () => {
+  const comments = () => ["Check Sundays too."];
+  const back = reply("send_back", 3);
+  expect(inboxRowPreview({ message: back, comments })).toBe("You sent the plan back with 3 comments");
+  expect(foldSnippet(back as InboxMessageWire, [back as InboxMessageWire], undefined, comments)).toEqual({ kind: "words", text: "Sent the plan back with 3 comments" });
+  expect(inboxLastSentText(back, comments)).toBe("Sent the plan back with 3 comments");
+  const only = { ...back, body: `# ${INBOX_MESSAGE_FEEDBACK_TITLE}\n\n> never overlaps the backup\n\nCheck Sundays too.`, plan_result: undefined } as InboxMessage;
+  expect(inboxRowPreview({ message: only, comments })).toBe("You: Check Sundays too.");
+  expect(foldSnippet(only as InboxMessageWire, [only as InboxMessageWire], undefined, comments)).toEqual({ kind: "words", text: "Check Sundays too." });
+  expect(inboxLastSentText(only, comments)).toBe("Check Sundays too.");
+});
 
 test("a reply that answered no plan keeps its own words", () => {
   const message = { ...reply("start", 0), body: "Go ahead.", plan_result: undefined } as InboxMessage;

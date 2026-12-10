@@ -1,0 +1,227 @@
+/* Super threads (Step 1, hidden behind experimental.super): the row's tile and count, the sidebar group, the thread's
+   top line, the dialog. Hover feedback is instant (no colour transitions). */
+
+/* The one-colour source logos (GitHub, Sentry: packages/ui/components/icons/SourceMarks.tsx) keep their brand ink in
+   light and turn white in dark, wherever they draw (rows, sidebar, dialog, a message's author mark). */
+:root:not(.light) .ib-src-ink { fill: #fff; }
+
+/* A row: the super thread's mark in the agents' tile place (drawn first, as a routine's play tile is). */
+.sp-tile { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; flex: none; background: color-mix(in oklch, var(--muted) 85%, var(--foreground) 6%); color: var(--foreground); order: -1; }
+.sp-tile svg.ib-ic { width: 13px; height: 13px; stroke-width: 1.8px; }
+.sp-count { flex: none; margin-left: 6px; padding: 0 6px; min-width: 20px; height: 18px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--muted); }
+
+/* The sidebar group: its rows' marks, and "N new" in the accent colour beside the chevron. */
+.sp-side-mk { display: inline-flex; align-items: center; justify-content: center; width: 18px; flex: none; color: var(--foreground); }
+.sp-side-mk svg.ib-ic { width: 15px; height: 15px; }
+.ib-side-sec-tail .sp-new { color: var(--primary); font-weight: 600; white-space: nowrap; }
+.sp-list .ib-proj { gap: 8px; }
+
+/* A super thread's top line in its thread: one button; Settings shows on hover or focus. */
+.sp-top { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); text-align: left; cursor: pointer; }
+.sp-top > b { font-weight: 600; color: var(--foreground); white-space: nowrap; }
+.sp-top-d { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-top-mk { display: inline-flex; width: 18px; justify-content: center; color: var(--foreground); flex: none; }
+.sp-top-set { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--foreground); visibility: hidden; flex: none; }
+.sp-top:hover, .sp-top:focus-visible { background: var(--muted); }
+.sp-top:hover .sp-top-set, .sp-top:focus-visible .sp-top-set { visibility: visible; }
+[data-thread-meta] .sp-top ~ .ib-tmeta-rest { display: none; }
+
+/* The dialogs, in the house frame. */
+.sp-about { width: 26px; height: 26px; color: var(--muted-foreground); }
+.sp-tip { display: block; max-width: 320px; line-height: 1.5; }
+
+/* New super thread (NewSuperThread.tsx), and an existing one's settings (SuperDialog.tsx) in the same frame and with
+   the same rows: ONE size for both steps, 720 x 588 (a sheet on a phone); its body scrolls
+   inside if it ever must, the frame never grows or shrinks. Head 22 28 0; body 16 28; foot: a full-bleed hairline,
+   12 28 16, its buttons on the right. */
+.pn-inbox dialog.ib-dlg.sp-new, dialog.ib-dlg.sp-new { width: min(720px, calc(100vw - 32px)); height: min(588px, calc(100vh - 48px)); max-height: none; overflow: hidden; border-radius: 14px; }
+dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
+.sp-new > .ib-dlg-in { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.45; }
+.sp-new-in { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.sp-nh { flex: none; display: flex; align-items: center; gap: 6px; padding: 22px 28px 0; }
+.sp-nh h2 { margin: 0; font-size: var(--ib-fs-17, 17px); font-weight: 650; line-height: 1.3; letter-spacing: -0.005em; }
+.sp-nh .sp-about { width: 22px; height: 22px; border-radius: 6px; color: color-mix(in oklch, var(--muted-foreground) 80%, transparent); }
+.sp-nh .sp-about:hover, .sp-nh .sp-about[data-popup-open] { background: var(--muted); color: var(--foreground); }
+.sp-nb { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 28px; }
+.sp-nf { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 28px 16px; border-top: 1px solid var(--ib-hair, var(--border)); }
+.sp-nf > .ib-btn { height: 32px; padding: 0 13px; border-radius: 7px; font-size: var(--ib-fs-13-5, 13.5px); }
+.sp-x { margin-left: auto; width: 32px; height: 32px; flex: none; color: var(--muted-foreground); }
+/* Step 1: the two modes, two separate cards with a radio dot. The one picked: the accent dot, a stronger hairline and a
+   faint tint. The one not built: quieter, never pickable. */
+.sp-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 14px; }
+.sp-mode { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px 10px; border-radius: 10px; border: 1px solid var(--border); background: transparent; text-align: left; line-height: 1.4; color: var(--foreground); cursor: default; }
+.sp-mode[aria-checked="true"] { border-color: color-mix(in oklch, var(--primary) 50%, var(--border)); background: color-mix(in oklch, var(--primary) 4%, transparent); }
+.sp-mode b { display: block; font-weight: 600; font-size: var(--ib-fs-13-5, 13.5px); }
+.sp-mode-t > span { display: block; margin-top: 1px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; }
+.sp-radio { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--muted-foreground) 65%, transparent); }
+.sp-mode[aria-checked="true"] .sp-radio { box-shadow: inset 0 0 0 4.5px var(--primary); }
+.sp-mode[aria-disabled="true"] b { color: var(--muted-foreground); font-weight: 500; }
+.sp-mode[aria-disabled="true"] .sp-radio { box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--muted-foreground) 35%, transparent); }
+.sp-hd { margin: 0 2px 6px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); }
+.sp-hd.sp-hd2 { margin: 16px 0 8px; }
+/* The sources: three across, a mark, the name and one line. */
+.sp-srcs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 8px; }
+.sp-src { display: flex; align-items: center; gap: 11px; min-width: 0; padding: 5px 10px; border-radius: 9px; line-height: 1.35; text-align: left; color: var(--foreground); cursor: pointer; }
+.sp-src:focus-visible { background: var(--ib-sel, var(--muted)); }
+@media (hover: hover) {
+  .sp-src:hover { background: var(--ib-sel, var(--muted)); }
+  .sp-tpl:hover { background: var(--muted); }
+}
+.sp-src-mk { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; }
+.sp-src-t { display: flex; flex-direction: column; min-width: 0; }
+.sp-src-t > b { font-weight: 600; }
+.sp-src-t > span { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+/* The ready-made ones: template cards, three across, a step off the surface; the recipe in quiet mono. */
+.sp-tpls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sp-tpl { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 8px 11px 9px; border-radius: 9px; border: 1px solid var(--border); background: color-mix(in oklch, var(--muted) 45%, var(--popover)); text-align: left; color: var(--foreground); cursor: pointer; }
+:root:not(.light) .sp-tpl { background: color-mix(in oklch, var(--foreground) 3.5%, var(--popover)); }
+.sp-tpl:focus-visible { background: var(--muted); }
+.sp-tpl-h { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--ib-fs-13, 13px); line-height: 20px; }
+.sp-tpl-h > svg { flex: none; width: 15px; height: 15px; }
+.sp-tpl-h b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-tpl-d { font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-tpl-r { margin-top: 6px; font-family: var(--font-mono); font-size: 11px; line-height: 16px; color: color-mix(in oklch, var(--muted-foreground) 85%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-tpl-r i { font-style: normal; margin: 0 5px; opacity: 0.6; }
+/* Step 2's head: back, the mark and the name on one line, the connection line under them. */
+.sp-nh.sp-nh2 { align-items: flex-start; gap: 12px; }
+.sp-back { flex: none; width: 28px; height: 28px; margin: 2px -4px 0 -8px; color: var(--muted-foreground); }
+.sp-nh-main { flex: 1 1 auto; min-width: 0; }
+.sp-nh-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sp-new .sp-icon { height: 30px; padding: 0 3px 0 4px; border: 0; background: var(--card); box-shadow: var(--ib-pill-shadow, 0 0 0 1px var(--border)); }
+.sp-new .sp-icon .ib-ic { color: var(--muted-foreground); }
+.sp-name.sp-name-new { flex: 0 1 auto; field-sizing: content; min-width: 4ch; max-width: 100%; height: 28px; padding: 0 2px; border-radius: 0; border-bottom: 1px dashed color-mix(in oklch, var(--foreground) 25%, transparent); }
+.sp-name.sp-name-new:hover { background: transparent; border-bottom-color: color-mix(in oklch, var(--foreground) 45%, transparent); }
+.sp-new .sp-conn { margin: 5px 0 0; min-height: 22px; color: var(--muted-foreground); }
+.sp-new .sp-conn > span:not(.ib-tipwrap) { padding: 1px 0; }
+.sp-new .sp-conn > svg.ib-ic { margin-top: 4px; }
+/* The line's one action (an existing one's Try it, Check again) centred on its 22px first line, the line no taller. */
+.sp-new .sp-conn > :is(.sp-act, .ib-tipwrap) { margin-block: -5px; }
+/* Step 2's rows: a label, then the value as quiet words and a chevron that opens the menu. */
+.sp-rows { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 16px; row-gap: 6px; align-items: center; }
+.sp-rl { color: var(--muted-foreground); }
+.sp-rv { min-width: 0; }
+.sp-pv { display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: calc(100% + 8px); margin-left: -8px; padding: 0 8px; border-radius: 6px; background: transparent; color: var(--foreground); font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; cursor: pointer; }
+.sp-pv-t { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sp-pv > .ib-ic { flex: none; color: var(--muted-foreground); }
+.sp-pv[data-popup-open] { background: var(--muted); }
+/* Hover only where there is a pointer that hovers: a tap on a phone leaves no shade behind. */
+@media (hover: hover) {
+  .sp-pv:hover { background: var(--muted); }
+}
+.sp-pv.sp-quiet { gap: 5px; color: var(--muted-foreground); }
+.sp-mono { font-family: var(--font-mono); font-size: var(--ib-fs-13, 13px); }
+.sp-repos { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; }
+.sp-repos > .sp-pv + .sp-pv { margin-left: 0; }
+.sp-repos > .sp-all { margin-right: 14px; }
+.sp-repos > .sp-note { flex-basis: 100%; }
+.sp-repo-in { width: 200px; height: 28px; margin-right: 8px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); }
+.sp-repo-in:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
+.sp-try { grid-column: 2; margin-top: 12px; }
+.sp-try-line { display: flex; align-items: center; gap: 10px; }
+.sp-try-btn { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border-radius: 6px; font-size: var(--ib-fs-13, 13px); }
+.sp-try-btn .ib-ic { color: var(--muted-foreground); }
+.sp-hint { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+.sp-new .sp-tried { margin: 8px 0 0; }
+.sp-new .sp-err { margin: 12px 0 0; }
+/* The rows' menus: the window's menu, wider, an item a name over a quiet line. Many: a square box; one: a tick. */
+.sp-pm { width: 292px; }
+.sp-pm.sp-pm-wide { width: 340px; }
+.sp-pm .sp-mi { height: auto; align-items: flex-start; gap: 10px; padding: 6px 8px; white-space: normal; line-height: 20px; }
+.sp-mi-t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.sp-mi-t > .sp-mi-w { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 16px; }
+.sp-box { flex: none; display: inline-grid; place-items: center; width: 15px; height: 15px; margin-top: 2.5px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--muted-foreground) 60%, transparent); }
+.sp-box[data-on] { background: var(--primary); box-shadow: none; }
+.sp-pm .sp-box[data-on] .ib-ic { width: 11px; height: 11px; color: var(--primary-foreground); }
+.sp-tick { flex: none; width: 15px; margin-top: 2px; }
+.sp-pm .sp-tick .ib-ic { color: var(--primary); }
+/* Its recent events: one plain line each, the title and how long ago. */
+.sp-recent { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; width: 100%; padding-top: 6px; font-size: var(--ib-fs-13-5, 13.5px); }
+.sp-recent li { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.sp-recent a, .sp-recent li > span { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); text-decoration: none; }
+.sp-recent a:hover { text-decoration: underline; }
+.sp-recent time { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-variant-numeric: tabular-nums; }
+[data-super-recent] .sp-note { padding-top: 6px; }
+.sp-more-ev { height: 26px; padding: 0 8px; margin-left: -8px; }
+.sp-icon { display: inline-flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--foreground); cursor: pointer; flex: none; }
+.sp-icon:hover { background: var(--muted); }
+.sp-icons { display: grid; grid-template-columns: repeat(7, 32px); gap: 2px; padding: 4px; }
+.sp-icons .sp-icon-o { justify-content: center; padding: 0; width: 32px; height: 32px; }
+.sp-icons .sp-icon-o[data-on] { background: var(--muted); }
+.sp-name { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; font-size: var(--ib-fs-17, 17px); font-weight: 650; color: var(--foreground); }
+.sp-name:hover { background: var(--muted); }
+.sp-name:focus { outline: 2px solid var(--ring); outline-offset: 0; background: transparent; }
+.sp-more { width: 30px; height: 30px; flex: none; }
+.sp-conn { margin: -4px 0 0; display: flex; align-items: center; gap: 6px; min-height: 28px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--foreground); }
+.sp-conn > svg.ib-ic { flex: none; }
+/* Words that wrap keep the mark and the action on their first line: every part sits on a 28px first line. */
+.sp-conn { align-items: flex-start; }
+.sp-conn > span:not(.ib-tipwrap) { padding: 4px 0; line-height: 20px; }
+.sp-conn > svg.ib-ic { margin-top: 7px; }
+.sp-conn > :is(.sp-act, .ib-tipwrap) { margin-top: -2px; }
+.sp-conn:not([data-super-github="ok"]) { color: var(--muted-foreground); }
+.sp-conn[data-super-github="ok"] > svg.ib-ic { color: var(--success, oklch(0.6 0.15 150)); }
+/* The one action on a line (the connection, a failed top line): quiet, at the line's end. */
+.sp-act { height: 26px; padding: 0 8px; margin-left: auto; flex: none; }
+/* A Tip wraps the action in a span, so the span is the line's flex item: it takes the push to the end. */
+.ib-tipwrap:has(> .sp-act) { margin-left: auto; }
+.sp-tried { margin: -6px 0 0 20px; display: flex; flex-direction: column; gap: 0; }
+p.sp-tried { margin-top: -6px; }
+.sp-tried .sp-recent { padding-top: 4px; }
+.sp-recent li > .sp-repo { flex: none; overflow: visible; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.sp-bad { color: var(--destructive); }
+/* A failed top line: words, not a button; its one action at the end. */
+.sp-top.sp-top-fail { cursor: default; }
+.sp-top.sp-top-fail:hover { background: transparent; }
+.sp-top-fail .sp-top-mk + b + .sp-top-d { color: var(--foreground); }
+/* The sidebar's mark for a super thread whose last check failed. */
+.sp-side-warn { display: inline-flex; align-items: center; flex: none; color: var(--muted-foreground); }
+.sp-paused { color: var(--muted-foreground); }
+/* An existing one's settings: its ⋯ at the head's end, and its recent events as one more row under the others. */
+.sp-nh2 > .sp-more { margin-top: 1px; }
+.sp-rows.sp-rows-recent { margin-top: 12px; align-items: start; }
+.sp-rows-recent > .sp-rl { padding-top: 6px; }
+.sp-note { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.45; }
+.sp-err { margin: 0; font-size: var(--ib-fs-13, 13px); color: var(--destructive); }
+.sp-sp { flex: 1 1 auto; }
+.sp-wait { margin: 0; color: var(--muted-foreground); }
+@media (max-width: 640px) {
+  /* New super thread: a sheet from under the window's header, the same height at both steps; the close at the head's
+     end, no Cancel; step 2's foot is Start watching alone. */
+  .pn-inbox dialog.ib-dlg.sp-new, dialog.ib-dlg.sp-new { inset: auto 0 0 0; margin: 0; width: 100vw; max-width: none; height: calc(var(--ib-vvh, 100dvh) - 56px); border: 0; border-radius: var(--ib-sheet-corner, 16px) var(--ib-sheet-corner, 16px) 0 0; }
+  .sp-new > .ib-dlg-in { font-size: 15px; }
+  .sp-nh { padding: 14px 16px 0; gap: 4px; }
+  .sp-nh h2 { font-size: 18px; }
+  .sp-nh .sp-about { width: 32px; height: 32px; }
+  .sp-back { width: 40px; height: 40px; margin: -6px -6px 0 -10px; }
+  .sp-nh .sp-x { margin-top: -4px; }
+  .sp-nb { padding: 14px 16px 16px; }
+  .sp-nf { padding: 12px 16px calc(14px + env(safe-area-inset-bottom)); }
+  .sp-nf > .sp-sp { display: none; }
+  .sp-nf > .ib-btn { flex: 1 1 auto; height: 44px; border-radius: 10px; font-size: 15px; justify-content: center; }
+  .sp-modes { grid-template-columns: 1fr; gap: 8px; }
+  .sp-mode b { font-size: 15px; }
+  .sp-mode-t > span { font-size: 14px; line-height: 19px; }
+  .sp-hd { font-size: 15px; }
+  .sp-srcs { grid-template-columns: 1fr; }
+  .sp-src { padding: 8px 10px; }
+  .sp-src-t { flex-direction: row; align-items: baseline; gap: 8px; }
+  .sp-src-t > b { font-size: 15px; }
+  .sp-src-t > span { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sp-tpls { grid-template-columns: 1fr 1fr; }
+  .sp-tpl-h { font-size: 14px; }
+  .sp-tpl-d { font-size: 13px; }
+  .sp-tpl-r { white-space: normal; display: flex; flex-wrap: wrap; }
+  .sp-tpl-r > span { white-space: nowrap; }
+  .sp-new .sp-conn { font-size: 14px; }
+  .sp-new .sp-conn > :is(.sp-act, .ib-tipwrap) { margin-block: -11px; }
+  .sp-rows { grid-template-columns: 92px minmax(0, 1fr); column-gap: 10px; row-gap: 4px; }
+  .sp-rl { font-size: 14px; }
+  .sp-pv { height: 40px; font-size: 15px; }
+  .sp-try { grid-column: 1 / -1; }
+  .sp-try-line { flex-wrap: wrap; row-gap: 6px; }
+  .sp-hint { font-size: 13px; }
+  .ib-pm-pos[data-phone] .sp-pm { width: auto; }
+  .ib-pm-pos[data-phone] .sp-pm .sp-mi { height: auto; min-height: 48px; padding: 8px 12px; }
+  .sp-nh2 > .sp-more { width: 40px; height: 40px; margin-top: -6px; }
+  .sp-rows-recent > .sp-rl { padding-top: 8px; }
+}
