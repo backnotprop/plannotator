@@ -122,7 +122,7 @@ test.skipIf(!hasDom)('a comment on the file turns Approve into Send Feedback, an
 
 test.skipIf(!hasDom)("the Inbox's refusal of a changed file shows its words and the control stays", async () => {
   globalThis.fetch = (async () =>
-    new Response(JSON.stringify({ error: 'The file changed since you opened it. Read this version, then approve.', code: 'attachment_version_changed' }), { status: 409, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+    new Response(JSON.stringify({ error: 'The file changed since you opened it. Read this version, then approve.', code: 'attachment_version_changed' }), { status: 409, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
   await render(header(spec({ approval: 'waiting' })));
   await act(async () => host!.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click());
   expect(host!.querySelector('[role="alert"]')?.textContent).toBe('The file changed since you opened it. Read this version, then approve.');

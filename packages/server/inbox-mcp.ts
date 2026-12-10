@@ -957,12 +957,12 @@ export async function sendAgentMessage(
   // Where relative paths start: the folder the agent works in, when its connection says (a cd away from its project).
   const working = !!input.working_folder && isAbsolute(input.working_folder);
   const here = working ? input.working_folder : input.project_path;
-  // Pictures sent as bytes in this send (a cloud agent's, inbox-cloud-pictures.ts): each shows in the body, not again below it.
+  const base = here && isAbsolute(here) ? here : project.root;
   // The one file the person approves (`approval`): in the list, added at its end when the agent did not name it there.
-  const gated = withApprovalPath(input.attachments, input.approval);
+  const gated = withApprovalPath(input.attachments, input.approval, base);
+  // Pictures sent as bytes in this send (a cloud agent's, inbox-cloud-pictures.ts): each shows in the body, not again below it.
   const uploaded = context.inlineImageFiles?.length ? inboxSendUploadPictures(input.body, context.inlineImageFiles, gated.attachments) : null;
   const attachmentInput = uploaded ? uploaded.attachments : gated.attachments;
-  const base = here && isAbsolute(here) ? here : project.root;
   let attachments: InboxAttachment[] | undefined;
   if (attachmentInput && attachmentInput.length > 0) {
     if (!context.recordAttachments) throw new InboxError("validation_error", "attachments: not taken by this Inbox.");

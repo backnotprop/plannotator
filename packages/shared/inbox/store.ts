@@ -263,7 +263,7 @@ import {
   type InboxTagLook,
 } from "@plannotator/core/inbox-types";
 import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
-import { inboxApprovalFacts, inboxApprovalWaits, type InboxApprovalFact, type InboxAttachmentVerdictRecord } from "@plannotator/core/inbox-review";
+import { INBOX_APPROVAL_CHANGED_TEXT, inboxApprovalFacts, inboxApprovalWaits, type InboxApprovalFact, type InboxAttachmentVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
 import { checkAgentRenameName, checkAgentRenameSubject } from "./agent-rename-check";
@@ -2588,12 +2588,21 @@ export class InboxStore {
     return inboxApprovalFacts(this.threadMessages(threadId));
   }
 
-  /** The files that wait on the person's verdict: not answered, not replaced by a newer version, not closed by the archive. */
+  /**
+   * A gated file still waits on the person: no verdict, no newer version, its message not taken back, not closed by
+   * the archive, and no Mark read after it (the guided review's rule, `guideUnanswered`: the Mark read sets it aside
+   * as it does an open question, until its Undo). Its Approve stays on the file; only the wait ends.
+   */
+  approvalOpen(fact: InboxApprovalFact): boolean {
+    const message = this.messages.get(fact.message_id);
+    if (!inboxApprovalWaits(fact) || !message || message.taken_back_at || this.closedByArchive(message)) return false;
+    const readSeq = this.messages.get(message.thread_id)?.person_read_seq ?? 0;
+    return (this.messageSeq.get(message.id) ?? 0) > readSeq;
+  }
+
+  /** The files that wait on the person's verdict (`approvalOpen`). */
   approvalsWaiting(threadId: string): number {
-    return this.approvalFacts(threadId).filter((fact) => {
-      const message = this.messages.get(fact.message_id);
-      return inboxApprovalWaits(fact) && !!message && !message.taken_back_at && !this.closedByArchive(message);
-    }).length;
+    return this.approvalFacts(threadId).filter((fact) => this.approvalOpen(fact)).length;
   }
 
   threadSummary(threadId: string): InboxThreadSummary | null {
@@ -6319,9 +6328,9 @@ export class InboxStore {
   }
 
   /**
-   * A reply's verdict on a review (`review_verdict`), checked: only on a reply
-   * to a message whose guide is a review, `approved` or `changes_requested`.
-   * Counts the review's comments the reply carries. Undefined without one.
+   * A reply's verdict on a file the agent asked to approve (`attachment_verdict`), checked: only on a reply to that
+   * file's message, while it waits. Counts the file's comments the reply carries. Undefined without one. A Mark read
+   * does not stop it: the person can still approve after setting the wait aside.
    */
   private planAttachmentVerdict(message: InboxMessage, raw: unknown, carried: readonly InboxAnnotationRecord[]): InboxAttachmentVerdictRecord | undefined {
     if (raw === undefined || raw === null) return undefined;
@@ -6334,11 +6343,18 @@ export class InboxStore {
     if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) return refuse("sha256: the digest of the bytes read.");
     const fact = this.approvalFacts(message.thread_id).find((f) => f.attachment_id === id && f.message_id === message.id);
     if (!fact) return refuse("this message asks no approval of that file.");
+    // A newer version came while the person read this one: they read what the window says of a changed file.
+    if (fact.newer) throw new InboxError("attachment_version_changed", INBOX_APPROVAL_CHANGED_TEXT, { field: "attachment_verdict" });
     if (!inboxApprovalWaits(fact) || this.closedByArchive(message)) return refuse(`${fact.name} no longer waits for approval.`);
     const comments = carried.filter((record) => record.attachment_id === fact.attachment_id).length;
     return { attachment_id: fact.attachment_id, sha256, verdict, comments };
   }
 
+  /**
+   * A reply's verdict on a review (`review_verdict`), checked: only on a reply
+   * to a message whose guide is a review, `approved` or `changes_requested`.
+   * Counts the review's comments the reply carries. Undefined without one.
+   */
   private planReviewVerdict(message: InboxMessage, raw: unknown, carried: readonly InboxAnnotationRecord[]): InboxReviewVerdictRecord | undefined {
     if (raw === undefined || raw === null) return undefined;
     if (!message.guide?.review) throw new InboxError("validation_error", "review_verdict: this message carries no review.", { field: "review_verdict" });

@@ -137,6 +137,11 @@ export const APPROVAL_LINE: Record<NonNullable<InboxAttachmentState['approval']>
   approved_earlier: 'Approved an earlier version',
 };
 
+/** Where a gated file stands on its tile, or null: not gated, or a Mark read set its wait aside (its kind line, then). */
+export function approvalShown(attachment: InboxAttachmentState): NonNullable<InboxAttachmentState['approval']> | null {
+  return attachment.approval && !attachment.approval_set_aside ? attachment.approval : null;
+}
+
 function GalleryImage({
   image,
   count,
@@ -167,7 +172,9 @@ function GalleryImage({
   const changed = changedLine(image, true);
   // A changed image keeps its comment count beside the changed line.
   const detail = `${changed ?? sizeLine(image)}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
-  const label = `View ${image.name}, ${inboxAttachmentKindLabel(image.kind, image.name, image.media_type)}${changed ? `, ${changed.toLowerCase()}` : ''}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
+  // A gated image says where it stands under its picture, as its tile does.
+  const standing = approvalShown(image);
+  const label = `View ${image.name}, ${inboxAttachmentKindLabel(image.kind, image.name, image.media_type)}${standing ? `, ${APPROVAL_LINE[standing]}` : ''}${changed ? `, ${changed.toLowerCase()}` : ''}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
   const frame = { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
   const item = (
     <button
@@ -202,7 +209,13 @@ function GalleryImage({
       </span>
       <span className="ib-gal-cap">
         <FileName name={image.name} className="ib-nm" />
-        <span className={changed ? 'ib-ch' : 'ib-kd'}>{detail}</span>
+        {standing ? (
+          <span className="ib-kd ib-apv" data-approval={standing}>
+            {APPROVAL_LINE[standing]}
+          </span>
+        ) : (
+          <span className={changed ? 'ib-ch' : 'ib-kd'}>{detail}</span>
+        )}
       </span>
     </button>
   );
@@ -308,10 +321,10 @@ export function AttachmentTiles({
           const text = (
             <span className="ib-att-text">
               <FileName name={attachment.name} className="ib-nm" />
-              {attachment.approval ? (
+              {approvalShown(attachment) ? (
                 // A file the agent asked to approve: where it stands takes the kind line's place (AttachmentApproval).
                 <span className="ib-kd ib-apv" id={detailId} data-approval={attachment.approval}>
-                  {APPROVAL_LINE[attachment.approval]}
+                  {APPROVAL_LINE[attachment.approval!]}
                 </span>
               ) : changed ? (
                 <Tip content={detailLong}>

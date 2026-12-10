@@ -60,7 +60,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createHtmlAssetRegistry } from "./html-assets";
-import { withApprovalStates } from "./inbox-attachment-approval";
+import { listingHash, withApprovalStates } from "./inbox-attachment-approval";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 
 const JSON_HEADERS = {
@@ -342,9 +342,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const comments = store.threadAnnotationLists(threadId);
       return json({
         serverSession,
-        // A changed large file is judged by its stat here and hashed when it is opened.
-        // A file the agent asked to approve says where it stands (inbox-attachment-approval.ts).
-        attachments: withApprovalStates(store, threadId, await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" })))),
+        // A changed large file is judged by its stat here and hashed when it is opened; a file the agent asked to
+        // approve is hashed in full, and says where it stands (inbox-attachment-approval.ts).
+        attachments: withApprovalStates(store, threadId, await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: listingHash(attachment) })))),
         // The images the messages show, captured as files (additive: a reader that does not know it draws nothing extra).
         inline_images: await Promise.all(store.threadInlineImages(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
         annotations: comments.pending,

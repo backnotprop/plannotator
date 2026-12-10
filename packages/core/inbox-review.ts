@@ -248,6 +248,18 @@ export interface InboxAttachmentVerdictRecord {
   comments: number;
 }
 
+/** The window's reply field for a verdict on a file (the Inbox checks the bytes, then records `attachment_verdict`). */
+export interface InboxAttachmentVerdictReply {
+  /** The person's verdict on a file the agent asked to approve (its header's Approve / Send Feedback): the bytes they read. */
+  attachment_verdict?: Pick<InboxAttachmentVerdictRecord, 'attachment_id' | 'sha256' | 'verdict'>;
+}
+
+/** A text file's view (`/view`) with the digest a verdict on the file names. */
+export interface InboxAttachmentViewDigest {
+  /** The digest of exactly these bytes (a verdict on the file names them). Absent from an older Inbox. */
+  content_sha256?: string;
+}
+
 /**
  * The first words of the person's verdict on a file, before their note and their comments (which follow as a
  * reply's file comments do). The agent reads this; the window shows it as the reply.
@@ -320,6 +332,12 @@ export function inboxAttachmentApprovalOf(fact: InboxApprovalFact, currentSha: s
   if (fact.verdict?.verdict !== 'approved') return undefined;
   return fact.newer || (currentSha !== null && currentSha !== fact.verdict.sha256) ? 'approved_earlier' : 'approved';
 }
+
+/**
+ * What the person reads when their verdict answers bytes that are no longer the file's: it changed since they opened
+ * it, or the agent sent a newer version meanwhile (WORDS iii; the refusal is `attachment_version_changed`, 409).
+ */
+export const INBOX_APPROVAL_CHANGED_TEXT = 'The file changed since you opened it. Read this version, then approve.';
 
 /** The send result's line when the agent sends a newer version of a file the person approved before. */
 export function inboxApprovalEarlierSendLine(name: string): string {

@@ -175,6 +175,11 @@ export interface InboxAttachmentState extends InboxAttachment {
   unavailable: InboxAttachmentUnavailable | null;
   /** A file the agent asked to approve: where it stands (absent on every other file, and from an older Inbox). */
   approval?: InboxAttachmentApproval;
+  /**
+   * A `waiting` file the person set aside with Mark read: the thread no longer waits on it and its tile reads as any
+   * file's, but its header still offers Approve and Send Feedback. Absent otherwise, and from an older Inbox.
+   */
+  approval_set_aside?: true;
 }
 
 /** "current", or the sent blob's sha256. */

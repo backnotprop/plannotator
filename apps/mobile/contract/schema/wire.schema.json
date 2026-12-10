@@ -2432,6 +2432,10 @@
           ],
           "x-open": true
         },
+        "approval_set_aside": {
+          "type": "boolean",
+          "const": true
+        },
         "id": {
           "type": "string"
         },

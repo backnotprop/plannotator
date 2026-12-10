@@ -9,7 +9,7 @@ import type { InboxCloudAgentView, InboxCloudPreset, InboxCloudSetup } from '@pl
 import type { InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { inboxCommentPicture, type DecisionDataSummary, type InboxActionOutcome, type InboxAgentFaceChange, type InboxComposeSession, type InboxPriorityBefore, type InboxPullAsk, type InboxPullRiskAuto, type InboxFileContents, type InboxPullDetailsAnswer, type InboxPullDiffAnswer, type InboxPullDiffScope, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewsAnswer, type InboxTidyPlan, type InboxTidyRun, type InboxActivityModel } from '@plannotator/core/inbox-types';
 import type { FaviconStyle } from '@plannotator/core/favicon';
-import type { InboxShowMeTarget } from '@plannotator/core/inbox-review';
+import type { InboxAttachmentVerdictReply, InboxAttachmentViewDigest, InboxShowMeTarget } from '@plannotator/core/inbox-review';
 import type { SystemSetup, SystemSetupAnswer, SystemSetupInput } from '@plannotator/core/inbox-system-setup';
 import type { SystemDrawingAnswer, SystemProjectsAnswer, SystemPullsAnswer } from '@plannotator/core/inbox-system';
 import type { SystemModel } from '@plannotator/system';
@@ -1396,7 +1396,7 @@ export const inboxApi = {
   },
   reply: (
     messageId: string,
-    input: {
+    input: InboxAttachmentVerdictReply & {
       idempotency_key: string;
       words: string;
       /** The picks this reply sends; one on another message of the same session names it (`message_id`). */
@@ -1426,7 +1426,7 @@ export const inboxApi = {
        */
       clear_draft?: string;
       /** The person's verdict on the review this message carries (Approve / Send feedback in the review's header; Code review on). */
-      review_verdict?: 'approved' | 'changes_requested'; /** The person's verdict on a file the agent asked to approve (its header's Approve / Send Feedback): the bytes they read. */ attachment_verdict?: { attachment_id: string; sha256: string; verdict: 'approved' | 'changes_requested' };
+      review_verdict?: 'approved' | 'changes_requested';
       /**
        * The message this reply quotes (approval "inbox-reply-quote"), with the words selected in it and its time as this
        * window shows it: the Inbox writes the lead the agent reads in front of the words.
@@ -2066,13 +2066,13 @@ export interface AttachmentsModel {
 }
 
 /** One version of a file: its text, and for HTML the page as annotate serves it. */
-export interface AttachmentView {
+export interface AttachmentView extends InboxAttachmentViewDigest {
   serverSession: string;
   attachment: InboxAttachmentState;
   /** "current" or the sent version's sha256: the key annotations are stored under. */
   version: string;
   text: string;
-  html: string | null; /** The digest of exactly these bytes (a verdict on the file names them). Absent from an older Inbox. */ content_sha256?: string;
+  html: string | null;
 }
 
 /** A sibling document, as `/linked-page` answers it. */

@@ -13,24 +13,29 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 import type { InboxAttachment, InboxAttachmentState } from "@plannotator/core/inbox-types";
-import { inboxApprovalEarlierSendLine, inboxApprovalReadLine, inboxApprovalWaits, inboxAttachmentApprovalOf } from "@plannotator/core/inbox-review";
+import { INBOX_APPROVAL_CHANGED_TEXT, inboxApprovalEarlierSendLine, inboxApprovalReadLine, inboxApprovalWaits, inboxAttachmentApprovalOf } from "@plannotator/core/inbox-review";
 import { inboxAttachmentCurrentInfo } from "@plannotator/shared/inbox/attachments";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
-/** What the person reads when the file changed after they opened it (WORDS iii). */
-export const INBOX_APPROVAL_CHANGED_TEXT = "The file changed since you opened it. Read this version, then approve.";
+/** What the person reads when the file changed after they opened it (WORDS iii; core, so the store refuses with it too). */
+export { INBOX_APPROVAL_CHANGED_TEXT };
 
 /** The refusal for a verdict that is not the person's own press (an agent's call, a bare local request). */
 export const INBOX_APPROVAL_WINDOW_ONLY_TEXT = "Only the person approves a file, in the Inbox window.";
 
-/** The send's attachment list with `approval` in it (added at the end when missing), and its place there. */
-export function withApprovalPath(attachments: readonly string[] | undefined, approval: unknown): { attachments: string[] | undefined; index: number | null } {
+/**
+ * The send's attachment list with `approval` in it (added at the end when missing), and its place there. `base`: the
+ * folder relative paths resolve against, so `./spec.md` and `spec.md` are one file (attached once).
+ */
+export function withApprovalPath(attachments: readonly string[] | undefined, approval: unknown, base?: string): { attachments: string[] | undefined; index: number | null } {
   if (approval === undefined || approval === null) return { attachments: attachments ? [...attachments] : undefined, index: null };
   if (typeof approval !== "string" || approval.trim() === "") throw new InboxError("validation_error", "approval: one file path, as in attachments.", { field: "approval" });
   const list = [...(attachments ?? [])];
-  const at = list.findIndex((path) => typeof path === "string" && path.trim() === approval.trim());
+  const where = (path: string) => (base && isAbsolute(base) ? resolve(base, path.trim()) : path.trim());
+  const at = list.findIndex((path) => typeof path === "string" && where(path) === where(approval));
   if (at >= 0) return { attachments: list, index: at };
   list.push(approval);
   return { attachments: list, index: list.length - 1 };
@@ -71,10 +76,23 @@ export function withApprovalStates(store: InboxStore, threadId: string, states: 
   return states.map((state) => {
     const fact = facts.find((f) => f.attachment_id === state.id);
     if (!fact) return state;
+    if (!inboxApprovalWaits(fact)) {
+      const approval = inboxAttachmentApprovalOf(fact, state.current?.sha256 ?? null);
+      return approval ? { ...state, approval } : state;
+    }
     // Closed by the archive: it no longer reads as waiting.
-    const open = inboxApprovalWaits(fact) && store.messageAnswerable(fact.message_id);
-    const approval = inboxApprovalWaits(fact) && !open ? undefined : inboxAttachmentApprovalOf(fact, state.current?.sha256 ?? null);    return approval ? { ...state, approval } : state;
+    if (!store.messageAnswerable(fact.message_id)) return state;
+    // Set aside by a Mark read: the tile reads as any file's, the header still takes a verdict (store `approvalOpen`).
+    return store.approvalOpen(fact) ? { ...state, approval: "waiting" } : { ...state, approval: "waiting", approval_set_aside: true };
   });
+}
+
+/**
+ * How a thread's listing hashes a file: in full for one the agent asked to approve, because the person's verdict
+ * names its digest (a changed file over 8 MB is otherwise judged by its stat, which no verdict could ever match).
+ */
+export function listingHash(attachment: InboxAttachment): "always" | "small" {
+  return attachment.needs_approval ? "always" : "small";
 }
 
 /** The send result's line: the agent sent a newer version of a file the person approved an earlier version of. */
@@ -97,14 +115,18 @@ function changedSinceApproved(file: InboxAttachment, sha256: string): boolean {
 }
 const APPROVED_HASH_MAX_BYTES = 8 * 1024 * 1024;
 
-/** read_thread's lines: each gated file that waits, and each latest version whose approval is out of date. */
+/**
+ * read_thread's lines: each gated file that waits (a Mark read after it set it aside: no line, store `approvalOpen`),
+ * and each latest version whose approval is out of date.
+ */
 export function approvalReadLines(store: InboxStore, threadId: string): string[] {
   const lines: string[] = [];
   for (const fact of store.approvalFacts(threadId)) {
     if (fact.newer) continue;
     const message = store.message(fact.message_id);
-    if (!message || !store.messageAnswerable(message.id)) continue;    if (inboxApprovalWaits(fact)) {
-      lines.push(inboxApprovalReadLine(fact.name, "waiting", fact.message_id));
+    if (!message || !store.messageAnswerable(message.id)) continue;
+    if (inboxApprovalWaits(fact)) {
+      if (store.approvalOpen(fact)) lines.push(inboxApprovalReadLine(fact.name, "waiting", fact.message_id));
       continue;
     }
     if (fact.verdict?.verdict !== "approved") continue;
