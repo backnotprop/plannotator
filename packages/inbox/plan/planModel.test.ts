@@ -8,7 +8,7 @@
 import { expect, test } from 'bun:test';
 import { inboxPlanChecklistLine, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { INBOX_STEP_TEXT_MAX, type InboxAnnotationRecord } from '@plannotator/core/inbox-types';
-import { planCommentPlaces, planCommentWords, planDetailParts, planFoldOf, planProgressOf, planProgressWords } from './planModel';
+import { planCarrierOf, planCommentPlaces, planCommentWords, planDetailParts, planFoldOf, planProgressOf, planProgressWords } from './planModel';
 
 const plan = (lines: string[]) => parseInboxPlanBlock([':::plan', 'The plan.', ...lines, ':::'].join('\n'))!;
 const SMALL = plan(['1. Check the import window', '   The import ended by 03:40.', '   ```mermaid', '   flowchart LR', '     A --> B', '   ```', '2. Move the cron entry', '   One line.', '3. Push the sweep', '4. Restore in staging', '5. Update the runbook']);
@@ -53,6 +53,16 @@ test('no marks once the checklist is no longer the plan one to one, or it belong
   expect(planProgressOf(NINE, AUTHOR, [list(['Something else', ...titles.slice(1)], titles.map(() => 'todo'))])).toBeNull();
   expect(planProgressOf(NINE, AUTHOR, [{ ...list(titles, titles.map(() => 'todo')), agent: { host: 'codex', session: 'ses_cc' } }])).toBeNull();
   expect(planProgressWords(null)).toBe('');
+});
+
+test("a Start sent to another session (the author ended): the progress reads that session's checklist, not the author's", () => {
+  const planMsg = { id: 'msg_plan', author: { kind: 'agent', ...AUTHOR } };
+  const start = (to?: { host: string; session: string }) => ({ author: { kind: 'person' }, plan_result: { message_id: 'msg_plan', outcome: 'start' }, ...(to ? { to } : {}) });
+  const picked = { host: 'codex', session: 'ses_b' };
+  expect(planCarrierOf(planMsg, [start(picked)])).toEqual(picked);
+  expect(planProgressOf(NINE, planCarrierOf(planMsg, [start(picked)]), [{ ...list(titles, titles.map(() => 'done')), agent: picked }])).toEqual(titles.map(() => 'done'));
+  expect(planCarrierOf(planMsg, [start()])).toMatchObject(AUTHOR);
+  expect(planCarrierOf(planMsg, [start(AUTHOR)])).toMatchObject(AUTHOR);
 });
 
 test('Needs you lines draw apart from the markdown around them; inside a fence they stay code', () => {

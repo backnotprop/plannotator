@@ -4,7 +4,7 @@
  * tile): the end tells two files apart, so it is what stays.
  */
 import { describe, expect, test } from 'bun:test';
-import { cutNameToFit } from '@plannotator/ui/components/inbox-thread/fileNameFit';
+import { cutNameToFit, fittedNameOf } from '@plannotator/ui/components/inbox-thread/fileNameFit';
 import { splitFileExt, splitFileName } from './components/FileName';
 
 describe('splitFileExt (a narrow tile: the start reads as far as it fits, then the extension)', () => {
@@ -34,6 +34,16 @@ describe('cutNameToFit (a plan tile: the cut drawn as one run, no blank before t
 
   test('a character outside the basic plane is kept or dropped whole', () => {
     expect(cutNameToFit('😀😀😀😀😀😀-notes', '.md', 7 * 7, measure)).toBe('😀😀😀….md');
+  });
+
+  test('a tile sized to its name draws no overlay; only a name the CSS really cuts gets one, measured in the fractional width', () => {
+    // A tile exactly as wide as "passkeys-plan.md" (16 characters, 112.4 px): its box rounds to 112, which once read as cut.
+    expect(fittedNameOf('passkeys-plan', '.md', { cut: false, width: 16 * 7 + 0.4 }, measure)).toBeNull();
+    expect(fittedNameOf('passkeys-plan', '.md', { cut: false, width: 40 }, measure)).toBeNull();
+    expect(fittedNameOf('passkeys-plan', '.md', { cut: true, width: 12 * 7 + 0.6 }, measure)).toBe('passkeys….md');
+    // Cut, but nothing to measure with: the CSS cut shows.
+    expect(fittedNameOf('passkeys-plan', '.md', { cut: true, width: 84 }, null)).toBeNull();
+    expect(fittedNameOf('passkeys-plan', '.md', { cut: true, width: 0 }, measure)).toBeNull();
   });
 });
 

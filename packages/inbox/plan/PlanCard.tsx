@@ -14,7 +14,7 @@ import { whenTime } from '../format';
 import { NO_ANNOTATIONS, noop } from '../thread/helpers';
 import { PlanCardFrame } from './PlanCardFrame';
 import { useSharedPlanThread, type SharedPlanThread } from './planShare';
-import { planCommentPlaces, planCommentWords, planDetailParts, planFiles, planFoldOf, planFoldWords, planFootOf, planProgressOf, planProgressWords, planStatusWords } from './planModel';
+import { planCarrierOf, planCommentPlaces, planCommentWords, planDetailParts, planFiles, planFoldOf, planFoldWords, planFootOf, planProgressOf, planProgressWords, planStatusWords } from './planModel';
 import { StepGlyph, StepsPie } from '../steps/StepsMarks';
 import type { InboxStepStatus } from '@plannotator/core/inbox-types';
 
@@ -88,8 +88,9 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
   const fold = useMemo(() => planFoldOf(plan), [plan]);
   const foldable = fold.steps.flatMap((s, i) => (fold.folds && s.foldable ? [i] : []));
   const [openSteps, setOpenSteps] = useState<ReadonlySet<number>>(() => new Set());
-  // After Start: each step's mark from the author's checklist while it still is the plan's steps (planProgressOf).
-  const progress = useMemo(() => (state.state === 'started' ? planProgressOf(plan, message.author.kind === 'agent' ? message.author : {}, share?.steps ?? []) : null), [state.state, plan, message.author, share?.steps]);
+  // After Start: each step's mark from the checklist of the agent carrying it out (its author, or the one the Start
+  // was sent to) while it still is the plan's steps (planProgressOf).
+  const progress = useMemo(() => (state.state === 'started' ? planProgressOf(plan, planCarrierOf(message, share?.messages ?? []), share?.steps ?? []) : null), [state.state, plan, message, share?.messages, share?.steps]);
   const allOpen = foldable.every((i) => openSteps.has(i));
   const toggleStep = (i: number) =>
     setOpenSteps((current) => {

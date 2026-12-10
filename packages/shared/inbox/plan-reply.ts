@@ -17,7 +17,7 @@ import {
   type InboxPlanOutcome,
   type InboxPlanResult,
 } from "@plannotator/core/inbox-actions";
-import { INBOX_STEP_TEXT_MAX, isInboxNote, type InboxMessage, type InboxSteps } from "@plannotator/core/inbox-types";
+import { INBOX_STEP_TEXT_MAX, isInboxNote, type InboxAddressee, type InboxAuthor, type InboxMessage, type InboxSteps } from "@plannotator/core/inbox-types";
 import type { InboxAnnotationRecord } from "@plannotator/core/inbox-attachments";
 import { InboxError } from "./schema";
 
@@ -29,6 +29,8 @@ export interface PlannedPlanReply {
   lead: string;
   /** The steps to write as the agent's checklist, all todo; null to leave its checklist alone. */
   checklist: { step: string; status: "todo" }[] | null;
+  /** Whose checklist it is: the session the reply goes to (the plan's author, or the one the person picked). */
+  agent: InboxAuthor;
 }
 
 /** The plan's steps as checklist lines (the checklist's own length). */
@@ -55,8 +57,10 @@ export function planPlanReply(input: {
   carried: readonly Pick<InboxAnnotationRecord, "message_id" | "attachment_id" | "message" | "guide">[];
   /** The reply has words or feedback of its own. */
   carriesWords: boolean;
-  /** The agent's checklist in this thread now, by the plan's session. */
+  /** The agent's checklist in this thread now, by session. */
   stepsOf: (session: string) => InboxSteps | null;
+  /** The session the reply goes to (`to`, or a handoff's), when the Send named one. */
+  to?: InboxAddressee | null;
   at: string;
 }): PlannedPlanReply | null {
   const { raw } = input;
@@ -79,8 +83,13 @@ export function planPlanReply(input: {
   if (kind === "send_back" && comments === 0 && !input.carriesWords) throw new InboxError("validation_error", INBOX_PLAN_REFUSALS.nothing, { field: "plan" });
   const starts = kind !== "send_back";
   const lines = planChecklistSteps(plan.steps.map((s) => s.title));
+  // Start sent to another session (the person picked it, the plan's author ended): that session carries the plan out,
+  // so the checklist is its own (its step updates are written under its session) and its lead names it the plan.
+  const to = input.to?.session;
+  const picked = !!to && message.author.kind === "agent" && to !== message.author.session;
+  const agent: InboxAuthor = picked ? ([...input.thread].reverse().find((m) => m.author.kind === "agent" && m.author.session === to)?.author ?? { kind: "agent", host: input.to!.host ?? null, session: to, name: null }) : message.author;
   // The agent's own list in this thread with other steps is its own: Start leaves it alone.
-  const steps = message.author.kind === "agent" && message.author.session ? input.stepsOf(message.author.session) : null;
+  const steps = agent.kind === "agent" && agent.session ? input.stepsOf(agent.session) : null;
   const had = (steps?.steps ?? []).map((s) => s.step);
   const same = had.length === lines.length && had.every((step, i) => step === lines[i]);
   const checklist = starts && (had.length === 0 || same) ? lines.map((step) => ({ step, status: "todo" as const })) : null;
@@ -92,6 +101,6 @@ export function planPlanReply(input: {
     ...(starts ? { checklist: checklist !== null } : {}),
     at: input.at,
   };
-  const lead = inboxPlanReplyLead({ outcome: kind, message_id: message.id, version: state.version, comments, steps: lines.length, checklist: checklist !== null });
-  return { plan: message, result, lead, checklist };
+  const lead = inboxPlanReplyLead({ outcome: kind, message_id: message.id, version: state.version, comments, steps: lines.length, checklist: checklist !== null, picked });
+  return { plan: message, result, lead, checklist, agent };
 }

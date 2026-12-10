@@ -128,7 +128,7 @@ test.skipIf(!hasDom)("the plan's agent session ended: Start offers the choice of
   expect(document.querySelector('[data-recipient-list]')).not.toBeNull();
   // A live session picked, the Send that follows carries the Start there.
   act(() => document.querySelector<HTMLButtonElement>('[data-recipient-row="ses_other"] .ib-rpick-name')!.click());
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => text(b) === 'Send')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-reply-send]')!.click());
   await settle();
   expect(posted).toHaveLength(1);
   expect(posted[0]!.body).toMatchObject({ plan: { outcome: 'start', message_id: PLAN_ID }, to: { session: 'ses_other' } });

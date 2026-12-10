@@ -6080,7 +6080,7 @@ export class InboxStore {
     const stagedActions = this.planStagedActions(message, input.actions);
     // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts): checked before anything is written. The
     // plan is the message `plan.message_id` names: the reply may answer a later message of the plan's session.
-    const planReply = planPlanReply({ raw: input.plan, message, thread: this.threadMessages(message.thread_id), carried, carriesWords: words.trim() !== "" || feedback !== "", stepsOf: (session) => this.stepsOf(message.thread_id, session), at: this.now().toISOString() });
+    const planReply = planPlanReply({ raw: input.plan, message, thread: this.threadMessages(message.thread_id), carried, carriesWords: words.trim() !== "" || feedback !== "", stepsOf: (session) => this.stepsOf(message.thread_id, session), to: input.handoff?.to ?? input.to, at: this.now().toISOString() });
     if (!planReply && plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
       // A Send meant only to skip, whose questions closed meanwhile
       // (answered, replaced, a Mark read), or only to carry action items that left the draft meanwhile
@@ -6247,8 +6247,8 @@ export class InboxStore {
       throw error;
     }
     this.endSnooze(message.thread_id);
-    // Start: the plan's steps become the agent's checklist in this thread (all todo; the agent marks them as it works).
-    if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: planReply.plan.author, steps: planReply.checklist });
+    // Start: the plan's steps become the checklist of the agent the reply goes to (all todo; it marks them as it works).
+    if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: planReply.agent, steps: planReply.checklist });
     // The person's words as typed: never the picks, the action items or the feedback the Send adds.
     if (input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
     return { reply, questions: this.questionsOf(message.id), replayed: false };

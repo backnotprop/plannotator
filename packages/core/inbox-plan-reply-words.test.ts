@@ -65,6 +65,11 @@ test("the person's own bubble draws what they did in place of the agent's lead l
   expect(inboxPlanShownBody(plain)).toBe("Go ahead.");
 });
 
+test("a one-step plan started by a picked session: the checklist sentence is singular", () => {
+  const lead = inboxPlanReplyLead({ outcome: "start", message_id: PLAN_ID, version: 2, comments: 0, steps: 1, checklist: true, picked: true });
+  expect(lead).toBe(`The person started the plan in message ${PLAN_ID} (version 2) and picked you to carry it out: go ahead. Its step is now this thread's checklist: update it as you work.`);
+});
+
 test("a Send back with words and no comment says it came back with a note, never with 0 comments", () => {
   const lead = inboxPlanReplyLead({ outcome: "send_back", message_id: PLAN_ID, version: 1, comments: 0, steps: 5, checklist: false });
   expect(lead).toBe(`The person sent your plan (message ${PLAN_ID}, version 1) back with a note, below. Don't start: change the plan and send a new version as a :::plan block.`);

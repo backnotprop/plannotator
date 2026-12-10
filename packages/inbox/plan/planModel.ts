@@ -114,6 +114,16 @@ export function planProgressOf(plan: ParsedInboxPlan, author: { host?: string | 
   return list.steps.map((s) => s.status);
 }
 
+/**
+ * Whose checklist a started plan's progress reads: the session the person's Start went to (`to`, picked in the
+ * recipient list when the plan's author had ended; the store writes the checklist there), else the plan's author.
+ */
+export function planCarrierOf(plan: { id: string; author: { kind: string; host?: string | null; session?: string | null } }, messages: readonly { author: { kind: string }; to?: { host?: string | null; session: string } | null; plan_result?: { message_id: string; outcome: string } | null }[]): { host?: string | null; session?: string | null } {
+  const start = messages.find((m) => m.author.kind === 'person' && m.plan_result?.message_id === plan.id && m.plan_result.outcome !== 'send_back');
+  if (start?.to && start.to.session !== plan.author.session) return start.to;
+  return plan.author.kind === 'agent' ? plan.author : {};
+}
+
 /** The band's progress after Start: " · step 4 of 9" (the first step not done or dropped), " · done", or "" with no marks. */
 export function planProgressWords(progress: readonly InboxStepStatus[] | null): string {
   if (!progress || progress.length === 0) return '';

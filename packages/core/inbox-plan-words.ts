@@ -16,13 +16,18 @@ const commentsWord = (n: number) => `${n} comment${n === 1 ? "" : "s"}`;
 
 /**
  * The lead line of the person's reply to a plan (the store writes it first, before any comments the reply carries,
- * which follow as comments on a message or a file always do).
+ * which follow as comments on a message or a file always do). `picked`: a Start sent to a session other than the
+ * plan's author (the person picked it in the recipient list): the plan is named as the plan, not as "your plan".
  */
-export function inboxPlanReplyLead(input: { outcome: InboxPlanOutcome; message_id: string; version: number; comments: number; steps: number; checklist: boolean }): string {
+export function inboxPlanReplyLead(input: { outcome: InboxPlanOutcome; message_id: string; version: number; comments: number; steps: number; checklist: boolean; picked?: boolean }): string {
   const plan = named(input.message_id, input.version);
   const checklist = input.checklist
     ? ` Its ${input.steps === 1 ? "step is" : `${input.steps} steps are`} now this thread's checklist: update ${input.steps === 1 ? "it" : "them"} as you work.`
     : "";
+  if (input.picked && input.outcome !== "send_back") {
+    const also = input.outcome === "start_anyway" && input.comments > 0 ? `, and take their ${commentsWord(input.comments)} below into account` : "";
+    return `The person started the plan in message ${input.message_id} (version ${input.version}) and picked you to carry it out: go ahead${also}.${checklist}`;
+  }
   if (input.outcome === "send_back") {
     // With no comment, the person's own words below are what they sent it back with.
     const what = input.comments > 0 ? commentsWord(input.comments) : "a note";

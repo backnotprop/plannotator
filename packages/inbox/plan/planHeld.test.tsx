@@ -102,7 +102,7 @@ const start = async () => {
   await settle();
 };
 const send = async () => {
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => text(b) === 'Send')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-reply-send]')!.click());
   await settle();
 };
 /** Opens the reply box when it is closed, and types into it. */
@@ -142,6 +142,21 @@ test.skipIf(!hasDom)('Start opens the list, the person closes it: a later Send o
   await send();
   expect(posted).toHaveLength(2);
   expect(posted[1]).toMatchObject({ plan: { outcome: 'start', message_id: PLAN_ID }, to: { session: 'ses_other' } });
+});
+
+test.skipIf(!hasDom)('words already in the box, Start opens the list, Escape closes it: a Send of those same words carries no Start', async () => {
+  sessions = ENDED;
+  await render([ROOT, PLAN]);
+  await type('Use staging first.');
+  await start();
+  expect(list()).not.toBeNull();
+  await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await settle();
+  expect(list()).toBeNull();
+  await send();
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({ words: 'Use staging first.' });
+  expect(posted[0]!.plan).toBeUndefined();
 });
 
 test.skipIf(!hasDom)('a Start the server refused is not sent again by a later reply', async () => {

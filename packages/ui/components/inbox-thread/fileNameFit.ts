@@ -24,6 +24,16 @@ export function cutNameToFit(stem: string, ext: string, width: number, measure: 
   return at(low);
 }
 
+/**
+ * What the overlay draws: null (no overlay, the CSS parts show) unless the CSS cut is really in effect (`cut`: the
+ * start part's text overflows its box) and the name can be measured; else the name as it fits in the box's own width
+ * (fractional, never rounded down: a name exactly as wide as its tile is whole). Half a pixel spare: a canvas's width
+ * can round apart from the page's by a fraction.
+ */
+export function fittedNameOf(stem: string, ext: string, box: { cut: boolean; width: number }, measure: ((text: string) => number) | null): string | null {
+  return box.cut && measure && box.width > 0 ? cutNameToFit(stem, ext, box.width - 0.5, measure) : null;
+}
+
 let canvas: HTMLCanvasElement | null = null;
 
 /** The element's font, as a canvas reads it; null where the page cannot measure (no canvas). */
@@ -46,9 +56,10 @@ export function useFittedName(ref: RefObject<HTMLElement | null>, on: boolean, s
     const el = ref.current;
     if (!on || !el) return void setFitted(null);
     const fit = () => {
-      const measure = measurer(el);
-      // Half a pixel spare: a canvas's width can round apart from the page's by a fraction.
-      setFitted(measure && el.clientWidth > 0 ? cutNameToFit(stem, ext, el.clientWidth - 0.5, measure) : null);
+      // The start part keeps its layout under the overlay (visibility only), so this reads the CSS cut either way.
+      const start = el.querySelector<HTMLElement>('.ib-fname-h');
+      const cut = !!start && start.scrollWidth > start.clientWidth;
+      setFitted(fittedNameOf(stem, ext, { cut, width: el.getBoundingClientRect().width }, cut ? measurer(el) : null));
     };
     fit();
     let live = true;
