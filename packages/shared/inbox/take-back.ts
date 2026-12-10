@@ -16,7 +16,8 @@ export function inboxTakeBackRefusal(message: InboxMessage, facts: { comments: b
   if (message.author.kind !== "person" || isInboxNote(message) || (message.reask?.length ?? 0) > 0) return "Only your own reply or message can be taken back.";
   // A saved reply's Resume not taken yet (starting, or failed) leaves it the saved reply it was: it can be taken back.
   if (message.launch && !inboxSavedResume(message.launch)) return "The first message of a session started from the Inbox can't be taken back.";
-  if (message.handoff || message.review_verdict || message.guide || facts.comments) return "Only a message of words and files can be taken back.";
+  // A plan's Start or Send back (`plan_result`) is not taken back: Start already wrote the agent's checklist.
+  if (message.handoff || message.review_verdict || message.plan_result || message.guide || facts.comments) return "Only a message of words and files can be taken back.";
   if (message.id === message.thread_id && !facts.loneRoot) return "Take back the later messages of this thread first.";
   return null;
 }

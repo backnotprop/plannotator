@@ -79,6 +79,7 @@ import { outboxLine } from '../machines';
 import { OutboxStateLine } from './HeldWrites';
 import { guideReviewImages } from '../reviewImages';
 import { agentName, whenTime } from '../format';
+import { useThreadAuthorName } from '../thread/authorNameContext';
 import { Icon } from '../icons';
 import { useNarrowerThan } from '../narrower';
 import { usePhone } from '../phone';
@@ -406,7 +407,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
     else body?.scrollTo({ top: 0 });
   };
 
-  const author = agentName(message.author);
+  const author = useThreadAuthorName(thread.thread_id)(message) ?? agentName(message.author); // as the thread names it
   // Whether the thread's owner can take a question now: the review's Ask on selected lines shows only then.
   const canAsk = useCanAsk(thread.thread_id, !readOnly && isReview);
   // Context notes (approval "inbox-context-notes"): the guide's and the thread agent's `:::note` blocks, each a row
