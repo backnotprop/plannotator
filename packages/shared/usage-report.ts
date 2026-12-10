@@ -655,9 +655,19 @@ async function pruneUsage(dataDir: string, now: number): Promise<void> {
   }
 }
 
-/** The Worker refused this report for good (its body is wrong for it): drop it and go on. A 404 (not deployed), 408 or 429 is not. */
+/** The Worker refused this report for good (its body is wrong for it): drop it and go on. A 400, 404 (not deployed), 408 or 429 is not. */
 function refused(status: number): boolean {
-  return status >= 400 && status < 500 && status !== 404 && status !== 408 && status !== 429;
+  return status > 400 && status < 500 && status !== 404 && status !== 408 && status !== 429;
+}
+
+/**
+ * The Worker did not take this report, but may later: a `400` is what a Worker answers to a report version it does not
+ * know yet (a release that reached people before the Worker learned its version) or to a day its clock says is not over.
+ * The report is kept and the next one goes; it is tried again at the next day's check (one try a day: `tried`) until it
+ * is USAGE_MAX_DAYS_BACK days old and pruned, so a body that is wrong for good costs at most a try a day for a week.
+ */
+function notYet(status: number): boolean {
+  return status === 400;
 }
 
 /** Remove the day files whose noted groups are all sent, under the write lock (a flush cannot bring one back half-written). */
@@ -681,8 +691,9 @@ async function removeDoneDays(dataDir: string, state: UsageState, days: string[]
  * report (one per past day and group), oldest first. After each report the
  * state says it is sent (atomically), so a process that dies after a 2xx
  * never sends that report again. A report the Worker refuses for good is
- * dropped and the next one goes; a 404, 5xx, timeout or no network stops the
- * check, and the rest wait for tomorrow. One sender at a time (send.lock).
+ * dropped and the next one goes; a 400 keeps that report for the next day's
+ * check (up to USAGE_MAX_DAYS_BACK days) and the next one goes; a 404, 5xx,
+ * timeout or no network stops the check, and the rest wait for tomorrow. One sender at a time (send.lock).
  * Never throws.
  */
 export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheckResult> {
@@ -730,6 +741,11 @@ export async function checkUsageReport(deps: UsageCheckDeps): Promise<UsageCheck
         // Lost the lock while waiting (paused past the stale time): the new holder owns the state now.
         if (!(await refreshUsageLock(lock))) break;
         const ok = status >= 200 && status < 300;
+        if (notYet(status)) {
+          // Kept, not marked sent: tomorrow's check tries it again (notYet).
+          if (result === "nothing") result = "failed";
+          continue;
+        }
         if (!ok && !refused(status)) {
           result = "failed";
           break;

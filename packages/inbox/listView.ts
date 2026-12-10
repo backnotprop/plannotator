@@ -24,6 +24,7 @@ import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannota
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
 import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
+import { countListViewSwitched } from './listUsage';
 
 export type ListView = 'grouped' | 'list' | 'agents';
 
@@ -57,6 +58,8 @@ const read = (): ListView => (current ??= readListView());
 
 /** Remember the choice for every list on the page; Grouped removes the cookie. */
 export function writeListView(view: ListView): void {
+  // The anonymous usage totals (listUsage.ts): that the view was switched, never to or from what.
+  if ((current ?? readListView()) !== view) countListViewSwitched();
   try {
     if (view !== 'grouped') storage.setItem(LIST_VIEW_COOKIE, view);
     else storage.removeItem(LIST_VIEW_COOKIE);

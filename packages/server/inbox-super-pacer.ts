@@ -18,6 +18,7 @@ export interface PacedSingleEmission {
   super_thread_id: string;
   event: InboxSuperIncomingEvent;
   count: number;
+  fallback_reason?: string;
 }
 
 export interface PacedDigestEmission {
@@ -122,7 +123,13 @@ export function createSuperPacer(deps: {
       bucket.delete(key);
       if (bucket.size === 0) buckets.delete(superId);
       else rrOrder.push(superId);
-      return { kind: "single", super_thread_id: superId, event: item.event, count: item.count };
+      return {
+        kind: "single",
+        super_thread_id: superId,
+        event: item.event,
+        count: item.count,
+        ...(item.fallback_reason ? { fallback_reason: item.fallback_reason } : {}),
+      };
     }
     return null;
   };
@@ -222,18 +229,19 @@ export function createSuperPacer(deps: {
       }
       let coalesced = 0;
       let mutated = false;
-      for (const { event, count } of entries) {
+      for (const { event, count, fallback_reason } of entries) {
         const existing = bucket.get(event.external_key);
         if (existing) {
           const sameVersion = (existing.event.version ?? existing.event.occurred_at) === (event.version ?? event.occurred_at);
           if (!sameVersion) {
             existing.event = event;
             existing.count += count;
+            if (fallback_reason) existing.fallback_reason = fallback_reason;
             mutated = true;
           }
           coalesced += 1;
         } else {
-          bucket.set(event.external_key, { event, count });
+          bucket.set(event.external_key, { event, count, ...(fallback_reason ? { fallback_reason } : {}) });
           mutated = true;
         }
       }
