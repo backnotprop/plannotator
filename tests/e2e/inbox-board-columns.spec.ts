@@ -104,13 +104,19 @@ test('Edit columns: the five, a rename and a new In progress column saved as the
   await progress.fill('Specification');
   await progress.press('Enter');
   await dialog(page).locator('[data-column-new]').click();
-  const fresh = dialog(page).locator('[data-column-row]').last();
+  // A new column goes at the end. Held by its id: once it moves up, the last row is Done.
+  const id = await dialog(page).locator('[data-column-row]').last().getAttribute('data-column-row');
+  expect(id).toMatch(/^col_/);
+  const fresh = dialog(page).locator(`[data-column-row="${id}"]`);
   await expect(fresh.locator('[data-column-name]')).toBeFocused();
   await fresh.locator('[data-column-name]').fill('Implementation');
   await fresh.locator('[data-column-name]').press('Enter');
   // Move it up to sit after Specification.
   await fresh.locator('[data-column-move="up"]').click();
   await fresh.locator('[data-column-move="up"]').click();
+  // The editor's list reads as the Board will.
+  const names = () => dialog(page).locator('[data-column-name]').evaluateAll((fields) => fields.map((f) => (f as HTMLInputElement).value));
+  await expect.poll(names).toEqual(['Backlog', 'Todo', 'Specification', 'Implementation', 'In review', 'Done']);
   await dialog(page).locator('[data-columns-done]').click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.locator('.ib-bhead [data-tidy-menu]')).toBeFocused();

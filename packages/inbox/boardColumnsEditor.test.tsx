@@ -61,6 +61,26 @@ test.if(hasDom)('⋮ → Edit columns opens the five; a rename, a reorder and Ne
   expect($('[data-columns-restore]')!.hasAttribute('disabled')).toBe(false);
 });
 
+test.if(hasDom)('a new column goes at the end; its Move up, pressed twice, puts it after In progress, and the Board draws the editor’s order', async () => {
+  await openEditor();
+  click($('[data-column-new]')!);
+  await wait(20);
+  const id = (saved().at(-1)!.columns as { id: string }[]).at(-1)!.id;
+  expect(rows()).toEqual(['Backlog', 'Todo', 'In progress', 'In review', 'Done', 'New column']);
+  await rename(id, 'Implementation');
+  click($(`[data-column-row="${id}"] [data-column-move="up"]`)!);
+  await wait(20);
+  // Focus follows the row, so pressing again moves the same column (not Done, now last).
+  expectFocusOn($(`[data-column-row="${id}"] [data-column-move="up"]`));
+  click(document.activeElement as HTMLElement);
+  await wait(20);
+  const order = ['Backlog', 'Todo', 'In progress', 'Implementation', 'In review', 'Done'];
+  expect([rows(), lastNames()]).toEqual([order, order]);
+  click($('[data-columns-done]')!);
+  await wait(20);
+  expect($$('.ib-blanes .ib-lane-l').map((lane) => lane.textContent)).toEqual(order);
+});
+
 test.if(hasDom)('the only column of a state can neither go nor count as another: a plain line, nothing sent', async () => {
   await openEditor();
   click($('[data-column-row="done"] [data-column-delete]')!);
