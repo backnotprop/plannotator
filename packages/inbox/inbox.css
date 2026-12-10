@@ -2028,9 +2028,6 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .ib-prow .ib-l { font-size: var(--ib-fs-14, 14px); font-weight: 500; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--foreground); }
 .ib-prow .ib-desc { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); line-height: 1.45; overflow-wrap: anywhere; }
 .ib-prow .ib-desc a { color: var(--primary); text-decoration: none; }
-/* Settings → About → Privacy → See what's sent: the usage report, as sent (AboutUsage.tsx). */
-[data-usage-report] { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-.ib-usage-report { margin: 0; font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); line-height: 1.5; color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ib-prow .ib-desc a:hover { text-decoration: underline; }
 .ib-prow .ib-desc code, .ib-sframe code { font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); color: var(--foreground); }
 /* Bro mode's command (the owner, 2026-11-08) moves to the next line whole, never split at its hyphen. */

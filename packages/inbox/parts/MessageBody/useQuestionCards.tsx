@@ -1,5 +1,5 @@
 /** MessageBody's cards (parts/MessageBody/MessageBody.tsx). */
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useContext, useMemo, useRef } from 'react';
 import type { Block } from '@plannotator/ui/types';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
@@ -7,6 +7,7 @@ import { ContextNoteChip } from '../../contextNotes/ContextNotes';
 import { rangeWord } from '../../contextNotes/model';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { IndexedQuestion, QuestionStatus } from '@plannotator/core/question-block';
+import { DontAskFooterEnd } from '../../components/DontAsk';
 import { TryPrototypeTab } from '../../components/PrototypeWindow';
 import { prototypePageCount } from '../../prototypes';
 import type { MessageBodyProps } from './types';
@@ -45,7 +46,16 @@ export function useQuestionCards({
   // memoized callback, a listener) holds this render's scope, so none names them directly: they are read through
   // refs. Else each message drawn after a re-read pinned that read's whole thread view (#2948, a window left open
   // on a busy thread grew without end).
-  const { renderFooter, acceptBehavior } = useAcceptedUndo(message, readOnly, answers, footerFor);
+  const { renderFooter: statusFooter, acceptBehavior } = useAcceptedUndo(message, readOnly, answers, footerFor);
+  // "Don't ask again" (components/DontAsk.tsx, around this body): its Cancel and Add rule take the status's place
+  // while its field is open.
+  const footerEnd = useContext(DontAskFooterEnd);
+  const footerEndRef = useRef(footerEnd);
+  footerEndRef.current = footerEnd;
+  const renderFooter = useCallback(
+    (question: IndexedQuestion) => footerEndRef.current?.(question.question.key) ?? statusFooter(question),
+    [statusFooter, footerEnd],
+  );
   // Replaced questions: the host's Quiet card in place of the answer card, and
   // the newer card's "Replaces …" line. Kept stable across renders.
   const replacedRef = useRef(renderReplacedCard);

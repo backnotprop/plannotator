@@ -1,4 +1,5 @@
 import { QuestionOtherToolsContext } from '../QuestionOtherTools';
+import { QuestionFootContext } from '../QuestionFoot';
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   canonicalQuestionAnswer,
@@ -519,6 +520,12 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const afterChoices = question.kind === 'text' ? null : renderAfterChoices?.(indexed);
   const hasAfterChoices = afterChoices !== null && afterChoices !== undefined && afterChoices !== false;
   const hasHostFooter = hostFooter !== null && hostFooter !== undefined && hostFooter !== false;
+  // The host's own foot parts (QuestionFoot.tsx); none without a provider.
+  const footTools = useContext(QuestionFootContext);
+  const drawn = (node: React.ReactNode) => (node === null || node === undefined || node === false ? null : node);
+  const footStart = drawn(footTools?.start?.(indexed, answer));
+  const footAbove = drawn(footTools?.above?.(indexed, answer));
+  const footBelow = drawn(footTools?.below?.(indexed, answer));
   const uid = useId().replace(/:/g, '');
   const tradeoffsId = `q-tradeoffs-${uid}`;
   const promptId = `q-prompt-${uid}`;
@@ -1068,7 +1075,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </span>
       </div>
 
-      <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" data-question-part="prompt">
+      {/* The card's words take their own direction (`dir="auto"`: Hebrew or Arabic from the right); its frame does not. */}
+      <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
         {inline(question.prompt)}
       </p>
       {/* A grouped card keeps the agent's context right under the question (the owner, 2026-12-09), then what rides on it. */}
@@ -1120,6 +1128,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
               skipped && 'opacity-55',
             )}
             aria-labelledby={promptId}
+            dir="auto"
             placeholder={readOnly ? '' : 'Type your answer…'}
             value={answer?.text ?? ''}
             onChange={(e) => setText(e.target.value)}
@@ -1200,7 +1209,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                       disabled={readOnly}
                       aria-describedby={[hasChange ? choiceChangeId(choiceIndex) : null, describedByWhy(choice.label)].filter(Boolean).join(' ') || undefined}
                     />
-                    <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
+                    <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" dir="auto" data-question-part="choice">
                       <span className="font-[550]">{inline(choice.label)}</span>
                       {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt === choice.label ? '' : choice.image.alt, choice.label)}</>}
                       {choice.description && (
@@ -1246,7 +1255,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   disabled={readOnly}
                   aria-describedby={describedByWhy(SUGGESTION_ROW) ?? undefined}
                 />
-                <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
+                <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" dir="auto" data-question-part="choice">
                   <span className="font-[550]">{inline(question.suggestedText!)}</span>
                   {' '}<Tag tone="rec">Recommended</Tag>
                 </span>
@@ -1286,6 +1295,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   }}
                   onBlur={() => setOtherFocused(false)}
                   disabled={readOnly}
+                  dir="auto"
                   placeholder={readOnly ? '' : 'Other…'}
                   aria-label={number > 0 ? `Other answer to question ${number}` : 'Other answer'}
                   data-question-other=""
@@ -1309,8 +1319,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {question.why && reasoningUnder === null && (grouped ? (
         <div className="mt-2"><QuestionWhyLine why={question.why} inline={inline} label={whyLabel} /></div>
       ) : (
-        <p className="m-0 mt-2 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-part="why">
-          <span className="font-semibold text-foreground/85">{whyLabel}</span>{' '}
+        // The reason's own words set the direction: the "Why" label has a `dir` of its own, which keeps it out.
+        <p className="m-0 mt-2 text-[12.5px] leading-[1.45] text-muted-foreground" dir="auto" data-question-part="why">
+          <span className="font-semibold text-foreground/85" dir="auto">{whyLabel}</span>{' '}
           {inline(question.why)}
         </p>
       ))}
@@ -1405,6 +1416,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             ref={noteRef}
             className="annotation-exclude block min-h-[54px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring"
             aria-labelledby={noteLabelId}
+            dir="auto"
             placeholder="Context for the agent…"
             value={answer?.note ?? ''}
             onChange={(e) => setNote(e.target.value)}
@@ -1413,7 +1425,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </div>
       )}
 
-      {(!readOnly || hasHostFooter) && (
+      {footAbove}
+      {(!readOnly || hasHostFooter || footStart !== null) && (
         <div
           className="annotation-exclude select-none mt-2 flex flex-wrap items-center gap-1 pointer-coarse:gap-y-5 border-t border-border/55 pt-1.5"
           data-pinpoint-ignore=""
@@ -1447,6 +1460,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
               {skipped ? 'Unskip' : 'Skip'}
             </button>
           )}
+          {footStart}
           {/* Plannotator's own footer (no host actions, no save bar) keeps the
               Accept button as the one right-aligned item. */}
           {!hasHostFooter && !dirty ? (
@@ -1496,6 +1510,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           )}
         </div>
       )}
+      {footBelow}
     </fieldset>
   );
 };

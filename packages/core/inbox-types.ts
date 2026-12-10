@@ -2042,6 +2042,8 @@ export interface InboxQuestionRecord {
    * written before this field).
    */
   attachment?: InboxQuestionAttachment | null;
+  /** The person's "Don't ask again" (`InboxDontAsk`). Absent or null: not ticked (every record written before it). */
+  dont_ask?: InboxDontAsk | null;
 }
 
 /**
@@ -2197,6 +2199,21 @@ export interface InboxQuestion extends InboxQuestionContract {
   action_result?: InboxActionResult | null;
   /** A question inside an attached Markdown file (`InboxQuestionRecord.attachment`). Absent: a question of the body, or an older Inbox. */
   attachment?: InboxQuestionAttachment | null;
+  /** The person's "Don't ask again" on this question (`InboxQuestionRecord.dont_ask`). Absent or null: not ticked. */
+  dont_ask?: InboxDontAsk | null;
+}
+
+/**
+ * "Don't ask again" on an answered question card: the person does not want to be asked this kind of question again.
+ * `reply_id` is the person's reply (or note) that told the asking agent, null while the tick waits in the draft;
+ * the agent's `add_rule` with that reply's id saves one rule, once. `rule` is the line added to the person's
+ * "Rules for your agents" (by the agent, or written by the person), with the rule slots it went into, so Undo
+ * takes it out of exactly those.
+ */
+export interface InboxDontAsk {
+  at: string;
+  reply_id: string | null;
+  rule: { text: string; by: "agent" | "person"; at: string; slots: ("shared" | InboxPromptHost)[] } | null;
 }
 
 /**
