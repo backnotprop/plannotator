@@ -10,6 +10,8 @@ name: Inbox Pi connection
 # Inbox server, its store or the connection contract could have changed.
 
 on:
+  # The heavy run (heavy.yml) calls it, with every other heavy suite.
+  workflow_call:
   pull_request:
     branches:
       - main
