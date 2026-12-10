@@ -1,0 +1,3 @@
+/* Settings → Inbox assistant: Runs as is the routine editor's foot (scheduled.css .st-foot); here it is a row of the
+   card, which already draws the line between rows, so the foot's own rule and gap go. */
+[data-assistant-runs-as] .st-foot { margin: 0 -6px; padding-top: 0; border-top: 0; }

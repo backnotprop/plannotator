@@ -505,6 +505,12 @@ export const INBOX_DECISION_ASK_BLOCK = [
   INBOX_DECISION_ASK_CLOSE,
 ].join("\n");
 
+/**
+ * The host a message the Inbox assistant could not place is addressed to (server inbox-assistant-wire.ts): no session
+ * ever takes it, so it waits for the person, who sends it on with Send to another session.
+ */
+export const INBOX_ASSISTANT_WAITING_HOST = "inbox-assistant";
+
 export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "claude-code": "Claude Code",
   claude: "Claude Code",
@@ -555,7 +561,8 @@ export function inboxAgentRuntimeOf(host: string | null | undefined, pluginHost:
  */
 export function inboxHostName(host: string, runtime?: unknown): string {
   const id = inboxAgentRuntimeOf(host, runtime) ?? host;
-  return INBOX_HOST_NAMES[id] ?? host;
+  // Not an agent (so not in INBOX_HOST_NAMES, every agent's name): the Inbox assistant's could-not-place threads.
+  return INBOX_HOST_NAMES[id] ?? (id === INBOX_ASSISTANT_WAITING_HOST ? "Inbox assistant" : host);
 }
 
 /** An agent's own name that its host alone would not give ("Oh My Pi" on a `pi` session): the window shows that name. */
@@ -748,6 +755,12 @@ export interface InboxMessage {
    * field so a client that predates the kind still names it, never "You".
    */
   coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" };
+  /**
+   * The person's own message, placed by the Inbox assistant (experimental switch `assistant`, server
+   * inbox-assistant-router.ts): `placed` true, it went where the assistant chose, for `why`; false, the assistant could
+   * not place it (`why` says what went wrong) and it waits for the person. The body is the person's, as they wrote it.
+   */
+  routed_by?: { why: string; placed: boolean };
   /**
    * On the Inbox's note to an agent whose questions another session moved
    * (resolve_message's `moved_to`, the owner 2026-11-21: "The Inbox tells it,

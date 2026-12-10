@@ -42,6 +42,7 @@ import { ScheduledSettingsRow } from '../scheduled/SettingsRow';
 import { SwarmSettingsRow } from '../swarm/SwarmSettingsRow';
 import { ThreadPaneSettingsRow } from '../threadPane/ThreadPaneSettingsRow';
 import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
+import { AssistantSettings } from '../assistant/AssistantSettings';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
@@ -645,6 +646,8 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
+      {/* The Inbox assistant (assistant/AssistantSettings.tsx): only while its experimental switch is on. */}
+      <AssistantSettings />
       {gridRow && experimental?.grid && (
         // Deprecated (the owner, 2026-12-08: "Grid should move to a deprecated experimental column"): the switches of
         // features planned for removal, after Experimental. Grid works as before; only its row moved here.

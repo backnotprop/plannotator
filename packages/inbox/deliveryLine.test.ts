@@ -95,6 +95,13 @@ describe('the line under a sent reply', () => {
     expect(deliveryLine({ ...base, undelivered: { host: 'Pi' } }).state).toBe('undelivered');
   });
 
+  test('a message the Inbox assistant could not place waits for the person, never for a session to be resumed', () => {
+    const line = deliveryLine({ ...base, name: 'Inbox assistant', undelivered: { host: 'Inbox assistant', assistant: true } });
+    expect(line.state).toBe('undelivered');
+    expect(line.text).not.toContain('resumed');
+    expect(line.text).not.toContain('session stopped');
+  });
+
   test("the Sent row: queued for a waking agent, saved for one that reads the thread (and from an older Inbox)", () => {
     expect(sentRowLine('Pi', true)).toBe('Queued for Pi; it gets this as its next turn.');
     expect(sentRowLine('Codex', false)).toBe('Saved for Codex. It sees it when it next reads this thread.');
