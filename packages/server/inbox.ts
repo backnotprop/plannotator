@@ -83,6 +83,8 @@ import {
   isT3ThreadId,
   INBOX_ANTIGRAVITY_HOST,
   INBOX_ANTIGRAVITY_NAME,
+  INBOX_MUSE_HOST,
+  INBOX_MUSE_NAME,
   INBOX_ANTIGRAVITY_LINK_COMMAND,
   antigravityConversationOfCall,
   INBOX_MCP_WAKING_HOSTS,
@@ -2122,7 +2124,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       (await t3Wake.wakes(host, session)) ||
       (await antigravityWake.wakes(host, session, meta)) ||
       vibeWake.wakes(host, session) ||
-      antigravityStartedWake.wakes(host, session),
+      antigravityStartedWake.wakes(host, session) ||
+      museStartedWake.wakes(host, session),
     // An agy CLI conversation not handed over yet is told how, by the same rule as the person's line (`linkCommandOf`).
     antigravityLinkNeeded: (conversation, meta) => antigravityWake.linkNeeded(conversation, meta),
     bridgePolls: (host, session) => pollingWakeHost(host) && live.pollsNow(host, session),
@@ -5686,12 +5689,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread has no connection that polls: it is there until Codex says its thread is gone.
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
-    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
+    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while its hand-over stands and its agy runs, however long since its last call.
     wakeOnlyHeld: (session) => antigravityHandovers.holds(session),
     pollsItself: (session) => cloudPollsItself(session),
     sessionOff: offHold,
-    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session)],
+    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session)],
     linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
@@ -5788,6 +5791,23 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launched: launchedAntigravity,
     skip: (item) => withdrawnTidy(item),
     agent: { host: INBOX_ANTIGRAVITY_HOST, name: INBOX_ANTIGRAVITY_NAME, claimDir: "antigravity-deliver" },
+  });
+
+  // The same wake for a Muse Code session New message started: its items go in as a turn over the `muse acp` its host
+  // runs (inbox-launch-muse.ts). A Muse session the person started has no way in: it reads its thread, as before.
+  const launchedMuse = (): Set<string> =>
+    new Set(
+      [...store.launchedRoots(), ...store.scheduledRunLaunches()]
+        .filter((m) => m.launch?.agent === INBOX_MUSE_HOST && !m.launch.deleted_at && m.to?.host === INBOX_MUSE_HOST)
+        .map((m) => m.to!.session),
+    );
+  const museStartedWake = createInboxVibeWake({
+    store: farHosts.store,
+    commandOf: wakeCommandOf,
+    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_MUSE_HOST, session, text, item) : Promise.resolve("hold" as const)),
+    launched: launchedMuse,
+    skip: (item) => withdrawnTidy(item),
+    agent: { host: INBOX_MUSE_HOST, name: INBOX_MUSE_NAME, claimDir: "muse-deliver" },
   });
 
   // The Qwen Code wake: the person's items for a running Qwen session go in over Qwen's cross-session
@@ -5976,7 +5996,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onePass: (read) => launch.onePass(read),
     hostOf: live.hostOf,
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
-    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId),
+    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId),
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
     autoSendAfterMs: live.autoSendAfterMs,
@@ -6237,6 +6257,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A launched Vibe session's items held while the engine did not exist yet (left from before a restart) go now.
   void vibeWake.sweep();
   void antigravityStartedWake.sweep();
+  void museStartedWake.sweep();
   // gh and glab are also looked up in the login shell's PATH folders, once launch has read them (never a new read).
   setLoginPathFolders(() => launch.loginPath());
   // Claude Code's floor: a Claude Code session that polled since the start counts it new enough, and the `claude` asked
@@ -10469,6 +10490,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     antigravityHandovers.stop();
     vibeWake.stop();
     antigravityStartedWake.stop();
+    museStartedWake.stop();
     orcaWake.stop();
     cloudWake.stop();
     voice.stop();
