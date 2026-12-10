@@ -75,7 +75,8 @@ export async function runInboxAssistantCommand(
       return 1;
     }
     await out(`${json.text}\n`);
-    return 0;
+    // The pick did not work (the message went to the person instead): said, and not a success.
+    return json.placed === false ? 1 : 0;
   } catch (error) {
     err(`inbox_no_answer: Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;

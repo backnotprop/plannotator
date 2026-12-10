@@ -155,7 +155,7 @@ import { agentWhenTime } from "@plannotator/core/inbox-format";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxT3WaitReason } from "@plannotator/core/inbox-types";
-import { INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
 import { DIAGRAM_ANCHOR_EXPECTATION, parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
@@ -2888,7 +2888,9 @@ export class InboxStore {
     // An action item's report that lands after agent news the person has not looked at: the row shows the news
     // (New), not Sent; `sent` stays on the row for its delivery tick. So does a routine's run divider (its run starting,
     // or one that didn't start) after an earlier run's result the person has not opened.
-    const section = inboxSectionOf((isInboxActionReport(lastReal) || isInboxRunDivider(lastReal)) && unseen > 0 ? { ...facts, sent: null } : facts);
+    // The Inbox assistant could not place it: the person's message alone, to a session that never takes it.
+    const unplaced = root.started_by_person === true && root.to?.host === INBOX_ASSISTANT_WAITING_HOST && lastReal.id === root.id;
+    const section = inboxSectionOf({ ...((isInboxActionReport(lastReal) || isInboxRunDivider(lastReal)) && unseen > 0 ? { ...facts, sent: null } : facts), ...(unplaced ? { unplaced } : {}) });
     // In New only for the person's own unsent words or comments, or a guided review not answered: not bold.
     const shownOnly = inboxRowShownOnly(section, unseen, facts.answered_not_sent, unsent, guideUnanswered);
     return { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };

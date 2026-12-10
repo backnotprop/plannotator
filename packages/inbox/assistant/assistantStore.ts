@@ -4,7 +4,8 @@
  * listens. On, Settings shows its section, and New message offers "Inbox assistant" in To once it is turned on there.
  */
 import { useEffect, useSyncExternalStore } from 'react';
-import { apiGet, apiPost, inboxApi, type SettingsModel } from '../api';
+import { INBOX_ASSISTANT_WAITING_HOST, type InboxDraftTo } from '@plannotator/core/inbox-types';
+import { apiGet, apiPost, type SettingsModel } from '../api';
 
 export interface AssistantState {
   on: boolean;
@@ -13,6 +14,8 @@ export interface AssistantState {
   effort?: string;
   looked_at: string | null;
   looking: boolean;
+  /** Why the last look around did not run, else null. */
+  look_error?: string | null;
 }
 
 let switchOn = false;
@@ -55,25 +58,27 @@ export async function saveAssistant(change: Partial<Pick<AssistantState, 'on' | 
 }
 
 /**
- * New message's Send with "Inbox assistant" in To: the person's words, as they wrote them, go to the assistant, which
- * places them in the background (the thread shows where it went). The dialog closes; the draft it came from is done.
+ * New message's Send with "Inbox assistant" in To, at the end of New message's own Send (its checks, its files, its
+ * busy state and key): the words and files, as any Send carries them, go to the assistant, which places them in the
+ * background (the thread shows where it went). The same key again answers the same message; the server drops the
+ * draft once it holds the message. Throws as a Send does.
  */
-export async function assistantSend(body: string, draftId: string | null, close: () => void, fail: (words: string) => void): Promise<void> {
-  if (!body.trim()) return fail('Write a message first.');
-  try {
-    await apiPost<{ ticket: string }>('/api/inbox/assistant/send', { body });
-  } catch (cause) {
-    return fail(cause instanceof Error ? cause.message : 'The message was not sent. Send again to retry.');
-  }
-  if (draftId) void inboxApi.deleteDraft(draftId).catch(() => {});
+export async function assistantSend(input: { body: string; uploads: string[]; idempotency_key: string; draft_id?: string }): Promise<void> {
+  await apiPost<{ ticket: string }>('/api/inbox/assistant/send', input);
   pickAssistant(false);
-  close();
 }
 
-/** New message: whether To names the assistant; the pick ends with the dialog. */
-export function useAssistantTo(): boolean {
+/** A draft saved with "Inbox assistant" in To keeps it so (`to.host`), and opens with it picked again. */
+export const ASSISTANT_DRAFT_TO: InboxDraftTo = { host: INBOX_ASSISTANT_WAITING_HOST, session: 'assistant', project_root: null, project_name: null, started_at: null };
+
+/** New message: whether To names the assistant (a draft saved to it opens with it); the pick ends with the dialog. */
+export function useAssistantTo(draftTo?: { host: string } | null): boolean {
   const on = useAssistantPicked();
-  useEffect(() => () => pickAssistant(false), []);
+  const fromDraft = draftTo?.host === INBOX_ASSISTANT_WAITING_HOST;
+  useEffect(() => {
+    if (fromDraft) pickAssistant(true);
+    return () => pickAssistant(false);
+  }, [fromDraft]);
   return on;
 }
 

@@ -39,7 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
-import { INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -2670,10 +2670,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const owner = store.threadOwner(row.thread_id);
       // A thread left out for its hidden PRs is no wait: no count, no "Waiting on you", no rank, and it lists no agent
       // that is not running (an ended one shows ended, with nothing waiting).
-      if (owner && (!listed || listed.has(row.thread_id))) waits.push({ thread_id: row.thread_id, session: owner.session, host: owner.host, project: row.project, at: row.last_agent_at ?? row.last_at });
+      // The Inbox assistant's could-not-place thread waits on the person, but no agent of theirs has it.
+      if (owner && owner.host !== INBOX_ASSISTANT_WAITING_HOST && (!listed || listed.has(row.thread_id))) waits.push({ thread_id: row.thread_id, session: owner.session, host: owner.host, project: row.project, at: row.last_agent_at ?? row.last_at });
     }
     const group = inboxAgentsGroup({
-      sessions: live.agentSessions(inboxAgentsEndedSince(live.clock())),
+      // The Inbox assistant's own runs are no agent of the person's: never a row in Agents.
+      sessions: ((all, hidden) => (hidden.size > 0 ? all.filter((s) => !hidden.has(s.session)) : all))(live.agentSessions(inboxAgentsEndedSince(live.clock())), launch.ephemeralSessions("assistant")),
       today: inboxStartOfDay(live.clock()),
       launches: launch.agents(),
       waits,
@@ -6934,10 +6936,23 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     farReplies: () => machines.replyDraftRows(),
     onSent: noteSend,
+    background: () => launch.ephemeralSessions("assistant"),
   });
   compose.sweep();
   // The Inbox assistant (inbox-assistant-wire.ts): a message still waiting on it from before this start goes to the person.
-  const assistant = wireInboxAssistant({ dataDir, on: assistantOn, store, compose, launch, resolveProject, wake: (session, command) => superThreads?.curateWakes.enqueue("assistant", session, command) });
+  const assistant = wireInboxAssistant({
+    dataDir,
+    on: assistantOn,
+    store,
+    compose,
+    launch,
+    resolveProject,
+    wake: (session, command) => superThreads?.curateWakes.enqueue("assistant", session, command),
+    isLive: (session) => live.isSessionLive(session),
+    draftsChanged: () => {
+      for (const listener of draftListeners) listener(null);
+    },
+  });
   assistant.recover();
   const liveReview = createInboxLiveReview({
     store,

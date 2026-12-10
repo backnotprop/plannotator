@@ -216,6 +216,23 @@ describe("to.launch.folder with create", () => {
     expect(accepted).toEqual([join(home, "code", "pricing-page")]);
   });
 
+  test("a background run (the Inbox assistant, a Super Thread reader) starts on a fresh install: its new, empty scratch folder is trusted as a made one", async () => {
+    const { launch, store, fake } = world();
+    // A fresh install: Claude Code trusts no folder, the scratch root included, and nobody is at a window to press Trust.
+    const accepted: string[] = [];
+    fake.faults.trusted = (folder) => accepted.includes(folder);
+    fake.host.trustOffer = (target) => ({ folder: target.folder, read: () => ({ warning: null, facts: [], warns: false }), accept: async () => void accepted.push(target.folder) });
+    const target = launch.target({ launch: { agent: FAKE, scratch: true } })!;
+    const started = await launch.startEphemeral({ target, name: "Inbox assistant", promptText: "Pick a place.", resolveProject: async (path) => store.ensureProject({ name: "scratch", root: path }), assistant: true });
+    expect(started).toMatchObject({ ok: true });
+    expect(accepted).toHaveLength(1);
+    // Its session is no place for the person's messages, and stays out of the lists once ended.
+    const session = (started as { session: string }).session;
+    expect(launch.ephemeralSessions("assistant").has(session)).toBe(true);
+    await launch.stopEphemeral((started as { launchId: string }).launchId);
+    expect(launch.ephemeralSessions("assistant").has(session)).toBe(true);
+  });
+
   test("without create, a folder that isn't there is still folder_missing and nothing is made", async () => {
     const { home, prepare } = world();
     await expect(prepare("~/code/pricing-page", false)).rejects.toMatchObject({ code: "folder_missing" });

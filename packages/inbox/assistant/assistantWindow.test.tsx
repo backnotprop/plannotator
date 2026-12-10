@@ -36,9 +36,9 @@ function stubFetch() {
   }) as typeof fetch;
 }
 
-function Harness({ on, onClose }: { on: boolean; onClose: () => void }) {
+function Harness({ on, onClose, draftTo }: { on: boolean; onClose: () => void; draftTo?: { host: string } }) {
   store.useAssistantSwitchFromSettings({ experimental: on ? ({ assistant: { on: true, env: null } } as never) : ({} as never) });
-  const picked = store.useAssistantTo();
+  const picked = store.useAssistantTo(draftTo);
   return (
     <div className="pn-inbox">
       <AssistantSettings />
@@ -62,7 +62,31 @@ test.skipIf(!hasDom)('switch off: no Settings section, no To row, and nothing is
   expect(host!.querySelector('[data-settings-assistant]')).toBeNull();
   expect(host!.querySelector('[data-compose-assistant]')).toBeNull();
   expect(host!.textContent).not.toContain('Inbox assistant');
-  expect(asked.filter((url) => url.includes('/api/inbox/assistant'))).toEqual([]);
+  // Nothing at all: not its own route, and not the agents' read its Settings section makes when on.
+  expect(asked).toEqual([]);
+});
+
+test.skipIf(!hasDom)('a draft saved with To = Inbox assistant opens with it picked again', async () => {
+  stubFetch();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Harness on={true} onClose={() => {}} draftTo={store.ASSISTANT_DRAFT_TO} />));
+  expect(host.querySelector('output')!.getAttribute('data-to')).toBe('assistant');
+});
+
+test.skipIf(!hasDom)('a look around that could not run says why in Settings, not "Looking around" for ever', async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    asked.push(String(input));
+    if (String(input).includes('/api/inbox/assistant')) return Response.json({ assistant: { on: true, agent: 'claude-code', looked_at: null, looking: false, look_error: "/w/scratch isn't a trusted folder yet." } });
+    return Response.json({ projects: [], home: '/w', launch: null });
+  }) as typeof fetch;
+  await draw(true);
+  await act(async () => store.readAssistant());
+  const line = host!.querySelector('[data-assistant-look]')!;
+  expect(line.getAttribute('data-assistant-look')).toBe('failed');
+  expect(line.textContent).toContain("isn't a trusted folder yet");
+  expect(line.textContent).not.toContain('Looking around');
 });
 
 test.skipIf(!hasDom)('switch on and turned on: Settings shows it, To offers it, and picking it names it in To', async () => {

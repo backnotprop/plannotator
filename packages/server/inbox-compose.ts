@@ -110,6 +110,8 @@ export function createInboxCompose(options: {
   keepUploads?: () => Iterable<string>;
   /** A compose draft was saved, deleted or sent: every window's stream says `event: drafts`, so its Drafts count follows (#2593). */
   onDraftsChange?: () => void;
+  /** Background runs' sessions (the Inbox assistant's own): never a To to pick. */
+  background?: () => ReadonlySet<string>;
   /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
   farReplies?: () => Promise<InboxReplyDraftRow[]>;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
@@ -148,9 +150,10 @@ export function createInboxCompose(options: {
   const sessionsModel = (): InboxComposeProject[] => {
     const lastThreads = store.lastThreadsBySession();
     const groups = new Map<string, { project: InboxComposeProject["project"]; sessions: (InboxComposeSession & { activity: number })[] }>();
+    const background = options.background?.();
     for (const entry of live.allLive()) {
-      // An own start's agent answers its one thread only: never a To to pick.
-      if (entry.unlisted) continue;
+      // An own start's agent answers its one thread only: never a To to pick. Nor is a background run.
+      if (entry.unlisted || background?.has(entry.session)) continue;
       const root = placeOf(entry.root, entry.session, lastThreads);
       if (root === null) continue;
       // The folders of a combined project are one group, under the project the person sees.

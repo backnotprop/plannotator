@@ -4,11 +4,14 @@
  * pick never loses the message; and with the switch off nothing of it answers. No agent runs: the start is a stand-in.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { inboxId } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { parseAssistantCommand } from "../../apps/hook/server/inbox-assistant-command";
+import { listInboxDrafts, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
+import { receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
+import { parseAssistantCommand, runInboxAssistantCommand } from "../../apps/hook/server/inbox-assistant-command";
 import { createInboxAssistant, type InboxAssistantContext, type InboxAssistantDeps } from "./inbox-assistant-router";
 import { assistantRoute } from "./inbox-assistant-routes";
 import { ASSISTANT_WAITING_HOST, wireInboxAssistant } from "./inbox-assistant-wire";
@@ -114,6 +117,120 @@ describe("Inbox assistant", () => {
     expect(slow.calls.waiting.map((w) => w.routed.why)).toEqual(["The assistant did not answer in time."]);
   });
 
+  test("the time runs from the Send: a start that never answers still goes to the person in time", async () => {
+    const hung = world({ timeoutMs: 15 });
+    // The look around's start answered; every start after it hangs.
+    await settled();
+    hung.deps.start = () => new Promise(() => {});
+    hung.assistant.route({ text: ODD });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(hung.calls.waiting.map((w) => [w.text, w.routed.why])).toEqual([[ODD, "The assistant did not answer in time."]]);
+    expect(hung.assistant.pendingTickets()).toEqual([]);
+  });
+
+  test("the same Send twice (a double press, a retry) is one message: one ticket, one run, one delivery", async () => {
+    const { assistant, calls } = world();
+    await settled();
+    const runs = calls.started.length;
+    const a = assistant.route({ text: ODD, send_key: "snd_1" });
+    const b = assistant.route({ text: ODD, send_key: "snd_1" });
+    expect(b.ticket).toBe(a.ticket);
+    await settled();
+    expect(calls.started.length).toBe(runs + 1);
+    await assistant.decide({ ticket: a.ticket, session: "ses-harbor", why: "x" });
+    // Retried after it was placed: still that message, nothing new.
+    expect(assistant.route({ text: ODD, send_key: "snd_1" }).ticket).toBe(a.ticket);
+    await settled();
+    expect(calls.started.length).toBe(runs + 1);
+    expect(calls.newThread).toHaveLength(1);
+  });
+
+  test("two decisions at once deliver once, and the second is told the truth", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const w = world();
+    const { ticket } = w.assistant.route({ text: ODD });
+    // The --session decision waits on the Inbox's read; the --thread one comes meanwhile.
+    w.deps.context = async () => (await gate, context);
+    const first = w.assistant.decide({ ticket, session: "ses-harbor", why: "one" });
+    await expect(w.assistant.decide({ ticket, thread: "thr_x", why: "two" })).rejects.toMatchObject({ code: "conflict" });
+    release();
+    expect((await first).placed).toBe(true);
+    expect(w.calls.newThread).toHaveLength(1);
+    expect(w.calls.intoThread).toHaveLength(0);
+    // A decision after it was placed hears that it was.
+    await expect(w.assistant.decide({ ticket, thread: "thr_x", why: "late" })).rejects.toThrow(/already placed/);
+  });
+
+  test("the timeout never fires while a decision is being written", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const w = world({ timeoutMs: 20 });
+    const { ticket } = w.assistant.route({ text: ODD });
+    w.deps.context = async () => (await gate, context);
+    const decided = w.assistant.decide({ ticket, session: "ses-harbor", why: "one" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    expect(await decided).toMatchObject({ placed: true, text: "Placed. You are done." });
+    expect(w.calls.waiting).toHaveLength(0);
+  });
+
+  test("a project name two projects share is refused naming both ids; the message still waits for a decision", async () => {
+    const two = { ...context, projects: [{ id: "prj_a", name: "web", root: "/w/a/web" }, { id: "prj_b", name: "web", root: "/w/b/web" }] };
+    const w = world({ context: async () => two });
+    const { ticket } = w.assistant.route({ text: ODD });
+    const refused = w.assistant.decide({ ticket, agent: "codex", project: "web", why: "x" });
+    await expect(refused).rejects.toThrow(/prj_a.*prj_b/);
+    expect(w.calls.waiting).toHaveLength(0);
+    expect((await w.assistant.decide({ ticket, agent: "codex", project: "prj_b", why: "x" })).placed).toBe(true);
+    expect(w.calls.newThread[0]!.to).toEqual({ launch: { agent: "codex", project_id: "prj_b" } });
+  });
+
+  test("the message stays on disk until it is written, and leaves the file once it is", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const w = world({ newThread: async (input) => (await gate, w.calls.newThread.push(input), { thread_id: "thr_new" }) });
+    const file = join(w.dataDir, "inbox", "assistant-pending.json");
+    const { ticket } = w.assistant.route({ text: ODD });
+    const decided = w.assistant.decide({ ticket, session: "ses-harbor", why: "x" });
+    await settled();
+    expect(JSON.parse(readFileSync(file, "utf8")).map((p: { ticket: string }) => p.ticket)).toEqual([ticket]);
+    release();
+    await decided;
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([]);
+  });
+
+  test("a pending file that is not a list neither stops the Inbox nor is lost: it is kept aside", () => {
+    for (const bad of ["null", "{}", "not json"]) {
+      const w = world();
+      const file = join(w.dataDir, "inbox", "assistant-pending.json");
+      writeFileSync(file, bad);
+      const lines: string[] = [];
+      const again = createInboxAssistant({ ...w.deps, log: (line) => void lines.push(line) });
+      expect(again.pendingTickets()).toEqual([]);
+      const aside = readdirSync(join(w.dataDir, "inbox")).filter((name) => name.startsWith("assistant-pending.json.unread-"));
+      expect(aside).toHaveLength(1);
+      expect(readFileSync(join(w.dataDir, "inbox", aside[0]!), "utf8")).toBe(bad);
+      expect(lines.join("\n")).toContain(aside[0]!);
+    }
+  });
+
+  test("Settings hears why a look around could not run, instead of looking around for ever", async () => {
+    const w = world({ start: async () => ({ ok: false, code: "untrusted", error: "/w/scratch/inbox-assistant isn't a trusted folder yet." }) });
+    expect(w.assistant.state()).toMatchObject({ looking: true });
+    await settled();
+    expect(w.assistant.state()).toMatchObject({ looking: false, look_error: "/w/scratch/inbox-assistant isn't a trusted folder yet." });
+  });
+
+  test("the command exits non-zero when the pick did not work", async () => {
+    const answer = (body: unknown) => async () => Response.json(body);
+    const said: string[] = [];
+    const run = (body: unknown) => runInboxAssistantCommand(["ast_1", "--session", "s", "--why", "x"], { ensureRunning: async () => { throw new Error("unused"); }, on: () => true, fetchRoute: answer(body), out: (t) => void said.push(t), err: () => {} });
+    expect(await run({ text: "That did not work (session s is not running). The message waits for the person in its own thread.", placed: false })).toBe(1);
+    expect(said.at(-1)).toContain("did not work");
+    expect(await run({ text: "Placed. You are done.", placed: true })).toBe(0);
+  });
+
   test("a message still waiting when the Inbox stops goes to the person at the next start", async () => {
     const first = world({ start: () => new Promise(() => {}) });
     first.assistant.route({ text: ODD });
@@ -142,7 +259,7 @@ describe("Inbox assistant, written to a real store", () => {
     const project = store.ensureProject({ name: "harbor", root: "/w/harbor" });
     return { dataDir, store, project };
   };
-  const wired = (s: ReturnType<typeof stage>) =>
+  const wired = (s: ReturnType<typeof stage>, over: Partial<Parameters<typeof wireInboxAssistant>[0]> = {}) =>
     wireInboxAssistant({
       dataDir: s.dataDir,
       on: () => true,
@@ -151,7 +268,71 @@ describe("Inbox assistant, written to a real store", () => {
       launch: { composeBlock: async () => undefined, startEphemeral: async () => ({ ok: true, launchId: "lch_x", session: "run-x", host: "claude-code", deliveredFirstTurn: true }), stopEphemeral: async () => {} },
       resolveProject: async () => s.project,
       wake: () => {},
+      isLive: () => true,
+      ...over,
     });
+  const upload = async (s: ReturnType<typeof stage>, name: string, text: string) =>
+    (await receiveInboxUpload(s.store.dir, name, new Blob([text]).stream(), { at: new Date().toISOString() })).upload_id;
+
+  test("files sent with it arrive with the words, and the draft goes only once the Inbox holds the message", async () => {
+    const s = stage();
+    const asked = s.store.sendMessage({ project_id: s.project.id, author: { kind: "agent", host: "claude-code", session: "ses-1" }, body: "Which log?" }).message;
+    const assistant = wired(s);
+    assistant.save({ on: true, agent: "claude-code" });
+    const log = await upload(s, "pasted-text-1.txt", "a long pasted log");
+    const draftId = inboxId("drf");
+    saveInboxDraft(s.store.dir, draftId, { body: "why does this fail?", to: null, project: null, files: [log], base: null });
+    const { ticket } = assistant.route({ text: "why does this fail?", uploads: [log], send_key: "snd_a", draft_id: draftId });
+    // On disk, files and all, before the draft goes.
+    expect(JSON.parse(readFileSync(join(s.dataDir, "inbox", "assistant-pending.json"), "utf8"))[0]).toMatchObject({ ticket, uploads: [log] });
+    expect(listInboxDrafts(s.store.dir).map((d) => d.id)).not.toContain(draftId);
+    await settled();
+    expect((await assistant.decide({ ticket, thread: asked.thread_id, why: "Same bug" })).placed).toBe(true);
+    const reply = s.store.thread(asked.thread_id)!.messages.at(-1)!;
+    expect(reply.body).toBe("why does this fail?");
+    expect(reply.attachments?.map((a) => a.name)).toEqual(["pasted-text-1.txt"]);
+
+    // And when it cannot be placed, the files wait for the person with the words.
+    const shot = await upload(s, "screen.png", "png bytes");
+    const two = assistant.route({ text: "", uploads: [shot], send_key: "snd_b" });
+    await settled();
+    const kept = await assistant.decide({ ticket: two.ticket, session: "nobody", why: "guess" });
+    expect(s.store.thread(kept.thread_id!)!.messages[0]!.attachments?.map((a) => a.name)).toEqual(["screen.png"]);
+  });
+
+  test("a thread whose agent has ended is not a place: the message waits for the person, and the assistant is told", async () => {
+    const s = stage();
+    const asked = s.store.sendMessage({ project_id: s.project.id, author: { kind: "agent", host: "claude-code", session: "ses-gone" }, body: "Which branch?" }).message;
+    const assistant = wired(s, { isLive: (session) => session !== "ses-gone" });
+    assistant.save({ on: true, agent: "claude-code" });
+    const { ticket } = assistant.route({ text: ODD });
+    await settled();
+    const answer = await assistant.decide({ ticket, thread: asked.thread_id, why: "Same bug" });
+    expect(answer.placed).toBe(false);
+    expect(s.store.thread(asked.thread_id)!.messages).toHaveLength(1);
+    expect(s.store.thread(answer.thread_id!)!.messages[0]!.body).toBe(ODD.trim());
+  });
+
+  test("the assistant is shown no background run (itself, another of its runs, a Super Thread reader) as a place", async () => {
+    const s = stage();
+    const prompts: string[] = [];
+    const sessions = [{ project: { id: s.project.id, name: "harbor", root: "/w/harbor" }, sessions: [{ session: "ses-person", host: "claude-code", busy: false }, { session: "run-reader", host: "claude-code", busy: true }] }];
+    const assistant = wired(s, {
+      compose: { sessionsModel: () => sessions as never, startRouted: async () => ({ thread_id: "unused", replayed: false }) },
+      launch: {
+        composeBlock: async () => undefined,
+        startEphemeral: async (input) => (prompts.push(input.promptText), { ok: true, launchId: "lch_x", session: "run-x", host: "claude-code", deliveredFirstTurn: true }),
+        stopEphemeral: async () => {},
+        ephemeralSessions: () => new Set(["run-reader"]),
+      },
+    });
+    assistant.save({ on: true, agent: "claude-code" });
+    const { ticket } = assistant.route({ text: ODD });
+    await settled();
+    expect(prompts.at(-1)).toContain("ses-person");
+    expect(prompts.at(-1)).not.toContain("run-reader");
+    expect((await assistant.decide({ ticket, session: "run-reader", why: "x" })).placed).toBe(false);
+  });
 
   test("into an existing thread: the reply's body is the person's words, with the assistant's line beside it", async () => {
     const s = stage();
@@ -181,5 +362,7 @@ describe("Inbox assistant, written to a real store", () => {
     expect(root.routed_by?.placed).toBe(false);
     expect(existsSync(join(s.dataDir, "inbox", "assistant-pending.json"))).toBe(true);
     expect(assistant.pendingTickets()).toEqual([]);
+    // No agent has it: it waits on the person in the list, never in Sent.
+    expect(s.store.listRow(answer.thread_id!)?.section).toBe("waiting");
   });
 });

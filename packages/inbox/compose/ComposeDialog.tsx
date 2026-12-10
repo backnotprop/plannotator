@@ -46,7 +46,7 @@ import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
 import { holdStartName } from './heldStartNames';
 import { composeToName } from './toName';
-import { assistantSend, useAssistantTo } from '../assistant/assistantStore';
+import { ASSISTANT_DRAFT_TO, assistantSend, useAssistantTo } from '../assistant/assistantStore';
 import { keepStartedAgentName } from '../agents/agentFaces';
 import { TrustDetails } from './TrustDetails';
 import { isLongPaste } from './pastedText';
@@ -702,9 +702,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const untouched = cardStart !== null && body === cardStart && files.files.length === 0 && threadName.trim() === '';
   const empty = untouched || (body.trim() === '' && files.files.length === 0 && threadName.trim() === '');
   const saved = draftSnapshot(draft);
-  const dirty = !untouched && (isDirty({ body, session: chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading);
+  const viaAssistant = useAssistantTo(request.draft?.to);
+  const dirty = !untouched && (isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading);
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
-  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), chosen ?? '', boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
+  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
@@ -763,21 +764,18 @@ export function ComposeDialog(props: ComposeDialogProps) {
   useEffect(() => {
     setNameHolder(null);
   }, [chosen, start?.agent, start?.project.id, start?.machine]);
-  const viaAssistant = useAssistantTo();
   const send = async () => {
-    if (viaAssistant && !busy) return void assistantSend(body, autosave.mayHold() ? draftId.current : null, props.onClose, setError);
     leaveTip();
     // Still reading the live sessions: nothing to say yet, the status line says it. Dictation still running: the words are not in yet. Start held: its note says why.
-    if (busy || !model || voice.busy || first.asking || held) return;
+    if (busy || (!model && !viaAssistant) || voice.busy || first.asking || (held && !viaAssistant)) return;
     // The details just opened on a changed folder: a double press or a held key never answers what it hasn't shown.
     if (Date.now() - trustChangedAt.current < ARM_MS) return;
     setError(null);
-    if (start && !start.project.exists) {
-      setError('Nothing sent: pick a folder to start in.');
-      return;
-    }
+    // To the Inbox assistant: no session, start or review to check; the words, files and key below go as any Send's.
     // A new session (launch) is held to the same rule as a live one: it starts in the pull request's project.
     const sendProject = target ? target.project.id : (start?.project.id ?? null);
+    if (!viaAssistant) {
+    if (start && !start.project.exists) return void setError('Nothing sent: pick a folder to start in.');
     if ((target || start) && pulls && !(sendProject && pulls.projects.includes(sendProject))) {
       setError("Nothing sent: the pull request's agent works in its own project.");
       return;
@@ -807,6 +805,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError(`A stack of more than ${INBOX_PULL_OWNER_KEYS_MAX} open pull requests can't go to one review thread.`);
       return;
     }
+    }
     // Words or files, as a reply takes: a message of a pasted text tile alone goes. New review's empty words are a guided review.
     if (!box && !body.trim() && !files.files.some((file) => file.state !== 'refused')) {
       setError('Write a message first.');
@@ -819,11 +818,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
     }
     // The chip's suggestion as it would be once typing settles: never one a moment old.
     const named = sendThreadName(nameState, nameState.edited ? '' : (reviewName ?? suggestThreadName(body, fileNames ? fileNames.split('\n') : [])));
-    if ('error' in named) {
-      setNameError(named.error);
-      return;
-    }
-    const given = start ? startNameOf(startName) : null;
+    if ('error' in named && !viaAssistant) return void setNameError(named.error);
+    const given = start && !viaAssistant ? startNameOf(startName) : null;
     if (given && 'error' in given) return void (setError(given.error), startNameField(dialogRef.current)?.focus());
     setBusy('send');
     try {
@@ -841,6 +837,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
       // Checked first: a PR the Inbox can't keep for that agent is never sent to it.
       if (boxPull && sendProject) await inboxApi.pullOwnerCheck(pulls!.keys, sendProject);
       const skills = transport ? null : await inboxSkillsBlock([words], INBOX_MESSAGE_SKILL_AUDIENCE);
+      // To the Inbox assistant: these words, files and key go to it, which places them; the server drops the draft once it holds them.
+      if (viaAssistant) return void (await assistantSend({ body: skills ? withSkillsBlock(words, skills) : words, uploads: uploadIds, idempotency_key: sendKey.current, ...(draft ? { draft_id: draft.id } : {}) }), props.onClose());
       const machine = start ? start.machine : targetOn;
       const input: StartThreadInput = {
         to: start
@@ -983,7 +981,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // ── drafts ──
   /** A draft save's input: what is written now, against `base` (the draft's `updated_at` this dialog knows). */
   const draftInput = (base: string | null) => {
-    const to = target ? draftTo(target) : chosen && draft?.to?.session === chosen ? draft.to : null;
+    const to = viaAssistant ? ASSISTANT_DRAFT_TO : target ? draftTo(target) : chosen && draft?.to?.session === chosen ? draft.to : null;
     // A draft keeps the project a new session would start in, not the start itself: reopened, To is chosen again.
     const project = target
       ? { id: target.project.id, root: target.project.root, name: target.project.name }

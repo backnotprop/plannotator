@@ -106,12 +106,22 @@ describe("a Claude reader starts as an ordinary launch, plus the two verdict com
       const extra = full ? { full_permissions: true, bypass_available: true } : {};
       expect(await w.host.start(w.launch("lch_plain", extra), { name: "Harbor", login: w.login })).toMatchObject({ ok: true });
       expect(await w.host.start(w.launch("lch_reader", extra), { name: "Harbor", login: w.login, superReader: true })).toMatchObject({ ok: true });
+      expect(await w.host.start(w.launch("lch_assistant", extra), { name: "Inbox assistant", login: w.login, superReader: "assistant" })).toMatchObject({ ok: true });
       const [plainArgv, readerArgv] = w.bgCalls();
       expect(readerArgv).toEqual(plainArgv!.map((arg) => arg.replace("lch_plain", "lch_reader")));
       const plain = w.settingsOf("lch_plain");
       const reader = w.settingsOf("lch_reader");
-      // The Inbox assistant's run is a reader too: it may also edit its notes (inbox-assistant-router.ts), nothing else.
-      expect(reader.permissions.allow).toEqual([...plain.permissions.allow, ...CLAUDE_VERDICT_ALLOW, expect.stringMatching(/^Edit\(\/\/.*\/inbox\/router-workspace\/\*\*\)$/)]);
+      // A reader reads outside content: it gets only its two verdicts, never the Inbox assistant's command or notes.
+      expect(reader.permissions.allow).toEqual([...plain.permissions.allow, ...CLAUDE_VERDICT_ALLOW]);
+      expect(JSON.stringify(reader.permissions)).not.toMatch(/inbox assistant|router-workspace/);
+      // The Inbox assistant's own run: its command, and reading and editing its notes outside its scratch folder; no verdicts.
+      const assistant = w.settingsOf("lch_assistant").permissions.allow;
+      expect(assistant).toEqual([
+        ...plain.permissions.allow,
+        "Bash(plannotator inbox assistant:*)",
+        expect.stringMatching(/^Read\(\/\/.*\/inbox\/router-workspace\/\*\*\)$/),
+        expect.stringMatching(/^Edit\(\/\/.*\/inbox\/router-workspace\/\*\*\)$/),
+      ]);
       expect(reader.permissions.allow).toContain("Bash(git status)");
       expect(reader.enabledPlugins).toEqual({ "plannotator@plannotator": true });
       const { permissions: _p, ...readerRest } = withoutLaunchKeys(reader);
