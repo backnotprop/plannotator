@@ -147,10 +147,9 @@ export const AgentsTab: React.FC<AgentsTabProps> = ({
       {addReviewOpen && (
         <AddReviewDialog
           onClose={() => setAddReviewOpen(false)}
-          onEnabled={(name) => {
-            const id = `skill:${name}`;
-            config.addProfile(id, name);
-            config.setProfileId(id);
+          onEnabled={(skill) => {
+            config.addProfile({ id: skill.id, label: skill.name, source: skill.origin === 'repo' ? 'repo' : 'user' });
+            config.setProfileId(skill.id);
             setAddReviewOpen(false);
             config.refreshProfiles();
           }}

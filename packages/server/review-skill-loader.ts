@@ -53,12 +53,14 @@ import {
 import {
   enabledFor,
   type EnabledSkills,
+  encodeSkillId,
   NO_ENABLED_SKILLS,
   NO_REVIEW_SUBJECT,
   REPO_SKILL_DIRS,
   type RepoKey,
   repoKey,
   type ReviewSubject,
+  type SkillId,
   type SkillOrigin,
   type SkillSource,
   sourcesFor,
@@ -68,6 +70,7 @@ import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import {
   BUILTIN_DEFAULT_PROFILE,
   type ResolvedReviewProfile,
+  type ReviewProfilesResponse,
 } from "@plannotator/shared/review-profiles";
 
 /**
@@ -168,19 +171,28 @@ export function resolveGlobalSkillRoots(): Array<{ dir: string; root: SkillRoot 
  * A child dir that itself holds a SKILL.md is taken as the skill and not
  * descended into.
  *
- * Dedup by skill `name`: first-seen wins, ordered repository → Claude → Codex →
- * OpenCode → universal → claude.ai-synced → plugins, so a repository's skill
- * hides the person's own of the same name, and theirs hides a plugin skill.
+ * Dedup by skill id (skillIdOf): first-seen wins, ordered repository → Claude →
+ * Codex → OpenCode → universal → claude.ai-synced → plugins. A repository's
+ * skill and the person's own of the same name are two skills, both listed;
+ * among the person's own, their folders hide a plugin skill of the same name.
  */
 export function discoverSkills(subject: ReviewSubject): SkillWithOrigin[] {
-  return firstByName(sourcesFor(subject, resolveGlobalSkillRoots()).flatMap(skillsFrom));
+  return firstById(sourcesFor(subject, resolveGlobalSkillRoots()).flatMap(skillsFrom));
 }
 
-/** Keep the first skill of each name, in order: an earlier source wins a clash. */
-function firstByName(skills: readonly SkillWithOrigin[]): SkillWithOrigin[] {
-  const byName = new Map<string, SkillWithOrigin>();
-  for (const skill of skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
-  return [...byName.values()];
+/** Which skill `skill` is, as the picker and a launch name it. */
+export function skillIdOf(skill: SkillWithOrigin): SkillId {
+  return { origin: skill.origin.kind, name: skill.name };
+}
+
+/** Keep the first skill of each id, in order: an earlier source wins a clash. */
+function firstById(skills: readonly SkillWithOrigin[]): SkillWithOrigin[] {
+  const byId = new Map<string, SkillWithOrigin>();
+  for (const skill of skills) {
+    const id = encodeSkillId(skillIdOf(skill));
+    if (!byId.has(id)) byId.set(id, skill);
+  }
+  return [...byId.values()];
 }
 
 /** Read the skills in one source. A missing or unreadable source has none. */
@@ -207,14 +219,13 @@ const repoKeys = new Map<string, RepoKey>();
  * in one is enabled in all. Asked of git once per working tree per process, as
  * a synchronous `git rev-parse`: the review servers build a review's subject
  * inside request handlers that snapshot their state before any await. A tree
- * git cannot place is keyed by its own folder, with one log line.
+ * git cannot place (a jj repository without git, git before 2.31) is keyed by
+ * its own folder, remembered the same way, so it logs once.
  */
 export function repoKeyOf(tree: string): RepoKey {
   const known = repoKeys.get(tree);
   if (known) return known;
-  const main = cloneMainFolder(tree);
-  if (main === null) return repoKey(tree);
-  const key = repoKey(main);
+  const key = repoKey(cloneMainFolder(tree) ?? tree);
   repoKeys.set(tree, key);
   return key;
 }
@@ -694,6 +705,8 @@ function writeEnabledSkills(enabled: EnabledSkills): void {
 
 /** A discovered skill plus whether it is currently enabled as a review. */
 export interface CatalogSkill {
+  /** The skill's review id (encodeSkillId): what the picker sends to enable it. */
+  id: string;
   name: string;
   root: SkillRoot;
   origin: SkillOrigin["kind"];
@@ -709,6 +722,7 @@ export interface CatalogSkill {
 export function listAllSkills(subject: ReviewSubject): CatalogSkill[] {
   const enabled = readEnabledSkills();
   return discoverSkills(subject).map((s) => ({
+    id: encodeSkillId(skillIdOf(s)),
     name: s.name,
     root: s.root,
     origin: s.origin.kind,
@@ -717,25 +731,37 @@ export function listAllSkills(subject: ReviewSubject): CatalogSkill[] {
   }));
 }
 
+/** Why a skill could not be enabled. */
+export type EnableSkillError = { kind: "not-available"; id: SkillId };
+
 /**
- * Enable the skill named `name` that a review of `subject` would use, in
+ * Enable the skill `id` that a review of `subject` would use, in
  * `${dataDir}/review-skills.json`: a personal skill everywhere, a repository
  * skill in its clone. Creates the file (and the data dir) if absent, keeps
- * `version: 1`, and dedupes. Returns the reviews now enabled for `subject`.
+ * `version: 1`, and dedupes. Returns the review ids now enabled for `subject`.
  *
  * Only a skill a review of `subject` can use is accepted, so curation never
  * points at something that is not there. A malformed existing file is replaced
  * with a clean one (it was already being ignored).
  */
-export function enableReviewSkill(name: string, subject: ReviewSubject): { enabled: string[] } {
+export function enableReviewSkill(
+  id: SkillId,
+  subject: ReviewSubject,
+): { ok: true; enabled: string[] } | { ok: false; error: EnableSkillError } {
   const skills = discoverSkills(subject);
-  const skill = skills.find((s) => s.name === name);
-  if (!skill) {
-    throw new Error(`No skill named "${name}" is available to this review.`);
-  }
-  const enabled = withEnabled(readEnabledSkills(), skill.origin, name);
+  const skill = skills.find((s) => s.name === id.name && s.origin.kind === id.origin);
+  if (!skill) return { ok: false, error: { kind: "not-available", id } };
+  const enabled = withEnabled(readEnabledSkills(), skill.origin, skill.name);
   writeEnabledSkills(enabled);
-  return { enabled: curated(skills, enabled).map((s) => s.name) };
+  return { ok: true, enabled: curated(skills, enabled).map((s) => encodeSkillId(skillIdOf(s))) };
+}
+
+/** What the picker shows for an EnableSkillError. */
+export function describeEnableSkillError(error: EnableSkillError): string {
+  switch (error.kind) {
+    case "not-available":
+      return `No ${error.id.origin === "repo" ? "repository" : "personal"} skill named "${error.id.name}" is available to this review.`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -744,14 +770,15 @@ export function enableReviewSkill(name: string, subject: ReviewSubject): { enabl
 
 /**
  * Map a discovered skill into the existing ResolvedReviewProfile contract so
- * nothing downstream learns the word "skill". The id is built inline as
- * `skill:<name>` (an id-string convention; `source` stays `"user"` and adds no
- * ReviewProfileSource variant). The body is read live at this call.
+ * nothing downstream learns the word "skill". The id is the skill's review id
+ * (encodeSkillId) and `source` says whose it is (`"user"` or `"repo"`), so two
+ * skills of one name stay apart in the review dropdown. The body is read live
+ * at this call.
  *
  * Returns `null` when SKILL.md is unreadable or its body empty. A body over
  * MAX_SKILL_BODY_LEN is kept: the instructions tell the agent to read the file.
  */
-export function resolveSkillProfile(skill: DiscoveredSkill): ResolvedReviewProfile | null {
+export function resolveSkillProfile(skill: SkillWithOrigin): ResolvedReviewProfile | null {
   let raw: string;
   try {
     raw = readFileSync(skill.skillMdPath, "utf-8");
@@ -783,12 +810,39 @@ export function resolveSkillProfile(skill: DiscoveredSkill): ResolvedReviewProfi
       : body;
 
   return {
-    id: `skill:${skill.name}`,
+    id: encodeSkillId(skillIdOf(skill)),
     label: skill.name,
     instructions,
-    source: "user",
+    source: profileSource(skill.origin),
     sourcePath: skill.sourcePath,
   };
+}
+
+function profileSource(origin: SkillOrigin): ResolvedReviewProfile["source"] {
+  switch (origin.kind) {
+    case "personal":
+      return "user";
+    case "repo":
+      return "repo";
+  }
+}
+
+/**
+ * The reviews a review of `subject` offers, for `GET /api/agents/review-profiles`:
+ * the built-in default, then each enabled skill. A catalog only: no SKILL.md
+ * body is read here; the one picked is read at launch.
+ */
+export function listReviewProfiles(subject: ReviewSubject): ReviewProfilesResponse["profiles"] {
+  const { id, label, source } = BUILTIN_DEFAULT_PROFILE;
+  return [
+    { id, label, source, default: BUILTIN_DEFAULT_PROFILE.default },
+    ...discoverCuratedSkills(subject).map((s) => ({
+      id: encodeSkillId(skillIdOf(s)),
+      label: s.name,
+      source: profileSource(s.origin),
+      sourcePath: s.sourcePath,
+    })),
+  ];
 }
 
 /**
@@ -837,7 +891,7 @@ export function resolveRequestedReviewProfile(
   if (!requestedProfileId || requestedProfileId === BUILTIN_DEFAULT_PROFILE.id) {
     return BUILTIN_DEFAULT_PROFILE;
   }
-  const skill = discoverCuratedSkills(subject).find((s) => `skill:${s.name}` === requestedProfileId);
+  const skill = discoverCuratedSkills(subject).find((s) => encodeSkillId(skillIdOf(s)) === requestedProfileId);
   if (!skill) {
     throw new Error(
       `Review "${requestedProfileId}" is not available — it may have been renamed or removed. Pick another review.`,

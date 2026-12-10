@@ -81,7 +81,19 @@ async function reservePort(): Promise<number> {
   return typeof address === "object" && address ? address.port : 0;
 }
 
-interface CatalogEntry { name: string; root: string; origin: string; enabled: boolean }
+interface CatalogEntry { id: string; name: string; root: string; origin: string; enabled: boolean }
+interface ProfileEntry { id: string; label: string; source: string }
+
+async function enable(url: string, id: string): Promise<Response> {
+  return fetch(`${url}/api/agents/review-skills`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }),
+  });
+}
+
+async function profilesOffered(url: string): Promise<ProfileEntry[]> {
+  const { profiles } = (await (await fetch(`${url}/api/agents/review-profiles`)).json()) as { profiles: ProfileEntry[] };
+  return profiles;
+}
 
 async function skillsListed(url: string): Promise<CatalogEntry[]> {
   const { skills } = (await (await fetch(`${url}/api/agents/skills`)).json()) as { skills: CatalogEntry[] };
@@ -118,14 +130,14 @@ for (const [runtime, start, setRuntime] of [
       stops.push(() => server.stop());
 
       expect(await skillsListed(server.url)).toContainEqual({
-        name: "pr-review", root: "universal", origin: "repo", sourcePath: expect.stringContaining("pr-review"), enabled: false,
+        id: "repo-skill:pr-review", name: "pr-review", root: "universal", origin: "repo",
+        sourcePath: expect.stringContaining("pr-review"), enabled: false,
       });
-      const enabled = await fetch(`${server.url}/api/agents/review-skills`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "pr-review" }),
+      const enabled = await enable(server.url, "repo-skill:pr-review");
+      expect(await enabled.json()).toEqual({ enabled: ["repo-skill:pr-review"] });
+      expect(await profilesOffered(server.url)).toContainEqual({
+        id: "repo-skill:pr-review", label: "pr-review", source: "repo", sourcePath: expect.stringContaining("pr-review"),
       });
-      expect(await enabled.json()).toEqual({ enabled: ["pr-review"] });
-      const { profiles } = (await (await fetch(`${server.url}/api/agents/review-profiles`)).json()) as { profiles: { id: string }[] };
-      expect(profiles.map((p) => p.id)).toContain("skill:pr-review");
     }, 30_000);
 
     test("switching to another worktree lists that worktree's skills instead", async () => {
@@ -150,11 +162,6 @@ for (const [runtime, start, setRuntime] of [
       ]);
     }, 30_000);
 
-    async function enable(url: string, name: string): Promise<Response> {
-      return fetch(`${url}/api/agents/review-skills`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
-      });
-    }
 
     async function localReview(cwd: string) {
       if (runtime === "Pi") process.env.PLANNOTATOR_PORT = String(await reservePort());
@@ -169,12 +176,11 @@ for (const [runtime, start, setRuntime] of [
     test("a repository skill enabled in one repository stays off in another that has one of the same name", async () => {
       await environment();
       const first = await localReview(repoWithTeamSkill());
-      expect((await enable(first.url, "pr-review")).status).toBe(200);
+      expect((await enable(first.url, "repo-skill:pr-review")).status).toBe(200);
 
       const second = await localReview(repoWithTeamSkill());
       expect((await skillsListed(second.url)).find((s) => s.name === "pr-review")?.enabled).toBe(false);
-      const { profiles } = (await (await fetch(`${second.url}/api/agents/review-profiles`)).json()) as { profiles: { id: string }[] };
-      expect(profiles.map((p) => p.id)).not.toContain("skill:pr-review");
+      expect((await profilesOffered(second.url)).map((p) => p.id)).not.toContain("repo-skill:pr-review");
     }, 30_000);
 
     test("a repository skill enabled in the main checkout stays on in the same clone's other worktrees", async () => {
@@ -184,7 +190,7 @@ for (const [runtime, start, setRuntime] of [
       git(repo, ["worktree", "add", "-qb", "feature", worktree]);
       writeSkill(join(worktree, ".agents", "skills"), "pr-review", "# Feature branch review");
       const server = await localReview(repo);
-      expect((await enable(server.url, "pr-review")).status).toBe(200);
+      expect((await enable(server.url, "repo-skill:pr-review")).status).toBe(200);
 
       const switched = await fetch(`${server.url}/api/diff/switch`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -196,20 +202,53 @@ for (const [runtime, start, setRuntime] of [
       }));
     }, 30_000);
 
-    test("a personal skill enabled once stays on in every repository, unless a repository skill of its name hides it", async () => {
+    test("a personal skill enabled once stays on in every repository, beside a repository skill of the same name", async () => {
       await environment();
       writeSkill(join(process.env.HOME!, ".agents", "skills"), "pr-review", "# Mine");
-      writeSkill(join(process.env.HOME!, ".agents", "skills"), "my-review", "# Mine");
       const plain = tempDir("plannotator-repo-skills-plain-");
       git(plain, ["init", "-q"]);
       const first = await localReview(plain);
-      expect((await enable(first.url, "pr-review")).status).toBe(200);
-      expect((await enable(first.url, "my-review")).status).toBe(200);
+      expect((await enable(first.url, "skill:pr-review")).status).toBe(200);
 
       const second = await localReview(repoWithTeamSkill());
-      const listed = await skillsListed(second.url);
-      expect(listed.find((s) => s.name === "my-review")?.enabled).toBe(true);
-      expect(listed.find((s) => s.name === "pr-review")).toEqual(expect.objectContaining({ origin: "repo", enabled: false }));
+      expect((await skillsListed(second.url)).map(({ id, origin, enabled }) => ({ id, origin, enabled }))).toEqual([
+        { id: "repo-skill:pr-review", origin: "repo", enabled: false },
+        { id: "skill:pr-review", origin: "personal", enabled: true },
+      ]);
+    }, 30_000);
+
+    test("a repository skill and the person's own of the same name are both listed, enabled one by one, and offered apart", async () => {
+      await environment();
+      writeSkill(join(process.env.HOME!, ".agents", "skills"), "pr-review", "# Mine");
+      const server = await localReview(repoWithTeamSkill());
+
+      expect((await skillsListed(server.url)).map(({ id, origin, enabled }) => ({ id, origin, enabled }))).toEqual([
+        { id: "repo-skill:pr-review", origin: "repo", enabled: false },
+        { id: "skill:pr-review", origin: "personal", enabled: false },
+      ]);
+      expect(await (await enable(server.url, "repo-skill:pr-review")).json()).toEqual({ enabled: ["repo-skill:pr-review"] });
+      expect((await skillsListed(server.url)).map(({ id, enabled }) => ({ id, enabled }))).toEqual([
+        { id: "repo-skill:pr-review", enabled: true },
+        { id: "skill:pr-review", enabled: false },
+      ]);
+      expect(await (await enable(server.url, "skill:pr-review")).json()).toEqual({ enabled: ["repo-skill:pr-review", "skill:pr-review"] });
+      expect((await profilesOffered(server.url)).map(({ id, label, source }) => ({ id, label, source }))).toEqual([
+        { id: "builtin:default", label: expect.any(String), source: "builtin" },
+        { id: "repo-skill:pr-review", label: "pr-review", source: "repo" },
+        { id: "skill:pr-review", label: "pr-review", source: "user" },
+      ]);
+    }, 30_000);
+
+    test("enabling with anything but a skill id from the picker is refused", async () => {
+      await environment();
+      const server = await localReview(repoWithTeamSkill());
+      for (const body of [{ name: "pr-review" }, { id: "pr-review" }, { id: "builtin:default" }]) {
+        const refused = await fetch(`${server.url}/api/agents/review-skills`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        });
+        expect(refused.status).toBe(400);
+      }
+      expect((await skillsListed(server.url)).every((s) => !s.enabled)).toBe(true);
     }, 30_000);
 
     test("a pull request lists none of the skills in its checkout", async () => {
@@ -229,10 +268,7 @@ for (const [runtime, start, setRuntime] of [
       stops.push(() => server.stop());
 
       expect((await skillsListed(server.url)).map((s) => s.name)).not.toContain("pr-review");
-      const enabled = await fetch(`${server.url}/api/agents/review-skills`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "pr-review" }),
-      });
-      expect(enabled.status).toBe(400);
+      expect((await enable(server.url, "repo-skill:pr-review")).status).toBe(400);
     }, 30_000);
   });
 }

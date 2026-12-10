@@ -75,6 +75,50 @@ export type SkillOrigin =
   | { kind: "repo"; key: RepoKey };
 
 /**
+ * Which skill a review means, as the picker and a launch name it: whose it is
+ * and its name. The person's own skill and the repository's of the same name
+ * are two skills. A repository skill's clone comes from the review's subject,
+ * never from the client.
+ */
+export interface SkillId {
+  origin: SkillOrigin["kind"];
+  name: string;
+}
+
+const SKILL_ID_PREFIX: Record<SkillOrigin["kind"], string> = {
+  personal: "skill",
+  repo: "repo-skill",
+};
+const SKILL_ORIGINS: readonly SkillOrigin["kind"][] = ["personal", "repo"];
+
+/**
+ * The review id of a skill: `skill:<name>` for the person's own (the id every
+ * earlier Plannotator used), `repo-skill:<name>` for the repository's.
+ */
+export function encodeSkillId(id: SkillId): string {
+  return `${SKILL_ID_PREFIX[id.origin]}:${id.name}`;
+}
+
+/** Why a string is not a skill's review id. */
+export type SkillIdError =
+  | { kind: "not-a-skill-id"; raw: string }
+  | { kind: "empty-name"; raw: string };
+
+/**
+ * Read a review id written by encodeSkillId. Splits at the first colon only:
+ * a plugin skill's name holds one (`github:pr-comments`).
+ */
+export function decodeSkillId(raw: string): { ok: true; id: SkillId } | { ok: false; error: SkillIdError } {
+  const colon = raw.indexOf(":");
+  const prefix = colon < 0 ? raw : raw.slice(0, colon);
+  const origin = SKILL_ORIGINS.find((o) => SKILL_ID_PREFIX[o] === prefix);
+  if (colon < 0 || origin === undefined) return { ok: false, error: { kind: "not-a-skill-id", raw } };
+  const name = raw.slice(colon + 1);
+  if (!name) return { ok: false, error: { kind: "empty-name", raw } };
+  return { ok: true, id: { origin, name } };
+}
+
+/**
  * The skills the person enabled as reviews: their own by name, and each
  * clone's repository skills by name under its key. Decoded from
  * `review-skills.json` by the loader.
@@ -124,8 +168,10 @@ export const REPO_SKILL_DIRS: ReadonlyArray<{ path: string; root: SkillRoot }> =
 /**
  * The ordered sources a review of `subject` may read. `roots` are the
  * resolved global roots (resolveGlobalSkillRoots), already in clash order.
- * Earlier sources win a name clash: a repository's skill hides the person's
- * own of the same name, and their own folders hide a plugin skill.
+ * Earlier sources come first in the picker. A repository's skill and the
+ * person's own of the same name are both listed; among the person's own,
+ * their folders hide a plugin skill of the same name, and among the
+ * repository's, `.claude/skills` hides `.agents/skills`.
  */
 export function sourcesFor(
   subject: ReviewSubject,

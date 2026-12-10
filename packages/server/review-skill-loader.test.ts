@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUILTIN_DEFAULT_ID } from "@plannotator/shared/review-profiles";
-import { NO_REVIEW_SUBJECT, repoKey } from "@plannotator/shared/skill-sources";
+import { NO_REVIEW_SUBJECT, repoKey, type SkillId } from "@plannotator/shared/skill-sources";
 import {
   BUILTIN_DEFAULT_PROFILE,
   type ResolvedReviewProfile,
@@ -20,6 +20,7 @@ import {
   MAX_REFERENCE_SKILLS,
   parseSkillFrontmatterMeta,
   readReferenceSkillContent,
+  repoKeyOf,
   resolveRequestedReviewProfile,
   SKILL_CONTENT_HEAD_BYTES,
   resolveGlobalSkillRoots,
@@ -30,6 +31,9 @@ import { checkoutIsScratch, makeOutsideScratch } from "../../tests/helpers/outsi
 // Launch-time resolution used by review.ts / serverReview.ts. Tested directly so
 // both runtimes' resolution stays pinned without standing up a full review server.
 const resolveLaunchProfile = (id: string | undefined) => resolveRequestedReviewProfile(id, NO_REVIEW_SUBJECT);
+const own = (name: string): SkillId => ({ origin: "personal", name });
+const OWN_PR_REVIEW = own("pr-review");
+const REPO_PR_REVIEW: SkillId = { origin: "repo", name: "pr-review" };
 
 // ---------------------------------------------------------------------------
 // Test 1 — Body extraction (no frontmatter parsing)
@@ -541,12 +545,30 @@ describe("a local review reads the repository's skills from its working tree", (
     ]);
   });
 
-  test("the repository's skill wins a name clash with the person's own", () => {
-    writeSkill(join(home, ".agents", "skills"), "pr-review");
+  test("the repository's skill and the person's own of the same name are both listed, each with its own id", () => {
+    const ownDir = writeSkill(join(home, ".agents", "skills"), "pr-review");
     const repoDir = writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
 
-    expect(discoverSkills(local()).map(({ sourcePath, origin }) => ({ sourcePath, origin }))).toEqual([
-      { sourcePath: repoDir, origin: { kind: "repo", key: repoKey(repoOf()) } },
+    expect(listAllSkills(local()).map(({ id, origin, sourcePath }) => ({ id, origin, sourcePath }))).toEqual([
+      { id: "repo-skill:pr-review", origin: "repo", sourcePath: repoDir },
+      { id: "skill:pr-review", origin: "personal", sourcePath: ownDir },
+    ]);
+  });
+
+  test("of two same-named skills, each is enabled on its own and launches with its own body", () => {
+    writeSkill(join(home, ".agents", "skills"), "pr-review", "# Mine");
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review", "# Team review");
+
+    expect(enableReviewSkill(REPO_PR_REVIEW, local())).toEqual({ ok: true, enabled: ["repo-skill:pr-review"] });
+    expect(listAllSkills(local()).map(({ id, enabled }) => ({ id, enabled }))).toEqual([
+      { id: "repo-skill:pr-review", enabled: true },
+      { id: "skill:pr-review", enabled: false },
+    ]);
+    expect(enableReviewSkill(OWN_PR_REVIEW, local())).toEqual({ ok: true, enabled: ["repo-skill:pr-review", "skill:pr-review"] });
+    expect(loadReviewProfiles(local()).map(({ id, source, instructions }) => ({ id, source, instructions }))).toEqual([
+      { id: BUILTIN_DEFAULT_ID, source: "builtin", instructions: expect.any(String) },
+      { id: "repo-skill:pr-review", source: "repo", instructions: "# Team review" },
+      { id: "skill:pr-review", source: "user", instructions: "# Mine" },
     ]);
   });
 
@@ -561,8 +583,8 @@ describe("a local review reads the repository's skills from its working tree", (
   test("a repository skill can be enabled and launched, with the working tree's body", () => {
     writeSkill(join(repoOf(), ".agents", "skills"), "pr-review", "# Team review\n\nour rules");
 
-    expect(enableReviewSkill("pr-review", local()).enabled).toEqual(["pr-review"]);
-    expect(resolveRequestedReviewProfile("skill:pr-review", local()).instructions).toBe("# Team review\n\nour rules");
+    expect(enableReviewSkill(REPO_PR_REVIEW, local())).toEqual({ ok: true, enabled: ["repo-skill:pr-review"] });
+    expect(resolveRequestedReviewProfile("repo-skill:pr-review", local()).instructions).toBe("# Team review\n\nour rules");
   });
 
   test("enabling a repository skill records it under its clone, leaving the person's own list alone", () => {
@@ -570,19 +592,20 @@ describe("a local review reads the repository's skills from its working tree", (
     writeSkill(join(home, ".claude", "skills"), "my-review");
     writeCuration(["my-review"]);
 
-    expect(enableReviewSkill("pr-review", local()).enabled).toEqual(["pr-review", "my-review"]);
+    expect(enableReviewSkill(REPO_PR_REVIEW, local())).toEqual({ ok: true, enabled: ["repo-skill:pr-review", "skill:my-review"] });
     expect(readCuration()).toEqual({ version: 1, enabled: ["my-review"], repos: { [repoOf()]: ["pr-review"] } });
   });
 
-  test("a personal name in the enabled list does not enable the repository skill that hides it", () => {
+  test("a personal name in the enabled list does not enable the repository skill of the same name", () => {
     writeSkill(join(home, ".agents", "skills"), "pr-review");
     writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
     writeCuration(["pr-review"]);
 
     expect(listAllSkills(local()).map(({ origin, enabled }) => ({ origin, enabled }))).toEqual([
       { origin: "repo", enabled: false },
+      { origin: "personal", enabled: true },
     ]);
-    expect(discoverCuratedSkills(local())).toEqual([]);
+    expect(discoverCuratedSkills(local()).map((s) => s.origin.kind)).toEqual(["personal"]);
   });
 
   test("a review-skills.json whose repos is not a map of name lists is ignored, with one log line", () => {
@@ -603,8 +626,22 @@ describe("a local review reads the repository's skills from its working tree", (
     const otherRepoDir = join(home, "work", "other-repo");
     const otherRepo = { kind: "local", repo: otherRepoDir, key: repoKey(otherRepoDir) } as const;
 
-    expect(() => resolveRequestedReviewProfile("skill:pr-review", otherRepo)).toThrow("not available");
-    expect(() => enableReviewSkill("pr-review", NO_REVIEW_SUBJECT)).toThrow('No skill named "pr-review" is available to this review.');
+    expect(() => resolveRequestedReviewProfile("repo-skill:pr-review", otherRepo)).toThrow("not available");
+    expect(enableReviewSkill(REPO_PR_REVIEW, NO_REVIEW_SUBJECT)).toEqual({ ok: false, error: { kind: "not-available", id: REPO_PR_REVIEW } });
+  });
+});
+
+describe("repoKeyOf — which clone a working tree belongs to", () => {
+  test("a folder git cannot place is keyed by itself, and logged once however often it is asked", () => {
+    const notARepo = join(home, "not-a-repo");
+    mkdirSync(notARepo);
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect([repoKeyOf(notARepo), repoKeyOf(notARepo), repoKeyOf(notARepo)]).toEqual(Array(3).fill(repoKey(notARepo)));
+      expect(logged).toHaveBeenCalledTimes(1);
+    } finally {
+      logged.mockRestore();
+    }
   });
 });
 
@@ -638,8 +675,7 @@ describe("listAllSkills — the add-a-review picker source", () => {
 describe("enableReviewSkill — curation write", () => {
   test("adds a real skill name to review-skills.json (creates the file)", () => {
     writeSkill(join(home, ".claude", "skills"), "security-review");
-    const { enabled } = enableReviewSkill("security-review", NO_REVIEW_SUBJECT);
-    expect(enabled).toEqual(["security-review"]);
+    expect(enableReviewSkill(own("security-review"), NO_REVIEW_SUBJECT)).toEqual({ ok: true, enabled: ["skill:security-review"] });
     expect(readCuration()).toEqual({ version: 1, enabled: ["security-review"] });
   });
 
@@ -649,13 +685,14 @@ describe("enableReviewSkill — curation write", () => {
     writeSkill(root, "perf-review");
     writeCuration(["security-review"]);
 
-    enableReviewSkill("security-review", NO_REVIEW_SUBJECT); // already enabled → no duplicate
-    const { enabled } = enableReviewSkill("perf-review", NO_REVIEW_SUBJECT);
-    expect(enabled.sort()).toEqual(["perf-review", "security-review"]);
+    enableReviewSkill(own("security-review"), NO_REVIEW_SUBJECT); // already enabled → no duplicate
+    expect(enableReviewSkill(own("perf-review"), NO_REVIEW_SUBJECT)).toEqual({
+      ok: true, enabled: ["skill:security-review", "skill:perf-review"],
+    });
   });
 
   test("rejects a name with no matching discovered skill", () => {
-    expect(() => enableReviewSkill("does-not-exist", NO_REVIEW_SUBJECT)).toThrow();
+    expect(enableReviewSkill(own("does-not-exist"), NO_REVIEW_SUBJECT).ok).toBe(false);
   });
 });
 

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  decodeSkillId,
   enabledFor,
+  encodeSkillId,
   type EnabledSkills,
   NO_ENABLED_SKILLS,
   repoKey,
@@ -56,5 +58,24 @@ describe("enabled skills", () => {
 
     expect(withEnabled(once, shop, "a")).toBe(once);
     expect(enabledFor(once, shop)).toEqual(["a", "b"]);
+  });
+});
+
+describe("skill ids", () => {
+  test.each([
+    [{ origin: "personal", name: "pr-review" }, "skill:pr-review"],
+    [{ origin: "repo", name: "pr-review" }, "repo-skill:pr-review"],
+    [{ origin: "personal", name: "github:pr-comments" }, "skill:github:pr-comments"],
+  ] as const)("%o is %s, and reads back the same", (id, raw) => {
+    expect(encodeSkillId(id)).toBe(raw);
+    expect(decodeSkillId(raw)).toEqual({ ok: true, id });
+  });
+
+  test.each([
+    ["builtin:default", "not-a-skill-id"],
+    ["pr-review", "not-a-skill-id"],
+    ["skill:", "empty-name"],
+  ] as const)("%s is not a skill id (%s)", (raw, kind) => {
+    expect(decodeSkillId(raw)).toEqual({ ok: false, error: { kind, raw } });
   });
 });

@@ -18,8 +18,11 @@
 // Types
 // ---------------------------------------------------------------------------
 
-/** Where a resolved profile came from. */
-export type ReviewProfileSource = "builtin" | "user";
+/**
+ * Where a resolved profile came from: built in, the person's own skill, or a
+ * skill checked into the repository under review.
+ */
+export type ReviewProfileSource = "builtin" | "user" | "repo";
 
 export interface ReviewProfile {
   id: string;

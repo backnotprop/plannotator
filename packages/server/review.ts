@@ -214,8 +214,8 @@ import { handleCodeNavResolve, handleCodeNavHover, extractChangedFiles } from ".
 import { readRepoFile, repoFileErrorBody, REPO_FILE_ERROR_STATUS } from "@plannotator/shared/repo-file";
 import { readRepoWorkingTreeFile } from "@plannotator/shared/repo-files-node";
 import { decodeBunText } from "./git";
-import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill, repoKeyOf } from "./review-skill-loader";
-import { NO_REVIEW_SUBJECT, type ReviewSubject } from "@plannotator/shared/skill-sources";
+import { describeEnableSkillError, resolveRequestedReviewProfile, listAllSkills, listReviewProfiles, enableReviewSkill, repoKeyOf } from "./review-skill-loader";
+import { decodeSkillId, NO_REVIEW_SUBJECT, type ReviewSubject } from "@plannotator/shared/skill-sources";
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
 import {
   BUILTIN_DEFAULT_PROFILE,
@@ -4234,22 +4234,7 @@ export async function startReviewServer(
           if (url.pathname === "/api/agents/review-profiles" && req.method === "GET") {
             // Catalog only — directory listing, no SKILL.md bodies read here.
             // Bodies are read at launch, for the one selected skill.
-            const body: ReviewProfilesResponse = {
-              profiles: [
-                {
-                  id: BUILTIN_DEFAULT_PROFILE.id,
-                  label: BUILTIN_DEFAULT_PROFILE.label,
-                  source: BUILTIN_DEFAULT_PROFILE.source,
-                  default: BUILTIN_DEFAULT_PROFILE.default,
-                },
-                ...discoverCuratedSkills(skillSubject()).map((s) => ({
-                  id: `skill:${s.name}`,
-                  label: s.name,
-                  source: "user" as const,
-                  sourcePath: s.sourcePath,
-                })),
-              ],
-            };
+            const body: ReviewProfilesResponse = { profiles: listReviewProfiles(skillSubject()) };
             return Response.json(body);
           }
 
@@ -4261,23 +4246,20 @@ export async function startReviewServer(
 
           // API: Enable a skill as a review (curation write to review-skills.json).
           if (url.pathname === "/api/agents/review-skills" && req.method === "POST") {
-            let name: unknown;
+            let id: unknown;
             try {
-              ({ name } = (await req.json()) as { name?: unknown });
+              ({ id } = (await req.json()) as { id?: unknown });
             } catch {
               return Response.json({ error: "Invalid JSON" }, { status: 400 });
             }
-            if (typeof name !== "string" || name.length === 0) {
-              return Response.json({ error: "`name` is required." }, { status: 400 });
+            const decoded = typeof id === "string" ? decodeSkillId(id) : null;
+            if (!decoded?.ok) {
+              return Response.json({ error: "`id` must be a skill id from /api/agents/skills." }, { status: 400 });
             }
-            try {
-              return Response.json(enableReviewSkill(name, skillSubject()));
-            } catch (err) {
-              return Response.json(
-                { error: err instanceof Error ? err.message : "Could not enable review." },
-                { status: 400 },
-              );
-            }
+            const result = enableReviewSkill(decoded.id, skillSubject());
+            return result.ok
+              ? Response.json({ enabled: result.enabled })
+              : Response.json({ error: describeEnableSkillError(result.error) }, { status: 400 });
           }
 
           // API: Guided Review standing instructions (#1265) — server-owned,

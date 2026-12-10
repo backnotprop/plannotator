@@ -267,8 +267,8 @@ import { CallFlowInstallCoordinator, callFlowInstallOriginAllowed } from "../gen
 import type { CallFlowInstallCoordinatorOptions } from "../generated/call-flow-install.ts";
 import { parseCallFlowInstallRequest, resolveCallFlowInstallTargets } from "../generated/call-flow-languages.ts";
 import type { CallFlowResponse } from "../generated/call-flow-types.ts";
-import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill, repoKeyOf } from "../generated/review-skill-loader.ts";
-import { NO_REVIEW_SUBJECT, type ReviewSubject } from "../generated/skill-sources.ts";
+import { describeEnableSkillError, resolveRequestedReviewProfile, listAllSkills, listReviewProfiles, enableReviewSkill, repoKeyOf } from "../generated/review-skill-loader.ts";
+import { decodeSkillId, NO_REVIEW_SUBJECT, type ReviewSubject } from "../generated/skill-sources.ts";
 import { readGuideInstructions, writeGuideInstructions } from "../generated/guide-instructions-store.ts";
 import {
 	BUILTIN_DEFAULT_PROFILE,
@@ -4029,22 +4029,7 @@ export async function startReviewServer(options: {
 			// Custom reviews discovery. Reloaded per request, no file watching.
 			// Catalog only — directory listing, no SKILL.md bodies read here.
 			// Bodies are read at launch, for the one selected skill.
-			const body: ReviewProfilesResponse = {
-				profiles: [
-					{
-						id: BUILTIN_DEFAULT_PROFILE.id,
-						label: BUILTIN_DEFAULT_PROFILE.label,
-						source: BUILTIN_DEFAULT_PROFILE.source,
-						default: BUILTIN_DEFAULT_PROFILE.default,
-					},
-					...discoverCuratedSkills(skillSubject()).map((s) => ({
-						id: `skill:${s.name}`,
-						label: s.name,
-						source: "user" as const,
-						sourcePath: s.sourcePath,
-					})),
-				],
-			};
+			const body: ReviewProfilesResponse = { profiles: listReviewProfiles(skillSubject()) };
 			json(res, body);
 		} else if (url.pathname === "/api/agents/skills" && req.method === "GET") {
 			// All discovered skills for the "add a review" picker, each flagged
@@ -4052,23 +4037,22 @@ export async function startReviewServer(options: {
 			json(res, { skills: listAllSkills(skillSubject()) });
 		} else if (url.pathname === "/api/agents/review-skills" && req.method === "POST") {
 			// Enable a skill as a review (curation write to review-skills.json).
-			let name: unknown;
+			let id: unknown;
 			try {
 				const body = await parseBody(req);
-				name = body.name;
+				id = body.id;
 			} catch {
 				json(res, { error: "Invalid JSON" }, 400);
 				return;
 			}
-			if (typeof name !== "string" || name.length === 0) {
-				json(res, { error: "`name` is required." }, 400);
+			const decoded = typeof id === "string" ? decodeSkillId(id) : null;
+			if (!decoded?.ok) {
+				json(res, { error: "`id` must be a skill id from /api/agents/skills." }, 400);
 				return;
 			}
-			try {
-				json(res, enableReviewSkill(name, skillSubject()));
-			} catch (err) {
-				json(res, { error: err instanceof Error ? err.message : "Could not enable review." }, 400);
-			}
+			const result = enableReviewSkill(decoded.id, skillSubject());
+			if (result.ok) json(res, { enabled: result.enabled });
+			else json(res, { error: describeEnableSkillError(result.error) }, 400);
 		} else if (url.pathname === "/api/agents/guide-instructions" && req.method === "GET") {
 			// Guided Review standing instructions (#1265) — server-owned, stored in
 			// the data dir like review-skills.json. Guide launches apply the stored
