@@ -52,6 +52,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-decision-export.ts',
   'packages/server/inbox-decision-post.ts',
   'packages/server/inbox-devices.ts',
+  'packages/server/inbox-dont-ask.ts',
   'packages/server/inbox-embeds.ts',
   'packages/server/inbox-feedback.ts',
   'packages/server/inbox-guides.ts',
