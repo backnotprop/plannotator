@@ -1,12 +1,13 @@
 /**
- * The usage report's version-3 facts (inbox-usage-keeping-up.ts), on hand-built
+ * The usage report's version-4 facts (inbox-usage-keeping-up.ts), on hand-built
  * stores with known answers, and how they ride the report. Guards: each count
- * says what it should at its edges (the end of the day, 7 days idle, 5 minutes,
+ * says what it should at its edges (the end of the day, 7 days idle, waiting on
+ * the person at the end of the day, 5 minutes,
  * an hour, a day, a question answered across midnight, superseded and withdrawn,
  * a reaction that is not an answer, too few messages for a share); day and hour
  * are UTC whatever the machine's zone; with usage totals off nothing is worked
- * out; a failure in them sends exactly the version-2 report; a Worker that does
- * not know version 3 yet still gets the version-2 report; a store's words never
+ * out; a failure in them sends exactly the version-3 report; a Worker that does
+ * not know version 4 yet still gets the version-3 report; a store's words never
  * reach a report; and a store of 1,000 threads and 17,000 messages is worked out
  * well inside the time budget.
  */
@@ -15,7 +16,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseUsageReport, USAGE_KEEPING_UP_FACTS } from "@plannotator/core/usage-metrics";
-import { buildUsageReport, checkUsageReport, flushUsage, noteUsageGroup, usageReportsView, type UsageRawFacts } from "@plannotator/shared/usage-report";
+import { buildUsageReport, checkUsageReport, flushUsage, noteUsageGroup, type UsageRawFacts } from "@plannotator/shared/usage-report";
 import { inboxUsageFacts, USAGE_FACTS_BUDGET_MS, type UsageFactsStore } from "./inbox-usage-facts";
 import { inboxKeepingUp, type InboxKeepingUp, keepingUpFacts } from "./inbox-usage-keeping-up";
 
@@ -72,10 +73,11 @@ function world() {
 describe("the seven, on hand-built stores", () => {
   test("no threads: every count 0, the share too few to say; sent as the zero of each list", () => {
     const w = world();
-    expect(w.k()).toEqual({ open: 0, idle7d: 0, answerTime: { under5m: 0, under1h: 0, under1d: 0, longer: 0 }, how: { recommended: 0, otherChoice: 0, ownWords: 0, skipped: 0 }, withdrawn: 0, agentMessages: 0, askNothing: 0, answerHours: 0 });
+    expect(w.k()).toEqual({ open: 0, idle7d: 0, waiting: 0, answerTime: { under5m: 0, under1h: 0, under1d: 0, longer: 0 }, how: { recommended: 0, otherChoice: 0, ownWords: 0, skipped: 0 }, withdrawn: 0, agentMessages: 0, askNothing: 0, answerHours: 0 });
     const body = buildUsageReport(DAY, ["inbox"], new Map(), keepingUpFacts(w.k())) as any;
-    expect(body.v).toBe(3);
+    expect(body.v).toBe(4);
     expect(body.inbox.threads.open).toBe("0");
+    expect(body.inbox.threads.waiting).toBe("0");
     expect(body.inbox.messages.ask_nothing).toBe("few");
     expect(body.inbox.answer_hours).toBe("0");
   });
@@ -93,6 +95,39 @@ describe("the seven, on hand-built stores", () => {
     w.thread("2026-11-20T10:00:00Z", { taken_back_at: "2026-11-20T10:01:00Z" }); // taken back: no thread
     const k = w.k();
     expect({ open: k.open, idle: k.idle7d }).toEqual({ open: 4, idle: 2 });
+  });
+
+  test("waiting: open threads with a question or action item still waiting on the person at the end of the day, each way of settling by its own moment", () => {
+    const w = world();
+    const END = "2026-12-01T00:00:00Z";
+    const asked = (extra: Record<string, unknown> = {}, at = `${DAY}T09:00:00Z`) => {
+      const t = w.thread("2026-11-20T10:00:00Z");
+      return { t, q: w.ask(w.reply(t, at), extra) };
+    };
+    asked(); // 1: open now
+    asked({ at: `${DAY}T09:30:00Z`, answer: { selected: ["Alpha"] } }); // answered and sent that day: not waiting
+    asked({ at: END, answer: { selected: ["Alpha"] } }); // 2: answered at the first instant of the next day: waiting at the end of this one
+    const picked = asked({ at: `${DAY}T09:30:00Z`, answer: { selected: ["Alpha"] } }).q; // 3: picked but not sent: still waits
+    picked.sent_revision = 0;
+    asked({ kind: "action" }); // 4: an action item, open
+    asked({ kind: "action" }).q.action_result = { outcome: "done", note: null, at: `${DAY}T12:00:00Z`, by: "person" }; // done that day
+    asked({ kind: "action" }).q.action_result = { outcome: "done", note: null, at: "2026-12-02T08:00:00Z", by: "agent" }; // 5: done later
+    asked().q.set_aside = { at: `${DAY}T13:00:00Z` }; // Mark read that day
+    asked().q.answered_in_reply = { reply_id: "x", quote: SECRET, message_id: "x", at: `${DAY}T14:00:00Z` }; // answered in words
+    const by = w.reply(w.thread("2026-11-20T10:00:00Z"), `${DAY}T15:00:00Z`);
+    asked({ superseded_by: { message_id: by.id, key: null } }); // replaced that day
+    asked({}, "2026-12-01T00:00:01Z"); // asked after the day
+    asked({}, "2026-11-25T09:00:00Z"); // 6: asked days before, still open
+    const gone = asked();
+    gone.t.resolved_at = `${DAY}T20:00:00Z`; // its thread archived that day: not open, not waiting
+    w.ask(w.reply(gone.t, `${DAY}T09:00:00Z`));
+    const two = asked(); // 7: two open questions in one thread count once
+    w.ask(w.reply(two.t, `${DAY}T10:00:00Z`));
+    const k = w.k();
+    expect(k.waiting).toBe(7);
+    expect(k.waiting).toBeLessThanOrEqual(k.open);
+    // The day before, only what was asked by then waited.
+    expect(w.k("2026-11-29").waiting).toBe(1);
   });
 
   test("time to answer: under 5 minutes, under an hour, under a day, longer, each at its edge; across midnight counts on the answer's day", () => {
@@ -225,38 +260,40 @@ function busyWorld() {
 const factsDeps = (w: ReturnType<typeof world>, extra: Record<string, unknown> = {}) => ({ store: storeOf(w), config: () => ({}), links: () => [], devices: () => [], ...extra });
 
 describe("in the report", () => {
-  test("inboxUsageFacts adds the seven; the report is version 3 and holds no word of the store", () => {
+  test("inboxUsageFacts adds the keeping-up facts; the report is version 4 and holds no word of the store", () => {
     const facts = inboxUsageFacts(DAY, factsDeps(busyWorld()));
     for (const f of USAGE_KEEPING_UP_FACTS) expect(typeof facts[f.path]).toBe("number");
     const body = JSON.stringify(buildUsageReport(DAY, ["inbox"], new Map(), facts));
     const parsed = parseUsageReport(body, "2026-12-01");
-    expect(parsed?.v).toBe(3);
+    expect(parsed?.v).toBe(4);
+    expect(parsed?.facts).toContainEqual(["inbox.threads.open", "1-5"]);
+    expect(parsed?.facts).toContainEqual(["inbox.threads.waiting", "0"]);
     expect(parsed?.facts).toContainEqual(["inbox.answer_time.under_5m", "1"]);
     expect(parsed?.facts).toContainEqual(["inbox.answered_how.recommended", "1"]);
     expect(parsed?.facts).toContainEqual(["inbox.answer_hours", "1-3"]);
     for (const word of ["Charlie", "ledger", "/Users", "sess-9f3e", "Alpha", "Beta"]) expect(body).not.toContain(word);
   });
 
-  test("a throwing computation: the report is exactly the version-2 report (the same bytes as a release before this sends)", () => {
+  test("a throwing computation: the report is exactly the version-3 report (the same bytes as a release before this sends)", () => {
     const w = busyWorld();
     const failed = inboxUsageFacts(DAY, factsDeps(w, { keepingUp: () => { throw new Error("boom"); } }));
     for (const f of USAGE_KEEPING_UP_FACTS) expect(f.path in failed).toBe(false);
     const sent = buildUsageReport(DAY, ["inbox"], new Map(), failed) as any;
-    expect(sent.v).toBe(2);
-    // Same bytes as the version-2 builder over the same facts, and the same shape as the version-2 fixture.
+    expect(sent.v).toBe(3);
+    // Same bytes as the version-3 builder over the same facts, and the same shape as the version-3 fixture.
     const whole = inboxUsageFacts(DAY, factsDeps(w));
-    expect(JSON.stringify(sent)).toBe(JSON.stringify(buildUsageReport(DAY, ["inbox"], new Map(), whole, 2)));
-    const fixture = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "apps", "telemetry", "test", "fixtures", "usage-report-v2.json"), "utf-8"));
+    expect(JSON.stringify(sent)).toBe(JSON.stringify(buildUsageReport(DAY, ["inbox"], new Map(), whole, 3)));
+    const fixture = JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "apps", "telemetry", "test", "fixtures", "usage-report-v3.json"), "utf-8"));
     const shape = (o: any): unknown => (typeof o === "object" && o !== null ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, shape(o[k])])) : typeof o);
     expect(shape(sent.inbox)).toEqual(shape(fixture.inbox));
     // Half-worked facts are never sent: one missing one is the same as all missing.
     const partial: UsageRawFacts = { ...whole };
-    delete partial["inbox.answer_hours"];
+    delete partial["inbox.threads.waiting"];
     expect(JSON.stringify(buildUsageReport(DAY, ["inbox"], new Map(), partial))).toBe(JSON.stringify(sent));
   });
 
-  test("usage totals off (each switch): the Inbox's facts are never worked out and nothing is sent or shown", async () => {
-    for (const extra of [{ env: { ...SANDBOX, DO_NOT_TRACK: "1" } }, { env: { ...SANDBOX, NO_ANON_PING: "1" } }, { config: () => ({ usageMetrics: false }) }, { env: {}, release: false }]) {
+  test("usage totals off (each switch): the Inbox's facts are never worked out and nothing is sent", async () => {
+    for (const extra of [{ env: { ...SANDBOX, DO_NOT_TRACK: "1" } }, { env: { ...SANDBOX, NO_ANON_PING: "1" } }, { env: { ...SANDBOX, CI: "true" } }, { config: () => ({ usageMetrics: false }) }, { env: {}, release: false }]) {
       const dataDir = mkdtempSync(join(tmpdir(), "usage-keeping-up-"));
       noteUsageGroup("inbox", base(dataDir, { now: Date.parse(`${DAY}T10:00:00Z`) }));
       await flushUsage(dataDir);
@@ -271,29 +308,32 @@ describe("in the report", () => {
         return new Response(null, { status: 204 });
       }) as unknown as typeof globalThis.fetch;
       expect(await checkUsageReport(base(dataDir, { ...extra, inboxFacts, fetch }))).not.toBe("sent");
-      const view = await usageReportsView(base(dataDir, { ...extra, inboxFacts }));
-      expect({ worked, posts, next: view.next.length }).toEqual({ worked: 0, posts: 0, next: 0 });
+      expect({ worked, posts }).toEqual({ worked: 0, posts: 0 });
     }
   });
 
-  test("a Worker that does not know version 3 yet (it answers 400): the version-2 report goes in its place, once; a new Worker gets version 3", async () => {
+  test("a Worker that does not know version 4 yet (it answers 400): the version-3 report goes in its place, once, and counts; a new Worker gets version 4; a Worker that takes neither keeps the report for the next day", async () => {
     const facts = inboxUsageFacts(DAY, factsDeps(busyWorld()));
-    const run = async (knows: number[]) => {
-      const dataDir = mkdtempSync(join(tmpdir(), "usage-keeping-up-"));
+    const run = async (knows: number[], dataDir = mkdtempSync(join(tmpdir(), "usage-keeping-up-")), now = NOW) => {
       noteUsageGroup("inbox", base(dataDir, { now: Date.parse(`${DAY}T10:00:00Z`) }));
       await flushUsage(dataDir);
       const sent: number[] = [];
       const fetch = (async (_url: string, init: RequestInit) => {
-        const v = JSON.parse(String(init.body)).v as number;
-        sent.push(v);
-        return new Response(null, { status: knows.includes(v) ? 204 : 400 });
+        const body = JSON.parse(String(init.body));
+        sent.push(body.v);
+        // A Worker answers 400 to a version it does not know, and the version-3 body must be what it does know.
+        return new Response(null, { status: knows.includes(body.v) && parseUsageReport(String(init.body), "2026-12-01") ? 204 : 400 });
       }) as unknown as typeof globalThis.fetch;
-      const result = await checkUsageReport(base(dataDir, { inboxFacts: () => facts, fetch }));
+      const result = await checkUsageReport(base(dataDir, { inboxFacts: () => facts, fetch, now }));
       const state = JSON.parse(readFileSync(join(dataDir, "usage", "state.json"), "utf-8"));
-      return { result, sent, last: JSON.parse(state.last.inbox.body).v };
+      return { result, sent, done: (state.sent[DAY] ?? []).includes("inbox"), dataDir };
     };
-    expect(await run([1, 2])).toEqual({ result: "sent", sent: [3, 2], last: 2 });
-    expect(await run([1, 2, 3])).toEqual({ result: "sent", sent: [3], last: 3 });
+    expect(await run([1, 2, 3])).toMatchObject({ result: "sent", sent: [4, 3], done: true });
+    expect(await run([1, 2, 3, 4])).toMatchObject({ result: "sent", sent: [4], done: true });
+    // Neither version taken (a 400 for another reason): kept, tried again at the next day's check.
+    const first = await run([]);
+    expect(first).toMatchObject({ result: "failed", sent: [4, 3], done: false });
+    expect(await run([1, 2, 3, 4], first.dataDir, NOW + 86_400_000)).toMatchObject({ result: "sent", sent: [4], done: true });
   });
 });
 

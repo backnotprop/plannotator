@@ -1,6 +1,6 @@
 /**
  * Your own Inbox's usage numbers for the last 7 finished UTC days, on this
- * computer only: the version-3 "keeping up" facts (open and idle threads, time
+ * computer only: the version-4 "keeping up" facts (open, waiting and idle threads, time
  * to answer, how cards were answered, questions withdrawn, agents' messages
  * that ask nothing, hours with an answer) and the Inbox's counts the usage
  * report already has, each as the raw count and as the bucket a report would
@@ -89,7 +89,7 @@ export function inboxUsageWeekText(dataDir: string, now: number = Date.now()): s
     `Inbox usage on this computer, UTC days ${days[0]} to ${days.at(-1)}: each cell is the count, then the bucket a report sends. Nothing is sent.`,
     "",
     line("", days.map((d) => d.slice(5))),
-    "Keeping up (report version 3)",
+    "Keeping up (report version 4)",
     ...USAGE_KEEPING_UP_FACTS.map((f) => line(`  ${name(f.path)}`, rows.get(f.path) ?? [])),
     "Counts the report already has",
     ...[...rows.keys()].filter((p) => !usageFact(p)?.computed).map((p) => line(`  ${name(p)}`, rows.get(p)!)),

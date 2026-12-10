@@ -24,6 +24,7 @@ import {
   type ComposioRawTriggerLog,
 } from "./inbox-super-composio";
 import { createInboxSuperThreads } from "./inbox-super";
+import { createDayFileSuperLedger } from "./inbox-super-ledger";
 import { superThreadsRoute } from "./inbox-super-routes";
 
 const tempDirs: string[] = [];
@@ -378,6 +379,26 @@ describe("Composio security: live-block injection prevention & user isolation", 
         expect(line.startsWith("~~~")).toBe(false);
       }
     }
+
+    // Normal colons, parentheses, and `<` in titles (e.g. Sentry `TypeError: upload.retry is not a function`)
+    // must NOT emit stray backslashes (`\:`, `\<`, `\(`) that InlineMarkdown leaves visible.
+    const sentryEv = normalizeComposioEvent({
+      id: "sentry_clean_1",
+      trigger_slug: "SENTRY_NEW_ISSUE",
+      toolkit_slug: "sentry",
+      timestamp: "2026-12-09T18:00:00Z",
+      payload: {
+        id: "iss_1",
+        title: "TypeError: upload.retry is not a function (harbor-web) <anonymous> http://localhost:8080/x",
+        url: "https://sentry.io/issues/1",
+      },
+    });
+    expect(sentryEv.body).not.toContain("\\:");
+    expect(sentryEv.body).not.toContain("\\(");
+    expect(sentryEv.body).not.toContain("\\<");
+    expect(sentryEv.body).not.toContain("http://localhost");
+    expect(sentryEv.body).toContain("http:\u200b//localhost:8080/x");
+    expect(sentryEv.body).toContain("TypeError: upload\\.retry is not a function (harbor\\-web) &lt;anonymous\\>");
   });
 
   test("strictly isolates events to this computer's user_id / active connected_account_id and filters polished apps", () => {
@@ -1022,5 +1043,942 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
     await fetch(`${srv.url}/api/inbox/super/sources/composio/status?fresh=1`);
     await new Promise((r) => setTimeout(r, 30));
     expect(deletedIds).toContain("ti_slack_retry");
+  });
+
+  test("post-merge polish: holds cursor on partial upsert failure, saves partial trigger upserts, pages past 150-event bursts, and restricts logo hosts to composio.dev", async () => {
+    const dir = makeTempDir();
+    const vault = memoryVault("keychain");
+    const keyStore = createComposioKeyStore({ dataDir: dir, vault });
+    await keyStore.save("cmp_polish_123456");
+
+    let upsertStep = 0;
+    const deletedIds: string[] = [];
+    let logoFetchedFromExternal = false;
+    let pageCalls = 0;
+
+    const fakeFetch: ComposioFetch = async (url, init) => {
+      if (url.includes("/api/v3/toolkits")) {
+        return jsonResponse({
+          items: [
+            { slug: "goodapp", name: "Good", meta: { triggers_count: 1, logo: "https://logos.composio.dev/api/goodapp" } },
+            { slug: "foreign", name: "Foreign", meta: { triggers_count: 1, logo: "https://evil.example/logo.png" } },
+          ],
+        });
+      }
+      if (url === "https://logos.composio.dev/api/goodapp") {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      if (url === "https://evil.example/logo.png") {
+        logoFetchedFromExternal = true;
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        upsertStep += 1;
+        if (upsertStep === 1) return jsonResponse({ trigger_id: "ti_first_created" });
+        return jsonResponse({ message: "boom" }, 500);
+      }
+      if (url.includes("/api/v3.1/trigger_instances/manage/") && init.method === "DELETE") {
+        deletedIds.push(decodeURIComponent(url.split("/manage/")[1]!));
+        return jsonResponse({ deleted: true });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        pageCalls += 1;
+        // 4 full pages of 50 (200 events > old 150 cap) + short 5th page of 10.
+        const count = pageCalls < 5 ? 50 : 10;
+        const items = Array.from({ length: count }, (_, idx) => ({
+          id: `log_p${pageCalls}_${idx}`,
+          trigger_slug: "SLACK_CHANNEL_MESSAGE_RECEIVED",
+          toolkit_slug: "slack",
+          timestamp: `2026-12-09T12:${String(pageCalls).padStart(2, "0")}:${String(idx).padStart(2, "0")}.000Z`,
+          payload: { text: `msg ${pageCalls}-${idx}` },
+        }));
+        return jsonResponse({
+          data: items,
+          ...(pageCalls < 5 ? { next_cursor: `cur_${pageCalls}` } : {}),
+        });
+      }
+      return jsonResponse({});
+    };
+
+    const client = createComposioClient({ dataDir: dir, apiKey: () => keyStore.apiKey(), fetchImpl: fakeFetch });
+
+    // Item 4: logo host restricted strictly to composio.dev / *.composio.dev (foreign host never even fetched!).
+    expect(await client.fetchToolkitLogo("goodapp")).not.toBeNull();
+    expect(await client.fetchToolkitLogo("foreign")).toBeNull();
+    expect(logoFetchedFromExternal).toBe(false);
+
+    // Item 2: partial upsert failure (1st succeeds, 2nd fails) persists `ti_first_created` so delete cleans it up!
+    const partialRes = await client.ensureTriggerInstances(
+      "sch_partial",
+      { kind: "composio", toolkit: "slack", triggers: ["SLACK_FIRST", "SLACK_SECOND"] },
+      "ca_1",
+    );
+    expect(partialRes.ok).toBe(false);
+    await client.removeTriggerInstances("sch_partial");
+    expect(deletedIds).toContain("ti_first_created");
+
+    // Item 3: >150-event burst across 5 pages fetches ALL 210 events cleanly without stopping at 3 pages!
+    const logsRes = await client.fetchTriggerLogs({ limit: 50 });
+    expect(logsRes.ok).toBe(true);
+    expect(logsRes.items.length).toBe(210);
+    expect(logsRes.truncated).toBeUndefined();
+    expect(pageCalls).toBe(5);
+
+    // Item 1: cursor stays held ONLY for transient (5xx/network/429) failures and at most 1 hour;
+    // permanent 400 setup errors NEVER freeze healthy apps. Fake honors `from`, and Linear's event is >3m before Slack's!
+    const dir2 = makeTempDir();
+    const vault2 = memoryVault("keychain");
+    const ks2 = createComposioKeyStore({ dataDir: dir2, vault: vault2 });
+    await ks2.save("cmp_cursor_123456");
+    let nowMs = Date.parse("2026-12-09T14:00:00.000Z");
+    let linearUpsertStatus: number = 502;
+    let jiraUpsertStatus: number = 400;
+    let capturedUid = "";
+    const fromStamps: number[] = [];
+
+    const allLogs = () => [
+      {
+        id: "ev_lin_older",
+        trigger_slug: "LINEAR_ISSUE_CREATED",
+        toolkit_slug: "linear",
+        user_id: capturedUid,
+        connected_account_id: "ca_linear",
+        // 4m30s before Slack's newest event -> strictly outside the 3-minute clock-skew overlap!
+        timestamp: "2026-12-09T13:55:30.000Z",
+        payload: { identifier: "ENG-99", title: "Recover after transient 502", url: "https://linear.app/a/issue/ENG-99" },
+      },
+      {
+        id: "ev_slk_ok",
+        trigger_slug: "SLACK_DIRECT_MESSAGE_RECEIVED",
+        toolkit_slug: "slack",
+        user_id: capturedUid,
+        connected_account_id: "ca_slack",
+        timestamp: "2026-12-09T14:00:00.000Z",
+        payload: { channel: "D1", channel_type: "im", user_name: "Ana", text: "Hi", ts: "1.1" },
+      },
+    ];
+
+    const fetch2: ComposioFetch = async (url, init) => {
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      if (url.includes("/api/v3/connected_accounts")) {
+        const u = new URL(url).searchParams.get("user_ids");
+        if (u) capturedUid = u;
+        return jsonResponse({
+          items: [
+            { id: "ca_slack", toolkit: { slug: "slack" }, status: "ACTIVE" },
+            { id: "ca_linear", toolkit: { slug: "linear" }, status: "ACTIVE" },
+            { id: "ca_jira", toolkit: { slug: "jira" }, status: "ACTIVE" },
+          ],
+        });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/LINEAR_ISSUE_CREATED/upsert")) {
+        return linearUpsertStatus === 200
+          ? jsonResponse({ trigger_id: "ti_lin" })
+          : jsonResponse({ message: "upstream error" }, linearUpsertStatus);
+      }
+      if (url.includes("/api/v3.1/trigger_instances/JIRA_BAD_TRIGGER/upsert")) {
+        return jiraUpsertStatus === 200
+          ? jsonResponse({ trigger_id: "ti_jira" })
+          : jsonResponse({ message: "invalid trigger config" }, jiraUpsertStatus);
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        return jsonResponse({ trigger_id: "ti_slk" });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        const from = typeof (body as { from?: number } | undefined)?.from === "number" ? (body as { from: number }).from : 0;
+        fromStamps.push(from);
+        // Honor `from` strictly so an advanced cursor truly hides older events!
+        const items = allLogs().filter((ev) => Date.parse(ev.timestamp) >= from);
+        return jsonResponse({ data: items });
+      }
+      return jsonResponse({});
+    };
+
+    const prevExp = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "super";
+    cleanups.push(() => {
+      if (prevExp === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = prevExp;
+    });
+    const srv = await startInboxServer({
+      port: 0,
+      host: "127.0.0.1",
+      dataDir: dir2,
+      superComposioVault: vault2,
+      superComposioFetch: fetch2,
+      superPaceMs: 1,
+      superPerThreadGapMs: 1,
+      superNow: () => nowMs,
+    });
+    cleanups.push(() => srv.stop());
+    const settings = (await (await fetch(`${srv.url}/api/inbox/settings?store=0`)).json()) as { serverSession: string };
+    const winHeaders = {
+      "Content-Type": "application/json",
+      Host: new URL(srv.url).host,
+      Origin: srv.url,
+      "Sec-Fetch-Site": "same-origin",
+    };
+
+    const s1 = (await (
+      await fetch(`${srv.url}/api/inbox/super`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({
+          serverSession: settings.serverSession,
+          name: "Slack",
+          triggers: [{ kind: "composio", toolkit: "slack", triggers: ["SLACK_DIRECT_MESSAGE_RECEIVED"] }],
+        }),
+      })
+    ).json()) as { super: { id: string } };
+    await fetch(`${srv.url}/api/inbox/super`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({
+        serverSession: settings.serverSession,
+        name: "Linear",
+        triggers: [{ kind: "composio", toolkit: "linear", triggers: ["LINEAR_ISSUE_CREATED"] }],
+      }),
+    });
+    // Jira has a permanent 400 config error — must NEVER freeze the cursor once Linear recovers!
+    await fetch(`${srv.url}/api/inbox/super`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({
+        serverSession: settings.serverSession,
+        name: "Broken Jira",
+        triggers: [{ kind: "composio", toolkit: "jira", triggers: ["JIRA_BAD_TRIGGER"] }],
+      }),
+    });
+
+    // Poll 1: Linear fails with transient 502, Slack succeeds -> cursor held (NOT advanced to 14:00:00Z)!
+    await fetch(`${srv.url}/api/inbox/super/${s1.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(fromStamps).toEqual([Date.parse("2026-12-09T13:55:00.000Z")]);
+
+    // Poll 2 (10 minutes later): Linear recovers (200), Jira STILL permanently 400 ->
+    // Linear's 13:55:30Z event is recovered because Poll 1 held the cursor, AND cursor now advances to 14:00:00Z
+    // despite Jira's permanent 400!
+    linearUpsertStatus = 200;
+    nowMs += 610_000;
+    const poll2 = await fetch(`${srv.url}/api/inbox/super/${s1.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(poll2.status).toBe(200);
+    nowMs += 20;
+    await new Promise((r) => setTimeout(r, 50));
+    const subjects = srv.store.listRows().map((r) => r.subject);
+    expect(subjects.some((s) => s.includes("ENG-99"))).toBe(true);
+    expect(subjects.filter((s) => s.includes("Ana")).length).toBe(1);
+
+    // Poll 3: verify cursor DID advance to 14:00:00Z (so `from` = 13:57:00Z, NOT stuck at 13:55) despite Jira 400!
+    nowMs += 610_000;
+    await fetch(`${srv.url}/api/inbox/super/${s1.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(fromStamps[2]).toBe(Date.parse("2026-12-09T13:57:00.000Z"));
+  });
+
+  test("backlog pagination drains >1,000 newest-first burst across polls without losing older events or sticking cursor", async () => {
+    const dir = makeTempDir();
+    const vault = memoryVault("keychain");
+    const ks = createComposioKeyStore({ dataDir: dir, vault });
+    await ks.save("cmp_backlog_123456");
+    let nowMs = Date.parse("2026-12-09T16:00:00.000Z");
+    let capturedUid = "";
+    const seenCursors: Array<string | undefined> = [];
+    const seenFroms: Array<number | undefined> = [];
+
+    // 1,050 newest-first events 200ms apart across 11 pages (10 pages of 100 + 1 final page of 50), all inside
+    // the first poll's 5-minute lookback (15:59:59 down to 15:56:29.2). The fake honours `from`: the cursor
+    // pages keep the `from` the drain began with, as a real cursor would.
+    const totalEvents = 1050;
+    const baseNewestMs = Date.parse("2026-12-09T15:59:59.000Z");
+    let drainFrom = 0;
+
+    const fakeFetch: ComposioFetch = async (url, init) => {
+      const body = init.body ? (JSON.parse(String(init.body)) as { cursor?: string; from?: number; limit?: number }) : {};
+      if (url.includes("/api/v3/connected_accounts")) {
+        const u = new URL(url).searchParams.get("user_ids");
+        if (u) capturedUid = u;
+        return jsonResponse({ items: [{ id: "ca_slk", toolkit: { slug: "slack" }, status: "ACTIVE" }] });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        return jsonResponse({ trigger_id: "ti_slk_backlog" });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        const pageIdx = body.cursor ? Number.parseInt(body.cursor.replace("pg_", ""), 10) : 0;
+        if (pageIdx === 0 || body.cursor) {
+          if (!body.cursor) seenFroms.push(body.from);
+          seenCursors.push(body.cursor);
+        }
+        if (!body.cursor) drainFrom = body.from ?? 0;
+        const limit = body.limit ?? 100;
+        const start = pageIdx * limit;
+        const end = Math.min(totalEvents, start + limit);
+        const items = [];
+        for (let i = start; i < end; i++) {
+          if (baseNewestMs - i * 200 < drainFrom) break;
+          const tsIso = new Date(baseNewestMs - i * 200).toISOString();
+          items.push({
+            id: `burst_${i}`,
+            trigger_slug: "SLACK_DIRECT_MESSAGE_RECEIVED",
+            toolkit_slug: "slack",
+            user_id: capturedUid,
+            connected_account_id: "ca_slk",
+            timestamp: tsIso,
+            payload: { channel: "D1", channel_type: "im", user_name: "Bot", text: `Burst #${i}`, ts: `100.${i}` },
+          });
+        }
+        return jsonResponse({
+          data: items,
+          ...(end < totalEvents ? { next_cursor: `pg_${pageIdx + 1}` } : {}),
+        });
+      }
+      return jsonResponse({});
+    };
+
+    const prevExp = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "super";
+    cleanups.push(() => {
+      if (prevExp === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = prevExp;
+    });
+    const srv = await startInboxServer({
+      port: 0,
+      host: "127.0.0.1",
+      dataDir: dir,
+      superComposioVault: vault,
+      superComposioFetch: fakeFetch,
+      superPaceMs: 1,
+      superPerThreadGapMs: 1,
+      superNow: () => nowMs,
+    });
+    cleanups.push(() => srv.stop());
+    const settings = (await (await fetch(`${srv.url}/api/inbox/settings?store=0`)).json()) as { serverSession: string };
+    const winHeaders = {
+      "Content-Type": "application/json",
+      Host: new URL(srv.url).host,
+      Origin: srv.url,
+      "Sec-Fetch-Site": "same-origin",
+    };
+    const created = (await (
+      await fetch(`${srv.url}/api/inbox/super`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({
+          serverSession: settings.serverSession,
+          name: "Burst Slack",
+          triggers: [{ kind: "composio", toolkit: "slack", triggers: ["SLACK_DIRECT_MESSAGE_RECEIVED"] }],
+        }),
+      })
+    ).json()) as { super: { id: string } };
+
+    // Poll 1: fetches pages 0..9 (1,000 newest events) and saves `backlog_cursor: pg_10`!
+    const p1 = (await (
+      await fetch(`${srv.url}/api/inbox/super/${created.super.id}/poll`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession }),
+      })
+    ).json()) as { queued: number };
+    expect(p1.queued).toBe(1000);
+
+    // Poll 2 (after cooldown): resumes from `pg_10` (no `from`) and drains the remaining 50 older events!
+    nowMs += 610_000;
+    const p2 = (await (
+      await fetch(`${srv.url}/api/inbox/super/${created.super.id}/poll`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession }),
+      })
+    ).json()) as { queued: number };
+    expect(p2.queued).toBe(50);
+    expect(seenCursors).toContain("pg_10");
+
+    // Poll 3: backlog is cleared and `last_modified` advanced to `baseNewestMs` (`from` = baseNewestMs - 3m)!
+    nowMs += 610_000;
+    await fetch(`${srv.url}/api/inbox/super/${created.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(seenFroms[seenFroms.length - 1]).toBe(baseNewestMs - 3 * 60 * 1000);
+  });
+
+  test("paper Composio gaps: expired connections + account labels, trigger config_fields & read-only scope options, and per_entity customer grouping", async () => {
+    const dir = makeTempDir();
+    const vault = memoryVault("keychain");
+    let nowMs = Date.parse("2026-12-09T14:00:00.000Z");
+    let capturedUserId = "";
+    let zendeskOptionsExecCount = 0;
+    const executedTools: string[] = [];
+
+    const fakeFetch: ComposioFetch = async (url, init) => {
+      if (url.includes("/api/v3/connected_accounts")) {
+        const u = new URL(url).searchParams.get("user_ids");
+        if (u) capturedUserId = u;
+        return jsonResponse({
+          items: [
+            {
+              id: "ca_stripe_live",
+              toolkit: { slug: "stripe" },
+              status: "ACTIVE",
+              data: { account_name: "Acme Inc", livemode: true },
+            },
+            {
+              id: "ca_gcal_expired",
+              toolkit: { slug: "googlecalendar" },
+              status: "EXPIRED",
+              meta: { display_name: "Charlie Dunn" },
+            },
+            {
+              id: "ca_zendesk_live",
+              toolkit: { slug: "zendesk" },
+              status: "ACTIVE",
+              meta: { subdomain: "acme-support" },
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/v3/toolkits")) {
+        return jsonResponse({
+          items: [
+            { slug: "stripe", name: "Stripe", meta: { triggers_count: 8 } },
+            { slug: "googlecalendar", name: "Google Calendar", meta: { triggers_count: 3 } },
+            { slug: "zendesk", name: "Zendesk", meta: { triggers_count: 5 } },
+            { slug: "notion", name: "Notion", meta: { triggers_count: 4 } },
+          ],
+        });
+      }
+      if (url.includes("/api/v3.1/triggers_types")) {
+        if (url.includes("toolkit_slugs=zendesk")) {
+          return jsonResponse({
+            items: [
+              {
+                slug: "ZENDESK_NEW_TICKET",
+                name: "New ticket",
+                description: "Fires when a ticket is created",
+                config: {
+                  type: "object",
+                  properties: {
+                    view_id: { type: "string", description: "Zendesk view id" },
+                  },
+                },
+              },
+            ],
+          });
+        }
+        return jsonResponse({
+          items: [
+            {
+              slug: "GOOGLECALENDAR_EVENT_UPDATED",
+              name: "Event updated",
+              description: "Fires when a calendar event changes",
+              config: {
+                type: "object",
+                required: ["calendar_id"],
+                properties: {
+                  calendar_id: { type: "string", description: "Calendar to watch", default: "primary" },
+                  event_types: { type: "string", enum: ["default", "focusTime", "outOfOffice"] },
+                  connected_account_id: { type: "string" },
+                },
+              },
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/v3/tools/execute/")) {
+        const toolSlug = decodeURIComponent(url.split("/api/v3/tools/execute/")[1]!);
+        executedTools.push(toolSlug);
+        if (toolSlug === "ZENDESK_LIST_VIEWS") {
+          zendeskOptionsExecCount += 1;
+          return jsonResponse({
+            data: {
+              views: [
+                { id: 101, title: "VIP & urgent", description: "Enterprise escalations" },
+                { id: 202, title: "All open tickets", description: "General queue" },
+              ],
+            },
+          });
+        }
+        return jsonResponse({ data: {} });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        const slug = decodeURIComponent(url.split("/trigger_instances/")[1]!.split("/upsert")[0]!);
+        return jsonResponse({ trigger_id: `ti_${slug.toLowerCase()}` });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        return jsonResponse({
+          data: [
+            {
+              id: "st_ev_1",
+              trigger_slug: "STRIPE_CHARGE_DISPUTE_CREATED",
+              toolkit_slug: "stripe",
+              user_id: capturedUserId,
+              connected_account_id: "ca_stripe_live",
+              timestamp: "2026-12-09T13:58:00.000Z",
+              payload: {
+                id: "dp_001",
+                title: "Dispute opened for $490",
+                customer_id: "cus_acme_123",
+                customer_name: "Acme Corp",
+                customer_email: "billing@acme.com",
+                url: "https://dashboard.stripe.com/disputes/dp_001",
+              },
+            },
+            {
+              id: "st_ev_2",
+              trigger_slug: "STRIPE_INVOICE_PAYMENT_FAILED",
+              toolkit_slug: "stripe",
+              user_id: capturedUserId,
+              connected_account_id: "ca_stripe_live",
+              timestamp: "2026-12-09T13:59:00.000Z",
+              payload: {
+                id: "in_002",
+                title: "Invoice payment failed for $1,200",
+                object: {
+                  customer: "cus_acme_123",
+                  customer_name: "Acme Corp",
+                },
+                url: "https://dashboard.stripe.com/invoices/in_002",
+              },
+            },
+            {
+              id: "st_ev_3",
+              trigger_slug: "STRIPE_INVOICE_PAYMENT_FAILED",
+              toolkit_slug: "stripe",
+              user_id: capturedUserId,
+              connected_account_id: "ca_stripe_live",
+              timestamp: "2026-12-09T13:59:30.000Z",
+              payload: {
+                id: "in_003",
+                title: "Invoice payment failed for $250",
+                customer_id: "cus_beta_456",
+                customer_name: "Beta Labs",
+                url: "https://dashboard.stripe.com/invoices/in_003",
+              },
+            },
+            {
+              id: "zd_ev_1",
+              trigger_slug: "ZENDESK_NEW_TICKET",
+              toolkit_slug: "zendesk",
+              user_id: capturedUserId,
+              connected_account_id: "ca_zendesk_live",
+              timestamp: "2026-12-09T13:58:30.000Z",
+              payload: {
+                id: "tk_1",
+                subject: "Production outage",
+                view_id: 101,
+                organization_name: "Acme Corp",
+              },
+            },
+            {
+              id: "zd_ev_2",
+              trigger_slug: "ZENDESK_NEW_TICKET",
+              toolkit_slug: "zendesk",
+              user_id: capturedUserId,
+              connected_account_id: "ca_zendesk_live",
+              timestamp: "2026-12-09T13:58:40.000Z",
+              payload: {
+                id: "tk_2",
+                subject: "Password reset",
+                view_id: 202,
+                organization_name: "Other Org",
+              },
+            },
+            {
+              id: "zd_ev_3",
+              trigger_slug: "ZENDESK_NEW_TICKET",
+              toolkit_slug: "zendesk",
+              user_id: capturedUserId,
+              connected_account_id: "ca_zendesk_live",
+              timestamp: "2026-12-09T13:58:50.000Z",
+              payload: {
+                id: "tk_3",
+                subject: "Webhook without view_id",
+                organization_name: "Acme Corp",
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse({});
+    };
+
+    const prevExp = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "super";
+    cleanups.push(() => {
+      if (prevExp === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = prevExp;
+    });
+
+    const srv = await startInboxServer({
+      dataDir: dir,
+      port: 0,
+      browser: NO_BROWSER,
+      superGithubToken: async () => null,
+      superComposioVault: vault,
+      superComposioFetch: fakeFetch,
+      superComposioApiBase: "https://composio.test",
+      superPaceMs: 1,
+      superPerThreadGapMs: 1,
+      superBurstThreshold: 10,
+      superNow: () => nowMs,
+    });
+    cleanups.push(() => srv.stop());
+
+    const settings = (await (await fetch(`${srv.url}/api/inbox/settings`)).json()) as { serverSession: string };
+    const winHeaders = { "Content-Type": "application/json", Origin: srv.url, "Sec-Fetch-Site": "same-origin" };
+
+    // Save Composio key and inspect accounts: normalized connection_state + non-secret account_label.
+    const keySave = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/key`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession, key: "ak_live_paper_gaps_9999" }),
+      })
+    ).json()) as {
+      composio: { accounts: Array<{ toolkit: string; connection_state?: string; account_label?: string }> };
+    };
+    const stripeAcc = keySave.composio.accounts.find((a) => a.toolkit === "stripe");
+    const gcalAcc = keySave.composio.accounts.find((a) => a.toolkit === "googlecalendar");
+    expect(stripeAcc?.connection_state).toBe("connected");
+    expect(stripeAcc?.account_label).toBe("Acme Inc");
+    expect(gcalAcc?.connection_state).toBe("expired");
+    expect(gcalAcc?.account_label).toBe("Charlie Dunn");
+
+    // 1. Toolkits list exposes `connection_state` ("connected" | "expired" | "not_connected") and `account_label`.
+    const tkRes = (await (await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits`)).json()) as {
+      toolkits: Array<{ slug: string; connected: boolean; connection_state?: string; account_label?: string }>;
+    };
+    expect(tkRes.toolkits.find((t) => t.slug === "stripe")).toMatchObject({
+      connected: true,
+      connection_state: "connected",
+      account_label: "Acme Inc",
+    });
+    expect(tkRes.toolkits.find((t) => t.slug === "googlecalendar")).toMatchObject({
+      connected: false,
+      connection_state: "expired",
+      account_label: "Charlie Dunn",
+    });
+    expect(tkRes.toolkits.find((t) => t.slug === "notion")).toMatchObject({
+      connected: false,
+      connection_state: "not_connected",
+    });
+
+    // 2. Triggers endpoint returns parsed `config_fields` (skipping internal keys) and merged `scope_fields`.
+    const trigRes = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/googlecalendar/triggers`)
+    ).json()) as {
+      triggers: Array<{ config_fields?: Array<{ key: string; label: string; kind: string; required?: boolean; default?: unknown; options?: string[] }> }>;
+      scope_fields: Array<{ key: string; label: string; kind: string; required?: boolean; default?: unknown; options?: string[] }>;
+    };
+    expect(trigRes.scope_fields).toHaveLength(2);
+    expect(trigRes.scope_fields[0]).toMatchObject({
+      key: "calendar_id",
+      label: "Calendar",
+      kind: "string",
+      required: true,
+      default: "primary",
+    });
+    expect(trigRes.scope_fields[1]).toMatchObject({
+      key: "event_types",
+      kind: "enum",
+      options: ["default", "focusTime", "outOfOffice"],
+    });
+    expect(trigRes.triggers[0]?.config_fields?.some((f) => f.key === "connected_account_id")).toBe(false);
+
+    // 3. Live read-only scope options: Zendesk executes allowlisted ZENDESK_LIST_VIEWS and caches for 15 min.
+    const zdOpts1 = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/zendesk/options`)
+    ).json()) as {
+      supported: boolean;
+      label: string;
+      config_key?: string;
+      options: Array<{ value: string; label: string; detail?: string }>;
+      error: string | null;
+    };
+    expect(zdOpts1.supported).toBe(true);
+    expect(zdOpts1.label).toBe("View");
+    expect(zdOpts1.config_key).toBe("view_id");
+    expect(zdOpts1.options).toEqual([
+      { value: "101", label: "VIP & urgent", detail: "Enterprise escalations" },
+      { value: "202", label: "All open tickets", detail: "General queue" },
+    ]);
+    expect(zdOpts1.error).toBeNull();
+    expect(executedTools).toEqual(["ZENDESK_LIST_VIEWS"]);
+
+    // Second call within TTL uses cache (no extra Composio call); ?fresh=1 forces a fresh fetch.
+    await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/zendesk/options`);
+    expect(zendeskOptionsExecCount).toBe(1);
+    await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/zendesk/options?fresh=1`);
+    expect(zendeskOptionsExecCount).toBe(2);
+
+    // Expired app returns `connection_expired` on /options; unsupported app returns `{ supported: false, options: [] }`.
+    const gcalOpts = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/googlecalendar/options`)
+    ).json()) as { supported: boolean; error_code: string | null; error: string | null };
+    expect(gcalOpts.supported).toBe(true);
+    expect(gcalOpts.error_code).toBe("connection_expired");
+    expect(gcalOpts.error).toContain("expired");
+
+    const notionOpts = (await (
+      await fetch(`${srv.url}/api/inbox/super/sources/composio/toolkits/notion/options`)
+    ).json()) as { supported: boolean; options: unknown[]; error: string | null };
+    expect(notionOpts.supported).toBe(false);
+    expect(notionOpts.options).toEqual([]);
+    expect(notionOpts.error).toBeNull();
+
+    // 4. Create Stripe Super Thread with `grouping: "per_entity"`, Zendesk with `scope_values: ["101"]`, and expired Calendar.
+    const stripeId = (
+      (await (
+        await fetch(`${srv.url}/api/inbox/super`, {
+          method: "POST",
+          headers: winHeaders,
+          body: JSON.stringify({
+            serverSession: settings.serverSession,
+            name: "Stripe customers",
+            grouping: "per_entity",
+            triggers: [
+              {
+                kind: "composio",
+                toolkit: "stripe",
+                triggers: ["STRIPE_CHARGE_DISPUTE_CREATED", "STRIPE_INVOICE_PAYMENT_FAILED"],
+              },
+            ],
+          }),
+        })
+      ).json()) as { super: { id: string; grouping: string } }
+    ).super.id;
+
+    const zendeskId = (
+      (await (
+        await fetch(`${srv.url}/api/inbox/super`, {
+          method: "POST",
+          headers: winHeaders,
+          body: JSON.stringify({
+            serverSession: settings.serverSession,
+            name: "VIP support",
+            grouping: "per_item",
+            triggers: [
+              {
+                kind: "composio",
+                toolkit: "zendesk",
+                triggers: ["ZENDESK_NEW_TICKET"],
+                filters: { scope_values: ["101"] },
+              },
+            ],
+          }),
+        })
+      ).json()) as { super: { id: string } }
+    ).super.id;
+
+    const gcalId = (
+      (await (
+        await fetch(`${srv.url}/api/inbox/super`, {
+          method: "POST",
+          headers: winHeaders,
+          body: JSON.stringify({
+            serverSession: settings.serverSession,
+            name: "Calendar changes",
+            triggers: [{ kind: "composio", toolkit: "googlecalendar", triggers: ["GOOGLECALENDAR_EVENT_UPDATED"] }],
+          }),
+        })
+      ).json()) as { super: { id: string } }
+    ).super.id;
+
+    // Dry-run on expired Calendar reports `connection_expired` instead of `not_connected`.
+    const gcalDry = (await (
+      await fetch(`${srv.url}/api/inbox/super/${gcalId}/test`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession, dry_run: true }),
+      })
+    ).json()) as { error_code: string | null; error: string | null };
+    expect(gcalDry.error_code).toBe("connection_expired");
+    expect(gcalDry.error).toContain("expired");
+
+    // Shared poll: Calendar reports `connection_expired`, Stripe queues 3 events, Zendesk keeps only view 101 (1 event).
+    const pollRes = (await (
+      await fetch(`${srv.url}/api/inbox/super/${stripeId}/poll`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession }),
+      })
+    ).json()) as { polled: boolean; queued: number; error: string | null };
+    expect(pollRes.polled).toBe(true);
+    expect(pollRes.queued).toBe(3);
+    expect(pollRes.error).toBeNull();
+
+    // Check expired Calendar recorded `connection_expired` in its counts.
+    const gcalSuper = (await (await fetch(`${srv.url}/api/inbox/super/${gcalId}`)).json()) as {
+      super: { counts: { last_error_code?: string | null } };
+    };
+    expect(gcalSuper.super.counts.last_error_code).toBe("connection_expired");
+
+    // Wait for pacer to surface all 4 events (3 Stripe + 1 Zendesk).
+    for (let i = 0; i < 6; i++) {
+      nowMs += 20;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    const rows = srv.store.listRows();
+    const stripeRows = rows.filter((r) => r.super?.id === stripeId);
+    // Two Acme Corp events collapsed into ONE customer thread; Beta Labs got its own thread!
+    expect(stripeRows).toHaveLength(2);
+    const acmeRow = stripeRows.find((r) => r.subject === "Acme Corp");
+    const betaRow = stripeRows.find((r) => r.subject === "Beta Labs");
+    expect(acmeRow).toBeDefined();
+    expect(betaRow).toBeDefined();
+    const acmeThread = srv.store.thread(acmeRow!.thread_id);
+    expect(acmeThread?.messages).toHaveLength(2);
+    expect(acmeThread?.messages.some((m) => m.body.includes("Dispute opened"))).toBe(true);
+    expect(acmeThread?.messages.some((m) => m.body.includes("Invoice payment failed"))).toBe(true);
+
+    // Zendesk `scope_values: ["101"]` matches numeric view_id 101, skips numeric 202, and passes through payloads without view_id.
+    const zdRows = rows.filter((r) => r.super?.id === zendeskId);
+    expect(zdRows).toHaveLength(2);
+    expect(zdRows.some((r) => r.subject.includes("Production outage"))).toBe(true);
+    expect(zdRows.some((r) => r.subject.includes("Webhook without view_id"))).toBe(true);
+    expect(zdRows.some((r) => r.subject.includes("Password reset"))).toBe(false);
+  });
+
+  test("options execute failures are not cached, accounts failures surface real errors, reconnect deletes old trigger, and entity keys survive >1500 items", async () => {
+    // 1. Dedicated entity_keys map in ledger survives >1,500 item keys without splitting a customer thread.
+    const ledgerDir = makeTempDir("plannotator-entity-ledger-");
+    const ledger = createDayFileSuperLedger(ledgerDir);
+    ledger.linkSurfaced("sup_ent", "entity:composio:stripe:customer:cus_acme", "msg_acme_thread", "msg_acme_1");
+    for (let i = 0; i < 1_600; i += 1) {
+      ledger.markSeen("sup_ent", `composio:stripe:ev_${i}`, `v_${i}`, "2026-12-09T14:00:00.000Z");
+    }
+    expect(ledger.lookupKey("sup_ent", "entity:composio:stripe:customer:cus_acme")?.thread_id).toBe("msg_acme_thread");
+    expect(ledger.lookupKey("sup_ent", "composio:stripe:ev_0")).toBeNull();
+
+    // 2. Slack DMs group by DM channel ID (not sender display name); Gmail sender without email has no entity_key.
+    const dm1 = normalizeComposioEvent({
+      id: "sl_dm_1",
+      trigger_slug: "SLACK_RECEIVE_MESSAGE",
+      toolkit_slug: "slack",
+      timestamp: "2026-12-09T14:00:00.000Z",
+      payload: { channel: "D98765", channel_type: "im", user_name: "Alice Old", text: "Hi", ts: "1.1" },
+    });
+    const dm2 = normalizeComposioEvent({
+      id: "sl_dm_2",
+      trigger_slug: "SLACK_RECEIVE_MESSAGE",
+      toolkit_slug: "slack",
+      timestamp: "2026-12-09T14:01:00.000Z",
+      payload: { channel: "D98765", channel_type: "im", user_name: "Alice Renamed", text: "Following up", ts: "1.2" },
+    });
+    expect(dm1.entity_key).toBe("composio:slack:dm:d98765");
+    expect(dm2.entity_key).toBe(dm1.entity_key);
+
+    const gmailNameOnly = normalizeComposioEvent({
+      id: "gm_name_only",
+      trigger_slug: "GMAIL_NEW_GMAIL_MESSAGE",
+      toolkit_slug: "gmail",
+      timestamp: "2026-12-09T14:02:00.000Z",
+      payload: { sender: "Just A Name", subject: "Hello", threadId: "thr_1" },
+    });
+    expect(gmailNameOnly.entity_key).toBeUndefined();
+
+    // 3. HTTP 200 `{ successful: false }` on /options returns `execute_failed` and is NOT cached; accounts 503 surfaces real error.
+    let execCalls = 0;
+    let accountsDown = false;
+    const deletedTriggerIds: string[] = [];
+    let upsertSeq = 0;
+    const fakeFetch: ComposioFetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/v3/connected_accounts")) {
+        if (accountsDown) return new Response("service unavailable", { status: 503 });
+        return jsonResponse({
+          items: [{ id: "ca_zd_1", toolkit: { slug: "zendesk" }, status: "ACTIVE" }],
+        });
+      }
+      if (url.includes("/api/v3.1/triggers_types")) {
+        return jsonResponse({
+          items: [{ slug: "ZENDESK_NEW_TICKET", name: "New ticket", config: { type: "object", properties: { view_id: { type: "string" } } } }],
+        });
+      }
+      if (url.includes("/api/v3/tools/execute/ZENDESK_LIST_VIEWS")) {
+        execCalls += 1;
+        if (execCalls === 1) {
+          return jsonResponse({ successful: false, error: "Missing Zendesk views:read scope", data: {} });
+        }
+        return jsonResponse({ successful: true, data: { views: [{ id: 55, title: "Priority" }] } });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        upsertSeq += 1;
+        return jsonResponse({ trigger_id: `ti_reconnect_${upsertSeq}` });
+      }
+      if (method === "DELETE" && url.includes("/api/v3.1/trigger_instances/manage/")) {
+        deletedTriggerIds.push(decodeURIComponent(url.split("/manage/")[1]!));
+        return jsonResponse({ deleted: true });
+      }
+      return jsonResponse({});
+    };
+
+    const dir = makeTempDir("plannotator-paper-edge-");
+    const vault = memoryVault();
+    await createComposioKeyStore({ dataDir: dir, vault }).save("ak_live_edge_1234");
+    const store = InboxStore.open(dir);
+    const mgr = createInboxSuperThreads({
+      dataDir: dir,
+      store,
+      on: () => true,
+      resolveProject: async (path) => ({ key: path, name: "proj", path }),
+      composioVault: vault,
+      composioFetch: fakeFetch,
+      composioApiBase: "https://composio.test",
+    });
+
+    const firstOpts = await mgr.listComposioToolkitOptions("zendesk");
+    expect(firstOpts.error_code).toBe("execute_failed");
+    expect(firstOpts.error).toContain("views:read");
+    expect(firstOpts.options).toEqual([]);
+    expect(execCalls).toBe(1);
+
+    // Not cached: second call without `?fresh=1` retries execute and succeeds.
+    const secondOpts = await mgr.listComposioToolkitOptions("zendesk");
+    expect(secondOpts.error_code).toBeNull();
+    expect(secondOpts.config_key).toBe("view_id");
+    expect(secondOpts.options).toEqual([{ value: "55", label: "Priority" }]);
+    expect(execCalls).toBe(2);
+
+    // Accounts fetch failure surfaces real upstream error instead of "Connect Zendesk to load options."
+    accountsDown = true;
+    const failedAccountsOpts = await mgr.listComposioToolkitOptions("zendesk", true);
+    expect(failedAccountsOpts.error_code).toBe("http_error");
+    expect(failedAccountsOpts.error).not.toContain("Connect Zendesk");
+
+    // 4. Reconnecting an account (different connected_account_id) deletes the old remote trigger instance.
+    const client = createComposioClient({
+      dataDir: dir,
+      apiKey: () => "ak_live_edge_1234",
+      fetchImpl: fakeFetch,
+      apiBase: "https://composio.test",
+    });
+    const trig = { kind: "composio" as const, toolkit: "zendesk", triggers: ["ZENDESK_NEW_TICKET"] };
+    const firstBind = await client.ensureTriggerInstances("sup_reconnect", trig, "ca_zd_1");
+    expect(firstBind.ok).toBe(true);
+    expect(firstBind.data?.[0]?.trigger_id).toBe("ti_reconnect_1");
+
+    const secondBind = await client.ensureTriggerInstances("sup_reconnect", trig, "ca_zd_2");
+    expect(secondBind.ok).toBe(true);
+    expect(secondBind.data?.[0]?.trigger_id).toBe("ti_reconnect_2");
+    expect(deletedTriggerIds).toEqual(["ti_reconnect_1"]);
   });
 });

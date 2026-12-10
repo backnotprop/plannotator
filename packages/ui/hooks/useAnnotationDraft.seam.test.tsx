@@ -239,3 +239,47 @@ describe('DraftTransport seam', () => {
     await restoreSession.unmount();
   });
 });
+
+// Guards the lost comment after a file change: the page re-set its (still
+// empty) annotations after the offer loaded, the debounced save saw nothing
+// and DELETEd the draft, so the next reload offered nothing. Until the person
+// answers the offer, a save must never drop it.
+describe('an unanswered Draft Recovered offer', () => {
+  const OFFERED: Annotation = { ...ANNOTATION, id: 'offered-1', text: 'Charlie Dunn wants the install step shorter' };
+
+  function Live({ annotations, resultRef }: { annotations: Annotation[]; resultRef: { current: HookResult | null } }) {
+    resultRef.current = useAnnotationDraft({
+      annotations, globalAttachments: [], isApiMode: true, isSharedSession: false, submitted: false,
+    });
+    return null;
+  }
+
+  test.skipIf(!hasDom)('survives an empty save until Dismiss answers it', async () => {
+    const removed: number[] = [];
+    setDraftTransport({
+      load: async () => ({ data: { annotations: [OFFERED], globalAttachments: [], draftGeneration: 1, ts: Date.now() }, generation: 1 }),
+      save: async () => {},
+      remove: async (generation: number) => { removed.push(generation); },
+    });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const resultRef: { current: HookResult | null } = { current: null };
+    const root = createRoot(host);
+    await act(async () => root.render(<Live annotations={[]} resultRef={resultRef} />));
+    await tick(50);
+    expect(resultRef.current!.draftBanner?.count).toBe(1);
+
+    // The page sets its annotations again (a new empty array) before any answer.
+    await act(async () => root.render(<Live annotations={[]} resultRef={resultRef} />));
+    await tick(600);
+    expect(removed).toEqual([]);
+    expect(resultRef.current!.draftBanner?.count).toBe(1);
+
+    // Dismiss is an answer: now the draft goes.
+    await act(async () => { resultRef.current!.dismissDraft(); });
+    expect(removed.length).toBe(1);
+
+    await act(async () => root.unmount());
+    host.remove();
+  });
+});

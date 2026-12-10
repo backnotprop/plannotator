@@ -302,9 +302,11 @@ test.skipIf(!hasDom)('an MCP agent gets the other heads-up; Send carries the tag
     [S.codex, 'saved'],
   ]);
   expect(el.querySelector(`[data-tag-line="${S.pi}"]`)!.textContent).toContain('Undelivered · Pi is working · goes in by itself in 5 min');
-  expect(el.querySelector(`[data-tag-line="${S.codex}"]`)!.textContent).toContain(`Saved for ${codexLabel}. It sees it the next time it reads this thread.`);
-  // The message head names who it was tagged to.
-  expect(el.querySelector('[data-tagged-names]')!.textContent).toBe(` · tagged Pi, ${codexLabel}`);
+  // Sent, the thread names each session as its "to" list does: the thread's only Codex is "Codex" (the picker's
+  // "(docs-site)" tells it from the Codex in another project).
+  expect(el.querySelector(`[data-tag-line="${S.codex}"]`)!.textContent).toContain('Saved for Codex. It sees it the next time it reads this thread.');
+  // The message head names who it was tagged to, as the lines do.
+  expect(el.querySelector('[data-tagged-names]')!.textContent).toBe(' · tagged Pi, Codex');
   // Pi's own Send now posts for Pi alone.
   act(() => (el.querySelector(`[data-tag-line="${S.pi}"] [data-send-now]`) as HTMLButtonElement).click());
   await until(() => posted.some((p) => p.path.endsWith('/send-now')), 'Send now');

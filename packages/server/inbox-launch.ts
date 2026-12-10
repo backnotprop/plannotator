@@ -87,12 +87,12 @@ import { inboxLaunchNotReadyWords } from "@plannotator/core/inbox-launch-ready";
 import { LaunchChoiceError, launchChoicesReadable, parseLaunchChoice, type InboxLaunchChoice } from "@plannotator/core/inbox-launch-choice";
 import { readLastLaunchChoice, withinLaunchWait, writeLastLaunchChoice } from "./inbox-launch-choice";
 import { claudeSettingsFilePath, readClaudeSettingsFile } from "./inbox-launch-claude-settings-file";
-import { accessSync, appendFileSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { accessSync, appendFileSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxHostName, inboxId, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -111,6 +111,7 @@ import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
 import { createVibeLaunchHost } from "./inbox-launch-vibe";
 import { createAntigravityLaunchHost } from "./inbox-launch-antigravity";
+import { createMuseLaunchHost } from "./inbox-launch-muse";
 import { createT3LaunchHost, t3LaunchWriterOf, t3TitleOf } from "./inbox-launch-t3";
 import { createOrcaLaunchHost } from "./inbox-launch-orca";
 import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
@@ -126,6 +127,10 @@ import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, s
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
 import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
+
+/** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
+type EphemeralReader = { via: "own" | "rex" | "t3" | "orca"; ref: string; launch: InboxLaunchRecord; project_id: string; session?: string; assistant?: true };
+const EPHEMERAL_READER_FILE = "super-reader.json";
 
 const AVAILABLE_TTL_MS = 30_000;
 const HOST_TTL_MS = 10_000;
@@ -169,7 +174,7 @@ export type InboxLaunchTarget = (
   trust?: InboxLaunchTrust;
   choice?: InboxLaunchChoice;
   /** New message's "Starts in" for this message only (inbox-launch-start-in.ts); absent: Settings → Agents' "Start new agents in". */
-  start_in?: InboxStartIn;
+  start_in?: Exclude<InboxStartIn, `own:${string}`>;
   /** With a runtime `start_in`: the place in it for this message only (inbox-launch-places.ts); absent: its default place. */
   place?: InboxStartPlace;
 };
@@ -665,6 +670,7 @@ export function createInboxLaunch(options: {
     createOpenCodeLaunchHost(context),
     createVibeLaunchHost(context),
     createAntigravityLaunchHost({ ...context, ...(options.sessionTitle ? { sessionTitle: options.sessionTitle } : {}) }),
+    createMuseLaunchHost(context),
   ];
   /**
    * Start in T3 Code (Settings → Agents' "Start new agents in" T3 Code): it runs a launch that asked for T3 Code, as a
@@ -1294,6 +1300,8 @@ export function createInboxLaunch(options: {
 
   /** Launches whose start is running now: Try again waits, and Delete leaves the new session to `run` to remove. */
   const starting = new Set<string>();
+  /** Background runs (`startEphemeral`) by launch id: their sessions are no place for a person's message. */
+  const ephemeral = new Map<string, { session: string; assistant: boolean }>();
   /** A Delete under way, by launch id: a second one (a double click) waits for it and answers the same. */
   const deleting = new Map<string, Promise<Record<string, unknown>>>();
   /** A Trust folder under way, by launch: a double click waits for it and answers the same. */
@@ -1346,13 +1354,13 @@ export function createInboxLaunch(options: {
    * start again of an agent that started once (`resumeInRex`), never a first start or its Try again.
    */
   type RexStart = { ok: true; session: string; ref: string; line: string | null; pane: InboxPlace | null } | ({ ok: false } & LaunchStartFailure) | { away: RexAway };
-  const startInRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }, restart = false): Promise<RexStart> => {
+  const startInRex = async (root: Pick<InboxMessage, "project_id">, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: true | "assistant" }, restart = false): Promise<RexStart> => {
     const asked = await askRex(root, host, launch, input, restart);
     // A place the person picked in Rex for this message ("Starts in"): there or not at all, never the background. The
     // line says why in a reply's restart's words (nothing claims it started elsewhere); a restart's failure is main's.
     return launch.rex?.place && "away" in asked ? { ok: false, code: "failed", text: rexAwayText(asked.away) } : asked;
   };
-  const askRex = async (root: InboxMessage, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean }, restart: boolean): Promise<RexStart> => {
+  const askRex = async (root: Pick<InboxMessage, "project_id">, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: true | "assistant" }, restart: boolean): Promise<RexStart> => {
     // Why Rex is not here: a Mac's app is not open; a headless Rex's server is not running.
     const absent = options.rex?.headless ? ("server" as const) : ("absent" as const);
     if (!options.rex || !host.rexCommand) return { away: absent };
@@ -1985,8 +1993,10 @@ ${result.text}`);
       // A reply the person wrote after the clone ended: never the thread's own first message (it waits for the agent
       // too), nor one the clone already had (E7: Cancel stays cancelled, a failure stays failed, a restart included).
       const ended = launch.clone.ended_at ?? null;
+      // A clone the person cancelled is cloned again by their own reply or Clone again, never by their assistant's note.
+      const cancelled = launch.clone.state === "cancelled";
       const newest = personPending(root.to.session)
-        .filter((reply) => reply.id !== root.id && ended !== null && reply.created_at > ended)
+        .filter((reply) => reply.id !== root.id && ended !== null && reply.created_at > ended && !(cancelled && isInboxAssistantRelay(reply)))
         .at(-1);
       if (newest && memo.cloneFor !== newest.id) {
         memo.cloneFor = newest.id;
@@ -2018,8 +2028,12 @@ ${result.text}`);
       }
     };
     const live = liveOf(host, root, memo);
-    // The person's reply starts it again: from this computer or over the tailnet.
-    const newest = personPending(root.to.session).at(-1);
+    // The person's reply starts it again: from this computer or over the tailnet. Their assistant's note (inbox-assistant-relay.ts)
+    // does too, unless the person stopped the session: then it waits for their own reply or Resume.
+    const stoppedByPerson = memo.stoppedAt !== null && !memo.stoppedByCoordinator;
+    const newest = personPending(root.to.session)
+      .filter((reply) => !(stoppedByPerson && isInboxAssistantRelay(reply)))
+      .at(-1);
     const early = now() - memo.startedAt < INBOX_RUN_START_GRACE_MS;
     if (live || (early && !memo.paneClosed)) {
       // In Rex, its own pane closed (by the person, or Rex's API): the program went with it, while its last polls
@@ -2750,7 +2764,7 @@ ${result.text}`);
     return { exists: seen.exists, ...(seen.slow ? { slow: true as const } : {}) };
   };
 
-  return {
+  const api = {
     enabled,
     settingsState,
     /** The login shell read ahead (`warmLogin`), at most once: a no-op once read or while launch is off. */
@@ -3535,7 +3549,169 @@ ${result.text}`);
           .join(","),
       );
     },
+
+    /**
+     * Start a Super Thread reader for one event: an ordinary launch (`prepare`, the person's own settings, plugins, MCP
+     * servers and permission setting, any agent and "Starts in" place) with no InboxStore thread. Its one addition is
+     * `superReader` (a host that can pre-allow commands also allows the two verdict commands). The prompt is the first
+     * turn of a host that starts with one; any other is woken with it by the curate engine (`deliveredFirstTurn`).
+     */
+    async startEphemeral(input: {
+      superThreadId?: string;
+      target: InboxLaunchTarget;
+      name: string;
+      promptText: string;
+      resolveProject: (path: string) => Promise<InboxProject>;
+      /** The Inbox assistant's run (inbox-assistant-router.ts), not a Super Thread reader. */
+      assistant?: true;
+    }): Promise<
+      | { ok: true; launchId: string; session: string; host: string; deliveredFirstTurn: boolean }
+      | { ok: false; code: string; error: string }
+    > {
+      if (!enabled()) {
+        return { ok: false, code: "launch_off", error: "Starting agents from the Inbox is off." };
+      }
+      let prepared: Awaited<ReturnType<typeof api.prepare>>;
+      try {
+        // The person's own choice, as New message starts it: agent, model, effort, folder (none: a scratch folder, as
+        // any launch) and "Starts in" (none or "inbox": the background, as a routine's run).
+        prepared = await api.prepare(input.target, {
+          name: input.name,
+          body: input.promptText,
+          resolveProject: input.resolveProject,
+          background: !input.target.start_in || input.target.start_in === "inbox",
+          keepLastChoice: true,
+        });
+      } catch (error) {
+        const code = error instanceof InboxError ? error.code : "prepare_failed";
+        const msg = (error instanceof Error ? error.message : String(error)).replace(/\s*Nothing was sent\.$/, "");
+        return { ok: false, code, error: msg };
+      }
+      const { launch, project } = prepared;
+      const discard = () => {
+        api.abandon(launch, project);
+        rmSync(launchDir(launch.id), { recursive: true, force: true });
+      };
+      const host = hostOf(launch);
+      if (!host) {
+        discard();
+        return { ok: false, code: "agent_unavailable", error: `Agent ${launch.agent} is not available.` };
+      }
+      try {
+        const login = await readLogin();
+        const trustHost = trustHostOf(launch, host);
+        // A background run has no window to ask in: the scratch folder made for it just now, still empty, is trusted as
+        // Create a folder's is (`trustMadeFolder`), so it starts on a fresh install too. A folder the person chose is not.
+        await trustMadeFolder(launch.scratch && launch.scratch_inode ? { ...launch, scratch: false, made_folder: true, made_inode: launch.scratch_inode } : launch, trustHost);
+        if (!trustHost.trusts(launch.folder)) {
+          discard();
+          return { ok: false, code: "untrusted", error: `${launch.folder} isn't a trusted folder yet.` };
+        }
+        const name = input.name;
+        const superReader = input.assistant ? ("assistant" as const) : true;
+        let used = host;
+        let viaRex = false;
+        let result: Awaited<ReturnType<LaunchHost["start"]>> | null = null;
+        // Start in Rex, as `run` does: a place picked there starts there or not at all; Rex not here, in the background.
+        if (launch.rex && host.rexCommand) {
+          const asked = await startInRex({ project_id: project.id }, host, launch, { name, login, resume: false, superReader });
+          if (!("away" in asked)) {
+            viaRex = asked.ok;
+            result = asked.ok ? { ok: true, session: asked.session, ref: asked.ref } : asked;
+          }
+        }
+        if (!result) {
+          result = await host.start(launch, { name, login, superReader, ...(host.startsWithTurn ? { firstTurn: input.promptText } : {}) });
+          // T3 Code or Orca not open, or it said no: the agent's own host starts it in the background, as `run` does.
+          const pickedThere = (host === orca && !!launch.orca?.workspace) || (host === t3 && !!launch.t3?.worktree);
+          if (isAppHost(host) && !result.ok && "away" in result && result.away && !pickedThere && Object.hasOwn(hosts, launch.agent)) {
+            used = hosts[launch.agent]!;
+            result = await used.start(launch, { name, login, superReader, ...(used.startsWithTurn ? { firstTurn: input.promptText } : {}) });
+          }
+        }
+        if (!result.ok) {
+          discard();
+          return { ok: false, code: result.code, error: result.text };
+        }
+        // Kept with the launch's own files, so a stop after an Inbox restart still finds the session and its folder.
+        const kept: EphemeralReader = { via: viaRex ? "rex" : used === t3 ? "t3" : used === orca ? "orca" : "own", ref: result.ref, launch, project_id: project.id, session: result.session, ...(input.assistant ? { assistant: true as const } : {}) };
+        mkdirSync(launchDir(launch.id), { recursive: true, mode: 0o700 });
+        writeFileSync(join(launchDir(launch.id), EPHEMERAL_READER_FILE), `${JSON.stringify(kept)}\n`, { mode: 0o600 });
+        ephemeral.set(launch.id, { session: result.session, assistant: input.assistant === true });
+        // A host the Inbox wakes itself (Codex: no plugin poll) gets the prompt as its turn now, as a reply's would go.
+        let delivered = !viaRex && !!used.startsWithTurn;
+        if (!delivered && !viaRex && used.deliver) {
+          const sent = await used.deliver({ ...launch, session_ref: result.ref }, input.promptText, new AbortController().signal).catch(() => null);
+          delivered = sent === "delivered";
+        }
+        return { ok: true, launchId: launch.id, session: result.session, host: used.sessionHost ?? used.agent, deliveredFirstTurn: delivered };
+      } catch (error) {
+        discard();
+        return { ok: false, code: "start_failed", error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+
+    /**
+     * At the Inbox's start: the Inbox assistant's runs a restart left going (each is one-shot, and nothing waits on them
+     * now) are hidden at once and stopped. A Super Thread reader's are left to Super Threads.
+     */
+    async stopKeptAssistantRuns(): Promise<void> {
+      let ids: string[];
+      try {
+        ids = readdirSync(join(store.dir, "launch"));
+      } catch {
+        return;
+      }
+      const runs = ids.flatMap((id) => {
+        try {
+          const kept = JSON.parse(readFileSync(join(launchDir(id), EPHEMERAL_READER_FILE), "utf8")) as EphemeralReader;
+          return kept.assistant === true && typeof kept.session === "string" ? [{ id, session: kept.session }] : [];
+        } catch {
+          return [];
+        }
+      });
+      for (const run of runs) ephemeral.set(run.id, { session: run.session, assistant: true });
+      await Promise.all(runs.map((run) => api.stopEphemeral(run.id).catch(() => {})));
+    },
+
+    /** The sessions of the background runs going now, and of the Inbox assistant's ended ones (`assistant`: its only). */
+    ephemeralSessions(only?: "assistant"): Set<string> {
+      return new Set([...ephemeral.values()].filter((run) => only !== "assistant" || run.assistant).map((run) => run.session));
+    },
+
+    /**
+     * A reader's verdict came, or it timed out, or its Super Thread stopped needing it: its session is stopped and
+     * removed (so readers never pile up in the agent's list), and its launch files and the scratch folder it was given
+     * go, as `abandon` removes them. A folder the person chose is never touched.
+     */
+    async stopEphemeral(launchId: string): Promise<void> {
+      // A reader's session leaves the list as before; the assistant's stays out of it once ended too (kept, the newest 200).
+      if (!ephemeral.get(launchId)?.assistant) ephemeral.delete(launchId);
+      for (const id of [...ephemeral.keys()].slice(0, Math.max(0, ephemeral.size - 200))) ephemeral.delete(id);
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(launchId)) return;
+      let kept: EphemeralReader;
+      try {
+        kept = JSON.parse(readFileSync(join(launchDir(launchId), EPHEMERAL_READER_FILE), "utf8")) as EphemeralReader;
+      } catch {
+        return;
+      }
+      const host = kept.via === "t3" ? t3 : kept.via === "orca" ? orca : Object.hasOwn(hosts, kept.launch.agent) ? hosts[kept.launch.agent]! : null;
+      if (host) {
+        for (const step of ["stop", "remove"] as const) {
+          try {
+            await host[step](kept.ref);
+          } catch {
+            // Best effort: the files go below either way.
+          }
+        }
+      }
+      const project = store.project(kept.project_id);
+      if (project) api.abandon(kept.launch, project);
+      else if (kept.launch.scratch && scratchIntact(kept.launch.folder, kept.launch.scratch_inode)) rmSync(kept.launch.folder, { recursive: true, force: true });
+      rmSync(launchDir(launchId), { recursive: true, force: true });
+    },
   };
+  return api;
 }
 
 export type InboxLaunch = ReturnType<typeof createInboxLaunch>;

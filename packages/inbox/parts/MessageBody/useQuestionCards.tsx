@@ -1,5 +1,5 @@
 /** MessageBody's cards (parts/MessageBody/MessageBody.tsx). */
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useContext, useMemo, useRef } from 'react';
 import type { Block } from '@plannotator/ui/types';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
@@ -7,6 +7,7 @@ import { ContextNoteChip } from '../../contextNotes/ContextNotes';
 import { rangeWord } from '../../contextNotes/model';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { IndexedQuestion, QuestionStatus } from '@plannotator/core/question-block';
+import { DontAskFooterEnd } from '../../components/DontAsk';
 import { TryPrototypeTab } from '../../components/PrototypeWindow';
 import { prototypePageCount } from '../../prototypes';
 import type { MessageBodyProps } from './types';
@@ -29,12 +30,13 @@ export function useQuestionCards({
   renderReplacesLine,
   renderActions,
   renderRunBlock,
+  renderPlan,
   onTryPrototype,
   blocks,
   noteAtLine,
   notesRef,
   refRepo,
-}: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'onTryPrototype'> & {
+}: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'renderPlan' | 'onTryPrototype'> & {
   blocks: Block[];
   noteAtLine: ReadonlyMap<number, InboxNoteBlock>;
   notesRef: { readonly current: MessageBodyProps['contextNotes'] };
@@ -44,7 +46,16 @@ export function useQuestionCards({
   // memoized callback, a listener) holds this render's scope, so none names them directly: they are read through
   // refs. Else each message drawn after a re-read pinned that read's whole thread view (#2948, a window left open
   // on a busy thread grew without end).
-  const { renderFooter, acceptBehavior } = useAcceptedUndo(message, readOnly, answers, footerFor);
+  const { renderFooter: statusFooter, acceptBehavior } = useAcceptedUndo(message, readOnly, answers, footerFor);
+  // "Don't ask again" (components/DontAsk.tsx, around this body): its Cancel and Add rule take the status's place
+  // while its field is open.
+  const footerEnd = useContext(DontAskFooterEnd);
+  const footerEndRef = useRef(footerEnd);
+  footerEndRef.current = footerEnd;
+  const renderFooter = useCallback(
+    (question: IndexedQuestion) => footerEndRef.current?.(question.question.key) ?? statusFooter(question),
+    [statusFooter, footerEnd],
+  );
   // Replaced questions: the host's Quiet card in place of the answer card, and
   // the newer card's "Replaces …" line. Kept stable across renders.
   const replacedRef = useRef(renderReplacedCard);
@@ -66,6 +77,8 @@ export function useQuestionCards({
   // `:::run` and `:::secret` (parts/RunBlocks): the host's card in place of each block.
   const runRef = useRef(renderRunBlock);
   runRef.current = renderRunBlock;
+  const planRef = useRef(renderPlan);
+  planRef.current = renderPlan;
   const actionsRef = useRef(renderActions);
   actionsRef.current = renderActions;
   const actionRuns = useMemo(() => {
@@ -102,6 +115,8 @@ export function useQuestionCards({
         );
       }
       if (block.directiveKind === 'run' || block.directiveKind === 'secret') return runRef.current?.(block);
+      // An agent's plan (plan/PlanCard.tsx): its card, or its text when the block is not the message's plan.
+      if (block.directiveKind === 'plan') return planRef.current?.(block);
       if (block.directiveKind !== 'action') return undefined;
       const run = actionRuns.get(block.id);
       if (!run) return undefined;

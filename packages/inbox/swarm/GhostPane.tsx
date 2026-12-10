@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
-import { inboxAgentName, type InboxMessage } from '@plannotator/core/inbox-types';
+import { inboxAgentName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { useThreadAuthorName } from '../thread/authorNameContext';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 import { InlineMarkdown, SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
 import { AuthorMark, Icon } from '../icons';
@@ -8,11 +9,13 @@ import { whenTime } from '../format';
 import { Tip } from '../components/Tip';
 import { GhostGlyph } from './GhostGlyph';
 import { GhostTo } from './GhostTo';
-import { swarmApi, type SwarmRead } from './swarmApi';
+import type { SwarmRead } from './swarmApi';
+import { swarmGhostApi, type GhostPaneApi } from './ghostApi';
 import { ghostFromWords, ghostToWords } from './swarmModel';
 
 /**
- * The ghost pane (approval "inbox-swarm-thread-ui", shots 5 and 7): a swarm thread's ghost thread, beside the thread
+ * The ghost pane (approval "inbox-swarm-thread-ui", shots 5 and 7): a swarm thread's ghost thread, or the one of any
+ * thread with two or more agents (`api`, ghostApi.ts), beside the thread
  * the way a file is (useThreadSwarm.ts says when it covers the thread instead). Its header: the ghost (GhostGlyph, the
  * full cut), "Ghost thread" and how many messages it holds. Then the agents' words, oldest first, each headed "X to Y" or
  * "X to everyone", drawn as the thread draws a message (the person's own to the left, like the rest). Its box writes to
@@ -26,7 +29,10 @@ export function GhostPane({
   phone,
   full,
   onClose,
+  api = swarmGhostApi,
 }: {
+  /** Where it reads and writes: a swarm's route, or a thread's with two or more agents (ghostApi.ts). */
+  api?: GhostPaneApi;
   threadId: string;
   /** The thread's title: the way back's words on a phone (and a covered thread). */
   title: string;
@@ -47,7 +53,7 @@ export function GhostPane({
   useEffect(() => {
     let live = true;
     const unread = swarm.ghost_unread ?? 0;
-    (unread > 0 ? swarmApi.seen(threadId) : swarmApi.read(threadId)).then(
+    (unread > 0 ? api.seen(threadId) : api.read(threadId)).then(
       (answer) => {
         if (!live) return;
         setRead(answer);
@@ -139,11 +145,11 @@ export function GhostPane({
           </div>
         )}
         {ghost.map((message) => (
-          <GhostMessage key={message.id} message={message} />
+          <GhostMessage key={message.id} message={message} threadId={threadId} />
         ))}
       </div>
       {on ? (
-        <GhostBox threadId={threadId} members={members.map((m) => m.name)} onSaid={setRead} />
+        <GhostBox threadId={threadId} members={members.map((m) => m.name)} onSaid={setRead} say={api.say} />
       ) : (
         <p className="ib-ghost-offline" data-ghost-off="">
           The swarm is off: nothing is sent from here.
@@ -154,8 +160,12 @@ export function GhostPane({
 }
 
 /** One message of the ghost thread: who wrote it, to whom, when, then its words. */
-function GhostMessage({ message }: { message: InboxMessage }) {
-  const from = ghostFromWords(message, (author) => (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
+function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: string }) {
+  // A member the thread names ("Claude Code 2"; thread/authorNames.tsx) reads the same here.
+  const nameOf = useThreadAuthorName(threadId);
+  const shared = nameOf(message as InboxMessageWire);
+  const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
+  const to = ghostToWords(message, nameOf);
   const paragraphs = message.body.split(/\n{2,}/).filter((p) => p.trim() !== '');
   return (
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>
@@ -173,7 +183,7 @@ function GhostMessage({ message }: { message: InboxMessage }) {
           <b className="ib-ghost-from">
             <bdi>{from}</bdi>
           </b>
-          <span className="ib-ghost-msgto">to {ghostToWords(message)}</span>
+          <span className="ib-ghost-msgto">to {to}</span>
           <span className="ib-sp" />
           <time className="ib-ghost-tm" dateTime={message.created_at}>
             {whenTime(message.created_at)}
@@ -194,7 +204,7 @@ function GhostMessage({ message }: { message: InboxMessage }) {
 }
 
 /** The person's words to the agents: to everyone, or to the one the "to" names. */
-function GhostBox({ threadId, members, onSaid }: { threadId: string; members: readonly string[]; onSaid: (read: SwarmRead) => void }) {
+function GhostBox({ threadId, members, onSaid, say }: { threadId: string; members: readonly string[]; onSaid: (read: SwarmRead) => void; say: GhostPaneApi['say'] }) {
   const [text, setText] = useState('');
   const [to, setTo] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -208,7 +218,7 @@ function GhostBox({ threadId, members, onSaid }: { threadId: string; members: re
     if (!words || sending) return;
     setSending(true);
     setError(null);
-    swarmApi.say(threadId, words, to).then(
+    say(threadId, words, to).then(
       (read) => {
         setSending(false);
         setText('');

@@ -1,6 +1,6 @@
 /**
  * How the person keeps up with the Inbox, for one past UTC day: the usage
- * report's version-3 facts (USAGE_KEEPING_UP_FACTS in
+ * report's version-4 facts (USAGE_KEEPING_UP_FACTS in
  * @plannotator/core/usage-metrics), worked out from what the store already
  * holds in memory. Also what `scripts/inbox-usage-week.ts` prints, raw, for
  * the person's own store.
@@ -18,6 +18,11 @@
  *  - idle_7d: of those, threads whose newest message up to the end of the day
  *    is from 7 or more UTC days before it (written on the 1st, idle from the
  *    8th).
+ *  - waiting: of the open threads, those with a question or action item an
+ *    agent asked by the end of the day that still waited on the person then:
+ *    not yet sent as answered or skipped, marked done, can't or skip, answered
+ *    in a reply, set aside by Mark read, or replaced (each by its own moment).
+ *    A pick not yet sent still waits.
  *  - answer time: questions answered that day (sent, not skipped), by the time
  *    from the agent's message to the answer (the pick, or the Send that
  *    carried it): under 5 minutes, 5 minutes to under an hour, an hour to
@@ -37,7 +42,7 @@
  *    reply (a reaction, not words) and a Re-ask press are not answers.
  * Taken-back messages count nowhere. Action items are not questions.
  */
-import { isInboxNote, type InboxMessage } from "@plannotator/core/inbox-types";
+import { isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { USAGE_SHARE_MIN } from "@plannotator/core/usage-metrics";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
 import { decisionRowOf, type DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
@@ -45,6 +50,7 @@ import { decisionRowOf, type DecisionDataInput } from "@plannotator/shared/inbox
 export interface InboxKeepingUp {
   open: number;
   idle7d: number;
+  waiting: number;
   answerTime: { under5m: number; under1h: number; under1d: number; longer: number };
   how: { recommended: number; otherChoice: number; ownWords: number; skipped: number };
   withdrawn: number;
@@ -74,6 +80,26 @@ function personAnswer(m: InboxMessage): boolean {
   return !m.skill_reaction;
 }
 
+/**
+ * When a question or action item stopped waiting on the person (ms), Infinity while it still waits, or null when it
+ * never waited on them (not an agent's, taken back, unreadable).
+ */
+function settledAt(q: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>): number | null {
+  const asked = byId.get(q.message_id);
+  const askedAt = asked ? msOf(asked.created_at) : null;
+  if (!asked || asked.author.kind !== "agent" || asked.taken_back_at || askedAt === null) return null;
+  // Each way it can stop waiting, at its own moment; one whose moment cannot be read counts from when it was asked.
+  const times: (number | null)[] = [];
+  if (q.superseded_by) times.push(msOf(byId.get(q.superseded_by.message_id)?.created_at));
+  if (q.set_aside) times.push(msOf(q.set_aside.at));
+  if (q.answered_in_reply) times.push(msOf(q.answered_in_reply.at));
+  if (q.action_result) times.push(msOf(q.action_result.person?.at) ?? msOf(q.action_result.at));
+  if (q.answer && q.revision > 0 && q.sent_revision === q.revision) times.push(msOf(q.sent_reply_id ? byId.get(q.sent_reply_id)?.created_at : null) ?? msOf(q.picked_at));
+  let at = Number.POSITIVE_INFINITY;
+  for (const t of times) at = Math.min(at, t ?? askedAt);
+  return at;
+}
+
 /** The day's counts. `tick` is called once per message and question (the caller's time budget). */
 export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () => void = () => {}): InboxKeepingUp {
   const start = Date.parse(`${day}T00:00:00Z`);
@@ -82,6 +108,7 @@ export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () =
   const out: InboxKeepingUp = {
     open: 0,
     idle7d: 0,
+    waiting: 0,
     answerTime: { under5m: 0, under1h: 0, under1d: 0, longer: 0 },
     how: { recommended: 0, otherChoice: 0, ownWords: 0, skipped: 0 },
     withdrawn: 0,
@@ -114,16 +141,24 @@ export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () =
       if (at !== null) hours.add(new Date(at).getUTCHours());
     }
   }
+  const openThreads = new Set<string>();
   for (const root of roots) {
     const archived = dayOf(root.resolved_at);
     if (archived && archived <= day) continue;
     out.open++;
+    openThreads.add(root.thread_id);
     const last = newest.get(root.thread_id);
     if (last && (start - Date.parse(`${last}T00:00:00Z`)) / DAY >= KEEPING_UP_IDLE_DAYS) out.idle7d++;
   }
 
+  const waiting = new Set<string>();
   for (const q of input.questions) {
     tick();
+    const asked = input.byId.get(q.message_id);
+    if (asked && openThreads.has(asked.thread_id) && !waiting.has(asked.thread_id) && msOf(asked.created_at)! < end) {
+      const settled = settledAt(q, input.byId);
+      if (settled !== null && settled >= end) waiting.add(asked.thread_id);
+    }
     const row = decisionRowOf(q, input.byId, input.headOf, input.closedByArchive);
     if (!row) continue;
     if (row.fate === "replaced") {
@@ -149,6 +184,7 @@ export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () =
     else out.how.otherChoice++;
   }
   out.answerHours = hours.size;
+  out.waiting = waiting.size;
   return out;
 }
 
@@ -157,6 +193,7 @@ export function keepingUpFacts(k: InboxKeepingUp): UsageRawFacts {
   return {
     "inbox.threads.open": k.open,
     "inbox.threads.idle_7d": k.idle7d,
+    "inbox.threads.waiting": k.waiting,
     "inbox.answer_time.under_5m": k.answerTime.under5m,
     "inbox.answer_time.under_1h": k.answerTime.under1h,
     "inbox.answer_time.under_1d": k.answerTime.under1d,

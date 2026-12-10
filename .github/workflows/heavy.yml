@@ -1,0 +1,183 @@
+name: Heavy
+
+# The heavy run: every suite that does not run on a PR or a push to main (the
+# owner, 2026-12-10: "we need to merge direct to main without heavy test
+# loads. Those can run at interval on main and before release"). It calls each
+# suite's own workflow (workflow_call), so what a suite does lives in one file.
+# A called workflow sees this run's event (`schedule` or `workflow_dispatch`),
+# so Test runs every job and every test and the gated suites every job.
+#
+#  - On main every 3 hours (`schedule`), unless main's head already has a
+#    heavy run that passed or is still going: the head job
+#    (scripts/ci-e2e-main.ts head) finds one, and then every other job skips;
+#    a notice on the run says so. After a red run the next tick runs again, so
+#    a flaky red verdict does not stand until the next merge. A failed lookup
+#    lets the run go on.
+#  - By hand on any branch: `gh workflow run heavy.yml --ref <branch>`, e.g. a
+#    PR someone chooses to check in full, main before a release, or a release
+#    tag whose commit main has left (`--ref vX.Y.Z`).
+#  - A release (release.yml, heavy-gate) refuses to attest, release or publish
+#    unless a heavy run passed on the tagged commit: on main, or dispatched on
+#    the tag itself.
+#
+# The heavy-ci job is the one check to read. When a suite fails it fails, and
+# its summary names the first failing job (`<suite> / <job>`, for example
+# `Test / Unit tests (unit-3)`) and the commits on main since the last green
+# heavy run (the range a breaking merge is in). No notification and no issue:
+# whoever watches main reads it there. The Inbox window e2e's own blame job
+# (inbox-e2e.yml) also bisects a red e2e run to the merge. scripts read the
+# runs by these names: the job `Heavy CI (all green)`, and inside a suite
+# `<this file's job name> / <the suite's job name>`.
+on:
+  schedule:
+    - cron: "41 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Scheduled runs share one group that never cancels a running heavy run: at
+# most one waits, and a newer scheduled run replaces the waiting one. A manual
+# run has a group of its own.
+concurrency:
+  group: heavy-${{ github.event_name == 'schedule' && 'schedule' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  # A scheduled run only: has main's head had a heavy run yet?
+  head:
+    name: Heavy (has main's head had a heavy run?)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.head.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Look for a heavy run of main's head
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun run scripts/ci-e2e-main.ts head
+
+  # Each suite: its workflow, called. The permissions are the most any of its
+  # jobs asks for (a called job cannot have more than its caller grants).
+  test:
+    name: Test
+    needs: [head]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/test.yml
+
+  inbox-e2e:
+    name: Inbox window e2e
+    needs: [head]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/inbox-e2e.yml
+
+  browser-smoke:
+    name: Browser smoke
+    needs: [head]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/browser-smoke.yml
+
+  windows:
+    name: Windows
+    needs: [head]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows.yml
+
+  inbox-pi:
+    name: Inbox Pi connection
+    needs: [head]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/inbox-pi.yml
+
+  inbox-claude-code:
+    name: Inbox Claude Code connection
+    needs: [head]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/inbox-claude-code.yml
+
+  relay:
+    name: Inbox relay
+    needs: [head]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/relay.yml
+
+  inbox-login-session:
+    name: Inbox login session
+    needs: [head]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/inbox-login-session.yml
+
+  dast:
+    name: ZAP DAST
+    needs: [head]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dast.yml
+
+  # The one check of a heavy run. Passes only when every suite above ran and
+  # succeeded (a skipped suite is a failure here); on a red run it fails and
+  # names the first failing job and the commits on main since the last green
+  # heavy run (scripts/ci-heavy.ts summary). It does not run in a scheduled run
+  # that skipped (main's head already had one) or in a cancelled run, which is
+  # how release.yml's gate and scripts/release-test-reuse.ts tell those from a
+  # real one: neither ever counts as green.
+  heavy-ci:
+    name: Heavy CI (all green)
+    needs: [head, test, inbox-e2e, browser-smoke, windows, inbox-pi, inbox-claude-code, relay, inbox-login-session, dast]
+    if: ${{ !cancelled() && needs.head.outputs.run != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # main's first-parent history, for the commit range since the last green run.
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Every suite passed (or which one failed first, and since when)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: bun run scripts/ci-heavy.ts summary

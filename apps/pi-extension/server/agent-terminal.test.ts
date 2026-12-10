@@ -60,11 +60,10 @@ describe("pi annotate agent terminal capability", () => {
 		const httpServer = createServer();
 
 		try {
-			const bridge = await createNodeAgentTerminalBridge({
-				enabled: true,
-				cwd: "/tmp/plannotator-agent-cwd",
-				server: httpServer,
-			});
+			const bridge = await createNodeAgentTerminalBridge(
+				{ enabled: true, cwd: "/tmp/plannotator-agent-cwd", server: httpServer },
+				{ bun: false },
+			);
 
 			expect(bridge.capability).toMatchObject({
 				enabled: false,
@@ -80,17 +79,77 @@ describe("pi annotate agent terminal capability", () => {
 		}
 	});
 
-	test("annotate mode mirrors the same-port WebSocket capability", async () => {
-		const server = await startAnnotateServer({
-			markdown: "# Annotate",
-			filePath: "doc.md",
-			htmlContent: "<html></html>",
-			mode: "annotate",
-			agentCwd: "/tmp/plannotator-agent-cwd",
+	const node = Bun.which("node");
+
+	test.skipIf(!node)("disables the terminal on Bun without loading WebTUI", () => {
+		const result = Bun.spawnSync({
+			cmd: [node!, "--experimental-transform-types", "--input-type=module", "-e", `
+				import assert from "node:assert/strict";
+				import { createServer } from "node:http";
+				import { registerHooks } from "node:module";
+				// Install the hook before loading the bridge so static imports are caught too.
+				const webTuiImports = [];
+				registerHooks({
+					resolve(specifier, context, nextResolve) {
+						if (specifier === "@plannotator/webtui/core" || specifier === "@plannotator/webtui/server") {
+							webTuiImports.push(specifier);
+						}
+						return nextResolve(specifier, context);
+					},
+				});
+				const { createNodeAgentTerminalBridge } = await import("./agent-terminal.ts");
+				const bridge = await createNodeAgentTerminalBridge(
+					{ enabled: true, cwd: process.cwd(), server: createServer() }, { bun: true },
+				);
+				assert.deepEqual(webTuiImports, []);
+				assert.equal(bridge.capability.enabled, false);
+				assert.equal(bridge.capability.reason, "pty-unavailable");
+				assert.match(bridge.capability.message, /needs Node[.]js/);
+			`],
+			cwd: import.meta.dir,
+		});
+		if (!result.success) throw new Error(result.stderr.toString());
+	});
+
+	test.skipIf(!node)("Node mirrors the same-port WebSocket capability and rejects a busy port", async () => {
+		// Use Node's real native addon and HTTP upgrade handling.
+		const child = Bun.spawn({
+			cmd: [node!, "--experimental-transform-types", "--input-type=module", "-e", `
+				import assert from "node:assert/strict";
+				import { startAnnotateServer } from "./serverAnnotate.ts";
+				const options = {
+					markdown: "# Annotate",
+					filePath: "doc.md",
+					htmlContent: "<html></html>",
+					mode: "annotate",
+					agentCwd: "/tmp/plannotator-agent-cwd",
+				};
+				const server = await startAnnotateServer(options);
+				process.env.PLANNOTATOR_PORT = String(server.port);
+				await assert.rejects(startAnnotateServer(options), /Port [0-9]+ in use/);
+				console.log(server.url);
+			`],
+			cwd: import.meta.dir,
+			stdout: "pipe",
+			stderr: "inherit",
 		});
 
 		try {
-			const plan = await fetch(`${server.url}/api/plan`).then((res) => res.json());
+			const reader = child.stdout.getReader();
+			const decoder = new TextDecoder();
+			let banner = "";
+			let url: string | undefined;
+			try {
+				while (!url) {
+					const { done, value } = await reader.read();
+					if (done) throw new Error("Node annotation server exited before announcing its URL");
+					banner += decoder.decode(value, { stream: true });
+					url = /^(http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+)\r?\n/m.exec(banner)?.[1];
+				}
+			} finally {
+				reader.releaseLock();
+			}
+			const plan = await fetch(`${url}/api/plan`).then((res) => res.json());
 			expect(plan.agentTerminal).toMatchObject({
 				enabled: true,
 				cwd: "/tmp/plannotator-agent-cwd",
@@ -100,7 +159,7 @@ describe("pi annotate agent terminal capability", () => {
 			expect(plan.agentTerminal.agents.length).toBeGreaterThan(0);
 
 			const message = await websocketRoundTrip(
-				server.url.replace(/^http/, "ws") + plan.agentTerminal.wsPath,
+				url.replace(/^http/, "ws") + plan.agentTerminal.wsPath,
 				{ type: "spawn", requestId: "missing-agent", options: {} },
 			);
 			expect(JSON.parse(message)).toEqual({
@@ -111,12 +170,13 @@ describe("pi annotate agent terminal capability", () => {
 
 			await expect(
 				websocketRoundTrip(
-					server.url.replace(/^http/, "ws") + AGENT_TERMINAL_WS_BASE_PATH,
+					url.replace(/^http/, "ws") + AGENT_TERMINAL_WS_BASE_PATH,
 					{ type: "spawn", requestId: "static-path", options: {} },
 				),
 			).rejects.toThrow("WebSocket failed");
 		} finally {
-			server.stop();
+			child.kill();
+			await child.exited;
 		}
 	});
 

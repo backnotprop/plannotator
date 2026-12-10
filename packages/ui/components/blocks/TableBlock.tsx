@@ -1,4 +1,5 @@
 import React, { useMemo, useRef } from 'react';
+import { parseTableContent } from '@plannotator/core/markdown-blocks';
 import type { Block } from '../../types';
 import { LONG_ROWS, tableShape } from './tableShape';
 import { tableLook } from './tableLook';
@@ -23,43 +24,9 @@ interface TableBlockProps {
   onExpand?: () => void;
 }
 
-// Parse pipe-delimited markdown table content into headers + rows.
-// Exported so TableToolbar can reuse it to build a CSV copy without
-// needing a second parser.
-export const parseTableContent = (content: string): { headers: string[]; rows: string[][] } => {
-  const lines = content.split('\n').filter((line) => line.trim());
-  if (lines.length === 0) return { headers: [], rows: [] };
-
-  // Trim first: a table nested under a list item arrives indented, and the
-  // outer pipes must be stripped from every row alike, header included.
-  // As on GitHub, a `|` right after a backslash is an escaped pipe, at the end
-  // of a row as in the middle, so `| B\\|` is one cell that renders "B|".
-  const parseRow = (line: string): string[] =>
-    line
-      .trim()
-      .replace(/^\|/, '')
-      .replace(/(?<!\\)\|$/, '') // Strip only an unescaped closing pipe.
-      .split(/(?<!\\)\|/)
-      .map((cell) => cell.trim().replace(/\\\|/g, '|'));
-
-  const headers = parseRow(lines[0]);
-  const separator = lines[1] ? parseRow(lines[1]) : [];
-  // Loose pipe blocks can have no GFM delimiter; keep all their cells.
-  const hasTableDelimiter = separator.length === headers.length &&
-    separator.every((cell) => /^:?-+:?$/.test(cell));
-  const rows: string[][] = [];
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (i === 1 && /^[\|\-:\s]+$/.test(line)) continue; // separator row
-    const cells = parseRow(line);
-    if (hasTableDelimiter) {
-      if (cells.length > headers.length) cells.length = headers.length;
-      while (cells.length < headers.length) cells.push('');
-    }
-    rows.push(cells);
-  }
-  return { headers, rows };
-};
+// The table's cells come from core (a phone client parses the same way);
+// re-exported so every importer of this file keeps its import.
+export { parseTableContent };
 
 // RFC 4180 CSV escaping: quote values that contain a comma, double-quote,
 // CR, or LF; escape inner double-quotes by doubling them.
@@ -150,7 +117,8 @@ export const TableBlock: React.FC<TableBlockProps> = ({
         <thead {...look.thead}>
           <tr {...look.headRow}>
             {headers.map((header, i) => (
-              <th key={i} {...look.th(i)}>
+              // Each cell reads in its own direction (Hebrew or Arabic from the right); the columns keep their order.
+              <th key={i} dir="auto" {...look.th(i)}>
                 <InlineMarkdown
                   imageBaseDir={imageBaseDir}
                   onImageClick={onImageClick}
@@ -169,7 +137,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
           {rows.map((row, rowIdx) => (
             <tr key={rowIdx} {...look.row}>
               {row.map((cell, cellIdx) => (
-                <td key={cellIdx} {...look.td(cellIdx, cell)}>
+                <td key={cellIdx} dir="auto" {...look.td(cellIdx, cell)}>
                   <InlineMarkdown
                     imageBaseDir={imageBaseDir}
                     onImageClick={onImageClick}

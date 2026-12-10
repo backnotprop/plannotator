@@ -274,8 +274,9 @@ function stepHead(step: WaitStep): string | null {
 }
 
 /** The question mark's words, its accessible name and tooltip: "3 questions", "Holding up work: 5 questions". */
-export function questionMarkWords(n: number, step: WaitStep): string {
-  const all = plural(n, 'question');
+export function questionMarkWords(n: number, step: WaitStep, files = 0): string {
+  // A file the agent asked to approve counts on the mark as an open question does, and is named apart.
+  const all = [...(n > 0 || files < 1 ? [plural(n, 'question')] : []), ...(files > 0 ? [`${files} ${files === 1 ? 'file' : 'files'} to approve`] : [])].join(', ');
   const head = stepHead(step);
   return head ? `${head}: ${all}` : all;
 }
@@ -316,7 +317,8 @@ export function QuestionMark({ row, marks: given, tip = false, card, open = fals
   const n = marks.questions;
   if (n < 1) return null;
   const step = marks.question;
-  const words = questionMarkWords(n, step);
+  const files = row ? Math.min(n, row.questions.approvals ?? 0) : 0;
+  const words = questionMarkWords(n - files, step, files);
   const mark = (
     <span className={step === 'open' ? 'ib-c ib-qn' : `ib-badge ib-bicon ib-qn ib-b-${step}`} data-open-count={n} data-wait-step={step}>
       <Icon name="questionBubble" size={14} className="ib-qbub" />

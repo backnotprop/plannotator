@@ -56,7 +56,7 @@ export interface UsageFactsDeps {
   /** The clock the budget is measured on (tests pass one). */
   clock?: () => number;
   budgetMs?: number;
-  /** Tests: stand in for the version-3 facts (default inboxKeepingUp). */
+  /** Tests: stand in for the version-4 facts (default inboxKeepingUp). */
   keepingUp?: typeof inboxKeepingUp;
 }
 
@@ -208,8 +208,8 @@ export function inboxUsageFacts(day: string, deps: UsageFactsDeps): UsageRawFact
   out["inbox.devices.phones"] = phones.length;
   out["inbox.devices.phone_used"] = phones.some((d) => dayOf(d.last_seen_at) === day) ? 1 : 0;
 
-  // Version 3 (inbox-usage-keeping-up.ts): all or nothing. A failure leaves them out, and the report goes as
-  // version 2, exactly as before; only the time budget still abandons the whole day.
+  // Version 4 (inbox-usage-keeping-up.ts): all or nothing. A failure leaves them out, and the report goes as
+  // version 3, exactly as before; only the time budget still abandons the whole day.
   try {
     Object.assign(out, keepingUpFacts((deps.keepingUp ?? inboxKeepingUp)(day, input, tick)));
   } catch (err) {

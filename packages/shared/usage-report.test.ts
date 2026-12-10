@@ -8,7 +8,7 @@
  * and loses nothing; a down or missing Worker, a throwing Inbox, an unwritable
  * or corrupt data folder never throw and keep the counts for the next day;
  * text that is not a listed fact never reaches a body; the send never runs at
- * the ping's moment; "See what's sent" shows the sender's own bytes.
+ * the ping's moment; once sent, no copy of a report stays on the computer.
  */
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -32,7 +32,6 @@ import {
   usageMetricsOff,
   usageOff,
   usageReportEndpoint,
-  usageReportsView,
   usageSendDelay,
 } from "./usage-report";
 
@@ -198,11 +197,11 @@ describe("sending", () => {
     expect(state(dataDir).sent).toEqual({ "2026-11-29": ["plan", "review"], "2026-11-30": ["plan", "review"] });
   });
 
-  test("a report the Worker refuses (4xx) is dropped and the later ones still go; a 404 or 429 waits for tomorrow", async () => {
+  test("a report the Worker refuses for good (a 4xx such as 413) is dropped and the later ones still go; a 404 or 429 waits for tomorrow", async () => {
     const dataDir = dir();
     await countDay(dataDir, NOW - 2 * DAY); // 2026-11-28
     await countDay(dataDir); // 2026-11-30
-    const { fetch, bodies } = recorder((body) => (body.includes('"2026-11-28"') ? 400 : 204));
+    const { fetch, bodies } = recorder((body) => (body.includes('"2026-11-28"') ? 413 : 204));
     expect(await checkUsageReport(base(dataDir, { now: TOMORROW, fetch }))).toBe("sent");
     expect(bodies.map((b) => parseUsageReport(b, "2026-12-01")!.day)).toEqual(["2026-11-28", "2026-11-28", "2026-11-30", "2026-11-30"]);
     // The refused day is not tried again.
@@ -219,6 +218,43 @@ describe("sending", () => {
       expect(await checkUsageReport(base(d, { now: TOMORROW + DAY, fetch: up.fetch }))).toBe("sent");
       expect(up.bodies.length).toBe(2);
     }
+  });
+
+  test("a 400 (a Worker that does not know this report's version yet) keeps the report for the next day's check, never twice a day, and the later ones still go", async () => {
+    const dataDir = dir();
+    await countDay(dataDir, NOW - 2 * DAY); // 2026-11-28
+    await countDay(dataDir); // 2026-11-30
+    const days = (bodies: string[], today: string) => bodies.map((b) => parseUsageReport(b, today)!.day);
+    const old = recorder((body) => (body.includes('"2026-11-28"') ? 400 : 204));
+    expect(await checkUsageReport(base(dataDir, { now: TOMORROW, fetch: old.fetch }))).toBe("sent");
+    expect(days(old.bodies, "2026-12-01")).toEqual(["2026-11-28", "2026-11-28", "2026-11-30", "2026-11-30"]);
+    expect(state(dataDir).sent).toEqual({ "2026-11-30": ["plan", "review"] });
+    // Not again the same day.
+    const again = recorder();
+    expect(await checkUsageReport(base(dataDir, { now: TOMORROW + 3_600_000, fetch: again.fetch }))).toBe("tried-today");
+    expect(again.bodies).toEqual([]);
+    // The next day (the Worker deployed since): the kept day goes, and only it.
+    const deployed = recorder();
+    expect(await checkUsageReport(base(dataDir, { now: TOMORROW + DAY, fetch: deployed.fetch }))).toBe("sent");
+    expect(days(deployed.bodies, "2026-12-02")).toEqual(["2026-11-28", "2026-11-28"]);
+    const after = recorder();
+    expect(await checkUsageReport(base(dataDir, { now: TOMORROW + 2 * DAY, fetch: after.fetch }))).toBe("nothing");
+    expect(after.bodies).toEqual([]);
+  });
+
+  test("a report answered 400 for good is tried once a day until it is 7 days old, then dropped", async () => {
+    const dataDir = dir();
+    await countDay(dataDir, NOW - 2 * DAY); // 2026-11-28
+    const tries: string[] = [];
+    // 2026-12-01 to 2026-12-06: the day is in the window through 2026-12-05 (7 days back), then pruned.
+    for (const back of [0, 1, 2, 3, 4, 5]) {
+      const refusing = recorder(400);
+      const today = new Date(TOMORROW + back * DAY).toISOString().slice(0, 10);
+      await checkUsageReport(base(dataDir, { now: TOMORROW + back * DAY, fetch: refusing.fetch }));
+      tries.push(`${today}:${refusing.bodies.length}`);
+    }
+    expect(tries).toEqual(["2026-12-01:2", "2026-12-02:2", "2026-12-03:2", "2026-12-04:2", "2026-12-05:2", "2026-12-06:0"]);
+    expect(readdirSync(join(dataDir, "usage")).filter((f) => f.endsWith(".txt"))).toEqual([]);
   });
 
   test("two processes racing never both send a report", async () => {
@@ -397,7 +433,7 @@ describe("what stays on the computer goes promptly", () => {
 });
 
 describe("a hostile or broken data folder", () => {
-  test("an unwritable data folder: counting, flushing, checking and the view throw nothing", async () => {
+  test("an unwritable data folder: counting, flushing and checking throw nothing", async () => {
     const parent = dir();
     const file = join(parent, "not-a-folder");
     writeFileSync(file, "x");
@@ -407,7 +443,6 @@ describe("a hostile or broken data folder", () => {
     const { fetch, bodies } = recorder();
     expect(await checkUsageReport(base(file, { now: TOMORROW, fetch }))).toBe("failed");
     expect(bodies).toEqual([]);
-    expect((await usageReportsView(base(file))).next).toEqual([]);
     // A read-only folder.
     const ro = dir();
     mkdirSync(join(ro, "usage"));
@@ -432,7 +467,7 @@ describe("a hostile or broken data folder", () => {
     expect(bodies.length).toBe(1);
   });
 
-  test("text that is not a listed fact never reaches a body or the view", async () => {
+  test("text that is not a listed fact never reaches a body or the state", async () => {
     const dataDir = dir();
     const secrets = ["harbor", "Charlie Dunn", "/Users/someone/secret-repo", "fix the login bug", "release-tag", "sk-live-123"];
     noteUsageGroup("plan", base(dataDir));
@@ -446,10 +481,9 @@ describe("a hostile or broken data folder", () => {
     await flushUsage(dataDir);
     writeFileSync(join(dataDir, "usage", "2026-11-30.txt"), secrets.map((s) => `plan.comment 1 ${s}\n@${s}\n${s} 3\nplan.${s} 2\n`).join(""), { flag: "a" });
     const inboxFacts = () => Object.fromEntries([...secrets.map((s) => [`inbox.tags.${s}`, 9]), ["inbox.tags.defined", 3], ["__proto__", 1]]);
-    const view = await usageReportsView(base(dataDir, { now: TOMORROW, inboxFacts }));
     const { fetch, bodies } = recorder();
     await checkUsageReport(base(dataDir, { now: TOMORROW, fetch, inboxFacts }));
-    const sent = bodies.join("") + JSON.stringify(view) + readFileSync(join(dataDir, "usage", "state.json"), "utf-8");
+    const sent = bodies.join("") + readFileSync(join(dataDir, "usage", "state.json"), "utf-8");
     for (const s of secrets) expect(sent).not.toContain(s);
     for (const b of bodies) expect(parseUsageReport(b, "2026-12-01")).not.toBeNull();
   });
@@ -468,28 +502,18 @@ describe("the review tools' toolbar counts", () => {
   });
 });
 
-describe("See what's sent", () => {
-  test("next: exactly the bytes the next check sends (every group, the Inbox's too); last: exactly what was sent, kept after the send", async () => {
+describe("after a send", () => {
+  test("no copy of a sent report stays on the computer, and a copy an older version kept goes at the next send", async () => {
     const dataDir = dir();
     noteUsageGroup("inbox", base(dataDir));
     await countDay(dataDir);
-    const inboxFacts = () => ({ "inbox.caps.board": 1 });
-    const before = await usageReportsView(base(dataDir, { now: TOMORROW, inboxFacts }));
-    expect(before.off).toBeNull();
-    expect(before.last).toEqual([]);
-    expect(before.next.map((r) => [r.day, Object.keys(r.report).filter((k) => k !== "v" && k !== "day")[0]])).toEqual([
-      ["2026-11-30", "inbox"],
-      ["2026-11-30", "plan"],
-      ["2026-11-30", "review"],
-    ]);
+    mkdirSync(join(dataDir, "usage"), { recursive: true });
+    writeFileSync(join(dataDir, "usage", "state.json"), JSON.stringify({ tried: {}, sent: {}, last: { plan: { day: "2026-11-20", body: '{"v":1}' } } }));
     const { fetch, bodies } = recorder();
-    await checkUsageReport(base(dataDir, { now: TOMORROW, fetch, inboxFacts }));
-    expect(before.next.map((r) => JSON.stringify(r.report))).toEqual(bodies);
-    // Once sent, nothing is waiting, and the last report of each group is shown as it was sent (tool groups too).
-    const after = await usageReportsView(base(dataDir, { now: TOMORROW, inboxFacts }));
-    expect(after.next).toEqual([]);
-    expect(after.last.map((r) => JSON.stringify(r.report))).toEqual(bodies);
-    const off = await usageReportsView(base(dir(), { now: TOMORROW, env: { ...SANDBOX, DO_NOT_TRACK: "1" } }));
-    expect(off).toEqual({ off: "DO_NOT_TRACK", next: [], last: [] });
+    expect(await checkUsageReport(base(dataDir, { now: TOMORROW, fetch, inboxFacts: () => ({ "inbox.caps.board": 1 }) }))).toBe("sent");
+    expect(bodies.length).toBe(3);
+    const kept = readFileSync(join(dataDir, "usage", "state.json"), "utf-8");
+    expect(Object.keys(JSON.parse(kept)).sort()).toEqual(["sent", "tried"]);
+    for (const b of bodies) expect(kept).not.toContain(b);
   });
 });

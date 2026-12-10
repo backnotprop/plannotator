@@ -3,14 +3,14 @@
  * allowed values, and the one validator the sender and the Worker share).
  *
  * Browser-safe and dependency-free: the Plannotator process that builds a
- * report, the Inbox window that shows "See what's sent", and the Worker that
- * receives it (apps/telemetry) all read this one list, so what a client may
+ * report and the Worker that receives it (apps/telemetry) both read this one
+ * list, so what a client may
  * send and what the Worker accepts can never disagree.
  *
  * The rules this file enforces:
  *  - One report is one complete UTC day (`day`, YYYY-MM-DD) and nothing finer.
  *  - Only the facts listed in USAGE_FACTS exist. Each is a switch (0 or 1) or
- *    a count in a fixed bucket ("0", "1", "2-5", "6-20", "21+"; a few version-3
+ *    a count in a fixed bucket ("0", "1", "2-5", "6-20", "21+"; a few version-4
  *    facts have their own short bucket list, `values`). There is no
  *    free text anywhere: no names, titles, paths, tags, search words, prompts,
  *    message text, model names, host names, versions or times.
@@ -37,13 +37,14 @@
  * version (apps/telemetry/README.md, "Report versions").
  *  - 1: the first list.
  *  - 2: Inbox switches swarm, coordinator and thread_pane (every experimental switch).
- *  - 3: how the person keeps up with the Inbox (USAGE_KEEPING_UP_FACTS): open and idle threads, time to answer, how
- *    a card was answered, questions withdrawn, agent messages that ask nothing, hours with an answer. Worked out
- *    whole or not at all (`computed`): a report missing one is sent as version 2.
+ *  - 3: the Inbox list's view and order (`inbox.list.*`), and the person's own use (`inbox.person.*`: used the window, Sends, times a thread was opened).
+ *  - 4: how the person keeps up with the Inbox (USAGE_KEEPING_UP_FACTS): open, waiting and idle threads, time to
+ *    answer, how a card was answered, questions withdrawn, agent messages that ask nothing, hours with an answer.
+ *    Worked out whole or not at all (`computed`): a report missing one is sent as version 3.
  */
-export const USAGE_SCHEMA_VERSION = 3;
+export const USAGE_SCHEMA_VERSION = 4;
 /** Every version the Worker accepts, oldest first. */
-export const USAGE_SCHEMA_VERSIONS = [1, 2, 3] as const;
+export const USAGE_SCHEMA_VERSIONS = [1, 2, 3, 4] as const;
 
 /** The count buckets, smallest first. */
 export const USAGE_BUCKETS = ["0", "1", "2-5", "6-20", "21+"] as const;
@@ -183,6 +184,14 @@ export type UsageArtifactKind = (typeof USAGE_ARTIFACT_KINDS)[number];
 export const USAGE_FILTERS = ["project", "agent", "tag", "updated", "not_seen", "routines", "pulls", "board_view"] as const;
 export type UsageFilter = (typeof USAGE_FILTERS)[number];
 
+/** The list's views in the ⋮ menu (packages/inbox listView.ts: Smart groups, Simple list, Agents), counted on each day the list was shown in one. */
+export const USAGE_LIST_VIEWS = ["smart", "simple", "agents"] as const;
+export type UsageListView = (typeof USAGE_LIST_VIEWS)[number];
+
+/** The list's own orders a person turns on (packages/inbox listViewSwitch.ts: Recent activity, Last sent), counted when turned on that day. */
+export const USAGE_LIST_SORTS = ["recent", "sent"] as const;
+export type UsageListSort = (typeof USAGE_LIST_SORTS)[number];
+
 /**
  * The annotation-toolbar actions counted. Plan review and annotate share one
  * toolbar (packages/ui AnnotationToolbar and its comment popover); code
@@ -204,30 +213,31 @@ export interface UsageFactDef {
   /** The full path, group first: `inbox.caps.board`, `plan.comment`. */
   readonly path: string;
   readonly kind: UsageFactKind;
-  /** Plain words: what this fact says, for "See what's sent" and the docs. */
+  /** Plain words: what this fact says, for the docs. */
   readonly label: string;
   /** The report version that added it: a report of an older version does not carry it. */
   readonly since: number;
   /** A count's own buckets, its zero first (absent: USAGE_BUCKETS). */
   readonly values?: readonly string[];
   /**
-   * Worked out by the sender as a whole (the Inbox's version-3 facts): when one is missing from what the sender
+   * Worked out by the sender as a whole (the Inbox's version-4 facts): when one is missing from what the sender
    * worked out, the report is sent at the version before (`usageVersionFor`), never with a made-up zero.
    */
   readonly computed?: boolean;
 }
 
 const fact = (path: string, kind: UsageFactKind, label: string, since = 1): UsageFactDef => ({ path, kind, label, since });
-const keepingUp = (path: string, label: string, values: readonly string[] = USAGE_BUCKETS): UsageFactDef => ({ path, kind: "bucket", label, since: 3, values, computed: true });
+const keepingUp = (path: string, label: string, values: readonly string[] = USAGE_BUCKETS): UsageFactDef => ({ path, kind: "bucket", label, since: 4, values, computed: true });
 
 /**
- * How the person keeps up with the Inbox (version 3), for one UTC day. Only counts in buckets and one share in
+ * How the person keeps up with the Inbox (version 4), for one UTC day. Only counts in buckets and one share in
  * quarters: nothing from a message's words, a title, a project, a path, a session or a model, and no time finer than
  * the UTC day (an hour is only counted, never sent). The rules are in packages/server/inbox-usage-keeping-up.ts.
  */
 export const USAGE_KEEPING_UP_FACTS: readonly UsageFactDef[] = [
   keepingUp("inbox.threads.open", "Threads not archived at the end of the day", USAGE_WIDE_BUCKETS),
   keepingUp("inbox.threads.idle_7d", "Of those, threads with no message for 7 days or more", USAGE_WIDE_BUCKETS),
+  keepingUp("inbox.threads.waiting", "Of those, threads with a question or action item waiting on the person", USAGE_WIDE_BUCKETS),
   keepingUp("inbox.answer_time.under_5m", "Questions answered within 5 minutes of being asked"),
   keepingUp("inbox.answer_time.under_1h", "Questions answered in 5 minutes to an hour"),
   keepingUp("inbox.answer_time.under_1d", "Questions answered in an hour to a day"),
@@ -285,6 +295,17 @@ const FILTER_LABELS: Record<UsageFilter, string> = {
   board_view: "Switched the list to the board view",
 };
 
+const LIST_VIEW_LABELS: Record<UsageListView, string> = {
+  smart: "The list was shown as Smart groups",
+  simple: "The list was shown as Simple list",
+  agents: "The list was shown as Agents",
+};
+
+const LIST_SORT_LABELS: Record<UsageListSort, string> = {
+  recent: "Sorted the list by Recent activity",
+  sent: "Sorted the list by Last sent",
+};
+
 const ACTION_LABELS: Record<UsageToolAction, string> = {
   comment: "comments on a selection",
   delete: "deletions",
@@ -331,10 +352,16 @@ export const USAGE_FACTS: readonly UsageFactDef[] = [
   fact("inbox.questions.answered", "bucket", "Questions answered"),
   fact("inbox.questions.skipped", "bucket", "Questions skipped"),
   ...USAGE_FILTERS.map((f) => fact(`inbox.filters.${f}`, "switch", FILTER_LABELS[f])),
+  ...USAGE_LIST_VIEWS.map((v) => fact(`inbox.list.view_${v}`, "switch", LIST_VIEW_LABELS[v], 3)),
+  fact("inbox.list.view_switched", "switch", "Switched the list to another view", 3),
+  ...USAGE_LIST_SORTS.map((s) => fact(`inbox.list.sort_${s}`, "switch", LIST_SORT_LABELS[s], 3)),
   fact("inbox.search.uses", "bucket", "Searches that opened a result"),
   fact("inbox.devices.computers", "bucket", "Other computers linked (at report time)"),
   fact("inbox.devices.phones", "bucket", "Phones paired (at report time)"),
   fact("inbox.devices.phone_used", "switch", "A paired phone was used"),
+  fact("inbox.person.used", "switch", "A person used the Inbox window (it was shown and focused)", 3),
+  fact("inbox.person.sends", "bucket", "Sends the person made (replies, answers, comments, new threads and messages)", 3),
+  fact("inbox.person.threads_opened", "bucket", "Times the person opened a thread", 3),
   ...USAGE_KEEPING_UP_FACTS,
   ...USAGE_TOOL_GROUPS.flatMap((g) => USAGE_TOOL_ACTIONS[g].map((a) => fact(`${g}.${a}`, "bucket", `${TOOL_NAMES[g]}: ${ACTION_LABELS[a]}`))),
 ];
@@ -393,7 +420,7 @@ export function usageFactsOfVersion(v: number): readonly UsageFactDef[] {
 /**
  * The oldest version that holds every fact of `groups`: the version a report of those groups says. With `worked`
  * (what the sender worked out), a `computed` fact missing from it caps the version below the one that added it, so
- * a report whose version-3 facts could not be worked out goes as version 2, exactly as before.
+ * a report whose version-4 facts could not be worked out goes as version 3, exactly as before.
  */
 export function usageVersionFor(groups: readonly UsageGroup[], worked?: (path: string) => boolean): number {
   let cap = Number.POSITIVE_INFINITY;
@@ -412,7 +439,7 @@ export type UsageValue = UsageSwitch | UsageBucket | (typeof USAGE_WIDE_BUCKETS)
 export type UsageFacts = Partial<Record<string, UsageValue>>;
 
 /**
- * The report as it is sent: `{"v":2,"day":"2026-11-30","inbox":{"caps":{"board":1,…},…},"plan":{"comment":"2-5",…}}`.
+ * The report as it is sent: `{"v":4,"day":"2026-11-30","inbox":{"caps":{"board":1,…},…},"plan":{"comment":"2-5",…}}`.
  * Nested by the path's parts; built only by `usageReportBody`.
  */
 export type UsageReport = { v: number; day: string } & Partial<Record<UsageGroup, Record<string, unknown>>>;
