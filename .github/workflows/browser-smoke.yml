@@ -25,6 +25,8 @@ name: Browser smoke
 # e2e shards (scripts/ci-e2e-in-image.sh).
 
 on:
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
+  workflow_call:
   workflow_dispatch:
     inputs:
       as_if_changed:
@@ -32,9 +34,6 @@ on:
         required: false
         default: ""
         type: string
-  pull_request:
-    branches:
-      - main
 
 permissions:
   contents: read

@@ -1,7 +1,9 @@
 name: Browser slice
 
-# The browser specs a PR can break (issue #3455): every non-draft PR runs a
-# small slice of tests/e2e/*.spec.ts, about ten minutes, with no label. The
+# The browser specs a branch can break (issue #3455), run BY HAND only since
+# the light tier (2026-12-10; the heavy run, heavy.yml, runs every spec on main
+# every 3 hours and before a release): a small slice of tests/e2e/*.spec.ts,
+# about ten minutes. The
 # plan job picks it (scripts/e2e-slice.ts, rules in tests/e2e/slice-rules.ts):
 # the spec files the PR edits, the specs on an `e2e:` line in the PR body, then
 # the specs its changed paths map to, shortest first, within a budget of
@@ -34,17 +36,16 @@ name: Browser slice
 # (never `pull_request_target`), so a fork's code never runs with secrets.
 
 on:
-  pull_request:
-    branches:
-      - main
-    types: [opened, synchronize, reopened, ready_for_review]
-
+  # By hand only, on a PR's branch (`gh workflow run e2e-slice.yml --ref
+  # <branch>`): it diffs the branch against main. It no longer runs on a PR
+  # (the light tier); the heavy run (heavy.yml) runs the whole suite instead.
+  workflow_dispatch:
 permissions:
   contents: read
 
-# One run per PR: a newer push cancels the older run.
+# One run per branch: a newer manual run cancels the older one.
 concurrency:
-  group: e2e-slice-pr-${{ github.event.pull_request.number }}
+  group: e2e-slice-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

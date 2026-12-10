@@ -433,18 +433,9 @@ describe('a full run, always', () => {
     expect(fullRunReason({ ...pr, PR_LABELS: JSON.stringify(['ci:e2e', FULL_LABEL]) })).not.toBe('');
   });
 
-  test('the workflow starts a run when ci:e2e-all is added to a PR, in the PR group, and passes the labels to the plan', () => {
-    const wf = Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows/inbox-e2e.yml'), 'utf8')) as {
-      concurrency: { group: string };
-      jobs: Record<string, { if?: string; steps?: { run?: string; env?: Record<string, string> }[] }>;
-    };
-    const triggers = `github.event.label.name == '${FULL_LABEL}'`;
-    for (const id of ['build', 'plan', 'full-ci']) {
-      expect(wf.jobs[id]!.if, id).toContain(triggers);
-      expect(wf.jobs[id]!.if, id).toContain(`contains(github.event.pull_request.labels.*.name, '${FULL_LABEL}')`);
-    }
-    expect(wf.concurrency.group).toContain(`github.event.label.name != '${FULL_LABEL}'`);
-    const planStep = wf.jobs.plan!.steps!.find((s) => s.run?.trim() === 'bun run scripts/ci-e2e-reuse.ts plan')!;
-    expect(planStep.env?.PR_LABELS).toBe('${{ toJSON(github.event.pull_request.labels.*.name) }}');
+  test('the workflow never runs on a PR: every run (the heavy run\'s call, or by hand) runs every spec', () => {
+    const wf = Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows/inbox-e2e.yml'), 'utf8')) as { on: Record<string, unknown> };
+    expect(Object.keys(wf.on).sort()).toEqual(['workflow_call', 'workflow_dispatch']);
+    for (const GITHUB_EVENT_NAME of ['schedule', 'workflow_dispatch']) expect(fullRunReason({ ...pr, GITHUB_EVENT_NAME, PR_LABELS: 'null' })).not.toBe('');
   });
 });

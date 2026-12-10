@@ -220,17 +220,15 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    ```
    Stage only the 12 version-bumped files and `packages/inbox/feedbackSearch.data.json`. Do not stage the release notes file (it's untracked by design).
 
-2. **Push the bump, then run the heavy suites on main and wait for them.** A push to main runs only the fast tier (Test, Security), plus the Mobile contract workflow, which no release waits on. The full browser tests (Inbox window e2e) run on main only every two hours, and the Windows, Inbox Pi, Inbox Claude Code and relay suites only nightly, so start them on the bump commit by hand:
+2. **Push the bump, then run the heavy run on main and wait for it.** A push to main runs only the light tier (Test's plan, Checks and affected lanes; Security). Every heavy suite (Test in full, Inbox window e2e, Browser smoke, Windows, Inbox Pi, Inbox Claude Code, relay, Inbox login session, DAST) runs in one workflow, `heavy.yml`, on main every 3 hours, so start it on the bump commit by hand:
    ```bash
    git push origin main
-   for wf in inbox-e2e.yml windows.yml inbox-pi.yml inbox-claude-code.yml relay.yml; do gh workflow run "$wf" --ref main; done
-   # one dispatched run per workflow; check headSha is the bump commit
-   for wf in inbox-e2e.yml windows.yml inbox-pi.yml inbox-claude-code.yml relay.yml; do
-     gh run list --workflow "$wf" --branch main --event workflow_dispatch --limit 1 --json databaseId,headSha,status
-   done
-   gh run watch <run-id> --exit-status   # once per run
+   gh workflow run heavy.yml --ref main
+   # one dispatched run; check headSha is the bump commit
+   gh run list --workflow heavy.yml --branch main --event workflow_dispatch --limit 1 --json databaseId,headSha,status
+   gh run watch <run-id> --exit-status
    ```
-   Do not tag until all five runs succeeded on the bump commit. If one fails, fix it on main and run them again.
+   Do not tag until its `Heavy CI (all green)` check passed on the bump commit. If it fails, its summary names the first failing job; fix it on main and run it again. The release workflow enforces this: its `heavy-gate` job refuses to attest, release or publish unless a heavy run on main passed on the tagged commit (recovery: run `heavy.yml` on main at that commit, then "Re-run failed jobs" on the release run).
 
 3. **Create and push the tag:**
    ```bash
@@ -266,7 +264,7 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    gh run view <run-id> --log
    ```
    Verify:
-   - All jobs pass, including `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish`
+   - All jobs pass, including `heavy-gate`, `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish`
    - `release-security-evidence` records the Syft/Grype versions, active database schema/build/checksum/update status, all Grype matches, and an `ACCEPT` policy decision
    - The GitHub Release was created with all binary artifacts, SHA256 sidecars, the versioned `plannotator-X.Y.Z-release-sbom.cdx.json`, and its `.sha256` sidecar
    - npm packages published successfully (check with `npm view @plannotator/opencode version`, `npm view @plannotator/dsh version`, `npm view @plannotator/cline version`, `npm view @plannotator/openclaw version` and `npm view @plannotator/pi-extension version`)
@@ -326,7 +324,7 @@ Before tagging, verify:
 - [ ] `bun run build:openclaw` succeeded
 - [ ] `bun run build:pi` succeeded (or pi-specific build step)
 - [ ] Version bump committed
-- [ ] Inbox window e2e, Windows, Inbox Pi, Inbox Claude Code and relay dispatched on main (`gh workflow run`) and green on the bump commit
+- [ ] `heavy.yml` dispatched on main (`gh workflow run heavy.yml --ref main`) and its `Heavy CI (all green)` check green on the bump commit (the release's `heavy-gate` job checks it again)
 - [ ] Pi parity gate passed (imports, vendor.sh, dry-run pack)
 - [ ] No stale build artifacts (clean builds, no cache issues — run `bun install` first if dependencies changed)
 - [ ] The PR-safe `release-security` job generated a schema-valid, sentinel-complete SBOM and accepted the Grype policy with a fresh database
@@ -337,7 +335,7 @@ Before tagging, verify:
 - [ ] The release publishes `plannotator-darwin-arm64.sha256`, `plannotator-darwin-x64.sha256`, `plannotator-linux-arm64.sha256` and `plannotator-linux-x64.sha256` under exactly these names, with the binaries. Never rename, merge (for example into one `checksums.txt`), drop or delay them: every binary from 0.28.33 on downloads these names before it updates, and fails to update without its own (`packages/server/update-prepare.ts` `candidateAssets`; guarded by `update-prepare.test.ts`).
 
 After tagging, verify:
-- [ ] Release workflow completed with `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish` green (if `viewer-pin-live` failed: deploy guides.show on the tag, then "Re-run failed jobs")
+- [ ] Release workflow completed with `heavy-gate`, `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish` green (if `viewer-pin-live` failed: deploy guides.show on the tag, then "Re-run failed jobs")
 - [ ] GitHub Release created with all binaries, sidecars, SBOM, and SBOM sidecar
 - [ ] One native binary passes both the explicit SLSA and CycloneDX predicate checks pinned to the tag and signer workflow
 - [ ] Downloaded SBOM checksum passes and canonical JSON matches the attested predicate

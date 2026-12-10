@@ -40,7 +40,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
   CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SITE_GUARDS, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
-  knownKind, lastPassedSha, listsCheckout, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
+  HEAVY_ONLY_GATES, LIGHT_MAX_LANES, knownKind, lastPassedSha, lightPlan, lightSmoke, listsCheckout, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
   type Change, type Graph, type Node, type PathRead, type RepoApi,
 } from './ci-affected';
 import { HEAVY_LANES, domList, laneNames } from './ci-test-lane';
@@ -81,9 +81,9 @@ describe('every job', () => {
           expect(cond, id).toBe('');
         } else if (kind === 'code') {
           expect(cond, id).toBe("${{ !cancelled() && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}");
-        } else if (kind === 'site') {
-          // Only a plan that said `site`: a failed plan has no mode, and runs Checks and every lane instead.
-          expect(cond, id).toBe("${{ !cancelled() && needs.plan.outputs.mode == 'site' }}");
+        } else if (kind === 'heavy') {
+          // A heavy run only (heavy.yml's call, or a manual run that is not a preview); never a PR or a push.
+          expect(cond, id).toContain("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed)");
         } else if (kind === 'lanes') {
           expect(cond, id).toBe(`\${{ !cancelled() && needs.plan.outputs.${id}_lanes != '[]' }}`);
         } else if (kind === 'paths') {
@@ -122,7 +122,8 @@ describe('every job', () => {
 
   test("test.yml's step gates read the plan the same way, and every test.yml gate is read", () => {
     const text = readFileSync(join(WF_DIR, 'test.yml'), 'utf8');
-    for (const g of GATES['test.yml']!) expect(text, g.key).toContain(`needs.plan.outputs.${g.key} != 'false'`);
+    // The heavy-only jobs (OpenCode 2, the Claude Code mod) read the tier, not their gate.
+    for (const g of GATES['test.yml']!) if (!HEAVY_ONLY_GATES.includes(g.key)) expect(text, g.key).toContain(`needs.plan.outputs.${g.key} != 'false'`);
     const checks = workflow('test.yml').jobs.checks!;
     for (const step of checks.steps ?? []) if (step.if?.includes('needs.plan')) expect(step.if, step.name).toMatch(/^needs\.plan\.outputs\.\w+ != 'false'$/);
   });
@@ -694,20 +695,21 @@ describe('a push to main', () => {
     return { got: await pushChanges(env, api, dir), calls };
   };
 
-  test('a site-only range plans from the last passed commit, over every commit since, never just the parent', async () => {
+  test('a range plans from the last passed commit, over every commit since, never just the parent', async () => {
     const one = (await at(site, base)).got;
     expect(one).toMatchObject({ base, docsOnly: false, changes: [{ status: 'M', path: 'apps/marketing/src/styles/page.css' }] });
     // site2's parent is code: a run that diffed from the parent would skip code's tests if code's own run was replaced.
     const replaced = (await at(site2, site)).got;
-    expect('why' in replaced && replaced.why).toContain('packages/server/x.ts');
+    expect('changes' in replaced && replaced.base).toBe(site);
+    expect('changes' in replaced && replaced.changes.map((c) => c.path).sort()).toEqual(['apps/marketing/src/styles/page.css', 'packages/server/x.ts']);
     expect((await at(site2, code)).got).toMatchObject({ base: code, changes: [{ path: 'apps/marketing/src/styles/page.css' }] });
     expect((await at(docs, site2)).got, 'docs only').toMatchObject({ docsOnly: true });
   });
 
-  test('a code range runs everything, whichever commit holds the code', async () => {
+  test('a code range is planned as a PR would be (the light tier), whichever commit holds the code', async () => {
     for (const [head, passed] of [[code, site], [code, base], [site2, base], [docs, site]] as const) {
       const got = (await at(head, passed)).got;
-      expect('why' in got && got.why, `${head.slice(0, 7)} from ${passed.slice(0, 7)}`).toContain('change more than the site and docs (packages/server/x.ts)');
+      expect('changes' in got && got.changes.map((c) => c.path), `${head.slice(0, 7)} from ${passed.slice(0, 7)}`).toContain('packages/server/x.ts');
     }
   });
 
@@ -721,6 +723,25 @@ describe('a push to main', () => {
     expect(await why(site, base, { env: { GITHUB_REF: 'refs/heads/other' } })).toContain('not a pull_request run or a push to main');
     expect(await why(site, base, { env: { GITHUB_RUN_ID: '' } })).toContain('without a run id');
     expect((await at(site, base, { env: { CI_AFFECTED: 'off' } })).calls, 'off asks nothing').toEqual([]);
+  });
+
+  test('a light run never runs the full lanes: a narrow plan as planned, anything wider the smoke lane', () => {
+    const smoke = ['tests/inbox-structure.test.ts', 'tests/never-real-home.test.ts'];
+    const base = run([ch('packages/server/x.ts')]);
+    const lanes = (n: number) => Array.from({ length: n }, (_, i) => `unit-${i + 1}`);
+    const narrow = { ...base, mode: 'subset' as const, unit: { lanes: lanes(2), files: ['a.test.ts'], shards: 2 }, dom: { lanes: ['dom-1'], files: [], shards: 1 } };
+    expect(lightPlan(narrow, smoke)).toMatchObject({ mode: 'subset', unit: narrow.unit, dom: narrow.dom });
+    const wide = { ...narrow, unit: { ...narrow.unit, lanes: lanes(LIGHT_MAX_LANES) } };
+    const all = { ...base, mode: 'all' as const, reasons: ['bun.lock: the lockfile'] };
+    for (const [name, p] of [['over the lane limit', wide], ['the plan says all', all]] as const) {
+      expect(lightPlan(p, smoke), name).toMatchObject({ mode: 'smoke', unit: { lanes: ['unit-1'], files: smoke, shards: 1 }, dom: { lanes: [] } });
+    }
+    // The heavy-only jobs are off on every light run, whatever their gate says.
+    expect(lightPlan(all, smoke).gates.filter((d) => ['opencode', 'claude_code_mod'].includes(d.key)).map((d) => d.run)).toEqual([false, false]);
+    // The smoke lane: the tree-wide tests at the top of tests/, less what Checks runs, the DOM list and the heavy lanes.
+    const list = lightSmoke();
+    expect(list.length).toBeGreaterThan(20);
+    expect(list.every((f) => /^tests\/[^/]+\.test\.tsx?$/.test(f) && !CORE_GUARDS.includes(f) && !domList().includes(f))).toBe(true);
   });
 
   test('a light range still gets every safety valve of the plan', () => {

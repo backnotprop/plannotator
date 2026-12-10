@@ -95,10 +95,10 @@ const passedRun = (id: number, sha: string, over: FakeRun = {}): FakeRun => ({
   html_url: `https://github.com/${REPO}/actions/runs/${id}`,
   head_sha: sha,
   head_branch: 'main',
-  event: 'push',
+  event: 'schedule',
   status: 'completed',
   conclusion: 'success',
-  path: '.github/workflows/test.yml',
+  path: '.github/workflows/heavy.yml',
   head_repository: { full_name: REPO },
   ...over,
 });
@@ -108,8 +108,11 @@ const deps = (runs: FakeRun[] | Error, calls: string[] = []): Deps => ({
   git: (args) => git(...args),
   gitCode: (args) => spawnGit(args).exitCode ?? -1,
   api: (path) => {
-    calls.push(path);
     if (runs instanceof Error) throw runs;
+    // A run's jobs: its heavy-ci job passed, unless the run is marked `skippedHeavy`.
+    const jobs = /actions\/runs\/(\d+)\/jobs/.exec(path);
+    if (jobs) return { jobs: [{ name: 'Heavy CI (all green)', conclusion: runs.find((r) => String(r.id) === jobs[1])?.skippedHeavy ? 'skipped' : 'success' }] };
+    calls.push(path);
     return { workflow_runs: runs };
   },
 });
@@ -126,7 +129,7 @@ describe('a version-only tag reuses the nearest passed Test run on main', () => 
     expect(d.run).toEqual({ id: 20, url: `https://github.com/${REPO}/actions/runs/20`, sha: mid });
     expect(d.indexChanged).toBe(true);
     expect(outputs(d)).toBe('reuse=true\nindex-changed=true\n');
-    expect(calls).toEqual([`repos/${REPO}/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=100`]);
+    expect(calls).toEqual([`repos/${REPO}/actions/workflows/heavy.yml/runs?branch=main&status=success&per_page=100`]);
   });
 
   test('the tag on the very commit Test passed is reused, and an unchanged index runs no index test', () => {
@@ -211,14 +214,15 @@ describe('anything else runs the full tests', () => {
     expect(decide(ENV, deps([passedRun(9, base)])).reuse).toBe(true);
   });
 
-  test('a run that is not a passed Test push to main of this repo is never reused', () => {
+  test('a run that is not a passed heavy run on main of this repo is never reused (a light Test push run included)', () => {
     const base = fresh();
     commit(bumpFiles('1.0.1'), 'bump');
     const not: FakeRun[] = [
       { conclusion: 'failure' },
       { conclusion: null, status: 'in_progress' },
       { event: 'pull_request' },
-      { event: 'workflow_dispatch' },
+      { event: 'push', path: '.github/workflows/test.yml' },
+      { skippedHeavy: true },
       { head_branch: 'feature' },
       { path: '.github/workflows/windows.yml' },
       { head_repository: { full_name: 'fork/repo' } },

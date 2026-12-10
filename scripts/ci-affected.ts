@@ -22,18 +22,21 @@
  * Tree-scanning tests (a test-side file that lists folders of the checkout:
  * readdir, Glob, git ls-files) can read any file, so they run on every change.
  *
- * Fail safe: the plan is `all` (every job and every test) on anything it cannot
- * decide. Skipping is the risky direction. See RUN_ALL and plan() for the list;
- * a picker error, a run that is neither a pull_request nor a push to main, or
- * the repo variable CI_AFFECTED=off also give `all`. A push to main plans its
- * commits since the last one whose Test run passed (pushChanges), and only
- * when every path they change is the site or the docs (PUSH_LIGHT); any other
- * push, or a base it cannot read, gives `all`. A docs-only change (the
- * allowlist of scripts/ci-docs-only.sh) gives `docs`: only the plan job and
- * Gitleaks run. A website-only change (websiteOnly: the marketing site, with
- * docs at most) gives `site`: no Checks, no test lane and no gated job, only
- * test.yml's Website job (the site's build, its own tests, the tests the change
- * reaches and the core guards).
+ * Fail safe: the plan is `all` (every test) on anything it cannot decide.
+ * Skipping is the risky direction. See RUN_ALL and plan() for the list; a
+ * picker error, a run that is neither a pull_request nor a push to main, or the
+ * repo variable CI_AFFECTED=off also give `all`. A push to main plans its
+ * commits since the last one whose Test run passed (pushChanges) as a PR
+ * would; a base it cannot read gives `all`. A docs-only change (the allowlist
+ * of scripts/ci-docs-only.sh) gives `docs`: only the plan job and Gitleaks run.
+ * A website-only change (websiteOnly: the marketing site, with docs at most)
+ * gives `site`: no Checks, only the site's own tests, the tests the change
+ * reaches and the core guards.
+ *
+ * Tiers (test.yml): a light run (every PR and push to main) never runs the
+ * full lanes: `all`, or a subset over LIGHT_MAX_LANES lanes, becomes `smoke`
+ * (Checks and the smoke lane, lightPlan) unless CI_AFFECTED=off. A heavy run
+ * (CI_TIER=heavy: heavy.yml's call, a manual run) is `all` without planning.
  *
  * scripts/ci-affected-map.test.ts holds the workflows to this map: every job has
  * an entry, every gated job reads its gate so that a failed gate runs it, and
@@ -130,10 +133,75 @@ export const runAllReason = (path: string) => RUN_ALL.find((r) => match(r.glob, 
 // ---------------------------------------------------------------------------
 // Job gates
 
-/** The full browser suite's path list (inbox-e2e.yml): what the compiled binary and the app pages are built from. */
+/**
+ * What the compiled binary and the app pages are built from: the full browser
+ * suite's old PR path list (inbox-e2e.yml runs only in heavy.yml now). The
+ * Browser smoke and OpenCode 2 gates read it.
+ */
+export const E2E_PATHS = [
+  'packages/inbox/**',
+  'apps/inbox/**',
+  'packages/server/inbox*',
+  'packages/server/ref-cards*',
+  'packages/shared/ref-cards*',
+  'packages/editor/**',
+  'packages/core/forge-ref*',
+  'packages/shared/inbox/**',
+  'packages/core/inbox*',
+  'packages/shared/config.ts',
+  'packages/shared/update-check.ts',
+  'packages/server/auto-update.ts',
+  'packages/server/html-assets.ts',
+  'packages/server/tailscale-serve.ts',
+  'packages/server/request-host-guard.ts',
+  'packages/server/index.ts',
+  'packages/server/annotate.ts',
+  'packages/shared/annotate*',
+  'packages/shared/draft.ts',
+  'packages/shared/review-draft.ts',
+  'packages/shared/doc-resolve.ts',
+  'packages/shared/tailscale.ts',
+  'packages/shared/html-assets.ts',
+  'packages/shared/html-assets-node.ts',
+  'packages/ui/**',
+  'packages/guide-viewer/**',
+  'packages/review-editor/**',
+  'packages/shared/repo-files.ts',
+  'packages/server/review*.ts',
+  'packages/server/guide/**',
+  'packages/core/guide*',
+  'apps/hook/server/index.ts',
+  'apps/hook/package.json',
+  'apps/hook/server/inbox*',
+  'build/**',
+  'packages/shared/packed-app.ts',
+  'build/pack-app.ts',
+  'apps/hook/vite.config.ts',
+  'apps/review/**',
+  'package.json',
+  'bun.lock',
+  'tests/e2e/**',
+  'tests/helpers/inbox-world.ts',
+  'tests/helpers/inbox-process.ts',
+  'tests/helpers/inbox-sweep.ts',
+  'tests/helpers/real-data-dir.ts',
+  'tests/helpers/hook-dist-stub.ts',
+  'tests/setup/sandbox-data-dir.ts',
+  'packages/shared/data-dir.ts',
+  'tests/helpers/pinned-phone.ts',
+  'scripts/inbox-sim.ts',
+  'scripts/inbox-large-store.ts',
+  'scripts/ci-e2e-shard.ts',
+  'scripts/ci-e2e-reuse.ts',
+  'apps/vscode-extension/src/guides/webview/**',
+  'apps/vscode-extension/src/guides/core/**',
+  'apps/vscode-extension/src/guides/webview-csp.ts',
+  'apps/vscode-extension/scripts/esbuild.config.ts',
+  'apps/vscode-extension/package.json',
+  '.github/workflows/inbox-e2e.yml',
+];
 export function e2ePaths(): string[] {
-  const wf = Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows/inbox-e2e.yml'), 'utf8')) as { on: { pull_request: { paths: string[] } } };
-  return wf.on.pull_request.paths;
+  return E2E_PATHS;
 }
 
 export type Gate = {
@@ -260,21 +328,18 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
  * fails on a job missing here, and checks each kind against the workflow:
  *  - `always`: every PR (the picker's own jobs, Gitleaks);
  *  - `code`: every PR but a docs-only or a website-only one (test.yml checks);
- *  - `site`: a website-only PR only (test.yml site);
+ *  - `heavy`: the heavy run only, never a PR or a push (test.yml's heavy jobs);
  *  - `lanes`: the plan's lane list (test.yml unit, dom);
  *  - `gate:<key>`: the gate job's output <key> (GATES; semgrep: the Semgrep plan);
  *  - `own-gate`: a path gate step of its own (guides-show);
  *  - `paths`: the workflow's own `pull_request.paths` (a heavy suite);
- *  - `slice`: the browser slice (e2e-slice.yml, its own picker);
- *  - `label`: the full browser suite, on a PR only once it is marked ready to
- *    merge with `ci:e2e` / `ci:e2e-all`;
  *  - `tag`: release tags only; `no-pr`: the job never runs on a PR (the
  *    workflow has no pull_request trigger, or the job's `if` names only other events).
  */
 export const JOB_MAP: Record<string, Record<string, string>> = {
   'test.yml': {
-    plan: 'always', checks: 'code', unit: 'lanes', dom: 'lanes', site: 'site',
-    'opencode-v2': 'gate:opencode', 'claude-code-mod': 'gate:claude_code_mod', 'guides-show': 'own-gate',
+    plan: 'always', checks: 'code', unit: 'lanes', dom: 'lanes', site: 'heavy',
+    'opencode-v2': 'heavy', 'claude-code-mod': 'heavy', 'guides-show': 'heavy',
   },
   'browser-smoke.yml': { gate: 'always', smoke: 'gate:smoke' },
   'security.yml': { changes: 'always', gitleaks: 'always', semgrep: 'gate:semgrep', trivy: 'gate:trivy', zizmor: 'gate:zizmor' },
@@ -284,17 +349,21 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
     'install-cmd-windows': 'gate:install_cmd', 'install-ps1-windows': 'gate:install_ps1',
   },
   'release.yml': {
-    'release-eligibility': 'tag', test: 'paths', build: 'paths', 'smoke-binaries': 'paths', 'pi-extension-ai-runtime-windows': 'paths',
+    'release-eligibility': 'tag', 'heavy-gate': 'tag', test: 'paths', build: 'paths', 'smoke-binaries': 'paths', 'pi-extension-ai-runtime-windows': 'paths',
     'install-script-smoke': 'paths', attest: 'tag', 'viewer-pin-live': 'tag', release: 'tag', 'npm-package': 'paths',
     'release-security': 'paths', 'npm-publish': 'tag',
   },
-  'inbox-pi.yml': { 'inbox-pi': 'paths' },
-  'inbox-claude-code.yml': { 'inbox-claude-code': 'paths' },
-  'inbox-login-session.yml': { build: 'paths', 'login-session-macos': 'paths' },
-  'relay.yml': { relay: 'paths' },
+  'inbox-pi.yml': { 'inbox-pi': 'no-pr' },
+  'inbox-claude-code.yml': { 'inbox-claude-code': 'no-pr' },
+  'inbox-login-session.yml': { build: 'no-pr', 'login-session-macos': 'no-pr' },
+  'relay.yml': { relay: 'no-pr' },
   'mobile-contract.yml': { contract: 'paths' },
-  'e2e-slice.yml': { plan: 'slice', slice: 'slice' },
-  'inbox-e2e.yml': { head: 'label', build: 'label', plan: 'label', 'inbox-window-e2e': 'label', blame: 'label', 'full-ci': 'label' },
+  'e2e-slice.yml': { plan: 'no-pr', slice: 'no-pr' },
+  'inbox-e2e.yml': { build: 'no-pr', plan: 'no-pr', 'inbox-window-e2e': 'no-pr', blame: 'no-pr' },
+  'heavy.yml': {
+    head: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
+    'inbox-claude-code': 'no-pr', relay: 'no-pr', 'inbox-login-session': 'no-pr', dast: 'no-pr', 'heavy-ci': 'no-pr',
+  },
   'dast.yml': { 'passive-baseline': 'no-pr' },
   'deploy.yml': { 'detect-changes': 'no-pr', 'site-lane': 'no-pr', 'deploy-marketing': 'no-pr', 'deploy-portal': 'no-pr', 'deploy-paste': 'no-pr', 'deploy-waitlist': 'no-pr' },
   'guides-show-deploy.yml': { publish: 'no-pr' },
@@ -727,7 +796,7 @@ export function scannerTests(g: Graph, tests: string[]): Set<string> {
 // The plan
 
 export type Change = { status: string; path: string; added: string[]; removed: string[] };
-export type Mode = 'all' | 'subset' | 'docs' | 'site';
+export type Mode = 'all' | 'subset' | 'docs' | 'site' | 'smoke';
 export type Picked = { path: string; why: 'changed' | 'reached' | 'scanner' | 'site' | 'all'; via?: string };
 export type Plan = {
   mode: Mode;
@@ -1153,16 +1222,66 @@ export async function pushRange(env = process.env, api: RepoApi = githubApi(env)
 
 /**
  * The change a push to main plans for: everything since the last passed
- * commit, when every path in it is a light one (PUSH_LIGHT); otherwise why
- * everything runs.
+ * commit, planned as a PR would be (the light tier; the heavy run on main
+ * is the backstop), or why it cannot be planned.
  */
 export async function pushChanges(env = process.env, api?: RepoApi, repo = repoRoot): Promise<{ changes: Change[]; docsOnly: boolean; base: string } | { why: string }> {
   const range = await pushRange(env, api, repo);
   if ('why' in range) return range;
   const changes = changesBetween(range.base, range.head, repo);
-  const heavy = changes.find((c) => !pushLight(c.path));
-  if (heavy) return { why: `a push to main whose commits since ${range.base.slice(0, 9)} change more than the site and docs (${heavy.path})` };
   return { changes, docsOnly: docsOnly(range.base, range.head, repo), base: range.base };
+}
+
+/**
+ * The light tier (PRs and pushes to main) runs at most this many test lanes
+ * (unit, heavy-* and DOM together), so a typical PR is Plan, Checks and a few
+ * lanes. A change whose affected tests need more, or that the plan cannot
+ * narrow (mode `all`), runs the smoke lane instead; the heavy run (heavy.yml)
+ * runs everything on main every 3 hours and before a release.
+ */
+export const LIGHT_MAX_LANES = 4;
+/** test.yml jobs that run on the heavy run only, whatever their gate says. */
+export const HEAVY_ONLY_GATES = ['opencode', 'claude_code_mod'];
+
+/**
+ * The smoke lane: the tree-wide structure and guard tests at the top of
+ * tests/ (tests/*.test.ts), less the core guards Checks runs and any DOM-list
+ * or heavy-lane file. A fixed set that already exists, about 40 files.
+ */
+export function lightSmoke(repo = repoRoot): string[] {
+  const list = new Set(domList());
+  const heavy = new Set(Object.values(HEAVY_LANES).flat());
+  return git(['ls-files', '--', 'tests/*.test.ts', 'tests/*.test.tsx'], repo).split('\n')
+    .filter((f) => /^tests\/[^/]+\.test\.tsx?$/.test(f) && !CORE_GUARDS.includes(f) && !list.has(f) && !heavy.has(f))
+    .sort();
+}
+
+/**
+ * A light run's plan: a subset within LIGHT_MAX_LANES as planned; a site-only
+ * change's own tests in unit-1 (and dom-1); docs nothing; anything else (mode
+ * `all`, or more lanes than that) the smoke lane, mode `smoke`.
+ */
+export function lightPlan(plan: Plan, smoke: string[]): Plan {
+  const p = { ...plan, gates: plan.gates.map((d) => (HEAVY_ONLY_GATES.includes(d.key) ? { ...d, run: false, why: 'the heavy run only' } : d)) };
+  if (p.mode === 'docs') return p;
+  if (p.mode === 'site') {
+    return {
+      ...p,
+      unit: { lanes: ['unit-1'], files: p.site.unit, shards: 1 },
+      dom: p.site.dom.length ? { lanes: ['dom-1'], files: p.site.dom, shards: 1 } : { lanes: [], files: [], shards: 0 },
+    };
+  }
+  const lanes = p.unit.lanes.length + p.dom.lanes.length;
+  if (p.mode === 'subset' && lanes <= LIGHT_MAX_LANES) return p;
+  const why = p.mode === 'all' ? p.reasons[0] ?? 'the plan says all' : `the affected tests need ${lanes} lanes, over the light limit of ${LIGHT_MAX_LANES}`;
+  return {
+    ...p,
+    mode: 'smoke',
+    reasons: [why, ...p.reasons.filter((r) => r !== why)],
+    notes: [...p.notes, `a light run: ${why}, so it runs Checks and the smoke lane (${smoke.length} files); the heavy run on main runs everything`],
+    unit: { lanes: smoke.length ? ['unit-1'] : [], files: smoke, shards: smoke.length ? 1 : 0 },
+    dom: { lanes: [], files: [], shards: 0 },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1176,7 +1295,7 @@ export function report(p: Plan, extra: Decision[] = []): string {
   const reached = by('reached');
   const scanners = by('scanner');
   const lines: string[] = [];
-  lines.push(`Mode: ${p.mode}${p.mode === 'all' ? ` (every job and every test, as on main): ${p.reasons.slice(0, 5).join('; ')}${p.reasons.length > 5 ? `; and ${p.reasons.length - 5} more` : ''}` : p.mode === 'docs' ? ' (docs only: no tests run)' : p.mode === 'site' ? ' (website only: the site\'s build and its own checks, no app test suite)' : ''}`);
+  lines.push(`Mode: ${p.mode}${p.mode === 'all' ? ` (every job and every test, as on main): ${p.reasons.slice(0, 5).join('; ')}${p.reasons.length > 5 ? `; and ${p.reasons.length - 5} more` : ''}` : p.mode === 'docs' ? ' (docs only: no tests run)' : p.mode === 'site' ? ' (website only: the site\'s own checks, no app test suite)' : p.mode === 'smoke' ? ` (a light run: Checks and the smoke lane; the heavy run on main runs everything): ${p.reasons[0]}` : ''}`);
   lines.push(`Changed files: ${p.changed.length}`);
   if (p.mode === 'subset') {
     lines.push(`Test files: ${p.tests.length} of ${p.total} (${changedTests.length} changed by the PR, ${reached.length} reached by the change, ${scanners.length} tree-scanning), plus ${CORE_GUARDS.length} guards in Checks`);
@@ -1189,7 +1308,7 @@ export function report(p: Plan, extra: Decision[] = []): string {
   lines.push('Jobs:');
   const lane = (name: string, lanes: string[], files: number) => `  ${lanes.length ? 'run    ' : 'skipped'} ${name}: ${lanes.length ? `${lanes.join(', ')}${p.mode === 'all' ? '' : ` (${files} files)`}` : 'no affected test file'}`;
   lines.push(`  ${p.mode === 'docs' || p.mode === 'site' ? 'skipped' : 'run    '} Checks (types, release version, guards)`);
-  lines.push(`  ${p.mode === 'site' ? 'run    ' : 'skipped'} Website (the site's build, ${p.site.unit.length} test files${p.site.dom.length ? `, ${p.site.dom.length} of them DOM` : ''})${p.mode === 'site' ? '' : ': not a website-only change'}`);
+  lines.push(`  skipped Website (the site's build): the heavy run only${p.mode === 'site' ? ` (this website-only change runs its ${p.site.unit.length} test files${p.site.dom.length ? `, ${p.site.dom.length} of them DOM` : ''} in the lanes)` : ''}`);
   lines.push(lane('Unit tests', p.unit.lanes, p.unit.files.length));
   lines.push(lane('DOM tests', p.dom.lanes, p.dom.files.length));
   for (const d of [...p.gates, ...extra]) lines.push(`  ${d.run ? 'run    ' : 'skipped'} ${d.title}: ${d.why}`);
@@ -1228,6 +1347,7 @@ function notice(p: Plan): string {
     ...p.gates.filter((d) => !d.run).map((d) => d.title),
   ];
   const head = p.mode === 'all' ? `Every test runs (${p.reasons[0]}).`
+    : p.mode === 'smoke' ? `A light run: Checks and the smoke lane (${p.unit.files.length} files), because ${p.reasons[0]}. The heavy run (heavy.yml) runs everything on main every 3 hours and before a release.`
     : p.mode === 'docs' ? 'Docs only: no tests run.'
     : p.mode === 'site' ? `Website only: the Website job builds the site and runs ${p.site.unit.length} test files (the site's own, ${direct.length} changed or reached, the live-endpoint and core guards); no app test suite.`
     : `${direct.length} test files changed or reached by the change: ${direct.slice(0, 40).join(', ')}${direct.length > 40 ? `, and ${direct.length - 40} more (job log)` : ''}. Plus ${p.tests.length - direct.length} tree-scanning tests.`;
@@ -1274,6 +1394,8 @@ function allPlan(why: string): Plan {
   };
 }
 
+class HeavyRun extends Error {}
+
 /**
  * The Test workflow's plan job. Never fails: any error is a plan that runs everything.
  * A push to main plans its commits since the last passed one when they are all light
@@ -1282,16 +1404,22 @@ function allPlan(why: string): Plan {
 async function ciPlan() {
   let p: Plan;
   const push = process.env.GITHUB_EVENT_NAME === 'push';
+  const heavy = process.env.CI_TIER === 'heavy';
   try {
+    if (heavy) throw new HeavyRun();
     const got = push ? await pushChanges() : ciChanges();
     if ('why' in got) p = plan({ files: [], graph: {} }, { changes: [], docsOnly: false, forceAll: got.why });
     else {
       p = plan(buildGraph(), { changes: got.changes, docsOnly: got.docsOnly });
       if ('preview' in got && got.preview) p.notes.push('a manual preview: planned as if a PR changed only the as_if_changed paths');
-      if ('base' in got) p.notes.push(`a push to main: planned for every commit since ${got.base.slice(0, 9)}, the last one whose Test run passed (only the site and docs changed)`);
+      if ('base' in got) p.notes.push(`a push to main: planned for every commit since ${got.base.slice(0, 9)}, the last one whose Test run passed`);
     }
   } catch (e) {
-    p = allPlan(`the picker failed: ${(e as Error).message.split('\n')[0]}`);
+    p = allPlan(e instanceof HeavyRun ? 'a heavy run: every job and every test' : `the picker failed: ${(e as Error).message.split('\n')[0]}`);
+  }
+  // A light run never runs the full lanes; CI_AFFECTED=off (the escape hatch) still does.
+  if (!heavy && (process.env.CI_AFFECTED ?? '').trim().toLowerCase() !== 'off') {
+    try { p = lightPlan(p, lightSmoke()); } catch (e) { p = lightPlan(p, []); p.notes.push(`the smoke list could not be read: ${(e as Error).message.split('\n')[0]}`); }
   }
   const text = report(p);
   console.log(`==== ci-affected: what this ${push ? 'push' : 'PR'} runs ====`);

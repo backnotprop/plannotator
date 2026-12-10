@@ -1,21 +1,20 @@
 /**
- * Reuse of main's passed Test run for a version-only release tag
+ * Reuse of main's passed heavy run for a version-only release tag
  * (.github/workflows/release.yml, the `test` job).
  *
  *   bun run scripts/release-test-reuse.ts
  *
- * A release tag points at the version bump commit, which sits on top of a main
- * commit that the Test workflow already passed (sharded, about 7 min in full).
- * A passed run on main may be a light one: a push whose commits since the last
- * passed run change only the site and the docs runs the tests those reach, not
- * every test (PUSH_LIGHT in scripts/ci-affected.ts). Reuse stays sound: the
- * code a light run's commit ships is the same as at the last full run, plus
- * site and docs changes whose tests that light run ran.
+ * A release tag points at the version bump commit, on which the heavy run
+ * (heavy.yml) must already have passed (release.yml's heavy-gate). A heavy
+ * run runs every unit and DOM test in full lanes. The Test runs of pushes to
+ * main are light (only what a change affects), so they are never reused.
  * The release's own `bun test` is one unsharded process of about 40 min, and
  * it tested the same code again. So the `test` job asks this script first:
  *
  *  - X is the nearest commit in the checked-out commit's ancestry that has a
- *    passed Test run (`test.yml`) on a push to main.
+ *    passed heavy run (`heavy.yml`, scheduled or manual, on main, its
+ *    `Heavy CI (all green)` job passed: a scheduled run that skipped does not
+ *    count).
  *  - When `git diff X HEAD` changes only the release bump files (BUMP_FILES:
  *    the 11 version files that scripts/check-release-version.mjs checks, and
  *    the Feedback form's search index), changes nothing but the version in the
@@ -97,22 +96,29 @@ type Run = {
 
 const full = (why: string): Decision => ({ reuse: false, why, indexChanged: false });
 
-/** The passed Test runs of pushes to main, newest first, checked again here whatever the API's filters did. */
+/** The passed heavy runs on main, newest first, checked again here whatever the API's filters did. */
 export function passedMainRuns(api: Deps['api'], repo: string): Run[] {
-  const body = api(`repos/${repo}/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=${LOOKBACK_RUNS}`) as { workflow_runs?: Run[] };
+  const body = api(`repos/${repo}/actions/workflows/heavy.yml/runs?branch=main&status=success&per_page=${LOOKBACK_RUNS}`) as { workflow_runs?: Run[] };
   if (!body || !Array.isArray(body.workflow_runs)) throw new Error('the runs list has no workflow_runs');
   return body.workflow_runs.filter(
     (r) =>
       typeof r.id === 'number' &&
       typeof r.head_sha === 'string' &&
       /^[0-9a-f]{40}$/.test(r.head_sha) &&
-      r.event === 'push' &&
+      (r.event === 'schedule' || r.event === 'workflow_dispatch') &&
       r.head_branch === 'main' &&
       r.status === 'completed' &&
       r.conclusion === 'success' &&
-      (r.path ?? '').split('@')[0] === '.github/workflows/test.yml' &&
-      r.head_repository?.full_name === repo,
+      (r.path ?? '').split('@')[0] === '.github/workflows/heavy.yml' &&
+      r.head_repository?.full_name === repo &&
+      ranInFull(api, repo, r.id),
   );
+}
+
+/** Its `Heavy CI (all green)` job passed (a scheduled run that skipped has it skipped). */
+function ranInFull(api: Deps['api'], repo: string, id: number): boolean {
+  const body = api(`repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`) as { jobs?: { name?: string; conclusion?: string | null }[] };
+  return Array.isArray(body?.jobs) && body.jobs.some((j) => j.name === 'Heavy CI (all green)' && j.conclusion === 'success');
 }
 
 /** Of `runs`, the one on the nearest ancestor of `head` (fewest commits between), or null. */

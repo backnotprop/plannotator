@@ -368,11 +368,8 @@ describe('the workflow', () => {
     jobs: Record<string, Job>;
   };
 
-  test('runs on every PR, whatever it changes, with no label and never as pull_request_target', () => {
-    expect(wf.on.pull_request).toBeDefined();
-    expect(wf.on.pull_request?.paths).toBeUndefined();
-    expect(wf.on.pull_request?.types).toEqual(expect.arrayContaining(['opened', 'synchronize', 'reopened', 'ready_for_review']));
-    expect(wf.on.pull_request?.types).not.toContain('labeled');
+  test('runs only by hand (the light tier: never on a PR), and never as pull_request_target', () => {
+    expect(Object.keys(wf.on)).toEqual(['workflow_dispatch']);
     expect(wf.on.pull_request_target).toBeUndefined();
   });
 

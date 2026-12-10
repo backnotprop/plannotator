@@ -70,6 +70,41 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/check-release-version.mjs --tag "$RELEASE_TAG"
 
+  # The heavy run (heavy.yml) passed on the tagged commit: the full unit and
+  # DOM lanes, the browser suites, Windows, the connection suites and DAST no
+  # longer run on a PR or a push to main, so a release requires them here.
+  # attest (so release) and npm-publish wait for it: without a green heavy run
+  # on main at this commit nothing is attested, released or published.
+  # Recovery: `gh workflow run heavy.yml --ref main` on that commit, wait for
+  # it to pass, then "Re-run failed jobs" (scripts/ci-heavy.ts gate).
+  heavy-gate:
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Bun 1.4.4 (authenticated download)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-install-bun.sh 1.4.4
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+
+      - name: A heavy run on main passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun run scripts/ci-heavy.ts gate
+
   test:
     runs-on: ubuntu-24.04
     # actions: read lists the Test runs on main for the reuse check below.
@@ -1286,6 +1321,7 @@ jobs:
     # and adds the release-wide CycloneDX predicate for every shipped subject.
     needs:
       - release-eligibility
+      - heavy-gate
       - build
       - smoke-binaries
       - pi-extension-ai-runtime-windows
@@ -1705,6 +1741,7 @@ jobs:
   npm-publish:
     needs:
       - release-eligibility
+      - heavy-gate
       - npm-package
       - release-security
       - viewer-pin-live
