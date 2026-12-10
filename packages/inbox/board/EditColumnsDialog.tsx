@@ -158,6 +158,8 @@ export function EditColumnsDialog({
           </button>
         </div>
         <fieldset className="ib-bcols-lock" disabled={locked}>
+        {/* A phone scrolls this (the list and New column at its end); on a wider screen it lays out as if absent. */}
+        <div className="ib-bcols-scroll">
         <ol className="ib-bcols-list" aria-label="Columns">
           {columns.map((column, index) => (
             <ColumnRow
@@ -198,6 +200,7 @@ export function EditColumnsDialog({
           <Icon name="plus" size={14} />
           New column
         </button>
+        </div>
         </fieldset>
         {(note || error || locked) && (
           <p className={error ? 'ib-error ib-bcols-note' : 'ib-bcols-note'} role={error ? 'alert' : 'status'} data-columns-note="">

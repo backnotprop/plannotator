@@ -59,6 +59,20 @@ test('the editor’s top stays put and a long list scrolls between the heading a
   expect(style('.ib-bcols-list > .ib-bcols-row').flex).toBe('none');
 });
 
+test('a phone: no stacked buttons at the foot; New column scrolls with the rows; a wider screen lays out as before', () => {
+  // Phone dialogs stack their buttons (inbox.css); this foot must stay one row, Restore at the left and Done at the right.
+  const foot = style('.ib-dlg.ib-bcols-phone .ib-bcols-foot');
+  expect([foot['flex-direction'], foot['flex-wrap']]).toEqual(['row', 'nowrap']);
+  expect(px(style('.pn-inbox .ib-bcols-phone .ib-bcols-foot .ib-lnk')['min-height'])).toBeGreaterThanOrEqual(44);
+  // On a phone the list and New column scroll together between the heading and the foot, and the list itself does not.
+  const scroll = style('.ib-bcols-phone .ib-bcols-scroll');
+  expect([scroll.display, scroll['flex-direction'], scroll['overflow-y'], scroll['min-height']]).toEqual(['flex', 'column', 'auto', '0']);
+  expect(style('.ib-bcols-phone .ib-bcols-scroll > .ib-bcols-list').overflow).toBe('visible');
+  expect(style('.pn-inbox .ib-bcols-phone .ib-bcols-new').flex).toBe('none');
+  // Wider than a phone, the wrapper draws no box: the list scrolls and New column stays under it, as before.
+  expect(style('.ib-bcols-scroll').display).toBe('contents');
+});
+
 test('Counts as keeps one width down the rows: a row without the arrow keeps the arrow’s room', () => {
   // One rule sizes both, so the room is always the arrow's width.
   expect(style('.ib-bcols-arrow')).toEqual(style('.ib-bcols-as > svg'));

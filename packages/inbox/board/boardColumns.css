@@ -32,7 +32,7 @@
 .pn-inbox dialog.ib-dlg.ib-bcols[open], dialog.ib-dlg.ib-bcols[open], .ib-bcols > .ib-dlg-in, .ib-bcols-in { display: flex; flex-direction: column; min-height: 0; }
 .ib-bcols > .ib-dlg-in, .ib-bcols-in { flex: 0 1 auto; }
 /* The read-only fieldset draws no box (its rows and New column are the column's own items); it still disables them. */
-.ib-bcols-lock { display: contents; }
+.ib-bcols-lock, .ib-bcols-scroll { display: contents; }
 /* The side padding keeps a focus ring inside the scrolling list; the margin puts the rows back in line with the head. */
 .ib-bcols-list { list-style: none; margin: 14px -4px 6px; padding: 0 4px; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 /* A row never gives up height to the list's scroll: the list scrolls instead. */
@@ -76,4 +76,10 @@
 .ib-bcols-phone .ib-bcols-as { height: 44px; padding: 0 3px; gap: 3px; }
 .pn-inbox .ib-bcols-phone .ib-inid-del { margin-left: auto; }
 .ib-bcols-phone .ib-bcols-ass { min-width: 0; }
-.pn-inbox .ib-bcols-phone .ib-bcols-new { margin-left: 0; }
+.pn-inbox .ib-bcols-phone .ib-bcols-new { margin-left: 0; flex: none; }
+/* A phone's foot is one row: New column is the list's last row (it scrolls with the rows), and Restore default columns
+   and Done share the foot, Restore quiet at the left, Done at the right, not stacked as other phone dialogs stack. */
+.ib-bcols-phone .ib-bcols-scroll { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 14px -4px 0; padding: 0 4px 3px; }
+.ib-bcols-phone .ib-bcols-scroll > .ib-bcols-list { flex: none; overflow: visible; margin: 0 0 6px; padding: 0; }
+.pn-inbox .ib-dlg.ib-bcols-phone .ib-bcols-foot, .ib-dlg.ib-bcols-phone .ib-bcols-foot { flex-direction: row; flex-wrap: nowrap; align-items: center; }
+.pn-inbox .ib-bcols-phone .ib-bcols-foot .ib-lnk { min-height: 44px; }
