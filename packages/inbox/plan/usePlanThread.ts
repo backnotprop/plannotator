@@ -9,8 +9,8 @@
  * than the plan ("also attached the mock"): the plan's answer rides the reply to the plan's session, naming the plan
  * (`plan: { outcome, message_id }`; the store reads that message, shared/inbox/plan-reply.ts).
  */
-import { useEffect, useRef } from 'react';
-import type { LiveSessionsModel } from '../api';
+import { useEffect, useMemo, useRef } from 'react';
+import { useEndedSessions } from '../components/ReplyRoute';
 import { inboxPlanStates } from '@plannotator/core/inbox-actions';
 import { isInboxNote, type InboxAnnotationRecord, type InboxAttachmentState, type InboxMessageWire, type InboxStepsWire } from '@plannotator/core/inbox-types';
 import { sameSession, type SendTarget } from '../sendTargets';
@@ -29,6 +29,8 @@ export interface PlanThreadInput {
   routeOpen: boolean;
   /** What the reply box holds now (its words and files): a press is held only while it is unchanged. */
   box: () => string;
+  /** The pane is parked (kept, not shown): its reads wait. */
+  parked: boolean;
   files: readonly InboxAttachmentState[];
   records: readonly InboxAnnotationRecord[];
   steps: readonly InboxStepsWire[];
@@ -52,10 +54,10 @@ export interface PlanThread {
   /** The press's Send stopped to show the list (or the route choice): the Send that follows that choice carries it. */
   hold: (mark: PlanSendMark | undefined, via: 'list' | 'route') => void;
   /**
-   * The plan's agent session, when it has ended and another session is live: the Send that carries the press asks
-   * where it goes (unless the person aimed the reply), and the reply to the plan goes to the session picked. Else null.
+   * The plan's agent session, when it has ended: the Send that carries the press asks where it goes (when another
+   * agent can take it and the person has not aimed the reply), and the reply to the plan goes to the one picked.
    */
-  endedOf: (mark: PlanSendMark | undefined, live: LiveSessionsModel | null) => { session: string; host: string | null } | null;
+  endedOf: (mark: PlanSendMark | undefined) => { session: string } | null;
 }
 
 type Held = { thread: string; mark: PlanSendMark; via: 'list' | 'route'; box: string; picked: unknown };
@@ -85,6 +87,14 @@ export function usePlanThread(input: PlanThreadInput): PlanThread {
     },
   });
   const { thread } = input;
+  // Each open plan's session that can be known to have ended (its message came through a waking connection,
+  // ReplyRoute.tsx askerCanEnd), read as the route choice reads every session a Send reaches.
+  const planSessions = useMemo(() => {
+    const states = inboxPlanStates(thread.messages, isInboxNote);
+    const open = thread.messages.filter((m) => m.wakes === true && m.author.kind === 'agent' && states.get(m.id)?.state === 'open');
+    return [...new Set(open.flatMap((m) => (m.author.kind === 'agent' && m.author.session ? [m.author.session] : [])))];
+  }, [thread.messages]);
+  const planEnded = useEndedSessions(thread.thread_id, planSessions, input.parked);
   return {
     markOf: (options, pressed) => {
       const kept = held.current;
@@ -98,14 +108,9 @@ export function usePlanThread(input: PlanThreadInput): PlanThread {
     hold: (mark, via) => {
       held.current = mark ? { thread: thread.thread_id, mark, via, box: input.box(), picked: input.picked } : undefined;
     },
-    endedOf: (mark, live) => {
-      const plan = planMessageOf(mark, thread.messages);
-      const author = plan?.author;
-      // Only a session that wakes can be known to have ended (ReplyRoute.tsx askerCanEnd).
-      if (!live || !plan?.wakes || author?.kind !== 'agent' || !author.session) return null;
-      const session = author.session;
-      const ended = live.asker?.session === session ? !live.asker.live : !live.sessions.some((s) => s.session === session);
-      return ended && live.sessions.some((s) => s.session !== session) ? { session, host: author.host } : null;
+    endedOf: (mark) => {
+      const author = planMessageOf(mark, thread.messages)?.author;
+      return author?.kind === 'agent' && author.session && planEnded.ended.has(author.session) ? { session: author.session } : null;
     },
   };
 }

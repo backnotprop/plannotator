@@ -29,7 +29,7 @@ const msg = (id: string, body: string, author: InboxMessageWire['author'] = CC) 
 const PLAN = msg(PLAN_ID, BODY);
 const live = (session: string) => ({ session, host: 'claude-code', started_at: AT, last_seen_at: AT, busy: false, idle_since: AT, wrote_thread: false });
 /** The plan's session `ses_cc` ended; `ses_other` is live. */
-const ENDED = { sessions: [live('ses_other')], asker: { session: 'ses_cc', live: false } };
+const ENDED = { sessions: [live('ses_other')], ended: ['ses_cc'] };
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -57,7 +57,12 @@ beforeEach(() => {
     }
     if (init?.method === 'POST') return Response.json({});
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
-    if (path.includes('/sessions')) return Response.json({ serverSession: 's', home: '/home/charlie', project: PROJECT, ...sessions });
+    if (path.includes('/sessions')) {
+      // As the server answers: `asker` is the session asked about, live unless it is `sessions.ended`.
+      const asked = new URL(path, 'http://127.0.0.1').searchParams.get('asker');
+      const ended = (sessions.ended ?? []) as string[];
+      return Response.json({ serverSession: 's', home: '/home/charlie', project: PROJECT, sessions: sessions.sessions, ...(asked ? { asker: { session: asked, live: !ended.includes(asked) } } : {}) });
+    }
     return Response.json({});
   }) as typeof fetch;
 });
@@ -172,7 +177,7 @@ test.skipIf(!hasDom)('Start pressed while another Send is on its way does nothin
 
 test.skipIf(!hasDom)("the plan's session ended and another live agent wrote after it: Start asks where it goes, and goes to the one picked", async () => {
   const later = msg(LATER_ID, 'I can take the rollout.', { kind: 'agent', host: 'claude-code', session: 'ses_b', name: 'Claude Code' });
-  sessions = { sessions: [live('ses_b')], asker: { session: 'ses_b', live: true } };
+  sessions = { sessions: [live('ses_b')], ended: ['ses_cc'] };
   await render([ROOT, PLAN, later]);
   await start();
   expect(posted).toHaveLength(0);
