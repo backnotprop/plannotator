@@ -6,6 +6,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { INBOX_ASSISTANT_WAITING_HOST, type InboxDraftTo } from '@plannotator/core/inbox-types';
 import { apiGet, apiPost, type SettingsModel } from '../api';
+import { inboxUrl } from '../inboxUrl';
 
 export interface AssistantState {
   on: boolean;
@@ -41,7 +42,7 @@ export function useAssistantSwitchFromSettings(settings: Pick<SettingsModel, 'ex
 export async function readAssistant(): Promise<void> {
   if (!switchOn) return;
   try {
-    state = (await apiGet<{ assistant: AssistantState }>('/api/inbox/assistant')).assistant;
+    state = (await apiGet<{ assistant: AssistantState }>(inboxUrl('/assistant'))).assistant;
   } catch {
     state = null;
   }
@@ -49,7 +50,7 @@ export async function readAssistant(): Promise<void> {
 }
 
 export async function saveAssistant(change: Partial<Pick<AssistantState, 'on' | 'agent'>> & { model?: string | null; effort?: string | null }): Promise<void> {
-  state = (await apiPost<{ assistant: AssistantState }>('/api/inbox/assistant', change)).assistant;
+  state = (await apiPost<{ assistant: AssistantState }>(inboxUrl('/assistant'), change)).assistant;
   tell();
 }
 
@@ -60,7 +61,7 @@ export async function saveAssistant(change: Partial<Pick<AssistantState, 'on' | 
  * draft once it holds the message. Throws as a Send does.
  */
 export async function assistantSend(input: { body: string; uploads: string[]; idempotency_key: string; draft_id?: string; project_id?: string }): Promise<void> {
-  await apiPost<{ ticket: string }>('/api/inbox/assistant/send', input);
+  await apiPost<{ ticket: string }>(inboxUrl('/assistant/send'), input);
   pickAssistant(false);
 }
 
