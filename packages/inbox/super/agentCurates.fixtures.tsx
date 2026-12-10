@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ComposeSessionsModel } from '../api';
+import { inboxUrl } from '../inboxUrl';
 
 export const hasDom = typeof document !== 'undefined';
 const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
@@ -71,18 +72,18 @@ export function useCurateWorld(): void {
       const method = init?.method ?? 'GET';
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
       server.calls.push({ path, method, body });
-      if (path.startsWith('/api/inbox/super/sources/composio/toolkits/linear/triggers')) {
+      if (path.startsWith(inboxUrl('/super/sources/composio/toolkits/linear/triggers'))) {
         return Response.json({ toolkit: 'linear', triggers: [{ slug: 'LINEAR_ISSUE_CREATED', name: 'Issue created', toolkit: 'linear' }, { slug: 'LINEAR_COMMENT_ADDED', name: 'Comment added', toolkit: 'linear' }], error: null, error_code: null });
       }
-      if (path.startsWith('/api/inbox/super/sources/composio/toolkits')) {
+      if (path.startsWith(inboxUrl('/super/sources/composio/toolkits'))) {
         const linear = server.linear === null ? [] : [{ slug: 'linear', name: 'Linear', description: 'Issues and projects', triggers_count: 2, connected: server.linear, polished: true }];
         return Response.json({ toolkits: linear, error: null, error_code: null });
       }
-      if (method === 'POST' && path === '/api/inbox/super' && server.createRefusal) return Response.json(server.createRefusal, { status: 422 });
-      if (method === 'POST' && path === '/api/inbox/super') return Response.json({ super: { id: 'sch_new', name: body?.name } }, { status: 201 });
+      if (method === 'POST' && path === inboxUrl('/super') && server.createRefusal) return Response.json(server.createRefusal, { status: 422 });
+      if (method === 'POST' && path === inboxUrl('/super')) return Response.json({ super: { id: 'sch_new', name: body?.name } }, { status: 201 });
       if (method === 'POST' && /^\/api\/inbox\/super\/sch_[a-z]+$/.test(path)) return Response.json({ super: server.records[0] });
       if (/^\/api\/inbox\/super\/sch_[a-z]+\/quiet/.test(path)) return Response.json({ items: [], next: null });
-      if (path.startsWith('/api/inbox/super')) return Response.json({ super: server.records, counts: {}, sources: { github: { connected: true, state: 'ok', via: 'gh' } }, ...(server.modes ? { modes: server.modes } : {}) });
+      if (path.startsWith(inboxUrl('/super'))) return Response.json({ super: server.records, counts: {}, sources: { github: { connected: true, state: 'ok', via: 'gh' } }, ...(server.modes ? { modes: server.modes } : {}) });
       return Response.json({});
     }) as typeof fetch;
   });
@@ -139,7 +140,7 @@ export const typeBringMe = async (text: string) => {
   });
 };
 export const agentCard = () => $<HTMLButtonElement>('[data-super-mode="agent"]')!;
-export const posted = () => server.calls.filter((c) => c.method === 'POST' && c.path === '/api/inbox/super').map((c) => c.body);
+export const posted = () => server.calls.filter((c) => c.method === 'POST' && c.path === inboxUrl('/super')).map((c) => c.body);
 /** Agent mode picked, GitHub's step 2 open, and Runs as's menu open. */
 export async function openRunsAs() {
   adoptSuperOn(true);
