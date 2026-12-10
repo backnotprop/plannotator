@@ -29,7 +29,8 @@ export function threadSpeaker(message: InboxMessageWire, sessionName: string | n
   const agent = message.author.kind === 'agent';
   const kind = agent ? messageAuthorName(message) : null;
   const named = agent && sessionName && sessionName !== kind ? sessionName : null;
-  const label = agent && !named && sessionLabel ? sessionLabel : null;
+  // A label that only repeats the name (a cloud agent's session is labelled with its own name) is not drawn twice.
+  const label = agent && !named && sessionLabel && sessionLabel !== kind ? sessionLabel : null;
   const name = named ?? kind ?? message.coordinator_note?.name ?? 'You';
   return { kind, named, label, name, shown: label ? authorWithLabel(name, label).shown : name };
 }

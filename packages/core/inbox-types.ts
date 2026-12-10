@@ -1759,7 +1759,7 @@ export interface InboxRun {
   /**
    * Started by the person's own start command (`to.launch.start_in: "own:<name>"`, server inbox-own-start.ts): `link`
    * says where it is, `stop_command` whether Stop runs one; `cause` (failed) is the command's last stderr line;
-   * `launch_id` is the start's own id (`own_…`), stopped through `/api/inbox/own-starts/<id>/stop`. Additive.
+   * `launch_id` is the start's own id (`own_<16 hex>`), stopped through `/api/inbox/launch/own_<16 hex>/stop`. Additive.
    */
   own?: { name: string; link: InboxOwnRunLink; stop_command: boolean };
 }
@@ -4648,6 +4648,21 @@ export interface InboxComposeLaunch {
 export type InboxStartIn = "inbox" | InboxStartInPlace | InboxStartInOwn;
 export type InboxStartInPlace = "orca" | "rex" | "t3";
 export type { InboxStartInOwn } from "./inbox-own-start";
+// The own start commands' names, limits and words, through this module (no export of their own in core's map).
+export {
+  isInboxStartInOwn,
+  inboxOwnStartName,
+  inboxOwnStartNameOk,
+  inboxOwnRunWords,
+  inboxOwnStopTip,
+  inboxOwnStartNothing,
+  INBOX_OWN_STARTS_MAX,
+  INBOX_OWN_START_NAME_MAX,
+  INBOX_OWN_START_ARGS_MAX,
+  INBOX_OWN_START_ARG_MAX,
+  INBOX_OWN_START_TIMEOUT_MS,
+  type InboxOwnRunLink,
+} from "./inbox-own-start";
 /** The places besides the background, in the order New message lists them: a new runtime is one more entry here. */
 export const INBOX_START_IN_PLACES: readonly InboxStartInPlace[] = ["orca", "rex", "t3"];
 /** `own:<name>`: an entry of config.json's `inboxStarts` (inbox-own-start.ts), never Settings → Agents' setting. */

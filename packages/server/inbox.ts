@@ -5926,7 +5926,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const unsubscribeOwnStarts = store.subscribe((line) => {
     if (line.kind !== "message" || !ownStarts.openFor(line.record.thread_id)) return;
     const row = store.listRow(line.record.thread_id);
-    if (!row || inboxRowArchived(row)) void ownStarts.threadEnded(line.record.thread_id);
+    if (!row || inboxRowArchived(row)) ownStarts.threadEnded(line.record.thread_id);
   });
   const cloudPollsItself = (session: string): boolean => {
     const agent = cloudAgents.agent(session);
@@ -5952,10 +5952,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const cloudWake = createInboxCloudWake({
     store: farHosts.store,
     agents: cloudAgents,
-    pin: (session, root, name, host) => live.pinCloud(session, root, name, host),
+    pin: (session, root, name, host, unlisted) => live.pinCloud(session, root, name, host, unlisted),
     threadUrl: (threadId) => threadPageUrl(threadId),
     ...options.cloudWake,
   });
+  // A start the last run left open ends its pairing now (its line says the Inbox restarted), as does one never begun.
+  ownStarts.sweep();
 
   // A reply that waited 5 minutes on a busy session goes into its running turn by itself, as if the person
   // pressed Send now (owner approval "inbox-busy-agent-reply", 2026-10-21). Only where that session's
@@ -7171,7 +7173,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }));
     },
     // Every running agent here: the ones with a connection (New message's), and the ones reached at their next MCP call.
-    liveSessions: () => [...live.allLive(), ...live.mcpAgents().map((agent) => ({ session: agent.session, host: agent.host, root: store.project(agent.project_id ?? "")?.root ?? null }))],
+    liveSessions: () => [...live.allLive().filter((entry) => !entry.unlisted), ...live.mcpAgents().map((agent) => ({ session: agent.session, host: agent.host, root: store.project(agent.project_id ?? "")?.root ?? null }))],
     nameOf: (machine) => machines?.nameOf(machine) ?? "another computer",
     doorMachine: (req) => {
       const door = fromDeviceDoor.get(req);
@@ -9108,7 +9110,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json({ run: await ownStarts.stop(ownStop[1]!) });
+        return json({ run: ownStarts.stop(ownStop[1]!) });
       }
       const launched = await launch.route(req, path, via, door);
       if (launched) return launched;
@@ -10208,7 +10210,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // tailnet listener's dispatch, and on the door's own listeners (inbox-devices.ts `doorOnly`).
   const loopbackFetch = async (req: Request): Promise<Response> => encodeInboxResponse(req, await fetch(req));
 
-  attachmentRoutes = createInboxAttachmentRoutes({ store, serverSession, readBody, streamIdleMs: options.streamIdleMs, scheduleImageCapture: imageCapture.schedule });
+  attachmentRoutes = createInboxAttachmentRoutes({
+    store,
+    serverSession,
+    readBody,
+    streamIdleMs: options.streamIdleMs,
+    scheduleImageCapture: imageCapture.schedule,
+    // A deleted thread or project ends its own start, as archiving does.
+    onThreadsGone: () => ownStarts.threadsGone(),
+  });
   const started = startOnLoopback(loopbackFetch, previous?.port ?? null);
   server = started.server;
   portChanged = started.portChanged;
@@ -10498,6 +10508,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     rex.close();
     unsubscribeLaunchTip();
     unsubscribeOwnStarts();
+    ownStarts.close();
     unsubscribeConnectPill();
     unsubscribeAgentWork();
     // Every `:::run` still running stops with the Inbox: no command outlives it.

@@ -19,6 +19,7 @@ const hasDom = typeof document !== 'undefined';
 const { StartsInMenu } = (hasDom ? await import('./StartsIn') : {}) as typeof import('./StartsIn');
 const { OwnRunLine } = (hasDom ? await import('../components/OwnRunLine') : {}) as typeof import('../components/OwnRunLine');
 const { inboxApi } = (hasDom ? await import('../api') : {}) as typeof import('../api');
+const { useStartsIn } = (hasDom ? await import('./useStartsIn') : {}) as typeof import('./useStartsIn');
 
 let root: Root | null = null;
 afterEach(() => {
@@ -55,9 +56,24 @@ test.skipIf(!hasDom)('an entry is offered only when config.json has one, by its 
   expect(own.querySelector('.ib-cp-sinmark .ib-lm')?.textContent).toBe('BD');
   expect(own.querySelector('.ib-cp-sinmark svg')).toBeNull();
   expect(document.querySelector('[data-compose-starts-in-choose]')).toBeNull();
-  expect(document.querySelector('[data-compose-starts-in-place]')?.textContent).toContain("Send runs boxd's start command from config.json.");
+  expect(document.querySelector('[data-compose-starts-in-place]')?.textContent).toContain("Nothing to pick. Send runs boxd's start command.");
   act(() => rows[0]!.click());
   expect(picked).toEqual(['inbox']);
+});
+
+/** useStartsIn's button for a To in harbor; `listable` false: a scratch, new or cloned folder. */
+function StartsInProbe({ listable }: { listable: boolean }) {
+  const project = { id: 'prj_harbor', name: 'harbor', root: '/Users/charlie/harbor' };
+  const s = useStartsIn({ agent: 'claude-code', block: boxd, machineName: null, project, home: null, listable }, { start_in: 'own:boxd' }, false);
+  return <>{s.button('probe')}</>;
+}
+
+test.skipIf(!hasDom)('a scratch, new or cloned folder offers no entry (a start command runs for a project): Send never meets a refusal for it', () => {
+  mount(<StartsInProbe listable={false} />);
+  expect(document.querySelector('[data-compose-starts-in]')).toBeNull();
+  act(() => root?.unmount());
+  mount(<StartsInProbe listable />);
+  expect(document.querySelector('[data-compose-starts-in]')?.getAttribute('data-compose-starts-in')).toBe('own:boxd');
 });
 
 const run = (link: NonNullable<InboxRun['own']>['link'], cause: string | null = null, stop = true): InboxRun => ({
@@ -91,7 +107,7 @@ test.skipIf(!hasDom)('the run line says each state, the failure in the commandâ€
     expect(document.querySelector('[data-run-stop]')).toBeNull();
     act(() => root?.unmount());
     line(run('stopped', null, false));
-    expect(document.querySelector('.ib-run-text')?.textContent).toBe('Stopped. Its pairing ended; boxd has no stop command, so its machine may still run.');
+    expect(document.querySelector('.ib-run-text')?.textContent).toBe('Stopped. boxd has no stop command, so its machine may keep running.');
     expect(document.querySelector('[data-run-stop]')).toBeNull();
   } finally {
     stop.mockRestore();

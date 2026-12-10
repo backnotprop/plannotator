@@ -9,7 +9,7 @@
  * that can't start the agent is not listed.
  */
 import { INBOX_START_IN_PLACES, type InboxComposeStartIn, type InboxStartIn, type InboxStartInPlace } from '@plannotator/core/inbox-types';
-import { inboxOwnStartName, inboxOwnStartNothing, isInboxStartInOwn } from '@plannotator/core/inbox-own-start';
+import { inboxOwnStartName, inboxOwnStartNothing, isInboxStartInOwn } from '@plannotator/core/inbox-types';
 import { tildePath } from '../format';
 
 export const START_IN_NAMES: Readonly<Record<'inbox' | InboxStartInPlace, string>> = { inbox: 'In the background', orca: 'Orca', rex: 'Rex', t3: 'T3 Code' };

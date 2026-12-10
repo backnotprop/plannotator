@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxComposeStartIn, InboxDraft, InboxDraftStartPlace, InboxStartIn, InboxStartInPlace, InboxStartPlaces } from '@plannotator/core/inbox-types';
-import { isInboxStartInOwn } from '@plannotator/core/inbox-own-start';
+import { isInboxStartInOwn } from '@plannotator/core/inbox-types';
 import { get } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { startInDefault, startInOffered, startInPlace, startInRows, startInRuntime, startInUsable } from './startIn';
@@ -37,14 +37,17 @@ export function useStartsIn(
   /** The runtime's list, once "Choose …" opened it: null at the first level. */
   const [read, setRead] = useState<StartPlacesRead | null>(null);
   const asking = useRef<AbortController | null>(null);
-  const offered = !!start && startInOffered(start.block, start.agent);
-  const usable = !!start && !!picked && startInUsable(start.block, start.agent, picked);
+  // A start command runs for a project: a scratch, new or cloned folder's To offers none (`listable` false).
+  const ownless = start?.listable === false;
+  const block = useMemo(() => (ownless && start?.block?.own ? { ...start.block, own: undefined } : start?.block), [start?.block, ownless]);
+  const offered = !!start && startInOffered(block, start.agent);
+  const usable = !!start && !!picked && startInUsable(block, start.agent, picked);
   // The agent or computer changed to one that can't use the pick (its block read), or To is a running session now:
   // the setting stands again.
   useEffect(() => {
-    if (picked && ((!start && running) || (start?.block && !startInUsable(start.block, start.agent, picked)))) setPicked(null);
-  }, [start?.agent, start?.block, picked, running, !start]);
-  const chosen: InboxStartIn = start && usable ? picked! : start ? startInDefault(start.block, start.agent) : 'inbox';
+    if (picked && ((!start && running) || (block && !startInUsable(block, start!.agent, picked)))) setPicked(null);
+  }, [start?.agent, block, picked, running, !start]);
+  const chosen: InboxStartIn = start && usable ? picked! : start ? startInDefault(block, start.agent) : 'inbox';
   // A place is that runtime's, in that project on that computer: To moved anywhere else, by any path (a running
   // session between included), or another runtime chosen, it is dropped. A draft's place holds only for the draft's
   // own project (its id is that computer's own): To naming another first drops it.
@@ -93,8 +96,11 @@ export function useStartsIn(
     });
   };
   return {
-    /** It starts by the person's own start command (config.json `inboxStarts`): no folder of this computer's agent is trusted or started. */
-    own: offered && isInboxStartInOwn(chosen),
+    /**
+     * Whether Trust and start can apply: never to the person's own start command (config.json `inboxStarts`), which
+     * starts no agent of this computer's in a folder here, so trusts none.
+     */
+    trusts: !(offered && isInboxStartInOwn(chosen)),
     open: offered && open,
     close,
     /** The draft's "Starts in", as one key (a changed one makes the draft dirty). */
@@ -105,9 +111,9 @@ export function useStartsIn(
     send: offered && (usable || placed) ? { start_in: chosen, ...(placed ? { place: placed.place } : {}) } : {},
     button: (className: string) => (offered ? <StartsInButton id={chosen} place={placed?.name ?? null} open={open} className={className} onToggle={() => (open ? close() : setOpen(true))} /> : null),
     menu: () =>
-      offered && open && start?.block ? (
+      offered && open && start && block ? (
         <StartsInMenu
-          rows={startInRows(start.block, start.agent, start.machineName)}
+          rows={startInRows(block, start.agent, start.machineName)}
           chosen={chosen}
           place={startInPlace(chosen, start.project, start.home)}
           places={{

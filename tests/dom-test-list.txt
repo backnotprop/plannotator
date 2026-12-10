@@ -921,6 +921,7 @@ packages/inbox/compose/reviewBoxBranch.test.tsx
 packages/inbox/compose/reviewBoxBranchRow.test.tsx
 packages/inbox/compose/reviewBoxYourComments.test.tsx
 packages/inbox/compose/startsInOwn.test.tsx
+packages/inbox/ownStartThread.test.tsx
 packages/inbox/hidePullsList.test.tsx
 packages/inbox/shortcuts/useSheetEscape.test.tsx
 packages/inbox/pulls/pullRisk.test.tsx

@@ -4,7 +4,7 @@ import { OrcaIcon, T3Icon } from '@plannotator/ui/components/icons/AgentIcons';
 import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { Icon } from '../icons';
-import { inboxOwnStartName, isInboxStartInOwn } from '@plannotator/core/inbox-own-start';
+import { inboxOwnStartName, isInboxStartInOwn } from '@plannotator/core/inbox-types';
 import { LetterMark } from '../letterMarks';
 import { startInButtonName, startInName, startInNothing, startInRuntime, type StartInRow } from './startIn';
 import type { StartPlacesRead } from './startPlaces';

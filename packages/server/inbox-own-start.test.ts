@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inboxOwnRunWords } from "@plannotator/core/inbox-own-start";
+import { inboxOwnRunWords } from "@plannotator/core/inbox-types";
 import { startedScope } from "./inbox-agent-door";
 import { createInboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxOwnStarts, readInboxStarts, type InboxOwnStartEntry } from "./inbox-own-start";
@@ -54,6 +54,7 @@ function world(entry: InboxOwnStartEntry, timeoutMs?: number) {
     startedFor: () => {},
     remove: (session: string) => agents.delete(session),
     agent: (session: string) => (agents.get(session) ?? null) as never,
+    list: () => [...agents.values()] as never,
   };
   const store = { project: (id: string) => (id === "prj_harbor" ? ({ id, name: "harbor", root } as never) : null), thread: () => null };
   const starts = createInboxOwnStarts({ dataDir, store, cloudAgents: cloud, entries: () => [entry], timeoutMs });
@@ -152,8 +153,10 @@ describe("a start", () => {
     const w = world({ name: "boxd", start: [script(dir, "start"), join(dir, "out")], stop: [script(dir, "stop"), stopOut] });
     const session = await w.send("hi");
     await until(() => w.link() === "waiting");
-    const run = await w.starts.stop(w.starts.runOf("msg_thread")!.launch_id);
+    // The line says Stopped at once; the stop command runs after the answer.
+    const run = w.starts.stop(w.starts.runOf("msg_thread")!.launch_id);
     expect(run?.own?.link).toBe("stopped");
+    await w.starts.settled();
     expect(readFileSync(join(stopOut, "PLANNOTATOR_START_THREAD"), "utf8")).toBe("msg_thread");
     expect(readFileSync(join(stopOut, "PLANNOTATOR_PAIRING"), "utf8")).toBe("unset");
     expect(w.agents.has(session)).toBe(false);
@@ -165,17 +168,20 @@ describe("a start", () => {
     const w = world({ name: "boxd", start: [script(dir, "start"), join(dir, "out")], stop: null });
     const session = await w.send("hi");
     await until(() => w.link() === "waiting");
-    await w.starts.threadEnded("msg_thread");
+    w.starts.threadEnded("msg_thread");
     expect(w.link()).toBe("stopped");
     expect(w.agents.has(session)).toBe(false);
-    expect(inboxOwnRunWords("boxd", "stopped", null, false)).toBe("Stopped. Its pairing ended; boxd has no stop command, so its machine may still run.");
+    expect(inboxOwnRunWords("boxd", "stopped", null, false)).toBe("Stopped. boxd has no stop command, so its machine may keep running.");
   });
 
-  test("an entry no longer in config.json, or a Send with no project, is refused before anything is made", () => {
+  test("an entry no longer in config.json, a Send with no project or an unknown agent, is refused before anything is made", () => {
     const w = world({ name: "boxd", start: ["/x"], stop: null });
-    expect(() => w.starts.target({ launch: { agent: "claude-code", project_id: "prj_harbor", start_in: "own:e2b" } })).toThrow("e2b isn't in config.json's inboxStarts any more. Nothing was sent.");
-    expect(() => w.starts.target({ launch: { agent: "claude-code", scratch: true, start_in: "own:boxd" } })).toThrow("a start command runs for a project");
-    expect(w.starts.target({ launch: { agent: "claude-code", project_id: "prj_harbor", start_in: "rex" } })).toBeNull();
+    const launch = (extra: Record<string, unknown>) => ({ launch: { agent: "claude-code", project_id: "prj_harbor", start_in: "own:boxd", ...extra } });
+    expect(() => w.starts.target(launch({ start_in: "own:e2b" }))).toThrow("e2b isn't set up any more. Nothing was sent.");
+    expect(() => w.starts.target(launch({ project_id: undefined, scratch: true }))).toThrow("boxd starts in a project.");
+    expect(() => w.starts.target(launch({ agent: "rm -rf" }))).toThrow("Pick an agent");
+    expect(() => w.starts.target(launch({ agent: "toString" }))).toThrow("Pick an agent");
+    expect(w.starts.target(launch({ start_in: "rex" }))).toBeNull();
   });
 });
 
@@ -202,9 +208,10 @@ describe("its pairing", () => {
     const store = { message: (id: string) => (id.startsWith("mine") ? ({ thread_id: "thr_mine" } as never) : id.startsWith("other") ? ({ thread_id: "thr_other" } as never) : null) };
     expect(startedScope(store, "thr_mine", "read_thread", {})).toEqual({ thread_id: "thr_mine" });
     expect(startedScope(store, "thr_mine", "send_message", { reply_to: "mine_1", body: "Done." })).toEqual({ reply_to: "mine_1", body: "Done." });
-    expect(() => startedScope(store, "thr_mine", "read_thread", { thread_id: "thr_other" })).toThrow("started for one thread");
+    expect(() => startedScope(store, "thr_mine", "read_thread", { thread_id: "thr_other" })).toThrow("started for one thread, thr_mine");
     expect(() => startedScope(store, "thr_mine", "send_message", { reply_to: "other_1", body: "x" })).toThrow("started for one thread");
-    expect(() => startedScope(store, "thr_mine", "send_message", { body: "a new thread" })).toThrow("started for one thread");
+    // The refusal a send with no reply_to gets says how to answer.
+    expect(() => startedScope(store, "thr_mine", "send_message", { body: "a new thread" })).toThrow("Answer with send_message and reply_to");
     expect(() => startedScope(store, "thr_mine", "search", { query: "x" })).toThrow("started for one thread");
     expect(() => startedScope(store, "thr_mine", "fetch_file", { message_id: "other_1", file: "a.png" })).toThrow("started for one thread");
   });

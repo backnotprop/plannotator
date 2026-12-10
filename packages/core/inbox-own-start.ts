@@ -36,12 +36,12 @@ export function inboxOwnRunWords(name: string, link: InboxOwnRunLink, cause: str
   if (link === "waiting") return `Started on ${name}. Waiting for it to connect.`;
   if (link === "connected") return `Connected on ${name}`;
   if (link === "failed") return cause ? `Did not start on ${name}: ${cause}` : `Did not start on ${name}.`;
-  return stopCommand ? `Stopped on ${name}.` : `Stopped. Its pairing ended; ${name} has no stop command, so its machine may still run.`;
+  return stopCommand ? `Stopped on ${name}.` : `Stopped. ${name} has no stop command, so its machine may keep running.`;
 }
 
 /** Stop's tip. */
 export const inboxOwnStopTip = (name: string, stopCommand: boolean): string =>
-  stopCommand ? `Runs ${name}'s stop command and ends its pairing.` : `Ends its pairing. ${name} has no stop command.`;
+  stopCommand ? `Stops ${name}.` : `Disconnects ${name}. It has no stop command, so its machine may keep running.`;
 
 /** New message's right column for an entry: nothing to pick there. */
-export const inboxOwnStartNothing = (name: string): string => `Nothing to pick. Send runs ${name}'s start command from config.json.`;
+export const inboxOwnStartNothing = (name: string): string => `Nothing to pick. Send runs ${name}'s start command.`;

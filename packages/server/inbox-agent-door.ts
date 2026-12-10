@@ -27,7 +27,24 @@ const WHOAMI = "whoami";
 
 /** What an agent an own start made may do (inbox-own-start.ts): read and answer its one thread, and fetch its files. */
 const STARTED_TOOLS = new Set(["read_thread", "send_message", INBOX_AGENT_FETCH_FILE]);
-export const INBOX_STARTED_SCOPE_WORDS = "This agent was started for one thread: it can read and answer that thread only.";
+/** How a started agent answers: the same words in its whoami and in every refusal. */
+const STARTED_HOW = "Read it with read_thread. Answer with send_message and reply_to: the id of a message in it.";
+export const inboxStartedScopeWords = (threadId: string) => `You were started for one thread, ${threadId}, and can use only that one. ${STARTED_HOW}`;
+
+/** whoami for an agent started for one thread: that thread alone, never the Inbox's other projects. */
+export function startedWhoami(store: Pick<InboxStore, "thread">, agent: InboxCloudAgent & { started: { thread_id: string } }): ToolResult {
+  const id = agent.started.thread_id;
+  const thread = store.thread(id);
+  const subject = thread?.subject ?? null;
+  const project = thread?.project.name ?? null;
+  const about = `${subject ? ` ("${subject}")` : ""}${project ? ` in ${project}` : ""}`;
+  return okComplete(`You are ${agent.name}, started for one thread here: ${id}${about}. ${STARTED_HOW} The Inbox answered, so your setup works.`, {
+    name: agent.name,
+    thread_id: id,
+    subject,
+    project,
+  });
+}
 
 /**
  * The call, checked for an agent started for one thread: only `STARTED_TOOLS`, and every thread or message it names in
@@ -35,7 +52,7 @@ export const INBOX_STARTED_SCOPE_WORDS = "This agent was started for one thread:
  */
 export function startedScope(store: Pick<InboxStore, "message">, threadId: string, tool: string, args: Record<string, unknown>): Record<string, unknown> {
   const refuse = (): never => {
-    throw new DoorRefusal("out_of_scope", INBOX_STARTED_SCOPE_WORDS);
+    throw new DoorRefusal("out_of_scope", inboxStartedScopeWords(threadId));
   };
   if (!threadId || !STARTED_TOOLS.has(tool)) refuse();
   for (const field of ["thread_id", "reply_to", "message_id"] as const) {
@@ -320,7 +337,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     if (tool === WHOAMI) {
       const extra = Object.keys(args)[0];
       if (extra) throw new DoorRefusal("validation_error", `${extra}: whoami takes no fields.`);
-      return whoami(agent);
+      return agent.started ? startedWhoami(store, { ...agent, started: agent.started }) : whoami(agent);
     }
     const pieceResult = inboxAgentPieceAction(pieces, agent.session, tool, args);
     if (pieceResult) return pieceResult;

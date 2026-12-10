@@ -471,7 +471,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const startsIn = useStartsIn(start ? { agent: start.agent, block: blockOf(start.machine)?.start_in, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null);
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
-  const trust = (start?.project.exists && !startsIn.own ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null; // a start command (config.json) trusts nothing here
+  const trust = (start?.project.exists && startsIn.trusts ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
   const trustFacts = trust?.facts ?? [];
   // The question circle's details.
   const [trustInfo, setTrustInfo] = useState(false);

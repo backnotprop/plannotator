@@ -5,9 +5,8 @@
  * setting, exactly as before.
  */
 import { INBOX_ORCA_AGENTS, INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
-import { INBOX_START_IN_PLACES, isInboxStartIn, type InboxComposeStartIn, type InboxStartIn, type InboxStartInPlace } from "@plannotator/core/inbox-types";
+import { INBOX_START_IN_PLACES, isInboxStartIn, isInboxStartInOwn, type InboxComposeStartIn, type InboxStartIn, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { isInboxStartInOwn } from "@plannotator/core/inbox-own-start";
 
 /** The places' names, as Settings → Agents says them. */
 export const INBOX_START_IN_NAMES: Readonly<Record<InboxStartInPlace, string>> = { orca: "Orca", rex: "Rex", t3: "T3 Code" };

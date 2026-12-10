@@ -149,6 +149,8 @@ export function createInboxCompose(options: {
     const lastThreads = store.lastThreadsBySession();
     const groups = new Map<string, { project: InboxComposeProject["project"]; sessions: (InboxComposeSession & { activity: number })[] }>();
     for (const entry of live.allLive()) {
+      // An own start's agent answers its one thread only: never a To to pick.
+      if (entry.unlisted) continue;
       const root = placeOf(entry.root, entry.session, lastThreads);
       if (root === null) continue;
       // The folders of a combined project are one group, under the project the person sees.
@@ -224,12 +226,13 @@ export function createInboxCompose(options: {
           ...(coordinatorNote ? { keepLastChoice: true } : {}),
         })
       : null;
+    // An own start's agent: its session comes with its pairing, made only after every check below.
     const ownProject = own ? store.project(own.project_id) : null;
-    const ownPaired = own && ownProject ? await options.ownStarts!.prepare(own) : null;
+    if (own && !ownProject) throw new InboxError("project_not_found", "That session's project is gone.");
     const target = prepared
       ? { ...prepared.to, root: prepared.project.root }
-      : ownPaired && ownProject
-        ? { host: INBOX_CLOUD_HOST, session: ownPaired.agent.session, root: ownProject.root }
+      : ownProject
+        ? { host: INBOX_CLOUD_HOST, session: "", root: ownProject.root }
         : live.composeTarget(body.to);
     if (!target) {
       throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.");
@@ -245,6 +248,9 @@ export function createInboxCompose(options: {
     const at = now().toISOString();
     let attachments: Awaited<ReturnType<typeof inboxUploadAttachments>> = [];
     let result: ReturnType<InboxStore["startPersonThread"]>;
+    // Every check passed: the pairing is made now, and the catch below removes it if the thread is not written.
+    const ownPaired = own ? await options.ownStarts!.prepare(own) : null;
+    const to = { host: target.host, session: ownPaired?.agent.session ?? target.session };
     try {
       attachments = uploads.length > 0 ? await inboxUploadAttachments(store.dir, uploads, at) : [];
       // The same Send while this one copied is a replay, below; another Send of these files already has them.
@@ -268,7 +274,7 @@ export function createInboxCompose(options: {
       result = store.startPersonThread({
         project_id: project.id,
         body: body.body,
-        to: { host: target.host, session: target.session },
+        to,
         idempotency_key: key,
         attachments,
         thread_name: body.thread_name,
@@ -306,7 +312,15 @@ export function createInboxCompose(options: {
       if (body.review) options.onReviewStart?.(result.message.thread_id, body.review, { host: target.host, project_id: project.id, at });
       if (prepared) options.launch!.begin(result.message);
       if (own && ownPaired) {
-        options.ownStarts!.begin({ thread_id: result.message.thread_id, message: body.body as string, agent: own.agent, entry: own.entry, session: ownPaired.agent.session, pairing: ownPaired.pairing, project_id: project.id });
+        options.ownStarts!.begin({
+          thread_id: result.message.thread_id,
+          message: body.body as string,
+          agent: own.agent,
+          entry: own.entry,
+          session: ownPaired.agent.session,
+          pairing: ownPaired.pairing,
+          project_id: project.id,
+        });
       }
     }
     // Sent: the uploads are attachments now, and the draft it came from is done.

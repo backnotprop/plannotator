@@ -7,6 +7,7 @@ import { AuthorMark, Icon } from '../icons';
 import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
 import { useStatusOnTop } from '../coordinator/statusOnTop';
 import { labelledAuthorName } from './AuthorName';
+import { OwnStartTile, useOwnStartName } from './ownStartMark';
 import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
@@ -42,6 +43,8 @@ export type MessageHeadData = {
  */
 export function HeadMark({ message }: { message: InboxMessageWire }) {
   const onTop = useStatusOnTop(message.author.kind === 'agent' ? message.author.session : null);
+  const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
+  if (own) return <OwnStartTile name={own} />;
   if (message.author.kind === 'agent') return <AuthorMark author={message.author} big noStatus={onTop} />;
   if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
   return (
