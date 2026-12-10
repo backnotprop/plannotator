@@ -18,7 +18,7 @@ import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewR
 import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
-import type { InboxSwarmRecord, InboxThreadSwarm } from "./inbox-swarm-types";
+import type { InboxSwarmRecord, InboxThreadGhost, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
 import type { InboxSteps } from "./inbox-steps";
@@ -344,6 +344,14 @@ export function inboxSavedResume(launch: { adopted_session?: string; session_ref
   return !!launch?.adopted_session && !launch.session_ref;
 }
 
+/**
+ * The person's assistant's words passed on to a thread's owner (`coordinator_note.kind` `assistant`, server
+ * inbox-assistant-relay.ts): an Inbox note, never the person's answer, that still shows its delivery like a reply.
+ */
+export function isInboxAssistantRelay(message: { author: { kind: string }; coordinator_note?: { kind: string } | null }): boolean {
+  return message.author.kind === "person" && message.coordinator_note?.kind === "assistant";
+}
+
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
 /**
  * One of the Inbox's own notes to the asking agent: Mark read's set-aside
@@ -352,7 +360,8 @@ export function inboxSavedResume(launch: { adopted_session?: string; session_ref
  * (`tidy`), or a routine's skip line (`scheduled_run` with no `run`). They are stored as
  * the person's messages so they reach the agent like any reply, but they are
  * not the person's reply and not a look: the list's `sent`, `unseen`, the
- * look boundary and "came back" all read past them.
+ * look boundary and "came back" all read past them. So are the person's
+ * assistant's words passed on to a thread's owner (`isInboxAssistantRelay`).
  */
 export function isInboxNote(message: {
   author: { kind: string };
@@ -372,6 +381,7 @@ export function isInboxNote(message: {
       !!message.ship_note ||
       message.coordinator_note?.kind === "tell" ||
       message.coordinator_note?.kind === "watch" ||
+      message.coordinator_note?.kind === "assistant" ||
       !!message.moved_note ||
       (!!message.scheduled_run && message.scheduled_run.run === undefined) ||
       (message.reopened?.length ?? 0) > 0 ||
@@ -516,6 +526,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   "cloud-muse": "Muse by Meta",
   "cloud-hermes": "Hermes Agent server",
   "cloud-openclaw": "OpenClaw server",
+  "cloud-dot": "ChatGPT dot",
 };
 
 /**
@@ -724,8 +735,13 @@ export interface InboxMessage {
    * "You", and the agent's wake says it is the coordinator's, naming its agent from `host` (inbox.ts). `watch`: the
    * Inbox's own note in the coordinator's chat, to its agent, saying which of its threads changed (an Inbox note the
    * window does not draw; server inbox-coordinator-watch.ts).
+   *
+   * `assistant`: the person's paired assistant (a ChatGPT dot) passed the person's words on into a thread another
+   * session owns (server inbox-assistant-relay.ts): an Inbox note to that owner, delivered and woken as a tell is;
+   * `coordinator` is then the assistant's session, `name` its pairing's name and `host` its cloud host. Kept on this
+   * field so a client that predates the kind still names it, never "You".
    */
-  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" };
+  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" };
   /**
    * On the Inbox's note to an agent whose questions another session moved
    * (resolve_message's `moved_to`, the owner 2026-11-21: "The Inbox tells it,
@@ -1860,10 +1876,19 @@ export interface InboxQuestionContract {
   stakes?: string;
   /** `Shows:` — the one picture (`image`) or file (`link`) the decision is about, its src as written. */
   shows?: { kind: "image" | "link"; label: string; src: string };
+  /**
+   * Every `Shows:` line in order, the first being `shows`, each with its reason (`why`) and the moment it names in
+   * seconds (`at`): the things to look at. Present only when it says more than `shows` (two or more, or a reason).
+   */
+  looks?: { kind: "image" | "link"; label: string; src: string; why?: string; at?: number }[];
   /** `Why:` — why the recommendation. */
   why?: string;
   /** `Reversible: no — <why>`: the answer cannot be taken back. Absent means reversible. */
   reversible?: { value: false; why: string | null };
+  /** `Goal:` — what the person wants from this, one line. */
+  goal?: string;
+  /** `Assumes: a; b; c` — what the recommendation takes for granted (1 to 3 items). */
+  assumes?: string[];
   /** `Prototype:` at the block's own indent: one page every option shows (approval "inbox-question-tradeoffs"), as written. */
   prototype?: { target: string; label?: string };
   /**
@@ -2747,6 +2772,8 @@ export interface InboxThread {
   resolved_at: string | null;
   /** The window's read only, with the experimental switch `swarm` on: the thread's swarm (inbox-swarm-types.ts). */
   swarm?: InboxThreadSwarm;
+  /** The window's read only: a thread that is no swarm, with two or more agents: its agents' ghost thread (inbox-swarm-types.ts). */
+  ghost?: InboxThreadGhost;
   /**
    * The window's read only (`GET /api/inbox/threads/:id`): the seq of the
    * archive line of a resolved thread, null for an open one. A message whose
@@ -3977,10 +4004,15 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * line); Board on 18,465 → 19,366. The description stays under Claude Code's 2,048 characters: 2,037, 2,039 with the
  * Board. Tokens scaled at each entry's own bytes per token as stated before (3.72 and 3.66): 4,679 and 5,287. Not
  * measured on the real Pi (that test starts an Inbox and Pi; CI runs it).
+ * The `Goal:` / `Assumes:` and `Details:` sentences and the new `Shows:` clause on send_message's body (owner-approved
+ * words, 2026-12-09, PR #4835): re-measured on the entry as the tool builds it from the bundled default list (Pi's
+ * request shape), 18,316 bytes (the branch had drifted to 17,707; the words are +609: Goal/Assumes +258, Details +301,
+ * Shows +50), description unchanged at 2,037 characters. The Board entry is not measured here (it needs a live Inbox):
+ * the same +925 on 19,366, 20,291. Tokens scaled as before (3.72, 3.66).
  */
-const INBOX_TOOL_COST_NOW = { bytes: 17391, tokens: 4679 };
+const INBOX_TOOL_COST_NOW = { bytes: 18316, tokens: 4924 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19366, tokens: 5287 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20291, tokens: 5544 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,

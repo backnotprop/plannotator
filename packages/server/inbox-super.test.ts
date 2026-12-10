@@ -512,7 +512,7 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     return { server, base, repo, dataDir, post, get };
   }
 
-  test("enforces flag, window auth, Routines isolation, needs_me refusal, shared GitHub fetch, per-item PR titles, grouping, today counts, and no scratch project", async () => {
+  test("enforces flag, window auth, Routines isolation, reach validation, shared GitHub fetch, per-item PR titles, grouping, today counts, and no scratch project", async () => {
     const requests: { url: string; ifModifiedSince: string | null }[] = [];
     let pollStep = 0;
     const sampleItems = (updatedAt: string): GitHubNotificationApiItem[] => [
@@ -603,13 +603,13 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     });
     expect(bareRes.status).toBe(403);
 
-    // Step 1 refuses reach: "needs_me" explicitly with 422.
-    const needsMeRes = await world.post("/api/inbox/super", {
+    // Invalid reach value is refused explicitly with 422.
+    const invalidReachRes = await world.post("/api/inbox/super", {
       name: "Unsupported reach",
       triggers: [{ kind: "github" }],
-      reach: "needs_me",
+      reach: "invalid_mode",
     });
-    expect(needsMeRes.status).toBe(422);
+    expect(invalidReachRes.status).toBe(422);
 
     // Create a normal Routine alongside two Super Threads (one unbound/scratch, one repo-filtered) to verify strict isolation.
     const routineRes = await world.post("/api/inbox/scheduled", {
@@ -846,7 +846,8 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     const p403 = await engine.pollNow(row.id);
     expect(p403.error_code).toBe("forbidden");
     expect(p403.error).toContain("notifications");
-    expect(await engine.githubStatus()).toMatchObject({ state: "error" });
+    // Asking again never fixes a missing scope and signing in again does: it reads as signed out (the window's Sign in).
+    expect(await engine.githubStatus()).toMatchObject({ connected: false, state: "signed_out", via: "gh" });
 
     // 429 during dryRun persists retry_at and blocks subsequent dryRun/poll without hitting GitHub again;
     // once retry_at passes, status clears back to "ok" (not stuck on "error").

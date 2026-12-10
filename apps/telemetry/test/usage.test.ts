@@ -118,6 +118,9 @@ describe("POST /usage", () => {
       { day: YESTERDAY, fact: "inbox.caps.thread_pane", value: "0", n: 1 },
       { day: YESTERDAY, fact: "inbox.agents.codex", value: "1", n: 1 },
       { day: YESTERDAY, fact: "inbox.sessions", value: "6-20", n: 1 },
+      // Added in version 3 (the list's view and order, a person used the window): their zero is stored too.
+      ...["view_smart", "view_simple", "view_agents", "view_switched", "sort_recent", "sort_sent"].map((f) => ({ day: YESTERDAY, fact: `inbox.list.${f}`, value: "0", n: 1 })),
+      ...["used", "sends", "threads_opened"].map((f) => ({ day: YESTERDAY, fact: `inbox.person.${f}`, value: "0", n: 1 })),
       { day: YESTERDAY, fact: "plan.thumbs_up", value: "1", n: 1 },
     ]);
     // A second report for the same day adds to the same counters; a new value gets its own row.
@@ -168,10 +171,12 @@ describe("POST /usage", () => {
       "{}",
       JSON.stringify({ v: 1, day: YESTERDAY }),
       variant((r) => delete r.v),
-      variant((r) => (r.v = 1)), // an Inbox group with version 2's facts said as version 1
-      variant((r) => (r.v = 3)),
-      variant((r) => (r.v = "2")),
-      variant((r) => delete r.inbox.caps.swarm), // version 2 without a version-2 fact
+      variant((r) => (r.v = 1)), // an Inbox group with version 3's facts said as version 1
+      variant((r) => (r.v = 2)), // ... or as version 2
+      variant((r) => (r.v = 4)),
+      variant((r) => (r.v = "3")),
+      variant((r) => delete r.inbox.caps.swarm), // without a version-2 fact
+      variant((r) => delete r.inbox.list.sort_sent), // without a version-3 fact
       variant((r) => delete r.day),
       variant((r) => (r.day = "2026-12-01")), // today: not a complete day
       variant((r) => (r.day = "2026-12-02")),
@@ -236,8 +241,43 @@ describe("POST /usage", () => {
     expect(rows("inbox.caps.swarm")).toEqual([["1", 1]]);
     expect(rows("inbox.caps.coordinator")).toEqual([["0", 1]]);
     expect(rows("inbox.caps.thread_pane")).toEqual([["0", 1]]);
-    // Only the facts version 2 added store a zero.
-    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane"]);
+    // Only the facts added after version 1 store a zero.
+    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual([
+      "inbox.caps.swarm",
+      "inbox.caps.coordinator",
+      "inbox.caps.thread_pane",
+      "inbox.list.view_smart",
+      "inbox.list.view_simple",
+      "inbox.list.view_agents",
+      "inbox.list.view_switched",
+      "inbox.list.sort_recent",
+      "inbox.list.sort_sent",
+      "inbox.person.used",
+      "inbox.person.sends",
+      "inbox.person.threads_opened",
+    ]);
+  });
+
+  test("a version-2 Inbox report (no list facts), exactly as released clients send it, still counts beside a version-3 one; the list's rows add up to the reports that carried them", async () => {
+    const { db, usage, reports } = fakeDb();
+    const v2 = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "usage-report-v2.json"), "utf-8"));
+    const v2Inbox = JSON.stringify({ v: 2, day: YESTERDAY, inbox: v2.inbox });
+    const v3 = report(["inbox"], { "inbox.list.view_simple": 1, "inbox.list.sort_recent": 1, "inbox.person.used": 1, "inbox.person.sends": "2-5" });
+    expect(JSON.parse(v3).v).toBe(3);
+    for (const body of [v2Inbox, v3, v2Inbox]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
+    expect(reports.get(`${YESTERDAY}|inbox`)?.n).toBe(3);
+    const rows = (fact: string) => [...usage.values()].filter((r) => r.fact === fact).map((r) => [r.value, r.n]);
+    expect(rows("inbox.list.view_simple")).toEqual([["1", 1]]);
+    expect(rows("inbox.list.view_smart")).toEqual([["0", 1]]);
+    expect(rows("inbox.list.sort_recent")).toEqual([["1", 1]]);
+    // A day a person used the window, out of the reports that can say so (not the version-2 ones).
+    expect(rows("inbox.person.used")).toEqual([["1", 1]]);
+    expect(rows("inbox.person.sends")).toEqual([["2-5", 1]]);
+    expect(rows("inbox.person.threads_opened")).toEqual([["0", 1]]);
+    // A version-2 report that carries a version-3 fact is refused, and writes nothing.
+    const mixed = JSON.stringify({ v: 2, day: YESTERDAY, inbox: { ...v2.inbox, list: { view_smart: 1 } } });
+    expect((await handleRequest(post(mixed), { DB: db }, NOW)).status).toBe(400);
+    expect(reports.get(`${YESTERDAY}|inbox`)?.n).toBe(3);
   });
 
   test("the longest report a client can build fits the cap; a body over it is refused unread", async () => {

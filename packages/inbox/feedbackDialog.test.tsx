@@ -355,11 +355,11 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     const actions: FeedbackFaqAction[] = [];
     const dialog = render({ onAction: (kind) => actions.push(kind) });
     await press(dialog.tab('questions'));
-    for (const id of ['list-moves', 'rows', 'phone']) {
+    for (const id of ['list-moves', 'rows', 'phone', 'review-without-agent']) {
       await press(dialog.item(id).querySelector<HTMLButtonElement>('[aria-expanded]')!);
       await press(dialog.item(id).querySelector<HTMLButtonElement>('[data-feedback-faq-action]')!);
     }
-    expect(actions).toEqual(['simple-list', 'settings-rows', 'settings-devices']);
+    expect(actions).toEqual(['simple-list', 'settings-rows', 'settings-devices', 'settings-capabilities']);
 
     act(() => root?.unmount());
     root = null;

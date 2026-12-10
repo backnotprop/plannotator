@@ -11,7 +11,8 @@
  *    local counts at once (`clearUsageCounts`).
  *  - `POST /api/inbox/usage/count` `{ counts: { "<fact>": n } }`: the window's
  *    batch of counters it alone can see (Grid opens, artifact opens, drafts
- *    thrown away, list filters). Only the facts in USAGE_WINDOW_FACTS, n a whole
+ *    thrown away, list filters, the list's view and order, a person
+ *    using the window). Only the facts in USAGE_WINDOW_FACTS, n a whole
  *    number (at most USAGE_MAX_ADD a batch, USAGE_DAY_CAP a day); anything else
  *    is dropped. 204: a count is never worth an error in a person's window.
  *  Both POSTs come only from this Inbox's window: the server's same-origin
@@ -45,11 +46,18 @@ export const USAGE_WINDOW_FACTS: ReadonlySet<string> = new Set([
   "inbox.filters.routines",
   "inbox.filters.pulls",
   "inbox.filters.board_view",
+  "inbox.list.view_smart",
+  "inbox.list.view_simple",
+  "inbox.list.view_agents",
+  "inbox.list.view_switched",
+  "inbox.list.sort_recent",
+  "inbox.list.sort_sent",
+  "inbox.person.used",
 ]);
 
 export interface InboxUsage {
   tick(): void;
-  /** Count a fact the server sees (drafts sent, searches): in memory, never throws. */
+  /** Count a fact the server sees (drafts sent, searches, the person's Sends and opened threads): in memory, never throws. */
   count(path: string, n?: number): void;
   handle(req: Request, url: URL): Promise<Response | null>;
 }

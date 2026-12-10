@@ -197,11 +197,11 @@ describe("sending", () => {
     expect(state(dataDir).sent).toEqual({ "2026-11-29": ["plan", "review"], "2026-11-30": ["plan", "review"] });
   });
 
-  test("a report the Worker refuses (4xx) is dropped and the later ones still go; a 404 or 429 waits for tomorrow", async () => {
+  test("a report the Worker refuses for good (a 4xx such as 413) is dropped and the later ones still go; a 404 or 429 waits for tomorrow", async () => {
     const dataDir = dir();
     await countDay(dataDir, NOW - 2 * DAY); // 2026-11-28
     await countDay(dataDir); // 2026-11-30
-    const { fetch, bodies } = recorder((body) => (body.includes('"2026-11-28"') ? 400 : 204));
+    const { fetch, bodies } = recorder((body) => (body.includes('"2026-11-28"') ? 413 : 204));
     expect(await checkUsageReport(base(dataDir, { now: TOMORROW, fetch }))).toBe("sent");
     expect(bodies.map((b) => parseUsageReport(b, "2026-12-01")!.day)).toEqual(["2026-11-28", "2026-11-28", "2026-11-30", "2026-11-30"]);
     // The refused day is not tried again.
@@ -218,6 +218,43 @@ describe("sending", () => {
       expect(await checkUsageReport(base(d, { now: TOMORROW + DAY, fetch: up.fetch }))).toBe("sent");
       expect(up.bodies.length).toBe(2);
     }
+  });
+
+  test("a 400 (a Worker that does not know this report's version yet) keeps the report for the next day's check, never twice a day, and the later ones still go", async () => {
+    const dataDir = dir();
+    await countDay(dataDir, NOW - 2 * DAY); // 2026-11-28
+    await countDay(dataDir); // 2026-11-30
+    const days = (bodies: string[], today: string) => bodies.map((b) => parseUsageReport(b, today)!.day);
+    const old = recorder((body) => (body.includes('"2026-11-28"') ? 400 : 204));
+    expect(await checkUsageReport(base(dataDir, { now: TOMORROW, fetch: old.fetch }))).toBe("sent");
+    expect(days(old.bodies, "2026-12-01")).toEqual(["2026-11-28", "2026-11-28", "2026-11-30", "2026-11-30"]);
+    expect(state(dataDir).sent).toEqual({ "2026-11-30": ["plan", "review"] });
+    // Not again the same day.
+    const again = recorder();
+    expect(await checkUsageReport(base(dataDir, { now: TOMORROW + 3_600_000, fetch: again.fetch }))).toBe("tried-today");
+    expect(again.bodies).toEqual([]);
+    // The next day (the Worker deployed since): the kept day goes, and only it.
+    const deployed = recorder();
+    expect(await checkUsageReport(base(dataDir, { now: TOMORROW + DAY, fetch: deployed.fetch }))).toBe("sent");
+    expect(days(deployed.bodies, "2026-12-02")).toEqual(["2026-11-28", "2026-11-28"]);
+    const after = recorder();
+    expect(await checkUsageReport(base(dataDir, { now: TOMORROW + 2 * DAY, fetch: after.fetch }))).toBe("nothing");
+    expect(after.bodies).toEqual([]);
+  });
+
+  test("a report answered 400 for good is tried once a day until it is 7 days old, then dropped", async () => {
+    const dataDir = dir();
+    await countDay(dataDir, NOW - 2 * DAY); // 2026-11-28
+    const tries: string[] = [];
+    // 2026-12-01 to 2026-12-06: the day is in the window through 2026-12-05 (7 days back), then pruned.
+    for (const back of [0, 1, 2, 3, 4, 5]) {
+      const refusing = recorder(400);
+      const today = new Date(TOMORROW + back * DAY).toISOString().slice(0, 10);
+      await checkUsageReport(base(dataDir, { now: TOMORROW + back * DAY, fetch: refusing.fetch }));
+      tries.push(`${today}:${refusing.bodies.length}`);
+    }
+    expect(tries).toEqual(["2026-12-01:2", "2026-12-02:2", "2026-12-03:2", "2026-12-04:2", "2026-12-05:2", "2026-12-06:0"]);
+    expect(readdirSync(join(dataDir, "usage")).filter((f) => f.endsWith(".txt"))).toEqual([]);
   });
 
   test("two processes racing never both send a report", async () => {

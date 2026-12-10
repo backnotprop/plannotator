@@ -36,10 +36,11 @@
  * version (apps/telemetry/README.md, "Report versions").
  *  - 1: the first list.
  *  - 2: Inbox switches swarm, coordinator and thread_pane (every experimental switch).
+ *  - 3: the Inbox list's view and order (`inbox.list.*`), and the person's own use (`inbox.person.*`: used the window, Sends, times a thread was opened).
  */
-export const USAGE_SCHEMA_VERSION = 2;
+export const USAGE_SCHEMA_VERSION = 3;
 /** Every version the Worker accepts, oldest first. */
-export const USAGE_SCHEMA_VERSIONS = [1, 2] as const;
+export const USAGE_SCHEMA_VERSIONS = [1, 2, 3] as const;
 
 /** The count buckets, smallest first. */
 export const USAGE_BUCKETS = ["0", "1", "2-5", "6-20", "21+"] as const;
@@ -141,6 +142,14 @@ export type UsageArtifactKind = (typeof USAGE_ARTIFACT_KINDS)[number];
 export const USAGE_FILTERS = ["project", "agent", "tag", "updated", "not_seen", "routines", "pulls", "board_view"] as const;
 export type UsageFilter = (typeof USAGE_FILTERS)[number];
 
+/** The list's views in the ⋮ menu (packages/inbox listView.ts: Smart groups, Simple list, Agents), counted on each day the list was shown in one. */
+export const USAGE_LIST_VIEWS = ["smart", "simple", "agents"] as const;
+export type UsageListView = (typeof USAGE_LIST_VIEWS)[number];
+
+/** The list's own orders a person turns on (packages/inbox listViewSwitch.ts: Recent activity, Last sent), counted when turned on that day. */
+export const USAGE_LIST_SORTS = ["recent", "sent"] as const;
+export type UsageListSort = (typeof USAGE_LIST_SORTS)[number];
+
 /**
  * The annotation-toolbar actions counted. Plan review and annotate share one
  * toolbar (packages/ui AnnotationToolbar and its comment popover); code
@@ -215,6 +224,17 @@ const FILTER_LABELS: Record<UsageFilter, string> = {
   board_view: "Switched the list to the board view",
 };
 
+const LIST_VIEW_LABELS: Record<UsageListView, string> = {
+  smart: "The list was shown as Smart groups",
+  simple: "The list was shown as Simple list",
+  agents: "The list was shown as Agents",
+};
+
+const LIST_SORT_LABELS: Record<UsageListSort, string> = {
+  recent: "Sorted the list by Recent activity",
+  sent: "Sorted the list by Last sent",
+};
+
 const ACTION_LABELS: Record<UsageToolAction, string> = {
   comment: "comments on a selection",
   delete: "deletions",
@@ -261,10 +281,16 @@ export const USAGE_FACTS: readonly UsageFactDef[] = [
   fact("inbox.questions.answered", "bucket", "Questions answered"),
   fact("inbox.questions.skipped", "bucket", "Questions skipped"),
   ...USAGE_FILTERS.map((f) => fact(`inbox.filters.${f}`, "switch", FILTER_LABELS[f])),
+  ...USAGE_LIST_VIEWS.map((v) => fact(`inbox.list.view_${v}`, "switch", LIST_VIEW_LABELS[v], 3)),
+  fact("inbox.list.view_switched", "switch", "Switched the list to another view", 3),
+  ...USAGE_LIST_SORTS.map((s) => fact(`inbox.list.sort_${s}`, "switch", LIST_SORT_LABELS[s], 3)),
   fact("inbox.search.uses", "bucket", "Searches that opened a result"),
   fact("inbox.devices.computers", "bucket", "Other computers linked (at report time)"),
   fact("inbox.devices.phones", "bucket", "Phones paired (at report time)"),
   fact("inbox.devices.phone_used", "switch", "A paired phone was used"),
+  fact("inbox.person.used", "switch", "A person used the Inbox window (it was shown and focused)", 3),
+  fact("inbox.person.sends", "bucket", "Sends the person made (replies, answers, comments, new threads and messages)", 3),
+  fact("inbox.person.threads_opened", "bucket", "Times the person opened a thread", 3),
   ...USAGE_TOOL_GROUPS.flatMap((g) => USAGE_TOOL_ACTIONS[g].map((a) => fact(`${g}.${a}`, "bucket", `${TOOL_NAMES[g]}: ${ACTION_LABELS[a]}`))),
 ];
 
@@ -318,7 +344,7 @@ export type UsageValue = UsageSwitch | UsageBucket;
 export type UsageFacts = Partial<Record<string, UsageValue>>;
 
 /**
- * The report as it is sent: `{"v":2,"day":"2026-11-30","inbox":{"caps":{"board":1,…},…},"plan":{"comment":"2-5",…}}`.
+ * The report as it is sent: `{"v":3,"day":"2026-11-30","inbox":{"caps":{"board":1,…},…},"plan":{"comment":"2-5",…}}`.
  * Nested by the path's parts; built only by `usageReportBody`.
  */
 export type UsageReport = { v: number; day: string } & Partial<Record<UsageGroup, Record<string, unknown>>>;
