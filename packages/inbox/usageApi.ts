@@ -3,7 +3,7 @@
  *
  *  - `readUsage` / `saveUsage`: Settings → About → Privacy's switch and "See what's sent".
  *  - `countUsage(fact)`: a counter only the window sees (Grid opened, an artifact
- *    opened, a draft thrown away, a list filter used). Added up in memory and sent
+ *    opened, a draft thrown away, a list filter used, the list's view and order: listUsage.ts). Added up in memory and sent
  *    as one small batch a few seconds later (or when the page hides), fire and
  *    forget: never awaited, never retried, never an error a person sees.
  */
@@ -21,7 +21,14 @@ export type UsageWindowFact =
   | 'inbox.filters.not_seen'
   | 'inbox.filters.routines'
   | 'inbox.filters.pulls'
-  | 'inbox.filters.board_view';
+  | 'inbox.filters.board_view'
+  | 'inbox.list.view_smart'
+  | 'inbox.list.view_simple'
+  | 'inbox.list.view_agents'
+  | 'inbox.list.view_switched'
+  | 'inbox.list.sort_recent'
+  | 'inbox.list.sort_sent'
+  | 'inbox.person.used';
 
 /** One report: its day and its body. */
 export interface UsageShownReport {
@@ -76,6 +83,11 @@ export function resetUsageCountsForTests(): void {
   if (timer) clearTimeout(timer);
   timer = null;
   batch = {};
+}
+
+/** Tests only: the counts waiting to go, as the next batch would carry them. */
+export function usageCountsWaitingForTests(): Record<string, number> {
+  return { ...batch };
 }
 
 /** Count one use of a fact only the window sees. Cheap: an in-memory add; the batch goes a few seconds later. */

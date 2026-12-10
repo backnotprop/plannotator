@@ -10,8 +10,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { usageReportBody } from "@plannotator/core/usage-metrics";
-import { flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
+import { usageFact, usageReportBody } from "@plannotator/core/usage-metrics";
+import { buildUsageReport, flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
 import { createInboxUsage, INBOX_USAGE_MAX_BODY_BYTES, USAGE_WINDOW_FACTS } from "./inbox-usage";
 
 const SANDBOX = { PLANNOTATOR_TEST_SANDBOX: "1", PLANNOTATOR_TELEMETRY_URL: "http://127.0.0.1:9" } as NodeJS.ProcessEnv;
@@ -75,6 +75,36 @@ describe("the window's writes", () => {
     // Junk never fails the route.
     const junk = await usage.handle(new Request("http://127.0.0.1:1/api/inbox/usage/count", { method: "POST", body: "{not json" }), new URL("http://127.0.0.1:1/api/inbox/usage/count"));
     expect(junk!.status).toBe(204);
+  });
+
+  test("every fact the window may count is a listed fact; the list's view and order are taken and reported as that day's switches", async () => {
+    for (const path of USAGE_WINDOW_FACTS) expect(usageFact(path)?.path).toBe(path);
+    const { usage, dataDir } = make();
+    const counts = { "inbox.list.view_simple": 2, "inbox.list.view_switched": 1, "inbox.list.sort_recent": 3, "inbox.list.sort_sent": 1, "inbox.person.used": 1 };
+    expect((await send(usage, "/api/inbox/usage/count", { counts, serverSession: SESSION }))!.status).toBe(204);
+    await flushUsage(dataDir);
+    const day = await readUsageDay(dataDir, today());
+    expect(Object.fromEntries(day.counts)).toEqual(counts);
+    const body = buildUsageReport(daysBack(1), ["inbox"], day.counts, null) as { v: number; inbox: Record<string, unknown> };
+    expect(body.v).toBe(3);
+    expect(body.inbox.list).toEqual({ view_smart: 0, view_simple: 1, view_agents: 0, view_switched: 1, sort_recent: 1, sort_sent: 1 });
+    expect(body.inbox.person).toEqual({ used: 1, sends: "0", threads_opened: "0" });
+    // A day the window never counted a person reports 0: the server running alone is not a person using it.
+    expect((buildUsageReport(daysBack(1), ["inbox"], new Map(), null) as { inbox: Record<string, unknown> }).inbox.person).toEqual({ used: 0, sends: "0", threads_opened: "0" });
+  });
+
+  test("the person's Sends and opened threads are the server's to count (its person-only bar), never the window's batch, and are reported in buckets", async () => {
+    expect(USAGE_WINDOW_FACTS.has("inbox.person.sends")).toBe(false);
+    expect(USAGE_WINDOW_FACTS.has("inbox.person.threads_opened")).toBe(false);
+    const { usage, dataDir } = make();
+    await send(usage, "/api/inbox/usage/count", { counts: { "inbox.person.sends": 50, "inbox.person.threads_opened": 50 } });
+    for (let i = 0; i < 7; i++) usage.count("inbox.person.sends");
+    usage.count("inbox.person.threads_opened");
+    await flushUsage(dataDir);
+    const day = await readUsageDay(dataDir, today());
+    expect(Object.fromEntries(day.counts)).toEqual({ "inbox.person.sends": 7, "inbox.person.threads_opened": 1 });
+    const body = buildUsageReport(daysBack(1), ["inbox"], day.counts, null) as { inbox: Record<string, unknown> };
+    expect(body.inbox.person).toEqual({ used: 0, sends: "6-20", threads_opened: "1" });
   });
 
   test("GET ?show=1 answers { on, off, next, last } even when the store throws", async () => {

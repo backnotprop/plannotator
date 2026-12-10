@@ -21,6 +21,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { rowRecentlyActed } from './listFilterRecent';
+import { countListSort } from './listUsage';
 
 /** The list the view was turned on in (its place: the sidebar's project, machine, agent and tag), or null: off. */
 let shownIn: string | null = null;
@@ -42,6 +43,8 @@ export function showRecentView(place: string): void {
   if (shownIn === place) return;
   shownIn = place;
   turns += 1;
+  // The anonymous usage totals (listUsage.ts): this order was used today.
+  countListSort('recent');
   emit();
 }
 
