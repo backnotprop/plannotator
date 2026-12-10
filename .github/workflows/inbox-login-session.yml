@@ -6,6 +6,8 @@ name: Inbox login session
 # whole release dry run.
 
 on:
+  # The heavy run (heavy.yml) calls it, with every other heavy suite.
+  workflow_call:
   pull_request:
     branches:
       - main

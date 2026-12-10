@@ -4,12 +4,18 @@ on:
   schedule:
     - cron: "47 16 * * 0"
   workflow_dispatch:
+  # The heavy run (heavy.yml) calls it, with every other heavy suite.
+  workflow_call:
 
 permissions:
   contents: read
 
+# A run of this workflow waits for the one before it on the same ref. Called
+# by a heavy run, `github` is the caller's (its workflow_ref names heavy.yml),
+# so the group is that heavy run's alone: a second heavy run at the same time
+# can never cancel this run's waiting DAST job.
 concurrency:
-  group: zap-dast-${{ github.ref }}
+  group: zap-dast-${{ contains(github.workflow_ref, '/.github/workflows/dast.yml@') && github.ref || format('run-{0}', github.run_id) }}
   cancel-in-progress: false
 
 env:

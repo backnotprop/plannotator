@@ -6,19 +6,26 @@
  *
  * The counts come from the window's rows (one pass per list change, `superRowStats`). The records are read only once
  * the group is opened (the server's read can take seconds). Off (the switch): nothing draws, reads or listens.
+ *
+ * A right-click on a super thread (or a finger held on it), as a tag's: its Settings and Pause (SuperMenuItems.tsx),
+ * so one with no thread yet (no top line, no row ⋯) has a way into them too. No new key: the platform's menu key.
  */
-import { useId, useMemo, useSyncExternalStore } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ContextMenu } from '@base-ui/react/context-menu';
+import { useContextMenuTrigger } from '../components/useContextMenuTrigger';
+import { SuperItems } from './SuperMenuItems';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { storage } from '@plannotator/ui/utils/storage';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { useListFilter } from '../listFilter';
-import { SuperMark, superRowStats, todayStart, type SuperRowStats } from './rowLook';
+import { recordApp, SuperMark, superRowStats, todayStart, type SuperRowStats } from './rowLook';
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
 import { openSuperDialog } from './dialogState';
 import { lastCheckSays } from './githubWords';
+import { SUPER_WORDS as W } from './words';
 
 export const SUPER_OPEN_COOKIE = 'plannotator-inbox-super-open';
 const foldListeners = new Set<() => void>();
@@ -54,12 +61,37 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const shown = filter.supers ?? [];
   const list: SuperRowStats[] = useMemo(() => {
     if (!records) return [...stats.values()];
-    return records.map((r) => stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 });
+    return records.map((r) => {
+      const { toolkit, name } = recordApp(r);
+      const s = stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 };
+      return toolkit && !s.toolkit ? { ...s, toolkit, toolkit_name: name } : s;
+    });
   }, [records, stats]);
   const fresh = [...stats.values()].filter((s) => s.unread > 0).length;
   const toggle = (superId: string) => {
     setFilter({ ...filter, supers: shown.length === 1 && shown[0] === superId ? [] : [superId] });
     toInbox?.();
+  };
+  const body = useRef<HTMLDivElement>(null);
+  const [portal, setPortal] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setPortal(body.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
+  const [aimed, setAimed] = useState<string | null>(null);
+  const rowFor = (superId: string) => body.current?.querySelector<HTMLElement>(`[data-super-row="${CSS.escape(superId)}"]`) ?? null;
+  const menu = useContextMenuTrigger({
+    itemOf: (target) => (target instanceof Element ? target.closest<HTMLElement>('[data-super-row]') : null),
+    idOf: (row) => row.getAttribute('data-super-row'),
+    has: (superId) => list.some((s) => s.id === superId),
+    buttonFor: rowFor,
+    slotOf: () => ({ order: list.map((s) => s.id), fallback: () => document.getElementById(`${id}-h`) }),
+    stateOf: (superId) => list.find((s) => s.id === superId)?.name ?? '',
+    onTarget: setAimed,
+    longPress: true,
+  });
+  const target = menu.targetId ? (list.find((s) => s.id === menu.targetId) ?? null) : null;
+  // Settings: the dialog takes focus, so the menu's close moves none.
+  const openSettings = (run: () => void) => {
+    menu.keepFocus();
+    pick(run)();
   };
   return (
     <div className="ib-sheet-sec sp-sec" data-sheet-section="super" data-super-section="" data-closed={open ? undefined : ''}>
@@ -82,7 +114,8 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
           </button>
         </Tip>
       </div>
-      <div className="ib-tags sp-list" id={`${id}-b`} role="group" aria-labelledby={`${id}-h`} data-closed={open ? undefined : ''}>
+      <ContextMenu.Root {...menu.root}>
+      <ContextMenu.Trigger ref={body} className="ib-tags sp-list" id={`${id}-b`} role="group" aria-labelledby={`${id}-h`} data-closed={open ? undefined : ''} {...menu.trigger}>
         {open &&
           list.map((s) => {
             const current = shown.includes(s.id);
@@ -97,9 +130,10 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 aria-pressed={current}
                 onClick={pick(() => toggle(s.id))}
                 data-super-row={s.id}
+                data-menu={aimed === s.id ? '' : undefined}
               >
                 <span className="sp-side-mk" aria-hidden="true">
-                  <SuperMark source={s.source} icon={s.icon} size={phone ? 18 : 15} />
+                  <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={phone ? 18 : 15} />
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}
@@ -120,7 +154,16 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
               </button>
             );
           })}
-      </div>
+      </ContextMenu.Trigger>
+        <ContextMenu.Portal container={portal ?? undefined}>
+          {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
+          <ContextMenu.Positioner className="ib-pm-pos" data-phone={phone ? '' : undefined}>
+            <ContextMenu.Popup className="ib-pm" aria-label={target?.name ?? W.loading} data-super-menu={target?.id} {...menu.popup}>
+              {target && <SuperItems id={target.id} name={target.name} open={openSettings} sep={false} />}
+            </ContextMenu.Popup>
+          </ContextMenu.Positioner>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
     </div>
   );
 }

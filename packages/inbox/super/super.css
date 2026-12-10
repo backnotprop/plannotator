@@ -70,7 +70,11 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-src-mk { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; }
 .sp-src-t { display: flex; flex-direction: column; min-width: 0; }
 .sp-src-t > b { font-weight: 600; }
-.sp-src-t > span { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.sp-src-t > span { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* "Any app": a back and one field where the sources were, the apps found under it. */
+.sp-find { display: flex; align-items: center; gap: 6px; margin: 0 0 8px -6px; }
+.sp-find-in { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--foreground); font: inherit; }
+.sp-find-in:focus { outline: none; border-color: var(--ring); }
 /* The ready-made ones: template cards, three across, a step off the surface; the recipe in quiet mono. */
 .sp-tpls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sp-tpl { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 8px 11px 9px; border-radius: 9px; border: 1px solid var(--border); background: color-mix(in oklch, var(--muted) 45%, var(--popover)); text-align: left; color: var(--foreground); cursor: pointer; }
@@ -125,7 +129,7 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-new .sp-err { margin: 12px 0 0; }
 /* The rows' menus: the window's menu, wider, an item a name over a quiet line. Many: a square box; one: a tick. */
 .sp-pm { width: 292px; }
-.sp-pm.sp-pm-wide { width: 340px; }
+.sp-pm.sp-pm-wide { width: 340px; max-height: var(--available-height, 420px); overflow-y: auto; }
 .sp-pm .sp-mi { height: auto; align-items: flex-start; gap: 10px; padding: 6px 8px; white-space: normal; line-height: 20px; }
 .sp-mi-t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .sp-mi-t > .sp-mi-w { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 16px; }
@@ -184,7 +188,61 @@ p.sp-tried { margin-top: -6px; }
 .sp-err { margin: 0; font-size: var(--ib-fs-13, 13px); color: var(--destructive); }
 .sp-sp { flex: 1 1 auto; }
 .sp-wait { margin: 0; color: var(--muted-foreground); }
+/* "An agent curates" (CurateRows.tsx): Runs as is one row of quiet values; Bring me a field with a grey example. */
+.sp-dim { color: var(--muted-foreground); }
+.sp-rl.sp-rl-top { align-self: start; padding-top: 6px; }
+/* Runs as with a second line: its label beside the first line (centred on the 30px value), not between the two. */
+.sp-rl:has(+ .sp-rv > .sp-runs > .sp-runs-more) { align-self: start; padding-top: 5px; }
+.sp-runs { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; min-width: 0; }
+.sp-runs .sp-pv .ib-hostmark, .sp-runs .sp-pv > .ib-mk { flex: none; }
+/* A new agent's value whole on the first line ("Starts in" is a group in its menu, a place besides the background a
+   logo after the name); model and folder on the line under it, starting at the value's own edge. */
+.sp-runs-more { display: inline-flex; flex-wrap: wrap; flex-basis: 100%; align-items: center; column-gap: 2px; }
+.sp-pv-at { display: inline-flex; flex: none; align-items: center; }
+.sp-pv-at > svg { width: 14px; height: 14px; }
+.sp-mi-mk { display: inline-grid; place-items: center; width: 16px; height: 20px; flex: none; }
+.sp-mi-mk > svg { width: 15px; height: 15px; }
+.sp-runs-at + .sp-runs-at .sp-pv { margin-left: 0; }
+.sp-runs-at { position: relative; display: inline-flex; }
+.sp-runs-at .ib-cp-picker:not([data-phone]) { top: calc(100% + 4px); left: 0; right: auto; }
+.sp-runs-at .ib-cp-picker.ib-cp-folders:not([data-phone]) { width: min(420px, calc(100vw - 48px)); }
+.sp-runs > .sp-note { flex-basis: 100%; }
+.sp-bring { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 4px; }
+.sp-bring-in { width: 100%; min-height: 52px; field-sizing: content; resize: none; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--foreground); font: inherit; line-height: 1.45; }
+.sp-bring-in:focus { outline: none; border-color: var(--ring); }
+/* An agent-curated super thread's list (QuietBand.tsx): the list's own band and three-line rows; "Bring to Inbox" on the
+   row under the pointer or the keyboard, and on the open one. */
+.sp-qrow { position: relative; }
+.sp-qfrom { display: flex; align-items: center; gap: 8px; }
+.sp-qbring { position: absolute; right: 12px; bottom: 11px; display: none; align-items: center; gap: 4px; padding: 0 2px; font-size: var(--ib-fs-13, 13px); color: var(--primary); cursor: pointer; }
+.sp-qrow:is(:hover, :focus-within, [data-open]) .sp-qbring { display: inline-flex; }
+.sp-qrow:is(:hover, :focus-within, [data-open]) .ib-l3 { padding-right: 118px; }
+.sp-qmore { margin: 6px 12px; }
+.sp-qstate > .sp-act { margin-left: auto; }
+/* A quiet entry open in the pane (QuietPane.tsx), and the brought line under a thread's event (BroughtLine.tsx). */
+.sp-qhead { min-width: 0; margin: 0; font-size: var(--ib-fs-14, 14px); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-qhead > b { font-weight: 650; }
+.sp-qev { display: flex; align-items: center; gap: 10px; margin: 6px 0 6px; font-size: var(--ib-fs-14, 14px); }
+.sp-qat { margin-left: auto; font-size: var(--ib-fs-13, 13px); }
+.sp-qmk { flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--muted); }
+.sp-qbody { margin: 0 0 18px 36px; font-size: var(--ib-fs-15, 15px); line-height: 1.55; overflow-wrap: anywhere; }
+.sp-qwhy { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 22px; }
+.sp-qwhy-t { min-width: 0; }
+.sp-qwhy > .sp-qmk { width: 26px; height: 22px; background: none; }
+.sp-qwhy > b { font-weight: 600; }
+.sp-brought { margin-top: 14px; }
+.sp-qpane .sp-err { margin-top: 12px; }
+.sp-lately { display: flex; gap: 16px; }
+/* An app's logo (AppLogo.tsx): a fixed box; its letter tile until the image is ready, then the image alone. */
+.sp-applogo { position: relative; display: inline-grid; place-items: center; flex: none; border-radius: 22%; overflow: hidden; background: oklch(0.56 0.11 var(--sp-hue)); color: #fff; font-weight: 650; line-height: 1; vertical-align: middle; }
+.sp-applogo.sp-ready { background: none; }
+.sp-applogo-l { font-size: inherit; }
+.sp-applogo-i { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; }
+.sp-applogo.sp-ready > .sp-applogo-i { opacity: 1; }
+.sp-new .sp-app-icon { display: inline-grid; place-items: center; width: 30px; padding: 0; border-radius: 7px; }
 @media (max-width: 640px) {
+  /* A phone shows one screen at a time: an open quiet entry covers the list as an open thread does (inbox.css). */
+  .pn-inbox[data-sp-qpane] .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
   /* New super thread: a sheet from under the window's header, the same height at both steps; the close at the head's
      end, no Cancel; step 2's foot is Start watching alone. */
   .pn-inbox dialog.ib-dlg.sp-new, dialog.ib-dlg.sp-new { inset: auto 0 0 0; margin: 0; width: 100vw; max-width: none; height: calc(var(--ib-vvh, 100dvh) - 56px); border: 0; border-radius: var(--ib-sheet-corner, 16px) var(--ib-sheet-corner, 16px) 0 0; }
@@ -224,4 +282,11 @@ p.sp-tried { margin-top: -6px; }
   .ib-pm-pos[data-phone] .sp-pm .sp-mi { height: auto; min-height: 48px; padding: 8px 12px; }
   .sp-nh2 > .sp-more { width: 40px; height: 40px; margin-top: -6px; }
   .sp-rows-recent > .sp-rl { padding-top: 8px; }
+  /* Runs as on a phone: where it starts is in its menu only, no logo after the name. */
+  .sp-runs .sp-pv-at { display: none; }
+  .sp-rl:has(+ .sp-rv > .sp-runs > .sp-runs-more) { padding-top: 10px; }
+  /* A quiet entry lines up with the list's rows above it. */
+  .sp-qrow > .ib-nrow { padding-inline: 16px; }
+  /* The quiet entry's header has no back button (its close is at the end): its title keeps the page's margin. */
+  .sp-qpane > .ib-phead { padding-left: 16px; }
 }

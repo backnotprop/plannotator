@@ -36,6 +36,7 @@
     "DoorTakeBackAnswer": "scripts/mobile/door-shapes.ts",
     "DoorThreadAttachmentsAnswer": "scripts/mobile/door-shapes.ts",
     "DoorThreadDraftAnswer": "scripts/mobile/door-shapes.ts",
+    "DoorThreadSessionsAnswer": "scripts/mobile/door-shapes.ts",
     "DoorUploadAnswer": "scripts/mobile/door-shapes.ts",
     "InboxDelivery": "packages/core/inbox-types.ts",
     "InboxDevicePublic": "packages/shared/inbox/devices.ts",
@@ -932,6 +933,28 @@
           ],
           "additionalProperties": true
         },
+        "plan": {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "send_back",
+                "start",
+                "start_anyway"
+              ],
+              "x-open": true
+            },
+            "message_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "outcome",
+            "message_id"
+          ],
+          "additionalProperties": true
+        },
         "quote": {
           "type": "object",
           "properties": {
@@ -1365,6 +1388,108 @@
       "required": [
         "serverSession",
         "draft"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorThreadSession": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "last_seen_at": {
+          "type": "string"
+        },
+        "busy": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "idle_since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wrote_thread": {
+          "type": "boolean"
+        },
+        "send_now": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "host",
+        "started_at",
+        "last_seen_at",
+        "busy",
+        "idle_since",
+        "wrote_thread",
+        "send_now"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorThreadSessionsAnswer": {
+      "type": "object",
+      "properties": {
+        "serverSession": {
+          "type": "string"
+        },
+        "home": {
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/InboxProject"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DoorThreadSession"
+          }
+        },
+        "asker": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string"
+            },
+            "live": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "session",
+            "live"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "serverSession",
+        "home",
+        "project",
+        "sessions"
       ],
       "additionalProperties": true,
       "x-source": "scripts/mobile/door-shapes.ts"

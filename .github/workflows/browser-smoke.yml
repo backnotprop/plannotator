@@ -25,6 +25,9 @@ name: Browser smoke
 # e2e shards (scripts/ci-e2e-in-image.sh).
 
 on:
+  # The heavy run (heavy.yml) calls it, with every other heavy suite: not a
+  # PR, so the gate runs the smoke.
+  workflow_call:
   workflow_dispatch:
     inputs:
       as_if_changed:
