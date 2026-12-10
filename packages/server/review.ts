@@ -156,7 +156,7 @@ import { createGuideSession, GUIDE_EMPTY_OUTPUT_ERROR } from "./guide/guide-revi
 import { GuideShareError, shareGuide, unshareBeforeDelete, unshareGuide } from "./guide/guide-share";
 import { createGuideStoreSession, normalizeGuideTitle, SAVED_GUIDE_ID_PREFIX, updateGuideShare } from "@plannotator/shared/guide-store";
 import { assertReviewGuide, reviewReaderUrl } from "@plannotator/shared/review-guide-open";
-import { resolveGuideShareUrl, resolveSharingEnabled } from "@plannotator/shared/config";
+import { resolveGuideShareUrl, resolveShareBaseUrl, resolveSharingEnabled } from "@plannotator/shared/config";
 import {
   buildGuideSnapshot,
   createGuideHtml,
@@ -459,7 +459,10 @@ export async function startReviewServer(
   options: ReviewServerOptions
 ): Promise<ReviewServerResult> {
   assertTestHome();
-  const { htmlContent, origin, gitContext, sharingEnabled = true, shareBaseUrl, onReady } = options;
+  const { htmlContent, origin, gitContext, onReady } = options;
+  // Managed settings win over what the caller passed (packages/shared/config.ts, "Managed settings").
+  const sharingEnabled = resolveSharingEnabled(loadConfig(), process.env, options.sharingEnabled ?? true);
+  const shareBaseUrl = resolveShareBaseUrl(options.shareBaseUrl);
   // Session-constant capability advert; rides every diff payload (see the
   // option's doc). Absent option = false, so old callers advertise honestly.
   const approvalNotesSupported = options.approvalNotesSupported === true;

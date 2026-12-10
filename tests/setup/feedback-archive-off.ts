@@ -15,6 +15,14 @@ process.env.PLANNOTATOR_DATA_DIR = testDataDir;
 // Marks the sandbox for tests/helpers/real-data-dir.ts (the scratch check the
 // Inbox helpers and tests/setup/sandbox-data-dir.ts apply).
 process.env.PLANNOTATOR_TEST_SANDBOX = testDataDir;
+// Managed settings come from a fixed system path (packages/shared/config.ts,
+// loadManagedSettings). Point every copy of the module (Bun's and the Pi
+// extension's vendored one share this globalThis seam) at a file that does not
+// exist, so no test reads the real one; a test that needs managed settings
+// uses __setManagedSettingsPathForTest and restores this path.
+(globalThis as unknown as Record<symbol, { path?: string }>)[Symbol.for("plannotator.managedSettings.test")] = {
+  path: join(testDataDir, "no-managed-settings.json"),
+};
 
 // A test's home is a scratch folder too: HOME for code that reads the variable and
 // every child that inherits it, and a replaced `os.homedir()` in this process,

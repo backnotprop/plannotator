@@ -1,0 +1,176 @@
+/**
+ * Managed settings (#4804): an organization's file that locks the settings controlling calls out of the
+ * computer. Guards: for each of the four lockable areas (sharing and its addresses, the anonymous ping and
+ * usage totals, Jina Reader), a managed value wins over the environment, config.json and a CLI flag; a
+ * missing or broken file locks nothing and never throws; an unknown key or a wrong value is ignored while
+ * the rest of the file applies.
+ */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  __setManagedSettingsPathForTest,
+  loadManagedSettings,
+  managedSettingsPath,
+  parseTelemetryEnvOff,
+  resolveGuideShareUrl,
+  resolvePasteApiUrl,
+  resolveShareBaseUrl,
+  resolveSharingEnabled,
+  resolveUseJina,
+  type PlannotatorConfig,
+} from "./config";
+import { usageMetricsOff } from "./usage-report";
+
+const ORG_SHARE = "https://share.corp.example";
+const ORG_PASTE = "https://paste.corp.example";
+const ORG_GUIDES = "https://guides.corp.example";
+const USER_SHARE = "https://share.user.example";
+const USER_PASTE = "https://paste.user.example";
+const USER_GUIDES = "https://guides.user.example";
+
+let dir: string;
+let previousPath: string | null;
+let stderr: ReturnType<typeof spyOn>;
+const savedEnv: Record<string, string | undefined> = {};
+const ENV_KEYS = ["PLANNOTATOR_SHARE", "PLANNOTATOR_SHARE_URL", "PLANNOTATOR_PASTE_URL", "PLANNOTATOR_GUIDE_SHARE_URL", "PLANNOTATOR_JINA", "NO_ANON_PING", "DO_NOT_TRACK"];
+
+/** Write the managed file and make it the one this process reads. */
+function managed(content: string): void {
+  const path = join(dir, "managed-settings.json");
+  writeFileSync(path, content);
+  __setManagedSettingsPathForTest(path);
+}
+
+function warnings(): string[] {
+  return stderr.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("managed settings"));
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "managed-settings-"));
+  previousPath = __setManagedSettingsPathForTest(join(dir, "missing.json"));
+  for (const key of ENV_KEYS) {
+    savedEnv[key] = process.env[key];
+    delete process.env[key];
+  }
+  stderr = spyOn(process.stderr, "write").mockImplementation(() => true);
+});
+
+afterEach(() => {
+  stderr.mockRestore();
+  for (const key of ENV_KEYS) {
+    if (savedEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = savedEnv[key];
+  }
+  __setManagedSettingsPathForTest(previousPath);
+});
+
+describe("sharing", () => {
+  test('managed "disabled" wins over the environment, config.json and a host\'s own setting', () => {
+    managed(JSON.stringify({ share: "disabled" }));
+    process.env.PLANNOTATOR_SHARE = "enabled";
+    const config: PlannotatorConfig = { share: "enabled" };
+    expect(resolveSharingEnabled(config, process.env, true)).toBe(false);
+  });
+
+  test('managed "enabled" wins over PLANNOTATOR_SHARE=disabled', () => {
+    managed(JSON.stringify({ share: "enabled" }));
+    process.env.PLANNOTATOR_SHARE = "disabled";
+    expect(resolveSharingEnabled({ share: "disabled" }, process.env, false)).toBe(true);
+  });
+
+  test("the managed share, paste and guide addresses win over the environment, config.json and a host's own", () => {
+    managed(JSON.stringify({ shareUrl: ORG_SHARE, pasteUrl: ORG_PASTE, guideShareUrl: `${ORG_GUIDES}/` }));
+    process.env.PLANNOTATOR_SHARE_URL = USER_SHARE;
+    process.env.PLANNOTATOR_PASTE_URL = USER_PASTE;
+    process.env.PLANNOTATOR_GUIDE_SHARE_URL = USER_GUIDES;
+    expect(resolveShareBaseUrl(USER_SHARE)).toBe(ORG_SHARE);
+    expect(resolvePasteApiUrl(USER_PASTE)).toBe(ORG_PASTE);
+    expect(resolveGuideShareUrl({ guideShareUrl: USER_GUIDES })).toBe(ORG_GUIDES);
+  });
+
+  test("with no managed address, a host's own address beats the environment, as before", () => {
+    process.env.PLANNOTATOR_SHARE_URL = USER_SHARE;
+    expect(resolveShareBaseUrl()).toBe(USER_SHARE);
+    expect(resolveShareBaseUrl(ORG_SHARE)).toBe(ORG_SHARE);
+    expect(resolvePasteApiUrl()).toBeUndefined();
+  });
+});
+
+describe("the anonymous ping and usage totals", () => {
+  test("managed telemetry: false turns both off with nothing in the environment and usage totals on in config.json", () => {
+    managed(JSON.stringify({ telemetry: false }));
+    expect(parseTelemetryEnvOff({})).toBe("managed");
+    expect(usageMetricsOff({}, { usageMetrics: true })).toBe("managed");
+  });
+
+  test("managed off is the reason shown even when DO_NOT_TRACK is also set, so the Settings switch shows the lock", () => {
+    managed(JSON.stringify({ telemetry: false }));
+    expect(usageMetricsOff({ DO_NOT_TRACK: "1" }, null)).toBe("managed");
+  });
+
+  test("telemetry: true is ignored with a warning: an organization can turn the ping off, never on", () => {
+    managed(JSON.stringify({ telemetry: true }));
+    expect(parseTelemetryEnvOff({ NO_ANON_PING: "1" })).toBe("NO_ANON_PING");
+    expect(parseTelemetryEnvOff({})).toBeUndefined();
+    expect(warnings()).toHaveLength(1);
+  });
+});
+
+describe("Jina Reader", () => {
+  test("managed jina: false wins over PLANNOTATOR_JINA=1 and config.json", () => {
+    managed(JSON.stringify({ jina: false }));
+    process.env.PLANNOTATOR_JINA = "1";
+    expect(resolveUseJina(false, { jina: true })).toBe(false);
+  });
+
+  test("managed jina: true wins over the --no-jina flag", () => {
+    managed(JSON.stringify({ jina: true }));
+    expect(resolveUseJina(true, { jina: false })).toBe(true);
+  });
+});
+
+describe("a file that cannot lock anything", () => {
+  test("no file locks nothing and stays silent", () => {
+    expect(loadManagedSettings()).toEqual({});
+    expect(resolveSharingEnabled({}, process.env)).toBe(true);
+    expect(warnings()).toEqual([]);
+  });
+
+  test("invalid JSON locks nothing, warns once, and never throws", () => {
+    managed("{ share: disabled");
+    expect(loadManagedSettings()).toEqual({});
+    expect(resolveSharingEnabled({}, process.env)).toBe(true);
+    loadManagedSettings();
+    expect(warnings()).toHaveLength(1);
+  });
+
+  test("an unreadable path (a folder) locks nothing and warns once", () => {
+    __setManagedSettingsPathForTest(dir);
+    expect(loadManagedSettings()).toEqual({});
+    expect(warnings()).toHaveLength(1);
+  });
+
+  test("an unknown key and a wrong value are ignored in one warning, and the valid keys still lock", () => {
+    managed(JSON.stringify({ share: "disabled", theme: "dark", shareUrl: "ftp://share.corp.example", jina: "no" }));
+    expect(loadManagedSettings()).toEqual({ share: "disabled" });
+    expect(resolveSharingEnabled({}, process.env)).toBe(false);
+    const [warning] = warnings();
+    expect(warnings()).toHaveLength(1);
+    expect(warning).toMatch(/unknown key "theme"/);
+    expect(warning).toMatch(/"shareUrl" must be an http\(s\) URL/);
+    expect(warning).toMatch(/"jina" must be true or false/);
+  });
+});
+
+test("the file lives where only an administrator can write, on every platform", () => {
+  expect(managedSettingsPath("darwin")).toBe("/Library/Application Support/Plannotator/managed-settings.json");
+  expect(managedSettingsPath("linux")).toBe("/etc/plannotator/managed-settings.json");
+  expect(managedSettingsPath("win32", { ProgramData: "C:\\ProgramData" })).toBe("C:\\ProgramData\\Plannotator\\managed-settings.json");
+});
+
+test("on Windows the file follows %ProgramData%, so a Windows installed on another drive finds it", () => {
+  expect(managedSettingsPath("win32", { ProgramData: "D:\\ProgramData\\" })).toBe("D:\\ProgramData\\Plannotator\\managed-settings.json");
+  expect(managedSettingsPath("win32", {})).toBe("C:\\ProgramData\\Plannotator\\managed-settings.json");
+});

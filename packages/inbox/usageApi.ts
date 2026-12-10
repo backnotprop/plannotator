@@ -39,7 +39,7 @@ export interface UsageShownReport {
 export interface UsageState {
   /** The Settings switch (config.json `usageMetrics`). */
   on: boolean;
-  /** Why nothing is sent ("setting", "DO_NOT_TRACK", "NO_ANON_PING", "CI", "dev"), or null. */
+  /** Why nothing is sent ("setting", "managed", "DO_NOT_TRACK", "NO_ANON_PING", "CI", "dev"), or null. */
   off: string | null;
 }
 

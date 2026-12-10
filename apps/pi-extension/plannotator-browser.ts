@@ -55,7 +55,7 @@ import {
 } from "./generated/pr-provider.ts";
 import { parseRemoteUrl } from "./generated/repo.ts";
 import { fetchRef, createWorktree, removeWorktree, ensureObjectAvailable } from "./generated/worktree.ts";
-import { loadConfig, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled } from "./generated/config.ts";
+import { loadConfig, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl } from "./generated/config.ts";
 import {
 	WorkspaceReviewSession,
 	type WorkspaceDiffType,
@@ -470,8 +470,8 @@ export async function startPlanReviewBrowserSession(
 		htmlContent: planHtmlContent,
 		origin: "pi",
 		sharingEnabled: resolveSharingEnabled(loadConfig()),
-		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+		shareBaseUrl: resolveShareBaseUrl(),
+		pasteApiUrl: resolvePasteApiUrl(),
 		sessionBridge: options.sessionBridge,
 		planRevisions: options.planRevisions,
 		// The session's folder, not the one Pi was started in (#2438).
@@ -918,8 +918,8 @@ async function createCodeReviewBrowserSession(
 		// approved prompt, so the advert is unconditional — same shape as the
 		// annotate session's advert below (spec §6.4).
 		approvalNotesSupported: true,
-		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+		shareBaseUrl: resolveShareBaseUrl(),
+		pasteApiUrl: resolvePasteApiUrl(),
 		onCleanup: worktreeCleanup,
 		guide: options.guide,
 	}));
@@ -1042,8 +1042,8 @@ export async function startMarkdownAnnotationSession(
 		convertHtml,
 		htmlContent: planHtmlContent,
 		sharingEnabled: resolveSharingEnabled(loadConfig()),
-		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+		shareBaseUrl: resolveShareBaseUrl(),
+		pasteApiUrl: resolvePasteApiUrl(),
 		agentCwd: ctx.cwd,
 		project: detectProjectName(),
 	}));
@@ -1116,8 +1116,8 @@ export async function openArchiveBrowserAction(
 		mode: "archive",
 		customPlanPath,
 		sharingEnabled: resolveSharingEnabled(loadConfig()),
-		shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-		pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+		shareBaseUrl: resolveShareBaseUrl(),
+		pasteApiUrl: resolvePasteApiUrl(),
 	}));
 
 	return openBrowserAndWait(server, ctx, async () => {

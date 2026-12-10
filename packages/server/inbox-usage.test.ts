@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { usageFact, usageReportBody } from "@plannotator/core/usage-metrics";
+import { __setManagedSettingsPathForTest } from "@plannotator/shared/config";
 import { buildUsageReport, flushUsage, readUsageDay, USAGE_DAY_CAP } from "@plannotator/shared/usage-report";
 import { createInboxUsage, INBOX_USAGE_MAX_BODY_BYTES, USAGE_WINDOW_FACTS } from "./inbox-usage";
 
@@ -209,5 +210,25 @@ describe("Settings → About → Privacy", () => {
     expect(shown.next).toEqual([]);
     expect(shown.last.map((r) => r.day)).toEqual([daysBack(3)]);
     expect(reads.n).toBe(0);
+  });
+});
+
+describe("an organization's managed settings", () => {
+  test("managed telemetry: false locks the switch: the window reads why, and turning it on is refused without saving", async () => {
+    const managedDir = mkdtempSync(join(tmpdir(), "inbox-usage-managed-"));
+    const managedPath = join(managedDir, "managed-settings.json");
+    writeFileSync(managedPath, JSON.stringify({ telemetry: false }));
+    const previous = __setManagedSettingsPathForTest(managedPath);
+    try {
+      const { usage, saved } = make();
+      const state = (await (await get(usage, "/api/inbox/usage"))!.json()) as { off: string };
+      expect(state.off).toBe("managed");
+      const refused = await send(usage, "/api/inbox/usage", { on: true, serverSession: SESSION });
+      expect(refused!.status).toBe(403);
+      expect(((await refused!.json()) as { code: string }).code).toBe("managed");
+      expect(saved).toEqual([]);
+    } finally {
+      __setManagedSettingsPathForTest(previous);
+    }
   });
 });

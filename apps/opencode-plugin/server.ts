@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { inboxConfigWatch, inboxReminderRulesFor, inboxReminderRulesWatch, loadConfig, resolveAgentTool, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled, type PlannotatorConfig } from "@plannotator/shared/config";
+import { inboxConfigWatch, inboxReminderRulesFor, inboxReminderRulesWatch, loadConfig, resolveAgentTool, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, type PlannotatorConfig } from "@plannotator/shared/config";
 import { INBOX_COMMAND_BRIEFING, INBOX_OFF_AGENT_TEXT, INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import { readImprovementHook } from "@plannotator/shared/improvement-hooks";
 import { composeImproveContext } from "@plannotator/shared/pfm-reminder";
@@ -464,8 +464,8 @@ async function getBridgeContext(
 ): Promise<OpenCodeBridgeContext> {
   return {
     sharingEnabled: resolveSharingEnabled(loadConfig()),
-    shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-    pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+    shareBaseUrl: resolveShareBaseUrl(),
+    pasteApiUrl: resolvePasteApiUrl(),
     agents: await getAgents(),
     ...(toolCapable ? { toolCapable: true } : {}),
   };

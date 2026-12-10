@@ -21,9 +21,9 @@
  * sent only by the Inbox process, which works its facts out from its store at
  * send time (`inboxFacts`); any process sends the tool groups from the counts.
  *
- * Off (any one): DO_NOT_TRACK (`doNotTrackSet`), NO_ANON_PING or a CI variable
- * (the ping's `parseTelemetryEnvOff`), config.json `usageMetrics: false` (the
- * Settings switch), or a build that is not a release (the ping's own gate,
+ * Off (any one): managed `telemetry: false`, DO_NOT_TRACK (`doNotTrackSet`),
+ * NO_ANON_PING or a CI variable (the ping's `parseTelemetryEnvOff`), config.json
+ * `usageMetrics: false` (the Settings switch), or a build that is not a release (the ping's own gate,
  * `dailyPingEndpoint`: under the test sandbox only a loopback
  * PLANNOTATOR_TELEMETRY_URL). Off: nothing is counted, nothing is sent, counts
  * still in memory are dropped before they are written (the gate is asked again
@@ -99,15 +99,16 @@ const WRITE_LOCK_STALE_MS = 10_000;
 const DAY_MS = 86_400_000;
 const DAY_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.txt$/;
 
-export type UsageOff = "dev" | "DO_NOT_TRACK" | "NO_ANON_PING" | "CI" | "setting";
+export type UsageOff = "dev" | "managed" | "DO_NOT_TRACK" | "NO_ANON_PING" | "CI" | "setting";
 
 /**
  * Why the environment or the setting turns usage totals off, or null. The build gate is `usageReportEndpoint`.
- * DO_NOT_TRACK is `doNotTrackSet`; NO_ANON_PING and the CI variables are the ping's own `parseTelemetryEnvOff`.
+ * Managed `telemetry: false`, NO_ANON_PING and the CI variables are the ping's own `parseTelemetryEnvOff`; DO_NOT_TRACK is `doNotTrackSet`.
  */
 export function usageMetricsOff(env: NodeJS.ProcessEnv, config: Pick<PlannotatorConfig, "usageMetrics"> | null | undefined): Exclude<UsageOff, "dev"> | null {
-  if (doNotTrackSet(env)) return "DO_NOT_TRACK";
   const envOff = parseTelemetryEnvOff(env);
+  if (envOff === "managed") return envOff;
+  if (doNotTrackSet(env)) return "DO_NOT_TRACK";
   if (envOff) return envOff;
   if (config?.usageMetrics === false) return "setting";
   return null;

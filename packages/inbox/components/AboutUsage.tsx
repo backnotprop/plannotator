@@ -8,6 +8,7 @@
  * here can break Settings.
  */
 import { useEffect, useState } from 'react';
+import { MANAGED_SETTING_WORDS } from '@plannotator/core/managed-settings';
 import { readUsage, readUsageShown, saveUsage, type UsageShown, type UsageShownReport, type UsageState } from '../usageApi';
 
 /** The report, one group or section per line, so a person can read it. */
@@ -92,7 +93,7 @@ export function AboutUsage() {
             Send anonymous usage totals
           </span>
           <span className="ib-desc">
-            {envOff ? `Off because ${envOff === 'CI' ? 'a CI variable' : envOff} is set.` : 'Once a day: which features are on and roughly how much each was used. No names, no content, no ID.'}
+            {envOff === 'managed' ? MANAGED_SETTING_WORDS.locked : envOff ? `Off because ${envOff === 'CI' ? 'a CI variable' : envOff} is set.` : 'Once a day: which features are on and roughly how much each was used. No names, no content, no ID.'}
           </span>
         </span>
         <span className="ib-ctl">

@@ -53,6 +53,38 @@ All Plannotator environment variables and their defaults.
 
 \* If you use the VS Code extension, make sure `PLANNOTATOR_DATA_DIR` is visible to both your terminal and VS Code. On macOS, apps launched from the Dock don't inherit shell env vars — launch VS Code from the terminal (`code .`) or set the variable via `launchctl setenv`.
 
+## Managed settings for organizations
+
+An administrator can lock the settings that send anything off the computer, for everyone on it, with a file only an administrator can write:
+
+| Platform | Path |
+| --- | --- |
+| macOS | `/Library/Application Support/Plannotator/managed-settings.json` |
+| Linux | `/etc/plannotator/managed-settings.json` |
+| Windows | `%ProgramData%\Plannotator\managed-settings.json` (normally `C:\ProgramData`) |
+
+```json
+{
+  "share": "disabled",
+  "shareUrl": "https://share.example.com",
+  "pasteUrl": "https://paste.example.com",
+  "guideShareUrl": "https://guides.example.com",
+  "telemetry": false,
+  "jina": false
+}
+```
+
+| Key | Values | What it locks |
+| --- | --- | --- |
+| `share` | `"disabled"` or `"enabled"` | All sharing, including short links and Guided Review share links |
+| `shareUrl` | an http(s) URL | The share portal, for a self-hosted one |
+| `pasteUrl` | an http(s) URL | The paste service short links use, for a self-hosted one |
+| `guideShareUrl` | an http(s) URL | The Guided Review share host, for a self-hosted one |
+| `telemetry` | `false` | The anonymous daily ping and usage totals |
+| `jina` | `true` or `false` | Whether URL annotation uses Jina Reader |
+
+A value in this file wins over the environment variable, `~/.plannotator/config.json`, a command-line flag and the Settings page, so people on the computer can't change it. Leave a key out to leave that setting to each person. A change applies the next time Plannotator starts: restart the Inbox, and any agent running the Pi or OpenCode integration. If the file is missing, can't be read, or isn't valid JSON, nothing is locked; keys Plannotator doesn't know are ignored, with a warning.
+
 ## Claude Code variables
 
 | Variable | Default | Description |
