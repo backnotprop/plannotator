@@ -4,9 +4,10 @@
  * Undo "moving back" a card the move never changed, and a shift-click picking cards off screen order.
  */
 import { expect, test } from 'bun:test';
-import type { InboxCardWire } from '@plannotator/core/inbox-types';
+import { INBOX_LINKED_MARKS, type InboxCardWire } from '@plannotator/core/inbox-types';
 import { InboxApiError } from '../api';
-import { bulkMoveFailed, bulkMovePartial, bulkMoveRefusal, bulkMoved, bulkUndoPlan, pickCards } from './bulkMove';
+import type { MachinesModel } from '../machines';
+import { bulkMoveFailed, bulkMovePartial, bulkMoveRefusal, bulkMoved, bulkUndoPlan, pickCards, takesCardMoves } from './bulkMove';
 
 const card = (id: string, column: InboxCardWire['column'], moved_at = '2026-12-09T10:00:00.000Z') => ({ id, title: id, column, moved_at }) as InboxCardWire;
 
@@ -63,7 +64,36 @@ test('picks on three computers: the line names all three', () => {
   expect(bulkMoveRefusal([at('a', null), at('b', 'ibx_laptop')], names)).toBe('None of the 2 cards moved: some are on this computer and some on Laptop. Move each computer’s cards on their own.');
 });
 
-test('some moved and some did not: how many went, and which did not', () => {
+test('picks on computers without a name: said once, never "another computer and another computer"', () => {
+  const at = (id: string, machine: string | null) => ({ ...card(id, 'todo'), machine }) as InboxCardWire;
+  const none = new Map<string, string>();
+  expect(bulkMoveRefusal([at('a', 'ibx_laptop'), at('b', 'ibx_studio')], none)).toBe('None of the 2 cards moved: they are on different computers. Move each computer’s cards on their own.');
+  expect(bulkMoveRefusal([at('a', null), at('b', 'ibx_laptop'), at('c', 'ibx_studio')], none)).toBe(
+    'None of the 3 cards moved: some are on this computer and some on other computers. Move each computer’s cards on their own.',
+  );
+});
+
+test('some moved and some did not: how many went, and which did not, with the reason when one is gone', () => {
   expect(bulkMovePartial(1, [card('crd_b', 'todo')], 'done')).toBe('1 of the 2 cards moved to Done; “crd_b” did not. Try again.');
-  expect(bulkMovePartial(2, [card('crd_c', 'todo'), card('crd_d', 'todo')], null)).toBe('2 of the 4 cards moved back; 2 did not. Try again.');
+  const gone = new InboxApiError(404, 'card_not_found', 'No card crd_b.');
+  expect(bulkMovePartial(1, [card('crd_b', 'todo')], 'done', gone)).toBe('1 of the 2 cards moved to Done; “crd_b” is no longer on the Board.');
+  expect(bulkMovePartial(1, [card('crd_b', 'todo'), card('crd_c', 'todo')], 'done', gone)).toBe('1 of the 3 cards moved to Done; 2 did not: “crd_b” is no longer on the Board. Try again.');
+});
+
+test('a failed Undo says what is true, never "Try again" (the toast’s Undo is spent and nothing is picked)', () => {
+  expect(bulkMovePartial(2, [card('crd_c', 'todo')], null)).toBe('2 of the 3 cards moved back; “crd_c” did not.');
+  expect(bulkMovePartial(2, [card('crd_c', 'todo'), card('crd_d', 'todo')], null)).toBe('2 of the 4 cards moved back; 2 did not.');
+  expect(bulkMoveFailed([card('crd_a', 'done'), card('crd_b', 'done')], new Error('offline'), true)).toBe('None of the 2 cards moved back.');
+  expect(bulkMoveFailed([card('crd_a', 'done')], new Error('offline'), true)).toBe('“crd_a” did not move back.');
+});
+
+test('the bulk route goes to this computer, or a linked one whose list carries cards-move; any other gets one-card moves', () => {
+  const machines = { linked: [{ id: 'ibx_new', marks: ['cards', 'cards-move'] }, { id: 'ibx_old', marks: ['cards'] }, { id: 'ibx_unread', marks: [] }] } as unknown as MachinesModel;
+  expect(takesCardMoves(null, machines)).toBe(true);
+  expect(takesCardMoves(null, undefined)).toBe(true);
+  expect(takesCardMoves('ibx_new', machines)).toBe(true);
+  expect(takesCardMoves('ibx_old', machines)).toBe(false);
+  expect(takesCardMoves('ibx_unread', machines)).toBe(false);
+  expect(takesCardMoves('ibx_gone', machines)).toBe(false);
+  expect(INBOX_LINKED_MARKS as readonly string[]).toContain('cards-move');
 });

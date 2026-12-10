@@ -542,8 +542,8 @@ export function BoardPage(props: BoardPageProps) {
     cards: phone ? cards.filter((card) => card.column !== 'dropped') : cards.filter(onLanes),
     cardsNow: () => cardsRef.current,
     page: pageRef,
-    machineNames,
-    setFailed,
+    machineNames, machines: props.machines,
+    failed, setFailed,
     setSaid,
     onChanged: (changed) => props.onChanged(changed),
     onToast: props.onToast,
@@ -744,7 +744,7 @@ export function BoardPage(props: BoardPageProps) {
       {model && drops.length > 0 && view !== 'cancelled' && (
         <DroppedNotice drops={drops} onRestore={(card) => move(card, { op: 'restore' })} onSeen={() => props.onSeeDrops(drops.map((card) => card.id))} onOpenCancelled={phone ? null : () => props.onView('cancelled')} />
       )}
-      {failed && (
+      {failed && !select.sheet && (
         <div className="ib-error ib-bfail" role="alert">
           {failed}
         </div>
@@ -908,12 +908,12 @@ function Lanes({
     >
       {boardLanes(cards, common.now).map((lane) => (
           <section key={lane.column} className="ib-lane" aria-labelledby={`ib-lane-${lane.column}`} data-lane={lane.column} {...zone(lane.column)}>
-            <h2 className="ib-lane-h" id={`ib-lane-${lane.column}`} tabIndex={-1}>
-              <LanePickBox picks={common.picks} ids={lane.cards.map((card) => card.id)} label={lane.label} />
-              <StatusMark column={lane.column} />
-              <span className="ib-lane-l">{lane.label}</span>
-              <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
-            </h2>
+            <div className="ib-lane-top"><LanePickBox picks={common.picks} ids={lane.cards.map((card) => card.id)} label={lane.label} />
+              <h2 className="ib-lane-h" id={`ib-lane-${lane.column}`} tabIndex={-1}>
+                <StatusMark column={lane.column} />
+                <span className="ib-lane-l">{lane.label}</span>
+                <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
+              </h2></div>
             {lane.cards.length > 0 ? (
               <ul className="ib-lane-cards" aria-labelledby={`ib-lane-${lane.column}`}>
                 {lane.cards.map((card) => (

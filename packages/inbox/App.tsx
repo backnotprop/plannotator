@@ -42,6 +42,7 @@ import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
+import { takeBoardChanged } from './board/boardChanged';
 import { WarmWindowParts } from './lazyParts';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { TIP_DELAY_MS } from './components/Tip';
@@ -5103,16 +5104,8 @@ function Inbox() {
         onMove={moveCard}
         // A card that leaves the lanes from its right-click menu: the one toast, with Undo (`Z`).
         onToast={(next) => (next ? showToast(next) : dismissToast())}
-        onChanged={(changed) => {
-          // One card, or select mode's several: all in one update, then one read.
-          const fresh = (!changed ? [] : 'id' in changed ? [changed] : changed).map(boardCard);
-          const ids = new Set(fresh.map((card) => card.id));
-          ids.forEach((id) => handleCard(id));
-          if (ids.size > 0) setCards((model) => (model ? { ...model, cards: [...fresh, ...model.cards.filter((c) => !ids.has(c.id))] } : model));
-          refreshBoard();
-          // A tag changed in the Tags dialog: the sidebar's merged list too.
-          if (!changed) void refreshList(false);
-        }}
+        // One card, or select mode's several: all in one update, then one read (board/boardChanged.ts).
+        onChanged={(changed) => takeBoardChanged(changed, { boardCard, handleCard, setCards, refreshBoard, refreshList })}
         onSeeDrops={seeDrops}
         tagsAcross={across}
         tidy={boardTidy}

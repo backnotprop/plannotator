@@ -38,8 +38,11 @@ export function BoardList({ cards, onMove, ...common }: BoardListProps) {
         const ids = lane.cards.map((card) => card.id);
         return (
           <section key={lane.column} className="ib-blgroup" aria-labelledby={`${id}-h`} data-list-group={lane.column} {...zone(lane.column)}>
+            {/* The group's box sits before its heading, never in it (the group is named by its heading alone); an
+                empty group keeps the box's room, so every group's title lines up while selecting. */}
+            <div className="ib-blgroup-top">
+              {common.picks && (has ? <LanePickBox picks={common.picks} ids={ids} label={lane.label} onPick={() => toggle(lane.column, ids, true)} /> : <span className="ib-blane-box" data-board-lane-room="" />)}
             <h2 className="ib-blgroup-h" id={`${id}-h`}>
-              <LanePickBox picks={common.picks} ids={ids} label={lane.label} onPick={() => toggle(lane.column, ids, true)} />
               {has ? (
                 <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.column, ids)} data-board-list-fold={lane.column}>
                   <Icon name={opened ? 'chevD' : 'chevR'} size={14} />
@@ -51,6 +54,7 @@ export function BoardList({ cards, onMove, ...common }: BoardListProps) {
                 </span>
               )}
             </h2>
+            </div>
             {has && (
               <ul id={id} className="ib-blgroup-rows" hidden={!opened}>
                 {lane.cards.map((card) => (
