@@ -244,3 +244,54 @@ test.skipIf(!hasDom)('a ðŸ‘ sent through to an idle session reads "Sending to â
   await settle();
   expect(pill(away).textContent).toContain('Queued for Claude Code; it gets this when its session is back.');
 });
+
+test.skipIf(!hasDom)('Send now answered "already took this" (a press from a stale view, or a retry after a lost answer to an older Inbox): no error, and the thread reads again', async () => {
+  connection = { busy: true, idle_since: null, send_now: true };
+  sendNowAnswer = Response.json({ error: 'That session already took this.', code: 'already_delivered' }, { status: 409 });
+  let changed = 0;
+  const el = await render(thread(), undefined, async () => {
+    changed += 1;
+  });
+  await act(async () => (el.querySelector('[data-send-now]') as HTMLButtonElement).click());
+  await settle();
+  expect(el.querySelector('[data-send-now-error]')).toBeNull();
+  expect(changed).toBe(1);
+});
+
+test.skipIf(!hasDom)('a slow sessions read that answers after a newer one never puts its older state back (an ended session that was resumed)', async () => {
+  const { useLiveSessions } = await import('./components/NewMessage');
+  const answers: { resolve: (live: boolean) => void }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (!String(input).includes('/sessions')) return Response.json({});
+    const live = await new Promise<boolean>((resolve) => answers.push({ resolve }));
+    return Response.json({ serverSession: 's', home: '/home/me', project: PROJECT, sessions: [], asker: { session: 'ses_a', live } });
+  }) as typeof fetch;
+  let seen: { model: ReturnType<typeof useLiveSessions>['model']; load: () => Promise<unknown> } | null = null;
+  function Probe() {
+    seen = useLiveSessions(ASKED, 'ses_a', true, 60_000);
+    return null;
+  }
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<Probe />);
+  });
+  await settle();
+  // The first read is still on its way (a flaky link); a second one starts and answers first: the session is back.
+  const second = seen!.load();
+  await settle();
+  expect(answers).toHaveLength(2);
+  await act(async () => {
+    answers[1]!.resolve(true);
+    await second;
+  });
+  expect(seen!.model?.asker?.live).toBe(true);
+  // Then the older read lands, from before the session was resumed.
+  await act(async () => {
+    answers[0]!.resolve(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await settle();
+  expect(seen!.model?.asker?.live).toBe(true);
+});

@@ -1356,7 +1356,10 @@ export function createInboxLiveSessions(options: {
    * Send now: the person's reply or message, delivered at once by its
    * session's connection (into the running turn when one runs). Refused when
    * that session's connection does not poll now or cannot deliver into a
-   * running turn (`send_now_unavailable`), or once delivered.
+   * running turn (`send_now_unavailable`). Once delivered it answers the
+   * message as it is: the press asked for what already happened (a window
+   * that had not seen the delivery yet, or a linked machine's outbox sending
+   * it again after the first answer was lost), so it is no failure.
    */
   const sendNow = (messageId: string, session: string | null = null) => {
     const message = store.message(messageId);
@@ -1364,8 +1367,7 @@ export function createInboxLiveSessions(options: {
     // A tagged session's own line (approval "inbox-tag-agents"): its own Send now.
     const tag = session && !store.isOwner(message, session) ? (message.tags?.find((t) => t.session === session) ?? null) : null;
     if (session && !tag && !store.isOwner(message, session)) throw new InboxError("not_addressed", "That session is not one this message goes to.");
-    const delivery = tag ? tag.delivery : message.delivery;
-    if (delivery) throw new InboxError("already_delivered", "That session already took this.", { delivery });
+    if (tag ? tag.delivery : message.delivery) return message;
     const recipient = tag ? { host: tag.host, session: tag.session } : store.recipientOf(message);
     if (!recipient) throw new InboxError("not_addressed", "Only your reply or message to an agent session can be sent now.");
     const connection = connectionOf(recipient.session);

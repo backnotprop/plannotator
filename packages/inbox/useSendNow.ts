@@ -3,6 +3,9 @@ import { InboxApiError, inboxApi } from './api';
 
 const NOT_SENT = 'It was not sent now. Try again.';
 
+/** The session already took it (an older Inbox still refuses such a press): done, not a failure. */
+const alreadyTaken = (cause: unknown) => cause instanceof InboxApiError && cause.code === 'already_delivered';
+
 export function useSendNow(lastId: string, changed: () => Promise<void>, reloadLive: () => unknown, reloadTags: () => unknown) {
   const [sendNowState, setSendNowState] = useState<{ id: string; busy: boolean; error: string | null } | null>(null);
   const [tagSendNow, setTagSendNow] = useState<{ id: string; session: string; busy: boolean; error: string | null } | null>(null);
@@ -13,7 +16,9 @@ export function useSendNow(lastId: string, changed: () => Promise<void>, reloadL
       setSendNowState({ id: lastId, busy: false, error: null });
       await changed();
     } catch (cause) {
-      setSendNowState({ id: lastId, busy: false, error: cause instanceof InboxApiError ? cause.message : NOT_SENT });
+      const taken = alreadyTaken(cause);
+      setSendNowState({ id: lastId, busy: false, error: taken ? null : cause instanceof InboxApiError ? cause.message : NOT_SENT });
+      if (taken) await changed();
     }
     void reloadLive();
   };
@@ -24,7 +29,9 @@ export function useSendNow(lastId: string, changed: () => Promise<void>, reloadL
       setTagSendNow({ id: lastId, session, busy: false, error: null });
       await changed();
     } catch (cause) {
-      setTagSendNow({ id: lastId, session, busy: false, error: cause instanceof InboxApiError ? cause.message : NOT_SENT });
+      const taken = alreadyTaken(cause);
+      setTagSendNow({ id: lastId, session, busy: false, error: taken ? null : cause instanceof InboxApiError ? cause.message : NOT_SENT });
+      if (taken) await changed();
     }
     void reloadTags();
   };
