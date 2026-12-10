@@ -6,7 +6,7 @@
  * agent, no Inbox server, no network.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -28,7 +28,7 @@ function world(options: { limitMs?: number; deliveredFirstTurn?: boolean; gate?:
   const store = InboxStore.open(dir);
   let clock = Date.parse("2026-12-10T09:00:00.000Z");
   let on = true;
-  const started: Array<{ superThreadId: string; agent: string; model?: string; promptText: string; launchId: string }> = [];
+  const started: Array<{ superThreadId: string; agent: string; model?: string; promptText: string; launchId: string; watch?: string }> = [];
   const stopped: string[] = [];
   let n = 0;
   const sup = createInboxSuperThreads({
@@ -38,10 +38,10 @@ function world(options: { limitMs?: number; deliveredFirstTurn?: boolean; gate?:
     resolveProject: async (p) => store.ensureProject({ name: "harbor", root: p }),
     composioVault: memoryVault(),
     curateLauncher: {
-      startEphemeral: async ({ superThreadId, curator, promptText }) => {
+      startEphemeral: async ({ superThreadId, curator, promptText, watch }) => {
         n += 1;
         const launchId = `lch_${n}`;
-        started.push({ superThreadId, agent: curator.agent, ...(curator.model ? { model: curator.model } : {}), promptText, launchId });
+        started.push({ superThreadId, agent: curator.agent, ...(curator.model ? { model: curator.model } : {}), promptText, launchId, ...(watch ? { watch } : {}) });
         if (options.gate) await options.gate;
         return { ok: true, launchId, session: `ses_${n}`, host: curator.agent, deliveredFirstTurn: options.deliveredFirstTurn ?? false };
       },
@@ -246,6 +246,8 @@ describe("its notes", () => {
     expect(readFileSync(notes, "utf8")).toContain("Nothing yet.");
     expect(lstatSync(join(w.dir, "inbox", "super", row.id, "watch", "CLAUDE.md")).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(w.dir, "inbox", "super", row.id, "watch", "CLAUDE.md"))).toBe("AGENTS.md");
+    // The launch is handed this watch's own notes folder, so its host can pre-allow reading and editing it.
+    expect(w.started[0]!.watch).toBe(join(w.dir, "inbox", "super", row.id, "watch"));
     writeFileSync(notes, "# Watch notes\n\nNormal: 0 open incidents.\n");
     w.sup.applyVerdict({ action: "quiet", event_id: w.runOf(0), why: "nothing new" });
     w.advance(11 * MIN);
@@ -256,6 +258,23 @@ describe("its notes", () => {
     // Deleting the super thread takes its notes with it.
     w.sup.remove(row.id);
     expect(existsSync(notes)).toBe(false);
+  });
+
+  test("the words name CLAUDE.md as the same file only where it is a link to the notes", async () => {
+    const linked = world();
+    await linked.sup.create(pagerduty);
+    linked.sup.tick();
+    await settle();
+    expect(linked.started[0]!.promptText).toContain("CLAUDE.md");
+    // As where no link can be made: CLAUDE.md is not the notes, so the words do not say it is.
+    const w = world();
+    const row = await w.sup.create(pagerduty);
+    mkdirSync(join(w.dir, "inbox", "super", row.id, "watch"), { recursive: true });
+    writeFileSync(join(w.dir, "inbox", "super", row.id, "watch", "CLAUDE.md"), "something else\n");
+    w.sup.tick();
+    await settle();
+    expect(w.notesOf(0)).toBe(join(w.dir, "inbox", "super", row.id, "watch", "AGENTS.md"));
+    expect(w.started[0]!.promptText).not.toContain("CLAUDE.md");
   });
 
   test("a restart neither starts a check early nor leaves the last one going", async () => {

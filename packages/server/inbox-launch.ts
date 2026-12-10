@@ -3564,8 +3564,11 @@ ${result.text}`);
       resolveProject: (path: string) => Promise<InboxProject>;
       /** The Inbox assistant's run (inbox-assistant-router.ts), not a Super Thread reader. */
       assistant?: true;
-      /** A scheduled watch's check (inbox-super-watch.ts): a reader that may also run `plannotator inbox composio`. */
-      watch?: true;
+      /**
+       * A scheduled watch's check (inbox-super-watch.ts), with its notes folder: a reader that may also run
+       * `plannotator inbox composio` and read and edit that folder.
+       */
+      watch?: string;
     }): Promise<
       | { ok: true; launchId: string; session: string; host: string; deliveredFirstTurn: boolean }
       | { ok: false; code: string; error: string }
@@ -3610,7 +3613,7 @@ ${result.text}`);
           return { ok: false, code: "untrusted", error: `${launch.folder} isn't a trusted folder yet.` };
         }
         const name = input.name;
-        const superReader: LaunchSuperReader = input.assistant ? "assistant" : input.watch ? "watch" : true;
+        const superReader: LaunchSuperReader = input.assistant ? "assistant" : input.watch ? { watch: input.watch } : true;
         let used = host;
         let viaRex = false;
         let result: Awaited<ReturnType<LaunchHost["start"]>> | null = null;

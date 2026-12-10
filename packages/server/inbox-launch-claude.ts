@@ -590,8 +590,16 @@ const CLAUDE = "claude-code" as const;
 const INBOX_TOOL_PERMISSION = `mcp__plannotator__${INBOX_TOOL_NAME}`;
 /** A Super Thread reader's two verdict commands, allowed on top of whatever the person's own settings allow. */
 export const CLAUDE_VERDICT_ALLOW: readonly string[] = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)"];
-/** A scheduled watch's check only (`superReader: "watch"`): its app's tools, through the Inbox (inbox-super-watch-tools.ts). */
+/** A scheduled watch's check only (`superReader: { watch }`): its app's tools, through the Inbox (inbox-super-watch-tools.ts). */
 export const CLAUDE_WATCH_ALLOW: readonly string[] = [...CLAUDE_VERDICT_ALLOW, "Bash(plannotator inbox composio:*)"];
+/**
+ * A scheduled watch's check: its verdicts and app tools, and reading and editing its own notes folder, which sits
+ * outside the folder the check runs in (as the Inbox assistant's notes do).
+ */
+export const claudeWatchAllow = (notesFolder: string, platform: NodeJS.Platform = process.platform): string[] => {
+  const read = claudeReadRule(notesFolder, platform);
+  return [...CLAUDE_WATCH_ALLOW, read, read.replace(/^Read\(/, "Edit(")];
+};
 /**
  * The Inbox assistant's own runs only (inbox-assistant-router.ts, `superReader: "assistant"`), never a Super Thread
  * reader: its decision command, the two read-only lookups its words name in their shell form, and reading and editing
@@ -671,7 +679,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       }),
       enableAllProjectMcpServers: true,
       // A Super Thread reader is an ordinary launch whose two verdict commands are also allowed, so its answer never waits on a prompt.
-      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : superReader === "watch" ? CLAUDE_WATCH_ALLOW : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
+      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : typeof superReader === "object" ? claudeWatchAllow(superReader.watch) : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
       // Permission prompts come to the launch thread as questions (inbox-launch-claude-permission.ts).
       hooks: launchPermissionHooks(ctx.selfCommand),
     };

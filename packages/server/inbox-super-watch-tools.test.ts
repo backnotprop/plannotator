@@ -213,4 +213,51 @@ describe("watchToolLooks", () => {
     expect(watchToolLooks("PAGERDUTY_GET_INCIDENT", "pagerduty", ["destructiveHint"])).toBe(false);
     expect(watchToolLooks("PAGERDUTY_CREATE_INCIDENT", "pagerduty", ["readOnlyHint"])).toBe(false);
   });
+
+  // [slug, toolkit]: the app is the slug's first word unless named.
+  const app = (slug: string, toolkit?: string) => toolkit ?? slug.split("_")[0]!.toLowerCase();
+  const looks: Array<[string, string?]> = [
+    ["GITHUB_GET_A_WORKFLOW_RUN"], ["GITHUB_LIST_JOBS_FOR_A_WORKFLOW_RUN"], ["GITHUB_GET_A_CHECK_RUN"], ["X_GET_RUN_LOGS"],
+    ["GITLAB_GET_MERGE_REQUEST"], ["GITLAB_LIST_MERGE_REQUESTS"], ["PAGERDUTY_GET_SCHEDULE"], ["PAGERDUTY_LIST_SCHEDULE_OVERRIDES"],
+    ["X_GET_CALL"], ["WORDPRESS_GET_POST"], ["REDDIT_RETRIEVE_POST_COMMENTS"], ["STRIPE_RETRIEVE_TRANSFER"], ["JIRA_GET_ISSUE_LINK"],
+    ["X_GET_SYNC_STATUS"], ["X_GET_IMPORT_STATUS"], ["X_LIST_BULK_JOBS"], ["X_LIST_LEAVE_REQUESTS"], ["X_DOWNLOAD_REPORT"],
+    ["X_COUNT_ISSUES"], ["PAGERDUTY_LIST_INCIDENTS"], ["LIST_ASSIGNED_ISSUES", "linear"], ["LIST_SENT_MESSAGES", "gmail"],
+    ["X_LIST_ISSUES_AND_PULL_REQUESTS"],
+    // An app slug with `_` or `-`: its own words are not the action.
+    ["SEND_GRID_LIST_CONTACTS", "send_grid"], ["SEND_GRID_LIST_CONTACTS", "send-grid"], ["SENDGRID_LIST_CONTACTS", "send_grid"],
+  ];
+  const changes: Array<[string, string?]> = [
+    ["PAGERDUTY_UPDATE_INCIDENT"], ["PAGERDUTY_CREATE_INCIDENT_NOTE"], ["PAGERDUTY_ACKNOWLEDGE_INCIDENT"], ["PAGERDUTY_RESOLVE_INCIDENT"],
+    ["PAGERDUTY_SNOOZE_INCIDENT"], ["PAGERDUTY_MERGE_INCIDENTS"], ["PAGERDUTY_ESCALATE_INCIDENT"], ["PAGERDUTY_REASSIGN_INCIDENT"],
+    ["PAGERDUTY_CREATE_SCHEDULE_OVERRIDE"], ["PAGERDUTY_DELETE_SCHEDULE_OVERRIDE"],
+    // Compound actions.
+    ["X_GET_OR_CREATE_USER"], ["X_FETCH_AND_MERGE"], ["X_SEARCH_AND_REPLACE"], ["X_FIND_AND_DESTROY"], ["X_FETCH_AND_LOCK"],
+    ["X_GET_NEXT_AND_CLAIM"], ["X_LIST_AND_DISMISS_ALERTS"], ["X_GET_AND_RUN_QUERY"],
+    // Raw runners: they run whatever they are given.
+    ["GOOGLEBIGQUERY_QUERY"], ["LINEAR_RUN_QUERY_OR_MUTATION"], ["X_EXECUTE_SQL"], ["X_GRAPHQL_QUERY"], ["X_QUERY_LOGS"], ["X_GET_GRAPHQL_MUTATION"],
+    ["X_SEND_MESSAGE"], ["X_DELETE_ISSUE"], ["X_RUN_WORKFLOW"], ["X_MERGE_PULL_REQUEST"], ["X_POST_COMMENT"], ["X_EXPORT_REPORT"],
+    // The app's own words stripped, the action is what is left.
+    ["SEND_GRID_DELETE_CONTACT", "send-grid"], ["SEND_GRID_LIST_CONTACTS", "slack"],
+  ];
+  const withApp = (rows: Array<[string, string?]>): Array<[string, string]> => rows.map(([slug, toolkit]) => [slug, app(slug, toolkit)]);
+  test.each(withApp(looks))("looks: %s (%s)", (slug, toolkit) => {
+    expect(watchToolLooks(slug, toolkit)).toBe(true);
+    // Tags only make it stricter.
+    expect(watchToolLooks(slug, toolkit, ["destructiveHint"])).toBe(false);
+  });
+  test.each(withApp(changes))("refused: %s (%s)", (slug, toolkit) => {
+    expect(watchToolLooks(slug, toolkit)).toBe(false);
+    expect(watchToolLooks(slug, toolkit, ["readOnlyHint"])).toBe(false);
+  });
+});
+
+describe("the key across the cut", () => {
+  test("a key that sits across the 30,000-character cut leaves no part of itself", async () => {
+    // `{"log":"` is 8 characters: the key starts 10 characters before the cut.
+    const log = `${"x".repeat(WATCH_TOOL_RESULT_MAX - 18)}${KEY}${"y".repeat(500)}`;
+    const w = await watching({ executeData: { log } });
+    const answer = await w.sup.watchComposio({ run: w.run, action: "run", tool: "PAGERDUTY_LIST_INCIDENTS" });
+    expect(answer.text).toContain("[Cut: the result was");
+    expect(answer.text).not.toContain(KEY.slice(0, 10));
+  });
 });

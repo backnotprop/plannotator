@@ -87,22 +87,27 @@ export function createSuperWatch(deps: SuperWatchDeps) {
     }
   };
 
-  /** The notes: AGENTS.md, and CLAUDE.md a link to it. Never overwrites notes already there. */
-  const ensureNotes = (id: string): string => {
+  /** The notes: AGENTS.md, and CLAUDE.md a link to it (`linked`, when one could be made). Never overwrites notes already there. */
+  const ensureNotes = (id: string): { notes: string; linked: boolean } => {
     const notes = notesOf(id);
     mkdirSync(dirOf(id), { recursive: true, mode: 0o700 });
     if (!existsSync(notes)) writeFileSync(notes, SUPER_WATCH_NOTES_START, { mode: 0o600 });
     const claude = join(dirOf(id), "CLAUDE.md");
-    try {
-      lstatSync(claude);
-    } catch {
+    const isLink = () => {
+      try {
+        return lstatSync(claude).isSymbolicLink();
+      } catch {
+        return null;
+      }
+    };
+    if (isLink() === null) {
       try {
         symlinkSync("AGENTS.md", claude);
       } catch {
-        // A file system without links: AGENTS.md is the notes.
+        // A file system without links: AGENTS.md is the notes, and the words do not name CLAUDE.md.
       }
     }
-    return notes;
+    return { notes, linked: isLink() === true };
   };
 
   const stopLaunch = (launchId: string | undefined | null) => {
@@ -137,7 +142,7 @@ export function createSuperWatch(deps: SuperWatchDeps) {
       clearTimeout(out.timer);
       return log(`Super watch ${record.id}: agent launching is not configured on this Inbox.`);
     }
-    let notes: string;
+    let notes: { notes: string; linked: boolean };
     try {
       notes = ensureNotes(record.id);
     } catch (error) {
@@ -151,7 +156,7 @@ export function createSuperWatch(deps: SuperWatchDeps) {
       ...(trigger.toolkit_name || trigger.toolkit ? { app: trigger.toolkit_name ?? trigger.toolkit } : {}),
       everyMinutes: trigger.every_minutes,
       limitMinutes: Math.max(1, Math.round(limitMs / 60_000)),
-      notes,
+      ...notes,
       run: out.run,
     });
     const command: InboxReplyCommand = { type: "message", id: out.run, thread_id: "", reply_to: null, subject: record.name, body: promptText, url: "", moved: true, notice: `Super Thread "${record.name}": time to check` };
@@ -164,7 +169,7 @@ export function createSuperWatch(deps: SuperWatchDeps) {
         curator: { kind: "launch", agent, ...(model ? { model } : {}), ...(record.effort ? { effort: record.effort } : {}), ...(record.start_in ? { start_in: record.start_in } : {}), folder: record.folder ?? { scratch: true } },
         promptText,
         command,
-        watch: true,
+        watch: dirOf(record.id),
       })
       .catch((error) => ({ ok: false as const, code: "start_failed", error: error instanceof Error ? error.message : String(error) }));
     if (!started.ok) {

@@ -321,8 +321,11 @@ export function launchSettingStartOf(ctx: Pick<LaunchHostContext, "config">): { 
   return { full: ctx.config().fullPermissions === true, ownMode: false, bypass: false };
 }
 
-/** Which background run a start is (see `LaunchHost.start`); absent: an ordinary start. */
-export type LaunchSuperReader = true | "assistant" | "watch";
+/**
+ * Which background run a start is (see `LaunchHost.start`); absent: an ordinary start. A scheduled watch's check
+ * carries its notes folder (`<dataDir>/inbox/super/<id>/watch`), which sits outside the folder it runs in.
+ */
+export type LaunchSuperReader = true | "assistant" | { watch: string };
 
 export interface LaunchHost {
   /** `record.agent`, the root's `to.host`, its permission questions' author. T3 Code's (`t3`) and Orca's (`orca`) are only ever a session's host. */
