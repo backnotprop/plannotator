@@ -130,6 +130,7 @@ import {
   inboxHolderOf,
   type InboxRemoval,
   inboxDeliveryState,
+  INBOX_SENDING_FOR_MS,
   type InboxDeliveryConnection,
   type InboxDeliveryDecision,
   type InboxDeliverNowBy,
@@ -889,7 +890,7 @@ export interface InboxDeliveryPresence {
    * yet, the session has not been seen able to take it mid-turn). Null when
    * no clock runs. Absent: never known.
    */
-  waitOf?(session: string, itemId: string): { since: string; autoSince: string | null } | null;
+  waitOf?(session: string, itemId: string): { since: string; autoSince: string | null; sendingSince?: string | null } | null;
   /**
    * Whether the Inbox's own wake for this session found it gone (a T3 thread T3 no longer has, a cloud agent no
    * longer paired): nothing will send it a reply later (`owedToAnother`). Absent: never.
@@ -948,6 +949,20 @@ function guideCommentFields(fields: Record<string, unknown>, scope: "line" | "ge
   const createdAt = fields.createdAt;
   kept.createdAt = typeof createdAt === "number" && Number.isFinite(createdAt) ? createdAt : Date.now();
   return kept;
+}
+
+/**
+ * The only part of a list row read off the store's clock: a `sending` delivery turns `queued` when its first minute
+ * ends (`inboxNotTakenYet`, from `sending_since`). The rows' memo lasts until the earliest such end (ms); Infinity
+ * when no row is sending on a clock.
+ */
+function sendingEndsAt(rows: readonly InboxListRow[]): number {
+  let until = Infinity;
+  for (const row of rows) {
+    const from = row.delivery?.state === "sending" && row.delivery.sending_since ? Date.parse(row.delivery.sending_since) : NaN;
+    if (Number.isFinite(from)) until = Math.min(until, from + INBOX_SENDING_FOR_MS);
+  }
+  return until;
 }
 
 export class InboxStore {
@@ -1149,7 +1164,7 @@ export class InboxStore {
    * (`InboxDeliveryPresence`, keyed by the call): it is given again while nothing in the store changed and every
    * one of those calls still answers the same, so it is exactly what building it again would give.
    */
-  private rowsMemo: { changes: number; presence: InboxDeliveryPresence | null; calls: Map<string, { ask: () => unknown; answer: string }>; rows: InboxListRow[] } | null = null;
+  private rowsMemo: { changes: number; presence: InboxDeliveryPresence | null; calls: Map<string, { ask: () => unknown; answer: string }>; rows: InboxListRow[]; until: number } | null = null;
   /**
    * Each agent session's latest message id (by its first line's seq), kept as each message is first applied, in
    * the order the sessions first wrote: `latestAgentMessages` and `lastThreadsBySession` read it instead of every
@@ -3016,14 +3031,19 @@ export class InboxStore {
       return {
         waitingSince: clock?.since ?? item.wait_started_at ?? null,
         autoSince: clock?.autoSince ?? null,
+        sendingSince: clock?.sendingSince ?? null,
         nowBy: item.deliver_now_by ?? null,
         nowAt: item.deliver_now_at ?? null,
         intoTurn: item.delivery?.into_turn ?? null,
         autoSendAfterMs: ack ? null : (presence?.autoSendAfterMs ?? null),
+        // "Sending" past its first minute reads queued (inboxNotTakenYet): by the store's clock.
+        now: this.now().getTime(),
       };
     };
     const waitWire = (decision: InboxDeliveryDecision) => ({
       ...(decision.wait ? { waiting_since: decision.wait.since, steerable: decision.wait.steerable, auto_send_at: decision.wait.autoSendAt } : {}),
+      // Its "Sending" minute's start, so the window turns the row with the thread (rowWait).
+      ...(decision.wait?.sending ? { sending_since: decision.wait.sending.from } : {}),
       ...(decision.autoAfterMin !== undefined ? { auto_after_min: decision.autoAfterMin } : {}),
       ...(decision.turnEnded ? { turn_ended: true } : {}),
     });
@@ -3166,7 +3186,7 @@ export class InboxStore {
     if (filter.projectId || filter.session) return this.buildRows(filter);
     // Every thread: the last answer while nothing it read changed (`rowsMemo`). A copy of the list, the same rows.
     const memo = this.rowsMemo;
-    if (memo && memo.changes === this.changes && memo.presence === this.deliveryPresence) {
+    if (memo && memo.changes === this.changes && memo.presence === this.deliveryPresence && this.now().getTime() < memo.until) {
       let same = true;
       for (const { ask, answer } of memo.calls.values()) {
         if ((JSON.stringify(ask()) ?? "undefined") !== answer) {
@@ -3190,7 +3210,7 @@ export class InboxStore {
     } else {
       rows = this.buildRows(filter);
     }
-    this.rowsMemo = { changes, presence, calls, rows };
+    this.rowsMemo = { changes, presence, calls, rows, until: sendingEndsAt(rows) };
     return rows.slice();
   }
 

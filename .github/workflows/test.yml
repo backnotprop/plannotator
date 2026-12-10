@@ -12,9 +12,10 @@ on:
         default: ""
         type: string
   # The heavy run (heavy.yml) calls it, with every other heavy suite. It sees
-  # the heavy run's event (`workflow_dispatch`) and no as_if_changed, so it
-  # runs as a manual run: every job and every test. A called run is part of
-  # the heavy run, never a Test run of its own, so deploy.yml never reads it.
+  # the heavy run's event (`schedule` or `workflow_dispatch`) and no
+  # as_if_changed, so it is a heavy run: every job and every test. A called
+  # run is part of the heavy run, never a Test run of its own, so deploy.yml
+  # never reads it.
   workflow_call:
   pull_request:
     branches:
@@ -29,18 +30,31 @@ on:
 permissions:
   contents: read
 
-# The fast tier. A manual run runs every job and every test (one given
-# as_if_changed plans as if a PR changed those paths). A push to main runs
-# every job and every test too, unless every commit since the last main
-# commit whose Test run passed (the commit deploy.yml diffs from) changes only
-# the marketing site and the docs (PUSH_LIGHT in scripts/ci-affected.ts): then
-# it plans that whole range as a PR would, so a site or docs push finishes in
-# minutes. (The site does not wait for it: deploy.yml's site lane publishes a
-# site change after the site's own checks.) The range is never just the parent: a newer push
-# replaces a waiting run and a failed run's commits are tested again, so the
-# next run covers them. No earlier passed run, an API error, a base the pushed
-# commit does not contain, or any other path in the range runs everything:
-# main stays the backstop for what a PR's plan leaves out.
+# Two tiers (the owner, 2026-12-10: "we need to merge direct to main without
+# heavy test loads. Those can run at interval on main and before release").
+#
+# LIGHT, on every PR and every push to main: the plan, Checks, the tree-wide
+# lane (the tests at the top of tests/ and the tree-scanning tests, counted as
+# one lane), and the unit and DOM tests the plan says the change affects, in
+# at most LIGHT_MAX_LANES lanes. When the plan's answer is "all" (or needs
+# more lanes than that) a light run is Checks, the tree-wide lane and the
+# PR's own tests: every test file it changes or adds (always), then the tests
+# nearest the source files it changes, in at most LIGHT_OWN_LANES more lanes
+# (ownTests and lightPlan in scripts/ci-affected.ts). A push to main plans every commit since the last
+# main commit whose Test run passed (the commit deploy.yml diffs from) as a PR
+# would; the range is never just the parent (a newer push replaces a waiting
+# run and a failed run's commits are tested again). No earlier passed run, an
+# API error or any planner error runs every lane (more testing, not less). A PR with the `ci:full`
+# label, or the repo variable CI_AFFECTED=off, runs every lane instead.
+#
+# HEAVY, never on a PR or a push: the full unit and DOM lanes, the Website
+# build (a website-only PR or push runs the Website job too), OpenCode 2, the
+# Claude Code mod engine harness and guides.show. The
+# heavy run (heavy.yml: main every 3 hours, by hand, required before a
+# release) calls this workflow; a manual run of this workflow with no
+# as_if_changed is heavy too (one given as_if_changed previews a PR's light
+# plan). The heavy jobs' `if` is the same expression everywhere: the event is
+# schedule, or a manual run that is not a preview.
 #
 # On a PR the plan job (scripts/ci-affected.ts) reads the changed files and
 # picks what they can affect: the unit and DOM test files that reach them
@@ -51,9 +65,9 @@ permissions:
 # (the lockfile, a manifest, a tsconfig, a bunfig, a test helper or setup, a
 # workflow, the picker itself, a deleted or renamed code file, an unknown kind
 # of file, an import it cannot resolve, its own failure) it runs everything,
-# on a PR and on a light push alike. A docs-only PR or push
-# (scripts/ci-docs-only.sh) runs no job here but the plan (and guides-show,
-# whose own gate builds on every push). A website-only PR or push (the
+# on a PR and on a light push alike (as the light tier above runs it). A
+# docs-only PR or push (scripts/ci-docs-only.sh) runs no job here but the
+# plan (guides-show runs in the heavy run only). A website-only PR or push (the
 # marketing site, with docs at most: websiteOnly in scripts/ci-affected.ts)
 # runs no app test suite: no Checks, no unit or DOM lane, no gated job, only
 # the site job below (the site's build, its own tests, the tests the change
@@ -65,8 +79,9 @@ permissions:
 # failed plan runs it. scripts/ci-affected-map.test.ts guards the map. The
 # repo variable CI_AFFECTED=off makes every PR and every push run everything.
 #
-# The heavy suites (Windows, Release dry run, Inbox Pi / Claude Code / relay)
-# run on a PR when their own paths change; see windows.yml.
+# The other heavy suites (Windows, the Inbox window e2e, Inbox Pi / Claude
+# Code / relay / login session, DAST) run only in heavy.yml. The Release dry
+# run still runs on a PR when its own paths change (release.yml).
 #
 # A draft PR (a one-week trial, see DRAFT-LANES TRIAL in the plan job) runs the
 # plan and Checks, plus the website, OpenCode 2 and Claude Code mod jobs when
@@ -162,6 +177,7 @@ jobs:
         env:
           CI_AFFECTED: ${{ vars.CI_AFFECTED }}
           CI_AFFECTED_AS_IF: ${{ inputs.as_if_changed }}
+          CI_TIER: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) && 'heavy' || 'light' }}
           GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: bun run scripts/ci-affected.ts plan
 
@@ -454,13 +470,13 @@ jobs:
   # of the app's suites. The marketing build, then in one lane every test file
   # under apps/marketing/, the tests the change reaches (the plan's site_tests,
   # tree-scanning tests left out) and the core guards Checks would have run;
-  # the DOM-list ones among them again with happy-dom. Only `site` mode starts
-  # it: a failed plan runs every lane above instead. A few minutes of work, so
-  # it stays on ubuntu-24.04 like plan and guides-show.
+  # the DOM-list ones among them again with happy-dom. A heavy run runs it too,
+  # for the build: its plan leaves site_tests empty, since the full lanes run
+  # those files. A few minutes of work, so it stays on ubuntu-24.04 like plan.
   site:
     name: Website (the site's build and its own checks)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.mode == 'site' }}
+    if: ${{ !cancelled() && (needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -495,12 +511,11 @@ jobs:
           CI_AFFECTED_SHARDS: '1'
         run: bun run scripts/ci-test-lane.ts dom-1
 
-  # Runs when the plugin, T3 Code, anything bundled into the app pages or the
-  # binary (inbox-e2e.yml's path list) or one of its test files is affected.
+  # A heavy run only (see the header).
   opencode-v2:
     name: OpenCode 2 installed package
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.opencode != 'false' }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # The smoke's own budgets (health 120s, plugin activation 300s) are the real assertion;
     # this is only a backstop so a genuinely wedged runner cannot idle for hours.
@@ -601,8 +616,7 @@ jobs:
   # they import 'claude-code/testing'. `claude plugin test` runs every hook
   # against mocks in the test file, so it needs no login, API key or model call.
   # It runs for a minute or less, so it stays on ubuntu-24.04 like guides-show.
-  # On a PR it runs when apps/hook/hooks/, apps/hook/tests/, apps/hook-run/,
-  # the marketplace file or its script change.
+  # A heavy run only (see the header).
   # Two plugins: the mod (apps/hook) names no tool.run, so it loads and its
   # suite passes on every engine here; the companion plannotator-run
   # (apps/hook-run) hooks tool.run by name. 2.1.287 (the first with hooks
@@ -615,7 +629,7 @@ jobs:
   claude-code-mod:
     name: Claude Code mod (engine harness, ${{ matrix.claude-code }})
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.claude_code_mod != 'false' }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -647,6 +661,7 @@ jobs:
 
   guides-show:
     name: guides.show viewer (budgets + pinned manifest)
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
     runs-on: ubuntu-24.04
 
     steps:

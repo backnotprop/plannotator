@@ -257,7 +257,7 @@ function drawTitleMark({ row, children }: { row: InboxListRow; children: ReactNo
 export function countWords(row: InboxListRow, now: number, tickAlone = false, labels: SessionLabels | null = null): { short: ReactNode; long: ReactNode; full: string } | null {
   const same = (words: string) => ({ short: words, long: words, full: words });
   // A reply waiting on a busy agent (approval "inbox-busy-agent-reply"): how long, in place of the count.
-  const wait = rowWait(row.delivery);
+  const wait = rowWait(row.delivery, now);
   if (wait) return { short: <UndeliveredBadge wait={wait} now={now} />, long: <UndeliveredBadge wait={wait} now={now} full />, full: undeliveredLabel(wait.since, now) };
   // Settings → Rows' Status mark on a done row (the owner, 2026-11-07, q-8e0e9490): the tick alone says it, so none of
   // the words saying why a row is Quiet (Archived, Read, 👍 Looks good). Any other words stay.

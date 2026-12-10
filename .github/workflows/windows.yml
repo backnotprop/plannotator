@@ -4,15 +4,13 @@ name: Windows
 # download), the Qwen Code installer steps, the
 # code review diagram engine build, the Claude Code mod's Windows shells, the
 # Pi extension's Node runtime, and install.cmd / install.ps1 end to end. They
-# are a heavy suite: on a PR each job runs only when its own paths change (the
-# gate job, scripts/ci-affected.ts gate windows: GATES['windows.yml'] and
-# HEAVY_FAIL_SAFE), with no label; otherwise it reports skipped. The nightly
-# run on main, manual runs and a failed gate run every job (a manual run given
-# as_if_changed plans as if a PR changed those paths).
+# are a heavy suite: they run only in the heavy run (heavy.yml: main every 3
+# hours, by hand, before a release), every job (the gate job,
+# scripts/ci-affected.ts gate windows, runs them all off a PR). A manual run
+# of this workflow given as_if_changed plans as if a PR changed those paths.
 
 on:
-  # The heavy run (heavy.yml) calls it, with every other heavy suite: not a
-  # PR, so the gate runs every job.
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -21,14 +19,6 @@ on:
         required: false
         default: ""
         type: string
-  pull_request:
-    branches:
-      - main
-  # Main is not run after every merge: the merge train already ran this
-  # workflow on the tree it merges. A nightly run on main catches a hand
-  # merge, and a release dispatches it on main before the tag.
-  schedule:
-    - cron: "22 7 * * *"
 
 permissions:
   contents: read

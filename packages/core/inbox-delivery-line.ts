@@ -17,6 +17,7 @@ import {
   INBOX_ANTIGRAVITY_LINK_COMMAND,
   inboxAutoSendInMinutes,
   inboxDeliveryState,
+  inboxNotTakenYet,
   wholeMinutes,
   type InboxDeliverNowBy,
   inboxEngineTooOldForSendNow,
@@ -49,7 +50,7 @@ export interface RecipientConnection {
    * when each waits on the busy session, and since when it may go in by
    * itself (null: not yet). Absent from an older Inbox.
    */
-  waits?: Record<string, { since: string; auto_since: string | null }>;
+  waits?: Record<string, { since: string; auto_since: string | null; sending_since?: string | null }>;
   /**
    * Items that may not have reached this session (a Codex thread whose
    * `codex queue` call ran out of time): their line says saved, not queued.
@@ -87,11 +88,12 @@ export function waitInputs(
     delivery?: unknown;
     taken_back_at?: string | null;
   },
-): Pick<DeliveryLineInput, 'waitingSince' | 'autoSince' | 'nowBy' | 'nowAt' | 'intoTurn' | 'waitsOnT3'> {
+): Pick<DeliveryLineInput, 'waitingSince' | 'autoSince' | 'sendingSince' | 'nowBy' | 'nowAt' | 'intoTurn' | 'waitsOnT3'> {
   const clock = connection?.waits?.[itemId];
   return {
     waitingSince: clock?.since ?? item.wait_started_at ?? null,
     autoSince: clock?.auto_since ?? null,
+    sendingSince: clock?.sending_since ?? null,
     nowBy: item.deliver_now_by ?? null,
     nowAt: item.deliver_now_at ?? null,
     intoTurn: item.into_turn ?? null,
@@ -185,9 +187,11 @@ export interface DeliveryLine {
    * It waits on a busy session (approval "inbox-busy-agent-reply"): since
    * when, whether it can go in now (`steerable`), and when it goes in by
    * itself (null: it will not). The band under the reply draws it with its
-   * own minute clock (`undeliveredWords`).
+   * own minute clock (`undeliveredWords`). With `sending` (its session should
+   * take it now: idle, or Send now pressed), the band reads "Sending to X…"
+   * for its first minute, then "Undelivered N min · X has not taken it yet".
    */
-  wait?: { since: string; steerable: boolean; autoSendAt: string | null };
+  wait?: { since: string; steerable: boolean; autoSendAt: string | null; sending?: { from: string; now: boolean } };
   /** It went into the turn by itself after this many minutes ("went into its turn by itself after 5 min"). */
   autoAfterMin?: number;
   /** Marked to go in by itself, but it went in when the turn ended (the session's own Ask question held it). */
@@ -261,6 +265,19 @@ export function undeliveredWords(wait: NonNullable<DeliveryLine['wait']>, now: n
   return { label, next: 'it gets this when its turn ends', auto: false };
 }
 
+/** "Sending to X…" or, after Send now, "Sending to X now…": the band's words while a `sending` wait is in its first minute. */
+export function sendingText(wait: Pick<NonNullable<DeliveryLine['wait']>, 'sending'>, name: string): string {
+  return wait.sending?.now ? `Sending to ${name} now…` : `Sending to ${name}…`;
+}
+
+/**
+ * Its session should take it now (idle, or Send now pressed) and has not, past `INBOX_SENDING_FOR_MS`: "Undelivered
+ * 10 min · Claude Code has not taken it yet" (the owner's report, 2026-12-10: "Sending to Claude Code…" for 36 min).
+ */
+export function notTakenText(wait: Pick<NonNullable<DeliveryLine['wait']>, 'since'>, name: string, now: number): string {
+  return `${undeliveredLabel(wait.since, now)} · ${name} has not taken it yet`;
+}
+
 export interface DeliveryLineInput {
   /** "Claude Code", "Pi (another session)". */
   name: string;
@@ -293,6 +310,8 @@ export interface DeliveryLineInput {
   waitingSince?: string | null;
   /** When the clock toward going in by itself started (the server's); null: it does not go in by itself yet. */
   autoSince?: string | null;
+  /** Since when its session should take it now (the server's clock); its "Sending" minute counts from then at the earliest. */
+  sendingSince?: string | null;
   /** Delivered after the Inbox's own mark: whether it went into the running turn (`delivery.into_turn`). */
   intoTurn?: boolean | null;
   /** Override the connection's wait before it goes in by itself (null: never, e.g. a 👍 note while they wait for the turn). */
@@ -322,10 +341,12 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
     connection: input.connection,
     waitingSince: input.waitingSince ?? null,
     autoSince: input.autoSince ?? null,
+    sendingSince: input.sendingSince ?? null,
     intoTurn: input.intoTurn ?? null,
     nowBy: input.nowBy ?? null,
     nowAt: input.nowAt ?? null,
     autoSendAfterMs: input.autoSendAfterMs !== undefined ? input.autoSendAfterMs : (input.connection?.auto_send_after_ms ?? null),
+    now: input.now,
   });
   // The Inbox assistant could not place it (its thread's line says why): no session was ever going to take it, so it
   // waits for the person to send it on, never for a session to be "resumed".
@@ -395,6 +416,7 @@ export function deliveryText(
     case 'reads':
       return `Saved for ${name}. It sees it when it next reads this thread.`;
     case 'sending_now':
+      if (words.wait && inboxNotTakenYet(words.wait, words.now ?? Date.now())) return notTakenText(words.wait, name, words.now ?? Date.now());
       return `Sending to ${name} now…`;
     case 'working': {
       if (!words.wait) return `Queued · ${name} is working; it gets this when its turn ends.`;
@@ -402,6 +424,7 @@ export function deliveryText(
       return `${parts.label} · ${name} is working · ${parts.next}`;
     }
     case 'idle':
+      if (words.wait && inboxNotTakenYet(words.wait, words.now ?? Date.now())) return notTakenText(words.wait, name, words.now ?? Date.now());
       return `Sending to ${name}…`;
     case 'away':
       return `Queued for ${name}; it gets this when its session is back.`;

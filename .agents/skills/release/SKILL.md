@@ -220,21 +220,31 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    ```
    Stage only the 12 version-bumped files and `packages/inbox/feedbackSearch.data.json`. Do not stage the release notes file (it's untracked by design).
 
-2. **Push the bump, then run the heavy suites on main and wait for them.** A push to main runs only the fast tier (Test, Security), plus the Mobile contract workflow, which no release waits on. The full browser tests (Inbox window e2e) run on main only every two hours, and the Windows, Inbox Pi, Inbox Claude Code and relay suites only nightly, so start them on the bump commit by hand:
+2. **Push the bump, then run the heavy run on main and wait for it.** A push to main runs only the light tier (Test's plan, Checks, the tree-wide lane and the tests the change affects; Security). Every heavy suite (Test in full, Inbox window e2e, Browser smoke, Windows, Inbox Pi, Inbox Claude Code, relay, Inbox login session, DAST) runs in one workflow, `heavy.yml`, on main every 3 hours, so start it on the bump commit by hand. Find the run by its commit and event, never with `--limit 1`: a new run takes a few seconds to appear, and the newest one listed may be an older run. Run this block as ONE shell command: shell variables do not carry over between separate shell calls. It prints `TAG_SHA=<sha>` only when the run passed; write that SHA down for step 3.
    ```bash
    git push origin main
-   for wf in inbox-e2e.yml windows.yml inbox-pi.yml inbox-claude-code.yml relay.yml; do gh workflow run "$wf" --ref main; done
-   # one dispatched run per workflow; check headSha is the bump commit
-   for wf in inbox-e2e.yml windows.yml inbox-pi.yml inbox-claude-code.yml relay.yml; do
-     gh run list --workflow "$wf" --branch main --event workflow_dispatch --limit 1 --json databaseId,headSha,status
+   BUMP=$(git rev-parse HEAD)   # the bump commit you just pushed
+   gh workflow run heavy.yml --ref main
+   RUN=
+   for i in $(seq 1 18); do
+     sleep 10
+     # a run of this dispatch is not finished yet; an older finished run on the same commit is not it
+     RUN=$(gh run list --workflow heavy.yml --event workflow_dispatch --commit "$BUMP" --json databaseId,status --jq '[.[] | select(.status != "completed")][0].databaseId // empty')
+     [ -n "$RUN" ] && break
    done
-   gh run watch <run-id> --exit-status   # once per run
+   if [ -z "$RUN" ]; then echo "no heavy run on $BUMP after 3 minutes: see the next point"; exit 1; fi
+   echo "heavy run $RUN on $BUMP"
+   gh run watch "$RUN" --exit-status && echo "GREEN: TAG_SHA=$BUMP" || echo "RED: heavy run $RUN failed; do not tag"
    ```
-   Do not tag until all five runs succeeded on the bump commit. If one fails, fix it on main and run them again.
+   - **No run on `$BUMP` after 3 minutes:** someone merged to main between your push and the dispatch, so the run is on a newer commit. List the latest ones with `gh run list --workflow heavy.yml --event workflow_dispatch --limit 5 --json databaseId,headSha,createdAt`, take the one created after your dispatch, and watch it (`gh run watch <id> --exit-status`). That commit contains the bump: when the run has passed, its `headSha` is `TAG_SHA`.
+   - **Do not tag** until the run's `Heavy CI (all green)` check has passed. Tag exactly `TAG_SHA`, the commit that run passed on, even if main has moved on since.
+   - **It failed, and the failure is flaky** (the job's log shows a known flaky spec, a runner or network error): rerun only the failed jobs with `gh run rerun <id> --failed`, then `gh run watch <id> --exit-status` again. A rerun that passes makes the run green on the same commit: `gh run view <id> --json headSha --jq .headSha` is `TAG_SHA`.
+   - **It failed for real:** its summary names the first failing job. Merge the fix to main, dispatch `heavy.yml` on main again, find that run by the new head commit (the loop above, with `BUMP=$(git rev-parse origin/main)` after `git fetch origin main`), and when it has passed, the commit it ran on is `TAG_SHA`. It contains the bump, so the release's version checks still pass.
+   - The release workflow enforces this: its `heavy-gate` job refuses to attest, release or publish unless a heavy run passed on the tagged commit. It waits up to an hour for a heavy run on that commit that is still going. If the tag is on a commit with no green heavy run and main has moved on, run the heavy run on the tag itself: `gh workflow run heavy.yml --ref vX.Y.Z`. When its `Heavy CI (all green)` check has passed, choose "Re-run failed jobs" on the release run.
 
-3. **Create and push the tag:**
+3. **Create and push the tag** on the commit the green heavy run ran on:
    ```bash
-   git tag vX.Y.Z
+   git tag vX.Y.Z <TAG_SHA>   # the SHA step 2 printed after GREEN
    git push origin vX.Y.Z
    ```
    The `v*` tag push triggers the release pipeline (`.github/workflows/release.yml`).
@@ -266,7 +276,7 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    gh run view <run-id> --log
    ```
    Verify:
-   - All jobs pass, including `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish`
+   - All jobs pass, including `heavy-gate`, `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish`
    - `release-security-evidence` records the Syft/Grype versions, active database schema/build/checksum/update status, all Grype matches, and an `ACCEPT` policy decision
    - The GitHub Release was created with all binary artifacts, SHA256 sidecars, the versioned `plannotator-X.Y.Z-release-sbom.cdx.json`, and its `.sha256` sidecar
    - npm packages published successfully (check with `npm view @plannotator/opencode version`, `npm view @plannotator/dsh version`, `npm view @plannotator/cline version`, `npm view @plannotator/openclaw version` and `npm view @plannotator/pi-extension version`)
@@ -326,7 +336,7 @@ Before tagging, verify:
 - [ ] `bun run build:openclaw` succeeded
 - [ ] `bun run build:pi` succeeded (or pi-specific build step)
 - [ ] Version bump committed
-- [ ] Inbox window e2e, Windows, Inbox Pi, Inbox Claude Code and relay dispatched on main (`gh workflow run`) and green on the bump commit
+- [ ] `heavy.yml` dispatched on main (`gh workflow run heavy.yml --ref main`), its run found by commit (step 2), its `Heavy CI (all green)` check green, and the tag on exactly the commit that run passed on (the release's `heavy-gate` job checks it again)
 - [ ] Pi parity gate passed (imports, vendor.sh, dry-run pack)
 - [ ] No stale build artifacts (clean builds, no cache issues — run `bun install` first if dependencies changed)
 - [ ] The PR-safe `release-security` job generated a schema-valid, sentinel-complete SBOM and accepted the Grype policy with a fresh database
@@ -337,7 +347,7 @@ Before tagging, verify:
 - [ ] The release publishes `plannotator-darwin-arm64.sha256`, `plannotator-darwin-x64.sha256`, `plannotator-linux-arm64.sha256` and `plannotator-linux-x64.sha256` under exactly these names, with the binaries. Never rename, merge (for example into one `checksums.txt`), drop or delay them: every binary from 0.28.33 on downloads these names before it updates, and fails to update without its own (`packages/server/update-prepare.ts` `candidateAssets`; guarded by `update-prepare.test.ts`).
 
 After tagging, verify:
-- [ ] Release workflow completed with `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish` green (if `viewer-pin-live` failed: deploy guides.show on the tag, then "Re-run failed jobs")
+- [ ] Release workflow completed with `heavy-gate`, `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish` green (if `viewer-pin-live` failed: deploy guides.show on the tag, then "Re-run failed jobs")
 - [ ] GitHub Release created with all binaries, sidecars, SBOM, and SBOM sidecar
 - [ ] One native binary passes both the explicit SLSA and CycloneDX predicate checks pinned to the tag and signer workflow
 - [ ] Downloaded SBOM checksum passes and canonical JSON matches the attested predicate

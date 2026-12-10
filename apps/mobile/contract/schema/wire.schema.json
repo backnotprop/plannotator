@@ -7372,6 +7372,9 @@
             }
           ]
         },
+        "sending_since": {
+          "type": "string"
+        },
         "auto_after_min": {
           "type": "number"
         },

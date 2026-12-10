@@ -150,6 +150,40 @@ describe('restartNote', () => {
   });
 });
 
+// The owner's report (2026-12-10): a reply under an idle session that did not take it read "Sending to Claude Code…"
+// for 36 minutes. "Sending" has a clock: past a minute with no delivery, the Undelivered words say how long.
+describe('a reply its session has not taken', () => {
+  const NOW = Date.parse('2026-12-10T17:18:00.000Z');
+  const ago = (ms: number) => new Date(NOW - ms).toISOString();
+  const idle = (since: string) => ({ busy: false, idle_since: ago(40 * 60_000), send_now: true, waits: { msg_r: { since, auto_since: null } } });
+  const line = (over: Partial<DeliveryLineInput>) => deliveryLine({ ...base, now: NOW, waitingSince: over.connection?.waits?.msg_r?.since ?? null, ...over });
+
+  test('an idle session 10 minutes on: Undelivered, how long, and that it has not taken it; no Send now', () => {
+    const l = line({ connection: idle(ago(10 * 60_000)) });
+    expect(l.text).toBe('Undelivered 10 min · Claude Code has not taken it yet');
+    expect(l.state).toBe('queued');
+    expect(l.sendNow).toBeUndefined();
+  });
+
+  test('within the first minute it is still Sending; with no clock at all (an older Inbox) too', () => {
+    expect(line({ connection: idle(ago(30_000)) })).toMatchObject({ state: 'sending', text: 'Sending to Claude Code…' });
+    expect(line({ connection: { busy: false, idle_since: ago(40 * 60_000), send_now: true } })).toEqual({ state: 'sending', text: 'Sending to Claude Code…' });
+  });
+
+  test('Send now pressed 10 minutes ago and still not taken: Undelivered, counted from when it began to wait', () => {
+    const busy = { busy: true, idle_since: null, send_now: true, waits: { msg_r: { since: ago(15 * 60_000), auto_since: ago(15 * 60_000) } } };
+    const l = line({ sendingNow: true, nowAt: ago(10 * 60_000), connection: busy });
+    expect(l.text).toBe('Undelivered 15 min · Claude Code has not taken it yet');
+    expect(l.sendNow).toBeUndefined();
+    // Pressed a few seconds ago: Sending now, though it waited longer before the press.
+    expect(line({ sendingNow: true, nowAt: ago(5_000), connection: busy }).text).toBe('Sending to Claude Code now…');
+  });
+
+  test('delivered after all: Delivered, whatever the clock says', () => {
+    expect(line({ deliveredAt: ago(1_000), connection: idle(ago(36 * 60_000)) }).state).toBe('delivered');
+  });
+});
+
 describe('a reply another agent read', () => {
   test('names the reader, with the time, in place of Delivered', () => {
     expect(deliveryLine({ ...base, deliveredAt: '2026-10-16T17:12:00.000Z', wakes: false, readBy: 'Claude Code' })).toMatchObject({
