@@ -3986,10 +3986,15 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * line); Board on 18,465 → 19,366. The description stays under Claude Code's 2,048 characters: 2,037, 2,039 with the
  * Board. Tokens scaled at each entry's own bytes per token as stated before (3.72 and 3.66): 4,679 and 5,287. Not
  * measured on the real Pi (that test starts an Inbox and Pi; CI runs it).
+ * The `Goal:` / `Assumes:` and `Details:` sentences and the new `Shows:` clause on send_message's body (owner-approved
+ * words, 2026-12-09, PR #4835): re-measured on the entry as the tool builds it from the bundled default list (Pi's
+ * request shape), 18,316 bytes (the branch had drifted to 17,707; the words are +609: Goal/Assumes +258, Details +301,
+ * Shows +50), description unchanged at 2,037 characters. The Board entry is not measured here (it needs a live Inbox):
+ * the same +925 on 19,366, 20,291. Tokens scaled as before (3.72, 3.66).
  */
-const INBOX_TOOL_COST_NOW = { bytes: 17391, tokens: 4679 };
+const INBOX_TOOL_COST_NOW = { bytes: 18316, tokens: 4924 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19366, tokens: 5287 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20291, tokens: 5544 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
