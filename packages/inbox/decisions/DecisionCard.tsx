@@ -23,7 +23,6 @@ import { ContextMarkdown } from '../components/ContextMarkdown';
 import { useRefRepo } from '../links';
 import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
-import { QuestionAskedContext } from '@plannotator/ui/components/blocks/QuestionGoal';
 import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
@@ -69,8 +68,6 @@ export interface CardBody {
   repo: InboxProjectRepo | null;
   answers: ReadonlyMap<string, QuestionAnswer>;
   footerFor: (key: string) => string | null;
-  /** The person's first message of the thread (thread/youAsked.ts): the card's "You asked" on a weighty question. */
-  youAsked?: string | null;
   /** The thread's messages: a thing to look at that an earlier message sent opens in the viewer (DecisionLook.tsx). */
   threadMessages?: readonly InboxMessageWire[];
 }
@@ -228,7 +225,6 @@ export function DecisionCard(props: DecisionCardProps) {
             {decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>}
             {props.body ? (
               <div className="ib-dm-qcard" data-decision-question="">
-                <QuestionAskedContext.Provider value={author.kind === 'agent' ? (props.body.youAsked ?? null) : null}>
                 <MessageBody
                   message={props.body.message}
                   onlyQuestion={q.key}
@@ -249,7 +245,6 @@ export function DecisionCard(props: DecisionCardProps) {
                   onTryPrototype={author.kind === 'agent' ? props.onTryPrototype : undefined}
                   looksHost={looksHost}
                 />
-                </QuestionAskedContext.Provider>
               </div>
             ) : props.readFailed ? (
               <div className="ib-dm-loading" role="alert" data-decision-question-failed="">

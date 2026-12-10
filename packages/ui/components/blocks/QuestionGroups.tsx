@@ -41,11 +41,11 @@ const BADGE_SHADOW = 'var(--ib-pill-shadow, inset 0 1px 0 var(--card), 0 0 0 0.5
 
 /**
  * Each badge's icon, in one place: the owner's pick for a badge is a one-line change here. `null` draws the badge as
- * its word alone. (Stakes: a warning triangle, "what could go wrong", since 2026-12-09; it was a lightning bolt.)
+ * its word alone. (Stakes: a target, Pierre's `Conflict`, the owner's pick on 2026-12-09.)
  */
 export const QUESTION_BADGE_ICONS: Record<'goal' | 'stakes' | 'stopped' | 'holdsUp', QuestionIconName | null> = {
   goal: 'Flag',
-  stakes: 'CiWarning',
+  stakes: 'Conflict',
   stopped: 'WarningOctogonFill',
   holdsUp: 'Waiting',
 };

@@ -1,10 +1,9 @@
 /**
- * The Inbox's side of a question card's Goal, "You asked" and "Not true?" (ui blocks/QuestionGoal.tsx): what the
- * thread passes as "You asked" (thread/youAsked.ts) and decision mode's card, which draws the thread's own card.
+ * The Inbox's side of a question card's Goal and "Not true?" (ui blocks/QuestionGoal.tsx): decision mode's card, which
+ * draws the thread's own card.
  *
- * What regresses if this fails: "You asked" quotes an agent's opening message or the sections a Send appends, decision
- * mode's card draws "You asked" again (only a Goal gets a row) or loses the assumptions, or "Not true?" in decision
- * mode does not reach the question's draft note.
+ * What regresses if this fails: decision mode's card draws a row the agent did not write (only a Goal gets a row, the
+ * owner, 2026-12-09) or loses the assumptions, or "Not true?" in decision mode does not reach the question's draft note.
  *
  * DOM-gated (DOM_TESTS=1, happy-dom), from tests/dom-test-list.txt.
  */
@@ -14,50 +13,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxDecision, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
-import { personWords } from '../shared/inbox/person-words';
-import { youAskedOf } from './thread/youAsked';
-import { youAskedLine } from '@plannotator/ui/components/blocks/QuestionGoal';
 
 const hasDom = typeof document !== 'undefined';
 const { DecisionCard } = (hasDom ? await import('./decisions/DecisionCard') : {}) as typeof import('./decisions/DecisionCard');
-
-const ASKED = 'Uploads keep failing on hotel Wi-Fi. Make them finish without me pressing Retry.';
-
-describe('youAskedOf', () => {
-  const person = (body: string) => ({ author: { kind: 'person' }, body }) as Pick<InboxMessageWire, 'author' | 'body'>;
-  const agent = (body: string) => ({ author: { kind: 'agent', host: 'claude-code', name: 'Claude' }, body }) as unknown as Pick<InboxMessageWire, 'author' | 'body'>;
-
-  test("the person's first message, as their words", () => {
-    expect(youAskedOf([person(ASKED), agent('On it.')])).toBe(ASKED);
-  });
-
-  test("reads the person's words as shared personWords does (no skills block, no sections a Send appends)", () => {
-    const body = `${ASKED}\n\n## Action items\n\n- [x] Deploy — done`;
-    expect(youAskedOf([person(body)])).toBe(personWords(body).trim());
-  });
-
-  test('agrees with shared personWords over a skills block, a reply\'s answers section and a picture-only message', () => {
-    const bodies = [
-      `${ASKED}\n\n**Skills referenced** (the person is asking you to invoke these skills when acting on this message):\n- \`grill-me\``,
-      'Answered 1 question.\n\nGo ahead and **ship** it.\n\n## Answers to your questions\n\n1 of 1 question answered.\n\n### Q1. Ship?\nAnswer: Yes',
-      '![](/Users/someone/Desktop/shot.png)',
-      `See [the log](https://x.test/log) and \`retry.ts\`:\n\n\`\`\`\nconst secret = 1;\n\`\`\`\n\n![the failing screen](/abs/fail.png)`,
-    ];
-    for (const body of bodies) expect(youAskedOf([person(body)])).toBe(personWords(body).trim() || null);
-    // What the card then shows: plain words, never markup or a picture's path; nothing when no words are left.
-    const shown = bodies.map((body) => youAskedLine(youAskedOf([person(body)]) ?? ''));
-    expect(shown[0]).toBe(ASKED);
-    expect(shown[1]).toBe('Go ahead and ship it.');
-    expect(shown[2]).toBeNull();
-    expect(shown[3]).toBe('See the log and retry.ts: the failing screen');
-  });
-
-  test('nothing when an agent started the thread, or the thread is empty, or the message has no words', () => {
-    expect(youAskedOf([agent('I found a flaky upload.'), person('Fix it')])).toBeNull();
-    expect(youAskedOf([])).toBeNull();
-    expect(youAskedOf([person('   ')])).toBeNull();
-  });
-});
 
 const ID = 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ';
 const BODY = [
@@ -110,7 +68,7 @@ afterEach(() => {
   host = null;
 });
 
-function mount(youAsked: string | null, answers = new Map<string, QuestionAnswer>()): [string, QuestionAnswer | null][] {
+function mount(answers = new Map<string, QuestionAnswer>()): [string, QuestionAnswer | null][] {
   const picks: [string, QuestionAnswer | null][] = [];
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -119,7 +77,7 @@ function mount(youAsked: string | null, answers = new Map<string, QuestionAnswer
     root.render(
       <DecisionCard
         decision={decision}
-        body={{ message, projectRoot: '/work/harbor', repo: null, answers, footerFor: () => null, youAsked }}
+        body={{ message, projectRoot: '/work/harbor', repo: null, answers, footerFor: () => null }}
         stamp={null}
         onPick={(key, answer) => picks.push([key, answer])}
         onAction={() => {}}
@@ -137,8 +95,8 @@ function mount(youAsked: string | null, answers = new Map<string, QuestionAnswer
 }
 
 describe.skipIf(!hasDom)("decision mode's card", () => {
-  test('with the thread\'s words but no Goal, no You asked row (the owner, 2026-12-09); Stakes leads, the assumptions sit under Why', () => {
-    mount(ASKED);
+  test('with no Goal, no You asked row (the owner, 2026-12-09); Stakes leads, the assumptions sit under Why', () => {
+    mount();
     const card = host!.querySelector('fieldset[data-question-key]')!;
     expect(card.textContent).not.toContain('You asked');
     expect(card.querySelector('[data-question-part="you-asked"]')).toBeNull();
@@ -147,7 +105,7 @@ describe.skipIf(!hasDom)("decision mode's card", () => {
   });
 
   test('"Not true?" writes its line into the draft note with the real key', () => {
-    const picks = mount(ASKED);
+    const picks = mount();
     const button = host!.querySelectorAll<HTMLButtonElement>('button[data-question-not-true]')[1]!;
     act(() => button.click());
     const [key, answer] = picks.at(-1)!;
