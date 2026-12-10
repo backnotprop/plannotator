@@ -133,6 +133,31 @@ describe('a hand-over that never lands', () => {
     link.dispose()
   })
 
+  test('left out of one poll after the queue moved on, then listed again: still submitted once', async () => {
+    const { host, link, delivered } = world([FIRST])
+    let land: (() => void) | null = null
+    host.submit = async (text) => {
+      host.submits.push(text)
+      if (!land) await new Promise<void>((resolve) => (land = resolve))
+    }
+    const listing = host.onFetch
+    let unlisted = false
+    host.onFetch = (url, body) => (unlisted && url.endsWith(INBOX_BRIDGE_POLL_PATH) ? { status: 200, ok: true, text: JSON.stringify({ commands: [] }) } : listing(url, body))
+    link.start()
+    await ticks(host, 75)
+    expect(submitted(host, FIRST)).toBe(1)
+    unlisted = true
+    await ticks(host, 3)
+    unlisted = false
+    await ticks(host, 10)
+    expect(submitted(host, FIRST)).toBe(1)
+    land!()
+    await ticks(host, 3)
+    expect(delivered).toEqual([FIRST.id])
+    expect(submitted(host, FIRST)).toBe(1)
+    link.dispose()
+  })
+
   test('a laptop sleep or a clock jump is not a minute of idle', async () => {
     const { host, link, delivered } = world([FIRST, SECOND])
     let land: (() => void) | null = null

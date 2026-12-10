@@ -363,6 +363,8 @@ export function createInboxCompose(options: {
       targetLive: !!waitsOn && !stuck && there.askerLive(waitsOn),
       askerEnded: stuck || replacesEndedAsker(asked, there),
       tookOver: takesOver(store, message.thread_id, asked, waitsOn, there),
+      // An earlier reply that session claimed and may still deliver stays with it (never twice).
+      claimAbandoned: live.stuck,
     });
     return json({ message: next, row: store.listRow(next.thread_id) });
   };

@@ -627,6 +627,15 @@ export function transcriptForkedFromOf(output: string, sessionId: string): strin
   return id !== null && id !== sessionId ? id : null
 }
 
+/**
+ * A transcript read's cwd: the transcript's own folder (there, since its size was just read), never the session's
+ * working folder, which may have been removed (a deleted worktree) so the read could not start at all.
+ */
+export function transcriptCwdOf(path: string): { cwd?: string } {
+  const folder = path.replace(/[\\/][^\\/]*$/, '')
+  return folder && folder !== path ? { cwd: folder } : {}
+}
+
 /** Reads, once per session in this process, which session its transcript says it was branched from. */
 export class TranscriptForkedFrom {
   private settled: string[] | null = null
@@ -655,7 +664,7 @@ export class TranscriptForkedFrom {
       const size = await this.host.fileSize(path).catch(() => null)
       if (size === null || size === 0) continue
       const result = await this.host
-        .run(shellArgv('transcript-forked-from', TRANSCRIPT_FORKED_FROM_SCRIPT, 'sh', [path, String(TRANSCRIPT_FORKED_FROM_READ_BYTES)]), { timeoutMs: 5_000 })
+        .run(shellArgv('transcript-forked-from', TRANSCRIPT_FORKED_FROM_SCRIPT, 'sh', [path, String(TRANSCRIPT_FORKED_FROM_READ_BYTES)]), { ...transcriptCwdOf(path), timeoutMs: 5_000 })
         .catch(() => null)
       if (!result || result.exitCode !== 0) {
         this.failures += 1
@@ -1078,7 +1087,9 @@ export class TranscriptContinuedIn {
       ])
       // Never an empty stdin (a host may then leave the shell's own stdin open, and `cat` would wait on it): both
       // scripts skip a blank line.
-      const result = await this.host.run(argv, { stdin: transcriptScanInputOf(known) || '\n', timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS }).catch(() => null)
+      const result = await this.host
+        .run(argv, { cwd: folder, stdin: transcriptScanInputOf(known) || '\n', timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
+        .catch(() => null)
       if (result?.exitCode !== 0) {
         // Failed: what was known stands, and the look counts as one that found nothing new there.
         lookFailures.push(result ? `exit ${result.exitCode}` : 'stopped')
@@ -1145,7 +1156,7 @@ export class TranscriptContinuedIn {
         const appended = seen !== undefined && size > seen.size
         if (!appended && cached) continue
         const result = await this.host
-          .run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [path, appended ? `+${seen.size + 1}` : String(TRANSCRIPT_CONTINUED_IN_READ_BYTES)]), { timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
+          .run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [path, appended ? `+${seen.size + 1}` : String(TRANSCRIPT_CONTINUED_IN_READ_BYTES)]), { ...transcriptCwdOf(path), timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
           .catch(() => null)
         // Failed: read again at the next poll, from the same place.
         if (result?.exitCode !== 0) continue
@@ -1312,7 +1323,8 @@ export class TranscriptTitle {
     if (size < this.offset || size - this.offset > TRANSCRIPT_TITLE_FIRST_READ_BYTES) this.fresh = true
     const start = this.fresh ? Math.max(0, size - TRANSCRIPT_TITLE_FIRST_READ_BYTES) : this.offset
     const length = size - start
-    const result = await this.host.run(shellArgv('transcript-title', TRANSCRIPT_TITLE_SCRIPT, 'sh', [String(start + 1), path, String(length), this.sessionId]), { timeoutMs: 5_000 }).catch(() => null)
+    const argv = shellArgv('transcript-title', TRANSCRIPT_TITLE_SCRIPT, 'sh', [String(start + 1), path, String(length), this.sessionId])
+    const result = await this.host.run(argv, { ...transcriptCwdOf(path), timeoutMs: 5_000 }).catch(() => null)
     const found = result && result.exitCode === 0 ? transcriptTitleOf(result.stdout, this.sessionId, start, length) : null
     if (!found) return this.failed(size)
     const id = transcriptFileIdOf(result!.stdout)
@@ -2374,6 +2386,8 @@ export class InboxLink {
       for (const id of [...this.settled]) if (!(await this.host.exists(this.claimDir(id)))) this.settled.delete(id)
       for (const command of commands) {
         if (this.settled.has(command.id) || this.elsewhere.has(command.id)) continue
+        // Handed to Claude Code and not answered yet: never submitted again, even if a poll left it out meanwhile.
+        if (this.stuckHandovers.has(command.id) || this.held.has(command.id)) continue
         const known = this.pending.get(command.id)
         // A later poll carries `now` once the person pressed Send now: the newest command wins.
         if (known && known.now === command.now) continue
