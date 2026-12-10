@@ -172,6 +172,7 @@ import { assertTestHome } from "./test-home-guard";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDiffSource } from "@plannotator/shared/sem-diff-assets";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import { inboxPlanWindowRefusal } from "@plannotator/core/inbox-actions";
 import { inboxLaunchedWakeOf } from "@plannotator/core/inbox-run-line";
 import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
@@ -183,6 +184,7 @@ import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTi
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
+import { createInboxDontAsk } from "./inbox-dont-ask";
 import { inboxRulesFitError } from "./inbox-rules";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
@@ -277,6 +279,7 @@ import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHom
 import { handleCustomThemesScript, handleFavicon } from "./shared-handlers";
 import { isRegisteredThemeId, pageWithCustomThemes } from "@plannotator/shared/theme-files";
 import { createInboxAttachmentRoutes } from "./inbox-attachments";
+import { checkedAttachmentVerdict, INBOX_APPROVAL_WINDOW_ONLY_TEXT } from "./inbox-attachment-approval";
 import { createInboxLiveSites, type InboxLiveBridgeSources, type InboxLiveSites } from "./inbox-live";
 import type { WebFraming } from "./inbox-web-prototypes";
 import { createInboxImageCapture, inboxMessageImageRoute, type InboxImageCapture } from "./inbox-message-images";
@@ -359,6 +362,8 @@ import { createInboxThreadTags } from "./inbox-thread-tags";
 import { createInboxTagsUsed, inboxTagsUsedIn, isInboxTagUse } from "./inbox-tags-used";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
 import { createInboxProjectTags } from "@plannotator/shared/inbox/project-tags";
+import { createInboxBoardColumnsRoute } from "./inbox-board-columns";
+import { createInboxBoardColumns } from "@plannotator/shared/inbox/board-columns";
 import { createInboxAgentFaces } from "./inbox-agent-faces";
 import { agentIconHeaders, createAgentIcons, createInboxAgentIcons, INBOX_AGENT_ICONS_DIR } from "./inbox-agent-icons";
 import { createInboxIconAnimate } from "./inbox-icon-animate";
@@ -433,6 +438,7 @@ import { createInboxPullLooked, pullLookedSeenOf } from "./inbox-pull-looked";
 import { createInboxGridSeen, gridSeenOf } from "./inbox-grid-seen";
 import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
+import { doneRowDecorator } from "./inbox-done-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
@@ -1009,12 +1015,17 @@ const ERROR_STATUS: Record<string, number> = {
   question_not_found: 404,
   question_revision_conflict: 409,
   question_already_sent: 409,
+  // A plan card's Start or Send back on a plan already answered, or one a newer version replaced (shared/inbox/plan-reply.ts).
+  plan_settled: 409,
+  plan_superseded: 409,
   // Replaced questions: answering one the agent superseded, or superseding
   // an id that names no question of the thread.
   question_superseded: 422,
   invalid_supersedes: 422,
   // A pick on a question a Mark read closed: end that Mark read first (Mark unread, `E`, the toast's Undo).
   question_set_aside: 409,
+  // The Board's columns file was written by a newer Plannotator (shared/inbox/board-columns.ts): never written over.
+  board_columns_newer: 409,
   // Re-ask: every question of that session is answered, picked or closed already.
   nothing_to_reask: 409,
   // Tidy: none of the sessions asked has anything to tidy now (asked a moment ago, or nothing left).
@@ -1064,6 +1075,7 @@ const ERROR_STATUS: Record<string, number> = {
   attachment_not_found: 404,
   attachment_missing: 404,
   attachment_changed_type: 409,
+  attachment_version_changed: 409,
   attachment_not_text: 415,
   attachment_not_image: 415,
   attachment_not_video: 415,
@@ -1397,6 +1409,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const stopImageCopies = makeInboxImageCopiesOnStore();
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
+  /** The Board's columns as the person names them (board-columns.ts): the window's alone, never an agent's. */
+  const boardColumns = createInboxBoardColumns(store);
   /** The person used tags, once and for good (inbox-tags-used.ts): the list's `tags_used`. */
   const tagsUsed = createInboxTagsUsed({ loadConfig: () => loadConfig({ quiet: true }), saveConfig });
   const serverSession = createServerSessionNonce();
@@ -1536,6 +1550,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const gridSeenListeners = new Set<() => void>();
   /** The pinned artifacts changed (inbox-artifact-pins.ts): the windows' streams say `event: artifact-pins`. */
   const artifactPinListeners = new Set<() => void>();
+  /** The Board's columns or a card's column changed (inbox-board-columns.ts): the windows' streams say `event: cards`. */
+  const boardColumnListeners = new Set<() => void>();
   /** A thread's tags changed (inbox-thread-tags.ts): the windows' streams say `event: tags`. */
   const threadTagListeners = new Set<() => void>();
   /** `plannotator inbox --open <thread>`: the thread, and the window (inbox-windows.ts `lastUsed`) that shows it. */
@@ -2501,9 +2517,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const tags = tagsOf.get(row.thread_id);
       return tags ? { ...row, tags } : row;
     };
+    // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
+    const withDone = doneRowDecorator(threadPulls, stepsOn() ? store.allSteps() : null, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
     const allOwn = store
       .listRows()
-      .map((row) => withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now))))))));
+      .map((row) => withDone(withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now)))))))));
     const own = hiddenPulls ? allOwn.filter((row) => !hiddenPulls.out(row)) : allOwn;
     hiddenPulls?.keep();
     if (pullsByThread.size > 0) {
@@ -2773,6 +2791,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(steps ? { steps } : {}),
       initiatives: store.initiatives(),
       initiative_threads: initiativeThreads,
+      // `board_columns` (additive): the person's columns and where they put cards (board-columns.ts); the window's only.
+      board_columns: boardColumns.read(),
     };
   };
 
@@ -4780,6 +4800,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // OpenCode 1 cannot bring a reply back as a turn: its default is the no-wake line.
   const promptWakes = () => ({ "claude-code": true, pi: true, opencode: inboxPluginStatus("opencode", agentEnvironment)?.generation !== "1" });
+  // "Don't ask again" (inbox-dont-ask.ts): the card's tick, the person's own rule and Undo; the agents' add_rule.
+  const dontAsk = createInboxDontAsk({ store, loadConfig, saveRules: saveInboxPromptsChange, refreshNotes: () => agentNotes.refresh(), wakes: promptWakes });
+  mcpContext.dontAsk = dontAsk;
 
   /**
    * What Settings and the connect snippets read. `withStore`: the
@@ -5078,6 +5101,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Windows, and a linked machine that asks (`artifact-pins=1`, as `pins=1`: a pin writes no record).
         const onArtifactPins = () => send(`event: artifact-pins\ndata: {}\n\n`);
         if (windowId || url.searchParams.get("artifact-pins") === "1") artifactPinListeners.add(onArtifactPins);
+        // The Board's columns changed in any window: every window re-reads the Board. Windows only.
+        const onBoardColumns = () => send(`event: cards\ndata: {}\n\n`);
+        if (windowId) boardColumnListeners.add(onBoardColumns);
         // Show a thread (`plannotator inbox --open <thread>`): every tab hears it, only the window it names moves. This computer's windows only.
         const onShow = (threadId: string | null, target: string, page?: string) => send(`event: show\ndata: ${JSON.stringify(page ? { page, window: target } : { thread_id: threadId, window: target })}\n\n`);
         if (windowId && via === "local") showListeners.add(onShow);
@@ -5192,6 +5218,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           gridSeenListeners.delete(onGridSeen);
           threadTagListeners.delete(onThreadTags);
           artifactPinListeners.delete(onArtifactPins);
+          boardColumnListeners.delete(onBoardColumns);
           showListeners.delete(onShow);
           snoozeListeners.delete(onSnoozes);
           threadPullLiveListeners.delete(onThreadPullsLive);
@@ -6958,6 +6985,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Tags on threads (packages/server/inbox-thread-tags.ts).
   const threadTags = createInboxThreadTags({ store, serverSession, readBody: (req) => readBody(req), json });
   const projectTagsRoute = createInboxProjectTagsRoute({ tags: projectTags, serverSession, readBody: (req) => readBody(req), json });
+  const boardColumnsRoute = createInboxBoardColumnsRoute({ columns: boardColumns, serverSession, readBody: (req) => readBody(req), json, onChanged: () => { for (const listener of boardColumnListeners) listener(); } });
   // Pinned artifacts and the Artifacts wall (packages/server/inbox-artifact-pins.ts).
   // Across linked machines with `?machines=1` (inbox-artifacts-merged.ts); `machines` is made further down.
   const farArtifacts = { pinLists: () => machines.artifactPins.pinLists(), walls: (searchOf: (machine: string) => string) => machines.artifactPins.walls(searchOf) };
@@ -9254,7 +9282,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Capabilities on the seam (Plans, inbox-capability.ts): off, or not the owner's window on this computer, its paths are 404 as if absent.
       const capable = await routeInboxCapabilities(capabilities, req, url, { local: via === "local" && !fromDeviceDoor.has(req), crossSite: () => crossSiteCardRead(req), serverSession });
       if (capable) return capable;
-      // Usage totals: the Settings switch, "See what's sent", the window's counters (inbox-usage.ts).
+      // Usage totals: the Settings switch, the window's counters (inbox-usage.ts).
       const usageAnswer = await usage.handle(req, url);
       if (usageAnswer) return usageAnswer;
       // Search: a read route (and the recent searches the window writes on opening a result, counted as a search used).
@@ -9316,6 +9344,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Tags on projects (project-tags.ts): the project's ⋯ → Add tag.
       const projectTagged = await projectTagsRoute(req, url);
       if (projectTagged) return projectTagged;
+      // The Board's columns as the person names them (inbox-board-columns.ts): Edit columns, and a card put in one.
+      const boardColumned = await boardColumnsRoute(req, url);
+      if (boardColumned) return boardColumned;
       // Pinned artifacts and the Artifacts wall (approval "inbox-artifact-stars").
       const artifactPinned = await artifactPins.route(req, url);
       if (artifactPinned) return artifactPinned;
@@ -9405,6 +9436,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // The window's Undo of a delete: the name taken since answers 409 initiative_exists.
         if (body.op === "restore") return json({ initiative: store.restoreInitiative(id) });
         throw new InboxError("validation_error", "op: rename, delete or restore.", { field: "op" });
+      }
+      // The Board's select mode: the person moves several of this Inbox's cards at once, every one or none
+      // (store.moveCards: all checked first, nothing written when one is refused). `moves`: [{ card, column }].
+      if (path === "/api/inbox/cards/move") {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const moves = body.moves;
+        if (!Array.isArray(moves) || moves.length === 0 || moves.length > 1000 || moves.some((m) => !m || typeof m !== "object" || !isInboxId("crd", (m as { card?: unknown }).card))) {
+          throw new InboxError("validation_error", "moves: 1 to 1000 of { card: a crd_ id, column }.", { field: "moves" });
+        }
+        const asked = (moves as { card: string; column?: unknown }[]).map((m) => ({ id: m.card, column: m.column }));
+        return json({ cards: store.moveCards(asked, { kind: "person" }).map((card) => store.cardWire(card)) });
       }
       // The person opened the Board: the look runs through the store's cursor when that Board was read (never back, never ahead).
       if (path === "/api/inbox/cards/seen") {
@@ -9983,7 +10027,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
        * run's serverSession) or a paired device's through the device door (its token already checked).
        */
       const answeredFromWindow = (request: Request, body: Record<string, unknown>, target: InboxMessage | null | undefined): boolean => {
-        if (target?.author.kind !== "agent" || !isInboxPermissionSession(target.author.session)) return true;
+        // A verdict on a file the agent asked to approve is the person's own press too, never an agent's call (#4434).
+        const fileVerdict = body.attachment_verdict !== undefined && body.attachment_verdict !== null;
+        // A plan card's Start or Send back (`plan`) is the person's too: a window's or a paired device's press, never an agent's call.
+        if (!fileVerdict && body.plan === undefined && (target?.author.kind !== "agent" || !isInboxPermissionSession(target.author.session))) return true;
         // A linked machine answers for a press in a window there only (its Inbox checked it), never for an agent's call.
         const door = fromDeviceDoor.get(request);
         if (door) return door.platform !== MACHINE_PLATFORM || door.window;
@@ -10004,7 +10051,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const door = fromDeviceDoor.get(req);
           const from = door?.platform === MACHINE_PLATFORM ? machines.machineOfDevice(door.device_id) : null;
           if (from) return json({ error: `Update Plannotator on ${from.name} to answer from there.`, code: "window_only" }, 403);
-          return json({ error: "A permission prompt is answered in the Inbox window.", code: "window_only" }, 403);
+          // A file verdict says so; a plan's Start or Send back says so; a permission prompt's answer says that.
+          return json({ error: body.attachment_verdict !== undefined && body.attachment_verdict !== null ? INBOX_APPROVAL_WINDOW_ONLY_TEXT : (inboxPlanWindowRefusal(body) ?? "A permission prompt is answered in the Inbox window."), code: "window_only" }, 403);
         }
         switch (messageMatch[2]) {
           case "reopen": {
@@ -10030,6 +10078,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             const tagKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
             // A coordinator's chat (experimental `coordinator`): a tag names the agent to use and goes to no one, so none
             // is read or kept: the words keep the name, and only the coordinator gets the reply (the window sends none).
+            // A verdict on a file: the bytes the person read are the file's, checked before anything is written (a replay answers what it wrote).
+            if (body.attachment_verdict !== undefined && body.attachment_verdict !== null && !(tagKey && store.replyByKey(messageId, tagKey))) {
+              await checkedAttachmentVerdict(store, messageId, body.attachment_verdict);
+            }
             const tagsNew = !(body.tags === undefined || body.tags === null || (tagKey && store.replyByKey(messageId, tagKey)) || inCoordinatorChat(messageId));
             // A far session its computer's agents do not list (that computer restarted since `@` opened) is read there
             // once more: before the check below, so an agent's message written while it is read is not missed.
@@ -10109,10 +10161,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                         throw new InboxError("code_review_off", "Code review is off in this Inbox (Settings → Capabilities); nothing was sent.");
                       })()
                   : {}),
+                // A verdict on a file the agent asked to approve (checked above): any Inbox, any capability.
+                ...(body.attachment_verdict !== undefined && body.attachment_verdict !== null ? { attachment_verdict: body.attachment_verdict } : {}),
                 // The questions the person chose to skip ("Skip them"): only these. The old
                 // `skip_unanswered` flag is ignored (approval "inbox-explicit-skip", 2026-10-21).
                 skip: body.skip,
                 actions: body.actions,
+                // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts); person-only (answeredFromWindow).
+                ...(body.plan !== undefined ? { plan: body.plan } : {}),
                 // The message the reply quotes (approval "inbox-reply-quote"); absent from an older window.
                 ...(body.quote !== undefined ? { quote: body.quote } : {}),
                 // New thread from this message: no #tag read from the words, and no "still open" line under them.
@@ -10259,6 +10315,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Run on a `:::run` block and Save on a `:::secret` block (inbox-run-routes.ts): the person's press only.
       const ran = await runRoutes.route(req, path);
       if (ran) return ran;
+      if (path.endsWith("/dont-ask") && !isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+        return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+      }
+      const dontAskAnswer = await dontAsk.route(req, path, json, readBody);
+      if (dontAskAnswer) return dontAskAnswer;
       // Thread steps (approval "inbox-thread-steps"): a thread's lists with each session's presence (packages/server/inbox-steps.ts).
       const steps = stepsRoute.route(req, path);
       if (steps) return steps;

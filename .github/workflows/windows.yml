@@ -11,6 +11,9 @@ name: Windows
 # as_if_changed plans as if a PR changed those paths).
 
 on:
+  # The heavy run (heavy.yml) calls it, with every other heavy suite: not a
+  # PR, so the gate runs every job.
+  workflow_call:
   workflow_dispatch:
     inputs:
       as_if_changed:

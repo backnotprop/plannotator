@@ -57,7 +57,9 @@ import {
   withInboxActionsSection,
   parseInboxActionBlocks,
   parseInboxDoneRef,
+  inboxPlanWaiting,
 } from "@plannotator/core/inbox-actions";
+import { planPlanReply } from "./plan-reply";
 import {
   inboxId,
   INBOX_ACK_LABEL,
@@ -84,6 +86,7 @@ import {
   type InboxProject,
   type InboxQuestion,
   type InboxQuestionRecord,
+  type InboxDontAsk,
   type InboxReplyDraft,
   type InboxPin,
   type InboxPriorityBefore,
@@ -263,6 +266,7 @@ import {
   type InboxTagLook,
 } from "@plannotator/core/inbox-types";
 import type { InboxReviewVerdictRecord } from "@plannotator/core/inbox-review";
+import { INBOX_APPROVAL_CHANGED_TEXT, inboxApprovalFacts, inboxApprovalWaits, type InboxApprovalFact, type InboxAttachmentVerdictRecord } from "@plannotator/core/inbox-review";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import { personWords } from "./person-words";
 import { checkAgentRenameName, checkAgentRenameSubject } from "./agent-rename-check";
@@ -271,6 +275,7 @@ import type { InboxLog, InboxLogFactory } from "./store-log/log";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
+import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 import { GHOST_WORDS, threadGhostMembers } from "./ghost-thread";
 
 /** The local person, the only picker on a local Inbox. */
@@ -504,6 +509,18 @@ export interface InboxReplyInput {
    * how many of the review's comments the reply carries.
    */
   review_verdict?: unknown;
+  /**
+   * The person's verdict on a file the agent asked to approve (`needs_approval`), from the file's header:
+   * `{ attachment_id, sha256, verdict }`. Only on a reply to that file's message, while it waits; the server takes it
+   * only from the person's window, phone or linked computer, after checking the bytes (inbox-attachment-approval.ts).
+   */
+  attachment_verdict?: unknown;
+  /**
+   * The person's answer to an agent's `:::plan` (shared/inbox/plan-reply.ts): `{ outcome: "start" | "send_back" |
+   * "start_anyway", message_id? }`, `message_id` the plan's message (this reply's target, or an earlier message of its
+   * session; the target when absent). Kept on the reply as `plan_result`, with a lead line first.
+   */
+  plan?: unknown;
 }
 
 /** The person's Re-ask (approval "inbox-reask"): ask the agent for its open questions again, in one message. */
@@ -2579,6 +2596,28 @@ export class InboxStore {
     };
   }
 
+  /** The files of a thread an agent asked to approve, each with its latest verdict (core `inboxApprovalFacts`). */
+  approvalFacts(threadId: string): InboxApprovalFact[] {
+    return inboxApprovalFacts(this.threadMessages(threadId));
+  }
+
+  /**
+   * A gated file still waits on the person: no verdict, no newer version, its message not taken back, not closed by
+   * the archive, and no Mark read after it (the guided review's rule, `guideUnanswered`: the Mark read sets it aside
+   * as it does an open question, until its Undo). Its Approve stays on the file; only the wait ends.
+   */
+  approvalOpen(fact: InboxApprovalFact): boolean {
+    const message = this.messages.get(fact.message_id);
+    if (!inboxApprovalWaits(fact) || !message || message.taken_back_at || this.closedByArchive(message)) return false;
+    const readSeq = this.messages.get(message.thread_id)?.person_read_seq ?? 0;
+    return (this.messageSeq.get(message.id) ?? 0) > readSeq;
+  }
+
+  /** The files that wait on the person's verdict (`approvalOpen`). */
+  approvalsWaiting(threadId: string): number {
+    return this.approvalFacts(threadId).filter((fact) => this.approvalOpen(fact)).length;
+  }
+
   threadSummary(threadId: string): InboxThreadSummary | null {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId || root.taken_back_at) return null;
@@ -2589,6 +2628,9 @@ export class InboxStore {
     // The Inbox's own notes are not the person's reply: the last word is the last other message's.
     const lastWord = lastNonNote(messages) ?? root;
     const questions = messages.flatMap((m) => this.questionsOf(m.id));
+    // A file the agent asked to approve waits as an open question does (counted in `open`, named in `approvals`).
+    const approvals = this.approvalsWaiting(threadId);
+    const summary = summarizeInboxQuestions(questions);
     return {
       thread_id: threadId,
       project_id: root.project_id,
@@ -2599,7 +2641,7 @@ export class InboxStore {
       last_author: last.author.kind,
       message_count: messages.length,
       resolved_at: root.resolved_at,
-      questions: summarizeInboxQuestions(questions),
+      questions: approvals > 0 ? { ...summary, open: summary.open + approvals, approvals } : summary,
       // A standing Mark read means nothing here waits on the person.
       waiting_on_person: root.resolved_at === null && lastWord.author.kind === "agent" && this.readAt(root, messages) === null,
     };
@@ -2828,6 +2870,8 @@ export class InboxStore {
       guide: messages.some((m) => m.guide != null),
       ...(messages.filter((m) => m.guide != null).at(-1)?.guide?.walkthrough ? { guide_walkthrough: true } : {}),
       ...(guideUnanswered ? { guide_unanswered: true as const } : {}),
+      // An agent's plan waits for Start or Send back (core inbox-plan-block.ts): Waiting on you, as an open question.
+      ...((root.resolved_at === null || backFromArchive) && inboxPlanWaiting(messages, isInboxNote) ? { plan_waiting: true as const } : {}),
       last_agent_at: lastAgentAt,
       ...(root.started_by_person && root.to ? { addressee: { host: root.to.host, session: root.to.session } } : {}),
       // One session too when a script's post started the thread (`inboxScriptAuthor`; it has no session of its own):
@@ -4169,18 +4213,20 @@ export class InboxStore {
    * `run_note` (the Inbox's words, not the person's: never their "last sent"). The caller makes sure it never carries
    * a secret's value.
    */
-  appendPersonNote(messageId: string, body: string): InboxMessage {
+  appendPersonNote(messageId: string, body: string | ((id: string) => string)): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     const at = this.stamp();
+    const id = inboxId("msg");
     const note: InboxMessage = {
-      id: inboxId("msg"),
+      id,
       project_id: message.project_id,
       thread_id: message.thread_id,
       reply_to: message.id,
       author: { kind: "person" },
       subject: null,
-      body,
+      // A note that names itself ("Don't ask again" asks the agent to answer it by its id).
+      body: typeof body === "string" ? body : body(id),
       created_at: at,
       resolved_at: null,
       idempotency_key: null,
@@ -4188,6 +4234,29 @@ export class InboxStore {
     };
     this.appendMessage(note, at);
     return note;
+  }
+
+  /**
+   * "Don't ask again" on a question (core `InboxDontAsk`; server inbox-dont-ask.ts): the record written with only
+   * `dont_ask` changed, its revision kept, so a sent answer stays sent. Null takes the tick away.
+   */
+  setDontAsk(messageId: string, key: string, next: InboxDontAsk | null): InboxQuestion {
+    const record = this.questions.get(`${messageId}/${key}`);
+    if (!record || record.kind === "action") throw new InboxError("question_not_found", `No question ${messageId}/${key}.`);
+    const written: InboxQuestionRecord = { ...record, dont_ask: next };
+    this.appendQuestion(written, this.stamp());
+    return this.questionWire(written);
+  }
+
+  /** The questions whose "Don't ask again" the person's reply (or note) `replyId` told an agent about. */
+  dontAskTold(replyId: string): { record: InboxQuestionRecord; asker: InboxMessage }[] {
+    const reply = this.messages.get(replyId);
+    if (!reply || reply.author.kind !== "person" || reply.taken_back_at) return [];
+    return this.threadMessages(reply.thread_id).flatMap((asker) =>
+      this.questionRecords(asker.id)
+        .filter((record) => record.dont_ask?.reply_id === replyId)
+        .map((record) => ({ record, asker })),
+    );
   }
 
   /**
@@ -5995,14 +6064,15 @@ export class InboxStore {
     const plan = this.planAnswers(message, entries, "pick", undefined, options);
     const at = this.stamp();
     for (const { record, answer } of plan) {
+      // A "Don't ask again" tick waiting on the answer goes with it when the answer becomes a skip or none.
       this.appendQuestion(
-        {
+        withDontAskAnswer({
           ...record,
           answer: answer ?? null,
           revision: record.revision + 1,
           picked_by: answer ? INBOX_PERSON : null,
           picked_at: answer ? at : null,
-        },
+        }),
         at,
       );
     }
@@ -6085,13 +6155,17 @@ export class InboxStore {
     const skips = listed.filter((r) => !planned.has(r.id) && inboxQuestionState(r, false) === "open");
     const attachments = input.attachments ?? [];
     const verdict = this.planReviewVerdict(message, input.review_verdict, carried);
+    const fileVerdict = this.planAttachmentVerdict(message, input.attachment_verdict, carried);
     // The reviews whose comments this reply carries (code review in the Inbox): marked on the reply, whichever
     // message it answers (a Send puts guide comments on the thread's newest agent message), so the window can
     // tell a review happened in this thread (`inboxThreadHadReview`).
     const reviewCommentsOf = [...new Set(carried.filter((record) => !!record.guide && this.messages.get(record.message_id)?.guide?.review).map((record) => record.message_id))];
     // The action items whose Done or Can't do it waits in the draft go with this Send (approval "inbox-action-items-in-reply").
     const stagedActions = this.planStagedActions(message, input.actions);
-    if (plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
+    // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts): checked before anything is written. The
+    // plan is the message `plan.message_id` names: the reply may answer a later message of the plan's session.
+    const planReply = planPlanReply({ raw: input.plan, message, thread: this.threadMessages(message.thread_id), carried, carriesWords: words.trim() !== "" || feedback !== "", stepsOf: (session) => this.stepsOf(message.thread_id, session), to: input.handoff?.to ?? input.to });
+    if (!planReply && plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
       // A Send meant only to skip, whose questions closed meanwhile
       // (answered, replaced, a Mark read), or only to carry action items that left the draft meanwhile
       // (taken back, sent from another window, the agent saw it done with no note): nothing to write, not a refusal.
@@ -6132,7 +6206,7 @@ export class InboxStore {
     const actionsSent = stagedActions.map(
       (record) => ({ ...record, sent_revision: record.revision, sent_reply_id: replyId }) satisfies InboxQuestionRecord,
     );
-    const updated = [...answered, ...skipped];
+    const updated = withDontAskSent([...answered, ...skipped], replyId);
     // Every message the reply answers questions on (the reply's own first
     // when it has none), in thread order, for the answers section.
     const order = this.threadMessages(message.thread_id).map((m) => m.id);
@@ -6174,13 +6248,14 @@ export class InboxStore {
     const replyParts = { questions: [], sent: [], earlier: [], messages: groups, replyTo: message.id, words: quotedWords, stillOpen };
     const replyBody = composeInboxReplyBody(replyParts);
     const actionsSection = this.stagedActionsSection(message, actionsSent, stillOpen);
-    const body = [withInboxActionsSection(replyBody, actionsSection), feedback]
+    // "Don't ask again" (shared/inbox/dont-ask.ts): last, so nothing the store wrote above moves.
+    const body = [planReply?.lead ?? "", withInboxActionsSection(replyBody, actionsSection), feedback, inboxDontAskParagraph(updated, replyId)]
       .filter((part) => part !== "")
       .join("\n\n");
     // Where the store wrote the still-open sentence: a wake may leave out that paragraph, never one the person typed.
     const composed = inboxReplyStillOpenOf(replyParts);
     const opened = withInboxActionsSection(composed.head, actionsSection.split("\n\n")[0] ?? "");
-    const stillOpenAt = opened === "" ? 0 : opened.length + 2;
+    const stillOpenAt = (planReply ? planReply.lead.length + 2 : 0) + (opened === "" ? 0 : opened.length + 2);
 
     // The questions first, so whoever reads the reply finds them already sent.
     // If any of these writes fails, the questions written so far are put back
@@ -6226,6 +6301,8 @@ export class InboxStore {
         ? { handoff: { from: handoff.from ? { host: handoff.from.host, session: handoff.from.session } : null, ...(handoff.label ? { label: handoff.label } : {}), at } }
         : {}),
       ...(verdict ? { review_verdict: verdict } : {}),
+      ...(fileVerdict ? { attachment_verdict: fileVerdict } : {}),
+      ...(planReply ? { plan_result: { ...planReply.result, at } } : {}),
       ...(viewing ? { viewing } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),
@@ -6256,6 +6333,8 @@ export class InboxStore {
       throw error;
     }
     this.endSnooze(message.thread_id);
+    // Start: the plan's steps become the checklist of the agent the reply goes to (all todo; it marks them as it works).
+    if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: planReply.agent, steps: planReply.checklist });
     // The person's words as typed: never the picks, the action items or the feedback the Send adds.
     if (input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
     return { reply, questions: this.questionsOf(message.id), replayed: false };
@@ -6324,6 +6403,29 @@ export class InboxStore {
       ...(page ? { page } : {}),
       ...(input.as_sent === true ? { as_sent: true as const } : {}),
     };
+  }
+
+  /**
+   * A reply's verdict on a file the agent asked to approve (`attachment_verdict`), checked: only on a reply to that
+   * file's message, while it waits. Counts the file's comments the reply carries. Undefined without one. A Mark read
+   * does not stop it: the person can still approve after setting the wait aside.
+   */
+  private planAttachmentVerdict(message: InboxMessage, raw: unknown, carried: readonly InboxAnnotationRecord[]): InboxAttachmentVerdictRecord | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    const refuse = (text: string): never => {
+      throw new InboxError("validation_error", `attachment_verdict: ${text}`, { field: "attachment_verdict" });
+    };
+    if (typeof raw !== "object" || Array.isArray(raw)) return refuse("{ attachment_id, sha256, verdict }.");
+    const { attachment_id: id, sha256, verdict } = raw as Record<string, unknown>;
+    if (verdict !== "approved" && verdict !== "changes_requested") return refuse('verdict: "approved" or "changes_requested".');
+    if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) return refuse("sha256: the digest of the bytes read.");
+    const fact = this.approvalFacts(message.thread_id).find((f) => f.attachment_id === id && f.message_id === message.id);
+    if (!fact) return refuse("this message asks no approval of that file.");
+    // A newer version came while the person read this one: they read what the window says of a changed file.
+    if (fact.newer) throw new InboxError("attachment_version_changed", INBOX_APPROVAL_CHANGED_TEXT, { field: "attachment_verdict" });
+    if (!inboxApprovalWaits(fact) || this.closedByArchive(message)) return refuse(`${fact.name} no longer waits for approval.`);
+    const comments = carried.filter((record) => record.attachment_id === fact.attachment_id).length;
+    return { attachment_id: fact.attachment_id, sha256, verdict, comments };
   }
 
   /**
@@ -6437,19 +6539,22 @@ export class InboxStore {
 
     const replyId = inboxId("msg");
     const at = this.stamp();
-    // The picks go with the note, as a Send would send them.
-    const answered = picked.map(
-      (record) => ({ ...record, sent_revision: record.revision, sent_reply_id: replyId }) satisfies InboxQuestionRecord,
-    );
     const to = input.to ?? undefined;
     // Sent to another session because the one that asked ended: the note says whose questions they are.
     const redirected = to && asker && to.session !== asker.session;
-    const body = composeInboxReaskBody({
+    // The picks go with the note, as a Send would send them, "Don't ask again" ticks with them. Only the session that
+    // asked can save their rule (`add_rule`): a redirected note asks for none, and the ticks waiting on it go.
+    const sentPicks = picked.map((record) => ({ ...record, sent_revision: record.revision, sent_reply_id: replyId }) satisfies InboxQuestionRecord);
+    const answered = redirected
+      ? sentPicks.map((record) => (record.dont_ask && record.dont_ask.reply_id === null && !record.dont_ask.rule ? { ...record, dont_ask: null } : record))
+      : withDontAskSent(sentPicks, replyId);
+    const reaskBody = composeInboxReaskBody({
       reask: open,
       answered: picked.map((record) => ({ record, answer: record.answer as QuestionAnswer })),
       noteId: replyId,
       askedBy: redirected ? (INBOX_HOST_NAMES[asker.host ?? ""] ?? "agent") : null,
     });
+    const body = [reaskBody, redirected ? "" : inboxDontAskParagraph(answered, replyId)].filter((part) => part !== "").join("\n\n");
     const note: InboxMessage = {
       id: replyId,
       project_id: message.project_id,
@@ -8451,6 +8556,15 @@ export class InboxStore {
         if (live?.sent_reply_id === message.id) this.restoreQuestion(this.unsentByTakeBack(live));
       }
     }
+    // The Inbox's own "Don't ask again" note on a sent answer (`appendPersonNote`): the tick it told goes with it, so
+    // the card never stays ticked with no agent asked. A rule the person wrote stays (the line is in their rules).
+    if (message.run_note) {
+      for (const record of [...this.questions.values()]) {
+        const told = record.dont_ask;
+        if (told?.reply_id !== message.id || record.sent_reply_id === message.id || told.rule?.by === "agent") continue;
+        this.appendQuestion({ ...record, dont_ask: told.rule ? { ...told, reply_id: null } : null }, at);
+      }
+    }
     return taken;
   }
 
@@ -9937,7 +10051,9 @@ export class InboxStore {
     const project = this.projectsById.get(prev.project_id);
     if (!project) return null;
     const at = this.now().toISOString();
-    const record: InboxThreadPull = { ...prev, state: read.state, title, base, head, read_at: read.read_at ?? at };
+    // A merged or closed PR keeps the time it ended: a later title or branch change does not move it (the Done pile's end).
+    const ended = prev.state === read.state && (prev.state === "merged" || prev.state === "closed") && prev.read_at !== null;
+    const record: InboxThreadPull = { ...prev, state: read.state, title, base, head, read_at: ended ? prev.read_at : (read.read_at ?? at) };
     this.write(project, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "thread_pull", id: record.id, record });
     return record;
   }
@@ -10864,6 +10980,31 @@ export class InboxStore {
     const tagged = added.length > 0 && this.cardWire(next).initiative === null ? this.threadTaggedInitiative(added) : null;
     if (tagged) return this.setCardInitiative(id, tagged, { kind: "person" });
     return next;
+  }
+
+  /**
+   * The person's bulk move (the Board's select mode, `POST /api/inbox/cards/move`): every card to its column, or
+   * none. Every move is checked before anything is written: the card is here, its project too, the column is one
+   * `updateCard` takes from the person (any but Cancelled, which takes a card's own reason), and no card is named
+   * twice. One refused refuses them all, with nothing written. Then, in this one call with nothing awaited between,
+   * each card that changes column is written as `updateCard` writes a person's move; a card already in its column is
+   * left as it is (no line). Answers every card named, as it is now, in the order asked.
+   */
+  moveCards(moves: readonly { id: unknown; column: unknown }[], by: InboxAuthor): InboxCard[] {
+    if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person moves cards together.");
+    if (moves.length === 0) throw new InboxError("validation_error", "moves: at least one card.", { field: "moves" });
+    const named = new Set<string>();
+    const planned = moves.map(({ id, column }) => {
+      const card = typeof id === "string" ? this.cards.get(id) : undefined;
+      if (!card) throw new InboxError("card_not_found", `No card ${String(id)}.`);
+      if (named.has(card.id)) throw new InboxError("validation_error", `Card ${card.id} is named twice.`, { field: "moves" });
+      named.add(card.id);
+      if (!this.projectsById.has(card.project_id)) throw new InboxError("project_not_found", `No project ${card.project_id}.`);
+      const to = this.cardColumn(column);
+      if (to === "dropped") throw new InboxError("validation_error", "column: a card is cancelled on its own, with its reason.", { field: "column" });
+      return { card, to };
+    });
+    return planned.map(({ card, to }) => (card.column === to ? card : this.updateCard(card.id, { by, column: to })));
   }
 
   /**

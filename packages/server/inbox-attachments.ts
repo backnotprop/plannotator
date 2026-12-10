@@ -61,6 +61,7 @@ import { parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { deleteOldArchived, oldArchivedPreview } from "./inbox-old-archived";
 import { createHtmlAssetRegistry } from "./html-assets";
+import { listingHash, withApprovalStates } from "./inbox-attachment-approval";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 
 const JSON_HEADERS = {
@@ -344,8 +345,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const comments = store.threadAnnotationLists(threadId);
       return json({
         serverSession,
-        // A changed large file is judged by its stat here and hashed when it is opened.
-        attachments: await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
+        // A changed large file is judged by its stat here and hashed when it is opened; a file the agent asked to
+        // approve is hashed in full, and says where it stands (inbox-attachment-approval.ts).
+        attachments: withApprovalStates(store, threadId, await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: listingHash(attachment) })))),
         // The images the messages show, captured as files (additive: a reader that does not know it draws nothing extra).
         inline_images: await Promise.all(store.threadInlineImages(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
         annotations: comments.pending,
@@ -387,11 +389,15 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const { attachment, message } = attachmentOf(view[1]!);
       if (!isInboxTextKind(attachment.kind)) throw notText(attachment);
       const version = versionOf(url);
-      const text = (await readVersion(store, attachment, version)).toString("utf8");
+      const read = await readInboxAttachmentText(store.dir, attachment, version);
+      if (!read.ok) throw new InboxError(read.code, read.message);
+      const text = read.bytes.toString("utf8");
       return json({
         serverSession,
         attachment: await inboxAttachmentState(attachment, message.id),
         version: version === "sent" ? attachment.sent_sha256 : INBOX_ANNOTATION_CURRENT,
+        // The digest of exactly these bytes: a verdict on the file names what the person read (#4434).
+        content_sha256: read.sha256,
         text,
         // The page as annotate serves it: a <base href> at its own folder's asset route.
         html: attachment.kind === "html" ? htmlAssets.rewriteHtml(text, attachment.path, isInboxCloudAuthor(message.author)) : null,

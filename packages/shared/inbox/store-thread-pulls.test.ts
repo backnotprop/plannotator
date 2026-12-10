@@ -154,6 +154,19 @@ describe("a thread's PRs", () => {
     expect(store.threadPullEvents(thread)).toHaveLength(1);
   });
 
+  test("a merged PR keeps the time it ended when its title or branch changes later; a reopen moves it", () => {
+    const { store, thread, advance, iso } = world();
+    store.changeThreadPulls({ thread_id: thread, add: refs("o/r#1"), by: BY_AGENT });
+    store.setThreadPullState(thread, "github.com/o/r#1", { state: "merged", title: "Retries", base: "main", head: "retries" });
+    const mergedAt = iso();
+    advance(3 * 24 * 60 * 60_000);
+    const renamed = store.setThreadPullState(thread, "github.com/o/r#1", { state: "merged", title: "Invoice retries", base: "main", head: "retries-v2" });
+    expect(renamed?.title).toBe("Invoice retries");
+    expect(renamed?.read_at).toBe(mergedAt);
+    advance(60_000);
+    expect(store.setThreadPullState(thread, "github.com/o/r#1", { state: "open", title: "Invoice retries", base: "main", head: "retries-v2" })?.read_at).toBe(iso());
+  });
+
   test("remove all takes off what was there; the PRs read back after a restart; the seq floor rises", () => {
     const { store, thread, dir, open } = world();
     store.changeThreadPulls({ thread_id: thread, add: refs("o/r#1", "acme/platform/api!61"), by: BY_AGENT });

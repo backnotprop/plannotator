@@ -1,16 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
 import {
   INBOX_CARD_COLUMN_LABELS,
-  INBOX_CARD_LIVE_COLUMNS,
   INBOX_SECTIONS,
   inboxAgentName,
   inboxCardLinkLabel,
   inboxCardRefIsLinkOnly,
   inboxCardRefsOf,
   inboxSectionWaitsOnPerson,
-  type InboxCardColumn,
   type InboxCardHistoryEntry,
   type InboxCardPriority,
   type InboxCardRef,
@@ -33,7 +31,8 @@ import { OnceButton } from './OnceButton';
 import { RefMarkIcon } from './RefMark';
 import { CardInitiativeMenu } from './BoardFilter';
 import { CardPriorityMenu } from './PriorityMark';
-import { cardAge, cardFoot, cardYou, columnChoices, historyWords, refState, sentTo, youThread } from './model';
+import { cardAge, cardFoot, cardYou, columnChoiceGroups, columnChoices, historyWords, refState, sentTo, youThread, type ColumnChoice } from './model';
+import { useBoardLayout } from './boardColumns';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 export interface CardPanelProps {
@@ -54,7 +53,8 @@ export interface CardPanelProps {
   phone: boolean;
   now: number;
   onClose: () => void;
-  onColumn: (column: InboxCardColumn) => void;
+  /** One of the person's Board columns picked from the Move menu: its id. */
+  onColumn: (lane: string) => void;
   onShip: () => void;
   onRestore: () => unknown;
   /** `fromMenu`: the reason field was opened by Drop… on the card's right-click menu (and not closed since). */
@@ -453,19 +453,29 @@ export function CardPanel(props: CardPanelProps) {
 }
 
 /** The card's column, as a Move menu: the live lanes (its own checked), then Done; Restore when it is Cancelled. */
-function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; sent: boolean; onColumn: (column: InboxCardColumn) => void; onRestore: () => void }) {
+function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; sent: boolean; onColumn: (lane: string) => void; onRestore: () => void }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
-  const choices = columnChoices(card);
+  const layout = useBoardLayout();
+  const choices = columnChoices(card, layout);
   const aside = card.column === 'dropped';
-  const lanes = INBOX_CARD_LIVE_COLUMNS.length;
+  // The card's own column (its state's name while it is Cancelled or an old Done, off the lanes).
+  const own = layout.laneOf(card);
+  const name = card.column === 'dropped' || !own ? INBOX_CARD_COLUMN_LABELS[card.column] : own.name;
+  const radio = (choice: ColumnChoice) => (
+    <Menu.RadioItem key={choice.lane} value={choice.lane} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.lane}>
+      <StatusMark column={choice.column} tone={choice.color} size={15} />
+      {choice.label}
+      {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
+    </Menu.RadioItem>
+  );
   return (
     <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
-      <Menu.Trigger ref={trigger} className="ib-crdp-col" aria-label={`Column: ${INBOX_CARD_COLUMN_LABELS[card.column]}${sent ? ', sent' : ''}. Move`} data-card-column={card.column}>
-        <StatusMark column={card.column} />
-        <b className="ib-crdp-col-l">{INBOX_CARD_COLUMN_LABELS[card.column]}</b>
+      <Menu.Trigger ref={trigger} className="ib-crdp-col" aria-label={`Column: ${name}${sent ? ', sent' : ''}. Move`} data-card-column={card.column}>
+        <StatusMark column={card.column} tone={card.column === 'dropped' ? undefined : own?.color} />
+        <b className="ib-crdp-col-l">{name}</b>
         {sent && <span className="ib-crdp-colsent">· sent</span>}
         <Icon name="chevD" size={14} />
       </Menu.Trigger>
@@ -482,21 +492,12 @@ function ColumnMenu({ card, sent, onColumn, onRestore }: { card: InboxCardWire; 
               </>
             )}
             {/* One choice, so radio items: a screen reader hears the card's column as checked. */}
-            <Menu.RadioGroup value={card.column} onValueChange={(value: InboxCardColumn) => value !== card.column && onColumn(value)} aria-label="Column">
-              {choices.slice(0, lanes).map((choice) => (
-                <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
-                  <StatusMark column={choice.column} size={15} />
-                  {choice.label}
-                  {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
-                </Menu.RadioItem>
-              ))}
-              <Menu.Separator className="ib-pm-sep" />
-              {choices.slice(lanes).map((choice) => (
-                <Menu.RadioItem key={choice.column} value={choice.column} closeOnClick className="ib-pmi" label={choice.label} data-card-move-to={choice.column}>
-                  <StatusMark column={choice.column} size={15} />
-                  {choice.label}
-                  {choice.current && <Icon name="check" size={15} className="ib-pmi-check" />}
-                </Menu.RadioItem>
+            <Menu.RadioGroup value={own?.id ?? card.column} onValueChange={(value: string) => value !== (own?.id ?? card.column) && onColumn(value)} aria-label="Column">
+              {columnChoiceGroups(choices).map((group, at) => (
+                <Fragment key={at}>
+                  {at > 0 && <Menu.Separator className="ib-pm-sep" />}
+                  {group.map(radio)}
+                </Fragment>
               ))}
             </Menu.RadioGroup>
           </Menu.Popup>

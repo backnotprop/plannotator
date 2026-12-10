@@ -9,7 +9,7 @@ import type { InboxCloudAgentView, InboxCloudPreset, InboxCloudSetup } from '@pl
 import type { InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { inboxCommentPicture, type DecisionDataSummary, type InboxActionOutcome, type InboxAgentFaceChange, type InboxComposeSession, type InboxPriorityBefore, type InboxPullAsk, type InboxPullRiskAuto, type InboxFileContents, type InboxPullDetailsAnswer, type InboxPullDiffAnswer, type InboxPullDiffScope, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewsAnswer, type InboxTidyPlan, type InboxTidyRun, type InboxActivityModel } from '@plannotator/core/inbox-types';
 import type { FaviconStyle } from '@plannotator/core/favicon';
-import type { InboxShowMeTarget } from '@plannotator/core/inbox-review';
+import type { InboxAttachmentVerdictReply, InboxAttachmentViewDigest, InboxShowMeTarget } from '@plannotator/core/inbox-review';
 import type { SystemSetup, SystemSetupAnswer, SystemSetupInput } from '@plannotator/core/inbox-system-setup';
 import type { SystemDrawingAnswer, SystemProjectsAnswer, SystemPullsAnswer } from '@plannotator/core/inbox-system';
 import type { SystemModel } from '@plannotator/system';
@@ -1397,7 +1397,7 @@ export const inboxApi = {
   },
   reply: (
     messageId: string,
-    input: {
+    input: InboxAttachmentVerdictReply & {
       idempotency_key: string;
       words: string;
       /** The picks this reply sends; one on another message of the same session names it (`message_id`). */
@@ -1434,7 +1434,7 @@ export const inboxApi = {
        */
       quote?: { of: string; words?: string; time?: string };
       /** The answer carries the thread as a read of it would (`thread_read`): the Send's last reply asks, and reads nothing after. */
-      with_thread?: boolean; /** New thread from this message: no #tag read, no still-open line, no length noted. */ author_only?: boolean; /** A skill emoji pressed: drawn as a reply whose words are "🦃 /bro" (thread/skillReaction.ts). */ skill_reaction?: { emoji: string; skill: string };
+      with_thread?: boolean; /** New thread from this message: no #tag read, no still-open line, no length noted. */ author_only?: boolean; /** A skill emoji pressed: drawn as a reply whose words are "🦃 /bro" (thread/skillReaction.ts). */ skill_reaction?: { emoji: string; skill: string }; /** Start / Send back on the agent's plan card (plan/PlanCard.tsx): `message_id` the plan's message. */ plan?: { outcome: 'start' | 'send_back' | 'start_anyway'; message_id?: string };
     },
   ) =>
     // To another machine: the newest seq the person saw there rides along (rule 11), and a reply its Inbox has not
@@ -2067,7 +2067,7 @@ export interface AttachmentsModel {
 }
 
 /** One version of a file: its text, and for HTML the page as annotate serves it. */
-export interface AttachmentView {
+export interface AttachmentView extends InboxAttachmentViewDigest {
   serverSession: string;
   attachment: InboxAttachmentState;
   /** "current" or the sent version's sha256: the key annotations are stored under. */

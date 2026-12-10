@@ -84,7 +84,7 @@ import { inboxUrgencyOf } from "./inbox-questions";
 export type InboxSectionFacts = Pick<
   InboxListRow,
   "resolved_at" | "questions" | "answered_not_sent" | "sent" | "unseen"
-> & { read_at?: string | null; back_from_archive?: boolean; reask_pending?: boolean; unsent?: InboxRowUnsent | null; guide_unanswered?: boolean };
+> & { read_at?: string | null; back_from_archive?: boolean; reask_pending?: boolean; unsent?: InboxRowUnsent | null; guide_unanswered?: boolean; plan_waiting?: boolean };
 
 export { inboxHasUnsent };
 
@@ -110,6 +110,8 @@ export function inboxSectionOf(row: InboxSectionFacts): (typeof INBOX_LOCAL_SECT
     const urgency = inboxUrgencyOf(row.questions);
     return urgency === 0 ? "stopped" : urgency === 1 ? "holding" : "waiting";
   }
+  // An agent's plan waits for Start or Send back (core inbox-plan-block.ts): as an open question would.
+  if (row.plan_waiting === true) return "waiting";
   if (row.answered_not_sent) return "new";
   if (row.sent !== null && row.sent.checked_at === null) return "sent";
   if (row.unseen > 0) return "new";

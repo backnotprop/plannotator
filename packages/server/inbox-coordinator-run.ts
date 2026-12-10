@@ -300,7 +300,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
 
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
     const agent = ask.agent ?? coordinatorSettings(c).starts_with ?? undefined;
-    // The fixed kinds, and Antigravity only while New message offers it (its testing switch): read per start.
+    // The fixed kinds, and Antigravity only while New message offers it (unless its off switch is set): read per start.
     const startable = coordinatorStartAgents((kind) => deps.offered?.(kind) === true);
     if (!agent) throw bad("agent", `which agent to start: ${startable.join(", ")}.`);
     if (!startable.includes(agent)) throw bad("agent", `one of ${startable.join(", ")}.`);

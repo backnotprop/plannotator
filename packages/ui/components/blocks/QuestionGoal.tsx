@@ -72,7 +72,8 @@ export function QuestionAssumptions({
               <span className="inline-flex h-[18px] w-3 select-none items-center text-muted-foreground" aria-hidden="true">
                 <QuestionIcon name="Question" size={12} />
               </span>
-              <span className="min-w-0" data-question-assumption-words="">
+              {/* The assumption's words set the direction (`dir="auto"`: Hebrew or Arabic from the right); the icon column does not move. */}
+              <span className="min-w-0" dir="auto" data-question-assumption-words="">
                 <span id={textId} className={marked ? 'text-foreground line-through decoration-destructive/60' : 'text-muted-foreground'}>
                   {inline(assumption)}
                 </span>
