@@ -77,8 +77,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     'PLANNOTATOR_INBOX_CONNECT=0',
     'PLANNOTATOR_UPDATE_CHECK=0',
     'NO_ANON_PING=1',
-    'NO_BROWSER=1',
-    `PLANNOTATOR_BROWSER="${NO_BROWSER}"`,
+    'PLANNOTATOR_BROWSER="' + NO_BROWSER + '"',
   ].join(' ');
   const start = script(
     join(root, 'boxd-start'),

@@ -211,6 +211,7 @@ export function createInboxOwnStarts(options: {
         stdin: new Blob([message]),
         stdout: "ignore",
         stderr: "pipe",
+        windowsHide: true,
       });
     } catch {
       endPairing(record);
@@ -258,7 +259,7 @@ export function createInboxOwnStarts(options: {
     const run = (async () => {
       try {
         const env = ownStartEnv(varsOf(record, null, null));
-        const child = Bun.spawn(argv, { cwd: cwdOf(record), env, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+        const child = Bun.spawn(argv, { cwd: cwdOf(record), env, stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
         const timer = setTimeout(() => killWithGrace(child, grace), 60_000);
         await child.exited;
         clearTimeout(timer);
