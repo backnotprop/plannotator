@@ -373,10 +373,22 @@ export const INBOX_THREAD_RULE = "One thread per work stream, unless the person 
  * over-specify it; instructions to a model are kept to the spirit. Fixed
  * text, one wording everywhere: the agent tool's lead, the Inbox's server
  * instructions, the reminder, the note, `plannotator inbox --help` and the
- * skill (tests/inbox-guidance-parity.test.ts).
+ * skill (tests/inbox-guidance-parity.test.ts). Reworded by the owner on
+ * 2026-12-09 (still no ban on progress): say it succinctly and high level,
+ * since the person's attention is limited, and keep the checklist current.
+ * The checklist sentence goes only where `steps` is offered (not while code
+ * review only): `inboxFollowThroughRule`.
  */
-export const INBOX_FOLLOW_THROUGH_RULE =
-  "Be proactive about Inbox updates and about replying to the person through the Inbox when you think they would want you to. Don't withhold important updates or decisions, and don't batch updates to send later: proactivity is better than procrastination."
+export const INBOX_FOLLOW_THROUGH_CORE_RULE =
+  "Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it."
+
+/** The follow-through rule where the `steps` action is offered: the core rule, then the checklist sentence. */
+export const INBOX_FOLLOW_THROUGH_RULE = `${INBOX_FOLLOW_THROUGH_CORE_RULE} Keep the checklist (steps) current.`
+
+/** The follow-through rule for words that list `steps` only when `steps` (InboxAgentWords.action("steps")) says so. */
+export function inboxFollowThroughRule(steps: boolean): string {
+  return steps ? INBOX_FOLLOW_THROUGH_RULE : INBOX_FOLLOW_THROUGH_CORE_RULE
+}
 
 /** A subagent's results go to the agent that started it, not to the person. Fixed text. */
 export const INBOX_SUBAGENT_RULE = "If another agent started you, report to it instead."
