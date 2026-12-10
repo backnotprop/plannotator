@@ -246,7 +246,7 @@ import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-rout
 import { inboxSwarmContext } from "./inbox-swarm-context";
 import { ghostWakeOf } from "./inbox-swarm-wake";
 import { ghostRoute } from "./inbox-ghost-route";
-import { ghostWire } from "@plannotator/shared/inbox/ghost-thread";
+import { ghostWire, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
 import { swarmWire } from "@plannotator/shared/inbox/swarm";
 import { swarmOnWrite } from "./inbox-swarm-on-write";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
@@ -5714,6 +5714,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ]),
     onLabel: (session, label, title) => sessionLabelStore.note(session, label, title),
   });
+  // The ghost thread (ghost-thread.ts): a connection that said it takes no tags is never handed ghost words, so it is no member.
+  setGhostReach(store, (session) => live.takesTags(session) !== false);
 
   // The Codex wake: the person's items for a Codex thread go in as a new turn through `codex queue`,
   // once each (inbox-codex-wake.ts). Worded like any bridge command.

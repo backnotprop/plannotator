@@ -6,7 +6,8 @@
  *   inbox-ghost-command.ts), this computer's agents only (a device door's request is not found here, another site's
  *   page is refused). In a swarm's thread (while Swarm is on) it is Swarm's `say` (swarm.ts `saySwarm`), so one
  *   command writes in any ghost thread.
- * - `GET|POST /api/inbox/threads/:id/ghost`: the window's ghost pane (and the phone's, through the door's allowlist):
+ * - `GET|POST /api/inbox/threads/:id/ghost`: the window's ghost pane, and through the device door (inbox-devices.ts
+ *   ALLOWLIST, contract `getThreadGhost` / `postThreadGhost`) a phone's and a linked computer's window's:
  *   GET reads it, POST takes `{ say: { text, to? } }` (the person's words to the agents) or `{ seen: true }`.
  *   A swarm's thread answers `409 is_swarm`: its pane reads `threads/:id/swarm`.
  */
@@ -14,7 +15,7 @@
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxThreadGhost } from "@plannotator/core/inbox-swarm-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { GHOST_WORDS, ghostThreadOf, ghostWire, sayInGhost } from "@plannotator/shared/inbox/ghost-thread";
+import { GHOST_WORDS, ghostThreadOf, ghostWire, sayInGhost, threadGhostMembers } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { SWARM_WORDS, saySwarm } from "@plannotator/shared/inbox/swarm";
@@ -34,7 +35,7 @@ export interface GhostRead {
   messages: InboxMessage[];
 }
 
-const STATUS: Record<string, number> = { validation_error: 422, thread_not_found: 404, no_ghost_thread: 409, not_in_thread: 409, member_not_found: 404, is_swarm: 409, not_in_swarm: 409, removed_from_swarm: 409, swarm_off: 409, not_a_swarm: 409 };
+const STATUS: Record<string, number> = { validation_error: 422, session_unknown: 422, thread_not_found: 404, no_ghost_thread: 409, not_in_thread: 409, cant_reach: 409, member_not_found: 404, is_swarm: 409, not_in_swarm: 409, removed_from_swarm: 409, swarm_off: 409, not_a_swarm: 409 };
 
 const refusal = (error: unknown): Response => {
   if (error instanceof InboxError) return Response.json({ code: error.code, error: error.message }, { status: STATUS[error.code] ?? 422 });
@@ -55,10 +56,16 @@ export function ghostAgentSay(store: InboxStore, body: Record<string, unknown>):
   if (!thread) throw new InboxError("validation_error", "thread: the thread's id (--thread <id>).");
   const by = body.by && typeof body.by === "object" && !Array.isArray(body.by) ? (body.by as Record<string, unknown>) : {};
   const session = typeof by.session === "string" ? by.session.trim() : "";
-  if (!session) throw new InboxError("validation_error", "by.session: the agent's session (run it from an agent session, or pass --session).");
   const words = text(body.text, "text") ?? "";
   const to = text(body.to, "to");
   const threadId = ghostThreadOf(store, thread);
+  if (!session) {
+    // A shell that names no session (Claude Code without PLANNOTATOR_SESSION_TAG, OpenCode): the thread's agents and
+    // their sessions, so the agent can pick its own and pass --session.
+    const members = store.ghostIsSwarm(threadId) ? [] : threadGhostMembers(store, threadId);
+    if (members.length < 2) throw new InboxError("session_unknown", "This shell names no agent session: pass --session <id> (your agent's session id).");
+    throw new InboxError("session_unknown", GHOST_WORDS.nameYourself(threadId, members));
+  }
   if (store.ghostIsSwarm(threadId)) {
     const caller = { session, host: typeof by.host === "string" ? by.host.trim() || null : null, name: typeof by.name === "string" ? by.name.trim() || null : null };
     const said = saySwarm(store, threadId, caller, words, to);

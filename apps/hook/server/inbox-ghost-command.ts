@@ -13,7 +13,7 @@
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { GHOST_WORDS } from "@plannotator/shared/inbox/ghost-thread";
 import { hasHelpFlag } from "./cli";
-import { inboxCallerOf, inboxShellAgentOf } from "./inbox-call-command";
+import { inboxCallerOf } from "./inbox-call-command";
 import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
 import { writeWholeToStdout } from "./write-whole-stdout";
 
@@ -75,10 +75,9 @@ export async function runInboxGhostCommand(argv: readonly string[], deps: GhostC
   if (deps.askAiChild) return refused("inbox_off", "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.");
   const caller = inboxCallerOf(parsed.session, deps.env);
   if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
-  if (!caller.caller) {
-    const shell = inboxShellAgentOf(deps.env);
-    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id).`);
-  }
+  // A shell that names no session asks anyway: the Inbox answers `session_unknown` with the thread's agents and their
+  // session ids, so the agent can name itself with --session (GHOST_WORDS.nameYourself).
+  const by = caller.caller ? { host: caller.caller.host, session: caller.caller.session, name: caller.caller.name } : {};
   let route: InboxRouteFetch;
   if (deps.fetchRoute) route = deps.fetchRoute;
   else {
@@ -90,7 +89,7 @@ export async function runInboxGhostCommand(argv: readonly string[], deps: GhostC
     }
     route = localRouteFetch(entry.port, deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
   }
-  const body = { ...parsed.call, by: { host: caller.caller.host, session: caller.caller.session, name: caller.caller.name } };
+  const body = { ...parsed.call, by };
   let answer: { status: number; json: Record<string, unknown> | null };
   try {
     const response = await route("/api/inbox/ghost", { method: "POST", body: JSON.stringify(body) });

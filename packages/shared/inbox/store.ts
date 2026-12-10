@@ -7938,8 +7938,9 @@ export class InboxStore {
       return !!tag && !tag.delivery && options.tags !== false && this.isGhostMember(this.ghostParents.get(message.thread_id)!, session) && this.ghostSaidSinceOn(message);
     }
     // The person's words in a ghost thread (the ghost pane) likewise: only to its members (a swarm's while it is on).
+    // They always tag whom they are for, so a session they don't tag is out before the members are read (every poll).
     const ghostOf = this.ghostParents.get(message.thread_id);
-    if (ghostOf && (!this.isGhostMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
+    if (ghostOf && (!tagOf(message, session) || !this.isGhostMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
     // A hand-off inside its Undo window goes to nobody yet.
     if (handoffHeld(message) || message.taken_back_at) return false;
     // The Inbox's own notes (a Mark read's set-aside note, a 👍's) written after the person removed the session from
@@ -9541,10 +9542,15 @@ export class InboxStore {
     return null;
   }
 
-  /** The agents' messages in a ghost thread of a thread that is no swarm written since the person last looked (`markGhostRootSeen`). */
+  /**
+   * The agents' messages in a ghost thread of a thread that is no swarm written since the person last looked
+   * (`markGhostRootSeen`). A former swarm's (its switch now off) also honours the look Swarm kept (`person_seen_at`).
+   */
   ghostUnread(ghostId: string): number {
     const seen = this.messages.get(ghostId)?.person_seen_seq ?? 0;
-    return this.ghostMessages(ghostId).filter((message) => message.author.kind === "agent" && (this.messageSeq.get(message.id) ?? 0) > seen).length;
+    const swarm = this.swarmsByThread.get(this.ghostParents.get(ghostId) ?? "");
+    const swarmSeen = swarm?.ghost_id === ghostId ? (swarm.person_seen_at ?? "") : "";
+    return this.ghostMessages(ghostId).filter((message) => message.author.kind === "agent" && (this.messageSeq.get(message.id) ?? 0) > seen && message.created_at > swarmSeen).length;
   }
 
   /** The person looked at such a ghost thread: kept on its root (`person_seen_seq`), so its count goes to zero. */

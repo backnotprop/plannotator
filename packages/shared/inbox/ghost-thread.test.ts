@@ -76,7 +76,7 @@ test("words to one agent wake only that one; a name that is no other agent is re
   const said = sayInGhost(store, thread, { session: CODEX.session }, "Your tests pass?", "claude code").message;
   expect(store.ghostWaitsFor(said)).toEqual([CLAUDE.session]);
   expect(pending(PI.session)).not.toContain(said.id);
-  expect(() => sayInGhost(store, thread, { session: CODEX.session }, "x", "Gemini")).toThrow("No other agent of this thread is named Gemini.");
+  expect(() => sayInGhost(store, thread, { session: CODEX.session }, "x", "Gemini")).toThrow(GHOST_WORDS.noSuchAgent("Gemini", ["Claude Code", "Pi"]));
   expect(() => sayInGhost(store, thread, { session: CODEX.session }, "x", "Codex")).toThrow(GHOST_WORDS.notYourself);
   expect(() => sayInGhost(store, thread, { session: "ses_outsider" }, "x")).toThrow(GHOST_WORDS.notInThread(thread));
   expect(store.ghostMessages(store.ghostIdOf(thread)!)).toHaveLength(1);

@@ -41,6 +41,27 @@ test("the words, --to and the caller's session go to the agents' route; its answ
   expect(said.out).toBe(`${GHOST_WORDS.said("Codex")}\n`);
 });
 
+/** The words of a shell command line, as a shell splits them: a double-quoted word is one word, its escapes undone. */
+const shellWords = (line: string): string[] => [...line.matchAll(/"((?:\\.|[^"\\])*)"|(\S+)/g)].map((m) => (m[1] !== undefined ? m[1].replace(/\\(.)/g, "$1") : m[2]!));
+
+test("every command an agent is shown runs when copied, with a name that has a space", () => {
+  const lines = [GHOST_WORDS.wake("Claude Code 2", "msg_1"), GHOST_WORDS.wakePerson("msg_1"), GHOST_WORDS.hint("msg_1"),GHOST_WORDS.sendRefused("msg_1")];
+  for (const line of lines) {
+    const command = /plannotator inbox ghost (.*?"<text>")/.exec(line)![1]!;
+    const parsed = parseGhostCommand(shellWords(command));
+    expect([line, parsed.ok]).toEqual([line, true]);
+  }
+  const wake = parseGhostCommand(shellWords(/plannotator inbox ghost (.*?"<text>")/.exec(GHOST_WORDS.wake("Claude Code 2", "msg_1"))![1]!));
+  expect(wake.ok && wake.call.to).toBe("Claude Code 2");
+});
+
+test("a shell that names no session still asks, and prints the Inbox's answer naming the thread's agents", async () => {
+  const words = GHOST_WORDS.nameYourself("msg_1", [{ name: "Claude Code", session: "ses_a" }, { name: "Codex", session: "thr_b" }]);
+  const asked = await run(["--thread", "msg_1", "Hi"], { status: 422, json: { code: "session_unknown", error: words } });
+  expect(asked.sent[0]!.body.by).toEqual({});
+  expect(asked).toMatchObject({ exit: 1, out: "", err: `session_unknown: ${words}\n` });
+});
+
 test("a refusal exits 1 with its code; an Inbox without the route is told to update", async () => {
   const refused = await run(["--thread", "msg_1", "--session", "ses_x", "Hi"], { status: 409, json: { code: "not_in_thread", error: GHOST_WORDS.notInThread("msg_1") } });
   expect(refused).toMatchObject({ exit: 1, out: "", err: `not_in_thread: ${GHOST_WORDS.notInThread("msg_1")}\n` });

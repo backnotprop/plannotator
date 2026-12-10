@@ -97,6 +97,13 @@ test("a ghost message is a notice naming the ghost command and the thread, with 
   expect(wake.notice!.length).toBeLessThanOrEqual(300);
 });
 
+test("an agent whose shell names no session is told the thread's agents and their sessions, nothing written", async () => {
+  const { store, thread, call } = world();
+  const asked = await call("/api/inbox/ghost", { method: "POST", body: { thread, text: "Hi.", by: {} } });
+  expect(asked).toEqual({ status: 422, json: { code: "session_unknown", error: GHOST_WORDS.nameYourself(thread, [{ name: "Claude Code", session: CLAUDE.session! }, { name: "Codex", session: CODEX.session! }]) } });
+  expect(store.ghostIdOf(thread)).toBeNull();
+});
+
 test("the person's first message to each agent of a two-agent thread carries the hint once", () => {
   const { store, thread, codexMessage } = world();
   const toCodex = store.sendReply(codexMessage, { words: "Use semicolons.", idempotency_key: "r1" }).reply;
