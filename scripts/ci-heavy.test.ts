@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { HEAVY_GATE, RANGE_LIMIT, failedSuites, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, rangeLines, suiteOrder, type Git, type Job, type Run } from './ci-heavy';
+import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, RANGE_LIMIT, failedSuites, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const SHA = 'a'.repeat(40);
@@ -65,6 +65,10 @@ describe('the heavy run summary', () => {
     expect(failedSuites({ ...needs, head: { result: 'skipped' } }, order)).toEqual([]);
     expect(failedSuites({ ...needs, dast: { result: 'failure' }, windows: { result: 'cancelled' } }, order)).toEqual(['windows', 'dast']);
     expect(failedSuites({ ...needs, relay: { result: 'skipped' } }, order), 'a suite that did not run is not green').toEqual(['relay']);
+    const { windows: _left, ...withoutWindows } = needs;
+    expect(failedSuites(withoutWindows, order), 'a suite heavy-ci does not need is not green').toEqual(['windows']);
+    expect(resultOf(withoutWindows, 'windows')).toBe('missing');
+    expect(failedSuites({}, order), 'no needs at all is not green').toEqual(order);
     expect(firstFailedJob([
       { name: 'Windows / Uninstall lifecycle', status: 'completed', conclusion: 'failure', started_at: '2026-12-10T10:05:00Z' },
       { name: 'Test / Unit tests (unit-3)', status: 'completed', conclusion: 'failure', started_at: '2026-12-10T10:01:00Z' },
@@ -88,6 +92,20 @@ describe('the heavy run summary', () => {
     return { ok: true, out: Array.from({ length: Math.min(total, limit) }, (_, i) => `- ${String(i).padStart(9, '0')} Merge #${i}`).join('\n'), err: '' };
   };
 
+  test('the last green run is looked for past the first page of skipped scheduled runs, and the search is bounded', () => {
+    // 250 passed runs whose heavy-ci skipped (an idle main), then a green one.
+    const skippedIds = new Set(Array.from({ length: 250 }, (_, i) => 1000 - i));
+    const all = [...[...skippedIds].map((id) => run(id)), run(500)];
+    const jobs = (id: number): Job[] => [{ name: HEAVY_GATE, status: 'completed', conclusion: skippedIds.has(id) ? 'skipped' : 'success' }];
+    const pages: number[] = [];
+    const found = findLastGreen((n) => (pages.push(n), all.slice((n - 1) * 100, n * 100)), 2000, jobs);
+    expect(found.green?.id).toBe(500);
+    expect(pages).toEqual([1, 2, 3]);
+    const none = findLastGreen((n) => Array.from({ length: 100 }, (_, i) => run(10_000 - n * 100 - i)), 99_999, () => []);
+    expect(none.green).toBeNull();
+    expect(none.read).toBe(GREEN_LOOKBACK);
+  });
+
   test('the commit list is bounded and counted, and a git failure is said, never shown as an empty range', () => {
     const green = run(7, { head_sha: 'c'.repeat(40) });
     const many = rangeLines(green, fakeGit(RANGE_LIMIT + 50));
@@ -102,6 +120,39 @@ describe('the heavy run summary', () => {
     expect(broken).toHaveLength(1);
     expect(broken[0]).toContain('could not be listed (git: fatal: bad object');
     expect(broken[0]).not.toStartWith('No commits');
+  });
+});
+
+describe('the jobs a heavy run must not skip', () => {
+  const job = (name: string, conclusion: string): Job => ({ name, status: 'completed', conclusion });
+
+  test('a skipped job outside the expected two makes the run red, though its suite reported success', () => {
+    const jobs = [
+      job('Test / Unit tests (unit-1)', 'success'),
+      ...EXPECTED_SKIPS.map((name) => job(name, 'skipped')),
+    ];
+    expect(unexpectedSkips(jobs)).toEqual([]);
+    expect(unexpectedSkips([...jobs, job('Windows / install.cmd (Windows integration)', 'skipped'), job('Test / Website (the site\'s build and its own checks)', 'skipped')]))
+      .toEqual(['Windows / install.cmd (Windows integration)', "Test / Website (the site's build and its own checks)"]);
+  });
+
+  test('the expected skips are the real names of the head check and the e2e blame, as the jobs API shows them', () => {
+    const jobsOf = (file: string) => (Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows', file), 'utf8')) as { jobs: Record<string, { name?: string }> }).jobs;
+    const heavy = jobsOf('heavy.yml');
+    expect(EXPECTED_SKIPS).toContain(heavy.head!.name!);
+    expect(EXPECTED_SKIPS).toContain(`${heavy['inbox-e2e']!.name} / ${jobsOf('inbox-e2e.yml').blame!.name}`);
+    expect(EXPECTED_SKIPS).toHaveLength(2);
+  });
+
+  test('a jobs list over 100 is read to its last page', () => {
+    const all = Array.from({ length: 230 }, (_, i) => job(`j${i}`, 'success'));
+    const pages: number[] = [];
+    const got = pagedJobs((n) => (pages.push(n), { jobs: all.slice((n - 1) * 100, n * 100), total_count: all.length }));
+    expect(got).toHaveLength(230);
+    expect(pages).toEqual([1, 2, 3]);
+    const exact: number[] = [];
+    expect(pagedJobs((n) => (exact.push(n), { jobs: all.slice((n - 1) * 100, n * 100).slice(0, 100), total_count: 100 }))).toHaveLength(100);
+    expect(exact, 'a full page that is the last one stops by the count').toEqual([1]);
   });
 });
 

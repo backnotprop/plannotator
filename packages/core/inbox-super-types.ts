@@ -234,8 +234,13 @@ export interface InboxSuperCountEntry {
   today: number;
   /** Quietly filed events counted for the current local calendar day. */
   quiet_today: number;
-  /** Events queued behind the 60/hour curation cap or next 1-minute batch window (shown as "Waiting · N"). */
+  /** Events queued for the reading agent: behind the hourly curation cap, or about to go with the next batch. */
   waiting: number;
+  /**
+   * Of `waiting`, the events held back by the hourly cap alone (the window's "N events wait for <agent>"); 0 while
+   * "Read them now" lifted it. Sent by every read and `super-counts`. Additive: an older server leaves it out.
+   */
+  capped?: number;
   /** Events currently with the reading agent awaiting a bring/quiet verdict. */
   curating?: number;
   last_event_at: string | null;

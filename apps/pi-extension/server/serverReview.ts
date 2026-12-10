@@ -365,6 +365,8 @@ export async function startReviewServer(options: {
 	includeReviewDirectory?: boolean;
 	rawPatch: string;
 	gitRef: string;
+	/** `--patch-file` only: the directory the review was started from, scoping its durable viewed marks. */
+	patchCwd?: string;
 	htmlContent: string;
 	/**
 	 * Code review's diagram engine files, or a function that reads them on
@@ -739,7 +741,7 @@ export async function startReviewServer(options: {
 		fileIdentities: currentFileIdentities,
 		diffType: currentDiffType,
 		base: currentBase,
-		cwd: options.gitContext ? options.gitContext.cwd ?? process.cwd() : undefined,
+		cwd: options.gitContext ? options.gitContext.cwd ?? process.cwd() : options.patchCwd,
 		vcsType: sessionVcsType,
 		prUrl: prMeta?.url,
 		prScope: currentPRDiffScope,

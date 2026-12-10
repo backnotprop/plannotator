@@ -3,8 +3,8 @@
  * changes between its two steps (super.css `.sp-new`). An existing super thread's settings are SuperDialog.tsx's.
  *
  * Step 1, the chooser: the title and a quiet "?" whose Tip says what a super thread is; the two modes as two cards
- * with a radio dot (Event per thread, picked; An agent curates, shown and never pickable: the server refuses
- * `reach: needs_me`); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
+ * with a radio dot (Event per thread; An agent curates, pickable only while the server lists `needs_me` in `modes`,
+ * curateApi.ts, else "Coming later."); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
  * line, the recipe). Only what the back end watches today is offered (GitHub and its ready-made ones); the next
  * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. The foot: Cancel.
  *
@@ -23,7 +23,17 @@ import { closeSuperDialog } from './dialogState';
 import { createSuperThread, useSuperThreads } from './superStore';
 import { GITHUB_DEFAULT, SUPER_STARTERS, superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
-import { NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import type { InboxComposioToolkit } from '@plannotator/core/inbox-types';
+import { readComposioApps } from './composioApps';
+import { forgetMissingLogos } from './AppLogo';
+import { AppLine } from './AppParts';
+
+/** What the app list says of an app's logo: false when it has none (no request), unknown when the list does not name it. */
+const logoKnown = (apps: readonly InboxComposioToolkit[], slug: string): boolean | undefined => {
+  const app = apps.find((a) => a.slug === slug);
+  return app ? !!app.logo : undefined;
+};
+import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
 import { SUPER_WORDS as W } from './words';
 
 type Starter = (typeof SUPER_STARTERS)[number];
@@ -31,31 +41,57 @@ type Starter = (typeof SUPER_STARTERS)[number];
 /** The sources the first step offers: those the back end watches today. */
 const SOURCES: readonly { id: 'github'; name: string; what: string }[] = [{ id: 'github', name: 'GitHub', what: W.githubWhat }];
 
-const draftOf = (starter: Starter | null): SuperDraft => ({
-  name: starter?.name ?? W.defaultName,
-  icon: 'github',
+const draftOf = (starter: Starter | null, reach: SuperDraft['reach'], app: InboxComposioToolkit | null = null): SuperDraft => ({
+  name: app?.name ?? starter?.name ?? W.defaultName,
+  icon: app ? '' : 'github',
+  app: app ? { slug: app.slug, name: app.name } : null,
   repos: [],
-  reasons: [...(starter?.reasons ?? GITHUB_DEFAULT.reasons)],
+  reasons: app ? [] : [...(starter?.reasons ?? GITHUB_DEFAULT.reasons)],
   grouping: starter?.grouping ?? GITHUB_DEFAULT.grouping,
   pending: '',
   pendingProblem: null,
+  reach,
+  reader: null,
+  prompt: '',
 });
 
 export function NewSuperThread() {
   const id = useId();
   const phone = usePhone();
-  const { github } = useSuperThreads(true);
+  const { github, curate } = useSuperThreads(true);
   const [step, setStep] = useState<1 | 2>(1);
   // Where the second step came from (a source or a ready-made one) and what it holds.
   const [from, setFrom] = useState<string | null>(null);
-  const [draft, setDraft] = useState<SuperDraft>(() => draftOf(null));
+  const [draft, setDraft] = useState<SuperDraft>(() => draftOf(null, 'every'));
+  // The first step's mode card: "An agent curates" only while the server says it reads events with an agent.
+  const mode: SuperDraft['reach'] = curate ? draft.reach : 'every';
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const go = (key: string, starter: Starter | null) => {
+  // The Composio apps (composioApps.ts), connected first, read once with the dialog; none when Composio is not set up.
+  const [apps, setApps] = useState<InboxComposioToolkit[]>([]);
+  // "Any app": the sources give way to a search over every app Composio has.
+  const [anyApp, setAnyApp] = useState(false);
+  const composio = apps.length > 0;
+  useEffect(() => {
+    let live = true;
+    readComposioApps(50).then(
+      (read) => {
+        forgetMissingLogos();
+        if (live) setApps(read);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const go = (key: string, starter: Starter | null, app: InboxComposioToolkit | null = null) => {
+    // An app found by the search joins the read ones, so step 2's line knows whether it is connected.
+    if (app && !apps.some((a) => a.slug === app.slug)) setApps((had) => [...had, app]);
     if (key !== from) {
       setFrom(key);
-      setDraft(draftOf(starter));
+      setDraft(draftOf(starter, mode, app));
     }
     setError(null);
     setStep(2);
@@ -70,7 +106,8 @@ export function NewSuperThread() {
     setDraft((had) => ({ ...had, ...change }));
   };
   // "Add a repo"'s text not added yet: a right one is added by the press, a wrong one holds the press back.
-  const held = pendingProblem(draft) !== null;
+  // "An agent curates" picked while the server stopped reading events with an agent: held, never sent either way.
+  const held = pendingProblem(draft) !== null || appHeld(draft) || curateHeld({ ...draft, reach: mode }) || (draft.reach === 'needs_me' && !curate);
   const start = async () => {
     const sent = withPendingAdded(draft);
     if (sent !== draft) setDraft(sent);
@@ -105,22 +142,34 @@ export function NewSuperThread() {
             </div>
             <div className="sp-nb">
               <div className="sp-modes" role="radiogroup" aria-label={W.mode} data-super-modes="">
-                <button type="button" role="radio" aria-checked="true" className="sp-mode" data-super-mode="every">
+                <button type="button" role="radio" aria-checked={mode === 'every'} className="sp-mode" onClick={() => set({ reach: 'every' })} data-super-mode="every">
                   <span className="sp-radio" aria-hidden="true" />
                   <span className="sp-mode-t">
                     <b>{W.modeEvery}</b>
                     <span>{W.modeEveryWhat}</span>
                   </span>
                 </button>
-                <button type="button" role="radio" aria-checked="false" aria-disabled="true" className="sp-mode" data-super-mode="agent">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === 'needs_me'}
+                  aria-disabled={curate ? undefined : true}
+                  className="sp-mode"
+                  onClick={curate ? () => set({ reach: 'needs_me' }) : undefined}
+                  data-super-mode="agent"
+                >
                   <span className="sp-radio" aria-hidden="true" />
                   <span className="sp-mode-t">
                     <b>{W.modeAgent}</b>
-                    <span>{W.modeAgentWhat}</span>
+                    <span>{curate ? W.modeAgentWhatOn : W.modeAgentWhat}</span>
                   </span>
                 </button>
               </div>
               <p className="sp-hd">{W.sourcesTitle}</p>
+              {anyApp ? (
+                <AnyAppSearch pick={(app) => go(`app:${app.slug}`, null, app)} back={() => setAnyApp(false)} />
+              ) : (
+              <>
               <div className="sp-srcs">
                 {SOURCES.map((s) => (
                   <button key={s.id} type="button" className="sp-src" onClick={() => go(s.id, null)} data-super-source={s.id} data-super-pick={s.id}>
@@ -133,6 +182,21 @@ export function NewSuperThread() {
                     </span>
                   </button>
                 ))}
+                {/* The apps the person connected (a few: the rest are a search away), then "Any app". */}
+                {apps.filter((app) => app.connected).slice(0, 4).map((app) => (
+                  <AppCard key={app.slug} app={app} pick={() => go(`app:${app.slug}`, null, app)} />
+                ))}
+                {composio && (
+                  <button type="button" className="sp-src" onClick={() => setAnyApp(true)} data-super-source="any">
+                    <span className="sp-src-mk" aria-hidden="true">
+                      <Icon name="search" size={20} />
+                    </span>
+                    <span className="sp-src-t">
+                      <b>{W.anyApp}</b>
+                      <span>{W.anyAppWhat}</span>
+                    </span>
+                  </button>
+                )}
               </div>
               <p className="sp-hd sp-hd2">{W.startersTitle}</p>
               <div className="sp-tpls">
@@ -154,6 +218,8 @@ export function NewSuperThread() {
                   </button>
                 ))}
               </div>
+              </>
+              )}
             </div>
             {!phone && (
               <div className="sp-nf">
@@ -172,10 +238,10 @@ export function NewSuperThread() {
               </button>
               <div className="sp-nh-main">
                 <div className="sp-nh-title">
-                  <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />
+                  {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} logo={logoKnown(apps, draft.app.slug)} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
                   <input id={`${id}-t`} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
                 </div>
-                <SuperGitHubLine github={github} record={null} />
+                {draft.app ? <AppLine app={draft.app} connected={apps.find((a) => a.slug === draft.app!.slug)?.connected ?? null} /> : <SuperGitHubLine github={github} record={null} />}
               </div>
               {close}
             </div>
@@ -202,5 +268,55 @@ export function NewSuperThread() {
         )}
       </div>
     </Modal>
+  );
+}
+
+/** A Composio app as a source card: its mark, its name and one line (cut with "…"). */
+function AppCard({ app, pick }: { app: InboxComposioToolkit; pick: () => void }) {
+  return (
+    <button type="button" className="sp-src" onClick={pick} data-super-source={`app:${app.slug}`} data-super-pick={`app:${app.slug}`}>
+      <span className="sp-src-mk" aria-hidden="true">
+        <SuperMark toolkit={app.slug} name={app.name} logo={!!app.logo} size={22} />
+      </span>
+      <span className="sp-src-t">
+        <b>{app.name}</b>
+        <span>{app.description ?? ''}</span>
+      </span>
+    </button>
+  );
+}
+
+/** "Any app": one field, and the apps whose name has its words (the server's search, connected first), as cards. */
+function AnyAppSearch({ pick, back }: { pick: (app: InboxComposioToolkit) => void; back: () => void }) {
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<{ q: string; apps: InboxComposioToolkit[] } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => {
+      readComposioApps(9, q).then(
+        (apps) => live && setFound({ q, apps }),
+        () => live && setFound({ q, apps: [] }),
+      );
+    }, 200);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [q]);
+  return (
+    <>
+      <div className="sp-find">
+        <button type="button" className="ib-iconbtn" aria-label={W.back} onClick={back} data-super-any-back="">
+          <Icon name="chevL" size={16} />
+        </button>
+        <input className="sp-find-in" type="search" value={q} autoFocus placeholder={W.anyAppSearch} aria-label={W.anyAppSearch} onChange={(e) => setQ(e.target.value)} data-super-app-search="" />
+      </div>
+      <div className="sp-srcs">
+        {(found?.apps ?? []).map((app) => (
+          <AppCard key={app.slug} app={app} pick={() => pick(app)} />
+        ))}
+      </div>
+      {found && found.q === q && found.apps.length === 0 && <p className="sp-note">{W.anyAppNone}</p>}
+    </>
   );
 }
