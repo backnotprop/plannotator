@@ -102,7 +102,9 @@ import {
  * after the decision line, that an issue or PR outside the repo the session
  * started in is written owner/repo#123 or its URL (the owner, after a
  * chief-of-staff agent's bare refs linked into its own repo); v8 shipped in
- * 0.28.47 and is on users' disks. An earlier
+ * 0.28.47 and is on users' disks. v10 (2026-12-09): v9 with the
+ * follow-through line reworded (INBOX_FOLLOW_THROUGH_RULE: succinct, high
+ * level, keep the checklist current); v9 is on users' disks. An earlier
  * block Plannotator wrote is brought
  * up to date at the Inbox's next start (refreshInboxNotes) or when the note
  * is added again (`--notes`, the Settings switch); a block the person edited
@@ -110,7 +112,7 @@ import {
  * pinned (inbox-agent-notes-refresh.test.ts): a released note's bytes never
  * change without a new version, or the notes on disk would read as edited.
  */
-export const INBOX_NOTE_VERSION = 9;
+export const INBOX_NOTE_VERSION = 10;
 const noteStart = (version: number) =>
   `<!-- plannotator-inbox:start v${version} · added by Plannotator. Remove it in the Inbox's Settings or with \`plannotator uninstall\` -->`;
 export const INBOX_NOTE_START = noteStart(INBOX_NOTE_VERSION);
@@ -216,6 +218,22 @@ const INBOX_NOTE_BODY_V8 = [
   'In a `:::question` block, keep the choices in their natural order and never move your recommendation first; put it on its own line after the choices as `Recommended: <label>`, and never write "(recommended)" in a choice label.',
 ].join("\n");
 
+/** v9's body, exactly as builds before v10 wrote it (on users' disks; frozen as literals so such a block still reads as Plannotator's own). */
+const INBOX_NOTE_BODY_V9 = [
+  "## Plannotator Inbox",
+  "",
+  "The person keeps a Plannotator Inbox on this computer: a window where they read what agents send and answer when they can.",
+  "If you have a `plannotator_inbox` tool or a `plannotator-inbox` MCP server, use its `send_message` to ask a decision only they can make (as a `:::question` block) or to hand over finished long work (a short summary with its pictures in place, `![alt](path)` in the body, and the files to read in `attachments`). Then keep working.",
+  "A decision inside a report or summary still goes in a `:::question` block, one block per decision.",
+  "When you mention an issue or PR outside the repo you started in, write owner/repo#123 or its full URL every time; a bare #123 links to your own repo.",
+  "Their reply comes back to this session by itself where your agent supports that; otherwise read the thread later with `read_thread`.",
+  "Be proactive about Inbox updates and about replying to the person through the Inbox when you think they would want you to. Don't withhold important updates or decisions, and don't batch updates to send later: proactivity is better than procrastination.",
+  "One thread per work stream, unless the person says otherwise.",
+  "A decision you sent to the Inbox stays there. When the person writes in this chat, say what is waiting there (a short summary and the thread's link), but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar): that blocks the chat and splits the answer. Ask in the chat only about something new they raised here that needs no pictures or files, or when they ask for it.",
+  "Before reply_to into a thread you have not read in this context window, call read_thread with no id and match the subject.",
+  'In a `:::question` block, keep the choices in their natural order and never move your recommendation first; put it on its own line after the choices as `Recommended: <label>`, and never write "(recommended)" in a choice label.',
+].join("\n");
+
 /**
  * The note (DESIGN.md section 2.3): true with or without the tool, so a
  * session without it is not misled. Loaded in every session of the agent, so
@@ -234,6 +252,7 @@ const INBOX_NOTE_BODY_V8 = [
  * to read in `attachments`. v9 (the owner, 2026-11-08, the chief-of-staff
  * report): an issue or PR outside the starting repo is written owner/repo#123
  * or its URL every time; the tool's INBOX_REF_LINK_RULE says the same at length.
+ * v10 (the owner, 2026-12-09): the follow-through line's new wording.
  */
 export const INBOX_NOTE_BODY = [
   "## Plannotator Inbox",
@@ -243,7 +262,7 @@ export const INBOX_NOTE_BODY = [
   "A decision inside a report or summary still goes in a `:::question` block, one block per decision.",
   "When you mention an issue or PR outside the repo you started in, write owner/repo#123 or its full URL every time; a bare #123 links to your own repo.",
   "Their reply comes back to this session by itself where your agent supports that; otherwise read the thread later with `read_thread`.",
-  "Be proactive about Inbox updates and about replying to the person through the Inbox when you think they would want you to. Don't withhold important updates or decisions, and don't batch updates to send later: proactivity is better than procrastination.",
+  "Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current.",
   "One thread per work stream, unless the person says otherwise.",
   "A decision you sent to the Inbox stays there. When the person writes in this chat, say what is waiting there (a short summary and the thread's link), but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar): that blocks the chat and splits the answer. Ask in the chat only about something new they raised here that needs no pictures or files, or when they ask for it.",
   "Before reply_to into a thread you have not read in this context window, call read_thread with no id and match the subject.",
@@ -355,6 +374,7 @@ export const INBOX_NOTE_EARLIER_BLOCKS: readonly string[] = [
   `${noteStart(6)}\n${INBOX_NOTE_BODY_V6}\n${INBOX_NOTE_END}`,
   `${noteStart(7)}\n${INBOX_NOTE_BODY_V7}\n${INBOX_NOTE_END}`,
   `${noteStart(8)}\n${INBOX_NOTE_BODY_V8}\n${INBOX_NOTE_END}`,
+  `${noteStart(9)}\n${INBOX_NOTE_BODY_V9}\n${INBOX_NOTE_END}`,
 ];
 
 export const INBOX_AGENT_NOTES_FILE = "agent-notes.json";

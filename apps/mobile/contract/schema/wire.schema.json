@@ -7888,6 +7888,27 @@
       ],
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxSuperBroughtMeta": {
+      "type": "object",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/InboxSuperReaderBy"
+        },
+        "why": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "why",
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-super-types.ts"
+    },
     "InboxSuperEventMeta": {
       "type": "object",
       "properties": {
@@ -7930,12 +7951,35 @@
             "rolling"
           ],
           "x-open": true
+        },
+        "brought": {
+          "$ref": "#/$defs/InboxSuperBroughtMeta"
+        },
+        "curated_reason": {
+          "type": "string"
         }
       },
       "required": [
         "super_id",
         "source",
         "key"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-super-types.ts"
+    },
+    "InboxSuperReaderBy": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "name"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-super-types.ts"
