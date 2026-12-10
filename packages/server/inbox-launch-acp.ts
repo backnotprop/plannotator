@@ -1,7 +1,7 @@
 /**
  * The Agent Client Protocol host shared by every agent the Inbox starts over ACP (JSON-RPC 2.0, one message per line,
- * over stdio): Mistral Vibe (inbox-launch-vibe.ts, `vibe-acp`) and Google Antigravity (inbox-launch-antigravity.ts,
- * `agy acp`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
+ * over stdio): Mistral Vibe (inbox-launch-vibe.ts, `vibe-acp`), Google Antigravity (inbox-launch-antigravity.ts,
+ * `agy acp`) and Meta's Muse Code (inbox-launch-muse.ts, `muse acp`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
  * `AcpAgentSpec`; the rest is here, once.
  *
  * Codex's pattern (inbox-launch-codex.ts): the Inbox owns the process. One process per launched session, in its
@@ -151,6 +151,11 @@ export interface AcpAgentSpec {
    * answered `initialize` refused the flag (an older agent, by its stderr). It is then started again once without it.
    */
   fullFlagRefused?(stderr: string): boolean;
+  /**
+   * For an agent whose refusals come on stderr before `initialize` (Muse Code's ACP switched off, a Muse with no
+   * `acp`): the run line's words for a process that ended before it answered, by its stderr, or null for its own words.
+   */
+  exitedEarly?(stderr: string): string | null;
   /**
    * The process env: the login env through the launch filter, and the picked model. `identity`: the Inbox's id for
    * the session this process runs and the Inbox's data dir, for an agent whose own MCP servers must find them there.
@@ -498,6 +503,12 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
           const failed = await fail("");
           return failed.ok ? failed : { ...failed, flagRefused: true };
         }
+      }
+      if (!answered && spec.exitedEarly && !(error instanceof AcpRpcError && error.timedOut)) {
+        await Promise.race([p.ended, Bun.sleep(2_000)]);
+        await Promise.race([stderrRead, Bun.sleep(1_000)]);
+        const early = p.exited ? spec.exitedEarly(p.stderr) : null;
+        if (early) return await fail(early);
       }
       const said = spec.startFailure(error instanceof AcpRpcError ? error.code : null, message);
       if (said) return await fail(said);
