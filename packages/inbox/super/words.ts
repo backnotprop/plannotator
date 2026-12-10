@@ -47,8 +47,13 @@ export const SUPER_WORDS = {
   broughtBy: (agent: string) => `${agent} brought this to you`,
   // The open thread's top line for an agent-curated super thread, in place of "every event, no AI".
   readsEach: (agent: string) => `${agent} reads each event`,
-  waiting: (n: number) => `Waiting · ${n}`,
+  // Events held over the hourly cap (`counts.capped`), for the agent that reads them.
+  waiting: (n: number, agent: string) => (n === 1 ? `1 event waits for ${agent}` : `${n} events wait for ${agent}`),
   readNow: 'Read them now',
+  readNowFailed: "Couldn't start that. Try again.",
+  quietUnread: "Couldn't load what was handled quietly.",
+  quietMoreUnread: "Couldn't load what was handled quietly. Try again.",
+  quietBandToday: 'Handled quietly today',
   anyApp: 'Any app',
   anyAppWhat: 'Search every app',
   anyAppSearch: 'Search apps',
@@ -81,6 +86,9 @@ export const SUPER_WORDS = {
   reasonAuthorWhat: 'PRs you opened',
   reasonChecksWhat: 'CI on your PRs',
   tryHint: 'Shows what the last day would have brought. Nothing is added.',
+  // Try it in the agent mode shows the events the filters let through, which go to the agent; an app's are its latest.
+  tryHintAgent: "Shows what the last day's events would have been sent to the agent. Nothing is added.",
+  tryHintApp: "Shows the app's latest events. Nothing is added.",
   defaultName: 'GitHub',
   loading: 'Super thread',
   iconLabel: 'Icon',

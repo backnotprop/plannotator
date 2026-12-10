@@ -16,7 +16,7 @@ import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
 import { pollSuperThread, useSuperCounts, useSuperRecord, useSuperThreads } from './superStore';
 import { clockTime, lastCheckSays } from './githubWords';
-import { readerName } from './QuietBand';
+import { useReaderName } from './readerName';
 import { SUPER_WORDS as W } from './words';
 
 type Messages = readonly { created_at: string; super_event?: InboxSuperEventMeta }[];
@@ -45,8 +45,10 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   const icon = record ? record.icon : meta.icon;
   const app = meta.toolkit ? { toolkit: meta.toolkit, name: meta.toolkit_name ?? meta.toolkit } : recordApp(record);
   const failed = lastCheckSays(counts?.last_error_code, github);
-  // An agent-curated one says who reads; one whose reader the window cannot read says nothing there.
-  const reader = record?.reach === 'needs_me' ? readerName(record) : null;
+  // An agent-curated one says who reads (readerName.ts: the name the brought line uses too); one whose reader the
+  // window cannot read says nothing there.
+  const readerSaid = useReaderName(record);
+  const reader = record?.reach === 'needs_me' ? readerSaid : null;
   const how = reader === null ? W.everyEvent : reader ? W.readsEach(reader) : null;
   if (failed) return <SuperCheckLine id={meta.super_id} name={name} mark={<SuperMark source={meta.source} icon={icon} {...app} size={15} />} failed={failed} code={counts?.last_error_code ?? ''} />;
   return (

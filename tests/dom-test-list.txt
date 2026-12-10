@@ -1175,6 +1175,8 @@ packages/inbox/super/agentCurates.test.tsx
 packages/inbox/super/agentCuratesSave.test.tsx
 packages/inbox/super/quietList.test.tsx
 packages/inbox/super/appLogo.test.tsx
+packages/inbox/super/curatedTruth.test.tsx
+packages/inbox/super/superSettingsSave.test.tsx
 packages/inbox/compose/threadNameChipHold.test.tsx
 packages/inbox/skillFileOpen.dom.test.tsx
 packages/inbox/reviewAnalysis.test.tsx

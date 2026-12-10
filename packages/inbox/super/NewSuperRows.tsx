@@ -10,7 +10,7 @@
  */
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import type { InboxComposioTriggerType, InboxSuperGrouping } from '@plannotator/core/inbox-types';
+import type { InboxComposioTriggerType, InboxSuperComposioTrigger, InboxSuperGrouping } from '@plannotator/core/inbox-types';
 import { readComposioTriggers } from './composioApps';
 import { Icon } from '../icons';
 import { SUPER_ICONS, SuperMark, superSourceName } from './rowLook';
@@ -38,6 +38,8 @@ export interface SuperDraft {
   prompt: string;
   /** A Composio app (null: GitHub): Listen for offers its own triggers (their slugs in `reasons`), and there is no Repos row. */
   app: { slug: string; name: string } | null;
+  /** An existing app super thread's trigger as saved: what the dialog does not show (`config`, `filters`, ...) goes back with Save. */
+  appTrigger?: InboxSuperComposioTrigger;
 }
 
 /** An app's super thread listens for at least one of its triggers (the server needs one). */
@@ -58,10 +60,12 @@ export const pendingProblem = (draft: SuperDraft): string | null => (reposOf(dra
 /** The draft with the field's text added to the repos (a press of Start watching, Save or Try it adds it first). */
 export const withPendingAdded = (draft: SuperDraft): SuperDraft => (reposOf(draft.pending).length === 0 ? draft : { ...draft, repos: reposWithPending(draft), pending: '', pendingProblem: null });
 
-export const superInputOfDraft = (draft: SuperDraft): SuperInput => {
+/** `clear` (a Save): a model or effort set back to the default is sent as "" (curateApi.ts `curateInputOf`). */
+export const superInputOfDraft = (draft: SuperDraft, clear = false): SuperInput => {
   const github = superInputOf({ ...draft, repos: reposWithPending(draft).join(' ') });
-  const input: SuperInput = draft.app ? { ...github, triggers: [{ kind: 'composio', toolkit: draft.app.slug, toolkit_name: draft.app.name, triggers: [...draft.reasons] }] } : github;
-  return draft.reach === 'needs_me' && readerReady(draft.reader) ? { ...input, ...curateInputOf(draft.reader, draft.prompt) } : input;
+  const kept = draft.app && draft.appTrigger?.toolkit === draft.app.slug ? draft.appTrigger : {};
+  const input: SuperInput = draft.app ? { ...github, triggers: [{ ...kept, kind: 'composio', toolkit: draft.app.slug, toolkit_name: draft.app.name, triggers: [...draft.reasons] }] } : github;
+  return draft.reach === 'needs_me' && readerReady(draft.reader) ? { ...input, ...curateInputOf(draft.reader, draft.prompt, clear) } : input;
 };
 
 type Popup = { portal: HTMLElement | null; phone: boolean };
@@ -209,11 +213,11 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
       {withTry && (
       <div className="sp-rv sp-try">
         <span className="sp-try-line">
-          <button type="button" className="ib-btn sp-try-btn" disabled={tried?.state === 'loading' || pendingProblem(draft) !== null} onClick={() => void tryIt()} data-super-try="">
+          <button type="button" className="ib-btn sp-try-btn" disabled={tried?.state === 'loading' || pendingProblem(draft) !== null || appHeld(draft)} onClick={() => void tryIt()} data-super-try="">
             <Icon name="play" size={13} />
             {W.tryIt}
           </button>
-          {!tried && <span className="sp-hint">{W.tryHint}</span>}
+          {!tried && <span className="sp-hint">{draft.app ? W.tryHintApp : agentMode ? W.tryHintAgent : W.tryHint}</span>}
         </span>
         {tried && <TriedList tried={tried} />}
       </div>

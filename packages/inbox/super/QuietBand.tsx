@@ -2,17 +2,19 @@
  * An agent-curated super thread's list (quietList.ts `curatedShown`), drawn by InboxList:
  *
  * - `CuratedLine`, above the rows: one plain line while the agent cannot read (its session ended, or a new agent could
- *   not start: events land as they are meanwhile) with Settings, or while events wait over the hourly cap ("Waiting ·
- *   N") with "Read them now". Nothing otherwise.
- * - `QuietBand`, under the brought threads: "Handled quietly · N", the list's own band, and one row per entry of the
- *   quiet list (the list's three-line row: the source's mark and the super thread's name, the time; the event's one
- *   line; the agent's why). A press opens the entry in the pane (QuietPane.tsx); "Bring to Inbox" shows on the row
- *   under the pointer or the keyboard, and on the open one.
+ *   not start: events land as they are meanwhile) with Settings, or while the hourly cap holds events back ("N events
+ *   wait for <agent>", `counts.capped`: never the ones about to go with the next batch) with "Read them now". Nothing
+ *   otherwise.
+ * - `QuietBand`, under the brought threads: "Handled quietly · N" (the server's total; "Handled quietly today · N"
+ *   from a server without one), the list's own band, and one row per entry of the quiet list (the list's three-line
+ *   row: the source's mark and the super thread's name, the time; the event's one line; the agent's why). A press
+ *   opens the entry in the pane (QuietPane.tsx); "Bring to Inbox" shows on the row under the pointer or the
+ *   keyboard, and on the open one. A read that fails says so in a plain line: the first page with Try again, a Show
+ *   more under which its button stays.
  *
  * Every server read goes through curateApi.ts. Off (the switch), or any other list: nothing.
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { inboxHostName } from '@plannotator/core/inbox-types';
 import { inboxLaunchNotReadyWords } from '@plannotator/core/inbox-launch-ready';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
@@ -29,6 +31,7 @@ import { curateCountsOf, curateServer, readerPickOf, readerStateOf, type QuietEn
 import { InboxApiError } from '../apiError';
 import { curatedShown, openQuietEntry, quietOpenId, useQuietOpen } from './quietList';
 import { superErrorWords } from './superInput';
+import { byName, readerName, useReaderName } from './readerName';
 import { SUPER_WORDS as W } from './words';
 
 const PAGE = 20;
@@ -45,12 +48,6 @@ function useCurated(): SuperRecord | null {
   const [filter] = useListFilter();
   const { records } = useSuperThreads(on && (filter.supers?.length ?? 0) === 1);
   return on ? curatedShown(filter.supers, records) : null;
-}
-
-/** The agent's name: the quiet list's own, else the record's reader (a session's host, or the new agent). */
-export function readerName(record: SuperRecord): string {
-  const pick = readerPickOf(record);
-  return pick ? inboxHostName(pick.kind === 'session' ? pick.host : pick.agent) : '';
 }
 
 // A bring or a read asks the band to read the quiet list again (the entry has left it).
@@ -81,6 +78,8 @@ export async function bringQuiet(superId: string, entry: QuietEntry): Promise<st
   if (bringing.has(entry.id)) return null;
   bringing.add(entry.id);
   const was = quietOpenId();
+  // The thread open at the press: one opened from the list meanwhile is where the person went, and stays.
+  const threadWas = readRoute().thread;
   const left = () => {
     gone.add(entry.id);
     if (quietOpenId() === entry.id) openQuietEntry(null);
@@ -90,7 +89,7 @@ export async function bringQuiet(superId: string, entry: QuietEntry): Promise<st
     const { thread_id } = await curateServer().bring(superId, entry.id);
     const now = quietOpenId();
     left();
-    if (now === entry.id || now === was) window.location.hash = hashOf({ ...readRoute(), thread: thread_id });
+    if (now === entry.id || (now === was && readRoute().thread === threadWas)) window.location.hash = hashOf({ ...readRoute(), thread: thread_id });
     return null;
   } catch (error) {
     if (error instanceof InboxApiError && error.code === 'super_quiet_not_found') {
@@ -111,7 +110,9 @@ export function CuratedLine() {
 function CuratedLineOf({ record }: { record: SuperRecord }) {
   const counts = curateCountsOf(useSuperCounts(record.id));
   const state = readerStateOf(record);
-  const [said, setSaid] = useState<string | null>(null);
+  const name = useReaderName(record);
+  const [failed, setFailed] = useState(false);
+  const [asking, setAsking] = useState(false);
   const pick = readerPickOf(record);
   if (state.state !== 'ok') {
     const words = state.state === 'ended' ? W.readerEnded : W.readerCantStart(inboxLaunchNotReadyWords({ agent: readerName(record), code: state.code ?? 'unknown', machine: null }).line);
@@ -125,24 +126,28 @@ function CuratedLineOf({ record }: { record: SuperRecord }) {
       </p>
     );
   }
-  if (counts.waiting === 0 || !pick) return null;
+  // Only the events the hourly cap holds back: never the ones about to go with the next batch (`waiting` counts those
+  // too, and a line for them would come and go above the rows for every normal batch).
+  if (counts.capped === 0 || !pick) return null;
   const readNow = async () => {
+    setFailed(false);
+    setAsking(true);
     try {
       await curateServer().readNow(record.id);
       bumpQuiet();
-    } catch (error) {
-      setSaid(superErrorWords(error));
+    } catch {
+      setFailed(true);
+    } finally {
+      setAsking(false);
     }
   };
   return (
     <p className="ib-away sp-qstate" data-super-curated-state="waiting">
       <Icon name="clock" size={14} />
-      <span>{said ?? W.waiting(counts.waiting)}</span>
-      {!said && (
-        <button type="button" className="ib-btn ib-ghost sp-act" onClick={() => void readNow()} data-super-read-now="">
-          {W.readNow}
-        </button>
-      )}
+      <span>{failed ? W.readNowFailed : W.waiting(counts.capped, name)}</span>
+      <button type="button" className="ib-btn ib-ghost sp-act" disabled={asking} onClick={() => void readNow()} data-super-read-now="">
+        {W.readNow}
+      </button>
     </p>
   );
 }
@@ -165,6 +170,11 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
   const [more, setMore] = useState(false);
   const [open, setOpen] = useState(true);
   const [failed, setFailed] = useState<{ id: string; words: string } | null>(null);
+  // A read that failed says so: the first page (with Try again, `retry` reads it again), or a Show more (its button stays).
+  const [unread, setUnread] = useState<{ id: string; more: boolean } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const reader = useReaderName(record);
+  const total = counts.quietTotal ?? counts.quiet;
   useEffect(() => {
     let live = true;
     curateServer()
@@ -172,26 +182,33 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
       .then(
         // A fresh first page joins the pages Show more already read (they stay, past it, with their own next; an
         // entry a bring took out does not come back with them).
-        (read) =>
-          live &&
+        (read) => {
+          if (!live) return;
+          setUnread((had) => (had?.more ? had : null));
           setPage((had) =>
             had?.id === record.id && read.next !== null ? { id: record.id, items: withOlder(read.items, had.items.filter((e) => !gone.has(e.id))), next: had.next } : { id: record.id, ...read },
-          ),
-        () => live && setPage((had) => (had?.id === record.id ? had : { id: record.id, items: [], next: null })),
+          );
+        },
+        // A read again that fails keeps the entries already shown; with none, the band says it could not read them.
+        () => live && setUnread((had) => (had?.more ? had : { id: record.id, more: false })),
       );
     return () => {
       live = false;
     };
-  }, [record.id, reread, counts.quiet]);
+  }, [record.id, reread, total, retry]);
   const items = page?.id === record.id ? page.items : [];
-  if (items.length === 0) return null;
-  const by = (entry: QuietEntry) => entry.by?.name ?? readerName(record);
+  const said = unread?.id === record.id && (unread.more || items.length === 0) ? unread : null;
+  if (items.length === 0 && !said) return null;
+  const by = (entry: QuietEntry) => byName(entry.by, record, reader);
   const showMore = async () => {
     if (!page?.next) return;
     setMore(true);
+    setUnread(null);
     try {
       const read = await curateServer().quiet(record.id, page.next, PAGE);
       setPage({ id: record.id, items: withOlder(page.items, read.items), next: read.next });
+    } catch {
+      setUnread({ id: record.id, more: true });
     } finally {
       setMore(false);
     }
@@ -209,8 +226,17 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
   return (
     <div className="ib-group sp-quiet" role="group" aria-label={W.quietBand} data-super-quiet={record.id}>
       <GroupBand open={open} onToggle={() => setOpen((was) => !was)}>
-        {W.quietBand} <span className="ib-n">{formatCount(Math.max(counts.quiet, items.length))}</span>
+        {/* The server's total; an older server's today's count, said as today's: never the rows loaded so far. */}
+        {counts.quietTotal !== null ? W.quietBand : W.quietBandToday} <span className="ib-n">{formatCount(total)}</span>
       </GroupBand>
+      {open && said && !said.more && (
+        <p className="ib-away sp-qstate" data-super-quiet-unread="">
+          <span>{W.quietUnread}</span>
+          <button type="button" className="ib-btn ib-ghost sp-act" onClick={() => setRetry((n) => n + 1)} data-super-quiet-retry="">
+            {W.tryAgain}
+          </button>
+        </p>
+      )}
       {open &&
         items.map((entry) => {
           const on = shown?.entry.id === entry.id;
@@ -246,6 +272,11 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
             </div>
           );
         })}
+      {open && said?.more && (
+        <p className="ib-away sp-qstate" data-super-quiet-unread="more">
+          <span>{W.quietMoreUnread}</span>
+        </p>
+      )}
       {open && page?.next && (
         <button type="button" className="ib-btn ib-ghost sp-qmore" disabled={more} onClick={() => void showMore()} data-super-quiet-more="">
           {W.recentMore}

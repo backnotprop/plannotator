@@ -89,26 +89,33 @@ export function readerStateOf(record: unknown): CurateReaderState {
 /** Whether the pick is whole: a session, or a new agent with a folder. */
 export const readerReady = (pick: ReaderPick | null): pick is ReaderPick => !!pick && (pick.kind === 'session' || pick.folder !== null);
 
-/** What Start watching and Save send for the agent mode: exactly the contract's fields. */
-export function curateInputOf(pick: ReaderPick, prompt: string): CurateInput {
+/**
+ * What Start watching and Save send for the agent mode: exactly the contract's fields. `clear` (a Save): a model or
+ * effort left at the default is sent as "", which the server reads as clearing the one saved.
+ */
+export function curateInputOf(pick: ReaderPick, prompt: string, clear = false): CurateInput {
   if (pick.kind === 'session') return { reach: 'needs_me', prompt: prompt.trim(), reader: { kind: 'session', host: pick.host, session: pick.session } };
   return {
     reach: 'needs_me',
     prompt: prompt.trim(),
     reader: { kind: 'new' },
     agent: pick.agent,
-    ...(pick.model ? { model: pick.model } : {}),
-    ...(pick.effort ? { effort: pick.effort } : {}),
+    ...(pick.model || clear ? { model: pick.model ?? '' } : {}),
+    ...(pick.effort || clear ? { effort: pick.effort ?? '' } : {}),
     ...(pick.start_in ? { start_in: pick.start_in } : {}),
     ...(pick.folder ? { folder: pick.folder } : {}),
   };
 }
 
-/** Today's counts: brought (the existing `today`), handled quietly, and waiting over the hourly cap. */
-export function curateCountsOf(counts: InboxSuperCountEntry | null | undefined): { brought: number; quiet: number; waiting: number } {
+/**
+ * Today's counts: brought (the existing `today`) and handled quietly; `quietTotal`, every entry handled quietly and not
+ * brought since (the server's `quiet`; null when it sends none); `capped`, the events held over the hourly cap alone
+ * (never the ones about to go with the next batch: `waiting` counts those too, so the window does not read it).
+ */
+export function curateCountsOf(counts: InboxSuperCountEntry | null | undefined): { brought: number; quiet: number; quietTotal: number | null; capped: number } {
   const c = rec(counts);
   const n = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
-  return { brought: n(c?.today), quiet: n(c?.quiet_today), waiting: n(c?.waiting) };
+  return { brought: n(c?.today), quiet: n(c?.quiet_today), quietTotal: typeof c?.quiet === 'number' ? n(c.quiet) : null, capped: n(c?.capped) };
 }
 
 export function broughtOf(event: InboxSuperEventMeta | null | undefined): Brought | null {
@@ -159,7 +166,7 @@ const realServer: CurateServer = {
   bring: async (id, entry) => {
     const answer = rec(await post<unknown>(inboxUrl(`/super/${enc(id)}/quiet/${enc(entry)}/bring`), {}));
     const thread = str(answer?.thread_id);
-    if (!thread) throw new Error('No thread came back.');
+    if (!thread) throw new Error('Nothing came back.');
     return { thread_id: thread };
   },
   readNow: (id) => post<unknown>(inboxUrl(`/super/${enc(id)}/read-now`), {}),

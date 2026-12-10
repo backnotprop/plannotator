@@ -76,7 +76,7 @@ beforeEach(() => {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     // sch_bare: an agent-curated one whose reader the window cannot read.
     const bare = { ...record('sch_bare', 'needs_me'), name: 'Bare', reader: undefined, agent: undefined };
-    if (String(input).startsWith('/api/inbox/super')) return Response.json({ super: [record('sch_cur', 'needs_me'), record('sch_every', 'every'), bare], counts: { sch_cur: { today: 1, quiet_today: 7, waiting } }, modes: ['every', 'needs_me'] });
+    if (String(input).startsWith('/api/inbox/super')) return Response.json({ super: [record('sch_cur', 'needs_me'), record('sch_every', 'every'), bare], counts: { sch_cur: { today: 1, quiet_today: 7, waiting, capped: waiting } }, modes: ['every', 'needs_me'] });
     return Response.json({});
   }) as typeof fetch;
 });
@@ -241,7 +241,7 @@ test.skipIf(!hasDom)('a fresh read of the quiet list keeps the entries Show more
 test.skipIf(!hasDom)('over the hourly cap the list says how many wait, and Read them now asks the server', async () => {
   waiting = 4;
   await draw(['sch_cur']);
-  expect($('[data-super-curated-state="waiting"]')?.textContent).toContain('4');
+  expect($('[data-super-curated-state="waiting"]')?.textContent).toContain(W.waiting(4, 'Claude Code'));
   await click($('[data-super-read-now]'));
   expect(readNows).toEqual(['sch_cur']);
 });

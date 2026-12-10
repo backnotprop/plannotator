@@ -20,9 +20,10 @@ import { deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, u
 import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
-import { AppLine } from './AppParts';
+import { AppLine, useAppConnected } from './AppParts';
 import { SuperMark } from './rowLook';
-import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import { samePick, settingsInputOf } from './settingsInput';
 import { readerPickOf, readerStateOf } from './curateApi';
 import { SuperLately } from './SuperLately';
 import { SUPER_WORDS as W } from './words';
@@ -65,6 +66,7 @@ const draftOf = (record: SuperRecord): SuperDraft => {
     name: record.name,
     icon: record.icon ?? (app ? '' : 'github'),
     app: app ? { slug: app.toolkit, name: app.toolkit_name ?? app.toolkit } : null,
+    ...(app ? { appTrigger: app } : {}),
     repos: trigger?.repos ?? [],
     reasons: app ? [...app.triggers] : (trigger?.reasons ?? []),
     grouping: record.grouping ?? 'per_item',
@@ -106,12 +108,14 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
   const held = pendingProblem(draft) !== null || appHeld(draft) || curateHeld(draft);
   // The reader's state is the saved one's: once another is picked, the line goes.
   const saved = readerPickOf(record);
-  const readerState = JSON.stringify(draft.reader) === JSON.stringify(saved) ? readerStateOf(record) : null;
+  const readerState = samePick(draft.reader, saved) ? readerStateOf(record) : null;
   const curated = draft.reach === 'needs_me';
+  // An app's line says what Composio says now (null while it reads: no line), never a "Connected" it has not checked.
+  const appConnected = useAppConnected(draft.app);
   const save = () => {
     const sent = withPendingAdded(draft);
     if (sent !== draft) setDraft(sent);
-    return run(() => saveSuperThread(record.id, superInputOfDraft(sent)), closeSuperDialog);
+    return run(() => saveSuperThread(record.id, settingsInputOf(sent, saved)), closeSuperDialog);
   };
   return (
     <>
@@ -121,7 +125,7 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
             {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
             <input id={titleId} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
           </div>
-          {draft.app ? <AppLine app={draft.app} connected={true} /> : <SuperGitHubLine github={github} record={record} />}
+          {draft.app ? <AppLine app={draft.app} connected={appConnected} /> : <SuperGitHubLine github={github} record={record} />}
         </div>
         <Menu.Root>
           <Menu.Trigger className="ib-iconbtn sp-more" aria-label={W.moreLabel(record.name)} data-super-more="">

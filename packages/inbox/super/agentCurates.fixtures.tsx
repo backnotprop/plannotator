@@ -16,12 +16,17 @@ const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof imp
 const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
 const { setCurateServerForTests } = (hasDom ? await import('./curateApi') : {}) as typeof import('./curateApi');
 
-/** What the faked server saw, and how it answers: a test changes `modes` or `createRefusal` before acting. */
+/**
+ * What the faked server saw, and how it answers: a test changes `modes`, `createRefusal`, the saved super threads
+ * (`records`) or whether Linear is connected (`linear`: null leaves it out of Composio's answer) before acting.
+ */
 export const server: {
   calls: { path: string; method: string; body: Record<string, unknown> | null }[];
   modes: string[] | undefined;
   createRefusal: Record<string, unknown> | null;
-} = { calls: [], modes: undefined, createRefusal: null };
+  records: Record<string, unknown>[];
+  linear: boolean | null;
+} = { calls: [], modes: undefined, createRefusal: null, records: [], linear: true };
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -56,6 +61,8 @@ export function useCurateWorld(): void {
     server.calls = [];
     server.modes = ['every', 'needs_me'];
     server.createRefusal = null;
+    server.records = [];
+    server.linear = true;
     adoptSuperOn(false);
     resetSuperStoreForTests();
     setCurateServerForTests({ sessions: async () => SESSIONS, quiet: async () => ({ items: [], next: null }), bring: async () => ({ thread_id: 'thr_x' }), readNow: async () => ({}) });
@@ -68,11 +75,14 @@ export function useCurateWorld(): void {
         return Response.json({ toolkit: 'linear', triggers: [{ slug: 'LINEAR_ISSUE_CREATED', name: 'Issue created', toolkit: 'linear' }, { slug: 'LINEAR_COMMENT_ADDED', name: 'Comment added', toolkit: 'linear' }], error: null, error_code: null });
       }
       if (path.startsWith('/api/inbox/super/sources/composio/toolkits')) {
-        return Response.json({ toolkits: [{ slug: 'linear', name: 'Linear', description: 'Issues and projects', triggers_count: 2, connected: true, polished: true }], error: null, error_code: null });
+        const linear = server.linear === null ? [] : [{ slug: 'linear', name: 'Linear', description: 'Issues and projects', triggers_count: 2, connected: server.linear, polished: true }];
+        return Response.json({ toolkits: linear, error: null, error_code: null });
       }
       if (method === 'POST' && path === '/api/inbox/super' && server.createRefusal) return Response.json(server.createRefusal, { status: 422 });
       if (method === 'POST' && path === '/api/inbox/super') return Response.json({ super: { id: 'sch_new', name: body?.name } }, { status: 201 });
-      if (path.startsWith('/api/inbox/super')) return Response.json({ super: [], counts: {}, sources: { github: { connected: true, state: 'ok', via: 'gh' } }, ...(server.modes ? { modes: server.modes } : {}) });
+      if (method === 'POST' && /^\/api\/inbox\/super\/sch_[a-z]+$/.test(path)) return Response.json({ super: server.records[0] });
+      if (/^\/api\/inbox\/super\/sch_[a-z]+\/quiet/.test(path)) return Response.json({ items: [], next: null });
+      if (path.startsWith('/api/inbox/super')) return Response.json({ super: server.records, counts: {}, sources: { github: { connected: true, state: 'ok', via: 'gh' } }, ...(server.modes ? { modes: server.modes } : {}) });
       return Response.json({});
     }) as typeof fetch;
   });
@@ -101,6 +111,16 @@ export async function openNew() {
   root = createRoot(host);
   await act(async () => root!.render(<SuperDialogHost />));
   await act(async () => openSuperDialog({ kind: 'new' }));
+  await settle();
+}
+/** A saved super thread's settings (`server.records` holds it), with the switch on. */
+export async function openSettings(id: string) {
+  adoptSuperOn(true);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<SuperDialogHost />));
+  await act(async () => openSuperDialog({ kind: 'edit', id }));
   await settle();
 }
 export const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
