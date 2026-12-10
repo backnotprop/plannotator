@@ -26,7 +26,8 @@ function rule(selector: string): Record<string, string> {
 }
 
 test('a phone: the name the whole width on its own line, every control under it a 44 px reach', () => {
-  expect(rule('.ib-bcols-phone .ib-bcols-row')['flex-wrap']).toBe('wrap');
+  // One line of controls: four 44 px buttons and Counts as fit a phone's dialog only with no gap between them.
+  expect(rule('.ib-bcols-phone .ib-bcols-row')).toMatchObject({ 'flex-wrap': 'wrap', gap: '2px 0' });
   const name = rule('.pn-inbox .ib-bcols-phone .ib-bcols-name');
   expect([name.flex, name.order]).toEqual(['1 1 100%', '-1']);
   expect(rule('.pn-inbox .ib-bcols-phone .ib-bcols-row .ib-iconbtn')).toMatchObject({ width: '44px', height: '44px' });
