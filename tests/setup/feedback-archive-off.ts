@@ -64,6 +64,10 @@ process.env.PLANNOTATOR_RELAY_URL = "http://127.0.0.1:9";
 // tests/spaces-host-pin.test.ts guards this.
 process.env.PLANNOTATOR_SPACES_URL = "http://127.0.0.1:9";
 
+// Computer sign-in (packages/server/plannotator-account.ts): tests never reach a sign-in service. A test of it starts
+// a stand-in (tests/helpers/stand-in-sign-in.ts) and names its address; plannotator-account.test.ts guards this pin.
+process.env.PLANNOTATOR_ACCOUNT_URL = "http://127.0.0.1:9";
+
 // The Inbox publishes itself over the tailnet when this is on: a contributor
 // who set it in their shell must not make every Inbox test run the real
 // `tailscale` CLI. Tests that need it inject a scripted runner.

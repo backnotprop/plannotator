@@ -45,13 +45,11 @@
  * (`machines=1`), so two Inboxes linked both ways cannot echo each other.
  */
 
-import { childEnv } from "@plannotator/shared/child-env";
 import { INBOX_CAPABILITY_SWITCH_KEYS } from "@plannotator/core/inbox-types";
 import { CAPABILITY_NOTE_FIELD } from "./inbox-capability-note";
+import { computerName } from "./computer-name";
 import { encodeInboxResponse } from "./inbox-encoding";
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { checkInboxThreadName, inboxId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -828,28 +826,6 @@ export const INTRODUCTION_OFFER_MS = 2 * 60_000;
 export const INTRODUCED_DEVICE_MS = 2 * 60_000;
 /** The door routes a provisional device reaches: the ordinary link's health read, the link-back that completes it, and its own unlink. */
 const INTRODUCED_ROUTES = new Set(["GET health", "POST link-back", "POST unlink"]);
-
-/**
- * The computer's name as a phone and a linked machine show it: PLANNOTATOR_MACHINE_NAME when set (a headless box
- * whose host name says nothing, two Inboxes on one computer in a test), else macOS's ComputerName, else the host
- * name's first label.
- */
-function computerName(): string {
-  // Control characters stripped: the name is echoed by another machine's CLI and must never carry a terminal escape.
-  const named = process.env.PLANNOTATOR_MACHINE_NAME?.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
-  if (named) return named.slice(0, 64);
-  if (process.platform === "darwin") {
-    try {
-      // windows-hide-guard: macOS only (scutil).
-      const out = spawnSync("scutil", ["--get", "ComputerName"], { encoding: "utf8", timeout: 2000, env: childEnv() });
-      const name = out.status === 0 ? out.stdout.trim() : "";
-      if (name) return name;
-    } catch {
-      // Fall through.
-    }
-  }
-  return hostname().split(".")[0] || "Computer";
-}
 
 function sameSecret(a: string, b: string): boolean {
   const left = Buffer.from(a);
