@@ -924,8 +924,13 @@ Storage is `${dataDir}/review-progress/{scopeHash}/{pathHash}.json`: atomic per-
 records prevent independent tabs/processes from overwriting unrelated marks.
 Local Git scopes include canonical worktree root, branch and comparison selection
 (base ref only for base-relative modes), never HEAD except when detached. PRs use
-their URL and layer/full-stack scope. Workspace/non-Git reviews and piped patches
-keep the existing draft behavior. Local Git carries a generation-time
+their URL and layer/full-stack scope. `--patch-file` reviews use the canonical
+directory the review was started from (`patchCwd`), so re-piping an edited diff keeps
+marks on files whose hunks did not change. Their fingerprint hashes every block of
+the path (never index IDs, which a filtered diff keeps), so empty files, renames and
+mode changes restore too and only `Binary files … differ` stubs cannot; patches from
+the same directory share one record per path. Workspace/non-Git reviews keep the
+existing draft behavior. Local Git carries a generation-time
 `fileIdentities` sidecar: `--raw --patch --no-abbrev` supplies object IDs, paths and
 modes without changing rendered patch bytes or existing annotation draft keys.
 Bounded worktree hashes are checked against the displayed index line; no live
