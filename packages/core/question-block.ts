@@ -145,6 +145,7 @@
 
 import { sliceText } from "./text-cut";
 import { readQuestionScenarioTable, type QuestionScenarioTable } from './question-scenarios';
+import { readQuestionDetails, readQuestionWaits, type QuestionDetails, type QuestionWaits } from './question-details';
 export {
   contextWithoutScenarioTable,
   MAX_QUESTION_SCENARIO_CELL_CHARS,
@@ -155,6 +156,7 @@ export {
   type QuestionScenarioRow,
   type QuestionScenarioTable,
 } from './question-scenarios';
+export { contextWithoutDetails, contextWithoutWaits, type QuestionDetails, type QuestionWaits } from './question-details';
 import { stripInlineMarkup } from "./inline-markdown";
 import {
   DIRECTIVE_OPEN_RE,
@@ -354,6 +356,13 @@ export interface ParsedQuestion {
    *  choices it names as columns. Absent when the block has none. Additive:
    *  the table's lines stay in `context` either way. */
   scenarios?: QuestionScenarioTable;
+  /** `Details: <summary>` and the context lines after it up to the choices
+   *  (`question-details.ts`), read with contract lines. Additive: the lines
+   *  stay in `context` either way. */
+  details?: QuestionDetails;
+  /** `Stopped:` / `Holds up:` as the card draws them (`question-details.ts`),
+   *  read with contract lines. Additive: the lines stay in `context`. */
+  waits?: QuestionWaits;
 }
 
 /** A recorded decision a question links to (`Decision: [statement](url)`). */
@@ -1441,6 +1450,8 @@ const parseQuestionBlockWith = (
   const replaces: string[] = [];
   const contract: { stakes?: string; shows?: QuestionShows; why?: string; reversible?: QuestionIrreversible | null; goal?: string; assumes?: string[]; prototype?: QuestionPrototype } = {};
   const looks: QuestionShows[] = [];
+  // How much context came before the first choice (`Details:` reads only that far).
+  let contextBeforeChoices = -1;
   // A code fence open anywhere in the body after the prompt: a contract line
   // inside it is code, never read.
   let bodyFence: string | null = null;
@@ -1516,6 +1527,7 @@ const parseQuestionBlockWith = (
       const { label, description } = splitLabel(raw);
       if (!label) continue;
       const legacyLabel = legacyImageSplitLabel(raw);
+      if (contextBeforeChoices === -1) contextBeforeChoices = contextLines.length;
       choices.push({
         label,
         ...(description ? { description } : {}),
@@ -1875,6 +1887,8 @@ const parseQuestionBlockWith = (
       raws.push(bullet.text);
       choiceNames.push(names[i]);
       for (const index of bullet.contextIndices) dropContext.add(index);
+      const first = Math.min(...bullet.contextIndices);
+      if (Number.isFinite(first) && (contextBeforeChoices === -1 || first < contextBeforeChoices)) contextBeforeChoices = first;
     });
   }
   // Two choices whose text before the dash is the same ("Yes — keep it", "Yes — drop it") would be one answer: each
@@ -1905,6 +1919,8 @@ const parseQuestionBlockWith = (
     for (const index of accepted.context) dropContext.add(index);
     if (shownWithPicture) dropContext.add(changeSource!.contextIndex);
   }
+  // The first choice's place once the dropped lines are gone.
+  if (contextBeforeChoices !== -1) contextBeforeChoices -= [...dropContext].filter((i) => i < contextBeforeChoices).length;
   for (let i = contextLines.length - 1; i >= 0; i--) if (dropContext.has(i)) contextLines.splice(i, 1);
 
   const kind: QuestionKind = choices.length === 0 || directiveKind === 'question-text'
@@ -1989,12 +2005,21 @@ const parseQuestionBlockWith = (
   // a code fence), less the indentation every line shares, so it renders as
   // the markdown it was written as.
   const shared = Math.min(...contextLines.filter((l) => l.trim() !== '').map(indentWidth));
-  const context = contextLines
+  const contextOf = (part: readonly string[]) => part
     .map((l) => (Number.isFinite(shared) && shared > 0 ? dedent(l, shared) : l))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/^\n+/, '')
     .trimEnd();
+  const context = contextOf(contextLines);
+  // `Details:` (question-details.ts): read on the context before the first choice, at the block's own indent.
+  const details = readContractLines && /details/i.test(context)
+    ? readQuestionDetails(
+      contextOf(contextBeforeChoices === -1 ? contextLines : contextLines.slice(0, contextBeforeChoices)),
+      Math.max(0, indentWidth(lines[promptLine] ?? '') - (Number.isFinite(shared) ? shared : 0)),
+    )
+    : undefined;
+  const waits = readContractLines ? readQuestionWaits(context) : undefined;
 
   return {
     kind,
@@ -2018,6 +2043,8 @@ const parseQuestionBlockWith = (
     ...(readOptionLines && contract.prototype ? { prototype: contract.prototype } : {}),
     ...(change ? { change } : {}),
     ...(scenarios ? { scenarios } : {}),
+    ...(details ? { details } : {}),
+    ...(waits ? { waits } : {}),
   };
 };
 

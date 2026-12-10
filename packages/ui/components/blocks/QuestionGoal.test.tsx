@@ -167,7 +167,10 @@ describe.skipIf(!hasDom)('Goal, You asked and Assumes on the card', () => {
     );
     const parts = [...el.querySelectorAll('[data-question-part]')].map((p) => p.getAttribute('data-question-part'));
     expect(parts.slice(0, 3)).toEqual(['prompt', 'goal', 'stakes']);
-    expect(el.querySelector('[data-question-part="goal"]')!.textContent).toBe('Goal: Uploads finish on bad Wi-Fi without anyone pressing Retry.');
+    // A badge row: the badge says the word, the part holds the agent's words, a screen reader hears "Goal: …" once.
+    expect(el.querySelector('[data-question-part="goal"]')!.textContent).toBe('Uploads finish on bad Wi-Fi without anyone pressing Retry.');
+    expect(el.querySelector('[data-question-row="goal"] [data-question-badge]')!.textContent).toBe('Goal');
+    expect(el.querySelector('[data-question-part="goal"]')!.parentElement!.querySelector('.sr-only')!.textContent).toBe('Goal: ');
     expect(el.querySelector('[data-question-part="you-asked"]')).toBeNull();
   });
 
@@ -177,7 +180,8 @@ describe.skipIf(!hasDom)('Goal, You asked and Assumes on the card', () => {
         <Harness doc={NO_GOAL} />
       </QuestionAskedContext.Provider>,
     );
-    expect(el.querySelector('[data-question-part="you-asked"]')!.textContent).toBe(`You asked: “${ASKED}”`);
+    expect(el.querySelector('[data-question-part="you-asked"]')!.textContent).toBe(`“${ASKED}”`);
+    expect(el.querySelector('[data-question-row="you-asked"] [data-question-badge]')!.textContent).toBe('You asked');
     act(() => root!.render(<Harness doc={NO_GOAL} />));
     expect(el.querySelector('[data-question-part="you-asked"]')).toBeNull();
     expect(el.querySelector('[data-question-part="goal"]')).toBeNull();

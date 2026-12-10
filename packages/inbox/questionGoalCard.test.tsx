@@ -139,7 +139,9 @@ describe.skipIf(!hasDom)("decision mode's card", () => {
   test('shows You asked on a weighty question with no Goal, and the assumptions under Why', () => {
     mount(ASKED);
     const card = host!.querySelector('fieldset[data-question-key]')!;
-    expect(card.querySelector('[data-question-part="you-asked"]')!.textContent).toBe(`You asked: “${ASKED}”`);
+    // The "You asked" badge names the row; the part is the person's words.
+    expect(card.querySelector('[data-question-part="you-asked"]')!.textContent).toBe(`“${ASKED}”`);
+    expect(card.querySelector('[data-question-row="you-asked"] [data-question-badge]')!.textContent).toBe('You asked');
     expect(card.querySelectorAll('[data-question-assumption]').length).toBe(2);
   });
 

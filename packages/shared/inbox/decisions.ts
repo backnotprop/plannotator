@@ -36,14 +36,61 @@ const BLOCK_START_RE = /^[ \t]*:::[ \t]*(?:question(?:-multi|-text)?|action)\b/m
  */
 export function inboxDecisionExcerpt(body: string): string | null {
   const match = BLOCK_START_RE.exec(body);
-  const prose = (match ? body.slice(0, match.index) : body)
+  const prose = plainProse(match ? body.slice(0, match.index) : body);
+  return prose ? cutAtBoundary(prose, INBOX_DECISION_EXCERPT_CHARS) : null;
+}
+
+const FENCE_LINE_RE = /^\s{0,3}(?:`{3,}|~{3,})/;
+const TABLE_RULE_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+const ITEM_RE = /^(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?/;
+
+/**
+ * Markdown as the plain words a person reads, on one line: no fence, heading, quote, list or table marks, no `**`,
+ * `__`, `~~`, `*`, `_` or backticks (the words they wrap stay), a link as its text, a picture and a tag gone. List
+ * items are joined with "; " when the item before ends without a stop, so a list reads as a list, not one run-on.
+ */
+function plainProse(markdown: string): string {
+  let out = "";
+  let lastWasItem = false;
+  for (const raw of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+    if (FENCE_LINE_RE.test(raw) || TABLE_RULE_RE.test(raw)) continue;
+    let line = raw.replace(/^\s*(?:>\s?)+/, "").trim().replace(/^#{1,6}\s+/, "");
+    const item = ITEM_RE.exec(line);
+    if (item) line = line.slice(item[0].length);
+    line = inlinePlain(line.replace(/^\||\|$/g, "").replace(/\s*\|\s*/g, " · "));
+    if (!line) continue;
+    const joiner = !out ? "" : item && lastWasItem && !/[.!?;:,]$/.test(out) ? "; " : " ";
+    out += joiner + line;
+    lastWasItem = !!item;
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/** One line of markdown without its marks. */
+function inlinePlain(line: string): string {
+  return line
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/\s+/g, " ")
+    .replace(/<\/?[A-Za-z][^<>]*>/g, " ")
+    .replace(/`+/g, "")
+    .replace(/\*\*|__|~~/g, "")
+    .replace(/(?<![\p{L}\p{N}*])\*(?=\S)([^*\n]*?\S)\*(?![\p{L}\p{N}*])/gu, "$1")
+    .replace(/(?<![\p{L}\p{N}_])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, "$1")
     .trim();
-  return prose ? cutText(prose, INBOX_DECISION_EXCERPT_CHARS) : null;
+}
+
+/**
+ * The text cut to `max` characters: at the last sentence end in its second half (no ellipsis: it reads whole), else at
+ * the last space in its second half with an ellipsis, else inside a word (never splitting a character).
+ */
+function cutAtBoundary(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const room = text.slice(0, max - 1);
+  const sentence = Math.max(room.lastIndexOf(". "), room.lastIndexOf("! "), room.lastIndexOf("? "));
+  if (sentence >= max / 2) return room.slice(0, sentence + 1);
+  const space = room.lastIndexOf(" ");
+  if (space >= max / 2) return `${room.slice(0, space).replace(/[\s,;:·-]+$/, "")}…`;
+  return cutText(text, max);
 }
 
 /** The urgency of one decision (core's rule, shared with the list's sections). */

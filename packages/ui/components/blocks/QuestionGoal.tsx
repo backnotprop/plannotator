@@ -13,6 +13,7 @@
  */
 import React, { createContext, useContext, useId } from 'react';
 import type { ParsedQuestion } from '@plannotator/core/question-block';
+import { QuestionIcon } from './questionIcons';
 
 /**
  * The person's own first message of the thread the card sits in, as words (the card cuts it to one line). Null, the
@@ -172,11 +173,12 @@ export function QuestionAssumptions({
   const uid = useId().replace(/:/g, '');
   const labelId = `q-assumes-${uid}`;
   return (
-    <div className="annotation-exclude mt-1.5 text-[12.5px] leading-[1.45]" data-pinpoint-ignore="" data-question-part="assumes">
-      <span id={labelId} className="font-semibold text-foreground/85">
+    <div className="annotation-exclude text-[12.5px] leading-[1.45]" data-pinpoint-ignore="" data-question-part="assumes">
+      {/* Under the recommended choice each assumption carries the question-mark icon; the word is for screen readers. */}
+      <span id={labelId} className="sr-only">
         Assumes:
       </span>
-      <ul className="m-0 mt-0.5 list-none p-0" aria-labelledby={labelId}>
+      <ul className="m-0 list-none p-0" aria-labelledby={labelId}>
         {items.map((assumption, i) => {
           const marked = isMarkedNotTrue(note, assumption);
           const textId = `${labelId}-${i}`;
@@ -187,8 +189,8 @@ export function QuestionAssumptions({
               data-question-assumption=""
               data-not-true={marked ? '' : undefined}
             >
-              <span className="select-none text-muted-foreground/70" aria-hidden="true">
-                ·
+              <span className="inline-flex w-3 shrink-0 select-none self-start pt-[3px] text-muted-foreground pointer-coarse:self-center pointer-coarse:pt-0" aria-hidden="true">
+                <QuestionIcon name="Question" size={12} />
               </span>
               <span id={textId} className={marked ? 'min-w-0 text-foreground line-through decoration-destructive/60' : 'min-w-0 text-muted-foreground'}>
                 {inline(assumption)}

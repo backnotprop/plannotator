@@ -1,15 +1,15 @@
 /**
- * A question's things to look at (`ParsedQuestion.looks`, two or more `Shows:` lines; the owner's pick "B · Quiet
- * list", 2026-12-08): a quiet "Look at" list above the choices, one row each: a small mark for its kind, its name,
- * then the reason in grey, wrapped so it is read in full (the name above it in a narrow card, beside it in a wide
- * one); a 44 px row on a touch screen.
+ * A question's things to look at (`ParsedQuestion.looks`, every `Shows:` line). In the grouped card (the owner's
+ * pick "A · Stakes, then choices", 2026-12-09, which took the round-2 previews) they sit under "Based on": each a
+ * small real preview of a picture, or its kind's icon in a tile of the same size, with its name and the reason in
+ * grey beside it, wrapped so it is read in full; two to a row from 520 px of card; a 44 px row on a touch screen.
  *
  * A row opens its thing the way its link would: a picture in the card's own picture viewer, a file through the
  * host's link resolver (the Inbox: beside the thread), a web address (a pull request, an issue) in a new tab. A host
  * may open it itself (`QuestionLooksHost.open`: Decision mode's viewer beside the question) and says which one is
  * open (`openIndex`), marked as the open row.
  */
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useState } from 'react';
 import type { QuestionShows } from '@plannotator/core/question-block';
 import { Icon, type IconName } from '../inbox-thread/icons';
 import { Tip } from '../inbox-thread/Tip';
@@ -80,33 +80,47 @@ const ROW =
   '-mx-1.5 flex min-h-8 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2.5 rounded-md border-0 px-1.5 py-1 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring pointer-coarse:min-h-11';
 const ROW_OPEN = 'bg-[var(--ib-sel,var(--muted))] hover:bg-[var(--ib-sel-hover,var(--muted))]';
 
+// A preview's frame: 60 × 38, 6 px corners, a hairline. A picture fills it; any other thing is its kind's icon.
+const PREVIEW = 'inline-flex h-[38px] w-[60px] shrink-0 items-center justify-center overflow-hidden rounded-[6px]';
+const PREVIEW_EDGE: React.CSSProperties = { boxShadow: '0 0 0 0.5px color-mix(in oklab, var(--foreground) 18%, transparent)' };
+
+/**
+ * The things to look at, under the card's "Based on": each a small real preview (a picture) or a kind icon of the
+ * same size, with its name and the agent's reason beside it. Two to a row from 520 px of card, one below.
+ */
 export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooksProps) {
   const host = useContext(QuestionLooksHost);
   const resolveLink = useLocalLinkResolver();
   const matchLink = useLocalLinkMatch();
+  const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const openIndex = host?.openIndex?.(looks) ?? null;
   return (
-    <div className="annotation-exclude mt-2" data-pinpoint-ignore="" data-question-looks="">
-      <p className="m-0 mb-0.5 text-[12.5px] text-muted-foreground">Look at</p>
-      <ul className="m-0 grid list-none p-0">
+    <div className="annotation-exclude mt-1.5" data-pinpoint-ignore="" data-question-looks="">
+      <ul className="m-0 grid list-none gap-x-4 gap-y-0.5 p-0 @min-[520px]/qcard:grid-cols-2">
         {looks.map((look, index) => {
           const kind = lookKindOf(look.src);
           const open = openIndex === index;
-          // The kind mark sits on the first line (a long reason wraps below it); the group centres in a tall touch row.
+          const picture = lookIsPicture(look) ? pictureSrc(look.src) : null;
+          const shown = picture && !failed.has(picture) ? picture : null;
           const words = (
-            <span className="flex min-w-0 flex-1 items-start gap-2.5">
-              <span className="inline-flex h-[17.5px] w-5 shrink-0 items-center justify-center text-muted-foreground" aria-hidden="true">
-                <Icon name={LOOK_KIND_ICON[kind]} size={14} />
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col @min-[520px]/qcard:flex-row @min-[520px]/qcard:items-baseline @min-[520px]/qcard:gap-2">
-                <span className="min-w-0 max-w-full shrink-0 truncate text-[13px] font-medium leading-[1.35] text-foreground @min-[520px]/qcard:max-w-[45%]">{lookName(look)}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-2.5">
+              {shown ? (
+                <span className={PREVIEW} style={PREVIEW_EDGE} data-question-look-preview="">
+                  <img src={shown} alt="" draggable={false} className="h-full w-full object-cover" onError={() => setFailed((was) => new Set(was).add(shown))} />
+                </span>
+              ) : (
+                <span className={`${PREVIEW} bg-muted text-muted-foreground`} style={PREVIEW_EDGE} aria-hidden="true" data-question-look-tile="">
+                  <Icon name={LOOK_KIND_ICON[kind]} size={16} />
+                </span>
+              )}
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="min-w-0 max-w-full truncate text-[13px] font-medium leading-[1.35] text-foreground">{lookName(look)}</span>
                 {/* The reason wraps: every word the asker wrote can be read here, never cut. Plain words, never a link inside the row. */}
-                {look.why && <span className="min-w-0 text-[12.5px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]" data-question-look-why="">{plainReason(look.why)}</span>}
+                {look.why && <span className="min-w-0 text-[12px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]" data-question-look-why="">{plainReason(look.why)}</span>}
               </span>
             </span>
           );
           const cls = `${ROW} ${open ? ROW_OPEN : 'bg-transparent hover:bg-muted'}`;
-          const picture = lookIsPicture(look) ? pictureSrc(look.src) : null;
           const resolved = !WEB_RE.test(look.src) && resolveLink && matchLink(look.src) ? resolveLink(look.src) : null;
           const hostOpen = host?.open?.(index, looks) ?? null;
           const opensHere = hostOpen !== null;
@@ -117,7 +131,7 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooks
                 {words}
               </a>
             );
-          } else if (!opensHere && !(picture && onImageClick) && resolved?.kind !== 'open') {
+          } else if (!opensHere && !(shown && onImageClick) && resolved?.kind !== 'open') {
             // Nothing to open (not attached, or no link the card can follow): plain words, never a dead button.
             const inert = (
               <span className={`${ROW} bg-transparent`} data-question-look={kind} data-question-look-unavailable="">
@@ -128,7 +142,7 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooks
           } else {
             const press = () => {
               if (hostOpen) hostOpen();
-              else if (picture && onImageClick) onImageClick(picture, lookName(look));
+              else if (shown && onImageClick) onImageClick(shown, lookName(look));
               else if (resolved?.kind === 'open') resolved.open();
             };
             row = (

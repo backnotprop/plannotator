@@ -1,9 +1,10 @@
 /**
- * A question card's things to look at (QuestionLooks.tsx, the owner's pick "B · Quiet list", 2026-12-08).
+ * A question card's things to look at (QuestionLooks.tsx: previews under "Based on", the owner's pick "A · Stakes,
+ * then choices", 2026-12-09).
  *
- * What regresses if this fails: a card with nothing to look at changes, a card with one loses today's Shows chip (or
- * its reason), the list loses a row, its order, a kind's mark or a reason, a row stops opening its thing the way its
- * link opens (or a host's viewer), or the open row is no longer marked.
+ * What regresses if this fails: a card with nothing to look at changes, a thing loses its preview or kind tile (or
+ * its reason), the list loses a row or its order, a row stops opening its thing the way its link opens (or a host's
+ * viewer), or the open row is no longer marked.
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -40,9 +41,16 @@ afterEach(() => {
   host = null;
 });
 
+// Pictures load (a data address), so a preview stays a preview; a path the test page cannot load would fail.
+const LOADS: ImageResolver = (src) => ({ kind: 'src', src: `data:image/gif;name=${encodeURIComponent(src)};base64,R0lGODlhAQABAAAAACw=` });
+
 function Card({ doc, onImageClick }: { doc: string; onImageClick?: (url: string, alt: string) => void }) {
   const indexed = indexQuestionBlocks(parseMarkdownToBlocks(doc))[0]!;
-  return <QuestionBlock blockId="b1" indexed={indexed} total={1} onAnswer={() => {}} onImageClick={onImageClick} />;
+  return (
+    <ImageResolverContext.Provider value={LOADS}>
+      <QuestionBlock blockId="b1" indexed={indexed} total={1} onAnswer={() => {}} onImageClick={onImageClick} />
+    </ImageResolverContext.Provider>
+  );
 }
 
 function mount(node: React.ReactNode): HTMLElement {
@@ -81,21 +89,19 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     expect(plain).not.toContain('data-question-shows');
   });
 
-  test("one thing: today's Shows chip, with its reason after it in grey; no list", () => {
+  test('one thing: one preview row under "Based on", its kind tile, its name and its reason in grey', () => {
     const el = mount(<Card doc={ONE} />);
-    const shows = el.querySelector<HTMLElement>('[data-question-shows]')!;
-    expect(shows).not.toBeNull();
-    expect(shows.querySelector('a')?.textContent).toBe('upload-errors.log');
-    const why = shows.querySelector<HTMLElement>('[data-question-shows-why]')!;
-    expect(why.textContent).toBe('212 timeouts last week');
-    expect(why.className).toContain('text-muted-foreground');
-    expect(el.querySelector('[data-question-looks]')).toBeNull();
+    expect(el.querySelector('[data-question-shows]')).toBeNull();
+    const row = el.querySelector<HTMLElement>('[data-question-group="based-on"] [data-question-look="log"]')!;
+    expect(row.querySelector('[data-question-look-tile]')).not.toBeNull();
+    expect(row.textContent).toBe('upload-errors.log212 timeouts last week');
+    expect(row.querySelector<HTMLElement>('[data-question-look-why]')!.className).toContain('text-muted-foreground');
   });
 
-  test('several: the "Look at" list in order, each row its kind, name and reason; no Shows chip', () => {
+  test('several: previews in order under "Based on", each its picture or its kind tile, its name and reason; no Shows chip', () => {
     const el = mount(<Card doc={FOUR} />);
     const list = el.querySelector<HTMLElement>('[data-question-looks]')!;
-    expect(list.querySelector('p')?.textContent).toBe('Look at');
+    expect(list.closest('[data-question-group="based-on"]')!.querySelector('[data-question-group-caption]')!.textContent).toBe('Based on');
     expect(el.querySelector('[data-question-shows]')).toBeNull();
     expect(rows(el).map((row) => row.getAttribute('data-question-look'))).toEqual(['picture', 'recording', 'log', 'pr']);
     expect(rows(el).map((row) => row.textContent)).toEqual([
@@ -104,8 +110,10 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
       'upload-errors.log212 timeouts last week, none over 3 min',
       'PR #418The resume code this builds on',
     ]);
-    // Each row has its kind's mark.
-    expect(rows(el).every((row) => row.querySelector('svg') !== null)).toBe(true);
+    // A picture is its small preview; everything else its kind's icon in a tile of the same size.
+    expect(rows(el).map((row) => (row.querySelector('[data-question-look-preview] img') ? 'preview' : row.querySelector('[data-question-look-tile] svg') ? 'tile' : null))).toEqual(['preview', 'tile', 'tile', 'tile']);
+    // Two to a row from 520 px of card.
+    expect(list.querySelector('ul')!.className).toContain('@min-[520px]/qcard:grid-cols-2');
     // A pull request is its link, opening as links do.
     const pr = rows(el)[3]!;
     expect(pr.tagName).toBe('A');
@@ -210,7 +218,7 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     act(() => rows(el)[1]!.click());
     expect(opened).toEqual(['shots/a.mp4']);
     expect(pictures).toEqual(['shot']);
-    // One alone is a row that plays it too, never a broken picture chip.
+    // One alone is a row that plays it too, never a broken picture.
     const one = mount(<Card doc={block('Shows: ![clip](shots/one.mp4) at 0:42')} onImageClick={(_url, alt) => pictures.push(alt)} />);
     expect(one.querySelector('[data-question-shows]')).toBeNull();
     expect(rows(one).map((row) => row.getAttribute('data-question-look'))).toEqual(['recording']);
