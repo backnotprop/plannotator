@@ -16,9 +16,9 @@ import { Tip } from './Tip';
  * (the download card). A cut name gets its whole name in a tooltip (Tip)
  * only while it is cut.
  */
-export function FileName({ name, className, wrap = false }: { name: string; className?: string; wrap?: boolean }) {
+export function FileName({ name, className, wrap = false, ext = false }: { name: string; className?: string; wrap?: boolean; /** Keep only the extension at the end: the start reads as far as it fits ("credentials-mig….sql"), for tiles too narrow to show the start beside the stem's end. */ ext?: boolean }) {
   useEffect(keepNamesWholeOnCopy, []);
-  const [head, tail] = splitFileName(name);
+  const [head, tail] = ext ? splitFileExt(name) : splitFileName(name);
   const cls = `ib-fname${wrap ? ' ib-fname-wrap' : ''}${className ? ` ${className}` : ''}`;
   if (wrap) {
     return (
@@ -87,6 +87,15 @@ function onCopy(event: ClipboardEvent): void {
   event.preventDefault();
 }
 
+/** An extension: a dot that is not the first character, 1 to 8 letters or digits after it. */
+const EXT_RE = /^\.[\p{L}\p{N}]{1,8}$/u;
+
+/** The name split before its extension (`["load-test-results", ".png"]`); `["README", ""]` with none. */
+export function splitFileExt(name: string): [string, string] {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && EXT_RE.test(name.slice(dot)) ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+}
+
 /** Names this short are never cut in the middle: there is nothing to keep apart. */
 const SHORT = 16;
 /** The most of the stem kept with the extension. */
@@ -102,7 +111,7 @@ export function splitFileName(name: string): [string, string] {
   if (name.length <= SHORT) return [name, ''];
   const dot = name.lastIndexOf('.');
   // An extension: a dot that is not the first character, 1 to 8 letters or digits after it.
-  const ext = dot > 0 && /^\.[\p{L}\p{N}]{1,8}$/u.test(name.slice(dot)) ? name.slice(dot) : '';
+  const ext = dot > 0 && EXT_RE.test(name.slice(dot)) ? name.slice(dot) : '';
   const stem = ext ? name.slice(0, -ext.length) : name;
   const sep = Math.max(stem.lastIndexOf('-'), stem.lastIndexOf('_'), stem.lastIndexOf(' '), stem.lastIndexOf('.'));
   let keep: string;

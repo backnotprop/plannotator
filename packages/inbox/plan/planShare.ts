@@ -7,10 +7,10 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 
-/** The thread's Send, from a plan card: the reply to the plan's message carries `plan: { outcome }`. */
+/** The thread's Send, from a plan card: the reply to the plan's session carries `plan: { outcome, message_id }`. */
 export interface PlanSendMark {
   message_id: string;
-  outcome: 'send_back' | 'start_anyway';
+  outcome: 'start' | 'send_back' | 'start_anyway';
 }
 
 export interface SharedPlanThread {
@@ -25,7 +25,7 @@ export interface SharedPlanThread {
   openId: string | null;
   /** Open a tile's file as any attachment opens (beside the thread; full screen with a back bar on a phone). */
   open: (file: InboxAttachmentState) => void;
-  /** Start with no comments waiting: one reply, the go-ahead. */
+  /** Start with no comments waiting: the thread's Send, the go-ahead on its reply to the plan's session. */
   start: (messageId: string) => Promise<void>;
   /** Send back, or Start anyway: the thread's Send, carrying the comments, with the plan's answer on its reply. */
   sendWith: (messageId: string, outcome: 'send_back' | 'start_anyway') => Promise<void>;

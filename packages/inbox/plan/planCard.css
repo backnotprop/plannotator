@@ -37,6 +37,10 @@
 .ib-pc-detail article, .ib-pc-detail .viewer-content, .ib-pc-detail > div { padding: 0 !important; margin: 0 !important; max-width: none !important; box-shadow: none !important; background: none !important; border: 0 !important; }
 .ib-pc-detail p { margin: 0; color: inherit; }
 .ib-pc-detail [data-block-id] + [data-block-id] { margin-top: 8px; }
+.ib-pc-title em { font-style: italic; }
+/* Past the 12th step, and a caption after the last: as written, in the steps' column. */
+.ib-pc-after { margin: -4px 16px 10px 44px; }
+.ib-pc-note { margin: 0 0 4px; font-size: var(--ib-fs-13, 13px); line-height: 1.45; color: var(--muted-foreground); }
 
 /* ── Foot: a hint (or where the comments are), the quiet choice, the primary one ── */
 /* inbox.css has another `.ib-sp-foot` (one line, 40 px, clipped): the plan's foot grows and wraps instead. */

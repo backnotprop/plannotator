@@ -170,6 +170,7 @@ import { assertTestHome } from "./test-home-guard";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDiffSource } from "@plannotator/shared/sem-diff-assets";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import { inboxPlanWindowRefusal } from "@plannotator/core/inbox-actions";
 import { inboxLaunchedWakeOf } from "@plannotator/core/inbox-run-line";
 import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
@@ -9784,7 +9785,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const door = fromDeviceDoor.get(req);
           const from = door?.platform === MACHINE_PLATFORM ? machines.machineOfDevice(door.device_id) : null;
           if (from) return json({ error: `Update Plannotator on ${from.name} to answer from there.`, code: "window_only" }, 403);
-          return json({ error: "A permission prompt is answered in the Inbox window.", code: "window_only" }, 403);
+          // A plan's Start or Send back says so; a permission prompt's answer says that.
+          return json({ error: inboxPlanWindowRefusal(body) ?? "A permission prompt is answered in the Inbox window.", code: "window_only" }, 403);
         }
         switch (messageMatch[2]) {
           case "reopen": {

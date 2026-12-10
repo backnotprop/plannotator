@@ -56,7 +56,8 @@ const flat = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
 /** The comments on the plan's message and its files that wait for a Send (not sent, not removed), by place. */
 export function planCommentPlaces(input: { messageId: string; plan: ParsedInboxPlan; fileIds: readonly string[]; records: readonly InboxAnnotationRecord[] }): PlanCommentPlaces {
   const out: PlanCommentPlaces = { total: 0, files: new Map(), steps: input.plan.steps.map(() => 0), other: 0 };
-  const steps = input.plan.steps.map((s) => flat(`${s.title} ${s.detail ?? ''}`));
+  // The title as drawn (its code and emphasis marks are not in the words a selection takes).
+  const steps = input.plan.steps.map((s) => flat(`${inboxPlanChecklistLine(s.title, Number.MAX_SAFE_INTEGER)} ${s.detail ?? ''}`));
   for (const record of input.records) {
     if (record.sent_reply_id !== null || record.removed_at !== null) continue;
     if (record.message && record.message_id === input.messageId) {

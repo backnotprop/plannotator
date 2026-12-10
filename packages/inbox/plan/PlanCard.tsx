@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { PageFrame, previewOf } from '../components/ArtifactsView';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
-import { inboxPlanStates, parseInboxPlanBlock, type InboxPlanState, type ParsedInboxPlan } from '@plannotator/core/inbox-actions';
+import { INBOX_PLAN_EMPHASIS_RE, INBOX_PLAN_STEPS_MAX, inboxPlanStates, parseInboxPlanBlock, type InboxPlanState, type ParsedInboxPlan } from '@plannotator/core/inbox-actions';
 import { isInboxNote, readInboxAttachmentKind, type InboxAttachmentState, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { Icon, PlanBookGlyph } from '../icons';
 import { iconOf, sizeLine } from '../components/AttachmentTiles';
@@ -20,6 +20,9 @@ import type { InboxStepStatus } from '@plannotator/core/inbox-types';
 
 /** A step's checklist state, read aloud beside its number after Start. */
 const STEP_STATUS_WORDS: Record<InboxStepStatus, string> = { todo: 'To do', doing: 'In progress', done: 'Done', waiting: 'Waiting on you', dropped: 'Dropped' };
+
+/** The note on a card whose agent wrote more steps than a plan holds (the rest are drawn under it, as written). */
+export const PLAN_OVER_WORDS = `Only the first ${INBOX_PLAN_STEPS_MAX} are steps; the rest follow as written.`;
 
 /** Whether a block is the message's plan (the Viewer keeps its words commentable: `directiveBlockTextComments`). */
 export const isPlanBlock = (block: { directiveKind?: string }) => block.directiveKind === 'plan';
@@ -215,15 +218,35 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
             )];
           })}
         </ol>
+        {/* Past the 12th step, and a caption after the last: as written, under the steps; never dropped. */}
+        {(plan.over > 0 || plan.after) && (
+          <div className="ib-pc-after" data-plan-after="">
+            {plan.over > 0 && <p className="ib-pc-note" data-plan-over={plan.over}>{PLAN_OVER_WORDS}</p>}
+            {plan.after && <StepDetail markdown={plan.after} />}
+          </div>
+        )}
       </PlanCardFrame>
     </div>
   );
 }
 
-/** A step's title as written: its `code` spans drawn as code, the rest as plain words. */
-function titleParts(title: string): React.ReactNode[] {
-  return title.split(/(`[^`]+`)/).map((part, i) => (/^`[^`]+`$/.test(part) ? <code key={i}>{part.slice(1, -1)}</code> : part));
+/** A step's title as written: its `**bold**` and `*emphasis*` drawn as such (never their marks), `code` spans as code. */
+export function titleParts(title: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  let at = 0;
+  for (const match of title.matchAll(new RegExp(INBOX_PLAN_EMPHASIS_RE.source, 'g'))) {
+    out.push(...codeParts(title.slice(at, match.index), out.length));
+    const strong = match[2] !== undefined;
+    const inner = codeParts(match[2] ?? match[3] ?? match[4] ?? '', 0);
+    out.push(strong ? <strong key={out.length}>{inner}</strong> : <em key={out.length}>{inner}</em>);
+    at = match.index! + match[0].length;
+  }
+  out.push(...codeParts(title.slice(at), out.length));
+  return out;
 }
+
+const codeParts = (text: string, key: number): React.ReactNode[] =>
+  text.split(/(`[^`]+`)/).filter((part) => part !== '').map((part, i) => (/^`[^`]+`$/.test(part) ? <code key={`${key}-${i}`}>{part.slice(1, -1)}</code> : part));
 
 /** An html file's tile: its page drawn small, as the Artifacts page draws it (no script, no pointer); its kind icon until read or when it cannot be. */
 function HtmlThumb({ file }: { file: InboxAttachmentState }) {
@@ -329,7 +352,7 @@ function PlanTiles({ files, fullId, counts, openId, onOpen }: { files: readonly 
               {full ? <PlanBookGlyph /> : image ? <img src={drawnImageUrl(source.imageUrl(file, readableVersion(file)), file.width, TILE_IMAGE_WIDTH)} alt="" loading="lazy" draggable={false} /> : html ? <HtmlThumb file={file} /> : <Icon name={iconOf(file)} size={16} />}
             </span>
             <span className="ib-pc-ft">
-              <FileName name={file.name} className="ib-pc-fn" />
+              <FileName name={file.name} className="ib-pc-fn" ext />
               <span className="ib-pc-fl">
                 {countWords ? (
                   <>

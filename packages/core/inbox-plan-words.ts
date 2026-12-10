@@ -24,7 +24,9 @@ export function inboxPlanReplyLead(input: { outcome: InboxPlanOutcome; message_i
     ? ` Its ${input.steps === 1 ? "step is" : `${input.steps} steps are`} now this thread's checklist: update ${input.steps === 1 ? "it" : "them"} as you work.`
     : "";
   if (input.outcome === "send_back") {
-    return `The person sent ${plan} back with ${commentsWord(input.comments)}, below. Don't start: change the plan and send a new version as a :::plan block.`;
+    // With no comment, the person's own words below are what they sent it back with.
+    const what = input.comments > 0 ? commentsWord(input.comments) : "a note";
+    return `The person sent ${plan} back with ${what}, below. Don't start: change the plan and send a new version as a :::plan block.`;
   }
   if (input.outcome === "start_anyway" && input.comments > 0) {
     return `The person started ${plan}: go ahead, and take their ${commentsWord(input.comments)} below into account.${checklist}`;
@@ -39,7 +41,14 @@ export const INBOX_PLAN_REFUSALS = {
   superseded: "A newer version of this plan is in the thread; nothing was sent. Answer the newest one.",
   outcome: 'plan: { outcome: "start", "send_back" or "start_anyway" }.',
   nothing: "Send back carries your comments: comment on the plan or write a reply first.",
+  /** The reply route's refusal of a `plan` from anything but the person's window, phone or linked window (person-facing). */
+  window: "A plan is started or sent back in the Inbox window.",
 } as const;
+
+/** The reply route's words for a `plan` refused because no window, phone or linked window sent it; null for any other body. */
+export function inboxPlanWindowRefusal(body: Record<string, unknown>): string | null {
+  return body.plan !== undefined ? INBOX_PLAN_REFUSALS.window : null;
+}
 
 /**
  * DRAFT, not wired: the one sentence that tells agents the block exists (study § "The agent sentence"). Where it would

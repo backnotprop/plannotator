@@ -4,7 +4,16 @@
  * tile): the end tells two files apart, so it is what stays.
  */
 import { describe, expect, test } from 'bun:test';
-import { splitFileName } from './components/FileName';
+import { splitFileExt, splitFileName } from './components/FileName';
+
+describe('splitFileExt (a narrow tile: the start reads as far as it fits, then the extension)', () => {
+  test('the cut keeps the start and the extension, never the stem\'s last few letters', () => {
+    expect(splitFileExt('credentials-migration.sql')).toEqual(['credentials-migration', '.sql']);
+    expect(splitFileExt('load-test-results.png')).toEqual(['load-test-results', '.png']);
+    expect(splitFileExt('README')).toEqual(['README', '']);
+    expect(splitFileExt('.env')).toEqual(['.env', '']);
+  });
+});
 
 describe('splitFileName', () => {
   test('a short name is never split', () => {

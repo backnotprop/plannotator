@@ -506,8 +506,9 @@ export interface InboxReplyInput {
    */
   review_verdict?: unknown;
   /**
-   * The person's answer to the agent's `:::plan` in the message this reply answers (shared/inbox/plan-reply.ts):
-   * `{ outcome: "start" | "send_back" | "start_anyway" }`. Kept on the reply as `plan_result`, with a lead line first.
+   * The person's answer to an agent's `:::plan` (shared/inbox/plan-reply.ts): `{ outcome: "start" | "send_back" |
+   * "start_anyway", message_id? }`, `message_id` the plan's message (this reply's target, or an earlier message of its
+   * session; the target when absent). Kept on the reply as `plan_result`, with a lead line first.
    */
   plan?: unknown;
 }
@@ -6077,9 +6078,9 @@ export class InboxStore {
     const reviewCommentsOf = [...new Set(carried.filter((record) => !!record.guide && this.messages.get(record.message_id)?.guide?.review).map((record) => record.message_id))];
     // The action items whose Done or Can't do it waits in the draft go with this Send (approval "inbox-action-items-in-reply").
     const stagedActions = this.planStagedActions(message, input.actions);
-    // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts): checked before anything is written.
-    const agentSteps = message.author.kind === "agent" && message.author.session ? this.stepsOf(message.thread_id, message.author.session) : null;
-    const planReply = planPlanReply({ raw: input.plan, message, thread: this.threadMessages(message.thread_id), comments: carried.length, carriesWords: words.trim() !== "" || feedback !== "", steps: agentSteps, at: this.now().toISOString() });
+    // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts): checked before anything is written. The
+    // plan is the message `plan.message_id` names: the reply may answer a later message of the plan's session.
+    const planReply = planPlanReply({ raw: input.plan, message, thread: this.threadMessages(message.thread_id), carried, carriesWords: words.trim() !== "" || feedback !== "", stepsOf: (session) => this.stepsOf(message.thread_id, session), at: this.now().toISOString() });
     if (!planReply && plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
       // A Send meant only to skip, whose questions closed meanwhile
       // (answered, replaced, a Mark read), or only to carry action items that left the draft meanwhile
@@ -6247,7 +6248,7 @@ export class InboxStore {
     }
     this.endSnooze(message.thread_id);
     // Start: the plan's steps become the agent's checklist in this thread (all todo; the agent marks them as it works).
-    if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: message.author, steps: planReply.checklist });
+    if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: planReply.plan.author, steps: planReply.checklist });
     // The person's words as typed: never the picks, the action items or the feedback the Send adds.
     if (input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
     return { reply, questions: this.questionsOf(message.id), replayed: false };

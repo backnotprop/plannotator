@@ -8,6 +8,7 @@ import { foldSnippet } from "./inbox-folding";
 import { inboxRowPreview } from "./inbox-row-preview";
 import { inboxLastSentText } from "./inbox-last-sent";
 import { inboxPlanReplyLead } from "./inbox-plan-words";
+import { inboxPlanShownBody } from "./inbox-plan-block";
 import type { InboxMessage, InboxMessageWire } from "./inbox-types";
 
 const PLAN_ID = "msg_01M4XXVG0ZCPSD10B1KPG7DPMB";
@@ -50,4 +51,21 @@ test("a reply that answered no plan keeps its own words", () => {
   const message = { ...reply("start", 0), body: "Go ahead.", plan_result: undefined } as InboxMessage;
   expect(inboxRowPreview({ message })).toBe("You: Go ahead.");
   expect(foldSnippet(message as InboxMessageWire)).toEqual({ kind: "words", text: "Go ahead." });
+});
+
+test("the person's own bubble draws what they did in place of the agent's lead line, and keeps the rest", () => {
+  const started = reply("start", 0);
+  expect(inboxPlanShownBody(started)).toBe("Started the plan");
+  const back = reply("send_back", 3, "Keep the 01:30 run as a fallback.");
+  const shown = inboxPlanShownBody(back);
+  expect(shown.startsWith("Sent the plan back with 3 comments\n\nKeep the 01:30 run as a fallback.")).toBe(true);
+  expect(shown).toContain("Check Sundays too.");
+  expect(shown).not.toContain("your plan (message");
+  const plain = { ...started, body: "Go ahead.", plan_result: undefined };
+  expect(inboxPlanShownBody(plain)).toBe("Go ahead.");
+});
+
+test("a Send back with words and no comment says it came back with a note, never with 0 comments", () => {
+  const lead = inboxPlanReplyLead({ outcome: "send_back", message_id: PLAN_ID, version: 1, comments: 0, steps: 5, checklist: false });
+  expect(lead).toBe(`The person sent your plan (message ${PLAN_ID}, version 1) back with a note, below. Don't start: change the plan and send a new version as a :::plan block.`);
 });

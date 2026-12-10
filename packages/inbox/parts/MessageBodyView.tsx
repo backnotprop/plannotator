@@ -17,6 +17,7 @@ import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
 import { planCardFor } from '../plan/PlanCard';
 import { hasPlanBlock } from '../plan/planModel';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
+import { inboxPlanShownBody } from '@plannotator/core/inbox-actions';
 import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
 
@@ -78,7 +79,8 @@ export function drawActionItems(d: MessageBodyData, records: readonly InboxQuest
 export function drawMessageBody(d: MessageBodyData) {
   // A skill emoji's reply is a reply like any other whose words read "🦃 /bro" (core inbox-skill-reaction.ts).
   const far = farChangeMessage(d.message, d.farMachine);
-  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far;
+  // A plan's Start or Send back: the person's own bubble says what they did, never the lead line the agent reads.
+  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far.plan_result && far.author.kind === 'person' ? { ...far, body: inboxPlanShownBody(far) } : far;
   // A swarm's plan card (`swarm propose`): the card while Swarm is on and the thread's read has its plan, else its words.
   if (message.swarm_plan && !d.only) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
   return wordsOf(d, message);

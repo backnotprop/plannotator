@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { INBOX_PLAN_NEEDS_YOU_RE, inboxPlanStates, inboxPlanWaiting, parseInboxPlanBlock, type InboxPlanMessageLike } from "./inbox-actions";
+import { INBOX_PLAN_NEEDS_YOU_RE, inboxPlanChecklistLine, inboxPlanStates, inboxPlanWaiting, parseInboxPlanBlock, type InboxPlanMessageLike } from "./inbox-actions";
 import { inboxRowPreview } from "./inbox-row-preview";
 import { inboxSectionOf } from "./inbox-list";
 
@@ -58,7 +58,11 @@ describe("parseInboxPlanBlock", () => {
     expect(plan.steps.map((s) => [s.title, s.caption ?? null])).toEqual([["Add the table", "Groundwork"], ["Build the routes", "Build"], ["Offer a passkey", null]]);
     expect(plan.steps[0]!.detail).toStartWith("### Columns");
     expect(plan.steps[0]!.detail).toContain("\n### not a caption\n");
-    expect(JSON.stringify(plan)).not.toContain("Nothing after");
+    // A caption after the last step is not dropped: it closes the block as text, and never joins the last step.
+    expect(plan.after).toBe("### Nothing after");
+    const tail = parseInboxPlanBlock([":::plan", "P.", "1. Do it", "   Its detail.", "### Afterwards", "We watch it for a week.", ":::"].join("\n"))!;
+    expect(tail.steps[0]!.detail).toBe("Its detail.");
+    expect(tail.after).toBe("### Afterwards\nWe watch it for a week.");
   });
 
   test("a Needs you: line stays the step's detail as written (the card draws it); in a fence it is code", () => {
@@ -72,9 +76,23 @@ describe("parseInboxPlanBlock", () => {
     expect(parseInboxPlanBlock(["```markdown", ":::plan", "Summary", "1. Step", ":::", "```"].join("\n"))).toBeNull();
   });
 
-  test("more than twelve steps keep the first twelve", () => {
-    const steps = Array.from({ length: 15 }, (_, i) => `${i + 1}. Step ${i + 1}`);
-    expect(parseInboxPlanBlock([":::plan", "Big", ...steps, ":::"].join("\n"))!.steps).toHaveLength(12);
+  test("more than twelve steps keep the first twelve as steps, and the rest as written after them", () => {
+    const steps = Array.from({ length: 14 }, (_, i) => `${i + 1}. Step ${i + 1}\n   Detail ${i + 1}.`);
+    const plan = parseInboxPlanBlock([":::plan", "Big", ...steps, ":::"].join("\n"))!;
+    expect(plan.steps).toHaveLength(12);
+    expect(plan.over).toBe(2);
+    expect(plan.after).toBe("13. Step 13\n   Detail 13.\n\n14. Step 14\n   Detail 14.");
+    expect(parseInboxPlanBlock(PLAN)!).toMatchObject({ over: 0, after: null });
+  });
+
+  test("the checklist line drops code and emphasis marks, and cuts a long title at a word's end", () => {
+    expect(inboxPlanChecklistLine("Add the **`webauthn_credentials`** table, _then_ *index* it", 80)).toBe("Add the webauthn_credentials table, then index it");
+    expect(inboxPlanChecklistLine("Keep snake_case_names and 2*3*4 as written", 80)).toBe("Keep snake_case_names and 2*3*4 as written");
+    const long = 'Put "Sign in with a passkey" first on the sign-in page, with "Or get a code by email" underneath it';
+    const line = inboxPlanChecklistLine(long, 80);
+    expect(line.length).toBeLessThanOrEqual(80);
+    expect(line).toBe('Put "Sign in with a passkey" first on the sign-in page, with "Or get a code by…');
+    expect(inboxPlanChecklistLine("x".repeat(100), 80)).toBe(`${"x".repeat(79)}…`);
   });
 });
 

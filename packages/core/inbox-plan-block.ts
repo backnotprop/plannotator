@@ -51,9 +51,24 @@ export interface InboxPlanStep {
   caption?: string;
 }
 
-/** The checklist line Start writes for a step: its title's `code` marks dropped (the checklist is plain words), cut to the checklist's length. */
+/** A title's `**bold**`, `__bold__`, `*em*` and `_em_` marks (the card draws them; the checklist drops them). */
+export const INBOX_PLAN_EMPHASIS_RE = /(\*\*|__)(?=\S)(.+?)(?<=\S)\1|(?<![\w*])\*(?=\S)([^*]+?)(?<=\S)\*(?![\w*])|(?<![\w_])_(?=\S)([^_]+?)(?<=\S)_(?![\w_])/g;
+
+/**
+ * The checklist line Start writes for a step: its title's `code` and emphasis marks dropped (the checklist is plain
+ * words), cut to the checklist's length at a word's end with "…" (mid-word only when one word is longer than the line).
+ */
 export function inboxPlanChecklistLine(title: string, max: number): string {
-  return cutText(title.replace(/`([^`]+)`/g, "$1"), max);
+  const plain = title.replace(/`([^`]+)`/g, "$1").replace(INBOX_PLAN_EMPHASIS_RE, (_m, _mark, strong, em, under) => strong ?? em ?? under);
+  if (plain.length <= max) return plain;
+  const cut = cutText(plain, max);
+  const head = cut.slice(0, -1);
+  // Where the cut fell inside a word, it goes back to that word's start (the space before it dropped).
+  if (/\S/.test(plain[head.length] ?? " ")) {
+    const space = head.search(/\s\S*$/);
+    if (space > 0) return `${head.slice(0, space).replace(/[\s,;:]+$/, "")}…`;
+  }
+  return `${head.trimEnd()}…`;
 }
 
 /** A step detail line that says the step needs the person: drawn as the amber "Needs you" (display only). */
@@ -66,6 +81,13 @@ export interface ParsedInboxPlan {
   steps: InboxPlanStep[];
   /** The attachment the `Full plan:` line names, as written (matched by name by the card). */
   full_plan: string | null;
+  /** How many steps past the 12th the agent wrote (0 for none): the card says only the first 12 are steps. */
+  over: number;
+  /**
+   * The block's words after its steps, as written (markdown), or null: the steps past the 12th, and a `### <phase>`
+   * caption after the last step with the lines under it. The card draws them as text under the steps.
+   */
+  after: string | null;
   /** 1-based line of the opening `:::plan` in the body. */
   startLine: number;
 }
@@ -110,10 +132,11 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
   const lines = inner.replace(/\r\n?/g, "\n").split("\n");
   let summary: string | null = null;
   let fullPlan: string | null = null;
-  const steps: { title: string; detail: string[]; caption?: string }[] = [];
+  const steps: { title: string; detail: string[]; caption?: string; raw: string[] }[] = [];
   let fence: string | null = null;
-  // A phase caption waiting for the step it goes above (dropped when no step follows).
-  let caption: string | null = null;
+  // A phase caption waiting for the step it goes above: its words, its line, and where the lines under it start in
+  // the step before (with no step after it, it and those lines are the block's closing words).
+  let caption: { words: string; raw: string; from: number } | null = null;
   for (const raw of lines) {
     const marker = FENCE_RE.exec(raw)?.[1] ?? null;
     const current = steps.at(-1);
@@ -138,7 +161,7 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
     if (heading && (summary !== null || steps.length > 0)) {
       const words = plainLine(heading[1]!);
       if (words !== "") {
-        caption = words;
+        caption = { words, raw, from: current?.detail.length ?? 0 };
         continue;
       }
     }
@@ -146,7 +169,7 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
     if (step) {
       const title = plainLine(step[2]!);
       if (title !== "") {
-        steps.push({ title, detail: [], ...(caption !== null ? { caption } : {}) });
+        steps.push({ title, detail: [], raw: [...(caption ? [caption.raw] : []), raw], ...(caption !== null ? { caption: caption.words } : {}) });
         caption = null;
         continue;
       }
@@ -158,6 +181,11 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
     if (summary === null && raw.trim() !== "") summary = plainLine(raw);
   }
   if (steps.length === 0) return null;
+  // A caption no step followed: it and the lines under it close the block (never the last step's detail, never dropped).
+  const closing = caption ? [caption.raw, ...steps.at(-1)!.detail.splice(caption.from)] : [];
+  // The steps past the 12th stay as written, under the twelve the card numbers and Start writes.
+  const past = steps.slice(INBOX_PLAN_STEPS_MAX).map((s) => [...s.raw, ...s.detail].join("\n").trim());
+  const after = [...past, closing.join("\n").trim()].filter((part) => part !== "").join("\n\n");
   return {
     summary: summary === "" ? null : summary,
     steps: steps.slice(0, INBOX_PLAN_STEPS_MAX).map((s) => {
@@ -165,6 +193,8 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
       return { title: s.title, detail: detail === "" ? null : detail, ...(s.caption ? { caption: s.caption } : {}) };
     }),
     full_plan: fullPlan,
+    over: Math.max(0, steps.length - INBOX_PLAN_STEPS_MAX),
+    after: after === "" ? null : after,
   };
 }
 
@@ -214,6 +244,18 @@ export function inboxPlanDidWords(message: { plan_result?: Pick<InboxPlanResult,
   const n = result.comments > 0 ? `${result.comments} comment${result.comments === 1 ? "" : "s"}` : "";
   if (result.outcome === "send_back") return n ? `Sent the plan back with ${n}` : "Sent the plan back";
   return n ? `Started the plan with ${n}` : "Started the plan";
+}
+
+/**
+ * The person's own reply to a plan as their thread draws it: the lead line the store wrote first for the agent ("The
+ * person started your plan (message msg_…") replaced by what they did ("Started the plan"); the rest as written.
+ * The body itself, for any other message.
+ */
+export function inboxPlanShownBody(message: { body: string; plan_result?: Pick<InboxPlanResult, "outcome" | "comments"> | null }): string {
+  const did = inboxPlanDidWords(message);
+  if (!did) return message.body;
+  const end = message.body.indexOf("\n\n");
+  return end < 0 ? did : `${did}\n\n${message.body.slice(end + 2)}`;
 }
 
 /** A thread message as the plan's state reads it. */
