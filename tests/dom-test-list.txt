@@ -1189,6 +1189,7 @@ packages/inbox/swarm/swarmPlanCard.test.tsx
 packages/inbox/plan/planCard.test.tsx
 packages/inbox/plan/planCardFold.test.tsx
 packages/inbox/plan/planCardRoute.test.tsx
+packages/inbox/plan/planDecisions.test.tsx
 packages/inbox/plan/planHeld.test.tsx
 packages/inbox/plan/planHeldList.test.tsx
 packages/ui/components/Viewer.directiveTextComments.test.tsx

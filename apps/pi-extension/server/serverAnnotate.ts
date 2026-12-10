@@ -30,6 +30,8 @@ import { isSameOriginRequest, refuseCrossOriginWrite } from "./request-origin-gu
 import { getPlanVersion, getVersionCount, listVersions } from "../generated/storage.ts";
 import { computeAnnotateHistory, deriveAnnotateHistorySlug, persistAnnotateSubmission, type AnnotateHistoryResult } from "../generated/annotate-history.ts";
 import { ANNOTATE_LIVE_VERSION_PATH, annotateLiveVersionFilePath, saveAnnotateLiveVersion } from "../generated/annotate-live-version.ts";
+import { annotateVscodeDiffFiles } from "../generated/annotate-vscode-diff.ts";
+import { openEditorDiff } from "./ide.ts";
 import { htmlDiff } from "../generated/html-diff.ts";
 import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveSharingEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract, type PromptRuntime } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
@@ -1196,6 +1198,42 @@ export async function startAnnotateServer(options: {
 				slug: annotateHistory.slug,
 				versions: listVersions(annotateProjectName, annotateHistory.slug),
 			});
+		} else if (url.pathname === "/api/plan/vscode-diff" && req.method === "POST") {
+			// Open the version diff in VS Code (#4853); mirrors the Bun annotate
+			// server. Opens an editor on this machine: another site's page and a
+			// stale tab are refused.
+			if (!isSameOriginRequest(req)) {
+				json(res, crossOriginRefusalBody(), 403);
+				return;
+			}
+			const body = await parseBody(req);
+			if (checkServerSession(body, serverSession) === "mismatch") {
+				json(res, serverSessionMismatchBody(), 409);
+				return;
+			}
+			let slug: string | null = annotateHistory?.slug ?? null;
+			if (typeof body.path === "string") {
+				const resolved = resolveAllowedDocPath(body.path, typeof body.base === "string" ? body.base : null, {
+					rootPaths: getReferenceRootPaths(),
+					anyPath: isThisMachineRequest(req),
+				});
+				if (resolved.kind === "denied") {
+					json(res, { error: "Access denied: path is outside project root" }, 403);
+					return;
+				}
+				slug = deriveAnnotateHistorySlug(resolved.path);
+			}
+			const files = annotateVscodeDiffFiles(annotateProjectName, slug, body.baseVersion);
+			if (!files.ok) {
+				json(res, { error: files.error }, files.status);
+				return;
+			}
+			const result = await openEditorDiff(files.basePath, files.currentPath);
+			if ("error" in result) {
+				json(res, { error: result.error }, 500);
+				return;
+			}
+			json(res, { ok: true });
 		} else if (url.pathname === ANNOTATE_LIVE_VERSION_PATH && req.method === "POST") {
 			// Save the file as it is on disk now as a version (#2037); mirrors
 			// the Bun annotate server (annotate-live-version.ts decides).

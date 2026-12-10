@@ -1,6 +1,6 @@
 /**
  * A plan card's Start or Send back said in one line (core `inboxPlanDidWords`). What this catches: the list row, the
- * thread's folded line or the last-sent line reading the lead line the agent gets ("The person started your plan
+ * thread's folded line or the last-sent line reading the lead line the agent gets ("The person approved your plan
  * (message msg_…") as if the person had typed it, and a plan reply's comment count missing or misspelt.
  */
 import { expect, test } from "bun:test";
@@ -80,7 +80,7 @@ test("the person's own bubble draws what they did in place of the agent's lead l
 
 test("a one-step plan started by a picked session: the checklist sentence is singular", () => {
   const lead = inboxPlanReplyLead({ outcome: "start", message_id: PLAN_ID, version: 2, comments: 0, steps: 1, checklist: true, picked: true });
-  expect(lead).toBe(`The person started the plan in message ${PLAN_ID} (version 2) and picked you to carry it out: go ahead. Its step is now this thread's checklist: update it as you work.`);
+  expect(lead).toBe(`The person approved the plan in message ${PLAN_ID} (version 2) and picked you to carry it out: start now. Its step is now this thread's checklist: update it as you work.`);
 });
 
 test("a Send back with words and no comment says it came back with a note, never with 0 comments", () => {

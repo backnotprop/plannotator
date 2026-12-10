@@ -8026,6 +8026,7 @@ const App: React.FC = () => {
                     repoInfo={repoInfo}
                     baseVersionLabel={planDiff.diffBaseVersion != null ? `v${planDiff.diffBaseVersion}` : undefined}
                     baseVersion={planDiff.diffBaseVersion ?? undefined}
+                    vscodeDiffPath={activeDocFilepath}
                     maxWidth={planMaxWidth}
                     annotations={diffAnnotations}
                     onAddAnnotation={handleAddAnnotation}

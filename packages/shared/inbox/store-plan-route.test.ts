@@ -80,7 +80,7 @@ test("Start sent to another session (picked, the author ended): its lead says it
   const { store, project, plan } = world();
   store.sendMessage({ project_id: project.id, author: OTHER, body: "I can take the rollout.", reply_to: plan.id });
   const { reply } = store.sendReply(plan.id, { idempotency_key: "k1", words: "", questions: [], to: { host: "codex", session: "ses_b" }, plan: { outcome: "start", message_id: plan.id } });
-  expect(reply.body.split("\n\n")[0]).toBe(`The person started the plan in message ${plan.id} (version 1) and picked you to carry it out: go ahead. Its 3 steps are now this thread's checklist: update them as you work.`);
+  expect(reply.body.split("\n\n")[0]).toBe(`The person approved the plan in message ${plan.id} (version 1) and picked you to carry it out: start now. Its 3 steps are now this thread's checklist: update them as you work.`);
   expect(store.stepsOf(plan.thread_id, "ses_b")!.steps.map((s) => s.step)).toEqual(["Add the webauthn_credentials table", "Build the enrol and sign-in routes", "Roll out behind passkeys_enabled"]);
   expect(store.stepsOf(plan.thread_id, "ses_a")).toBeNull();
 });
@@ -90,7 +90,7 @@ test("Start anyway sent to another session: the picked lead takes the comments i
   store.saveMessageAnnotation(plan.id, comment("ann-1", "Build the enrol and sign-in routes", "Split enrol from sign-in."));
   store.saveMessageAnnotation(plan.id, comment("ann-2", "Roll out behind passkeys_enabled", "Start at 5%."));
   const { reply } = store.sendReply(plan.id, { idempotency_key: "k1", words: "", questions: [], feedback: "Split.\n\nStart at 5%.", annotation_ids: ["ann-1", "ann-2"], to: { host: "codex", session: "ses_b" }, plan: { outcome: "start_anyway", message_id: plan.id } });
-  expect(reply.body.split("\n\n")[0]).toBe(`The person started the plan in message ${plan.id} (version 1) and picked you to carry it out: go ahead, and take their 2 comments below into account. Its 3 steps are now this thread's checklist: update them as you work.`);
+  expect(reply.body.split("\n\n")[0]).toBe(`The person approved the plan in message ${plan.id} (version 1) and picked you to carry it out: start now, and take their 2 comments below into account. Its 3 steps are now this thread's checklist: update them as you work.`);
 });
 
 test("a plan named on a reply to another agent's message is refused, and nothing is written", () => {

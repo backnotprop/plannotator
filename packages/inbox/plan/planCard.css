@@ -102,6 +102,36 @@
 .ib-pc-qo > svg { flex: none; color: oklch(0.5 0.14 285); }
 .ib-pc-qo-w { flex: 1 1 auto; min-width: 0; }
 
+/* ── Goal and key decisions (plan/PlanDecisions.tsx): the goal under the summary; the decisions folded into one line
+   where the steps begin, opened in the steps' own grid; no icons, no badges, one left edge ── */
+.ib-pd-goal { margin: 4px 16px 0; font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-pd-k { font-weight: 500; color: var(--foreground); }
+.ib-pd-head { margin: 0; padding: 0; list-style: none; }
+.ib-pd-head::before, .ib-pd-head::marker, .ib-pd-row::before, .ib-pd-not::before { content: none; }
+.ib-pd-head-b { display: flex; align-items: center; width: 100%; min-height: 28px; margin: 0; padding: 0; border: 0; background: none; font: inherit;
+  font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--muted-foreground); text-align: left; cursor: pointer; }
+.ib-pd-head-w { flex: 1 1 auto; min-width: 0; }
+.ib-pd-head-c { display: inline-flex; align-items: center; gap: 4px; margin: 0 -6px 0 8px; padding: 3px 6px; border-radius: 6px; }
+@media (hover: hover) { .ib-pd-head-b:hover { color: var(--foreground); } .ib-pd-head-b:hover .ib-pd-head-c { background: color-mix(in oklch, var(--muted) 60%, transparent); } }
+.pn-inbox .ib-pd-head-b:focus-visible, .pn-inbox .ib-pd-use:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+/* At rest the line and the first phase caption read as one quiet group. */
+.ib-pd-head + .ib-pc-cap { margin-top: 8px; }
+.ib-pd-row[data-plan-step-open="false"] .ib-pc-body { cursor: pointer; }
+.ib-pd-line { font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--foreground); overflow-wrap: anywhere; }
+.ib-pd-row[data-plan-step-open="false"] .ib-pd-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pd-topic { color: var(--muted-foreground); }
+.ib-pd-pick { font-weight: 600; }
+.ib-pd-changed { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: oklch(0.5 0.14 285); white-space: nowrap; }
+:root:not(.light) .ib-pd-changed, :root:not(.light) .ib-pd-use { color: oklch(0.78 0.1 285); }
+.ib-pd-detail.ib-pc-detail > :where(:not(:first-child)) { margin-top: 4px; }
+.ib-pd-use { margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: oklch(0.5 0.14 285); cursor: pointer; white-space: nowrap; }
+@media (hover: hover) { .ib-pd-use:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.ib-pd-not-w { font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-pd-text { margin-top: 8px; margin-bottom: 0; }
+/* The foot's line with comments and switches: each its own mark and words, wrapping as one line. */
+.ib-pc-where { flex-wrap: wrap; column-gap: 14px; row-gap: 2px; }
+.ib-pc-where-i { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+
 /* A tile's comment count: its own span, so a narrow card can show it alone. */
 .ib-pc-fc { color: var(--foreground); }
 

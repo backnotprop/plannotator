@@ -125,9 +125,11 @@ export interface DoorReplyBody {
   /**
    * A plan card's Start, Start anyway or Send back (packages/shared/inbox/plan-reply.ts): `message_id` is the plan's
    * message. The reply then carries `plan_result`. Refused, nothing written: `409 plan_settled`, `409 plan_superseded`,
-   * `422 validation_error` (field `plan`). See adr/implementation/inbox-mobile.md 7.68.
+   * `422 validation_error` (field `plan`). See adr/implementation/inbox-mobile.md 7.68. `decisions`: the plan's key
+   * decisions the person switched, each by its `key` (from 1) to one of the choices the agent turned down (`to`, as
+   * written); `title` and `from`, when sent, must be the plan's own. Optional: none sent is no switch.
    */
-  plan?: { outcome: 'start' | 'start_anyway' | 'send_back'; message_id: string };
+  plan?: { outcome: 'start' | 'start_anyway' | 'send_back'; message_id: string; decisions?: { key: number; to: string; title?: string; from?: string }[] };
   quote?: { of: string; words?: string; time?: string };
   /** The reply draft's `updated_at`, only for words prefilled from that draft. */
   clear_draft?: string;
