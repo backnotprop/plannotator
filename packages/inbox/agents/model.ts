@@ -331,27 +331,14 @@ export function threadSessions(
   machine: string | null,
   labels: Readonly<Record<string, string>> = {},
 ): ThreadSession[] {
-  const self = machines.self;
-  const target = machine ?? self;
-  const found = sectionGroups(groups, machines).find((g) => g.machine === null || g.machine === target);
-  const group = found?.group;
-  const { all, shown, others } = groupEntries(group, found?.machine ?? null, self, rows);
+  const { group, found } = threadAgents(participants, groups, machines, rows, machine);
   const out: ThreadSession[] = [];
-  for (const p of participants) {
-    let agent: InboxAgent | null = null;
-    const listed = all.find((e) => agentSessions(e.agent, others).includes(p.session));
-    if (listed) {
-      // An older session drawn as a later row is that row here too.
-      const entry = shown.includes(listed) ? listed : (shown.find((later) => drawnAs(listed, later)) ?? listed);
-      agent = entry.agent;
-    } else {
-      agent = group?.agents.find((a) => a.session === p.session || (a.continues ?? []).includes(p.session)) ?? null;
-    }
+  for (const { participant: p, agent } of found) {
     // Only a name the session has itself (`agentOwnName`, else the labels' same ladder), else its agent. Never the
     // sidebar's fallbacks (a thread's name, a project), which inside a thread read as the thread's own title.
     const own = Object.hasOwn(labels, p.session) ? labels[p.session]?.trim() : '';
     const name = (agent && agentOwnName(agent)) || own || p.name || agentHostName(p.host, agent?.runtime);
-    const same = agent ? out.find((s) => s.agentId === agent!.id) : undefined;
+    const same = agent ? out.find((s) => s.agentId === agent.id) : undefined;
     if (same) {
       if (!same.sessions.includes(p.session)) same.sessions.push(p.session);
       continue;
@@ -359,4 +346,71 @@ export function threadSessions(
     out.push({ session: p.session, sessions: [p.session], host: p.host, machine: group?.machine ?? null, agentId: agent?.id ?? null, name, state: agent ? agentSessionState(agent) : group ? 'ended' : null });
   }
   return out;
+}
+
+/**
+ * A thread's participants, each with the listed agent it is (null: the list does not name it), found as the sidebar
+ * finds them: on the thread's machine (`machine`, null: this one), a conversation that went on under a new id as the
+ * row it is drawn as. `group`: the agents of the thread's machine, undefined when the Inbox lists none for it.
+ * `threadSessions` and `threadContext` both match through here, so the rules exist once.
+ */
+function threadAgents(
+  participants: readonly InboxParticipant[],
+  groups: readonly InboxAgentsGroup[] | null,
+  machines: MachinesModel,
+  rows: readonly InboxListRow[],
+  machine: string | null,
+): { group: InboxAgentsGroup | undefined; found: { participant: InboxParticipant; agent: InboxAgent | null }[] } {
+  const self = machines.self;
+  const target = machine ?? self;
+  const located = sectionGroups(groups, machines).find((g) => g.machine === null || g.machine === target);
+  const group = located?.group;
+  const { all, shown, others } = groupEntries(group, located?.machine ?? null, self, rows);
+  const found = participants.map((participant) => {
+    const listed = all.find((e) => agentSessions(e.agent, others).includes(participant.session));
+    if (listed) {
+      // An older session drawn as a later row is that row here too.
+      const entry = shown.includes(listed) ? listed : (shown.find((later) => drawnAs(listed, later)) ?? listed);
+      return { participant, agent: entry.agent };
+    }
+    return { participant, agent: group?.agents.find((a) => a.session === participant.session || (a.continues ?? []).includes(participant.session)) ?? null };
+  });
+  return { group, found };
+}
+
+/** One live agent of a thread and how full its context window is (0–100), for the meter in the thread's bar. */
+export interface ThreadContext {
+  /** Its first session id in the thread. */
+  session: string;
+  name: string;
+  context: number;
+}
+
+/**
+ * The thread's live agents that report how full their context window is (`InboxAgent.context`), one per agent, in the
+ * order they joined, found as `threadSessions` finds them. An ended agent, or one that reports no figure (an older
+ * engine, an older linked Inbox, before its first answer), is left out.
+ */
+export function threadContext(
+  participants: readonly InboxParticipant[],
+  groups: readonly InboxAgentsGroup[] | null,
+  machines: MachinesModel,
+  rows: readonly InboxListRow[],
+  machine: string | null,
+): ThreadContext[] {
+  const out: ThreadContext[] = [];
+  const seen = new Set<string>();
+  for (const { participant, agent } of threadAgents(participants, groups, machines, rows, machine).found) {
+    if (!agent || seen.has(agent.id)) continue;
+    seen.add(agent.id);
+    if (!agent.live || agent.state === 'ended' || typeof agent.context !== 'number' || !Number.isFinite(agent.context)) continue;
+    const name = agentOwnName(agent) || participant.name || agentHostName(participant.host, agent.runtime);
+    out.push({ session: participant.session, name, context: Math.max(0, Math.min(100, Math.round(agent.context))) });
+  }
+  return out;
+}
+
+/** The meter's color: muted below 70%, amber from 70% to 89%, red from 90%. */
+export function contextLevel(context: number): 'low' | 'high' | 'full' {
+  return context >= 90 ? 'full' : context >= 70 ? 'high' : 'low';
 }
