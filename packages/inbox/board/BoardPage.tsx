@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBoardProjectNames } from './useBoardProjectNames';
-import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxBoardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { errorToast } from '../toastError';
 import type { MachinesModel } from '../machines';
@@ -270,15 +270,14 @@ export function BoardPage(props: BoardPageProps) {
     const from = own ? columns.layout.laneOf(card)?.id : undefined;
     const moved = moves ? await move(card, { op: 'move', column: lane.counts_as }, fromMenu, lane.name, from) : card;
     if (!moved || !own || (moves && isFirstOfState(columns.layout.columns, lane.id))) return;
-    const placed = await columns.place([moved.id], lane.id);
-    if (placed) {
-      const gone = placed.id !== lane.id;
-      return setSaid(gone ? `${lane.name} is gone, so “${card.title}” moved to ${placed.name}.` : `Moved “${card.title}” to ${lane.name}.`);
-    }
+    placeSaid(card, lane, await columns.place([moved.id], lane.id), moves);
+  };
+  /** After a place, the line says where the card is (a move already named `lane`): there, the first column left (deleted elsewhere), or, the column refusing it, the first of its state. */
+  const placeSaid = (card: InboxCardWire, lane: InboxBoardColumn, placed: InboxBoardColumn | null, moves: boolean) => {
+    if (placed?.id === lane.id) return moves || setSaid(`Moved “${card.title}” to ${lane.name}.`);
+    if (placed) return setSaid(`${lane.name} is gone, so “${card.title}” moved to ${placed.name}.`);
     if (!moves) return setFailed(`“${card.title}” did not move. Try again.`);
-    // The state moved, the column did not take it: it shows in the first column of its state, and the line says so.
-    const first = columns.layout.columns.find((c) => c.counts_as === lane.counts_as);
-    setFailed(`“${card.title}” moved to ${first?.name ?? lane.name}, not ${lane.name}. Try again.`);
+    setFailed(`“${card.title}” moved to ${columns.layout.columns.find((c) => c.counts_as === lane.counts_as)?.name ?? lane.name}, not ${lane.name}. Try again.`);
   };
   const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false, name?: string, from?: string): Promise<InboxCardWire | null> => {
     setFailed(null);
@@ -321,10 +320,11 @@ export function BoardPage(props: BoardPageProps) {
       return;
     }
     props.onToast?.(null);
-    const back = await move(moved, change, false, columns.layout.columns.find((c) => c.id === from)?.name);
+    // Back in the column it was in (a second column of its state): the move lands it in the first, the place says where it is.
+    const lane = from && !isFirstOfState(columns.layout.columns, from) ? columns.layout.columns.find((c) => c.id === from) : undefined;
+    const back = await move(moved, change, false, lane?.name);
     if (!back) return;
-    // Back in the column it was in (a second column of its state): the move alone lands it in the first.
-    if (from && !isFirstOfState(columns.layout.columns, from)) await columns.place([back.id], from);
+    if (lane) placeSaid(back, lane, await columns.place([back.id], lane.id), true);
     // Two frames: the cards read again, then the lanes draw the card in its place.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => pageRef.current?.querySelector<HTMLElement>(`.ib-bcard[data-card-id="${CSS.escape(back.id)}"] [data-card-open]`)?.focus()),
@@ -688,7 +688,7 @@ export function BoardPage(props: BoardPageProps) {
       now={now}
       rowOf={props.rowOf}
       onClose={() => props.onOpenCard(null)}
-      onMove={async (change, fromMenu) => void (await move(open, change, fromMenu))}
+      onMove={async (change, fromMenu) => void (await move(open, change, fromMenu, undefined, farMachine(open) === null ? columns.layout.laneOf(open)?.id : undefined))}
       onLane={(lane) => void moveToLane(open, lane)}
       dropAsk={dropAsk?.id === open.id ? dropAsk.n : 0}
       onSend={() => openSend(open)}

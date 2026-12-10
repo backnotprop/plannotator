@@ -61,7 +61,7 @@ export function cardFacts(card: InboxCardWire, common: CardCommon, project: stri
   const line = cardLine(card);
   const sent = sentTo(card);
   const mark = common.markOf(card);
-  const label = cardLabel(card, unread, common.now, project, column) +(sent ? `. Sent to ${sent}` : '') + (mark ? `. ${markLabel(mark)}` : '');
+  const label = cardLabel(card, unread, common.now, project, column) + (sent ? `. Sent to ${sent}` : '') + (mark ? `. ${markLabel(mark)}` : '');
   const waiting = line?.you ? null : waitingThread(card, common.rowOf);
   return { unread, sent, mark, label, hasLine: !!sent || !!line?.you || !!waiting };
 }

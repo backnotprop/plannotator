@@ -26,11 +26,13 @@ function world() {
   roots.push(dir);
   const store = InboxStore.open(dir);
   const project = store.ensureProject({ name: "fern-api", root: "/work/fern-api" });
+  const told = { windows: 0 };
   const route = createInboxBoardColumnsRoute({
     columns: createInboxBoardColumns(store),
     serverSession: "page-1",
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
+    onChanged: () => void told.windows++,
   });
   /** The route's answer, a refusal as the handler's catch would send it (its code). */
   const call = async (path: string, body: unknown, method = "POST"): Promise<{ status: number; body: any }> => {
@@ -44,7 +46,7 @@ function world() {
       throw error;
     }
   };
-  return { store, project, call, dir: store.dir };
+  return { store, project, call, dir: store.dir, told };
 }
 
 const SEVEN = [
@@ -116,5 +118,20 @@ describe("Board columns: the routes", () => {
     const { card } = store.createCard({ project_id: project.id, by: AGENT, title: "Export", column: "in_review", you: "Read the diff" });
     const gone = await call("/api/inbox/board/columns/place", { cards: [card.id], lane: "col_stage" });
     expect([gone.status, gone.body.gone, gone.body.board_columns.rev, gone.body.board_columns.placed]).toEqual([200, true, 2, {}]);
+  });
+
+  test("other windows hear a columns change or a placement, and nothing when nothing was written", async () => {
+    const { call, store, project, told } = world();
+    await call("/api/inbox/board/columns", { columns: SEVEN, rev: 0 });
+    expect(told.windows).toBe(1);
+    const { card } = store.createCard({ project_id: project.id, by: AGENT, title: "Export", column: "in_review", you: "Read the diff" });
+    await call("/api/inbox/board/columns/place", { cards: [card.id], lane: "col_stage" });
+    expect(told.windows).toBe(2);
+    // Stale, gone, refused or another page's session: nothing written, nobody told.
+    await call("/api/inbox/board/columns", { columns: SEVEN.slice(1), rev: 0 });
+    await call("/api/inbox/board/columns", { columns: [] });
+    await call("/api/inbox/board/columns", { serverSession: "page-0", columns: SEVEN });
+    await call("/api/inbox/board/columns/place", { cards: [card.id], lane: "col_gone" });
+    expect(told.windows).toBe(2);
   });
 });

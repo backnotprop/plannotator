@@ -168,6 +168,45 @@ test.if(hasDom)('Undo of a card menu’s move puts the card back in its own colu
   expect($('[data-board-live]')!.textContent).toBe('Moved “Export to CSV” to Staging.');
 });
 
+test.if(hasDom)('an Undo whose column was deleted since says where the card is now, not the column it left', async () => {
+  const drawn = draw({ model: staged(), onMove });
+  await menuTo('crd_stage', 'done');
+  fresh(drawn);
+  net.board = { ...net.board!, rev: 9, columns: DELIVERY.columns.filter((c) => c.id !== 'col_stage') };
+  await act(async () => drawn.toasts.at(-1)!.onUndo!());
+  await wait(40);
+  expect(net.cards.get('crd_stage')!.column).toBe('in_review');
+  expect($('[data-board-live]')!.textContent).toBe('Staging is gone, so “Export to CSV” moved to Review.');
+});
+
+test.if(hasDom)('Undo of a Cancel from the card menu puts the card back in its own column', async () => {
+  // The server's drop and restore, as App's: restore puts the card back in the state it was in.
+  const drop = (card: InboxCardWire, change: { op: string; column?: InboxCardWire['column'] }) =>
+    onMove(card, { op: change.op, column: change.op === 'drop' ? 'dropped' : change.op === 'restore' ? 'in_review' : change.column });
+  const drawn = draw({ model: staged(), onMove: drop });
+  act(() => void box('crd_stage').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })));
+  await wait(20);
+  click($('[data-card-menu-action="drop"]')!);
+  expect(drawn.opened.at(-1)).toBe('crd_stage');
+  drawn.redraw({ openCard: 'crd_stage' });
+  await wait(20);
+  const reason = $('[data-drop-reason]') as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(reason, 'Folded into the plan');
+    reason.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  click($('[data-drop-confirm]')!);
+  await wait(40);
+  expect(net.cards.get('crd_stage')!.column).toBe('dropped');
+  drawn.redraw({ model: { serverSession: 's', cursor: 2, cards: [...net.cards.values()], dropped_unseen: 0, seen_seq: 10, board_columns: net.board! }, openCard: null });
+  await act(async () => drawn.toasts.at(-1)!.onUndo!());
+  await wait(40);
+  fresh(drawn);
+  expect(net.columnWrites.at(-1)).toEqual({ route: '/board/columns/place', body: { cards: ['crd_stage'], lane: 'col_stage' } });
+  expect(laneOf('crd_stage')).toBe('col_stage');
+  expect($('[data-board-live]')!.textContent).toBe('Restored “Export to CSV” to Staging.');
+});
+
 test.if(hasDom)('a bulk Undo puts each card back in its own column', async () => {
   const drawn = draw({ model: staged(), onMove });
   click($('[data-board-select="select"]')!);
@@ -200,6 +239,16 @@ test.if(hasDom)('a column deleted in another window: the move reads the columns 
   fresh(drawn);
   expect(laneOf('crd_march')).toBe('in_review');
   expect($('[data-board-live]')!.textContent).toBe('Staging is gone, so “Reconcile March” moved to Review.');
+  // Bulk says the same, and its toast names where the cards are.
+  click($('[data-board-select="select"]')!);
+  click(box('crd_dock'));
+  await openMenu($('[data-board-move]')!);
+  // Another window deletes Implementation while the menu is open.
+  net.board = { ...net.board!, rev: 10, columns: DELIVERY.columns.filter((c) => c.id !== 'col_impl') };
+  click($('[data-board-move-to="col_impl"]')!);
+  await wait(60);
+  expect(drawn.toasts.at(-1)!.lead).toBe('Moved to Specification');
+  expect($('[data-board-live]')!.textContent).toBe('Implementation is gone, so 1 card moved to Specification.');
 });
 
 test.if(hasDom)('a state move whose column did not take the card says where it is, and bulk names the column it is in', async () => {

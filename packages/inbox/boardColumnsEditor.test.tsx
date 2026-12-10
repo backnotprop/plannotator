@@ -149,19 +149,42 @@ test.if(hasDom)('a change made after another window’s: nothing saved, the colu
   await rename('backlog', 'Ideas');
   expect(saved().at(-1)!.rev).toBe(0);
   expect(rows()).toEqual(['Backlog', 'Approved', 'In progress', 'In review', 'Done']);
-  expect($('[data-columns-note]')!.textContent).toBe('The columns changed in another window. Here they are now.');
+  expect($('[data-columns-note]')!.textContent).toBe('The columns changed in another window, so your last change wasn’t saved. Here they are now.');
   expect($('dialog[data-dialog="board-columns"]')).not.toBeNull();
   // The next change carries the rev it now has, and saves.
   await rename('backlog', 'Ideas');
   expect([saved().at(-1)!.rev, lastNames()[0]]).toEqual([4, 'Ideas']);
 });
 
+test.if(hasDom)('a change queued behind one refused as stale is not sent: the other window’s columns stay, and Undo goes', async () => {
+  await openEditor();
+  click($('[data-column-new]')!);
+  await wait(20);
+  const id = (saved().at(-1)!.columns as { id: string }[]).at(-1)!.id;
+  click($(`[data-column-row="${id}"] [data-column-delete]`)!);
+  await wait(20);
+  expect($('dialog[data-dialog="board-columns"] [data-toast-undo]')).not.toBeNull();
+  // Another window renamed Todo; this editor makes two quick changes, the second queued behind the first.
+  const theirs = { rev: 9, columns: defaultInboxBoardColumns().map((c) => (c.id === 'todo' ? { ...c, name: 'Approved' } : c)), placed: {} };
+  net.board = theirs;
+  const sent = saved().length;
+  click($('[data-column-row="backlog"] [data-column-move="down"]')!);
+  click($('[data-column-row="in_progress"] [data-column-move="down"]')!);
+  await wait(40);
+  expect(saved().length).toBe(sent + 1);
+  expect(net.board).toEqual(theirs);
+  expect(rows()).toEqual(['Backlog', 'Approved', 'In progress', 'In review', 'Done']);
+  expect($('dialog[data-dialog="board-columns"] [data-toast-undo]')).toBeNull();
+});
+
 test.if(hasDom)('columns a newer Plannotator wrote: the defaults, read-only, and one line saying to update', async () => {
   const model = { serverSession: 's', cursor: 1, cards: [], dropped_unseen: 0, seen_seq: 10, board_columns: { rev: 0, columns: defaultInboxBoardColumns(), placed: {}, newer: true as const } };
   await openEditor({ model });
   expect(rows()).toEqual(['Backlog', 'Todo', 'In progress', 'In review', 'Done']);
-  expect($('[data-columns-note]')!.textContent).toBe('A newer Plannotator changed the columns: update this Inbox to edit them.');
+  expect($('[data-columns-note]')!.textContent).toBe('A newer Plannotator changed the columns. Update Plannotator to edit them.');
   expect(($('dialog[data-dialog="board-columns"] fieldset') as HTMLFieldSetElement).disabled).toBe(true);
+  // The colour menus open on pointer-down, which a disabled fieldset does not stop: each trigger is disabled itself.
+  expect($$('[data-column-colour]').map((el) => el.hasAttribute('disabled'))).toEqual(Array(5).fill(true));
   expect($('[data-columns-restore]')!.hasAttribute('disabled')).toBe(true);
   expect($('[data-columns-note]')!.classList.contains('ib-error')).toBe(false);
 });

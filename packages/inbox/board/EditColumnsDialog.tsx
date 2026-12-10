@@ -84,16 +84,26 @@ export function EditColumnsDialog({
   /** Colours the person picked in this editor: those stay when Counts as changes. */
   const picked = useRef(new Set<string>());
   const locked = !!wire?.newer;
-  const send = async (next: readonly InboxBoardColumn[], was: readonly InboxBoardColumn[], placed?: InboxBoardColumnsWire['placed']): Promise<boolean> => {
+  // Bumped on a stale or failed save: the saves queued behind it were made from the view it threw away, so none is sent,
+  // and the Undo (made from that view too) goes.
+  const gen = useRef(0);
+  const dropQueued = () => {
+    gen.current++;
+    arm(null);
+  };
+  const send = async (next: readonly InboxBoardColumn[], was: readonly InboxBoardColumn[], placed: InboxBoardColumnsWire['placed'] | undefined, g: number): Promise<boolean> => {
+    if (g !== gen.current) return false;
     try {
       const answer = await saveBoardColumns(next, placed, rev.current);
       rev.current = answer.board_columns.rev;
       onSaved(answer.board_columns);
       if (!answer.stale) return true;
+      dropQueued();
       setColumns(answer.board_columns.columns);
-      setNote('The columns changed in another window. Here they are now.');
+      setNote('The columns changed in another window, so your last change wasn’t saved. Here they are now.');
       return false;
     } catch {
+      dropQueued();
       setColumns(was);
       setError('The columns did not change. Try again.');
       return false;
@@ -104,7 +114,8 @@ export function EditColumnsDialog({
     setColumns(next);
     setError(null);
     setNote(null);
-    const done = queue.current.then(() => send(next, was, placed));
+    const g = gen.current;
+    const done = queue.current.then(() => send(next, was, placed, g));
     queue.current = done;
     return done;
   };
@@ -139,7 +150,7 @@ export function EditColumnsDialog({
   const toast: InboxToastModel | null = undo ? { id: undo.id, icon: 'check', lead: undo.lead, detail: undo.detail, onUndo: () => void undoIt(), noKey: true } : null;
   return (
     <Modal label="Edit columns" testId="board-columns" onClose={close} ownKeys fallbackFocus={fallbackFocus} className={`ib-bcols${phone ? ' ib-bcols-phone' : ''}`}>
-      <div ref={inner}>
+      <div ref={inner} className="ib-bcols-in">
         <div className="ib-dlg-head">
           <h2>Edit columns</h2>
           <button type="button" className="ib-ncd-x" aria-label="Close" onClick={close}>
@@ -155,6 +166,7 @@ export function EditColumnsDialog({
               first={index === 0}
               last={index === columns.length - 1}
               only={inboxBoardColumnIsLast(columns, column.id)}
+              locked={locked}
               onMove={(by) => {
                 void save(columnEdits.move(columns, column.id, by));
                 // The row moves; focus stays on the button pressed, or on its pair at an end.
@@ -211,7 +223,7 @@ export function EditColumnsDialog({
 }
 
 /** A newer Plannotator wrote the columns: this Inbox shows the defaults and cannot change them. */
-const NEWER_LINE = 'A newer Plannotator changed the columns: update this Inbox to edit them.';
+const NEWER_LINE = 'A newer Plannotator changed the columns. Update Plannotator to edit them.';
 
 const onlyOne = (column: InboxBoardColumn) => `“${column.name}” is the only column that counts as ${INBOX_CARD_COLUMN_LABELS[column.counts_as]}, so it stays.`;
 
@@ -220,6 +232,7 @@ function ColumnRow({
   first,
   last,
   only,
+  locked,
   onMove,
   onRename,
   onColour,
@@ -231,6 +244,8 @@ function ColumnRow({
   first: boolean;
   last: boolean;
   only: boolean;
+  /** Read-only (a newer Plannotator's columns): the fieldset stops clicks, and the menus, which open on pointer-down, stay shut. */
+  locked: boolean;
   onMove: (by: -1 | 1) => void;
   onRename: (name: string) => void;
   onColour: (color: InboxBoardColumnColour) => void;
@@ -262,7 +277,7 @@ function ColumnRow({
         </Tip>
       </span>
       <Menu.Root modal={false}>
-        <Menu.Trigger className="ib-iconbtn ib-bcols-swatch" aria-label={`Color of ${column.name}: ${INBOX_BOARD_COLUMN_COLOUR_LABELS[column.color]}`} data-column-colour={column.color}>
+        <Menu.Trigger disabled={locked} className="ib-iconbtn ib-bcols-swatch" aria-label={`Color of ${column.name}: ${INBOX_BOARD_COLUMN_COLOUR_LABELS[column.color]}`} data-column-colour={column.color}>
           <StatusMark column={column.counts_as} tone={column.color} size={15} />
         </Menu.Trigger>
         <Menu.Portal container={portal()}>
@@ -307,7 +322,7 @@ function ColumnRow({
         </Tip>
       ) : (
         <Menu.Root modal={false}>
-          <Menu.Trigger className="ib-bcols-as" aria-label={`${column.name} counts as ${INBOX_CARD_COLUMN_LABELS[column.counts_as]}`} data-column-counts-as={column.counts_as}>
+          <Menu.Trigger disabled={locked} className="ib-bcols-as" aria-label={`${column.name} counts as ${INBOX_CARD_COLUMN_LABELS[column.counts_as]}`} data-column-counts-as={column.counts_as}>
             <CountsAs state={column.counts_as} />
             <Icon name="chevD" size={13} />
           </Menu.Trigger>

@@ -161,12 +161,20 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     const shifted = machine === null ? chosen.filter((card) => card.column === column && input.layout.laneOf(card)?.id !== lane.id) : [];
     // A card already in that state is not sent (it would not move): every one already there, nothing is.
     const asked = chosen.filter((card) => card.column !== column);
+    // The column deleted in another window: the cards went to the first of its state, and the Board's line says so (as
+    // one card's), the toast naming that column.
+    const placedSaid = (placed: InboxBoardColumn, count: number) => {
+      if (placed.id === lane.id) return bulkMoveSaid(count, column, placed.name);
+      const line = `${name} is gone, so ${bulkCardsWord(count)} moved to ${placed.name}.`;
+      input.setSaid(line);
+      return line;
+    };
     // Where each card shows now: Undo puts it back in that column, not only in its state.
     const from = new Map(chosen.map((card) => [card.id, input.layout.laneOf(card)?.id ?? null]));
     if (asked.length === 0) {
       const placed = shifted.length > 0 ? await input.onPlace(shifted.map((card) => card.id), lane.id) : null;
       finish();
-      if (placed) return tell({ icon: 'check', ...bulkMoveToast(shifted.length, column, placed.name) }, bulkMoveSaid(shifted.length, column, placed.name));
+      if (placed) return tell({ icon: 'check', ...bulkMoveToast(shifted.length, column, placed.name) }, placedSaid(placed, shifted.length));
       if (shifted.length > 0) return input.setFailed(`${bulkCardsWord(shifted.length)} did not move to ${name}. Try again.`);
       return tell({ icon: 'check', ...bulkAlreadyToast(chosen.length, column, name) }, bulkMoveSaid(0, column, name));
     }
@@ -195,7 +203,7 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       if (error === null) {
         finish();
         if (waits) return tell(waits, waits.lead);
-        return count > 0 ? tell(toast, bulkMoveSaid(count, column, landed.name)) : undefined;
+        return count > 0 ? tell(toast, placing && placed ? placedSaid(placed, count) : bulkMoveSaid(count, column, landed.name)) : undefined;
       }
       // Not every one went: those that did (or wait) leave the picks (with the toast's Undo), the rest stay picked, one line says which.
       const went = new Set([...moved.map((m) => m.was.id), ...(held?.cards ?? [])]);

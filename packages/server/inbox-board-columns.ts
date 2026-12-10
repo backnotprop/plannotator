@@ -28,8 +28,11 @@ export function createInboxBoardColumnsRoute(options: {
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
+  /** A write went through: every open window re-reads the Board (its stream's `cards` frame). */
+  onChanged?: () => void;
 }) {
   const { columns, serverSession, json } = options;
+  const changed = <T>(value: T): T => (options.onChanged?.(), value);
   return async (req: Request, url: URL): Promise<Response | null> => {
     const path = url.pathname;
     if (path !== INBOX_BOARD_COLUMNS_PATH && path !== INBOX_BOARD_COLUMNS_PLACE_PATH) return null;
@@ -41,10 +44,10 @@ export function createInboxBoardColumnsRoute(options: {
       // A column deleted in another window: nothing is placed, and the columns now come back (`gone`), so the window
       // reads them and puts the cards in the first column of their state.
       if (typeof body.lane === "string" && !now.columns.some((c) => c.id === body.lane)) return json({ board_columns: now, gone: true });
-      return json({ board_columns: columns.place(body.cards, body.lane) });
+      return json({ board_columns: changed(columns.place(body.cards, body.lane)) });
     }
     try {
-      return json({ board_columns: columns.set(body.columns, body.placed, body.rev) });
+      return json({ board_columns: changed(columns.set(body.columns, body.placed, body.rev)) });
     } catch (error) {
       // Another window changed the columns since the editor's change: nothing is written; the columns now come back
       // (`stale`), and the editor shows them.

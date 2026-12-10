@@ -23,12 +23,22 @@
 .ib-lane-top > .ib-blane-box + .ib-lane-h { padding-right: 8px; gap: 6px; }
 
 /* Edit columns: one row per column (order, colour, name, Counts as, delete), New column, then the foot. Its top stays
-   put (it grows downward), so adding or deleting a row, or the line under New column, moves nothing above it. */
+   put (it grows downward), so adding or deleting a row, or the line under New column, moves nothing above it. A list
+   taller than the screen scrolls on its own: the heading (with ✕) above it and New column, the line and the foot
+   (Restore default columns, Done) under it stay in view. */
 .pn-inbox dialog.ib-bcols { width: min(600px, calc(100vw - 32px)); }
-.pn-inbox dialog.ib-dlg.ib-bcols, dialog.ib-dlg.ib-bcols { margin: min(12vh, 96px) auto auto; max-height: calc(100dvh - min(12vh, 96px) - 24px); }
-.pn-inbox dialog.ib-dlg.ib-bcols.ib-bcols-phone, dialog.ib-dlg.ib-bcols.ib-bcols-phone { margin-top: 12px; max-height: calc(100dvh - 24px); }
-.ib-bcols-lock { margin: 0; padding: 0; border: 0; min-width: 0; }
-.ib-bcols-list { list-style: none; margin: 14px 0 6px; padding: 0; display: grid; gap: 2px; }
+.pn-inbox dialog.ib-dlg.ib-bcols, dialog.ib-dlg.ib-bcols { margin: min(12vh, 96px) auto auto; max-height: calc(100dvh - min(12vh, 96px) - 24px); overflow: hidden; }
+.pn-inbox dialog.ib-dlg.ib-bcols.ib-bcols-phone, dialog.ib-dlg.ib-bcols.ib-bcols-phone { margin-top: 12px; width: calc(100vw - 16px); max-width: none; max-height: calc(100dvh - 24px); }
+.pn-inbox dialog.ib-dlg.ib-bcols[open], dialog.ib-dlg.ib-bcols[open], .ib-bcols > .ib-dlg-in, .ib-bcols-in { display: flex; flex-direction: column; min-height: 0; }
+.ib-bcols > .ib-dlg-in, .ib-bcols-in { flex: 0 1 auto; }
+/* The read-only fieldset draws no box (its rows and New column are the column's own items); it still disables them. */
+.ib-bcols-lock { display: contents; }
+/* The side padding keeps a focus ring inside the scrolling list; the margin puts the rows back in line with the head. */
+.ib-bcols-list { list-style: none; margin: 14px -4px 6px; padding: 0 4px; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* A row never gives up height to the list's scroll: the list scrolls instead. */
+.ib-bcols-list > .ib-bcols-row { flex: none; }
+.ib-bcols-list > .ib-bcols-row:first-child { margin-top: 3px; }
+.ib-bcols-list > .ib-bcols-row:last-child { margin-bottom: 3px; }
 .ib-bcols-row { display: flex; align-items: center; gap: 4px; min-height: 38px; }
 .ib-bcols-order { flex: none; display: inline-flex; }
 .pn-inbox .ib-bcols-order .ib-iconbtn { width: 26px; height: 30px; }
@@ -56,11 +66,14 @@
 .ib-bcols .ib-toast { position: fixed; }
 
 /* A phone (the dialog nearly the screen's width): each row is two lines, the name the whole width on the first, the
-   order, colour, Counts as and delete under it, every one a 44 px reach. Nothing is cut. */
+   order, colour, Counts as and delete under it, every one a 44 px reach. Nothing is cut. The colour button already
+   shows the state's mark, so Counts as drops its own and reads "Counts as In progress", and delete goes to the end. */
+.pn-inbox .ib-bcols-phone > .ib-dlg-in { padding: 16px 12px 14px; }
 .ib-bcols-phone .ib-bcols-row { flex-wrap: wrap; gap: 2px 0; padding: 6px 0; }
 .pn-inbox .ib-bcols-phone .ib-bcols-name { flex: 1 1 100%; order: -1; min-width: 0; min-height: 44px; }
-.ib-bcols-phone .ib-bcols-asl { display: none; }
+.ib-bcols-phone .ib-bcols-as > .ib-smark { display: none; }
 .pn-inbox .ib-bcols-phone .ib-bcols-row .ib-iconbtn { width: 44px; height: 44px; }
-.ib-bcols-phone .ib-bcols-as { height: 44px; margin-left: auto; padding: 0 4px; gap: 4px; }
+.ib-bcols-phone .ib-bcols-as { height: 44px; padding: 0 3px; gap: 3px; }
+.pn-inbox .ib-bcols-phone .ib-inid-del { margin-left: auto; }
 .ib-bcols-phone .ib-bcols-ass { min-width: 0; }
 .pn-inbox .ib-bcols-phone .ib-bcols-new { margin-left: 0; }
