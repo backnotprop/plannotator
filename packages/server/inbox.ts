@@ -1402,7 +1402,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const routineGrants = createRoutineGrants(sendRecipients(store));
   const noteSend = (req: Request, body: Record<string, unknown>, message: InboxMessage) => {
     const door = fromDeviceDoor.get(req);
-    if (door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession)) routineGrants.noteSend(message);
+    if (door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession)) {
+      routineGrants.noteSend(message);
+      // The anonymous usage totals: a Send the person made, by the same bar (inbox-usage.ts).
+      usage.count("inbox.person.sends");
+    }
   };
   // A PR's close, reopen or merge through the door: only a linked machine's, sent with its window's mark (mark `pulls`).
   // The mark stops a bare call there, not a program there that imitates the window (inbox-launch.md "Accepted, not defended").
@@ -9497,7 +9501,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         const looked = store.markSeen(seenMatch[1]!, typeof through === "number" ? through : undefined);
         // `opened` (additive): the person chose this thread (the window's opening look): "Recent activity" (acted.ts).
-        if (body.opened === true) acted.note(seenMatch[1]!);
+        if (body.opened === true) {
+          acted.note(seenMatch[1]!);
+          // The anonymous usage totals: a thread the person opened (inbox-usage.ts).
+          usage.count("inbox.person.threads_opened");
+        }
         return json({ thread: looked });
       }
 

@@ -25,7 +25,7 @@ Nothing else: no IP address, no header, no `request.cf` field (country, city, ne
 
 ## Usage reports (`POST /usage`)
 
-Once a UTC day, a Plannotator that has usage metrics on sends one report per tool group (`inbox`, `plan`, `annotate`, `review`) about a past day, at a random moment 5 to 55 minutes after its daily ping (never with it): which Inbox switches were on, which agent kinds wrote, how many threads, drafts, questions and so on (as buckets: `0`, `1`, `2-5`, `6-20`, `21+`), and which annotation-toolbar actions were used in plan review, annotate and code review. The Worker also accepts a report carrying several groups (the contract allows it); today's client sends one group per report. The contract (every fact, its allowed values, and the validator) is `packages/core/usage-metrics.ts`; a full example is `usage-report.sample.json` (version 2; `test/fixtures/usage-report-v1.json` is a version-1 report as releases before version 2 send it). A report's `v` is its version (below, "Report versions"). The words for people and the switches are in `docs/agent-guides/server-and-storage.md` ("Usage metrics").
+Once a UTC day, a Plannotator that has usage metrics on sends one report per tool group (`inbox`, `plan`, `annotate`, `review`) about a past day, at a random moment 5 to 55 minutes after its daily ping (never with it): which Inbox switches were on, which agent kinds wrote, how many threads, drafts, questions and so on (as buckets: `0`, `1`, `2-5`, `6-20`, `21+`), and which annotation-toolbar actions were used in plan review, annotate and code review. The Worker also accepts a report carrying several groups (the contract allows it); today's client sends one group per report. The contract (every fact, its allowed values, and the validator) is `packages/core/usage-metrics.ts`; a full example is `usage-report.sample.json` (version 3; `test/fixtures/usage-report-v1.json` and `usage-report-v2.json` are a version-1 and a version-2 report as releases before versions 2 and 3 send them). A report's `v` is its version (below, "Report versions"). The words for people and the switches are in `docs/agent-guides/server-and-storage.md` ("Usage metrics").
 
 `migrations/0003_daily_usage.sql`:
 
@@ -54,7 +54,7 @@ bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, value,
 bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, grp, n FROM daily_usage_reports ORDER BY day, grp"
 ```
 
-A version-1 fact's `0` count is not stored: it is that day's `daily_usage_reports.n` for the group minus the fact's other values. A fact added later (`inbox.caps.swarm`, `inbox.caps.coordinator`, `inbox.caps.thread_pane`) stores its `0` too, so its rows alone add up to the reports that carried it:
+A version-1 fact's `0` count is not stored: it is that day's `daily_usage_reports.n` for the group minus the fact's other values. A fact added later (`inbox.caps.swarm`, `inbox.caps.coordinator`, `inbox.caps.thread_pane`, every `inbox.list.*` and `inbox.person.*`) stores its `0` too, so its rows alone add up to the reports that carried it:
 
 ```sh
 # Per day, how many Inbox reports had each experimental switch on (1) and off (0); older releases' reports are not in these rows.
@@ -67,6 +67,7 @@ A report's `v` is the version of the fact list it was built against. The Worker 
 
 - Version 1: the first list.
 - Version 2: adds the Inbox switches `swarm`, `coordinator` and `thread_pane`, so every experimental switch is reported. Only the `inbox` group changed: plan, annotate and code review reports are still version 1.
+- Version 3: adds the Inbox list's view (`inbox.list.view_smart`, `view_simple`, `view_agents`), a switch of view (`view_switched`), its orders (`sort_recent`, `sort_sent`), and the person's own use that day: whether they used the Inbox window (`inbox.person.used`), how many Sends they made (`inbox.person.sends`) and how many threads they opened (`inbox.person.threads_opened`). Again only the `inbox` group changed.
 
 A fact added after version 1 writes its `0` row too. Releases from before it send the same group without that fact, so its `0` count cannot be worked out from `daily_usage_reports`. With the zero stored, the sum of the fact's rows is the number of reports that carried it. No new table and no migration: rows are keyed by the fact's text.
 
