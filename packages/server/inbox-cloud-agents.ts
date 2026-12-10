@@ -283,7 +283,7 @@ export function createInboxCloudAgents(options: {
 
   const refuseWake = (preset: InboxCloudPreset): never => {
     const kind = inboxCloudSessionKindOf(preset);
-    if (kind) throw new CloudAgentError("no_wake", `${INBOX_CLOUD_PRESET_NAMES[preset]} take no wake address: they are woken through ${wakers[kind]?.through ?? "their host"}.`, "url");
+    if (kind) throw new CloudAgentError("no_wake", `${INBOX_CLOUD_PRESET_NAMES[preset]} takes no wake address: its sessions are woken through ${wakers[kind]?.through ?? "their host"}.`, "url");
     throw new CloudAgentError("no_wake", `${INBOX_CLOUD_PRESET_NAMES[preset]} has no wake address: it checks for your messages itself.`, "url");
   };
 
@@ -506,9 +506,13 @@ export function createInboxCloudAgents(options: {
     return made;
   };
 
-  /** Gives a reserved session the id its start answered. A session that already called under that id is kept in its place. */
+  /**
+   * Gives a reserved session the id its start answered. A session that already called under that id is kept in its
+   * place, and an id the session already claimed (its first call came before the start answered) is kept.
+   */
   const launched = (session: string, id: string): InboxCloudAgent => {
     const agent = find(session);
+    if (agent.remote?.id) return agent;
     const called = agents.find((candidate) => candidate.parent === agent.parent && candidate.session !== session && !!candidate.remote?.id && remoteKey(agent.remote!.kind, candidate.remote.id) === remoteKey(agent.remote!.kind, id));
     if (called) {
       save(agents.filter((candidate) => candidate.session !== session).map((candidate) => (candidate.session === called.session ? { ...candidate, launched_for: agent.launched_for } : candidate)));

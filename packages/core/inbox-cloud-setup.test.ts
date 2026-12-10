@@ -14,6 +14,9 @@ describe("the cloud setup script", () => {
     const step = (id: string) => setup.steps.find((one) => one.id === id)!.text;
     const install = step("install");
     expect(install).toContain("install.sh");
+    // A failed download or install must fail the setup: it stops at the first error, and never pipes into bash.
+    expect(install.split("\n")[0]).toBe("set -e");
+    expect(install).not.toContain("| bash");
     expect(install).toContain("~/.claude/CLAUDE.md");
     expect(step("domains").split("\n")).toEqual(["plannotator.ai", "relay.example"]);
     expect(parses(install)).toBe(0);

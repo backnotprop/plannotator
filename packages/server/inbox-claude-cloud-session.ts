@@ -54,6 +54,8 @@ const SESSION_ID = /\bsession_[A-Za-z0-9]{1,128}\b/;
 // The CLI draws its folder trust prompt with cursor moves between words, and the text arrives without spaces.
 const TRUST_PROMPT = /trustthisfolder/i;
 const UNTRUSTED = "Claude Code hasn’t been opened in this folder yet. Run claude there once and trust the folder.";
+// What the CLI prints once it made the session, matched without spaces as the trust prompt is.
+const CREATED = /createdcloudsession/i;
 
 /** What `claude --cloud "<task>"` printed to its terminal: the new session's id wherever it is named, else its last line as the reason. */
 export function claudeCloudStartOf(output: string): { id: string } | { words: string } {
@@ -75,6 +77,8 @@ async function startClaudeCodeSession(run: ClaudeCloudRun, input: InboxCloudSess
   const answer = claudeCloudStartOf(ran.stdout);
   if ("id" in answer) return { kind: "started", id: answer.id, run_url: `https://claude.ai/code/${answer.id}` };
   if (answer.words === UNTRUSTED) return { kind: "failed", words: `Claude Code hasn’t been opened in ${input.root} yet. Run claude there once and trust the folder.` };
+  // It made a session (it exited 0, or said so) but its id was not read: uncertain, never started again, or each retry makes another.
+  if (ran.code === 0 || CREATED.test(Bun.stripANSI(ran.stdout).replace(/\s+/g, ""))) return { kind: "timeout" };
   return { kind: "failed", words: answer.words || `claude exited ${ran.code}.` };
 }
 

@@ -262,4 +262,14 @@ describe("a call from inside a cloud session names that session", () => {
     expect(seen).toEqual([sent]);
     expect(m.calls).toEqual([{ tool: "whoami", body: {} }]);
   });
+
+  test("--help in a cloud session names --started, which only a session the Inbox started uses; a local agent's help does not", async () => {
+    const m = cloudMachine();
+    expect(await runInboxCallCommand(["--help"], m.deps)).toBe(0);
+    expect(m.out.join("")).toContain("--started <ref>");
+    const local = cloudMachine();
+    local.deps.env = {};
+    expect(await runInboxCallCommand(["--help"], local.deps)).toBe(0);
+    expect(local.out.join("")).not.toContain("--started");
+  });
 });

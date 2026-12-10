@@ -252,7 +252,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const home = agents.homeName(agent);
     const projects = projectNames();
     const parent = agent.parent ? agents.agent(agent.parent) : null;
-    const many = parent ? ` This session is one of many ${INBOX_CLOUD_PRESET_NAMES[parent.preset]} paired through one pairing (${parent.name}): each session is its own agent, with its own threads.` : "";
+    const many = parent ? ` This session is one of the Claude Code cloud sessions paired through ${parent.name}: each session is its own agent, with its own threads.` : "";
     return okComplete(
       `You are ${agent.name}, a cloud agent paired with this Inbox.${many} You can read, search and write in every thread of every project here. A new thread goes in ${home} unless you pass "project" with another project's name.${projects.length > 0 ? ` Projects: ${projects.join(", ")}.` : ""} The Inbox answered, so your setup works.`,
       { name: agent.name, project: home, projects, ...(parent ? { paired_as: parent.name } : {}) },

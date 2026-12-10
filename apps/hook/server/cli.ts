@@ -732,7 +732,7 @@ const INBOX_PAIRED_CALL_ACTIONS = INBOX_AGENT_CALL_ACTIONS;
 
 export const INBOX_PAIRED_CALL_USAGE = [
   "Usage, as a paired cloud agent (PLANNOTATOR_PAIRING is set):",
-  "  plannotator inbox call <action> [<json> | -]",
+  "  plannotator inbox call [--started <ref>] <action> [<json> | -]",
   "",
   "Talks to the person's Plannotator Inbox as the cloud agent the pairing string names, through",
   "the Inbox's relay, sealed end to end. You can read, search and write in every thread of every",
@@ -750,6 +750,9 @@ export const INBOX_PAIRED_CALL_USAGE = [
   "  plannotator inbox call send_message '{\"reply_to\":\"msg_2\",\"body\":\"Done: the tests pass.\"}'",
   "  plannotator inbox call send_message '{\"reply_to\":\"msg_2\",\"body\":\"The screenshot is below.\",\"attachments\":[\"shot.png\"]}'",
   "  plannotator inbox call fetch_file '{\"message_id\":\"msg_3\",\"file\":\"att_1\"}'",
+  "",
+  "--started <ref> In a cloud session the Inbox started: the reference its first message",
+  "                gave you, on your first call only.",
   "",
   "A path in attachments, or a picture's path in the body (![alt](shot.png)), that is a file on this",
   "machine is sent from here as bytes, a big file in pieces on its own (up to 100 MB a file); any other",
@@ -786,8 +789,6 @@ export const INBOX_CALL_USAGE = [
   "",
   "--session <id>  Who is calling, when your Tidy gave you the value. Otherwise the session",
   "                this shell names, else nobody in particular (as a raw MCP client).",
-  "--started <ref> In a cloud session the Inbox started: the reference its first message",
-  "                gave you, on your first call only.",
   "",
   "stdout is the result as one JSON value, and nothing on failure. Pass an idempotency_key",
   "on each send_message and card create, so a rerun cannot post twice.",

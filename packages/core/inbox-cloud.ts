@@ -216,6 +216,8 @@ export interface InboxCloudWake {
   words?: string;
   /** This message starts a new session in an environment pairing. Absent: it wakes the agent named. */
   starts?: true;
+  /** With `starts`: the folder's `origin` is missing or not on github.com, so `claude --cloud` uploads the folder. Additive. */
+  uploads?: true;
 }
 
 export type InboxCloudWakeState = "held" | "sending" | "started" | "uncertain" | "retrying" | "rate_limited" | "key_rejected" | "failed" | "unpaired";
@@ -347,16 +349,20 @@ export function inboxCloudStatusWords(status: number | undefined): string {
   return `it answered ${status}`;
 }
 
+/** Said on a start's "Starting…" and "Started…" lines when the folder will be uploaded (`InboxCloudWake.uploads`). */
+export const INBOX_CLOUD_UPLOADS_WORDS = "This folder isn't on GitHub, so Claude uploads it to start.";
+
 export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => string): string {
   const name = wake.name;
   const preset = wake.preset ?? null;
   const session = !!preset && INBOX_CLOUD_WAKE_ROUTES[preset] === "session";
   if (wake.starts) {
+    const uploads = wake.uploads ? ` ${INBOX_CLOUD_UPLOADS_WORDS}` : "";
     switch (wake.state) {
       case "sending":
-        return `Starting a session in ${name}…`;
+        return `Starting a session in ${name}…${uploads}`;
       case "started":
-        return `Started a session in ${name}`;
+        return uploads ? `Started a session in ${name}.${uploads}` : `Started a session in ${name}`;
       case "uncertain":
         return `${name} did not answer in time. A session may have started; this is not sent again.`;
       case "retrying":
@@ -427,8 +433,12 @@ export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relay
         {
           id: "install",
           label: "Setup script",
+          // `set -e`, and the installer saved to a file before it runs: a failed download or install fails the setup.
           text: [
-            `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} | bash -s -- --minimal --non-interactive`,
+            "set -e",
+            'installer="$(mktemp)"',
+            `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} -o "$installer"`,
+            'bash "$installer" --minimal --non-interactive',
             "mkdir -p ~/.claude",
             `echo '${INBOX_CLOUD_SESSION_NOTE}' >> ~/.claude/CLAUDE.md`,
           ].join("\n"),

@@ -2635,6 +2635,10 @@
         "starts": {
           "type": "boolean",
           "const": true
+        },
+        "uploads": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

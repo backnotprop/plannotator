@@ -162,7 +162,9 @@ export function createInboxCloudWake(options: {
     const launches = cloudAgentLaunches(agent, wakers);
     const target = launches ? sessionStartedFor(agent, threadId, thread.thread_name || thread.subject || "") : agent;
     const starts = !!target && isCloudSessionChild(target) && cloudSessionPending(target);
-    const starting = launches && (!target || starts) ? { starts: true as const } : {};
+    // Read before the "sending" record, which says when the CLI will upload the folder: its `origin` is missing or not on GitHub.
+    const { github, ...checkout } = starts ? cloudCheckoutOf(target.launch_root!) : { github: true };
+    const starting = launches && (!target || starts) ? { starts: true as const, ...(github ? {} : { uploads: true as const }) } : {};
     const wakeName = starting.starts ? agent.name : (target?.name ?? agent.name);
     for (const item of items) setWake(item, agent.session, { state: "sending", name: wakeName, preset: agent.preset, at: iso(at), ...starting });
     const context = store.wakeContext(items[items.length - 1]!, agent.session);
@@ -178,7 +180,7 @@ export function createInboxCloudWake(options: {
     if (!target) viaSession = { kind: "failed", words: "this thread's project is not a git checkout. Set a folder for new sessions in Settings → Cloud agents" };
     else if (starts && waker) {
       try {
-        const started = await waker.start!({ text: inboxCloudWakeText(input), root: target.launch_root!, ...cloudCheckoutOf(target.launch_root!) }, options.timeoutMs ?? START_TIMEOUT_MS);
+        const started = await waker.start!({ text: inboxCloudWakeText(input), root: target.launch_root!, ...checkout }, options.timeoutMs ?? START_TIMEOUT_MS);
         if (started.kind === "started") {
           agents.launched(target.session, started.id);
           viaSession = { kind: "started", ...(started.run_url ? { run_url: started.run_url } : {}) };
