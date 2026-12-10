@@ -147,6 +147,22 @@ describe('a version-only tag reuses the nearest passed Test run on main', () => 
     expect(decide(ENV, deps([passedRun(30, base), passedRun(20, mid)])).run?.sha).toBe(mid);
   });
 
+  test("only the nearest candidates' jobs are read, and a skipped scheduled run on that commit does not hide a green one", () => {
+    const base = fresh();
+    const mid = commit({ 'src/a.ts': 'export const a = 2;\n' }, 'feature');
+    commit(bumpFiles('1.0.1'), 'bump');
+    const runs = [
+      passedRun(41, mid, { skippedHeavy: true }), // a scheduled run that found mid covered: it skipped
+      passedRun(40, mid, { event: 'workflow_dispatch' }),
+      ...Array.from({ length: 30 }, (_, i) => passedRun(30 - i, base)),
+    ];
+    const read: string[] = [];
+    const d = deps(runs);
+    const counting: Deps = { ...d, api: (path) => { if (path.includes('/jobs')) read.push(path); return d.api(path); } };
+    expect(decide(ENV, counting).run?.id).toBe(40);
+    expect(read).toEqual([`repos/${REPO}/actions/runs/41/jobs?filter=latest&per_page=100`, `repos/${REPO}/actions/runs/40/jobs?filter=latest&per_page=100`]);
+  });
+
   test('a manual run on the tag reuses too', () => {
     fresh();
     const bump = commit(bumpFiles('1.0.1'), 'bump');
@@ -207,7 +223,7 @@ describe('anything else runs the full tests', () => {
     const side = commit({ 'src/a.ts': 'export const a = 9;\n' }, 'side');
     git('checkout', '-q', 'main');
     commit(bumpFiles('1.0.1'), 'bump');
-    expect(decide(ENV, deps([passedRun(9, side)])).why).toContain('no passed Test run on main');
+    expect(decide(ENV, deps([passedRun(9, side)])).why).toContain('no passed heavy run on main');
     expect(decide(ENV, deps([])).reuse).toBe(false);
     // A sha this clone does not have is not an ancestor either.
     expect(decide(ENV, deps([passedRun(9, 'f'.repeat(40))])).reuse).toBe(false);

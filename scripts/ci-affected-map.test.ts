@@ -40,7 +40,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
   CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SITE_GUARDS, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
-  HEAVY_ONLY_GATES, LIGHT_MAX_LANES, knownKind, lastPassedSha, lightPlan, lightSmoke, listsCheckout, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
+  HEAVY_ONLY_GATES, LIGHT_MAX_LANES, knownKind, lastPassedSha, lightFixed, lightPlan, lightRun, lightSmoke, listsCheckout, ownTests, scannerTests, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
   type Change, type Graph, type Node, type PathRead, type RepoApi,
 } from './ci-affected';
 import { HEAVY_LANES, domList, laneNames } from './ci-test-lane';
@@ -84,6 +84,9 @@ describe('every job', () => {
         } else if (kind === 'heavy') {
           // A heavy run only (heavy.yml's call, or a manual run that is not a preview); never a PR or a push.
           expect(cond, id).toContain("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed)");
+        } else if (kind === 'site') {
+          // A plan that said `site` (a failed plan has no mode, and runs Checks and every lane instead), or a heavy run.
+          expect(cond, id).toBe("${{ !cancelled() && (needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}");
         } else if (kind === 'lanes') {
           expect(cond, id).toBe(`\${{ !cancelled() && needs.plan.outputs.${id}_lanes != '[]' }}`);
         } else if (kind === 'paths') {
@@ -725,23 +728,51 @@ describe('a push to main', () => {
     expect((await at(site, base, { env: { CI_AFFECTED: 'off' } })).calls, 'off asks nothing').toEqual([]);
   });
 
-  test('a light run never runs the full lanes: a narrow plan as planned, anything wider the smoke lane', () => {
-    const smoke = ['tests/inbox-structure.test.ts', 'tests/never-real-home.test.ts'];
+  test('a light run never runs the full lanes: the tree-wide lane counts as one, and a plan that does not fit keeps the PR\'s own tests, nearest first', () => {
+    const fixed = Array.from({ length: 170 }, (_, i) => `tests/wide-${i}.test.ts`);
     const base = run([ch('packages/server/x.ts')]);
-    const lanes = (n: number) => Array.from({ length: n }, (_, i) => `unit-${i + 1}`);
-    const narrow = { ...base, mode: 'subset' as const, unit: { lanes: lanes(2), files: ['a.test.ts'], shards: 2 }, dom: { lanes: ['dom-1'], files: [], shards: 1 } };
-    expect(lightPlan(narrow, smoke)).toMatchObject({ mode: 'subset', unit: narrow.unit, dom: narrow.dom });
-    const wide = { ...narrow, unit: { ...narrow.unit, lanes: lanes(LIGHT_MAX_LANES) } };
-    const all = { ...base, mode: 'all' as const, reasons: ['bun.lock: the lockfile'] };
-    for (const [name, p] of [['over the lane limit', wide], ['the plan says all', all]] as const) {
-      expect(lightPlan(p, smoke), name).toMatchObject({ mode: 'smoke', unit: { lanes: ['unit-1'], files: smoke, shards: 1 }, dom: { lanes: [] } });
-    }
-    // The heavy-only jobs are off on every light run, whatever their gate says.
-    expect(lightPlan(all, smoke).gates.filter((d) => ['opencode', 'claude_code_mod'].includes(d.key)).map((d) => d.run)).toEqual([false, false]);
-    // The smoke lane: the tree-wide tests at the top of tests/, less what Checks runs, the DOM list and the heavy lanes.
+    const subset = (unit: string[], dom: string[] = []) => ({ ...base, mode: 'subset' as const, tests: [], unit: { lanes: ['unit-1'], files: [...fixed, ...unit], shards: 1 }, dom: { lanes: dom.length ? ['dom-1'] : [], files: dom, shards: dom.length ? 1 : 0 } });
+    const many = (n: number, at = 'packages/server') => Array.from({ length: n }, (_, i) => `${at}/t${i}.test.ts`);
+    // 170 tree-wide files and 200 affected ones: 1 + 3 lanes, within the limit.
+    const fits = lightPlan(subset(many(200)), fixed);
+    expect(fits.mode).toBe('subset');
+    expect(fits.unit.lanes).toEqual(['unit-1', 'unit-2', 'unit-3', 'unit-4']);
+    expect(fits.unit.files).toHaveLength(370);
+    // One more lane's worth does not fit: the tree-wide lane and the PR's own tests, the farthest ones left.
+    const own = [
+      { path: 'packages/server/x.test.ts', why: 'changed' as const, via: 'packages/server/x.test.ts' },
+      ...many(170, 'packages/server/near').map((path) => ({ path, why: 'same folder' as const, via: 'packages/server/x.ts' })),
+    ];
+    const wide = lightPlan(subset(many(260)), fixed, own);
+    expect(wide.mode).toBe('smoke');
+    expect(wide.reasons[0]).toContain('over the light limit');
+    expect(wide.unit.lanes).toEqual(['unit-1', 'unit-2', 'unit-3']);
+    expect(wide.unit.files).toContain('packages/server/x.test.ts');
+    expect(wide.own!.run).toHaveLength(2 * 80);
+    expect(wide.own!.left.map((o) => o.path)).toEqual(own.slice(160).map((o) => o.path));
+    // `all`: the same, and the heavy-only jobs are off on every light run, whatever their gate says.
+    const all = lightPlan({ ...base, mode: 'all', reasons: ['bun.lock: the lockfile'] }, fixed, own.slice(0, 3));
+    expect(all).toMatchObject({ mode: 'smoke', unit: { lanes: ['unit-1', 'unit-2'], shards: 2 }, dom: { lanes: [] } });
+    expect(all.gates.filter((d) => ['opencode', 'claude_code_mod'].includes(d.key)).map((d) => d.run)).toEqual([false, false]);
+    // A website-only plan keeps the Website job; docs run nothing.
+    expect(lightPlan({ ...base, mode: 'site' }, fixed).unit).toEqual(base.unit);
+    // The smoke list: the tree-wide tests at the top of tests/, less what Checks runs, the DOM list and the heavy lanes.
     const list = lightSmoke();
     expect(list.length).toBeGreaterThan(20);
     expect(list.every((f) => /^tests\/[^/]+\.test\.tsx?$/.test(f) && !CORE_GUARDS.includes(f) && !domList().includes(f))).toBe(true);
+  });
+
+  test('a PR with the ci:full label, CI_AFFECTED=off or a heavy run is not a light run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ci-light-'));
+    const event = (labels: string[]) => { const f = join(dir, `${labels.join('-') || 'none'}.json`); writeFileSync(f, JSON.stringify({ pull_request: { labels: labels.map((name) => ({ name })) } })); return f; };
+    const pr = (labels: string[]) => ({ GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event(labels), CI_TIER: 'light' });
+    expect(lightRun(pr([]))).toBe(true);
+    expect(lightRun(pr(['ci:e2e']))).toBe(true);
+    expect(lightRun(pr(['ci:full']))).toBe(false);
+    expect(lightRun({ ...pr([]), CI_AFFECTED: 'off' })).toBe(false);
+    expect(lightRun({ GITHUB_EVENT_NAME: 'schedule', CI_TIER: 'heavy' })).toBe(false);
+    expect(lightRun({ GITHUB_EVENT_NAME: 'push', CI_TIER: 'light' })).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
   });
 
   test('a light range still gets every safety valve of the plan', () => {
@@ -764,6 +795,36 @@ describe('a push to main', () => {
 describe('the real graph', () => {
   const generated = existsSync(join(repoRoot, 'apps/pi-extension/generated'));
   const g = buildGraph();
+
+  // Real PRs the light tier must not leave untested (the review of #4854): each light plan has the PR's own
+  // test files in its lanes (the DOM-list ones in a DOM lane), within LIGHT_MAX_LANES lanes.
+  describe("a light run always runs the PR's own tests", () => {
+    const tests = testFiles(g);
+    const fixed = lightFixed(lightSmoke(), scannerTests(g, tests));
+    const list = new Set(domList());
+    const parse = (s: string) => s.trim().split(/\s+/).map((e) => { const [st, path] = e.split(':'); return ch(path!, st); });
+    const cases: [string, Change[]][] = [
+      ['#4837, board bulk move', parse(`M:apps/inbox/index.css M:docs/agent-guides/inbox-machines.md M:docs/agent-guides/inbox-notifications-and-agents.md M:docs/agent-guides/server-and-storage.md M:packages/core/contract/door.json M:packages/core/inbox-types.ts M:packages/inbox/App.tsx M:packages/inbox/board/BoardCard.tsx M:packages/inbox/board/BoardList.tsx M:packages/inbox/board/BoardPage.tsx A:packages/inbox/board/PhoneBoard.tsx A:packages/inbox/board/boardChanged.test.ts A:packages/inbox/board/boardChanged.ts A:packages/inbox/board/boardSelect.css A:packages/inbox/board/bulkMove.test.ts A:packages/inbox/board/bulkMove.ts A:packages/inbox/board/cardPick.tsx A:packages/inbox/board/useBoardSelect.tsx M:packages/inbox/boardProjectFilter.test.tsx A:packages/inbox/boardSelect.fixtures.tsx A:packages/inbox/boardSelect.test.tsx A:packages/inbox/boardSelectMoves.test.tsx A:packages/inbox/boardSelectPhone.test.tsx A:packages/server/inbox-cards-move.test.ts M:packages/server/inbox-devices.ts M:packages/server/inbox-outbox.test.ts M:packages/server/inbox-outbox.ts M:packages/server/inbox.ts A:packages/shared/inbox/store-cards-move.test.ts M:packages/shared/inbox/store.ts M:tests/dom-test-list.txt A:tests/e2e/inbox-board-bulk-move.spec.ts M:tests/e2e/shard-times.json M:tests/inbox-size-ceilings.json`)],
+      ['#4829, attachment approval', parse(`M:apps/hook/hooks/mod/inbox-contract.ts M:apps/hook/hooks/mod/inbox-default-tools.ts M:apps/hook/server/inbox-help.ts M:apps/mobile/contract/schema/wire.schema.json M:docs/agent-guides/inbox-files-and-guides.md M:docs/agent-guides/server-and-storage.md A:packages/core/inbox-attachment-verdict.test.ts M:packages/core/inbox-attachments.ts M:packages/core/inbox-review.ts M:packages/core/inbox-types.ts M:packages/inbox/api.ts A:packages/inbox/attachmentApproval.test.tsx A:packages/inbox/attachmentApprovalSteps.test.tsx A:packages/inbox/components/AttachmentApproval.tsx M:packages/inbox/components/AttachmentPane.tsx M:packages/inbox/components/AttachmentTiles.tsx M:packages/inbox/components/OpenIn.tsx M:packages/inbox/components/RowBadge.tsx M:packages/inbox/components/ViewHead.tsx M:packages/inbox/data/queries/files.ts M:packages/inbox/fileSource.tsx M:packages/inbox/inbox.css M:packages/inbox/markAllRead.ts M:packages/inbox/reaskAll.test.ts A:packages/server/inbox-attachment-approval-route.test.ts A:packages/server/inbox-attachment-approval-wait.test.ts A:packages/server/inbox-attachment-approval.test.ts A:packages/server/inbox-attachment-approval.ts M:packages/server/inbox-attachments.ts M:packages/server/inbox-devices.test.ts A:packages/server/inbox-far-approval.test.ts M:packages/server/inbox-far-read.ts M:packages/server/inbox-far-send.ts M:packages/server/inbox-far-tags.ts M:packages/server/inbox-mcp-far-reply.ts M:packages/server/inbox-mcp.ts M:packages/server/inbox.ts M:packages/shared/inbox/connection.ts M:packages/shared/inbox/store.ts M:packages/ui/components/DecisionControl.tsx M:scripts/inbox-sim.ts M:tests/dom-test-list.txt A:tests/e2e/inbox-attachment-approval.spec.ts M:tests/e2e/shard-times.json M:tests/inbox-size-ceilings.json`)],
+      ['a source file and its own test', [ch('packages/inbox/board/bulkMove.ts'), ch('packages/inbox/board/bulkMove.test.ts')]],
+      ['the Inbox store alone', [ch('packages/shared/inbox/store.ts')]],
+    ];
+    for (const [name, changes] of cases) {
+      test(name, () => {
+        const p = lightPlan(plan(g, { changes, docsOnly: false }), fixed, ownTests(g, changes, tests));
+        expect(p.unit.lanes.length + p.dom.lanes.length, 'lanes').toBeLessThanOrEqual(LIGHT_MAX_LANES);
+        const own = changes.filter((c) => /\.test\.tsx?$/.test(c.path) && tests.includes(c.path) && !CORE_GUARDS.includes(c.path)).map((c) => c.path);
+        for (const t of own) expect(list.has(t) ? p.dom.files : p.unit.files, t).toContain(t);
+        if (name === 'a source file and its own test') expect(own).toEqual(['packages/inbox/board/bulkMove.test.ts']);
+        if (name === 'the Inbox store alone') {
+          // No test file changed: the tests next to it, those in its folder that import it, run.
+          expect(p.unit.files).toContain('packages/shared/inbox/store-cards-move.test.ts');
+          expect(p.own?.left ?? []).toEqual([]);
+        }
+        if (name.startsWith('#')) expect(own.length, 'the PR has test files of its own').toBeGreaterThan(5);
+      });
+    }
+  });
 
   test('a change to a source file picks the test files that import it', () => {
     const p = plan(g, { changes: [ch('packages/ui/hooks/useFileBrowser.ts')], docsOnly: false });

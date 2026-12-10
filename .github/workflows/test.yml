@@ -461,15 +461,17 @@ jobs:
           CI_AFFECTED_SHARDS: ${{ needs.plan.outputs.dom_shards }}
         run: bun run scripts/ci-test-lane.ts "$LANE"
 
-  # The marketing build, on a heavy run only. (A light website-only change,
-  # plan mode `site`, runs the site's own tests and the core guards in the
-  # unit-1 lane instead, and the DOM-list ones among them in dom-1.) The test
-  # steps below run the plan's site_tests, which a heavy plan leaves empty:
-  # the full lanes run those files. It stays on ubuntu-24.04 like plan.
+  # A website-only change (plan mode `site`): the site's own checks and nothing
+  # of the app's suites. The marketing build, then in one lane every test file
+  # under apps/marketing/, the tests the change reaches (the plan's site_tests,
+  # tree-scanning tests left out) and the core guards Checks would have run;
+  # the DOM-list ones among them again with happy-dom. A heavy run runs it too,
+  # for the build: its plan leaves site_tests empty, since the full lanes run
+  # those files. A few minutes of work, so it stays on ubuntu-24.04 like plan.
   site:
     name: Website (the site's build and its own checks)
     needs: plan
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
+    if: ${{ !cancelled() && (needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

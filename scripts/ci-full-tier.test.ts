@@ -178,6 +178,8 @@ describe('CI tiers', () => {
         for (const id of HEAVY_JOBS) expect(Boolean(evaluate(wf.jobs[id]!.if!, { ...ctx, needs })), `${name}: ${id}`).toBe(heavy);
         for (const id of ['checks', 'unit', 'dom']) expect(Boolean(evaluate(wf.jobs[id]!.if!, { ...ctx, needs })), `${name}: ${id}`).toBe(true);
         expect(evaluate(picker.env!.CI_TIER!, ctx), `${name}: CI_TIER`).toBe(heavy ? 'heavy' : 'light');
+        // A website-only change builds the site before merge, on every tier.
+        expect(Boolean(evaluate(wf.jobs.site!.if!, { ...ctx, needs: { plan: { outputs: { mode: 'site' } } } })), `${name}: site, website-only`).toBe(true);
       }
     });
   });

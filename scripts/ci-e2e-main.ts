@@ -82,12 +82,27 @@ export function headCovered(runs: Run[], sha: string, selfId: number, jobsOf: (i
   return null;
 }
 
-/** The newest run on main before this one that ran its specs and passed, whose commit `isAncestor` of the red one. */
+/** A shard job's name, as inbox-e2e.yml names it, or with the heavy run's prefix (`Inbox window e2e / ...`). */
+export const SHARD_JOB = 'Inbox window (Playwright against the compiled binary, ';
+const isShardJob = (name: string) => name.startsWith(SHARD_JOB) || name.includes(` / ${SHARD_JOB}`);
+
+/**
+ * The run's browser suite passed: its build job and every shard succeeded.
+ * The rest of a heavy run (DAST, Windows, a unit lane) may have failed: that
+ * says nothing about the specs, so it does not move the blame's start back.
+ */
+export function e2eGreen(run: Run, jobsOf: (id: number) => Job[]): boolean {
+  if (run.status !== 'completed') return false;
+  const jobs = jobsOf(run.id);
+  const shards = jobs.filter((job) => isShardJob(job.name));
+  return jobs.some((job) => isBuildJob(job.name) && job.conclusion === 'success') && shards.length > 0 && shards.every((job) => job.conclusion === 'success');
+}
+
+/** The newest run on main before this one whose browser suite passed (e2eGreen), whose commit `isAncestor` of the red one. */
 export function lastGreen(runs: Run[], selfId: number, jobsOf: (id: number) => Job[], isAncestor: (sha: string) => boolean): Run | null {
   for (const run of runs) {
     if (run.id >= selfId || run.head_branch !== 'main' || !MAIN_EVENTS.includes(run.event)) continue;
-    if (run.status !== 'completed' || run.conclusion !== 'success') continue;
-    if (!ranSpecs(run, jobsOf) || !isAncestor(run.head_sha)) continue;
+    if (run.status !== 'completed' || !isAncestor(run.head_sha) || !e2eGreen(run, jobsOf)) continue;
     return run;
   }
   return null;
@@ -279,6 +294,8 @@ function head(): void {
     if (covered) {
       run = false;
       report(`heavy: main's head ${sha.slice(0, 9)} already had a heavy run (run ${covered.id}, ${covered.event}); this run skips.`);
+      // GitHub shows a run whose jobs skipped as green; this notice on the run says that nothing was tested.
+      console.log(`::notice title=Heavy run skipped: nothing was tested::main's head ${sha.slice(0, 9)} already had heavy run ${covered.id}; read that run for the verdict.`);
     } else report(`heavy: main's head ${sha.slice(0, 9)} has had no heavy run yet; this run runs every suite.`);
   } catch (err) {
     report(`heavy: the lookup failed (${String(err).split('\n')[0]}); this run runs every suite.`);

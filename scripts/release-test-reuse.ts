@@ -59,7 +59,7 @@ export const FEEDBACK_INDEX_TEST = 'packages/inbox/feedbackSearch.test.ts';
 export const BUMP_FILES = [...JSON_VERSION_FILES, MARKETPLACE_FILE, OPENPACKAGE_FILE, FEEDBACK_INDEX_FILE];
 /** Release notes at the repo root (untracked by design). */
 const RELEASE_NOTES = /^RELEASE_NOTES[^/]*\.md$/;
-/** How many passed Test runs on main the lookup reads (one API call). */
+/** How many passed heavy runs on main the lookup reads (one API call, then one per candidate it checks). */
 export const LOOKBACK_RUNS = 100;
 
 export interface Decision {
@@ -110,32 +110,40 @@ export function passedMainRuns(api: Deps['api'], repo: string): Run[] {
       r.status === 'completed' &&
       r.conclusion === 'success' &&
       (r.path ?? '').split('@')[0] === '.github/workflows/heavy.yml' &&
-      r.head_repository?.full_name === repo &&
-      ranInFull(api, repo, r.id),
+      r.head_repository?.full_name === repo,
   );
 }
 
-/** Its `Heavy CI (all green)` job passed (a scheduled run that skipped has it skipped). */
-function ranInFull(api: Deps['api'], repo: string, id: number): boolean {
+/** Its `Heavy CI (all green)` job passed (a scheduled run that skipped has it skipped). One API call. */
+export function ranInFull(api: Deps['api'], repo: string, id: number): boolean {
   const body = api(`repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`) as { jobs?: { name?: string; conclusion?: string | null }[] };
   return Array.isArray(body?.jobs) && body.jobs.some((j) => j.name === 'Heavy CI (all green)' && j.conclusion === 'success');
 }
 
-/** Of `runs`, the one on the nearest ancestor of `head` (fewest commits between), or null. */
-export function nearestAncestorRun(runs: Run[], head: string, deps: Pick<Deps, 'git' | 'gitCode'>): Run | null {
-  let best: { run: Run; distance: number } | null = null;
-  const seen = new Set<string>();
-  for (const run of runs) {
+/**
+ * Of `runs`, the one on the nearest ancestor of `head` (fewest commits
+ * between) that `counts`, or null. `counts` (a jobs API call each) is asked
+ * only of the nearest candidates, nearest first, until one counts.
+ */
+export function nearestAncestorRun(runs: Run[], head: string, deps: Pick<Deps, 'git' | 'gitCode'>, counts: (run: Run) => boolean = () => true): Run | null {
+  const distanceOf = new Map<string, number | null>();
+  const candidates: { run: Run; distance: number; at: number }[] = [];
+  runs.forEach((run, at) => {
     const sha = run.head_sha!;
-    if (seen.has(sha)) continue;
-    seen.add(sha);
-    // 0: an ancestor (or head itself). 1: not one. Anything else (a commit this clone lacks): not one either.
-    if (deps.gitCode(['merge-base', '--is-ancestor', sha, head]) !== 0) continue;
-    const distance = Number(deps.git(['rev-list', '--count', `${sha}..${head}`]).trim());
-    if (!Number.isInteger(distance)) throw new Error(`rev-list --count ${sha}..${head} gave no number`);
-    if (!best || distance < best.distance) best = { run, distance };
-  }
-  return best?.run ?? null;
+    if (!distanceOf.has(sha)) {
+      // 0: an ancestor (or head itself). 1: not one. Anything else (a commit this clone lacks): not one either.
+      if (deps.gitCode(['merge-base', '--is-ancestor', sha, head]) !== 0) distanceOf.set(sha, null);
+      else {
+        const distance = Number(deps.git(['rev-list', '--count', `${sha}..${head}`]).trim());
+        if (!Number.isInteger(distance)) throw new Error(`rev-list --count ${sha}..${head} gave no number`);
+        distanceOf.set(sha, distance);
+      }
+    }
+    const distance = distanceOf.get(sha);
+    if (distance !== null && distance !== undefined) candidates.push({ run, distance, at });
+  });
+  candidates.sort((a, b) => a.distance - b.distance || a.at - b.at);
+  return candidates.find((c) => counts(c.run))?.run ?? null;
 }
 
 function parseObject(text: string, file: string): Record<string, unknown> {
@@ -199,13 +207,13 @@ export function decide(env: Record<string, string | undefined>, deps: Deps): Dec
     const repo = env.GITHUB_REPOSITORY;
     if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return full('no GITHUB_REPOSITORY');
     const head = deps.git(['rev-parse', 'HEAD^{commit}']).trim();
-    const run = nearestAncestorRun(passedMainRuns(deps.api, repo), head, deps);
-    if (!run) return full(`no passed Test run on main among the last ${LOOKBACK_RUNS} is in this commit's history`);
+    const run = nearestAncestorRun(passedMainRuns(deps.api, repo), head, deps, (r) => ranInFull(deps.api, repo, r.id));
+    if (!run) return full(`no passed heavy run on main among the last ${LOOKBACK_RUNS} is in this commit's history`);
     const sha = run.head_sha!;
     const { problem, indexChanged } = bumpOnly(sha, head, deps.git);
     const url = run.html_url ?? `https://github.com/${repo}/actions/runs/${run.id}`;
-    if (problem) return full(`${problem} since ${sha.slice(0, 12)} (Test run ${url})`);
-    return { reuse: true, why: `only release bump files changed since ${sha} (Test passed in run ${url})`, run: { id: run.id, url, sha }, indexChanged };
+    if (problem) return full(`${problem} since ${sha.slice(0, 12)} (heavy run ${url})`);
+    return { reuse: true, why: `only release bump files changed since ${sha} (the heavy run passed in run ${url})`, run: { id: run.id, url, sha }, indexChanged };
   } catch (err) {
     return full(`the lookup failed: ${String(err).split('\n')[0]}`);
   }
@@ -236,7 +244,7 @@ function liveDeps(cwd: string): Deps {
 if (import.meta.main) {
   const decision = decide(process.env, liveDeps(process.cwd()));
   const line = decision.reuse
-    ? `Release tests: reusing main's Test run: ${decision.why}. Skipping the full bun test.`
+    ? `Release tests: reusing main's heavy run: ${decision.why}. Skipping the full bun test.`
     : `Release tests: running the full bun test: ${decision.why}.`;
   console.log(line);
   if (decision.reuse) console.log(`::notice title=Release tests reused::${decision.why}`);
