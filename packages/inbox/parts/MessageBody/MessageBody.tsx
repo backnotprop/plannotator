@@ -26,7 +26,8 @@ import { useSentRows } from './useSentRows';
 import { PullDetailsLine } from '../../pulls/PullDetailsLine';
 import { HostMark } from '../../icons';
 import type { MessageBodyProps } from './types';
-import { NO_ANNOTATIONS, noop } from '../../thread/helpers';
+import { noop } from '../../thread/helpers';
+import { sentPartViewer } from './sentPartViewer';
 import { useBodyText } from './useBodyText';
 import { useBodyImages } from './useBodyImages';
 import { PictureRetry } from './PictureRetry';
@@ -129,33 +130,9 @@ export function MessageBody({
   // The person's own reply: what it carried as the quiet list (parts/SentFeedback), null to draw it as before.
   const { sent, raw, toggleRaw, openRow } = useSentRows({ ownReply, replyParts, actionsSent, feedbackShown, sentAnswers, sentActions, sentComments, onOpenSentRow, onJumpQuestion });
 
-  /** The sent reply's parts after the words (the rest, the feedback): read-only text. */
-  const readOnlyViewer = (parts: Block[], markdown: string) => (
-    <Viewer
-      blocks={parts}
-      markdown={markdown}
-      annotations={NO_ANNOTATIONS}
-      onAddAnnotation={noop}
-      onSelectAnnotation={noop}
-      selectedAnnotationId={null}
-      allowImages={false}
-      mode="selection"
-      clickAWord={false}
-      taterMode={false}
-      maxWidth={null}
-      stickyActions={false}
-      disableCodePathValidation
-      imageBaseDir={imageBaseDir}
-      onImageClick={onImageClick}
-      resolveLocalLink={resolveLocalLink}
-      refRepo={refRepo}
-      refUserLink={refUserLink}
-      answerOnly
-      htmlEmbeds={htmlEmbeds}
-      readOnly
-      questionDecisionLines={false}
-    />
-  );
+  /** The sent reply's parts after the words (the rest, the feedback): read-only text (sentPartViewer.tsx). */
+  const readOnlyViewer = (parts: Block[], markdown: string) =>
+    sentPartViewer({ imageBaseDir, onImageClick, resolveLocalLink, refRepo, refUserLink, htmlEmbeds }, parts, markdown);
 
   // A sent message's skill opens its file beside the thread; focus comes back to what opened it (skillOpener.ts).
   const openSkill = onOpenSkill
