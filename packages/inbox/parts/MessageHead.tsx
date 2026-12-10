@@ -46,6 +46,8 @@ export function HeadMark({ message }: { message: InboxMessageWire }) {
   const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
   if (own) return <OwnStartTile name={own} />;
   if (message.author.kind === 'agent') return <AuthorMark author={message.author} big noStatus={onTop} />;
+  // The person's assistant passing their words on: its own mark, as its own messages show it.
+  if (message.coordinator_note?.kind === 'assistant') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big noStatus />;
   if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
   return (
     <span className="ib-mk ib-big">

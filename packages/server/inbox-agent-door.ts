@@ -176,6 +176,11 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
       // Branch reviews: a cloud agent's report is a branch that lives wherever it pushed it (inbox-mcp-branch.ts).
       cloudAgent: { homeRoot },
       sessionWakes: async (_host, session) => session === agent.session && hasCloudWake(agent),
+      // The person's assistant (its pairing's role): its words into another session's thread are passed on, here or
+      // on the thread's linked computer, which decides by its own owner (inbox-assistant-relay.ts).
+      ...(agent.role === "assistant"
+        ? { assistant: { name: agent.name }, ...(local.farReply ? { farReply: (input, ...rest) => local.farReply!({ ...input, assistant_name: agent.name }, ...rest) } : {}) }
+        : {}),
     };
   };
 
