@@ -2,12 +2,15 @@
  * One reply's hand-over never blocks every later one, and a reply that cannot be claimed is not retried silently
  * for ever (inbox-handover-watch.ts). Seen live: a person's reply sat "Sending to Claude Code…" for 36 minutes at an
  * idle session, with nothing in any log. The failures these catch: a `$.prompt.submit` that never settles keeps
- * every later reply waiting; a claim that fails every tick says nothing to anyone. A memory host, no Inbox.
+ * every later reply waiting; a hand-over given up on is offered to another session while it may still land (twice);
+ * a claim that fails every tick says nothing to anyone; a removed working folder stops every claim. A memory host,
+ * no Inbox.
  */
 import { describe, expect, test } from 'bun:test'
 import { InboxLink, inboxRegistryPathOf, inboxSessionDirOf } from './inbox'
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_UNDELIVERABLE_POLL_FIELD, type InboxReplyCommand } from './inbox-contract'
 import { INBOX_HANDOVER_LOG } from './inbox-handover-watch'
+import { PromptDropped } from './host'
 import { fakeHost, type FakeHost } from './testing/fake-host'
 
 const DATA = '/data'
@@ -60,8 +63,8 @@ function world(waiting: InboxReplyCommand[], options: { busy?: () => boolean; in
 const submitted = (host: FakeHost, command: InboxReplyCommand) => host.submits.filter((text) => text.includes(command.body)).length
 
 describe('a hand-over that never lands', () => {
-  test('the first submit never settles: the second reply still goes in, the Inbox is told once, and the late landing counts once', async () => {
-    const { host, link, delivered } = world([FIRST, SECOND])
+  test('the first submit never settles: the second reply still goes in, the first stays this session\'s, and its late landing counts once', async () => {
+    const { host, link, delivered, polls } = world([FIRST, SECOND])
     let land: (() => void) | null = null
     host.submit = async (text) => {
       host.submits.push(text)
@@ -71,30 +74,88 @@ describe('a hand-over that never lands', () => {
     link.start()
     await ticks(host, 5)
     expect(submitted(host, FIRST)).toBe(1)
-    expect(host.files.has(`${DIR}/claims/${FIRST.id}/reported`)).toBe(false)
     // Under the bound nothing moves.
     await ticks(host, 30)
     expect(submitted(host, SECOND)).toBe(0)
-    // Past a minute of idle: the queue moves on, and the claim says this session did not take it.
+    // Past a minute of idle: the queue moves on, and the poll says why the first has not landed.
     await ticks(host, 40)
-    expect(host.files.has(`${DIR}/claims/${FIRST.id}/reported`)).toBe(true)
     expect(submitted(host, SECOND)).toBe(1)
     expect(delivered).toEqual([SECOND.id])
-    // Once: the claim's `alive` stops, and the first reply is never submitted again.
+    const said = polls.at(-1)?.[INBOX_UNDELIVERABLE_POLL_FIELD] as { id: string; reason: string } | undefined
+    expect(said?.id).toBe(FIRST.id)
+    expect(said?.reason).toBe('handover_unsettled')
+    // Its submit may still land, so the claim stays live: never `reported` (the Inbox would offer it to another
+    // session, and it would go in twice), its `alive` renewed, and it is never submitted again here.
     const alive = host.files.get(`${DIR}/claims/${FIRST.id}/alive`)
     await ticks(host, 90)
-    expect(host.files.get(`${DIR}/claims/${FIRST.id}/alive`)).toBe(alive)
+    expect(host.files.has(`${DIR}/claims/${FIRST.id}/reported`)).toBe(false)
+    expect(Number(host.files.get(`${DIR}/claims/${FIRST.id}/alive`))).toBeGreaterThan(Number(alive))
+    expect(host.clock - Number(host.files.get(`${DIR}/claims/${FIRST.id}/alive`))).toBeLessThan(10_000)
     expect(submitted(host, FIRST)).toBe(1)
     expect(host.files.get(`${DIR}/${INBOX_HANDOVER_LOG}`)?.match(/handover_stuck/g)).toHaveLength(1)
-    // It lands after all: recorded delivered and acknowledged once, never submitted again.
+    // It lands after all: recorded delivered and acknowledged once, never submitted again, and the poll stops saying it.
     land!()
     await ticks(host, 3)
     expect(host.files.has(`${DIR}/claims/${FIRST.id}/delivered`)).toBe(true)
+    expect(host.files.has(`${DIR}/claims/${FIRST.id}/reported`)).toBe(false)
     expect(delivered).toEqual([SECOND.id, FIRST.id])
     await ticks(host, 10)
     expect(delivered).toEqual([SECOND.id, FIRST.id])
     expect(submitted(host, FIRST)).toBe(1)
+    expect(polls.at(-1)?.[INBOX_UNDELIVERABLE_POLL_FIELD]).toBeUndefined()
     expect(host.files.get(`${DIR}/${INBOX_HANDOVER_LOG}`)).not.toContain(FIRST.body)
+    link.dispose()
+  })
+
+  test('refused after the queue moved on: the claim is given back and the reply goes in once after the person types', async () => {
+    const { host, link, delivered } = world([FIRST])
+    let refuse: (() => void) | null = null
+    host.submit = async (text) => {
+      host.submits.push(text)
+      // The first hand-over hangs, then Claude Code refuses it (`{ drop }`); later ones go in at once.
+      if (!refuse) await new Promise<void>((_, reject) => (refuse = () => reject(new PromptDropped('stopped'))))
+    }
+    link.start()
+    await ticks(host, 75)
+    expect(submitted(host, FIRST)).toBe(1)
+    refuse!()
+    await ticks(host, 5)
+    // Nothing went in: the claim is gone (not stuck here for good), and it waits for the person's input.
+    expect(host.files.has(`${DIR}/claims/${FIRST.id}`)).toBe(false)
+    expect(submitted(host, FIRST)).toBe(1)
+    expect(delivered).toEqual([])
+    link.onForeignPrompt({ originKind: 'composer' })
+    await ticks(host, 5)
+    expect(submitted(host, FIRST)).toBe(2)
+    expect(delivered).toEqual([FIRST.id])
+    await ticks(host, 10)
+    expect(submitted(host, FIRST)).toBe(2)
+    link.dispose()
+  })
+
+  test('a laptop sleep or a clock jump is not a minute of idle', async () => {
+    const { host, link, delivered } = world([FIRST, SECOND])
+    let land: (() => void) | null = null
+    host.submit = async (text) => {
+      host.submits.push(text)
+      if (text.includes(FIRST.body) && !land) await new Promise<void>((resolve) => (land = resolve))
+    }
+    link.start()
+    await ticks(host, 5)
+    expect(submitted(host, FIRST)).toBe(1)
+    // The lid closes for an hour: the first tick after wake sees a big jump on the wall clock.
+    host.clock += 60 * 60_000
+    await ticks(host, 3)
+    expect(submitted(host, SECOND)).toBe(0)
+    // And the clock jumps back a day: never a negative idle, never stuck early.
+    host.clock -= 24 * 60 * 60_000
+    await ticks(host, 3)
+    expect(submitted(host, SECOND)).toBe(0)
+    // The prompt is taken right after: the usual path.
+    land!()
+    await ticks(host, 5)
+    expect(delivered).toEqual([FIRST.id, SECOND.id])
+    expect(host.files.get(`${DIR}/${INBOX_HANDOVER_LOG}`) ?? '').not.toContain('handover_stuck')
     link.dispose()
   })
 
@@ -147,6 +208,41 @@ describe('a reply that cannot be claimed', () => {
     expect(submitted(host, FIRST)).toBe(1)
     await ticks(host, 3)
     expect(polls.at(-1)?.[INBOX_UNDELIVERABLE_POLL_FIELD]).toBeUndefined()
+    link.dispose()
+  })
+})
+
+describe('the session\'s working folder was removed', () => {
+  test('the link\'s own scripts run in the data dir, so the folder, the claim and a release still work', async () => {
+    let busy = false
+    const host = fakeHost()
+    // The agent `cd`'d into a worktree that was removed since: a process with no cwd of its own starts there and
+    // cannot start at all. One told to run in a folder that is there starts.
+    const there = (folder: string) => [...host.files.keys()].some((path) => path.startsWith(`${folder}/`))
+    host.onRun = (call) => {
+      if (call.cwd === undefined || !there(call.cwd)) throw new Error(`posix_spawn: ENOENT: no such file or directory, cwd '${call.cwd ?? '/work/removed-worktree'}'`)
+    }
+    const { link, delivered } = world([FIRST], { host, busy: () => busy })
+    // A turn starts between the claim and the hand-over: the claim is given back (a release), then it goes in at idle.
+    let claims = 0
+    const onRun = host.onRun
+    host.onRun = (call) => {
+      onRun(call)
+      if (call.argv[3] === 'plannotator-inbox-claim' && ++claims === 1) busy = true
+    }
+    link.start()
+    await ticks(host, 5)
+    expect(host.runs.some((call) => call.argv[3] === 'plannotator-inbox-release')).toBe(true)
+    expect(host.submits).toEqual([])
+    busy = false
+    await ticks(host, 5)
+    expect(submitted(host, FIRST)).toBe(1)
+    expect(delivered).toEqual([FIRST.id])
+    for (const name of ['plannotator-mkdir', 'plannotator-inbox-claim', 'plannotator-inbox-release']) {
+      const runs = host.runs.filter((call) => call.argv[3] === name)
+      expect(runs.length).toBeGreaterThan(0)
+      for (const call of runs) expect(call.cwd).toBe(DATA)
+    }
     link.dispose()
   })
 })

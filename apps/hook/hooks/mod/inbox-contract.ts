@@ -1940,7 +1940,10 @@ export const INBOX_HELD_POLL_FIELD = 'held'
  * The poll field (`{ id, reason, since }`) by which the Claude Code mod says
  * the reply it is to deliver next has failed before it could be claimed, tick
  * after tick, for about a minute (`reason`: `claim_failed` or `fresh_null`;
- * `since`: the first failure, the connection's clock). Sent on every poll
+ * `since`: the first failure, the connection's clock), or that a reply it
+ * handed to Claude Code has not landed after about a minute of idle (`reason`:
+ * `handover_unsettled`; `since`: the hand-over; its claim stays live, as the
+ * prompt may still land). Sent on every poll
  * while it lasts; a poll without it says none. Diagnosis only: the reply still
  * waits and the window words it as any reply not taken yet. An older Inbox
  * ignores it; an older connection never sends it.

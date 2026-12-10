@@ -5,11 +5,16 @@
  * `$.prompt.submit` waits for the session to be idle, then resolves the moment Claude Code took the prompt as a turn
  * (a refusal resolves `{ drop }`). It does not wait for the turn to end. So while the session is idle a healthy
  * hand-over settles within about a second; one still unsettled after INBOX_HANDOVER_STUCK_MS of idle (busy time is
- * never counted, so a long turn the person or the agent runs meanwhile is fine) will not settle. The link then lets
- * the next reply go, stops renewing that claim's `alive`, and writes `reported` in it: the Inbox already reads that
- * as a reply its session took and will not deliver (`inboxClaimAbandoned`), so the window stops saying "Sending"
- * and the person may send it to another session. A pending submit cannot be withdrawn, so it is never submitted
- * again here; if it lands after all, the link writes `delivered` and acknowledges it once, as on time.
+ * never counted, so a long turn the person or the agent runs meanwhile is fine) is not likely to settle soon. The
+ * link then lets the next reply go and says on the poll why this one has not landed (`undeliverable`, reason
+ * `handover_unsettled`). Its claim stays live (`alive` renewed, never `reported`): the submit may still land, and a
+ * claim the Inbox read as abandoned could be sent to another session too, delivering it twice. A pending submit
+ * cannot be withdrawn, so it is never submitted again here. If it lands after all, the link writes `delivered` and
+ * acknowledges it once, as on time; if Claude Code refuses it (`{ drop }`), the claim is given back and it waits
+ * for the person's next input, as on time.
+ *
+ * Idle time is counted tick by tick, each step at most INBOX_HANDOVER_IDLE_STEP_MAX_MS (`idleStepOf`): the clock is
+ * wall time, and a laptop's sleep or a clock jump must not read as a minute of idle.
  *
  * A reply that cannot even be claimed (`claim_failed`, `fresh_null`) is tried again every tick, as before; once it
  * has failed for INBOX_UNDELIVERABLE_AFTER_MS the poll says so (`undeliverable`) and the log has one line.
@@ -19,6 +24,13 @@ import { INBOX_UNDELIVERED_AFTER_MS } from './inbox-contract'
 
 /** Idle time a hand-over may stay unsettled before the queue moves on (the Inbox's own "undelivered" age). */
 export const INBOX_HANDOVER_STUCK_MS = INBOX_UNDELIVERED_AFTER_MS
+/** The most idle time one tick (every second) may add: a longer gap is a sleep, a stalled timer or a clock jump. */
+export const INBOX_HANDOVER_IDLE_STEP_MAX_MS = 5_000
+
+/** The idle time a tick `gapMs` after the last one adds (never negative, never more than the step bound). */
+export function idleStepOf(gapMs: number): number {
+  return Number.isFinite(gapMs) ? Math.min(Math.max(gapMs, 0), INBOX_HANDOVER_IDLE_STEP_MAX_MS) : 0
+}
 /** How long the same reply may fail before it is claimed, tick after tick, before the poll says so. */
 export const INBOX_UNDELIVERABLE_AFTER_MS = 60_000
 /** Reasons a reply was not claimed that repeat while nothing changes, as opposed to one-off races. */

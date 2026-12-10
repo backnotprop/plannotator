@@ -1,6 +1,6 @@
 /**
- * A connection says the reply it is to deliver next keeps failing before it can be claimed
- * (`INBOX_UNDELIVERABLE_POLL_FIELD`, sent by the Claude Code mod on every poll while it lasts). The Inbox writes one
+ * A connection says the reply it is to deliver next keeps failing before it can be claimed, or one it handed over
+ * has not landed (`INBOX_UNDELIVERABLE_POLL_FIELD`, sent by the Claude Code mod on every poll while it lasts). The Inbox writes one
  * line to its log when that starts or its reason changes, so an incident can be read afterwards; the reply itself is
  * untouched and the window words it as any reply not taken yet. Ids and reasons only, never a message's words.
  */
@@ -22,6 +22,6 @@ export function inboxUndeliverableNotes(log: (line: string) => void = (line) => 
     said.delete(session);
     said.set(session, key);
     if (said.size > KEEP) said.delete(said.keys().next().value as string);
-    log(`Inbox: session ${session} has not claimed ${note.id} since ${new Date(note.since).toISOString()} (${note.reason}).`);
+    log(`Inbox: session ${session} has not delivered ${note.id} since ${new Date(note.since).toISOString()} (${note.reason}).`);
   };
 }
