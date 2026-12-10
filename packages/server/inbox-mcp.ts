@@ -29,7 +29,9 @@ import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/a
 import { INBOX_RUN_TOOL_TEXT } from "@plannotator/core/inbox-run-guide";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
 import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, INBOX_SECTIONS, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxSectionId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
-import { inboxBodyWithStyle, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY,inboxStopNoticeReply, INBOX_DETAILS_RULE, INBOX_GOAL_ASSUMES_RULE, INBOX_SHOWS_CLAUSE, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_PROACTIVE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { INBOX_APPROVAL_FIELD_DESCRIPTION } from "@plannotator/shared/inbox/connection";
+import { approvalReadLines, approvalRefusal, approvalSendLine, markApproval, withApprovalPath } from "./inbox-attachment-approval";
+import { inboxBodyWithStyle, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY,inboxStopNoticeReply, INBOX_DETAILS_RULE, INBOX_GOAL_ASSUMES_RULE, INBOX_SHOWS_CLAUSE, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_PROACTIVE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_PLAN_GUIDE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { inboxSectionOf } from "@plannotator/shared/inbox/list";
 import { inboxMcpInstructions, inboxMcpTierOf, type InboxMcpClient, type InboxMcpReminder } from "./inbox-mcp-instructions";
 import { withAntigravityLink, type AntigravityLinkNeeded } from "./inbox-mcp-antigravity-link";
@@ -71,6 +73,7 @@ import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
 import { isInsideFolder, type InboxProjectRoot } from "./inbox-project-root";
 import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp-snooze";
 import { registerInboxRenameTool, type InboxRenameMcpContext } from "./inbox-mcp-rename";
+import { registerInboxAddRuleTool, type InboxAddRuleMcpContext } from "./inbox-dont-ask";
 import { registerInboxHelpTool, type InboxHelpMcpContext } from "./inbox-mcp-help";
 import { farReplyRefusal, farThreadRead, farThreadWords, type InboxFarReadMcpContext } from "./inbox-mcp-far-read";
 import { assistantRelayTarget, relayForPerson, type InboxAssistantMcpContext } from "./inbox-assistant-relay";
@@ -265,6 +268,9 @@ export const SEND_BODY_DESCRIPTION = [
   "",
   INBOX_ACTION_EXAMPLE,
   "",
+  // A plan to start (the plan card): only when the person asked to plan first; its syntax is `--help plan`.
+  INBOX_PLAN_GUIDE,
+  "",
   // Run and Secret: a command the person runs with one press, a secret they save on their computer. Short here;
   // the whole text and its examples are in `plannotator inbox --help` (INBOX_RUN_GUIDE).
   INBOX_RUN_TOOL_TEXT,
@@ -303,8 +309,10 @@ export const SEND_ROUTING_FIELDS = {
   agent_host: z.string().optional().describe("Your agent host, e.g. claude-code, codex, cursor."),
 };
 
-export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext, InboxAssistantMcpContext {
+export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxAddRuleMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext, InboxAssistantMcpContext {
   store: InboxStore;
+  /** Sessions whose reads change nothing in the person's Inbox (the Inbox assistant's runs): no read marks, no "saw it", nothing settled. */
+  quietReaders?: () => ReadonlySet<string>;
   /** The base of the links agents are handed (inbox-agent-links.ts): the set address, else the tailnet's while it works, else `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
@@ -657,6 +665,8 @@ export type AgentSendInput = {
   idempotency_key?: string;
   /** Files to attach (send_message only): absolute, or relative to working_folder, else project_path. */
   attachments?: string[];
+  /** send_message only: one file the person approves (added to `attachments` when missing; inbox-attachment-approval.ts). */
+  approval?: string;
   /**
    * Not a tool field: the folder the agent works in now, from its connection
    * (`callerWorkingFolder`). Relative attachments and the body's relative
@@ -959,14 +969,21 @@ export async function sendAgentMessage(
   // Where relative paths start: the folder the agent works in, when its connection says (a cd away from its project).
   const working = !!input.working_folder && isAbsolute(input.working_folder);
   const here = working ? input.working_folder : input.project_path;
-  // Pictures sent as bytes in this send (a cloud agent's, inbox-cloud-pictures.ts): each shows in the body, not again below it.
-  const uploaded = context.inlineImageFiles?.length ? inboxSendUploadPictures(input.body, context.inlineImageFiles, input.attachments) : null;
-  const attachmentInput = uploaded ? uploaded.attachments : input.attachments;
   const base = here && isAbsolute(here) ? here : project.root;
+  // The one file the person approves (`approval`): in the list, added at its end when the agent did not name it there.
+  const gated = withApprovalPath(input.attachments, input.approval, base);
+  // Pictures sent as bytes in this send (a cloud agent's, inbox-cloud-pictures.ts): each shows in the body, not again below it.
+  const uploaded = context.inlineImageFiles?.length ? inboxSendUploadPictures(input.body, context.inlineImageFiles, gated.attachments) : null;
+  const attachmentInput = uploaded ? uploaded.attachments : gated.attachments;
   let attachments: InboxAttachment[] | undefined;
   if (attachmentInput && attachmentInput.length > 0) {
     if (!context.recordAttachments) throw new InboxError("validation_error", "attachments: not taken by this Inbox.");
-    attachments = await context.recordAttachments(attachmentInput, project, base);
+    try {
+      const gateAt = gated.index === null || !uploaded ? gated.index : attachmentInput.indexOf(gated.attachments![gated.index]!);
+      attachments = markApproval(await context.recordAttachments(attachmentInput, project, base), gateAt !== null && gateAt >= 0 ? gateAt : null);
+    } catch (error) {
+      throw approvalRefusal(error, gated.index, gated.index !== null && gated.index >= (input.attachments?.length ?? 0));
+    }
   }
   // The question blocks inside attached Markdown files (issue #2828): answerable in the window like the body's.
   const attachmentQuestions = attachments && attachments.length > 0 ? await readInboxAttachmentQuestions(store.dir, attachments) : [];
@@ -1410,6 +1427,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             .describe(
               `Files to show the person beside your message, e.g. ["docs/plan.md", "proto/admin.html", "src/retry.mjs"]: absolute (anywhere you can read) or relative to project_path. ${INBOX_ATTACHMENTS_PICTURES_LINE} Any regular file, any size. Markdown, plain text, config and data files, Mermaid and Graphviz sources and HTML (its frames load from its folder; its images from anywhere on this computer, or the web) open in Plannotator's viewers; images (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO) show below the message; videos (MP4, MOV, WebM) play beside it, and the person comments at moments (each comment comes back with its time and the paused frame's path); source code, scripts and other text open as code with line comments; PDFs and anything else are offered as a download. Folders and .env files are refused. The Inbox keeps the version you sent and shows the file as it is now, saying when it changed. The person's annotations, including comments on images and code lines, come back in their reply. Each attachment's kind in the result is markdown, text, html, mermaid, graphviz, code, image, video, pdf or file; treat any other as file. A markdown link to an attached file in the body, e.g. [the mock](proto/admin.html), opens it beside the thread; ${INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE}`,
             ),
+          // One file the person approves (inbox-attachment-approval.ts): added to attachments when missing.
+          approval: z.string().optional().describe(INBOX_APPROVAL_FIELD_DESCRIPTION),
           answered_in_reply: z.array(z.object({ question: z.string(), reply: z.string().optional(), quote: z.string().optional() }).strict()).optional().describe(INBOX_ANSWERED_IN_REPLY_DESCRIPTION),
           // A thread's PRs (approval "inbox-pr-binding"): added to the thread the message lands in. Always on.
           pulls: PULLS_FIELD.optional(),
@@ -1534,6 +1553,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           answeredMarksText(sent.structured.answered_in_reply_marks as { question: string; reply: string; quote: string }[] | undefined),
           answeredSkippedText(sent.structured.answered_in_reply_skipped as { question: string; reason: string }[] | undefined),
           removedFromThreadText(store, sent.structured, input.agent_session),
+          // A newer version of a file the person approved before: this one waits for their yes.
+          sent.replayed ? "" : approvalSendLine(store, String(sent.structured.message_id)),
         ];
         // A long message (long-message.ts): sent as written, and one line of advice for the next. Not on a replay.
         if (!sent.replayed && isLongInboxMessage(input.body)) {
@@ -1633,7 +1654,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // A session the person only tagged here reads as a guest: what the owner still waits for stays queued.
           // So does a script that names no session. A raw MCP client's read that names none settles only the
           // replies to messages sent without a session; any read settles only what is owed to its reader.
-          const guest = store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
+          // The Inbox assistant's run reads quieter still: nothing of the person's Inbox moves at all.
+          const quiet = reader !== null && context.quietReaders?.().has(reader) === true;
+          const guest = quiet || store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
             if (!guest) store.markAgentChecked(threadId, undefined, undefined, reader);
@@ -1642,12 +1665,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             // The person's 👍 (settled acks) are read now too: the window says the agent saw it.
             if (!guest) store.markAcksSeen(threadId);
             // What this session was owed here and no wake is left to settle.
-            if (reader) store.recordOwnRead(threadId, reader);
+            if (reader && !quiet) store.recordOwnRead(threadId, reader);
             // This session has read the thread now (send_message's "not read since" line).
-            noteSessionRead(store, reader, threadId, clock());
+            if (!quiet) noteSessionRead(store, reader, threadId, clock());
             // The full records, as before the window (tests, scripts, a jq over the result).
             const records = store.agentThread(threadId, reader)!;
-            store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
+            if (!quiet) store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
             // What was on screen, and where the person wrote it, read the same here as in the transcript: the line, not its parts.
             // A paired cloud agent: without a person's pictures read from this disk (inbox-agent-files.ts).
             // The person's assistant's passed-on words carry the windowed read's author, never counted as the person's.
@@ -1667,18 +1690,22 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             store.settleReadPast(threadId, reader, shown);
             store.markAcksSeen(threadId, shown);
           }
-          // What this session was owed in the messages it was shown, and no wake is left to settle.
-          if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
-          // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
-          store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
-          noteSessionRead(store, reader, threadId, clock());
+          if (!quiet) {
+            // What this session was owed in the messages it was shown, and no wake is left to settle.
+            if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
+            // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
+            store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
+            noteSessionRead(store, reader, threadId, clock());
+          }
           // The thread's steps (approval "inbox-thread-steps"), the reader's own first: only while the person has steps on.
           const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName) : [];
           const lists = steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {};
           // The thread's PRs (approval "inbox-pr-binding"), after its open questions: with who added each, and what was removed lately.
           const pulls = threadPullsText(context, threadId, reader);
           const prs = pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {};
-          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs });
+          // The files the person is asked to approve that wait, or whose approval is out of date (inbox-attachment-approval.ts).
+          const approvals = approvalReadLines(store, threadId);
+          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs });
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {
           throw new InboxError("validation_error", "expand, before and after read one thread: pass thread_id (or message_id).");
@@ -1727,7 +1754,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           return { ...agentThreadRow(store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}) };
         });
         // The session saw these subjects (the check INBOX_REPLY_TO_CHECK asks for), unless a connection read them for it.
-        if (!peek) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());
+        if (!peek && !(session !== null && context.quietReaders?.().has(session))) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());
         const rows = farList ? mergedThreadRows(local, (row) => owed.has(row.thread_id), farList.rows.map(({ project: where, ...row }) => (found?.every || where.toLowerCase() !== (project?.name ?? "").toLowerCase() ? { ...row, project: where } : row)), limit) : local;
         const head = `${total} thread${total === 1 ? "" : "s"}${project ? ` in ${project.name}` : ""}${total > limit ? `, showing ${limit}` : ""}.`;
         const farLines = farList?.lines.length ? `\n${farList.lines.join("\n")}` : "";
@@ -1784,6 +1811,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
 
   // Rename / subject update for agents: packages/server/inbox-mcp-rename.ts.
   registerInboxRenameTool(server, context);
+
+  // "Don't ask again": the rule a person's reply asked for (packages/server/inbox-dont-ask.ts).
+  registerInboxAddRuleTool(server, context);
 
   // A thread's PRs (approval "inbox-pr-binding"): packages/server/inbox-mcp-pulls.ts. Always served.
   registerInboxThreadPullsTool(server, context);

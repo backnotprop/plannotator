@@ -10,8 +10,9 @@ import { Callout } from './Callout';
 import { BlockRenderer } from '../BlockRenderer';
 import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
 
-/** The quote's look. Shared by both render paths so they cannot drift. */
-export const BLOCKQUOTE_CLASS_NAME = 'relative border-l-2 border-primary/50 pl-4 my-4 text-muted-foreground italic [overflow-wrap:anywhere]';
+/** The quote's look. Shared by both render paths so they cannot drift. The bar and its gap are on the quote's
+ *  starting side (`dir="auto"` on the quote: the right for Hebrew or Arabic, the left as before for English). */
+export const BLOCKQUOTE_CLASS_NAME = 'relative border-s-2 border-primary/50 ps-4 my-4 text-muted-foreground italic [overflow-wrap:anywhere]';
 
 /**
  * Spacing and tone for a quote whose content has block structure. A
@@ -94,7 +95,9 @@ export const BlockquoteBlock: React.FC<BlockquoteBlockProps> = ({ block, ...inli
       .join('\n')
       .split(/\n\n+/);
     return (
-      <blockquote className={BLOCKQUOTE_CLASS_NAME} data-block-id={block.id} {...sourceLineAttrs(block)}>
+      // One direction for the whole quote, from its first letter: its paragraphs carry no `dir` of their own,
+      // which would hide their words from the quote's choice and leave the bar on the left.
+      <blockquote className={BLOCKQUOTE_CLASS_NAME} dir="auto" data-block-id={block.id} {...sourceLineAttrs(block)}>
         {paragraphs.map((para, i) => (
           <p key={i} className={i > 0 ? 'mt-2' : ''}>
             <InlineMarkdown text={para} {...inlineProps} />
@@ -105,7 +108,7 @@ export const BlockquoteBlock: React.FC<BlockquoteBlockProps> = ({ block, ...inli
   }
 
   return (
-    <blockquote className={`${BLOCKQUOTE_CLASS_NAME} pn-quote-body`} data-block-id={block.id} {...sourceLineAttrs(block)}>
+    <blockquote className={`${BLOCKQUOTE_CLASS_NAME} pn-quote-body`} dir="auto" data-block-id={block.id} {...sourceLineAttrs(block)}>
       {/* React hoists this into <head> once for every quote. */}
       <style href="plannotator-quote-body" precedence="default">{QUOTE_BODY_CSS}</style>
       <QuoteDepthContext.Provider value={depth + 1}>

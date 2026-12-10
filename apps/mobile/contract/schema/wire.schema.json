@@ -36,6 +36,7 @@
     "DoorTakeBackAnswer": "scripts/mobile/door-shapes.ts",
     "DoorThreadAttachmentsAnswer": "scripts/mobile/door-shapes.ts",
     "DoorThreadDraftAnswer": "scripts/mobile/door-shapes.ts",
+    "DoorThreadSessionsAnswer": "scripts/mobile/door-shapes.ts",
     "DoorUploadAnswer": "scripts/mobile/door-shapes.ts",
     "InboxDelivery": "packages/core/inbox-types.ts",
     "InboxDevicePublic": "packages/shared/inbox/devices.ts",
@@ -932,6 +933,53 @@
           ],
           "additionalProperties": true
         },
+        "plan": {
+          "type": "object",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "send_back",
+                "start",
+                "start_anyway"
+              ],
+              "x-open": true
+            },
+            "message_id": {
+              "type": "string"
+            },
+            "decisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "number"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "to"
+                ],
+                "additionalProperties": true
+              }
+            }
+          },
+          "required": [
+            "outcome",
+            "message_id"
+          ],
+          "additionalProperties": true
+        },
         "quote": {
           "type": "object",
           "properties": {
@@ -1365,6 +1413,108 @@
       "required": [
         "serverSession",
         "draft"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorThreadSession": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "last_seen_at": {
+          "type": "string"
+        },
+        "busy": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "idle_since": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wrote_thread": {
+          "type": "boolean"
+        },
+        "send_now": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session",
+        "host",
+        "started_at",
+        "last_seen_at",
+        "busy",
+        "idle_since",
+        "wrote_thread",
+        "send_now"
+      ],
+      "additionalProperties": true,
+      "x-source": "scripts/mobile/door-shapes.ts"
+    },
+    "DoorThreadSessionsAnswer": {
+      "type": "object",
+      "properties": {
+        "serverSession": {
+          "type": "string"
+        },
+        "home": {
+          "type": "string"
+        },
+        "project": {
+          "$ref": "#/$defs/InboxProject"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DoorThreadSession"
+          }
+        },
+        "asker": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string"
+            },
+            "live": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "session",
+            "live"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "serverSession",
+        "home",
+        "project",
+        "sessions"
       ],
       "additionalProperties": true,
       "x-source": "scripts/mobile/door-shapes.ts"
@@ -2294,6 +2444,10 @@
         },
         "duration_ms": {
           "type": "integer"
+        },
+        "needs_approval": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -2419,6 +2573,19 @@
             }
           ]
         },
+        "approval": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "approved_earlier",
+            "waiting"
+          ],
+          "x-open": true
+        },
+        "approval_set_aside": {
+          "type": "boolean",
+          "const": true
+        },
         "id": {
           "type": "string"
         },
@@ -2470,6 +2637,10 @@
         },
         "duration_ms": {
           "type": "integer"
+        },
+        "needs_approval": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -2489,6 +2660,31 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-attachments.ts"
+    },
+    "InboxAttachmentVerdictRecord": {
+      "type": "object",
+      "properties": {
+        "attachment_id": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/InboxReviewVerdict"
+        },
+        "comments": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "attachment_id",
+        "sha256",
+        "verdict",
+        "comments"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-review.ts"
     },
     "InboxAuthor": {
       "anyOf": [
@@ -2919,6 +3115,77 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/shared/inbox/devices.ts"
+    },
+    "InboxDontAsk": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "reply_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "by": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "person"
+                  ],
+                  "x-open": true
+                },
+                "at": {
+                  "type": "string"
+                },
+                "slots": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "claude-code",
+                      "opencode",
+                      "pi",
+                      "shared"
+                    ],
+                    "x-open": true
+                  }
+                }
+              },
+              "required": [
+                "text",
+                "by",
+                "at",
+                "slots"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "reply_id",
+        "rule"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
     },
     "InboxDoorHealth": {
       "type": "object",
@@ -3731,6 +3998,10 @@
         },
         "duration_ms": {
           "type": "integer"
+        },
+        "needs_approval": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -4098,6 +4369,7 @@
       "type": "string",
       "enum": [
         "archived",
+        "done",
         "holding",
         "new",
         "priority",
@@ -4304,6 +4576,9 @@
             "type": "string"
           }
         },
+        "done": {
+          "$ref": "#/$defs/InboxRowDone"
+        },
         "unseen": {
           "type": "number"
         },
@@ -4401,6 +4676,10 @@
           "type": "boolean"
         },
         "guide_unanswered": {
+          "type": "boolean",
+          "const": true
+        },
+        "plan_waiting": {
           "type": "boolean",
           "const": true
         },
@@ -4629,6 +4908,7 @@
           "type": "string",
           "enum": [
             "per_day",
+            "per_entity",
             "per_item",
             "rolling"
           ],
@@ -4965,6 +5245,22 @@
           ],
           "additionalProperties": true
         },
+        "routed_by": {
+          "type": "object",
+          "properties": {
+            "why": {
+              "type": "string"
+            },
+            "placed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "why",
+            "placed"
+          ],
+          "additionalProperties": true
+        },
         "moved_note": {
           "anyOf": [
             {
@@ -5196,6 +5492,70 @@
           "type": "boolean",
           "const": true
         },
+        "plan_result": {
+          "type": "object",
+          "properties": {
+            "message_id": {
+              "type": "string"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "send_back",
+                "start",
+                "start_anyway"
+              ],
+              "x-open": true
+            },
+            "version": {
+              "type": "number"
+            },
+            "comments": {
+              "type": "number"
+            },
+            "checklist": {
+              "type": "boolean"
+            },
+            "decisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "number"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "title",
+                  "from",
+                  "to"
+                ],
+                "additionalProperties": true
+              }
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message_id",
+            "outcome",
+            "version",
+            "comments",
+            "at"
+          ],
+          "additionalProperties": true
+        },
         "guide": {
           "anyOf": [
             {
@@ -5234,6 +5594,9 @@
         },
         "review_verdict": {
           "$ref": "#/$defs/InboxReviewVerdictRecord"
+        },
+        "attachment_verdict": {
+          "$ref": "#/$defs/InboxAttachmentVerdictRecord"
         },
         "review_comments_of": {
           "type": "array",
@@ -6068,6 +6431,16 @@
             }
           ]
         },
+        "dont_ask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxDontAsk"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "stakes": {
           "type": "string"
         },
@@ -6424,6 +6797,9 @@
           ]
         },
         "actions": {
+          "type": "number"
+        },
+        "approvals": {
           "type": "number"
         },
         "staged": {
@@ -7048,6 +7424,9 @@
             }
           ]
         },
+        "sending_since": {
+          "type": "string"
+        },
         "auto_after_min": {
           "type": "number"
         },
@@ -7077,6 +7456,79 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-delivery.ts"
+    },
+    "InboxRowDone": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "how": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "pulls"
+                },
+                "merged": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "closed": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "merged",
+                "closed"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "steps"
+                },
+                "done": {
+                  "type": "number"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "done",
+                "total"
+              ],
+              "additionalProperties": true
+            }
+          ]
+        },
+        "back": {
+          "type": "boolean",
+          "const": true
+        },
+        "back_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "how"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-done.ts"
     },
     "InboxRowLastSent": {
       "type": "object",
@@ -7935,6 +8387,7 @@
           "type": "string",
           "enum": [
             "per_day",
+            "per_entity",
             "per_item",
             "rolling"
           ],

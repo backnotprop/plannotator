@@ -19,6 +19,7 @@ function composioHttpStatus(errorCode: string): number {
     case "key_missing":
     case "key_rejected":
     case "vault_locked":
+    case "connection_expired":
       // Never return 401 here: a phone or remote client can mistake 401 for its own Inbox auth failing.
       return 424;
     case "quota_exceeded":
@@ -90,6 +91,9 @@ export async function superThreadsRoute(
       }
       if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "triggers") {
         return json(await superThreads.listComposioTriggerTypes(decodeURIComponent(parts[3]!), fresh));
+      }
+      if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "options") {
+        return json(await superThreads.listComposioToolkitOptions(decodeURIComponent(parts[3]!), fresh));
       }
       if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "logo") {
         const logo = await superThreads.fetchComposioToolkitLogo(decodeURIComponent(parts[3]!));

@@ -3,8 +3,8 @@
  * allowed values, and the one validator the sender and the Worker share).
  *
  * Browser-safe and dependency-free: the Plannotator process that builds a
- * report, the Inbox window that shows "See what's sent", and the Worker that
- * receives it (apps/telemetry) all read this one list, so what a client may
+ * report and the Worker that receives it (apps/telemetry) both read this one
+ * list, so what a client may
  * send and what the Worker accepts can never disagree.
  *
  * The rules this file enforces:
@@ -171,7 +171,7 @@ export interface UsageFactDef {
   /** The full path, group first: `inbox.caps.board`, `plan.comment`. */
   readonly path: string;
   readonly kind: UsageFactKind;
-  /** Plain words: what this fact says, for "See what's sent" and the docs. */
+  /** Plain words: what this fact says, for the docs. */
   readonly label: string;
   /** The report version that added it: a report of an older version does not carry it. */
   readonly since: number;

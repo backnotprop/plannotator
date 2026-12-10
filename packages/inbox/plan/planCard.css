@@ -1,0 +1,150 @@
+/* A plan an agent proposes (plan/PlanCard.tsx): the Swarm plan's frame (swarm/swarmPlan.css: band, summary, foot), its
+   files as compact tiles, its numbered steps with their detail, and a foot that says what the person can do. No left
+   accents, no outlined rows, no inset wells: the tiles are the Inbox's file tiles, small. */
+.ib-pc { margin: 4px 0 2px; }
+.ib-pc .ib-swarm-plan { margin: 0; }
+.ib-plan-card .ib-sp-status [data-plan-card-focus]:focus { outline: none; }
+.ib-plan-card .ib-sp-status [data-plan-card-focus]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+
+/* ── Files: sized to their words, side by side, wrapping; two per row on a narrow card ── */
+.ib-pc-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 16px 0; }
+.ib-pc-file { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; padding: 7px 14px 7px 8px; border: 0; border-radius: 10px;
+  background: var(--card); box-shadow: 0 0 0 1px var(--border); color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
+.ib-pc-file:disabled { cursor: default; }
+@media (hover: hover) { .ib-pc-file:not(:disabled):hover { background: color-mix(in oklch, var(--muted) 55%, var(--card)); } }
+.ib-pc-file[aria-current="true"] { background: color-mix(in oklch, var(--primary) 9%, var(--card)); }
+.pn-inbox .ib-pc-file:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-pc-fi { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 7px; overflow: hidden;
+  background: var(--muted); color: var(--muted-foreground); }
+.ib-pc-file[data-plan-full] .ib-pc-fi { color: oklch(0.45 0.15 285); }
+:root:not(.light) .ib-pc-file[data-plan-full] .ib-pc-fi { color: oklch(0.82 0.09 285); }
+.ib-pc-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ib-pc-thumb { position: relative; }
+.ib-pc-ft { display: flex; flex-direction: column; min-width: 0; }
+.ib-pc-fn { min-width: 0; overflow: hidden; font-size: var(--ib-fs-14, 14px); font-weight: 600; line-height: 1.35; white-space: nowrap; }
+.ib-pc-fl { overflow: hidden; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.35; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Steps: the number, the title, its detail in the message's own markdown ── */
+.ib-pc-steps { margin: 6px 0 0; padding: 4px 16px 10px; list-style: none; }
+.ib-pc-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: baseline; margin: 0; padding: 7px 0; }
+.ib-pc-step::before, .ib-pc-step::marker { content: none; }
+.ib-pc-n { font-size: var(--ib-fs-14, 14px); font-weight: 600; line-height: 1.45; color: oklch(0.5 0.14 285); }
+:root:not(.light) .ib-pc-n { color: oklch(0.78 0.1 285); }
+.ib-pc-title { font-size: var(--ib-fs-14, 14px); font-weight: 600; line-height: 1.45; color: var(--foreground); overflow-wrap: anywhere; }
+.ib-pc-title code { padding: 1px 5px; border-radius: 5px; background: var(--muted); font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.92em; font-weight: 500; }
+.ib-pc-detail { margin-top: 2px; font-size: var(--ib-fs-14, 14px); line-height: 1.5; color: var(--muted-foreground); }
+/* The detail's renderer is the message's; its outer spacing is the step's. */
+.ib-pc-detail article, .ib-pc-detail .viewer-content, .ib-pc-detail > div { padding: 0 !important; margin: 0 !important; max-width: none !important; box-shadow: none !important; background: none !important; border: 0 !important; }
+.ib-pc-detail p { margin: 0; color: inherit; }
+.ib-pc-detail [data-block-id] + [data-block-id] { margin-top: 8px; }
+.ib-pc-title em { font-style: italic; }
+/* Past the 12th step, and a caption after the last: as written, in the steps' column. */
+.ib-pc-after { margin: -4px 16px 10px 44px; }
+.ib-pc-note { margin: 0 0 4px; font-size: var(--ib-fs-13, 13px); line-height: 1.45; color: var(--muted-foreground); }
+
+/* ── Foot: a hint (or where the comments are), the quiet choice, the primary one ── */
+/* inbox.css has another `.ib-sp-foot` (one line, 40 px, clipped): the plan's foot grows and wraps instead. */
+.ib-swarm-plan .ib-pc-foot { height: auto; min-height: 40px; overflow: visible; white-space: normal; align-items: center; gap: 6px; padding: 8px 10px 8px 16px; border-top: 1px solid var(--border); font-size: inherit; color: inherit; }
+.ib-pc-hint { display: inline-flex; align-items: center; gap: 7px; min-width: 0; margin-right: auto; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-pc-where { flex: 1 1 14em; margin-right: 12px; color: var(--foreground); white-space: normal; }
+.ib-pc-where-w { min-width: 0; }
+.ib-pc-foot > .ib-btn { flex: none; }
+.ib-pc-where svg { flex: none; color: oklch(0.66 0.16 55); }
+.ib-swarm-plan .ib-pc-quiet { justify-content: flex-start; padding: 10px 16px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+
+/* ── A version the agent replaced: one line in the band's look, opened on a press ── */
+.ib-pc-fold.ib-sp-band { display: flex; align-items: center; width: 100%; margin: 4px 0 2px; border: 0; border-radius: 12px; font: inherit; text-align: left; cursor: pointer;
+  box-shadow: 0 0 0 1px color-mix(in oklch, oklch(0.62 0.13 285) 30%, var(--border)); }
+.ib-pc-fold > svg:last-child { margin-left: auto; opacity: 0.7; }
+.pn-inbox .ib-pc-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* ── Long plans fold (planModel planFoldOf): the step's toggle at its right, the first detail line cut to one line ── */
+.ib-pc-step { grid-template-columns: 28px minmax(0, 1fr) auto; }
+.ib-pc-step[data-plan-step-open="false"] .ib-pc-body { cursor: pointer; }
+.ib-pc-line p, .ib-pc-line [data-block-id] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pc-tog { display: inline-flex; align-items: center; gap: 4px; align-self: start; margin: 1px -6px 0 8px; padding: 3px 6px; border: 0; border-radius: 6px;
+  background: none; color: var(--muted-foreground); cursor: pointer; }
+@media (hover: hover) { .ib-pc-tog:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 60%, transparent); } }
+.pn-inbox .ib-pc-tog:focus-visible, .pn-inbox .ib-pc-all:focus-visible, .pn-inbox .ib-pc-back:focus-visible, .pn-inbox .ib-pc-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-pc-cmark { display: inline-flex; color: oklch(0.66 0.16 55); }
+.ib-pc-all, .ib-pc-back { align-self: center; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: inherit; cursor: pointer; white-space: nowrap; }
+.ib-pc-all::before { content: "·"; margin-right: 8px; opacity: 0.6; }
+.ib-sp-band > .ib-sp-status + .ib-pc-all { margin-left: auto; }
+.ib-sp-band > .ib-sp-status + .ib-pc-all::before { content: none; }
+.ib-pc-back { display: inline-flex; margin-left: auto; opacity: 0.75; }
+.ib-sp-count ~ .ib-pc-back, .ib-pc-all ~ .ib-pc-back { margin-left: 4px; }
+
+/* ── Phase captions between steps: quiet, as written ── */
+.ib-pc-cap { margin: 10px 0 2px; padding: 0; font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--muted-foreground); list-style: none; }
+.ib-pc-cap:first-child { margin-top: 2px; }
+
+/* ── "Needs you:" in a step's detail: the checklist's waiting mark and amber words, the rest as written ── */
+.ib-pc-needs { margin: 0; }
+.ib-pc-needs > .ib-stg { display: inline-block; margin-right: 6px; vertical-align: -2px; }
+.ib-pc-line .ib-pc-needs { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pc-md + .ib-pc-needs, .ib-pc-needs + .ib-pc-md, .ib-pc-needs + .ib-pc-needs { margin-top: 4px; }
+.ib-pc-needs-w { flex: none; font-weight: 600; color: var(--ib-st-amber); }
+
+/* ── After Start: each step's mark from the thread's checklist, before its number ── */
+.ib-pc-steps[data-plan-progress] .ib-pc-step { grid-template-columns: 46px minmax(0, 1fr) auto; }
+.ib-pc-n { display: inline-flex; align-items: baseline; gap: 8px; }
+.ib-pc-mark { display: inline-flex; align-self: center; width: 14px; }
+.ib-pc-step[data-plan-step-status="done"] .ib-pc-title { color: var(--ib-st-mut); }
+
+/* ── The foot's chip and Only questions' row for a plan waiting on the person ── */
+.ib-pc-chip svg { color: oklch(0.5 0.14 285); }
+.ib-pc-chip-short { display: none; }
+@media (max-width: 520px) {
+  .ib-pc-chip-short { display: inline; }
+  .ib-pc-chip-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+:root:not(.light) .ib-pc-chip svg { color: oklch(0.78 0.1 285); }
+.ib-pc-qo > svg { flex: none; color: oklch(0.5 0.14 285); }
+.ib-pc-qo-w { flex: 1 1 auto; min-width: 0; }
+
+/* ── Goal and key decisions (plan/PlanDecisions.tsx): the goal under the summary; the decisions folded into one line
+   where the steps begin, opened in the steps' own grid; no icons, no badges, one left edge ── */
+.ib-pd-goal { margin: 4px 16px 0; font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-pd-k { font-weight: 500; color: var(--foreground); }
+.ib-pd-head { margin: 0; padding: 0; list-style: none; }
+.ib-pd-head::before, .ib-pd-head::marker, .ib-pd-row::before, .ib-pd-not::before { content: none; }
+.ib-pd-head-b { display: flex; align-items: center; width: 100%; min-height: 28px; margin: 0; padding: 0; border: 0; background: none; font: inherit;
+  font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--muted-foreground); text-align: left; cursor: pointer; }
+.ib-pd-head-w { flex: 1 1 auto; min-width: 0; }
+.ib-pd-head-c { display: inline-flex; align-items: center; gap: 4px; margin: 0 -6px 0 8px; padding: 3px 6px; border-radius: 6px; }
+@media (hover: hover) { .ib-pd-head-b:hover { color: var(--foreground); } .ib-pd-head-b:hover .ib-pd-head-c { background: color-mix(in oklch, var(--muted) 60%, transparent); } }
+.pn-inbox .ib-pd-head-b:focus-visible, .pn-inbox .ib-pd-use:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+/* At rest the line and the first phase caption read as one quiet group. */
+.ib-pd-head + .ib-pc-cap { margin-top: 8px; }
+.ib-pd-row[data-plan-step-open="false"] .ib-pc-body { cursor: pointer; }
+.ib-pd-line { font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--foreground); overflow-wrap: anywhere; }
+.ib-pd-row[data-plan-step-open="false"] .ib-pd-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pd-topic { color: var(--muted-foreground); }
+.ib-pd-pick { font-weight: 600; }
+.ib-pd-changed { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: oklch(0.5 0.14 285); white-space: nowrap; }
+:root:not(.light) .ib-pd-changed, :root:not(.light) .ib-pd-use { color: oklch(0.78 0.1 285); }
+.ib-pd-detail.ib-pc-detail > :where(:not(:first-child)) { margin-top: 4px; }
+.ib-pd-use { margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: oklch(0.5 0.14 285); cursor: pointer; white-space: nowrap; }
+@media (hover: hover) { .ib-pd-use:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.ib-pd-not-w { font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-pd-text { margin-top: 8px; margin-bottom: 0; }
+/* The plan's own words before step 1 (no goal, no decision): under the goal, on its left edge, in its muted look. */
+.ib-pd-intro { margin: 6px 16px 0; }
+.ib-pd-intro [data-rich-list-level] > span:last-child { color: inherit; }
+/* The foot's line with comments and switches: each its own mark and words, wrapping as one line. */
+.ib-pc-where { flex-wrap: wrap; column-gap: 14px; row-gap: 2px; }
+.ib-pc-where-i { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+
+/* A tile's comment count: its own span, so a narrow card can show it alone. */
+.ib-pc-fc { color: var(--foreground); }
+
+/* A narrow card (a phone, a narrow pane): two tiles a row, names cut in the middle; the hint goes, the buttons stay. */
+@container (max-width: 520px) {
+  .ib-pc-all { display: none; }
+  .ib-pc-file[data-plan-commented] .ib-pc-fb { display: none; }
+  .ib-pc-file { flex: 1 1 calc(50% - 4px); }
+  .ib-pc-foot { flex-wrap: wrap; }
+  .ib-pc-foot > .ib-pc-hint:not(.ib-pc-where) { display: none; }
+  .ib-pc-foot > .ib-pc-where { flex-basis: 100%; margin-bottom: 2px; }
+  .ib-pc-foot > .ib-btn:first-of-type { margin-left: auto; }
+}

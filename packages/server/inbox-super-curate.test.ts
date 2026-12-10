@@ -823,4 +823,80 @@ describe("Super Threads 'An agent curates' HTTP server + bridge + CLI integratio
     expect(surfacedSubjects.some((s) => s.includes("In-flight event"))).toBe(true);
     expect(surfacedSubjects.some((s) => s.includes("Waiting event"))).toBe(true);
   });
+
+  test("curated bring verdicts honor grouping: per_entity by collapsing events for the same customer into one thread", async () => {
+    const dir = makeTempDir("super-curate-entity-");
+    const store = InboxStore.open(dir);
+    let nowMs = Date.parse("2026-12-09T14:00:00.000Z");
+    const deliveredIds: string[] = [];
+
+    const engine = createInboxSuperThreads({
+      dataDir: dir,
+      store,
+      on: () => true,
+      resolveProject: async (p) => store.ensureProject({ name: "billing", root: p }),
+      curateSessionDeliver: async ({ promptText }) => {
+        for (const m of promptText.matchAll(/"event_id":\s*"(sev_[^"]+)"/g)) deliveredIds.push(m[1]!);
+        return { ok: true };
+      },
+      now: () => nowMs,
+    });
+
+    try {
+      const row = await engine.create({
+        name: "Stripe VIP",
+        triggers: [{ kind: "composio", toolkit: "stripe", triggers: ["STRIPE_CHARGE_DISPUTE_CREATED"] }],
+        reach: "needs_me",
+        grouping: "per_entity",
+        reader: { kind: "session", host: "claude-code", session: "ses-entity" },
+        prompt: "Bring failed payments and disputes",
+      });
+
+      const ev1 = sampleEvent(1, {
+        source: "stripe",
+        toolkit: "stripe",
+        toolkit_name: "Stripe",
+        external_key: "composio:stripe:dp_1",
+        title: "Dispute opened for $490",
+        entity_key: "composio:stripe:customer:cus_acme",
+        entity_label: "Acme Corp",
+      });
+      const ev2 = sampleEvent(2, {
+        source: "stripe",
+        toolkit: "stripe",
+        toolkit_name: "Stripe",
+        external_key: "composio:stripe:in_2",
+        title: "Invoice payment failed for $1,200",
+        entity_key: "composio:stripe:customer:cus_acme",
+        entity_label: "Acme Corp",
+      });
+
+      engine.ingest(row.id, [ev1, ev2]);
+      await Bun.sleep(10);
+      await engine.curator.tick();
+      expect(deliveredIds).toHaveLength(2);
+
+      const v1 = engine.applyVerdict({
+        action: "bring",
+        event_id: deliveredIds[0]!,
+        why: "Dispute on VIP account",
+      });
+      const v2 = engine.applyVerdict({
+        action: "bring",
+        event_id: deliveredIds[1]!,
+        why: "Second billing issue for Acme",
+      });
+      expect(v1.ok).toBe(true);
+      expect(v2.ok).toBe(true);
+      expect(v1.thread_id).toBeTruthy();
+      expect(v2.thread_id).toBe(v1.thread_id);
+
+      const rows = store.listRows().filter((r) => r.super?.id === row.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.subject).toBe("Acme Corp");
+      expect(store.threadMessages(rows[0]!.thread_id)).toHaveLength(2);
+    } finally {
+      engine.stop();
+    }
+  });
 });

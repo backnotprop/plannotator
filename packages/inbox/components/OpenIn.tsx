@@ -990,6 +990,8 @@ interface FullScreenMoreProps {
    * or null: the toolbar draws the pin, or there is none (the tour).
    */
   pin?: { threadId: string; key: string; name: string } | null;
+  /** Add to your reply as a menu item, after Pin (a phone's file waiting for approval: Approve took its bar's room). */
+  reuse?: boolean;
 }
 
 /**
@@ -1054,6 +1056,7 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side={props.phone ? 'top' : 'bottom'} sideOffset={8} className="min-w-[14rem]" data-full-view-menu={attachment.id}>
         {props.pin && <ArtifactPinMenuItem threadId={props.pin.threadId} artifactKey={props.pin.key} name={props.pin.name} />}
+        {props.reuse && <ReuseMenuItem file={attachment} version={version} />}
         {props.openIn}
         {tab && (
           <DropdownMenuItem className="text-xs" render={<a href={tab} target="_blank" rel="noopener noreferrer" />} data-open-in-tab="">

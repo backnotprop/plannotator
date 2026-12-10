@@ -13,7 +13,7 @@ import { reloadSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import type { InboxEventHandlers, InboxExperimentalSettings, SettingsModel } from './api';
 
 /** The switches of Settings → Capabilities → Experimental that a row turns (`POST /api/inbox/settings` `{ experimental: { <name> } }`). */
-export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane' | 'coordinator';
+export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane' | 'coordinator' | 'assistant';
 
 export type InboxCapabilities = Parameters<NonNullable<InboxEventHandlers['onCapabilities']>>[0];
 
@@ -25,7 +25,7 @@ type CapabilitySettings = Pick<SettingsModel, 'board' | 'decision_mode' | 'steps
  * server). Read by name; anything else is none.
  */
 export function experimentalOfFrame(value: unknown): InboxExperimentalSettings | undefined {
-  const v = value && typeof value === 'object' ? (value as { decision_mode?: unknown; grid?: unknown; swarm?: unknown; thread_pane?: unknown; coordinator?: unknown }) : null;
+  const v = value && typeof value === 'object' ? (value as { decision_mode?: unknown; grid?: unknown; swarm?: unknown; thread_pane?: unknown; coordinator?: unknown; assistant?: unknown }) : null;
   const one = (s: unknown) => {
     const x = s && typeof s === 'object' ? (s as { on?: unknown; env?: unknown }) : null;
     return x && typeof x.on === 'boolean' ? { on: x.on, env: typeof x.env === 'boolean' ? x.env : null } : null;
@@ -37,7 +37,9 @@ export function experimentalOfFrame(value: unknown): InboxExperimentalSettings |
   const threadPane = one(v?.thread_pane);
   // The `coordinator` switch: carried on or off; an older Inbox carried it only while on, so a frame without it is off here.
   const coordinator = one(v?.coordinator);
-  return { decision_mode: decisionMode, ...(grid ? { grid } : {}), ...(swarm ? { swarm } : {}), ...(threadPane ? { thread_pane: threadPane } : {}), ...(coordinator ? { coordinator } : {}) };
+  // The Inbox assistant's switch (assistant/AssistantSwitchRow.tsx): absent, it is off here.
+  const assistant = one(v?.assistant);
+  return { decision_mode: decisionMode, ...(grid ? { grid } : {}), ...(swarm ? { swarm } : {}), ...(threadPane ? { thread_pane: threadPane } : {}), ...(coordinator ? { coordinator } : {}), ...(assistant ? { assistant } : {}) };
 }
 
 /** True when the frame names any switch (an empty one: the window reads the settings again instead). */

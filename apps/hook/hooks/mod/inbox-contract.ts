@@ -22,6 +22,7 @@ export const INBOX_TOOL_ACTIONS = [
   'resolve_message',
   'snooze_thread',
   'rename_thread',
+  'add_rule',
   'thread_pulls',
   'submit_guide',
   'get_guide_brief',
@@ -604,7 +605,7 @@ function wakeSteps(value: unknown): { done: number; total: number; doing: string
  * Routines on, its line would pass Claude Code's 2,048 and cut off the
  * `--help` line; `plannotator routine --help` says the rest.
  */
-export const INBOX_AGENT_ACTIONS_NO_LINE: readonly string[] = ['snooze_thread', 'rename_thread', 'thread_pulls', 'routine']
+export const INBOX_AGENT_ACTIONS_NO_LINE: readonly string[] = ['snooze_thread', 'rename_thread', 'add_rule', 'thread_pulls', 'routine']
 
 /**
  * Before saying something was never discussed (approved 2026-11-15): the MCP search tool's description and --help's
@@ -727,6 +728,14 @@ export const INBOX_CHANGE_RULE =
   'A question that proposes a change (words, a screen, code, a setting) shows it: `Where: <what it is and where the person sees it>`, then `Before:` and `After:`, each the whole sentence, paragraph or screenshot it sits in (the card marks the change; `Before: none` when nothing is there). Several places: repeat the three lines per place. A choice that is its own version or change gets its own `After:` (and `Before:`) under it. A new feature or a prototype skips these (send pictures), and so does a choice the person never sees, such as a library. More forms (several places, pictures, a version per choice): `plannotator inbox --help before-after`.'
 
 /**
+ * When an agent sends a plan (a `:::plan` block, the Inbox's plan card; words approved by the owner, 2026-12-10):
+ * only when the person asked to plan first. Its own paragraph on every copy of send_message's body, after the action
+ * item's; it ends by naming the help topic that prints the block's syntax (INBOX_PLAN_HELP, core inbox-plan-words.ts).
+ */
+export const INBOX_PLAN_GUIDE =
+  'When the person asks you to plan first or to get their go-ahead before you build, keep writing your full plan as a file and attach it, then add the plan\'s 3–7 short steps on top so they can read the short version and press Start. Otherwise don\'t send a plan: just do the work or ask. Syntax: `plannotator inbox --help plan`.'
+
+/**
  * Options another agent designs (the owner approved these words 2026-11-11, from the clean-room eval of picture
  * choices): ask it for what each option needs, then send its options as one question, not its report. On every copy
  * of send_message's body, after the option lines.
@@ -741,6 +750,10 @@ export const INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE =
 /** The `attachments` field's line on pictures (fixed text, on every copy of the field). */
 export const INBOX_ATTACHMENTS_PICTURES_LINE =
   'Screenshots and pictures go in the body instead (`![alt](path)`); attach what the person should open or click through.'
+
+/** send_message's `approval` field (one file of `attachments` the person approves; the owner's words, 2026-12-09). */
+export const INBOX_APPROVAL_FIELD_DESCRIPTION =
+  "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way."
 
 /**
  * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them), now the
@@ -908,6 +921,8 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
       INBOX_DELEGATED_OPTIONS_RULE,
       '',
       'Only for a true blocker the person must go and do outside this chat, that you cannot do yourself (approve a deploy, sign in, touch a security key, merge a PR you cannot merge), write a `:::action` block: first line the order, then why. Each command the person must run goes in the why in its own fenced code block (```), one block per command in the order to run them, so each gets a copy button. Optional: `Where: <url>`, `Stopped:`, `Watching: <what you watch>`. Never for a decision or a question, for what you can do yourself, or as a checklist or status update; most messages need none. Done, Can\'t do it or Skip comes back under "Action items you asked for". Skipped means the person chose not to do it: carry on without it where you can, say what stays blocked, and don\'t ask for it again unless they bring it up.',
+      '',
+      INBOX_PLAN_GUIDE,
       '',
       'Blocks fenced as `mermaid` or `dot` draw as diagrams; one fenced as `html` draws as a live, sandboxed page in the message (chart, SVG, mock; https libraries load). Leave its background transparent; use var(--foreground), var(--chart-1)…var(--chart-5). Let content set its height: no vh units or height:100% on html or body.',
       '',
@@ -1920,6 +1935,30 @@ export const INBOX_SEND_NOW_POLL_FIELD = 'send_now'
  * An older Inbox ignores it; an older connection never sends it.
  */
 export const INBOX_HELD_POLL_FIELD = 'held'
+
+/**
+ * The poll field (`{ id, reason, since }`) by which the Claude Code mod says
+ * the reply it is to deliver next has failed before it could be claimed, tick
+ * after tick, for about a minute (`reason`: `claim_failed` or `fresh_null`;
+ * `since`: the first failure, the connection's clock), or that a reply it
+ * handed to Claude Code has not landed after about a minute of idle (`reason`:
+ * `handover_unsettled`; `since`: the hand-over; its claim stays live, as the
+ * prompt may still land). Sent on every poll
+ * while it lasts; a poll without it says none. Diagnosis only: the reply still
+ * waits and the window words it as any reply not taken yet. An older Inbox
+ * ignores it; an older connection never sends it.
+ */
+export const INBOX_UNDELIVERABLE_POLL_FIELD = 'undeliverable'
+
+/** The `undeliverable` poll field read, or null when absent or malformed. */
+export function parseInboxUndeliverable(value: unknown): { id: string; reason: string; since: number } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const { id, reason, since } = value as Record<string, unknown>
+  if (typeof id !== 'string' || !id || id.length > 200) return null
+  if (typeof reason !== 'string' || !/^[a-z_]{1,40}$/.test(reason)) return null
+  if (typeof since !== 'number' || !Number.isFinite(since)) return null
+  return { id, reason, since }
+}
 
 export const INBOX_OFF_POLL_FIELD = 'inbox_off'
 

@@ -2028,9 +2028,6 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .ib-prow .ib-l { font-size: var(--ib-fs-14, 14px); font-weight: 500; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--foreground); }
 .ib-prow .ib-desc { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); line-height: 1.45; overflow-wrap: anywhere; }
 .ib-prow .ib-desc a { color: var(--primary); text-decoration: none; }
-/* Settings → About → Privacy → See what's sent: the usage report, as sent (AboutUsage.tsx). */
-[data-usage-report] { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-.ib-usage-report { margin: 0; font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); line-height: 1.5; color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ib-prow .ib-desc a:hover { text-decoration: underline; }
 .ib-prow .ib-desc code, .ib-sframe code { font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); color: var(--foreground); }
 /* Bro mode's command (the owner, 2026-11-08) moves to the next line whole, never split at its hyphen. */
@@ -3468,7 +3465,17 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-fl-nm[data-session-label] > .ib-fl-lbl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; }
 .ib-fl-lbl > .ib-fl-lsep { white-space: pre; }
 /* Under an open head's fold button the name takes the pointer (its hover shows the whole label; a click folds, Thread.tsx). */
-.ib-fline > .ib-fl-hit ~ .ib-fl-nm:is([data-session-label], [data-session-name]) { pointer-events: auto; cursor: pointer; }
+.ib-fline > .ib-fl-hit ~ .ib-fl-nm:is([data-session-label], [data-session-name]):not([data-author-named]) { pointer-events: auto; cursor: pointer; }
+/* An open head's name as its agent's menu (parts/AuthorNameMenu.tsx): the name as it was, a quiet fill on hover and
+   while its menu is open. On one line with the rest of the head; what gives way first is the model after it. */
+.pn-inbox .ib-fl-nm[data-author-named] { display: flex; align-items: baseline; min-width: 0; }
+.pn-inbox .ib-who-btn { min-width: 0; max-width: 100%; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; line-height: inherit; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; }
+.pn-inbox .ib-who-btn:is(:hover, [data-popup-open]) { background: var(--muted); }
+.pn-inbox .ib-who-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* The name does not fold the message: the row's fold fill stays off while the pointer is on it or its menu is open. */
+.pn-inbox .ib-fline:has(> .ib-fl-hit):has(.ib-who-btn:is(:hover, [data-popup-open])) { background: none; }
+.ib-fl-nm[data-author-named]:not([data-session-label]) > .ib-who-btn { flex: 0 1 auto; }
+.pn-inbox .ib-who-field { display: block; min-width: 200px; font-weight: 400; }
 /* A thread a named session wrote in: the name column takes a label's room, on every folded head alike so their
    snippets line up (34% of the thread's width, about 191 px in a 561 px thread, at most 288 px); an open head's hugs
    its name up to that width. The narrow thread below has no such column. */
@@ -4681,6 +4688,10 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-fname[data-name]::after { content: attr(data-name); position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ib-fname.ib-fname-wrap { display: block; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .ib-fname-wrap > .ib-fname-h { white-space: normal; overflow: visible; }
+/* `ext` (a plan tile's name): the cut measured and drawn as one run, "credentials-mi….sql", over the two parts,
+   which still size the box (ui inbox-thread/fileNameFit.ts). Until it is measured the CSS cut shows. */
+.ib-fname[data-fit] > :is(.ib-fname-h, .ib-fname-t) { visibility: hidden; }
+.ib-fname-fit { position: absolute; inset: 0; overflow: hidden; white-space: pre; user-select: none; }
 /* The open file's one column never grows past the pane for a row's content (a 1,215 px button once
    scrolled the whole window sideways): its rows shrink their content instead. */
 .ib-view { grid-template-columns: minmax(0, 1fr); }
@@ -13081,6 +13092,15 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 :is(.ib-nrow .ib-l3, .ib-m3):has(.ib-prc .ib-cnt) { overflow: visible; }
 :is(.ib-nrow .ib-l3, .ib-m3):has(.ib-prc .ib-cnt) > .ib-pv { overflow: hidden; }
 @media (pointer: coarse) { .ib-prmark::before { content: ''; position: absolute; inset: -14px -10px; } }
+/* The Done pile (DoneEnd.tsx): how a row ended, at the PR mark's place, quietly; a checklist's end muted. */
+.ib-done-end { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; color: var(--foreground); }
+.ib-row .ib-cw .ib-done-end { margin-left: 8px; }
+.ib-row .ib-cw .ib-done-end .ib-prmark { margin-left: 0; }
+.ib-done-end[data-done-end="steps"] { color: var(--muted-foreground); }
+/* A phone's bands are flush: the Done band keeps the desktop's gap under the Snoozed band, so the two never touch. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-lbody .ib-group[data-section-id="snoozed"] + .ib-group[data-section-id="done"] { margin-top: 12px; }
+}
 /* The thread's button, left of Artifacts, at its icon's size. */
 .pn-inbox .ib-iconbtn.ib-prbtn { flex: none; }
 .ib-prbtn .ib-prc:has(.ib-cnt) { margin-right: 3px; }
@@ -13467,3 +13487,14 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-sknf { position: relative; display: block; }
 .ib-sknf > .ib-namer-in { width: 100%; }
 .pn-inbox .ib-namer-in[data-skill] { color: var(--primary); }
+
+/* A file the agent asked to approve (AttachmentApproval.tsx): the tile's line says where it stands, the header has
+   the review's verdict control before ×, and a quiet Approved once it went. */
+.pn-inbox .ib-kd.ib-apv[data-approval="waiting"] { color: var(--primary); }
+.pn-inbox .ib-kd.ib-apv[data-approval="approved"] { color: var(--success); }
+.ib-apv-done { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--success); font-size: var(--ib-fs-13, 13px); white-space: nowrap; }
+/* A verdict held for the linked computer that owns the thread: its held line, not yet Approved. */
+.ib-apv-held { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 1; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-apv-err { flex-shrink: 1; min-width: 0; color: var(--destructive); font-size: var(--ib-fs-12, 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-apv-phone { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--success); color: var(--success-foreground, #fff); font-size: var(--ib-fs-15, 15px); font-weight: 500; }
+.pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }

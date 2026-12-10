@@ -33,6 +33,8 @@ import { isReferenceReadPath, referenceReadRefusal } from "@plannotator/shared/r
 import { getPlanVersion, getVersionCount, listVersions } from "@plannotator/shared/storage";
 import { computeAnnotateHistory, deriveAnnotateHistorySlug, persistAnnotateSubmission, type AnnotateHistoryResult } from "@plannotator/shared/annotate-history";
 import { ANNOTATE_LIVE_VERSION_PATH, annotateLiveVersionFilePath, saveAnnotateLiveVersion } from "@plannotator/shared/annotate-live-version";
+import { annotateVscodeDiffFiles } from "@plannotator/shared/annotate-vscode-diff";
+import { openEditorDiff } from "./ide";
 import { htmlDiff } from "@plannotator/shared/html-diff";
 import {
   disabledSourceSave,
@@ -1169,6 +1171,37 @@ export async function startAnnotateServer(
               slug: annotateHistory.slug,
               versions: listVersions(annotateProjectName, annotateHistory.slug),
             });
+          }
+
+          // API: open the version diff in VS Code (#4853): the stored base
+          // version against the newest stored version. Same `path`/`base`
+          // parameterization as /api/plan/version above, in the JSON body.
+          if (url.pathname === "/api/plan/vscode-diff" && req.method === "POST") {
+            // Opens an editor on this machine: another site's page and a stale tab are refused.
+            if (!isSameOriginRequest(req)) return Response.json(crossOriginRefusalBody(), { status: 403 });
+            let body: { baseVersion?: unknown; path?: unknown; base?: unknown; serverSession?: unknown };
+            try {
+              body = (await req.json()) as typeof body;
+            } catch {
+              body = {};
+            }
+            if (checkServerSession(body, serverSession) === "mismatch") return sessionMismatch();
+            let slug: string | null = annotateHistory?.slug ?? null;
+            if (typeof body.path === "string") {
+              const resolved = resolveAllowedDocPath(body.path, typeof body.base === "string" ? body.base : null, {
+                rootPaths: getReferenceRootPaths(),
+                anyPath: isThisMachineRequest(req),
+              });
+              if (resolved.kind === "denied") {
+                return Response.json({ error: "Access denied: path is outside project root" }, { status: 403 });
+              }
+              slug = deriveAnnotateHistorySlug(resolved.path);
+            }
+            const files = annotateVscodeDiffFiles(annotateProjectName, slug, body.baseVersion);
+            if (!files.ok) return Response.json({ error: files.error }, { status: files.status });
+            const result = await openEditorDiff(files.basePath, files.currentPath);
+            if ("error" in result) return Response.json({ error: result.error }, { status: 500 });
+            return Response.json({ ok: true });
           }
 
           // API: save the file as it is on disk now as a version (#2037).
