@@ -7457,11 +7457,19 @@ describe.skipIf(PS_SHELLS.length === 0)("install.ps1 always leaves a plannotator
     test(`install.ps1 (${name}): a rename-aside that keeps failing stops after the retries, keeps the old binary and says what to do`, () => {
       const dir = installDirWith({ "plannotator.exe": "old binary" });
       const tmpFile = join(installDirWith({ "download.tmp": "new binary" }), "download.tmp");
-      const region = `${heldExeMoveItem(1000)}\ntry {\n${swap()}\n} finally { Write-Output "asideTries=$script:asideTries" }`;
+      // The error is caught and printed on one plain line: pwsh 7 shows an uncaught throw in its coloured,
+      // line-wrapped error view, which breaks the sentence up.
+      const region = [
+        heldExeMoveItem(1000),
+        "try {",
+        swap(),
+        '} catch { Write-Output "asideTries=$script:asideTries"; Write-Output ("error=" + $_.Exception.Message); exit 1 }',
+      ].join("\n");
       const r = runPs1Region(shell, region, { installDir: dir, tmpFile });
-      expect(r.code).not.toBe(0);
-      expect(r.out).toContain("asideTries=10");
-      expect(r.out).toContain("Close other Plannotator windows or wait a moment and run the update again.");
+      const out = r.out.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\s+/g, " ");
+      expect(r.code, out).toBe(1);
+      expect(out).toContain("asideTries=10");
+      expect(out).toContain("(the file is in use). Close other Plannotator windows or wait a moment and run the update again.");
       expect(readFileSync(join(dir, "plannotator.exe"), "utf8")).toBe("old binary");
       expect(readdirSync(dir)).toEqual(["plannotator.exe"]);
     }, QWEN_PS_TIMEOUT_MS);
