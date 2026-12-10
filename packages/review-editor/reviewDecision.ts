@@ -233,7 +233,7 @@ export function createGeneralReviewComment(text: string, author?: string, prose?
     lineStart: 0,
     lineEnd: 0,
     side: 'new',
-    ...(trimmed ? { text: trimmed } : {}),
+    text: trimmed,
     ...(images?.length ? { images } : {}),
     createdAt: Date.now(),
     ...(author ? { author } : {}),

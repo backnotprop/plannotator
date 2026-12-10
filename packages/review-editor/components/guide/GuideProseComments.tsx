@@ -80,7 +80,7 @@ const GuideProseComments: React.FC<{
   const handleAdd = useCallback(
     (ann: Annotation) => {
       const text = ann.text ?? '';
-      const added = (!!text.trim() || !!ann.images?.length) && onAdd(text, { id: ann.id, guideProse: proseAnchor(ann, whereRef.current) }, ann.images) !== false;
+      const added = onAdd(text, { id: ann.id, guideProse: proseAnchor(ann, whereRef.current) }, ann.images) !== false;
       if (added) return;
       removeHighlightRef.current(ann.id);
       // A refused add puts the words back as the draft, so the composer on those words shows them again.

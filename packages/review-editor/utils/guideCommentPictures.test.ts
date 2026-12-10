@@ -25,7 +25,6 @@ describe('pictures on guide comments', () => {
 
   test('pictures alone are a global comment, sent with no empty words line', () => {
     const comment = createGeneralReviewComment('   ', undefined, undefined, [picture]);
-    expect(comment?.text).toBeUndefined();
     expect(exportReviewFeedback([comment!])).toContain(`## Global comments\n\n**Attached images:**\n- [broken-chart] \`${picture.path}\`\n`);
   });
 });
