@@ -29,7 +29,8 @@ export function threadSpeaker(message: InboxMessageWire, sessionName: string | n
   const agent = message.author.kind === 'agent';
   const kind = agent ? messageAuthorName(message) : null;
   const named = agent && sessionName && sessionName !== kind ? sessionName : null;
-  const label = agent && !named && sessionLabel ? sessionLabel : null;
+  // The person's assistant passing their words on (`coordinator_note.kind` `assistant`): its name, then "for you".
+  const label = agent && !named && sessionLabel ? sessionLabel : message.coordinator_note?.kind === 'assistant' ? 'for you' : null;
   const name = named ?? kind ?? message.coordinator_note?.name ?? 'You';
   return { kind, named, label, name, shown: label ? authorWithLabel(name, label).shown : name };
 }

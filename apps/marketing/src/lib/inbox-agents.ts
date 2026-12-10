@@ -1828,6 +1828,76 @@ export const AGENTS: Agent[] = [
       'Ask Muse to send you a question with options and pick one in the Inbox.',
     ],
   },
+  // The person's assistant: the kind `chatgpt-dot` (CL:15,38,61, role `assistant`) pairs, reads cloud-agent.md and wakes
+  // like Other (NA "The person's assistant"). Its message in a thread another session owns is passed on to that session
+  // and wakes it (packages/server/inbox-assistant-relay.ts). Nothing here says what ChatGPT's own screens look like.
+  {
+    slug: 'chatgpt-dot',
+    name: 'ChatGPT dot',
+    tier: 'cloud',
+    lede: 'Your dot pairs with your Inbox from Settings as your assistant. When it writes in a thread one of your agents owns, the Inbox passes its words on to that agent and wakes it, as your own reply would.',
+    diff: 'Passes your words on to a thread’s agent and wakes it',
+    inbox: {
+      tool: cloudTool('Your dot'),
+      reply: {
+        level: 'part',
+        label: 'With a webhook',
+        detail: 'Settings offers Add wake address for a ChatGPT dot, as for any cloud agent that wakes. Without one it sees your messages when it next reads the Inbox.',
+        src: 'CL:64-66 (inboxCloudPresetWakes); packages/inbox/cloud/CloudWake.tsx:25,43; CA:54-68',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      pairStep('ChatGPT dot'),
+      {
+        do: 'Copy the message and send it to your dot in ChatGPT.',
+        see: 'Your dot sets up `plannotator`, keeps the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
+      },
+    ],
+    other: [
+      {
+        title: 'With a webhook',
+        steps: [{ do: 'If your dot gives you a webhook address and a key, press Add wake address in Settings → Cloud agents and paste them. Your messages to it then wake it.' }],
+      },
+    ],
+    check: {
+      do: 'In ChatGPT, ask your dot to tell the agent in one of your Inbox threads to do something small.',
+      see: 'Its message shows in that thread under the name you gave it, with `for you` and `to` the agent, then `Delivered to` the agent. The agent answers you in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Your dot'),
+      {
+        symptom: 'The agent never gets your dot’s message',
+        fix: 'Your dot must write in the agent’s own thread. In a new thread, its own thread or a thread no agent owns, its message is a message to you.',
+        src: 'packages/server/inbox-assistant-relay.ts:9-12,66-82; CA:109',
+      },
+      {
+        symptom: 'A session you stopped doesn’t start again',
+        fix: 'A message from your dot never starts again a session you stopped or a clone you cancelled. Reply in the thread yourself to start it.',
+        src: 'packages/server/inbox-launch.ts:1988-1991,2027 (maybeRespawn skips the assistant\'s note); NA "The person\'s assistant"',
+      },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'Your dot can’t answer an agent’s question card or approve anything for you. The agent reads its words as your assistant’s, never as yours.', src: 'NA (isInboxNote: never the person\'s answer); shared/inbox/coordinator-words.ts assistantRelayNotice' },
+      { text: 'Files and pictures don’t go with a message your dot passes on. Only its words do.', src: 'CA:108; packages/server/inbox-assistant-relay.ts (attachments refused, uploaded pictures not passed on)' },
+      { text: 'The agent answers you in the thread, not your dot. Your dot sees the answer when it reads the thread.', src: 'CA:110; NA (nothing hands it to the assistant)' },
+      { text: 'Your computer must be awake for your dot to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,95' },
+    ],
+    examples: [
+      'Ask your dot to tell Codex, in its Inbox thread, to cap the retry wait at 30 seconds.',
+      'Ask your dot to read an agent’s thread and tell you where the work stands.',
+    ],
+  },
 ];
 
 export const agentHref = (slug: string) => `/inbox/agents/${slug}/`;
