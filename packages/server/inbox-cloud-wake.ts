@@ -169,7 +169,7 @@ export function createInboxCloudWake(options: {
     const starts = !!target && isCloudSessionChild(target) && cloudSessionPending(target);
     // Read before the "sending" record, which says when the CLI will upload the folder: its `origin` is missing or not on GitHub.
     const { github, ...checkout } = starts ? cloudCheckoutOf(target.launch_root!) : { github: true };
-    const starting = launches && (!target || starts) ? { starts: true as const, ...(github ? {} : { uploads: true as const }) } : {};
+    const starting: { starts?: true; uploads?: true } = launches && (!target || starts) ? { starts: true as const, ...(github ? {} : { uploads: true as const }) } : {};
     const wakeName = starting.starts ? agent.name : (target?.name ?? agent.name);
     for (const item of items) setWake(item, agent.session, { state: "sending", name: wakeName, preset: agent.preset, at: iso(at), ...starting });
     const context = store.wakeContext(items[items.length - 1]!, agent.session);
@@ -216,7 +216,7 @@ export function createInboxCloudWake(options: {
       backoff.set(slot, wait);
       lastWake.set(slot, 0);
       settle({ state: "retrying", next_at: iso(done + wait), ...(status ? { status } : {}), ...(words ? { words } : {}) });
-      log(`Could not wake the cloud agent "${agent.name}"${words ? `: ${words}` : status ? ` (it answered ${status})` : " (no connection)"}. Trying again later.`);
+      log(`Could not wake the cloud agent "${agent.name}"${words ? `: ${words.replace(/\.$/, "")}` : status ? ` (it answered ${status})` : " (no connection)"}. Trying again later.`);
       return done + wait;
     };
     if (viaSession !== null) {

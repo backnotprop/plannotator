@@ -59,12 +59,15 @@ const CREATED = /createdcloudsession/i;
 
 /** What `claude --cloud "<task>"` printed to its terminal: the new session's id wherever it is named, else its last line as the reason. */
 export function claudeCloudStartOf(output: string): { id: string } | { words: string } {
-  const plain = Bun.stripANSI(output).replace(/\r/g, "\n");
+  // The CLI places each word with a cursor move to its column (ESC[<n>G). Each move stands for a space.
+  const plain = Bun.stripANSI(output.replace(/\x1b\[\d*G/g, " ")).replace(/\r/g, "\n");
   const id = SESSION_ID.exec(plain)?.[0];
   if (id) return { id };
   if (TRUST_PROMPT.test(plain.replace(/\s+/g, ""))) return { words: UNTRUSTED };
-  const last = plain.split("\n").map((line) => line.trim()).filter(Boolean).at(-1);
-  return { words: (last ?? "").replace(/^Error:\s*/, "").slice(0, 300) };
+  const lines = plain.split("\n").map((line) => line.replace(/[\x00-\x1f\x7f]/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+  const error = lines.length - 1 - [...lines].reverse().findIndex((line) => line.includes("Error:"));
+  const words = error < lines.length ? lines.slice(error).join(" ").slice(lines[error]!.indexOf("Error:") + "Error:".length) : (lines.at(-1) ?? "");
+  return { words: words.trim().slice(0, 600) };
 }
 
 /** `claude --cloud "<task>"` from the checkout. The CLI makes a session only on a terminal, which is why this one is a pseudo-terminal. */
