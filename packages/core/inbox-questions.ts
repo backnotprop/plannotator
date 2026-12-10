@@ -1276,9 +1276,9 @@ function pictureWords(input: string): string {
 
 // ─────────────────────── "Don't ask again" (InboxDontAsk) ───────────────────────
 
-/** A rule as one line: line breaks and runs of spaces folded, trimmed. */
+/** A rule as one line: line breaks and runs of spaces folded, invisible format characters (bidi, zero-width) dropped, trimmed. */
 export function inboxRuleLine(text: string): string {
-  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
+  return text.replace(/\p{Cf}+/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
 }
 
 /** Whether an answer is one a rule can be made from: a pick, an Other answer or a text answer (never a skip). */
@@ -1287,9 +1287,16 @@ export function inboxDontAskAnswered(answer: QuestionAnswer | null | undefined):
   return answer.selected.length > 0 || !!answer.other?.trim() || !!answer.text?.trim();
 }
 
-/** The rule the person's "Write it yourself" starts from: `"<question>" <answer>. Don't ask this again.` */
+/**
+ * The rule the person's "Write it yourself" starts from: `<question> <answer>. Don't ask again.`, the question being
+ * the prompt's last sentence that asks (its whole words when none does; a colon after words that end bare).
+ */
 export function inboxDontAskDraft(prompt: string, answer: QuestionAnswer | null | undefined): string {
   const said = [...(answer?.selected ?? []), answer?.other?.trim() ?? "", answer?.text?.trim() ?? ""].filter((part) => part !== "").join(", ");
   const words = said.replace(/[.\s]+$/, "");
-  return inboxRuleLine(`"${prompt}" ${words ? `${words}. ` : ""}Don't ask this again.`);
+  const line = inboxRuleLine(prompt);
+  const asks = line.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.endsWith("?"));
+  const question = asks.at(-1) ?? line;
+  const lead = !words || /[.!?:]$/.test(question) ? question : `${question}:`;
+  return inboxRuleLine(`${lead} ${words ? `${words}. ` : ""}Don't ask again.`);
 }

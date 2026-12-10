@@ -90,7 +90,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   const questions = message.questions ?? [];
   const at = (key: string) => questions.findIndex((q) => q.key === key);
   return (
-    <DontAskCards message={message} on={isAgent && !d.movedThread}>
+    <DontAskCards message={message} on={isAgent && !d.movedThread && !d.farMachine}>
       {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
       <MessageBody
         message={message}

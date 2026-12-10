@@ -304,9 +304,13 @@ function noteSafe(rules: string | null): string | null {
   if (rules.length > INBOX_REMINDER_MAX_CHARS) return null;
   // Anywhere, not per line: the marker finders' `^` also starts a line after a CR, U+2028 or U+2029,
   // and the memory tools find their header as plain text (indexOf).
-  if (rules.includes(NOTE_MARKER_PREFIX)) return null;
-  if (MEMORY_SECTION_HEADERS.some((header) => rules.includes(header))) return null;
+  if (noteMarkerIn(rules) !== null) return null;
   return rules.replace(/\r\n?/g, "\n");
+}
+
+/** The marker or memory header in `text` that keeps every rule out of the notes (noteSafe), or null. */
+export function noteMarkerIn(text: string): string | null {
+  return [NOTE_MARKER_PREFIX, ...MEMORY_SECTION_HEADERS].find((marker) => text.includes(marker)) ?? null;
 }
 
 /**

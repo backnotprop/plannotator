@@ -5,7 +5,7 @@
  * Or the person writes the rule themselves, and the reply tells the agent the rule that was added.
  */
 import type { InboxDontAsk, InboxQuestionRecord } from "@plannotator/core/inbox-types";
-import { inboxRuleLine } from "@plannotator/core/inbox-questions";
+import { inboxDontAskAnswered, inboxRuleLine } from "@plannotator/core/inbox-questions";
 
 // The window's pure part lives in core (the window bundles it): what a rule is made from, and its one line.
 export { inboxDontAskAnswered, inboxDontAskDraft, inboxRuleLine } from "@plannotator/core/inbox-questions";
@@ -39,9 +39,19 @@ export function inboxDontAskParagraph(records: readonly InboxQuestionRecord[], r
     .join("\n");
 }
 
-/** A Send's records: each answered question ticked and not yet told is told by this reply. */
+/**
+ * A Send's records: each answered question ticked and not yet told is told by this reply. A tick on an answer no rule
+ * can come from (a skip) goes, unless the person's own rule is in: nothing would ever ask for it.
+ */
 export function withDontAskSent<T extends InboxQuestionRecord>(records: readonly T[], replyId: string): T[] {
-  return records.map((record) =>
-    record.dont_ask && record.dont_ask.reply_id === null && record.answer && !record.answer.skipped ? { ...record, dont_ask: { ...record.dont_ask, reply_id: replyId } } : record,
-  );
+  return records.map((record) => {
+    if (!record.dont_ask || record.dont_ask.reply_id !== null) return record;
+    if (inboxDontAskAnswered(record.answer)) return { ...record, dont_ask: { ...record.dont_ask, reply_id: replyId } };
+    return record.dont_ask.rule ? record : { ...record, dont_ask: null };
+  });
+}
+
+/** A record with a new answer of the person's: a tick waiting on it goes when the answer is no longer one a rule comes from. */
+export function withDontAskAnswer<T extends InboxQuestionRecord>(record: T): T {
+  return record.dont_ask && !record.dont_ask.rule && !inboxDontAskAnswered(record.answer) ? { ...record, dont_ask: null } : record;
 }

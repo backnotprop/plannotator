@@ -272,7 +272,7 @@ import type { InboxLog, InboxLogFactory } from "./store-log/log";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
-import { inboxDontAskParagraph, withDontAskSent } from "./dont-ask";
+import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./dont-ask";
 
 /** The local person, the only picker on a local Inbox. */
 export const INBOX_PERSON: InboxPicker = { id: "person", name: null };
@@ -4195,7 +4195,7 @@ export class InboxStore {
   /** The questions whose "Don't ask again" the person's reply (or note) `replyId` told an agent about. */
   dontAskTold(replyId: string): { record: InboxQuestionRecord; asker: InboxMessage }[] {
     const reply = this.messages.get(replyId);
-    if (!reply || reply.author.kind !== "person") return [];
+    if (!reply || reply.author.kind !== "person" || reply.taken_back_at) return [];
     return this.threadMessages(reply.thread_id).flatMap((asker) =>
       this.questionRecords(asker.id)
         .filter((record) => record.dont_ask?.reply_id === replyId)
@@ -5999,14 +5999,15 @@ export class InboxStore {
     const plan = this.planAnswers(message, entries, "pick", undefined, options);
     const at = this.stamp();
     for (const { record, answer } of plan) {
+      // A "Don't ask again" tick waiting on the answer goes with it when the answer becomes a skip or none.
       this.appendQuestion(
-        {
+        withDontAskAnswer({
           ...record,
           answer: answer ?? null,
           revision: record.revision + 1,
           picked_by: answer ? INBOX_PERSON : null,
           picked_at: answer ? at : null,
-        },
+        }),
         at,
       );
     }
@@ -6442,19 +6443,22 @@ export class InboxStore {
 
     const replyId = inboxId("msg");
     const at = this.stamp();
-    // The picks go with the note, as a Send would send them.
-    const answered = picked.map(
-      (record) => ({ ...record, sent_revision: record.revision, sent_reply_id: replyId }) satisfies InboxQuestionRecord,
-    );
     const to = input.to ?? undefined;
     // Sent to another session because the one that asked ended: the note says whose questions they are.
     const redirected = to && asker && to.session !== asker.session;
-    const body = composeInboxReaskBody({
+    // The picks go with the note, as a Send would send them, "Don't ask again" ticks with them. Only the session that
+    // asked can save their rule (`add_rule`): a redirected note asks for none, and the ticks waiting on it go.
+    const sentPicks = picked.map((record) => ({ ...record, sent_revision: record.revision, sent_reply_id: replyId }) satisfies InboxQuestionRecord);
+    const answered = redirected
+      ? sentPicks.map((record) => (record.dont_ask && record.dont_ask.reply_id === null && !record.dont_ask.rule ? { ...record, dont_ask: null } : record))
+      : withDontAskSent(sentPicks, replyId);
+    const reaskBody = composeInboxReaskBody({
       reask: open,
       answered: picked.map((record) => ({ record, answer: record.answer as QuestionAnswer })),
       noteId: replyId,
       askedBy: redirected ? (INBOX_HOST_NAMES[asker.host ?? ""] ?? "agent") : null,
     });
+    const body = [reaskBody, redirected ? "" : inboxDontAskParagraph(answered, replyId)].filter((part) => part !== "").join("\n\n");
     const note: InboxMessage = {
       id: replyId,
       project_id: message.project_id,

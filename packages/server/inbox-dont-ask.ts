@@ -24,6 +24,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_ADD_RULE_DESCRIPTION, INBOX_ADD_RULE_FIELD, INBOX_ADD_RULE_REFUSED, INBOX_DONT_ASK_RULE_MAX, inboxDontAskAnswered, inboxDontAskLine, inboxRuleLine } from "@plannotator/shared/inbox/dont-ask";
 import { inboxRulesFitError, inboxRulesModel } from "./inbox-rules";
+import { noteMarkerIn } from "./inbox-agent-notes";
 import { guarded, okComplete } from "./inbox-mcp-result";
 
 type Slot = "shared" | InboxPromptHost;
@@ -47,38 +48,62 @@ function hostOf(record: { asker: { author: { kind: string; host?: string | null 
 export function createInboxDontAsk(deps: InboxDontAskDeps) {
   const { store } = deps;
 
-  /** Adds the line to the shared rules and the agent kind's own; the slots it went into, or the refusal. */
+  const linesOf = (current: string | null) => (current ?? "").split("\n").map((line) => line.trim());
+
+  /**
+   * Adds the line to the shared rules and the agent kind's own; the slots it went into (none where the same line
+   * already is: never a second copy), or the refusal.
+   */
   async function addRule(text: string, host: InboxPromptHost | null): Promise<Slot[]> {
     const config = deps.loadConfig();
     const rules = inboxRulesModel(config, deps.wakes());
     const own = host && rules.runtimes[host] !== null ? host : null;
+    const slots = (["shared", ...(own ? [own] : [])] as Slot[]).filter((slot) => !linesOf(slot === "shared" ? rules.shared : rules.runtimes[slot]).includes(text));
+    if (slots.length === 0) return [];
     const add = (current: string | null) => (current ? `${current}\n${text}` : text);
-    const change: InboxPromptsChange = { inbox: { rules: add(rules.shared), ...(own ? { runtimes: { [own]: { rules: add(rules.runtimes[own]) } } } : {}) } };
+    const change: InboxPromptsChange = { inbox: {} };
+    for (const slot of slots) {
+      if (slot === "shared") change.inbox!.rules = add(rules.shared);
+      else change.inbox!.runtimes = { [slot]: { rules: add(rules.runtimes[slot]) } };
+    }
     const misfit = inboxRulesFitError(change, config, deps.wakes());
     if (misfit) throw new InboxError("validation_error", misfit.message, { field: misfit.field });
     deps.saveRules(change);
     await deps.refreshNotes();
-    return own ? ["shared", own] : ["shared"];
+    return slots;
   }
 
-  /** Takes the line out of the slots it went into (its last copy, if still there as written). */
+  /**
+   * Takes the line out of the slots it went into (its last copy, if still there as written). A line the person
+   * changed in Settings stays as they left it; nothing is written when no slot still has the line.
+   */
   async function removeRule(text: string, slots: readonly Slot[]): Promise<void> {
     const rules = inboxRulesModel(deps.loadConfig(), deps.wakes());
-    const without = (current: string | null): string | null => {
-      const lines = (current ?? "").split("\n");
-      const at = lines.lastIndexOf(text);
-      if (at < 0) return current;
-      lines.splice(at, 1);
-      const left = lines.join("\n").trim();
-      return left === "" ? null : left;
-    };
     const change: InboxPromptsChange = { inbox: {} };
     for (const slot of slots) {
-      if (slot === "shared") change.inbox!.rules = without(rules.shared);
-      else change.inbox!.runtimes = { ...change.inbox!.runtimes, [slot]: { rules: without(rules.runtimes[slot]) } };
+      const current = slot === "shared" ? rules.shared : rules.runtimes[slot];
+      const lines = (current ?? "").split("\n");
+      const at = linesOf(current).lastIndexOf(text);
+      if (at < 0) continue;
+      lines.splice(at, 1);
+      const left = lines.join("\n").trim() || null;
+      if (slot === "shared") change.inbox!.rules = left;
+      else change.inbox!.runtimes = { ...change.inbox!.runtimes, [slot]: { rules: left } };
     }
+    if (Object.keys(change.inbox!).length === 0) return;
     deps.saveRules(change);
     await deps.refreshNotes();
+  }
+
+  /** Questions whose rule is being saved now: a second request for one (a parallel `add_rule`) finds it taken. */
+  const saving = new Set<string>();
+  async function claimed<T>(id: string, run: () => Promise<T>): Promise<T> {
+    saving.add(id);
+    try {
+      return await run();
+    } finally {
+      saving.delete(id);
+    }
   }
 
   function recordOf(messageId: string, key: string): { record: InboxQuestionRecord; asker: NonNullable<ReturnType<InboxStore["message"]>> } {
@@ -109,10 +134,12 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     if (typeof body.rule === "string") {
       const text = inboxRuleLine(body.rule);
       if (text === "" || text.length > INBOX_DONT_ASK_RULE_MAX) throw new InboxError("validation_error", `rule: one line, 1-${INBOX_DONT_ASK_RULE_MAX} characters.`, { field: "rule" });
-      if (now?.rule) throw new InboxError("validation_error", "rule: this question already added one. Undo it first.", { field: "rule" });
-      const slots = await addRule(text, hostOf(found));
-      const next: InboxDontAsk = { at: now?.at ?? at, reply_id: now?.reply_id ?? null, rule: { text, by: "person", at, slots } };
-      return store.setDontAsk(messageId, key, tellNow(record, next));
+      if (now?.rule || saving.has(record.id)) throw new InboxError("validation_error", "rule: this question already added one. Undo it first.", { field: "rule" });
+      return claimed(record.id, async () => {
+        const slots = await addRule(text, hostOf(found));
+        const next: InboxDontAsk = { at: now?.at ?? at, reply_id: now?.reply_id ?? null, rule: { text, by: "person", at, slots } };
+        return store.setDontAsk(messageId, key, tellNow(record, next));
+      });
     }
     if (typeof body.on !== "boolean") throw new InboxError("validation_error", "body: { on: boolean } | { rule: string } | { undo: true }.");
     if (!body.on) return store.setDontAsk(messageId, key, now?.rule ? now : null);
@@ -134,15 +161,22 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
   async function addByAgent(input: { rule: string; reply_to: string; agent_session?: string; agent_host?: string }): Promise<{ text: string; question: string }> {
     const text = inboxRuleLine(input.rule);
     if (text === "" || text.length > INBOX_DONT_ASK_RULE_MAX) throw new InboxError("validation_error", `rule: one line, 1-${INBOX_DONT_ASK_RULE_MAX} characters.`, { field: "rule" });
+    const marker = noteMarkerIn(text);
+    if (marker !== null) throw new InboxError("validation_error", `rule: it cannot hold "${marker}". Word it another way.`, { field: "rule" });
     const session = input.agent_session?.trim() || null;
+    // Found and claimed with no await between: a parallel call finds this request taken.
     const open = store
       .dontAskTold(input.reply_to.trim())
-      .find(({ record, asker }) => !record.dont_ask?.rule && session !== null && asker.author.kind === "agent" && asker.author.session === session);
+      .find(({ record, asker }) => !record.dont_ask?.rule && !saving.has(record.id) && session !== null && asker.author.kind === "agent" && asker.author.session === session);
     if (!open) throw new InboxError("not_allowed", INBOX_ADD_RULE_REFUSED);
-    const slots = await addRule(text, hostOf(open));
-    const at = new Date().toISOString();
-    store.setDontAsk(open.record.message_id, open.record.key, { ...open.record.dont_ask!, rule: { text, by: "agent", at, slots } });
-    return { text, question: open.record.id };
+    return claimed(open.record.id, async () => {
+      const slots = await addRule(text, hostOf(open));
+      const at = new Date().toISOString();
+      // The record as it is now (a press may have landed meanwhile): the line is in, so the card says so.
+      const latest = store.questionRecord(open.record.id)?.dont_ask ?? open.record.dont_ask!;
+      store.setDontAsk(open.record.message_id, open.record.key, { ...latest, rule: { text, by: "agent", at, slots } });
+      return { text, question: open.record.id };
+    });
   }
 
   return { route, press, addByAgent };

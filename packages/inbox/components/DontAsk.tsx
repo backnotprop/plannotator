@@ -16,7 +16,7 @@ import type { IndexedQuestion, QuestionAnswer } from '@plannotator/core/question
 import { QuestionFootProvider, type QuestionFootTools } from '@plannotator/ui/components/QuestionFoot';
 import { inboxDontAskAnswered, inboxDontAskDraft } from '@plannotator/core/inbox-questions';
 import { post } from '../api';
-import { inboxUrl } from '../inboxUrl';
+import { inboxUrl, machineOf } from '../inboxUrl';
 
 type Press = { on: boolean } | { rule: string } | { undo: true };
 
@@ -84,7 +84,9 @@ export function useDontAsk(message: InboxMessageWire, on: boolean): { tools: Que
         </span>
       );
     }
-    if (!state && !answeredNow(wire, answer)) return null;
+    // A tick over a draft answer turned Skip shows nothing (the Inbox drops it when the answer saves, or on the Send).
+    const unanswered = wire.state !== 'sent' && !!answer && !inboxDontAskAnswered(answer);
+    if (state ? unanswered : !answeredNow(wire, answer)) return null;
     const writing = editing?.key === key;
     return (
       <>
@@ -187,9 +189,12 @@ export function useDontAsk(message: InboxMessageWire, on: boolean): { tools: Que
 /** Cancel and Add rule at the foot's right, for the card's renderFooter (parts/MessageBody/useQuestionCards). */
 export const DontAskFooterEnd = createContext<((key: string) => ReactNode | null) | null>(null);
 
-/** One message's cards with "Don't ask again" (a thread and decision mode; not the tour, not an archived thread). */
+/**
+ * One message's cards with "Don't ask again" (a thread and decision mode; not the tour, not an archived thread, not
+ * a linked computer's thread: the rules it writes are this computer's, and its press goes to this Inbox).
+ */
 export function DontAskCards({ message, on, children }: { message: InboxMessageWire; on: boolean; children: ReactNode }) {
-  const { tools, footerEnd } = useDontAsk(message, on);
+  const { tools, footerEnd } = useDontAsk(message, on && machineOf(message.id) === null);
   return (
     <QuestionFootProvider value={tools}>
       <DontAskFooterEnd.Provider value={tools ? footerEnd : null}>{children}</DontAskFooterEnd.Provider>

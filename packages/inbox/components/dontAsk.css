@@ -3,13 +3,21 @@
 .ib-da-b[aria-pressed="true"] { color: var(--foreground); }
 @media (hover: hover) { .ib-da-b:hover { background: var(--muted); color: var(--foreground); } }
 .ib-da-b:disabled { opacity: 0.6; }
-.ib-da-added { display: inline-flex; align-items: center; gap: 2px; padding-left: 7px; font-size: 12px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; }
-.ib-da-undo { color: var(--foreground); font-weight: 500; }
+/* "Added to your rules · Undo": one space's width each side of the dot, as the Inbox's other "· action" lines. */
+.ib-da-added { display: inline-flex; align-items: center; padding-left: 7px; font-size: 12px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; }
+.ib-da-added .ib-da-undo { padding-left: 3px; padding-right: 3px; color: var(--foreground); font-weight: 500; }
 .ib-da-rule { display: block; width: 100%; margin-top: 2px; padding: 0 7px; text-align: start; font-size: 12px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-da-rule[data-open] { white-space: normal; overflow-wrap: anywhere; }
 .ib-da-err { margin: 2px 0 0; padding: 0 7px; font-size: 12px; line-height: 16px; color: var(--destructive); }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-da-b { min-height: 44px; padding-left: 10px; padding-right: 10px; font-size: var(--ib-fs-14, 14px); }
   .pn-inbox .ib-da-added { font-size: var(--ib-fs-14, 14px); }
+  .pn-inbox .ib-da-added .ib-da-undo { padding-left: 4px; padding-right: 10px; }
   .pn-inbox .ib-da-rule { font-size: var(--ib-fs-13, 13px); line-height: 18px; }
+}
+/* A touch phone's foot with a tick and "Write it yourself": two rows, not three. The status (Picked, Sent), which
+   leads on its own line on every other card (inbox.css), ends the second row beside "Write it yourself" instead,
+   its words wrapping there when long. */
+@media (pointer: coarse) {
+  .pn-inbox .question-block > div.border-t:has([data-dont-ask-write]) > div.ml-auto > [data-question-host-footer] { order: 1; flex: 1 1 0; min-width: 0; justify-content: flex-end; text-align: end; padding: 0 4px 0 0; }
 }

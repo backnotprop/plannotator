@@ -4,7 +4,8 @@
  * What regresses: the control showing on an unanswered card (which must look as it does today); a tap that does not
  * tick, or ticks without the checkmark; "Write it yourself" missing beside a tick, or opening an empty field instead
  * of the card's own draft; Add rule not sending the field's words; the card not saying "Added to your rules" with
- * Undo and the rule once a rule is in (by the person, or by the agent on a sent card); Undo not taking it back.
+ * Undo and the rule once a rule is in (by the person, or by the agent on a sent card); Undo not taking it back; a tick
+ * left showing over a draft turned Skip; the control on a linked computer's thread (its press would fail).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -16,7 +17,8 @@ import { indexQuestionBlocks, type QuestionAnswer } from '@plannotator/core/ques
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { BlockRenderer } from '@plannotator/ui/components/BlockRenderer';
 import { QuestionFootProvider } from '@plannotator/ui/components/QuestionFoot';
-import { useDontAsk } from './DontAsk';
+import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
+import { DontAskCards, useDontAsk } from './DontAsk';
 
 const hasDom = typeof document !== 'undefined';
 const PROMPT = 'May I deploy the staging copy myself?';
@@ -123,13 +125,13 @@ test.skipIf(!hasDom)('"Write it yourself" opens the card\'s draft rule; Add rule
   await mount({ state: 'picked', answer: PICKED, dontAsk: ticked });
   await click(button('Write it yourself'));
   const field = host!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Rule for your agents"]')!;
-  expect(field.value).toBe(`"${PROMPT}" Yes, deploy it. Don't ask this again.`);
+  expect(field.value).toBe(`${PROMPT} Yes, deploy it. Don't ask again.`);
   expect(button('Cancel')).not.toBeNull();
   await click(button('Add rule'));
   expect(presses).toEqual([{ rule: field.value }]);
   expect(host!.querySelector('textarea[aria-label="Rule for your agents"]')).toBeNull();
   expect(host!.querySelector('[data-dont-ask-added]')!.textContent).toBe('Added to your rules ·Undo');
-  expect(host!.querySelector('[data-dont-ask-rule]')!.textContent).toBe(`"${PROMPT}" Yes, deploy it. Don't ask this again.`);
+  expect(host!.querySelector('[data-dont-ask-rule]')!.textContent).toBe(`${PROMPT} Yes, deploy it. Don't ask again.`);
   await click(button('Undo'));
   expect(presses.at(-1)).toEqual({ undo: true });
   expect(host!.querySelector('[data-dont-ask-added]')).toBeNull();
@@ -144,6 +146,35 @@ test.skipIf(!hasDom)('Cancel closes the field and keeps the tick', async () => {
   expect(presses).toEqual([]);
   expect(host!.querySelector('textarea[aria-label="Rule for your agents"]')).toBeNull();
   expect(host!.querySelector('[data-dont-ask]')!.getAttribute('aria-pressed')).toBe('true');
+});
+
+test.skipIf(!hasDom)('a tick over a draft answer turned Skip shows nothing ticked', async () => {
+  const skipped = { v: 1, key: KEY, kind: 'single', prompt: PROMPT, selected: [], skipped: true } as unknown as QuestionAnswer;
+  await mount({ state: 'picked', answer: skipped, dontAsk: { at: '2026-12-09T09:00:00Z', reply_id: null, rule: null } });
+  expect(host!.querySelector('[data-dont-ask]')).toBeNull();
+  expect(button('Write it yourself')).toBeNull();
+});
+
+test.skipIf(!hasDom)("a linked computer's thread has no control: its press would go to this Inbox", async () => {
+  const machine = `ibx_${'A'.repeat(26)}`;
+  rememberMachine(['msg_far'], machine);
+  try {
+    const far = { id: 'msg_far', thread_id: 'msg_far', author: { kind: 'agent', host: 'claude-code', session: 's1', name: null }, questions: [{ ...question('picked', PICKED, null), message_id: 'msg_far' }] } as unknown as InboxMessageWire;
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <DontAskCards message={far} on>
+          <BlockRenderer block={blocks[0]!} question={index[0]} questionTotal={1} questionAnswer={PICKED} onAnswerQuestion={() => {}} />
+        </DontAskCards>,
+      ),
+    );
+    expect(button('Skip')).not.toBeNull();
+    expect(host.querySelector('[data-dont-ask]')).toBeNull();
+  } finally {
+    resetMachineRoutes();
+  }
 });
 
 test.skipIf(!hasDom)('a sent card shows the control, and the agent\'s saved rule with Undo; the rule shows whole on a tap', async () => {
