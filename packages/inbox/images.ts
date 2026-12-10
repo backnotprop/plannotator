@@ -18,7 +18,7 @@
  */
 import { isInboxCloudAuthor } from '@plannotator/core/inbox-cloud';
 import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
-import type { InboxMessage } from '@plannotator/core/inbox-types';
+import { isInboxAssistantRelay, type InboxMessage } from '@plannotator/core/inbox-types';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { commentPictureUrl } from './commentPictureFiles';
 import type { ImageSrcResolver } from '@plannotator/ui/configure';
@@ -63,6 +63,8 @@ export function inboxMessageImageUrl(messageId: string, src: string): string {
 /** What `cloudMediaNotSent` reads of a message: who wrote it and the refs of the pictures, sounds and films it sent. */
 export interface CloudMediaSender {
   author: InboxMessage['author'];
+  /** The person's assistant's passed-on words (`coordinator_note.kind` `assistant`): a cloud agent's words, kept in the person's place. */
+  coordinator_note?: InboxMessage['coordinator_note'];
   inline_images?: readonly { ref: string }[] | null;
   /** `inline_images` lists the sent pictures only (a decision's `pictures.inline`): a sound or video is not judged. */
   picturesOnly?: boolean;
@@ -75,10 +77,14 @@ export interface CloudMediaSender {
  * is never one of these.
  */
 export function cloudMediaNotSent(message: CloudMediaSender, src: string): boolean {
-  if (!isInboxCloudAuthor(message.author) || /^(https?:|data:|blob:)/i.test(src)) return false;
+  // The person's assistant's passed-on words are a cloud agent's too (server inbox-message-images.ts `isCloudContent`).
+  if (!isCloudMediaSender(message) || /^(https?:|data:|blob:)/i.test(src)) return false;
   if (message.picturesOnly && inboxInlineMediaKind(src)) return false;
   return !(message.inline_images ?? []).some((image) => image.ref === src);
 }
+
+/** A paired cloud agent's own message, or the person's assistant's words passed on in the person's place. */
+export const isCloudMediaSender = (message: Pick<CloudMediaSender, 'author' | 'coordinator_note'>): boolean => isInboxCloudAuthor(message.author) || isInboxAssistantRelay(message);
 
 /** A resolver's answer for media `cloudMediaNotSent` names: its alt text as plain text, nothing when it has none. */
 export const CLOUD_MEDIA_NOT_SENT: ImageResolution = { kind: 'unavailable', title: '', plain: true };
