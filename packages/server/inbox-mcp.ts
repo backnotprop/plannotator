@@ -311,6 +311,8 @@ export const SEND_ROUTING_FIELDS = {
 
 export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxAddRuleMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext, InboxAssistantMcpContext {
   store: InboxStore;
+  /** Sessions whose reads change nothing in the person's Inbox (the Inbox assistant's runs): no read marks, no "saw it", nothing settled. */
+  quietReaders?: () => ReadonlySet<string>;
   /** The base of the links agents are handed (inbox-agent-links.ts): the set address, else the tailnet's while it works, else `http://localhost:<port>/`. */
   baseUrl: () => string;
   /** The project for a path an agent named (realpath, git toplevel, a linked worktree folding into its main repository), created on first use. */
@@ -1652,7 +1654,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // A session the person only tagged here reads as a guest: what the owner still waits for stays queued.
           // So does a script that names no session. A raw MCP client's read that names none settles only the
           // replies to messages sent without a session; any read settles only what is owed to its reader.
-          const guest = store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
+          // The Inbox assistant's run reads quieter still: nothing of the person's Inbox moves at all.
+          const quiet = reader !== null && context.quietReaders?.().has(reader) === true;
+          const guest = quiet || store.isTaggedGuest(threadId, reader) || (reader === null && callerPeeks(ctx));
           if (input.format === "full") {
             // Only what this reader is owed: a reply to another session waits for that one (markAgentChecked).
             if (!guest) store.markAgentChecked(threadId, undefined, undefined, reader);
@@ -1661,12 +1665,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             // The person's 👍 (settled acks) are read now too: the window says the agent saw it.
             if (!guest) store.markAcksSeen(threadId);
             // What this session was owed here and no wake is left to settle.
-            if (reader) store.recordOwnRead(threadId, reader);
+            if (reader && !quiet) store.recordOwnRead(threadId, reader);
             // This session has read the thread now (send_message's "not read since" line).
-            noteSessionRead(store, reader, threadId, clock());
+            if (!quiet) noteSessionRead(store, reader, threadId, clock());
             // The full records, as before the window (tests, scripts, a jq over the result).
             const records = store.agentThread(threadId, reader)!;
-            store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
+            if (!quiet) store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
             // What was on screen, and where the person wrote it, read the same here as in the transcript: the line, not its parts.
             // A paired cloud agent: without a person's pictures read from this disk (inbox-agent-files.ts).
             // The person's assistant's passed-on words carry the windowed read's author, never counted as the person's.
@@ -1686,11 +1690,13 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             store.settleReadPast(threadId, reader, shown);
             store.markAcksSeen(threadId, shown);
           }
-          // What this session was owed in the messages it was shown, and no wake is left to settle.
-          if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
-          // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
-          store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
-          noteSessionRead(store, reader, threadId, clock());
+          if (!quiet) {
+            // What this session was owed in the messages it was shown, and no wake is left to settle.
+            if (reader) store.recordOwnRead(threadId, reader, shown, readThrough);
+            // And each reply whose sent answers it showed, though that reply was not shown (inbox-mcp-read-answers.ts).
+            store.recordAgentRead([...shown, ...repliesOfWindowAnswers(store, result)], reader);
+            noteSessionRead(store, reader, threadId, clock());
+          }
           // The thread's steps (approval "inbox-thread-steps"), the reader's own first: only while the person has steps on.
           const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName) : [];
           const lists = steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {};
@@ -1748,7 +1754,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           return { ...agentThreadRow(store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}) };
         });
         // The session saw these subjects (the check INBOX_REPLY_TO_CHECK asks for), unless a connection read them for it.
-        if (!peek) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());
+        if (!peek && !(session !== null && context.quietReaders?.().has(session))) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());
         const rows = farList ? mergedThreadRows(local, (row) => owed.has(row.thread_id), farList.rows.map(({ project: where, ...row }) => (found?.every || where.toLowerCase() !== (project?.name ?? "").toLowerCase() ? { ...row, project: where } : row)), limit) : local;
         const head = `${total} thread${total === 1 ? "" : "s"}${project ? ` in ${project.name}` : ""}${total > limit ? `, showing ${limit}` : ""}.`;
         const farLines = farList?.lines.length ? `\n${farList.lines.join("\n")}` : "";
