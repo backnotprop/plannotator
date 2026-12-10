@@ -8,7 +8,7 @@
  * where the mark cannot say it, and what was carried as counts and file names (on an agent's card its message's, on
  * the person's the agent's next reply's). Words for every mark are built only for the screen reader's description.
  */
-import { firstWords, replyWords, skillReactionText } from '@plannotator/core/inbox-folding';
+import { carriesSendSections, firstWords, replyWords, skillReactionText } from '@plannotator/core/inbox-folding';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion } from '@plannotator/core/inbox-types';
 import { actionCardState } from '../actions';
 import { pickWords } from '../components/ReplacedQuestion';
@@ -201,7 +201,7 @@ export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: 
       }
       const next = nextAgent[index];
       const reply = next ? firstWords(next.body, REPLY_CHARS, REPLY_CHARS * 2) || (next.questions?.[0] ? plainLine(next.questions[0].prompt) : '') : '';
-      entries.push({ id: message.id, title: typed || filesOf(message) || 'Your message', mark: null, sub: reply || null, said: null, carried: carriedBy(next) });
+      entries.push({ id: message.id, title: typed || filesOf(message) || (carriesSendSections(message.body) ? 'Your comments' : 'Your message'), mark: null, sub: reply || null, said: null, carried: carriedBy(next) });
       return;
     }
     // The message's question still open, else its first: a message that still asks something shows it, on its tick too.

@@ -13,6 +13,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { INBOX_STILL_OPEN_LINE } from '../../../../packages/core/inbox-questions'
+import { GHOST_WORDS } from '@plannotator/shared/inbox/ghost-thread'
 import { inboxAckLine, inboxAgentTool, inboxSentNowFollowUpText, INBOX_MESSAGE_INSTRUCTION, INBOX_NAME_THREAD_LINE, INBOX_NEW_THREAD_INSTRUCTION, INBOX_TOOL_ACTIONS, INBOX_WAKE_CLOSING_LINE, INBOX_WAKE_INSTRUCTION, INBOX_TAGGED_INSTRUCTION, inboxAlsoTaggedLine, inboxRedirectedLine, inboxTaggedLine, inboxWakeText, mcpAnswerOf } from './inbox-contract'
 import { ClaudeSession } from './testing/claude-session'
 import { removeStubbedHtml, stubBuiltHtml } from '../../../../tests/helpers/inbox-world'
@@ -674,11 +675,15 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
 
     const turn = await waitFor('the New message turn', () => other.turns.find((t) => t.text.includes(message.id)))
     await Bun.sleep(3_000)
-    expect(other.host.submits.map(withoutContext)).toEqual([inboxWakeText({ type: 'message', id: message.id, thread_id: asked.thread_id, subject: 'Run finished. The export now streams rows to the file.', body: words })])
+    // The New message makes session-other an agent of the thread beside session-writer, which wrote it and is live:
+    // two agents, so this first message to session-other names their ghost thread, once, after the person's words.
+    const hint = GHOST_WORDS.hint(asked.thread_id)
+    expect(other.host.submits.map(withoutContext)).toEqual([inboxWakeText({ type: 'message', id: message.id, thread_id: asked.thread_id, subject: 'Run finished. The export now streams rows to the file.', body: `${words}\n\n${hint}` })])
     const lines = other.host.submits[0]!.split('\n')
     expect(lines[0]).toBe(`Plannotator Inbox: Run finished. The export now streams rows to the file. (${message.id})`)
     expect(lines[1]).toBe(INBOX_MESSAGE_INSTRUCTION)
-    expect(other.host.submits[0]!.endsWith(`\n\n${words}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true)
+    expect(other.host.submits[0]!.endsWith(`\n\n${words}\n\n${hint}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true)
+    expect(other.host.submits[0]!.split(hint)).toHaveLength(2)
     expect(writer.host.submits).toEqual([])
     w.proof(`turn.start ${turn.id} in session-other:\n${turn.text}\n\nsession-writer submits: ${writer.host.submits.length}`)
 
@@ -738,6 +743,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const lines = taker.host.submits[0]!.split('\n')
     expect(lines[1]).toBe(INBOX_WAKE_INSTRUCTION)
     expect(lines[2]).toBe(inboxRedirectedLine('Claude Code', reply.id))
+    // The asker has ended: it is no other agent of the thread, so no ghost thread hint (ghost-thread.ts `scanAgents`).
+    expect(taker.host.submits[0]).not.toContain(GHOST_WORDS.hint(asked.thread_id))
     expect(asker.host.submits).toEqual([])
     w.proof(`turn.start ${turn.id} in session-taker:\n${turn.text}`)
 
@@ -776,9 +783,12 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     w.proof(`> the person tags session-tagged in the reply to session-owner\n${reply.body}\n`)
 
     const tagTurn = await waitFor('the tagged turn', () => tagged.turns.find((t) => t.text.includes(reply.id)))
+    // The tag makes two live agents in the thread: the person's first message to each names their ghost thread, once.
+    const hint = GHOST_WORDS.hint(asked.thread_id)
     expect(tagged.host.submits.map(withoutContext)).toEqual([
-      inboxWakeText({ id: reply.id, subject: 'What should the worker do on a Stripe 409?', thread_id: asked.thread_id, body: bodyInWake(reply.body), tagged: { owner: 'Claude Code' } }),
+      inboxWakeText({ id: reply.id, subject: 'What should the worker do on a Stripe 409?', thread_id: asked.thread_id, body: `${bodyInWake(reply.body)}\n\n${hint}`, tagged: { owner: 'Claude Code' } }),
     ])
+    expect(tagged.host.submits[0]!.split(hint)).toHaveLength(2)
     const tagLines = tagged.host.submits[0]!.split('\n')
     expect(tagLines[1]).toBe(INBOX_TAGGED_INSTRUCTION)
     expect(tagLines[2]).toBe(inboxTaggedLine('Claude Code', reply.id))
@@ -792,8 +802,9 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const ownerTurn = await waitFor('the owner turn', () => owner.turns.find((t) => t.text.includes(reply.id)))
     await Bun.sleep(3_000)
     expect(owner.host.submits.map(withoutContext)).toEqual([
-      inboxWakeText({ id: reply.id, subject: null, thread_id: asked.thread_id, body: bodyInWake(reply.body), also_tagged: ['Claude Code'] }),
+      inboxWakeText({ id: reply.id, subject: null, thread_id: asked.thread_id, body: `${bodyInWake(reply.body)}\n\n${hint}`, also_tagged: ['Claude Code'] }),
     ])
+    expect(owner.host.submits[0]!.split(hint)).toHaveLength(2)
     expect(owner.host.submits[0]!.split('\n')[2]).toBe(inboxAlsoTaggedLine(['Claude Code']))
     // Each woken once, no more.
     expect(tagged.host.submits).toHaveLength(1)

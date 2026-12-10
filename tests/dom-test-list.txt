@@ -162,6 +162,9 @@ packages/inbox/threadPane/workingSpinner.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
 packages/inbox/decisionCardContract.test.tsx
+packages/inbox/questionGoalCard.test.tsx
+packages/inbox/questionLooks.test.tsx
+packages/inbox/questionLooksViewer.test.tsx
 packages/inbox/decisionCardFiles.test.tsx
 packages/inbox/decisionModeSettings.test.tsx
 packages/inbox/decisionSittingWait.test.tsx
@@ -290,6 +293,7 @@ packages/inbox/listRecentHolds.test.tsx
 packages/inbox/listRecentView.test.tsx
 packages/inbox/listSentView.test.tsx
 packages/inbox/listViewSwitch.test.tsx
+packages/inbox/windowUsage.test.tsx
 packages/inbox/agentsView/agentsList.test.tsx
 packages/inbox/archivedGroup.test.tsx
 packages/inbox/lineLatch.test.tsx
@@ -488,6 +492,9 @@ packages/ui/components/blocks/TableBlock.phone.test.tsx
 packages/ui/components/blocks/tablePopoutMarks.test.tsx
 packages/ui/components/blocks/tablePopoutMeta.test.tsx
 packages/inbox/tableCodeWrapScope.test.tsx
+packages/ui/components/blocks/QuestionGoal.test.tsx
+packages/ui/components/blocks/QuestionGroups.test.tsx
+packages/ui/components/blocks/QuestionLooks.test.tsx
 packages/ui/hooks/useAnnotationHighlighter.questionSkip.test.tsx
 packages/ui/hooks/usePinpoint.question.test.tsx
 packages/ui/hooks/usePinpoint.links.test.tsx
@@ -1161,6 +1168,7 @@ packages/inbox/titleFilter.test.tsx
 packages/inbox/swarm/swarmCompose.test.tsx
 packages/inbox/swarm/swarmPhoneList.test.tsx
 packages/inbox/swarm/swarmThread.test.tsx
+packages/inbox/swarm/ghostAnyThread.test.tsx
 packages/inbox/swarm/swarmPlanCard.test.tsx
 packages/inbox/swarm/swarmSettings.test.tsx
 packages/inbox/swarm/swarmAddRemove.test.tsx

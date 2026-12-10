@@ -271,6 +271,7 @@ import type { InboxLog, InboxLogFactory } from "./store-log/log";
 import { agentNamesHere, agentRenamesHere, agentToolNamed, archiveSeqAfter, cardAfter, firstLineName, firstLineTagKeys, movesAddress, personRenamesHere, pullEventOf, threadNameIndexKey } from "./store-log/history";
 import { jsonlInboxLog } from "./store-log/jsonl-log";
 import { SWARM_GHOST_SEND_REFUSED } from "./swarm-start";
+import { GHOST_WORDS, threadGhostMembers } from "./ghost-thread";
 
 /** The local person, the only picker on a local Inbox. */
 export const INBOX_PERSON: InboxPicker = { id: "person", name: null };
@@ -1148,6 +1149,8 @@ export class InboxStore {
    * none of the thread's messages changed (no line for it, no re-read) reads it from here, not from the messages.
    */
   private readonly lastSends = new Map<string, { version: string; sent: InboxRowLastSent | null }>();
+  /** During `buildRows`: the sent comments' words by reply id, null until first needed; undefined outside a build. */
+  private rowCommentWords: Map<string, string[]> | null | undefined = undefined;
   /** Per thread, how many message lines were applied to it: `threadVersion`. */
   private readonly threadLines = new Map<string, number>();
   /**
@@ -2865,7 +2868,8 @@ export class InboxStore {
       const reply = latest;
       // No words of their own: the answers it carried, from the thread's questions (only then read).
       const answered = words ? undefined : messages.flatMap((m) => (m.author.kind === "agent" ? this.questionsOf(m.id).filter((q) => q.sent_reply_id === reply.id) : []));
-      const text = inboxRowPreview({ message: latest, words, answered });
+      // Only comments (no words, no answers): their words, read only then, like the Last sent view's (`personLastSent`).
+      const text = inboxRowPreview({ message: latest, words, answered, comments: () => this.sentCommentWords(reply.thread_id, reply.id) });
       // Kept only when it is the reply's own words: its answers are read again each time, as their lines may land after it.
       if (words) this.previewLines.set(latest, { asks: "", text });
       return text;
@@ -3144,6 +3148,16 @@ export class InboxStore {
 
   /** `listRows` built from the store, every row worked out again. */
   private buildRows(filter: { projectId?: string | null; session?: string | null }): InboxListRow[] {
+    // One index of the sent comments for this build, made on first need (`sentCommentWords`).
+    this.rowCommentWords = null;
+    try {
+      return this.buildRowsOnce(filter);
+    } finally {
+      this.rowCommentWords = undefined;
+    }
+  }
+
+  private buildRowsOnce(filter: { projectId?: string | null; session?: string | null }): InboxListRow[] {
     const out: InboxListRow[] = [];
     for (const [threadId, members] of this.threadMembers) {
       const root = this.messages.get(threadId);
@@ -5017,8 +5031,9 @@ export class InboxStore {
     if (input.reply_to) {
       const parent = this.messages.get(input.reply_to);
       if (!parent) throw new InboxError("message_not_found", `No message ${input.reply_to}.`, { field: "reply_to" });
-      // A swarm's ghost thread takes words only through `swarm say` (swarm.ts), so they reach its members.
-      if (this.ghostParents.has(parent.thread_id)) throw new InboxError("validation_error", SWARM_GHOST_SEND_REFUSED, { field: "reply_to" });
+      // A ghost thread takes words only through `swarm say` (swarm.ts) or `inbox ghost` (ghost-thread.ts), so they reach its members.
+      const ghostOf = this.ghostParents.get(parent.thread_id);
+      if (ghostOf) throw new InboxError("validation_error", this.ghostIsSwarm(ghostOf) ? SWARM_GHOST_SEND_REFUSED : GHOST_WORDS.sendRefused(ghostOf), { field: "reply_to" });
       projectId = parent.project_id;
       threadId = parent.thread_id;
       replyTo = parent.id;
@@ -7933,11 +7948,12 @@ export class InboxStore {
     // Swarm: an agent's words reach other agents only inside a ghost thread, and only its swarm's members.
     if (message.author.kind !== "person") {
       const tag = this.isGhostSay(message) ? tagOf(message, session) : null;
-      return !!tag && !tag.delivery && options.tags !== false && this.isSwarmMember(this.ghostParents.get(message.thread_id)!, session) && this.ghostSaidSinceOn(message);
+      return !!tag && !tag.delivery && options.tags !== false && this.isGhostMember(this.ghostParents.get(message.thread_id)!, session) && this.ghostSaidSinceOn(message);
     }
-    // The person's words in a ghost thread (the ghost pane) likewise: only to its swarm's members, while it is on.
+    // The person's words in a ghost thread (the ghost pane) likewise: only to its members (a swarm's while it is on).
+    // They always tag whom they are for, so a session they don't tag is out before the members are read (every poll).
     const ghostOf = this.ghostParents.get(message.thread_id);
-    if (ghostOf && (!this.isSwarmMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
+    if (ghostOf && (!tagOf(message, session) || !this.isGhostMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
     // A hand-off inside its Undo window goes to nobody yet.
     if (handoffHeld(message) || message.taken_back_at) return false;
     // The Inbox's own notes (a Mark read's set-aside note, a 👍's) written after the person removed the session from
@@ -9273,11 +9289,34 @@ export class InboxStore {
     return sent;
   }
 
-  /** The words of the comments a reply carried, oldest first: read for a send with no words of its own (`personLastSent`). */
+  /**
+   * The words of the comments a reply carried, oldest first: read for a send with no words of its own (`personLastSent`,
+   * a comments-only reply's row line). Inside `buildRows`, from one index of every sent comment built on first need
+   * (`rowCommentWords`), so a list of comments-only rows reads the records once, not once per row.
+   */
   private sentCommentWords(threadId: string, replyId: string): string[] {
-    const carried = [...this.annotations.values()].filter((record) => record.thread_id === threadId && record.sent_reply_id === replyId && record.removed_at === null);
-    carried.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-    return carried.flatMap((record) => (typeof record.annotation.text === "string" && record.annotation.text.trim() ? [record.annotation.text] : []));
+    if (this.rowCommentWords !== undefined) {
+      this.rowCommentWords ??= this.sentCommentWordsByReply();
+      return this.rowCommentWords.get(replyId) ?? [];
+    }
+    return this.sentCommentWordsByReply((record) => record.thread_id === threadId && record.sent_reply_id === replyId).get(replyId) ?? [];
+  }
+
+  /** Each reply's sent comments' words (not removed, oldest first), by reply id, from one pass over the records. */
+  private sentCommentWordsByReply(only: (record: InboxAnnotationRecord) => boolean = () => true): Map<string, string[]> {
+    const byReply = new Map<string, InboxAnnotationRecord[]>();
+    for (const record of this.annotations.values()) {
+      if (record.sent_reply_id === null || record.removed_at !== null || !only(record)) continue;
+      const list = byReply.get(record.sent_reply_id);
+      if (list) list.push(record);
+      else byReply.set(record.sent_reply_id, [record]);
+    }
+    const out = new Map<string, string[]>();
+    for (const [replyId, carried] of byReply) {
+      carried.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+      out.set(replyId, carried.flatMap((record) => (typeof record.annotation.text === "string" && record.annotation.text.trim() ? [record.annotation.text] : [])));
+    }
+    return out;
   }
 
   /** A message first applied at `seq`: its session's latest, when it is an agent's and the newest of that session's. */
@@ -9512,7 +9551,50 @@ export class InboxStore {
     const parent = this.ghostParents.get(message.thread_id);
     if (!parent || message.id === message.thread_id || !this.ghostSaidSinceOn(message)) return [];
     const author = message.author.kind === "agent" ? message.author.session : null;
-    return (message.tags ?? []).filter((tag) => !tag.delivery && tag.session !== author && this.isSwarmMember(parent, tag.session)).map((tag) => tag.session);
+    return (message.tags ?? []).filter((tag) => !tag.delivery && tag.session !== author && this.isGhostMember(parent, tag.session)).map((tag) => tag.session);
+  }
+
+  /**
+   * Whether `threadId`'s ghost thread follows Swarm's rules: the thread has a swarm and the experimental switch is on.
+   * Otherwise a thread with two or more agents has the ghost thread of its agents (ghost-thread.ts), switch or not.
+   */
+  ghostIsSwarm(threadId: string): boolean {
+    return this.swarmsByThread.has(threadId) && this.swarmSwitchOn();
+  }
+
+  /**
+   * Whether `session` is a member of `threadId`'s ghost thread: a swarm's joined member (`isSwarmMember`), or, in a
+   * thread that is no swarm, one of its agents while it has two or more (ghost-thread.ts `threadGhostMembers`).
+   */
+  isGhostMember(threadId: string, session: string): boolean {
+    if (this.ghostIsSwarm(threadId)) return this.isSwarmMember(threadId, session);
+    const members = threadGhostMembers(this, threadId);
+    return members.length >= 2 && members.some((member) => member.session === session);
+  }
+
+  /** The ghost thread of `threadId` when one was written, else null (`ghostThreadFor` writes it). */
+  ghostIdOf(threadId: string): string | null {
+    for (const [ghost, parent] of this.ghostParents) if (parent === threadId && this.messages.has(ghost)) return ghost;
+    return null;
+  }
+
+  /**
+   * The agents' messages in a ghost thread of a thread that is no swarm written since the person last looked
+   * (`markGhostRootSeen`). A former swarm's (its switch now off) also honours the look Swarm kept (`person_seen_at`).
+   */
+  ghostUnread(ghostId: string): number {
+    const seen = this.messages.get(ghostId)?.person_seen_seq ?? 0;
+    const swarm = this.swarmsByThread.get(this.ghostParents.get(ghostId) ?? "");
+    const swarmSeen = swarm?.ghost_id === ghostId ? (swarm.person_seen_at ?? "") : "";
+    return this.ghostMessages(ghostId).filter((message) => message.author.kind === "agent" && (this.messageSeq.get(message.id) ?? 0) > seen && message.created_at > swarmSeen).length;
+  }
+
+  /** The person looked at such a ghost thread: kept on its root (`person_seen_seq`), so its count goes to zero. */
+  markGhostRootSeen(ghostId: string): void {
+    const root = this.messages.get(ghostId);
+    if (!root || !this.ghostParents.has(ghostId) || this.ghostUnread(ghostId) === 0) return;
+    const at = this.stamp();
+    this.appendMessage({ ...root, person_seen_seq: this.seq }, at);
   }
 
   /** Whether `session` joined the swarm of `threadId`, while it and the switch are on, and the person has not removed it. */
@@ -9538,9 +9620,12 @@ export class InboxStore {
   private swarmSwitchWas: boolean | null = null;
   private swarmSwitchOffSeq = 0;
   private swarmSwitchOnSeq = 0;
+  /** The store's seq when this Inbox first saw the switch off (since it was last on): a swarm's older words stay its own. */
+  private swarmWentOffSeq = 0;
 
   private swarmSwitchOn(): boolean {
     const on = this.swarmSwitch();
+    if (!on && this.swarmSwitchWas !== false) this.swarmWentOffSeq = this.seq;
     if (!on) this.swarmSwitchOffSeq = this.seq;
     else if (this.swarmSwitchWas === false) this.swarmSwitchOnSeq = this.swarmSwitchOffSeq;
     this.swarmSwitchWas = on;
@@ -9552,8 +9637,12 @@ export class InboxStore {
    * off, or from before the switch went off, are not handed out in a burst when it comes back on.
    */
   private ghostSaidSinceOn(message: InboxMessage): boolean {
-    const swarm = this.swarmsByThread.get(this.ghostParents.get(message.thread_id) ?? "");
+    const parent = this.ghostParents.get(message.thread_id) ?? "";
+    const swarm = this.swarmsByThread.get(parent);
     const seq = this.messageSeq.get(message.id) ?? 0;
+    // The ghost thread of a thread that is no swarm has nothing to turn on or off; a swarm's thread with Swarm off is one
+    // (ghost-thread.ts), whose words from before the switch went off are not handed out in a burst.
+    if (!this.ghostIsSwarm(parent)) return !swarm || seq > this.swarmWentOffSeq;
     return seq > (swarm?.on_seq ?? 0) && seq > this.swarmSwitchOnSeq;
   }
 
@@ -9589,9 +9678,12 @@ export class InboxStore {
     // A held `swarm say` from a linked computer sent again (its answer was lost): the words it wrote, once.
     const again = key ? this.ghostMessages(ghostId).find((m) => m.idempotency_key === key && m.author.kind === "agent" && author.kind === "agent" && m.author.session === author.session) : undefined;
     if (again) return again;
-    // Only a member speaks in it: an agent's words there reach the members they tag (`pendingFor`).
+    // Only a member speaks in it: an agent's words there reach the members they tag (`pendingFor`). A thread that is no
+    // swarm: any of its agents (ghost-thread.ts).
     const parent = this.ghostParents.get(ghostId)!;
-    if (author.kind === "agent" && !this.swarmsByThread.get(parent)?.members.some((member) => member.session === author.session)) {
+    if (author.kind === "agent" && !this.ghostIsSwarm(parent)) {
+      if (!threadGhostMembers(this, parent).some((member) => member.session === author.session)) throw new InboxError("not_in_thread", GHOST_WORDS.notInThread(parent));
+    } else if (author.kind === "agent" && !this.swarmsByThread.get(parent)?.members.some((member) => member.session === author.session)) {
       throw new InboxError("not_in_swarm", "Only a member of the swarm writes in its ghost thread.");
     }
     const at = this.stamp();

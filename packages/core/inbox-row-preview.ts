@@ -7,12 +7,13 @@
  * - else its first words (markdown, fences, tables and question blocks dropped);
  * - else an open action item ("Action item: …"), its files ("2 files: a.zip, b.png"), its guided review's title;
  * - the person's reply: "You: <their words>"; with no words, "You answered: <the picks>" (or "You skipped 2
- *   questions"), else "You: <its files>".
+ *   questions"), else "You: <the comments it carried>", else "You: <its files>", else (comments the caller
+ *   cannot read) "You sent comments". Never the Inbox's own feedback text after the words.
  *
  * Pure, and bounded: the text is cut at a word near `INBOX_ROW_PREVIEW_MAX` characters, whatever the body's size.
  */
 
-import { answerWords, cleanInline, cutAtWord, firstWords, replyWords } from './inbox-folding';
+import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, replyWords, SENT_COMMENTS } from './inbox-folding';
 import type { InboxMessage, InboxQuestion } from './inbox-types';
 import { skillReactionText } from './inbox-skill-reaction';
 
@@ -49,6 +50,8 @@ export interface InboxRowPreviewInput {
   questions?: readonly InboxRowPreviewQuestion[];
   /** A person's reply: the thread's questions whose answer it carried (`sent_reply_id`). */
   answered?: readonly InboxRowPreviewQuestion[];
+  /** A person's reply: the words of the comments it carried, oldest first; read only when it has no words or answers. */
+  comments?: () => readonly string[];
 }
 
 /** The row's line for one message, or null when it has nothing to say. */
@@ -69,7 +72,12 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
     const picked = answers.filter((q) => q.answer!.skipped !== true);
     if (picked.length > 0) return cut(`You answered: ${picked.map((q) => answerWords(q.answer!)).join('; ')}`);
     if (answers.length > 0) return `You skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
+    // Only comments: they are the person's words (the Last sent view reads them the same way, inbox-last-sent.ts).
+    const commented = firstWords((input.comments?.() ?? []).join('\n\n'), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
+    if (commented) return cut(`You: ${commented}`);
     if (files.length > 0) return cut(`You: ${filesLine(files)}`);
+    // Comments the caller cannot read (the feedback text after the words is the Inbox's, never shown as theirs).
+    if (carriesSendSections(message.body)) return `You ${SENT_COMMENTS.toLowerCase()}`;
     return null;
   }
   const questions = (input.questions ?? []).filter(live);
