@@ -473,7 +473,8 @@ describe("the device door, on the binary", () => {
     );
 
     const view = (await (await door(`attachments/${html.id}/view`)).json()) as Json;
-    expect(Object.keys(view).sort()).toEqual(["attachment", "html", "serverSession", "text", "version"]);
+    // `content_sha256`: the digest of the bytes the phone draws, which its Approve names (a changed file gets a 409).
+    expect(Object.keys(view).sort()).toEqual(["attachment", "content_sha256", "html", "serverSession", "text", "version"]);
     const assetBase = /<base href="(\/api\/html-assets\/[^"]+\/)">/.exec(view.html)?.[1];
     expect(assetBase).toBeTruthy();
     const asset = await door(`html-assets/${assetBase!.slice("/api/html-assets/".length)}sun.png`);

@@ -38,6 +38,7 @@
   "inbox-artifact-pins-machines.spec.ts": 18,
   "inbox-artifacts.spec.ts": 31,
   "inbox-ask-window.spec.ts": 23,
+  "inbox-attachment-approval.spec.ts": 15,
   "inbox-attachment-hover.spec.ts": 20,
   "inbox-attachment-stepping.spec.ts": 17,
   "inbox-attachments-kinds.spec.ts": 17,

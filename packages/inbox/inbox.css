@@ -13483,3 +13483,14 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-cmdout > summary { cursor: pointer; width: fit-content; }
 .ib-cmdout[data-ok='false'] > summary { color: var(--destructive, currentColor); }
 .ib-cmdout > :not(summary) { margin-top: 6px; color: var(--foreground); }
+
+/* A file the agent asked to approve (AttachmentApproval.tsx): the tile's line says where it stands, the header has
+   the review's verdict control before ×, and a quiet Approved once it went. */
+.pn-inbox .ib-kd.ib-apv[data-approval="waiting"] { color: var(--primary); }
+.pn-inbox .ib-kd.ib-apv[data-approval="approved"] { color: var(--success); }
+.ib-apv-done { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--success); font-size: var(--ib-fs-13, 13px); white-space: nowrap; }
+/* A verdict held for the linked computer that owns the thread: its held line, not yet Approved. */
+.ib-apv-held { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 1; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-apv-err { flex-shrink: 1; min-width: 0; color: var(--destructive); font-size: var(--ib-fs-12, 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-apv-phone { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--success); color: var(--success-foreground, #fff); font-size: var(--ib-fs-15, 15px); font-weight: 500; }
+.pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }
