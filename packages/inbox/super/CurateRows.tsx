@@ -19,7 +19,7 @@ import type { ComposeSessionsModel } from '../api';
 import { LaunchChoiceButton, LaunchChoiceMenu } from '../compose/LaunchChoiceMenu';
 import { FolderMenu } from '../compose/FolderMenu';
 import { StartInLogo } from '../compose/StartsIn';
-import { START_IN_NAMES, startInDefault, startInOffered, startInRows } from '../compose/startIn';
+import { startInDefault, startInName, startInOffered, startInRows } from '../compose/startIn';
 import { SCRATCH_PICK, composeTargets, hostLabel } from '../compose/model';
 import { composeSessionName, isCloudTarget } from '../compose/sessionNames';
 import { tildePath } from '../format';
@@ -102,7 +102,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
         {startsIn && startId !== 'inbox' && (
           <span className="sp-pv-at" data-super-starts-in-value={startId}>
             <StartInLogo id={startId} />
-            <span className="ib-sr">{W.startsInPlace(START_IN_NAMES[startId])}</span>
+            <span className="ib-sr">{W.startsInPlace(startInName(startId))}</span>
           </span>
         )}
       </>
