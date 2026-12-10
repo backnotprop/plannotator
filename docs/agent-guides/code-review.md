@@ -18,6 +18,8 @@ Send Feedback → feedback sent to agent session
 Approve → approved prompt sent to agent session (with the note/annotations when approving with notes)
 ```
 
+**External presenter.** With one configured, a code review is presented with `kind: "review"` (the URL carries `?guide=<id>` under `--guide`; `takePresentation` matches it to the bare server URL) and dismissed when the review server stops. See "External presenter" in [`plan-review.md`](plan-review.md).
+
 Local Perforce reviews open the default changelist when it has files. Otherwise
 they open the first numbered changelist with files in the provider's list.
 
