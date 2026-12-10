@@ -5,6 +5,7 @@
  */
 import type { InboxSuperVerdict } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
+import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
 import type { InboxSuperThreads } from "./inbox-super";
 import { superGitHubSignIn, type SignInTerminal } from "./inbox-super-signin";
@@ -47,6 +48,7 @@ export async function superThreadsRoute(
     /** This computer's own window (inbox.ts `thisComputersWindow`), and the terminal "Sign in" opens (inbox-super-signin.ts). */
     here?: (req: Request) => boolean;
     signInTerminal?: SignInTerminal;
+    fromDeviceDoor?: boolean;
   },
 ): Promise<Response | null> {
   if (path !== "/api/inbox/super" && !path.startsWith("/api/inbox/super/")) return null;
@@ -58,10 +60,15 @@ export async function superThreadsRoute(
 
   if (req.method === "GET") {
     if (parts.length === 0) {
-      const [gh, composio] = await Promise.all([superThreads.githubStatus(), superThreads.composioStatus(false, false)]);
+      const [superRows, gh, composio] = await Promise.all([
+        superThreads.listWithReaderState(),
+        superThreads.githubStatus(),
+        superThreads.composioStatus(false, false),
+      ]);
       return json({
-        super: superThreads.list(),
+        super: superRows,
         counts: superThreads.counts(),
+        modes: superThreads.modes,
         sources: { github: gh, composio },
       });
     }
@@ -100,7 +107,7 @@ export async function superThreadsRoute(
       return json({ error: "Not found.", code: "not_found" }, 404);
     }
     if (parts.length === 1) {
-      return json({ super: superThreads.get(parts[0]!) });
+      return json({ super: await superThreads.getWithReaderState(parts[0]!) });
     }
     if (parts.length === 2 && parts[1] === "quiet") {
       const url = new URL(req.url);
@@ -120,6 +127,17 @@ export async function superThreadsRoute(
   }
 
   if (req.method !== "POST") return json({ error: "Use GET or POST.", code: "method_not_allowed" }, 405);
+
+  // Agent verdict endpoint (`plannotator inbox bring` / `quiet`): local agents only, never cross-site or device door.
+  if (parts.length === 1 && parts[0] === "verdict") {
+    if (deps.fromDeviceDoor) return json({ error: "Not found.", code: "not_found" }, 404);
+    if (!isSameOriginOrNoOrigin(req.headers.get("origin"), req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+      return json({ error: "Another site's page cannot send a super thread verdict.", code: "cross_site_refused" }, 403);
+    }
+    const body = await deps.readBody(req);
+    return json(superThreads.applyVerdict(body));
+  }
+
   const body = await deps.readBody(req);
   if (checkServerSession(body, deps.serverSession) === "mismatch") {
     return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
@@ -134,6 +152,10 @@ export async function superThreadsRoute(
   if (parts.length === 0) {
     const row = await superThreads.create(body);
     return json({ super: row }, 201);
+  }
+
+  if (parts.length === 4 && parts[1] === "quiet" && parts[3] === "bring") {
+    return json(superThreads.promoteQuiet(parts[0]!, decodeURIComponent(parts[2]!)));
   }
 
   if (parts[0] === "sources" && parts[1] === "composio") {
@@ -169,6 +191,8 @@ export async function superThreadsRoute(
       return json({ deleted: true });
     case "poll":
       return json(await superThreads.pollNow(id));
+    case "read-now":
+      return json(await superThreads.readNow(id));
     case "test":
       if (body.dry_run === true) {
         return json(await superThreads.dryRun(id));
