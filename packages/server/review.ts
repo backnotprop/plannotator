@@ -272,6 +272,8 @@ export interface ReviewServerOptions {
   gitRef: string;
   /** Error message if git diff failed */
   error?: string;
+  /** `--patch-file` only: the directory the review was started from, scoping its durable viewed marks. */
+  patchCwd?: string;
   /** The caller's `--title` (#2289): the whole tab title, in place of `<repo> · Code Review`. Absent: unchanged. */
   title?: string;
   /** HTML content to serve for the UI */
@@ -808,7 +810,7 @@ export async function startReviewServer(
     fileIdentities: currentFileIdentities,
     diffType: currentDiffType,
     base: currentBase,
-    cwd: gitContext ? gitContext.cwd ?? process.cwd() : undefined,
+    cwd: gitContext ? gitContext.cwd ?? process.cwd() : options.patchCwd,
     vcsType: sessionVcsType,
     prUrl: prMetadata?.url,
     prScope: currentPRDiffScope,
