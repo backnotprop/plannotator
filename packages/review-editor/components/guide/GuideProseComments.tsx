@@ -83,7 +83,7 @@ const GuideProseComments: React.FC<{
       const added = onAdd(text, { id: ann.id, guideProse: proseAnchor(ann, whereRef.current) }, ann.images) !== false;
       if (added) return;
       removeHighlightRef.current(ann.id);
-      // A refused add puts the words back as the draft, so the composer on those words shows them again.
+      // A refused add puts the words and pictures back as the draft, so the composer on those words shows them again.
       if (draftKeyRef.current) restoreCommentDraft(draftKeyRef.current, text, ann.images);
     },
     [onAdd],

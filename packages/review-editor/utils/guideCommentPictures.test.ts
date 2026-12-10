@@ -1,8 +1,3 @@
-/**
- * A comment on a Guided Review's overview or chapter text, or the guide's global comment, keeps the pictures its box
- * attached and sends them to the agent. What regresses: the pictures dropped when the comment is made, dropped from the
- * feedback, or a comment of pictures alone made into no comment at all.
- */
 import { describe, expect, test } from 'bun:test';
 import type { ImageAttachment } from '@plannotator/ui/types';
 import { createGeneralReviewComment } from '../reviewDecision';

@@ -50,8 +50,9 @@ interface GuideScreenProps {
   viewedReady: boolean;
   /** Commit a global comment (the review's `scope: 'general'` comment, the
    *  sidebar's "+ Global comment" handler); `prose`: one made on words of the
-   *  guide's prose. Absent: the guide shows its global comments without the
-   *  button, and its prose takes no new comment (a decision is in flight or went). */
+   *  guide's prose; `images`: the pictures attached. Absent: the guide shows its
+   *  global comments without the button, and its prose takes no new comment (a
+   *  decision is in flight or went). */
   onAddGlobalComment?: (text: string, prose?: GuideProseComment, images?: ImageAttachment[]) => boolean | void;
   /** A global comment chosen in the guide's list: the sidebar shows it. */
   onShowGlobalComment?: (id: string) => void;
