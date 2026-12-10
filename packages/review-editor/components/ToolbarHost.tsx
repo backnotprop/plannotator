@@ -138,16 +138,22 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
     toolbar.handleCancel();
   }, [toolbar.handleCancel, toolbar.setShowCommentModal]);
   const handleEditSuggestion = useCallback(() => {
-    if (!toolbar.suggestedCode && toolbar.selectedOriginalCode) {
+    // Opening a suggestion here opens it as the inline box does, so emptying it
+    // means removing the lines (#4797). Prefilled only when first opened: a
+    // removal reopened stays empty.
+    if (!toolbar.showSuggestedCode && !toolbar.suggestedCode && toolbar.selectedOriginalCode) {
       toolbar.setSuggestedCode(toolbar.selectedOriginalCode);
     }
+    toolbar.setShowSuggestedCode(true);
     toolbar.setShowCommentModal(false);
     toolbar.setShowCodeModal(true);
   }, [
     toolbar.selectedOriginalCode,
     toolbar.setShowCodeModal,
     toolbar.setShowCommentModal,
+    toolbar.setShowSuggestedCode,
     toolbar.setSuggestedCode,
+    toolbar.showSuggestedCode,
     toolbar.suggestedCode,
   ]);
   const handleExpandedAskAI = useCallback((question: string) => {
@@ -169,7 +175,7 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
   const feedbackTools = useContext(LineFeedbackToolsContext);
   const target = toolbar.toolbarState?.range;
   const fieldKey = feedbackTools && target ? JSON.stringify([filePath, target.side, target.start, target.end, toolbar.editingAnnotationId]) : undefined;
-  const canSubmitAnnotation = toolbar.commentText.trim().length > 0 || toolbar.suggestedCode.trim().length > 0;
+  const canSubmitAnnotation = toolbar.canSubmit;
 
   const takeSelection = useCallback(
     (act: ((selection: { filePath: string; lineStart: number; lineEnd: number; side: 'old' | 'new' }) => void) | undefined) => {
@@ -247,7 +253,7 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
           autoFocus={!toolbar.expandedComposerRequired}
           collapsible={!toolbar.expandedComposerRequired}
           onEditSuggestion={toolbar.expandedComposerRequired ? handleEditSuggestion : undefined}
-          hasSuggestedCode={toolbar.suggestedCode.trim().length > 0}
+          hasSuggestedCode={toolbar.suggestedCode.trim().length > 0 || toolbar.removingLines}
         />
       )}
 
