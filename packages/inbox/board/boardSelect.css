@@ -1,0 +1,10 @@
+/* The Board's select mode (board/useBoardSelect.tsx, cardPick.tsx), the Pull requests board's look (prs/prs.css):
+   the PR tiles' box inside each card, a picked card filled with --ib-cur-bg and never outlined, and no text selected
+   while picking (a shift-click picks a range). Select, Done, "N selected" and Move to are the PR bar's own buttons. */
+.ib-bpage[data-selecting] .ib-bcard { user-select: none; }
+.ib-bpage .ib-bcard .ib-bc-top > .ib-prs-box { align-self: flex-start; margin-top: 2px; }
+.ib-bpage[data-selecting] .ib-bcard[data-picked],
+.ib-bpage[data-selecting] .ib-bcard.ib-brow[data-picked],
+.ib-bpage[data-selecting] .ib-bcard.ib-brow[data-picked]:hover { background: var(--ib-cur-bg); }
+.ib-bhead .ib-bselect { flex: none; }
+.ib-bhead .ib-bsel-acts { margin-left: 0; }

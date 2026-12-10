@@ -1,11 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useBoardProjectNames } from './useBoardProjectNames';
 import { StatusMark } from './StatusMark';
-import { INBOX_CARD_COLUMN_LABELS, INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { errorToast } from '../toastError';
 import type { MachinesModel } from '../machines';
-import { formatCount, whenTime } from '../format';
+import { formatCount } from '../format';
+import { DroppedList, LANE_EMPTY, PhoneBoard } from './PhoneBoard';
+import { useBoardSelect } from './useBoardSelect';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { SidebarTrigger } from '../shell/sidebar';
@@ -530,7 +532,20 @@ export function BoardPage(props: BoardPageProps) {
     return mark && mark.url === ref.url ? mark : { kind: ref.kind === 'issue' ? 'issue' : 'pr', ref: ref.ref, url: ref.url, state: 'unknown', title: null };
   };
 
+  // Select mode (useBoardSelect.tsx, the Pull requests board's): pick cards across the lanes or the List, move them together.
+  const select = useBoardSelect({
+    offered: !phone && view === 'lanes' && model !== null,
+    cards: cards.filter(onLanes),
+    cardsNow: () => cardsRef.current,
+    page: pageRef,
+    machineNames,
+    setFailed,
+    setSaid,
+    onChanged: (card) => props.onChanged(card),
+    onToast: props.onToast,
+  });
   const common: CardCommon = {
+    picks: select.picks,
     visitLook: props.visitLook,
     machineLooks: props.machineLooks ?? NO_LOOKS,
     handled: props.handled,
@@ -667,7 +682,7 @@ export function BoardPage(props: BoardPageProps) {
   }
 
   return (
-    <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-board-layout={listed ? 'list' : undefined} data-card-open={open ? '' : undefined}>
+    <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-board-layout={listed ? 'list' : undefined} data-card-open={open ? '' : undefined} data-selecting={select.on ? '' : undefined}>
       <div className="ib-bhead" data-narrow={narrowHead && !phone ? '' : undefined} data-compact={compactHead && !phone ? '' : undefined}>
         <SidebarTrigger />
         {view !== 'lanes' && !phone ? (
@@ -688,29 +703,35 @@ export function BoardPage(props: BoardPageProps) {
           </>
         )}
         <span className="ib-bsp" />
-        {!phone && view === 'lanes' && model && <LayoutSwitch layout={layout} onLayout={setLayout} compact={compactHead} labelledBy={titleId} />}
+        {!select.actions && !phone && view === 'lanes' && model && <LayoutSwitch layout={layout} onLayout={setLayout} compact={compactHead} labelledBy={titleId} />}
         {/* The one filter (approval "board-initiatives"): its tokens, then its icon, right of the gap. */}
         {filter}
-        {/* The "?" sits left of Done and Cancelled (the intro mock). */}
-        {(view === 'lanes' || phone) && (
-          <Tip content="About the Board">
-            <button type="button" className="ib-iconbtn ib-babout" aria-label="About the Board" aria-haspopup="dialog" onClick={() => setIntro(true)} data-board-about="">
-              <Icon name="question" size={17} />
-            </button>
-          </Tip>
+        {/* While cards are picked, "N selected" · Move to take the place of the "?", the links and New card (the PR board's bar). */}
+        {select.actions ?? (
+          <>
+            {/* The "?" sits left of Done and Cancelled (the intro mock). */}
+            {(view === 'lanes' || phone) && (
+              <Tip content="About the Board">
+                <button type="button" className="ib-iconbtn ib-babout" aria-label="About the Board" aria-haspopup="dialog" onClick={() => setIntro(true)} data-board-about="">
+                  <Icon name="question" size={17} />
+                </button>
+              </Tip>
+            )}
+            {!phone && view === 'lanes' && model && (
+              <nav className="ib-blinks" aria-label="Cards out of the lanes">
+                <a href="#board=done" data-board-link="done" onClick={(event) => (event.preventDefault(), props.onView('done'))}>
+                  All done
+                </a>
+                <span aria-hidden="true">·</span>
+                <a href="#board=cancelled" data-board-link="cancelled" onClick={(event) => (event.preventDefault(), props.onView('cancelled'))}>
+                  Cancelled {formatCount(counts.dropped)}
+                </a>
+              </nav>
+            )}
+            {(view === 'lanes' || phone) && <NewCardButton disabled={homeProjects.length === 0 && !(live && live.length > 0)} bare={phone || compactHead} onOpen={() => openCreate('backlog')} />}
+          </>
         )}
-        {!phone && view === 'lanes' && model && (
-          <nav className="ib-blinks" aria-label="Cards out of the lanes">
-            <a href="#board=done" data-board-link="done" onClick={(event) => (event.preventDefault(), props.onView('done'))}>
-              All done
-            </a>
-            <span aria-hidden="true">·</span>
-            <a href="#board=cancelled" data-board-link="cancelled" onClick={(event) => (event.preventDefault(), props.onView('cancelled'))}>
-              Cancelled {formatCount(counts.dropped)}
-            </a>
-          </nav>
-        )}
-        {(view === 'lanes' || phone) && <NewCardButton disabled={homeProjects.length === 0 && !(live && live.length > 0)} bare={phone || compactHead} onOpen={() => openCreate('backlog')} />}
+        {select.button}
         {props.tidy && (view === 'lanes' || phone) && (
           <TidyMenu tidy={props.tidy} phone={phone} className="ib-bhead-more" onRefresh={() => props.onChanged()} />
         )}
@@ -902,14 +923,6 @@ function Lanes({
   );
 }
 
-const LANE_EMPTY: Partial<Record<InboxCardColumn, string>> = {
-  backlog: 'No ideas here. A card here is not sent to any agent.',
-  todo: 'Nothing asked and waiting to start.',
-  in_progress: 'No agent is working on anything.',
-  in_review: 'Nothing waits on your review.',
-  done: 'Nothing done in the last 7 days.',
-};
-
 /** "2 cancelled by an agent", with each title and reason, until the person has looked. */
 function DroppedNotice({
   drops,
@@ -1026,144 +1039,6 @@ function CancelledPage({
   return (
     <div className="ib-blists">
       <DroppedList cards={dropped} onRestore={onRestore} inProject={inProject} />
-    </div>
-  );
-}
-
-function DroppedList({ cards, onRestore, inProject = null }: { cards: readonly InboxCardWire[]; onRestore: (card: InboxCardWire) => unknown; inProject?: ReactNode }) {
-  const id = useId();
-  return (
-    <section className="ib-blist" aria-labelledby={id} data-dropped-list="">
-      <h2 id={id} className="ib-blist-h" tabIndex={-1}>
-        Cancelled <span className="ib-lane-n">{formatCount(cards.length)}</span>
-      </h2>
-      {cards.length > 0 ? (
-        <ul className="ib-drops">
-          {cards.map((card) => {
-            const by = card.dropped?.by.kind === 'agent' ? cardOwnerName({ ...card, agent: card.dropped.by }) : 'you';
-            return (
-              <li key={card.id} className="ib-drop" data-dropped-row={card.id}>
-                <span className="ib-drop-t">
-                  <span className="ib-drop-title" dir="auto">
-                    {card.title}
-                  </span>
-                  <span className="ib-drop-meta" dir="auto">
-                    {card.dropped ? `Cancelled ${whenTime(card.dropped.at)} by ${by}` : 'Cancelled'}
-                    {card.dropped?.reason ? `: ${card.dropped.reason}` : ''}
-                  </span>
-                </span>
-                <OnceButton className="ib-btn ib-sm" data-card-restore={card.id} onClick={() => onRestore(card)} aria-label={`Restore “${card.title}” to ${INBOX_CARD_COLUMN_LABELS[card.aside_from ?? 'backlog']}`}>
-                  Restore
-                </OnceButton>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="ib-lane-empty">{inProject ? <>Nothing cancelled in {inProject}.</> : 'Nothing cancelled. A cancelled card is kept here and can be restored.'}</p>
-      )}
-    </section>
-  );
-}
-
-/**
- * A phone: the lanes as one stacked list in column order, each foldable
- * (Done, its last seven days, and Cancelled folded at the end), Done ending
- * in "All done" when older cards are done. No drag: a card opens full
- * screen, where its column menu moves it.
- */
-function PhoneBoard({
-  cards,
-  counts,
-  onRestore,
-  ...common
-}: CardCommon & { cards: readonly InboxCardWire[]; counts: ReturnType<typeof boardCounts>; onRestore: (card: InboxCardWire) => unknown }) {
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(['done', 'dropped']));
-  const [allDone, setAllDone] = useState(false);
-  const toggle = (key: string) =>
-    setFolded((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const list = (items: readonly InboxCardWire[], empty: string) =>
-    items.length ? (
-      <ul className="ib-lane-cards">
-        {items.map((card) => (
-          <BoardCard key={card.id} card={card} {...common} />
-        ))}
-      </ul>
-    ) : (
-      <p className="ib-lane-empty">{empty}</p>
-    );
-  const done = cards.filter((c) => c.column === 'done');
-  const stackRef = useRef<HTMLDivElement | null>(null);
-  // "All done" leaves the page when tapped: focus goes to the first card it shows, never to the body.
-  const [focusCard, setFocusCard] = useState<string | null>(null);
-  useEffect(() => {
-    if (!focusCard) return;
-    setFocusCard(null);
-    stackRef.current?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(focusCard)}"] [data-card-open]`)?.focus();
-  }, [focusCard]);
-  const groups: { key: string; label: string; count: number; body: ReactNode }[] = boardLanes(cards, common.now).map((lane) => {
-    if (lane.column !== 'done') return { key: lane.column, label: lane.label, count: lane.cards.length, body: list(lane.cards, LANE_EMPTY[lane.column] ?? '') };
-    const recent = new Set(lane.cards.map((card) => card.id));
-    const older = done.filter((card) => !recent.has(card.id));
-    const showAll = allDone && older.length > 0;
-    return {
-      key: 'done',
-      label: lane.label,
-      count: showAll ? done.length : lane.cards.length,
-      body: (
-        <>
-          {showAll ? list(done, '') : list(lane.cards, LANE_EMPTY.done ?? '')}
-          {older.length > 0 && !showAll && (
-            <button
-              type="button"
-              className="ib-lnk ib-bdoneall"
-              data-board-done-all=""
-              onClick={() => {
-                setAllDone(true);
-                setFocusCard(older[0]!.id);
-              }}
-            >
-              All done ({formatCount(done.length)})
-            </button>
-          )}
-        </>
-      ),
-    };
-  });
-  const dropped = cards.filter((c) => c.column === 'dropped');
-  groups.push({
-    key: 'dropped',
-    label: 'Cancelled',
-    count: counts.dropped,
-    body: dropped.length > 0 ? <DroppedList cards={dropped} onRestore={onRestore} /> : <p className="ib-lane-empty">Nothing cancelled.</p>,
-  });
-  return (
-    <div ref={stackRef} className="ib-bstack">
-      {groups.map((group) => {
-        const opened = !folded.has(group.key);
-        const bodyId = `ib-bstack-${group.key}`;
-        return (
-          <section key={group.key} className="ib-bgroup" data-lane={group.key} aria-labelledby={`${bodyId}-h`}>
-            <h2 className="ib-bgroup-h" id={`${bodyId}-h`}>
-              <button type="button" aria-expanded={opened} aria-controls={bodyId} onClick={() => toggle(group.key)} data-board-fold={group.key}>
-                <StatusMark column={group.key as InboxCardColumn} />
-                <span className="ib-lane-l">{group.label}</span>
-                <span className="ib-lane-n">{formatCount(group.count)}</span>
-                <span className="ib-bsp" />
-                <Icon name={opened ? 'chevU' : 'chevD'} size={16} />
-              </button>
-            </h2>
-            <div id={bodyId} hidden={!opened}>
-              {group.body}
-            </div>
-          </section>
-        );
-      })}
     </div>
   );
 }

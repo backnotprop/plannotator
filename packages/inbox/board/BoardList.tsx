@@ -8,6 +8,7 @@ import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
 import { CardMeta, CardStateLine, cardFacts, type CardCommon } from './BoardCard';
 import { boardLanes } from './model';
 import { useCardDrag } from './useCardDrag';
+import { cardPick } from './cardPick';
 import type { BoardLayout } from './boardLayout';
 
 export interface BoardListProps extends CardCommon {
@@ -88,6 +89,7 @@ function ListRow({
   const { openId, menuId, menuKeys, onOpen } = common;
   const project = common.projectOfCard(card);
   const { unread, sent, mark, label, hasLine } = cardFacts(card, common, project?.name ?? null);
+  const pick = cardPick(card, common.picks);
   return (
     <li
       className="ib-bcard ib-brow"
@@ -98,8 +100,11 @@ function ListRow({
       data-open={openId === card.id ? '' : undefined}
       data-menu={menuId === card.id ? '' : undefined}
       data-sent={sent ? '' : undefined}
-      draggable={draggable}
+      data-picked={pick?.row['data-picked']}
+      draggable={draggable && !pick}
+      onMouseDown={pick?.row.onMouseDown}
       onClick={(event) => {
+        if (pick) return pick.row.onClick(event);
         if ((event.target as Element).closest('button, a')) return;
         onOpen(card);
       }}
@@ -110,9 +115,10 @@ function ListRow({
       }}
       onDragEnd={onDragEnd}
     >
+      {pick?.box}
       <PriorityMark card={card} slot />
       <StatusMark column={card.column} />
-      <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
+      <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" {...pick?.main} onClick={pick ? undefined : () => onOpen(card)}>
         <Tip content={card.title} when={titleCut}>
           <span className="ib-bc-t" dir="auto">
             {card.title}
@@ -120,7 +126,7 @@ function ListRow({
         </Tip>
       </button>
       {hasLine && (
-        <span className="ib-brow-state">
+        <span className="ib-brow-state" inert={pick ? true : undefined}>
           <CardStateLine card={card} rowOf={common.rowOf} onOpenThread={common.onOpenThread} />
         </span>
       )}
