@@ -60,7 +60,15 @@ export function folderWords(folder: InboxScheduledFolder | null, model: ComposeS
   return W.inFolder(project?.name ?? folder.project_id);
 }
 
-export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: ReaderPick | null; set: (pick: ReaderPick) => void; popup: Popup; labelledBy: string; state?: CurateReaderState | null }) {
+/** A watch's first pick of an agent: its cheap model when it offers one (the owner's money), else its last choice. */
+const cheapChoice = (choices: Parameters<typeof initialLaunchChoice>[0]) => {
+  const first = initialLaunchChoice(choices);
+  const cheap = choices?.models.find((m) => /haiku|mini|flash/i.test(m));
+  return cheap ? { ...first, model: cheap } : first;
+};
+
+/** `watch`: a scheduled watch's agent, a new one each check in a scratch folder: no running sessions, no folder. */
+export function RunsAsValue({ pick, set, popup, labelledBy, state, watch = false }: { pick: ReaderPick | null; set: (pick: ReaderPick) => void; popup: Popup; labelledBy: string; state?: CurateReaderState | null; watch?: boolean }) {
   const model = useCurateSessions();
   const [choiceOpen, setChoiceOpen] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
@@ -70,7 +78,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
     setFolderOpen(false);
     folderButton.current?.focus();
   };
-  const running = wakeableTargets(model);
+  const running = watch ? [] : wakeableTargets(model);
   const launch = model?.launch ?? null;
   const startable = launch?.agents ?? [];
   const blocked = launch?.not_ready ?? [];
@@ -98,7 +106,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
     ) : pick?.kind === 'new' ? (
       <>
         <HostMark host={pick.agent} />
-        <span className="sp-pv-t">{popup.phone ? W.newPer(agentName(pick.agent)) : W.newFor(agentName(pick.agent))}</span>
+        <span className="sp-pv-t">{watch ? W.watchBy(agentName(pick.agent)) : popup.phone ? W.newPer(agentName(pick.agent)) : W.newFor(agentName(pick.agent))}</span>
         {startsIn && startId !== 'inbox' && (
           <span className="sp-pv-at" data-super-starts-in-value={startId}>
             <StartInLogo id={startId} />
@@ -143,14 +151,18 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
               {running.length > 0 && startable.length + blocked.length > 0 && <Menu.Separator className="ib-pm-sep" />}
               {startable.length + blocked.length > 0 && (
                 <Menu.Group>
-                  <Menu.GroupLabel className="ib-pm-glabel">{W.newEach}</Menu.GroupLabel>
+                  {!watch && <Menu.GroupLabel className="ib-pm-glabel">{W.newEach}</Menu.GroupLabel>}
                   {startable.map((a) => (
                     <Menu.Item
                       key={a.agent}
                       className="ib-pmi sp-mi"
                       label={a.name}
                       onClick={() =>
-                        set({ kind: 'new', agent: a.agent, ...initialLaunchChoice(a.choices), folder: pick?.kind === 'new' && pick.folder ? pick.folder : firstProject ? { project_id: firstProject } : null })
+                        set(
+                          watch
+                            ? { kind: 'new', agent: a.agent, ...cheapChoice(a.choices), folder: { scratch: true } }
+                            : { kind: 'new', agent: a.agent, ...initialLaunchChoice(a.choices), folder: pick?.kind === 'new' && pick.folder ? pick.folder : firstProject ? { project_id: firstProject } : null },
+                        )
                       }
                       data-super-runs-new={a.agent}
                     >
@@ -201,7 +213,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
               {choiceOpen && <LaunchChoiceMenu choice={choice} choices={choices!} phone={popup.phone} onClose={() => setChoiceOpen(false)} onChoice={(next) => set({ ...pick, model: next.model, effort: next.effort })} />}
             </span>
           )}
-          <span className="sp-runs-at">
+          {!watch && <span className="sp-runs-at">
             {/* data-compose-folder: FolderMenu's outside press leaves this button to toggle the menu itself. */}
             <button
               ref={folderButton}
@@ -240,7 +252,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
                 onClose={closeFolder}
               />
             )}
-          </span>
+          </span>}
         </span>
       )}
       {note && (
@@ -253,10 +265,10 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
 }
 
 /** "Bring me": the person's own words, with one grey example inside, the same for every app. */
-export function BringMeValue({ text, set, labelledBy }: { text: string; set: (text: string) => void; labelledBy: string }) {
+export function BringMeValue({ text, set, labelledBy, watch = false }: { text: string; set: (text: string) => void; labelledBy: string; watch?: boolean }) {
   return (
     <div className="sp-bring">
-      <textarea className="sp-bring-in" rows={2} value={text} placeholder={W.bringPlaceholder} aria-labelledby={labelledBy} onChange={(e) => set(e.target.value)} data-super-bring="" />
+      <textarea className="sp-bring-in" rows={2} value={text} placeholder={watch ? W.watchPlaceholder : W.bringPlaceholder} aria-labelledby={labelledBy} onChange={(e) => set(e.target.value)} data-super-bring={watch ? 'watch' : ''} />
     </div>
   );
 }

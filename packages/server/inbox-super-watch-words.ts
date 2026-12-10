@@ -1,0 +1,63 @@
+/**
+ * Every word a super thread's scheduled watch agent is given ("Check on a schedule", inbox-super-watch.ts). Kept in this
+ * one file so the owner reads and approves them in one place. No other agent reads any of them: they go only to the
+ * agent a watch starts, in its own background run.
+ *
+ * They say who it is, the one thing (the person's words, fenced as they wrote them), where its notes are, what it can
+ * use, and the one rule. They never say HOW to look.
+ */
+
+export interface SuperWatchWordsInput {
+  /** The super thread's name. */
+  name: string;
+  /** The one thing to watch, as the person wrote it. */
+  what: string;
+  /** The app it is about, when the person picked one ("PagerDuty"). */
+  app?: string;
+  /** Minutes until the next check. */
+  everyMinutes: number;
+  /** Minutes this check may run before it is stopped. */
+  limitMinutes: number;
+  /** The notes file (AGENTS.md; CLAUDE.md beside it is a link to it). */
+  notes: string;
+  /** This check's id, for the post command. */
+  run: string;
+}
+
+const minutes = (n: number): string => (n === 60 ? "an hour" : n % 60 === 0 ? `${n / 60} hours` : `${n} minutes`);
+
+export function superWatchWords(input: SuperWatchWordsInput): string {
+  const fence = "~".repeat(Math.max(4, longestRun(input.what, "~") + 1));
+  const where = input.app
+    ? `It is in ${input.app}. Use anything that reaches ${input.app}: its tools if you have them, its command line, its API.`
+    : "Use anything that reaches it.";
+  return [
+    `You watch one thing for the person, as "${input.name}" in their Plannotator Inbox. This is one check; the next one starts in ${minutes(input.everyMinutes)}. This check is stopped after ${minutes(input.limitMinutes)}.`,
+    "",
+    "What to watch, as the person wrote it:",
+    fence,
+    input.what,
+    fence,
+    "",
+    `${where} You run on the person's computer with their own tools and sign-ins (gh, aws, kubectl, their files, anything installed there).`,
+    "",
+    `Your notes: ${input.notes} (CLAUDE.md beside it is the same file). Read them first. If they hold nothing yet, you have not looked before: look, learn what normal looks like, write it down, and post only what is clearly wrong now. Keep them short and current: what you check, what normal looks like, what you already posted.`,
+    "",
+    "Post only what is new or strange since your notes. For each finding, run:",
+    `plannotator inbox bring ${input.run} --why "<why it matters, in one or two lines>" --summary "<what you saw>"`,
+    "If nothing is new or strange, post nothing. Update your notes, then stop.",
+  ].join("\n");
+}
+
+/** The notes file as it starts, before the first check. */
+export const SUPER_WATCH_NOTES_START = "# Watch notes\n\nNothing yet.\n";
+
+function longestRun(text: string, char: string): number {
+  let best = 0;
+  let run = 0;
+  for (const c of text) {
+    run = c === char ? run + 1 : 0;
+    if (run > best) best = run;
+  }
+  return best;
+}

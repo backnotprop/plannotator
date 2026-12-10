@@ -33,7 +33,7 @@ const logoKnown = (apps: readonly InboxComposioToolkit[], slug: string): boolean
   const app = apps.find((a) => a.slug === slug);
   return app ? !!app.logo : undefined;
 };
-import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, watchHeld, withPendingAdded, type SuperDraft } from './NewSuperRows';
 import { SUPER_WORDS as W } from './words';
 
 type Starter = (typeof SUPER_STARTERS)[number];
@@ -53,6 +53,7 @@ const draftOf = (starter: Starter | null, reach: SuperDraft['reach'], app: Inbox
   reach,
   reader: null,
   prompt: '',
+  watch: null,
 });
 
 export function NewSuperThread() {
@@ -107,7 +108,7 @@ export function NewSuperThread() {
   };
   // "Add a repo"'s text not added yet: a right one is added by the press, a wrong one holds the press back.
   // "An agent curates" picked while the server stopped reading events with an agent: held, never sent either way.
-  const held = pendingProblem(draft) !== null || appHeld(draft) || curateHeld({ ...draft, reach: mode }) || (draft.reach === 'needs_me' && !curate);
+  const held = pendingProblem(draft) !== null || appHeld(draft) || watchHeld(draft) || curateHeld({ ...draft, reach: mode }) || (draft.reach === 'needs_me' && !curate);
   const start = async () => {
     const sent = withPendingAdded(draft);
     if (sent !== draft) setDraft(sent);

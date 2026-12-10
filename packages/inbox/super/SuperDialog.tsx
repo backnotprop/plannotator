@@ -22,7 +22,7 @@ import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
 import { AppLine, useAppConnected } from './AppParts';
 import { SuperMark } from './rowLook';
-import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, watchHeld, withPendingAdded, type SuperDraft } from './NewSuperRows';
 import { samePick, settingsInputOf } from './settingsInput';
 import { readerPickOf, readerStateOf } from './curateApi';
 import { SuperLately } from './SuperLately';
@@ -62,6 +62,23 @@ function SuperDialog({ id: superId, name }: { id: string; name?: string }) {
 const draftOf = (record: SuperRecord): SuperDraft => {
   const trigger = record.triggers?.find((t) => t.kind === 'github');
   const app = record.triggers?.find((t) => t.kind === 'composio');
+  const watch = record.triggers?.find((t) => t.kind === 'watch');
+  if (watch) {
+    return {
+      name: record.name,
+      icon: record.icon ?? (watch.toolkit ? '' : 'github'),
+      app: watch.toolkit ? { slug: watch.toolkit, name: watch.toolkit_name ?? watch.toolkit } : null,
+      repos: [],
+      reasons: [],
+      grouping: record.grouping ?? 'rolling',
+      pending: '',
+      pendingProblem: null,
+      reach: 'every',
+      reader: { kind: 'new', agent: record.agent || 'claude-code', ...(record.model ? { model: record.model } : {}), ...(record.effort ? { effort: record.effort } : {}), folder: { scratch: true } },
+      prompt: '',
+      watch: { every: watch.every_minutes, what: watch.what },
+    };
+  }
   return {
     name: record.name,
     icon: record.icon ?? (app ? '' : 'github'),
@@ -105,7 +122,7 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
   };
   // "Add a repo"'s text not added yet: a right one is added by Save, a wrong one holds Save back; a 422 on the repos
   // says the field's own words (superErrorWords).
-  const held = pendingProblem(draft) !== null || appHeld(draft) || curateHeld(draft);
+  const held = pendingProblem(draft) !== null || appHeld(draft) || watchHeld(draft) || curateHeld(draft);
   // The reader's state is the saved one's: once another is picked, the line goes.
   const saved = readerPickOf(record);
   const readerState = samePick(draft.reader, saved) ? readerStateOf(record) : null;
@@ -125,7 +142,8 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
             {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
             <input id={titleId} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
           </div>
-          {draft.app ? <AppLine app={draft.app} connected={appConnected} /> : <SuperGitHubLine github={github} record={record} />}
+          {/* A watch has no saved filters to try: the line says the connection only. */}
+          {draft.app ? <AppLine app={draft.app} connected={appConnected} /> : <SuperGitHubLine github={github} record={draft.watch ? null : record} />}
         </div>
         <Menu.Root>
           <Menu.Trigger className="ib-iconbtn sp-more" aria-label={W.moreLabel(record.name)} data-super-more="">

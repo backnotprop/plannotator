@@ -62,7 +62,8 @@ export function SuperMark({ source, icon, toolkit, name, logo, size = 14 }: Supe
 
 /** The Composio app a super thread record watches, for its mark. */
 export const recordApp = (record: { triggers?: readonly { kind: string; toolkit?: string; toolkit_name?: string }[] } | null | undefined): { toolkit?: string; name?: string } => {
-  const app = record?.triggers?.find((t) => t.kind === 'composio');
+  // A watch of an app shows that app's mark too.
+  const app = record?.triggers?.find((t) => (t.kind === 'composio' || t.kind === 'watch') && !!t.toolkit);
   return app?.toolkit ? { toolkit: app.toolkit, name: app.toolkit_name ?? app.toolkit } : {};
 };
 

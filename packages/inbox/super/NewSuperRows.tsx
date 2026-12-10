@@ -40,10 +40,21 @@ export interface SuperDraft {
   app: { slug: string; name: string } | null;
   /** An existing app super thread's trigger as saved: what the dialog does not show (`config`, `filters`, ...) goes back with Save. */
   appTrigger?: InboxSuperComposioTrigger;
+  /**
+   * "Check on a schedule" (Listen for's "On a schedule" group): an agent (`reader`, a new one each check) looks every
+   * `every` minutes at `what`, the person's words, and posts only what is new or strange. Null: it listens for events.
+   */
+  watch?: { every: number; what: string } | null;
 }
 
-/** An app's super thread listens for at least one of its triggers (the server needs one). */
-export const appHeld = (draft: SuperDraft): boolean => draft.app !== null && draft.reasons.length === 0;
+/** The intervals Listen for's "On a schedule" offers; 10 is the default. */
+export const WATCH_EVERY: readonly number[] = [5, 10, 30, 60];
+
+/** An app's super thread listens for at least one of its triggers (the server needs one), or checks on a schedule. */
+export const appHeld = (draft: SuperDraft): boolean => draft.app !== null && draft.reasons.length === 0 && !draft.watch;
+
+/** A watch waits for its words and for who checks. */
+export const watchHeld = (draft: SuperDraft): boolean => !!draft.watch && (!draft.watch.what.trim() || !readerReady(draft.reader));
 
 /** The agent mode waits for both of its rows: Runs as chosen (with a folder for a new agent), and Bring me said. */
 export const curateHeld = (draft: SuperDraft): boolean => draft.reach === 'needs_me' && (!readerReady(draft.reader) || !draft.prompt.trim());
@@ -63,6 +74,11 @@ export const withPendingAdded = (draft: SuperDraft): SuperDraft => (reposOf(draf
 /** `clear` (a Save): a model or effort set back to the default is sent as "" (curateApi.ts `curateInputOf`). */
 export const superInputOfDraft = (draft: SuperDraft, clear = false): SuperInput => {
   const github = superInputOf({ ...draft, repos: reposWithPending(draft).join(' ') });
+  if (draft.watch) {
+    const by = draft.reader?.kind === 'new' ? draft.reader : null;
+    const trigger = { kind: 'watch' as const, what: draft.watch.what.trim(), every_minutes: draft.watch.every, ...(draft.app ? { toolkit: draft.app.slug, toolkit_name: draft.app.name } : {}) };
+    return { ...github, triggers: [trigger], reach: 'every', ...(by ? { agent: by.agent, ...(by.model || clear ? { model: by.model ?? '' } : {}), ...(by.effort || clear ? { effort: by.effort ?? '' } : {}) } : {}) };
+  }
   const kept = draft.app && draft.appTrigger?.toolkit === draft.app.slug ? draft.appTrigger : {};
   const input: SuperInput = draft.app ? { ...github, triggers: [{ ...kept, kind: 'composio', toolkit: draft.app.slug, toolkit_name: draft.app.name, triggers: [...draft.reasons] }] } : github;
   return draft.reach === 'needs_me' && readerReady(draft.reader) ? { ...input, ...curateInputOf(draft.reader, draft.prompt, clear) } : input;
@@ -123,13 +139,18 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
       setTried({ state: 'error', words: superErrorWords(error) });
     }
   };
-  const toggle = (reason: string) => set({ reasons: draft.reasons.includes(reason) ? draft.reasons.filter((r) => r !== reason) : [...draft.reasons, reason] });
+  // Ticking an event to listen for leaves the schedule; picking a schedule leaves the events.
+  const toggle = (reason: string) => set({ watch: null, reasons: draft.reasons.includes(reason) ? draft.reasons.filter((r) => r !== reason) : [...draft.reasons, reason] });
+  const watching = !!draft.watch;
+  const every = (minutes: number) => set({ watch: { every: minutes, what: draft.watch?.what ?? '' }, reasons: [], reach: 'every', ...(watching ? {} : { grouping: 'rolling', reader: null }) });
   // An app's items are its own (an issue, a ticket, a payment), not GitHub's PRs: "One per item".
   const groupings = draft.app ? SUPER_GROUPINGS.map((g) => (g.value === 'per_item' ? { ...g, label: W.perItemApp, what: W.perItemAppWhat } : g)) : SUPER_GROUPINGS;
   // A grouping the menu does not offer (per_entity, set by an agent or the API) shows its own words, not the first choice's.
   const groupingText = groupings.find((g) => g.value === draft.grouping)?.label ?? W.groupingSays[draft.grouping] ?? groupings[0]!.label;
   return (
     <div className="sp-rows">
+      {!watching && (
+      <>
       <span className="sp-rl" id={`${ids}-m`}>
         {W.mode}
       </span>
@@ -147,7 +168,9 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
           </Menu.RadioGroup>
         </ValueMenu>
       </div>
-      {!draft.app && (
+      </>
+      )}
+      {!draft.app && !watching && (
         <>
           <span className="sp-rl" id={`${ids}-r`}>
             {W.repos}
@@ -162,9 +185,9 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
       </span>
       <div className="sp-rv">
         {draft.app ? (
-          <AppListen slug={draft.app.slug} picked={draft.reasons} toggle={toggle} labelledBy={`${ids}-l`} popup={popup} />
+          <AppListen slug={draft.app.slug} picked={draft.reasons} toggle={toggle} labelledBy={`${ids}-l`} popup={popup} watch={draft.watch ?? null} every={every} />
         ) : (
-        <ValueMenu text={reasonsSaid(draft.reasons)} labelledBy={`${ids}-l`} kind="listen" popup={popup}>
+        <ValueMenu text={draft.watch ? W.checkEvery(draft.watch.every) : reasonsSaid(draft.reasons)} labelledBy={`${ids}-l`} kind="listen" popup={popup}>
           {SUPER_REASONS.map((r) => {
             const on = draft.reasons.includes(r.value);
             return (
@@ -176,10 +199,28 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
               </Menu.CheckboxItem>
             );
           })}
+          <Menu.Separator className="ib-pm-sep" />
+          <ScheduleItems watch={draft.watch ?? null} every={every} />
         </ValueMenu>
         )}
       </div>
-      {agentMode && (
+      {draft.watch && (
+        <>
+          <span className="sp-rl sp-rl-top" id={`${ids}-w`}>
+            {W.watchFor}
+          </span>
+          <div className="sp-rv">
+            <BringMeValue watch text={draft.watch.what} set={(what) => set({ watch: { every: draft.watch!.every, what } })} labelledBy={`${ids}-w`} />
+          </div>
+          <span className="sp-rl" id={`${ids}-a`}>
+            {W.runsAs}
+          </span>
+          <div className="sp-rv">
+            <RunsAsValue watch pick={draft.reader} set={(reader) => set({ reader })} popup={popup} labelledBy={`${ids}-a`} />
+          </div>
+        </>
+      )}
+      {agentMode && !watching && (
         <>
           <span className="sp-rl" id={`${ids}-a`}>
             {W.runsAs}
@@ -211,7 +252,14 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
         </ValueMenu>
       </div>
       {after}
-      {withTry && (
+      {withTry && watching && (
+        <div className="sp-rv sp-try">
+          <span className="sp-hint" data-super-watch-hint="">
+            {W.watchHint}
+          </span>
+        </div>
+      )}
+      {withTry && !watching && (
       <div className="sp-rv sp-try">
         <span className="sp-try-line">
           <button type="button" className="ib-btn sp-try-btn" disabled={tried?.state === 'loading' || pendingProblem(draft) !== null || appHeld(draft)} onClick={() => void tryIt()} data-super-try="">
@@ -227,8 +275,26 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
   );
 }
 
-/** Listen for, for a Composio app: its own triggers (read once per app), a checkbox each; none picked holds Start. */
-function AppListen({ slug, picked, toggle, labelledBy, popup }: { slug: string; picked: readonly string[]; toggle: (slug: string) => void; labelledBy: string; popup: Popup }) {
+/** "On a schedule": one tick per interval; picking one makes the super thread a watch. */
+function ScheduleItems({ watch, every }: { watch: { every: number } | null; every: (minutes: number) => void }) {
+  return (
+    <Menu.Group>
+      <Menu.GroupLabel className="ib-pm-glabel">{W.onSchedule}</Menu.GroupLabel>
+      {WATCH_EVERY.map((minutes) => (
+        <Menu.Item key={minutes} className="ib-pmi sp-mi" label={W.checkEvery(minutes)} onClick={() => every(minutes)} data-super-every={minutes}>
+          <span className="ib-pmi-l">{W.checkEvery(minutes)}</span>
+          <Tick on={watch?.every === minutes} />
+        </Menu.Item>
+      ))}
+    </Menu.Group>
+  );
+}
+
+/**
+ * Listen for, for a Composio app: its own triggers (read once per app), a checkbox each, then "On a schedule"; none
+ * picked holds Start. An app with no triggers offers only the schedule, and starts on it (`every`, the default).
+ */
+function AppListen({ slug, picked, toggle, labelledBy, popup, watch, every }: { slug: string; picked: readonly string[]; toggle: (slug: string) => void; labelledBy: string; popup: Popup; watch: { every: number } | null; every: (minutes: number) => void }) {
   const [read, setRead] = useState<{ slug: string; triggers: InboxComposioTriggerType[] | null } | null>(null);
   useEffect(() => {
     let live = true;
@@ -241,11 +307,16 @@ function AppListen({ slug, picked, toggle, labelledBy, popup }: { slug: string; 
     };
   }, [slug]);
   const triggers = read?.slug === slug ? read.triggers : [];
-  if (triggers === null) return <span className="sp-note">{W.appTriggersUnread}</span>;
-  const names = triggers.filter((t) => picked.includes(t.slug)).map((t) => t.name);
+  // No triggers to push events: checking on a schedule is what Listen for becomes.
+  const none = read?.slug === slug && read.triggers?.length === 0;
+  useEffect(() => {
+    if (none && !watch) every(WATCH_EVERY[1]!);
+  }, [none, watch, every]);
+  if (triggers === null && !watch) return <span className="sp-note">{W.appTriggersUnread}</span>;
+  const names = (triggers ?? []).filter((t) => picked.includes(t.slug)).map((t) => t.name);
   return (
-    <ValueMenu text={names.length ? names.join(', ') : W.appListenPick} labelledBy={labelledBy} kind="listen" wide popup={popup}>
-      {triggers.map((t) => {
+    <ValueMenu text={watch ? W.checkEvery(watch.every) : names.length ? names.join(', ') : W.appListenPick} labelledBy={labelledBy} kind="listen" wide popup={popup}>
+      {(triggers ?? []).map((t) => {
         const on = picked.includes(t.slug);
         return (
           <Menu.CheckboxItem key={t.slug} checked={on} onCheckedChange={() => toggle(t.slug)} closeOnClick={false} className="ib-pmi sp-mi" data-super-reason={t.slug}>
@@ -256,6 +327,8 @@ function AppListen({ slug, picked, toggle, labelledBy, popup }: { slug: string; 
           </Menu.CheckboxItem>
         );
       })}
+      {(triggers ?? []).length > 0 && <Menu.Separator className="ib-pm-sep" />}
+      <ScheduleItems watch={watch} every={every} />
     </ValueMenu>
   );
 }
