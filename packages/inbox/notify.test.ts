@@ -103,6 +103,12 @@ describe('which threads notify', () => {
     expect(isNewAgentThread(root({ started_by_person: true }), true, new Set())).toBe(false);
   });
 
+  test("a super thread's event is never a new agent thread: a busy GitHub feed raises no notice per item", () => {
+    const event = { super_id: 'sch_1', source: 'github' as const, key: 'gh:acme/harbor#212', name: 'harbor PRs', grouping: 'per_item' as const };
+    expect(isNewAgentThread(root({ author: { kind: 'agent', host: 'github', session: null, name: 'harbor PRs' }, super_event: event }), true, new Set())).toBe(false);
+    expect(isNewAgentThread(root({ super_event: { ...event, digest: true, count: 6 } }), true, new Set())).toBe(false);
+  });
+
   test('a root already looked at, read, archived or read by its agent is a rewrite, not a new thread', () => {
     expect(isNewAgentThread(root({ person_seen_seq: 4 }), true, new Set())).toBe(false);
     expect(isNewAgentThread(root({ person_read_seq: 4 }), true, new Set())).toBe(false);

@@ -6,10 +6,16 @@
 import type { SettingsModel } from '../api';
 import { useSwarmOn } from '../swarm/swarmOn';
 import { useThreadPaneOn } from '../threadPane/threadPaneOn';
+import { useSuperOnFromSettings } from '../super/superOn';
 
 export { useWorkDecisionsIntro } from '../threadPane/useWorkDecisionsIntro';
+/** Super threads' dialog (super/SuperDialog.tsx): App mounts it once; it draws nothing while the switch is off. */
+export { SuperDialogHost } from '../super/SuperDialog';
+/** Whether the Inbox page is a first run: rows in super threads' hidden project count (App.tsx's imports are at its size ceiling). */
+export { isFirstRun } from './firstRun';
 
-export function useExperimentalSwitches(settings: Pick<SettingsModel, 'experimental'> | null): void {
+export function useExperimentalSwitches(settings: Pick<SettingsModel, 'experimental' | 'via'> | null): void {
   useSwarmOn(settings);
   useThreadPaneOn(settings);
+  useSuperOnFromSettings(settings);
 }
