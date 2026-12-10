@@ -77,7 +77,12 @@ export interface InboxCloudAgent {
   launch_root?: string;
   /** The reference in its start's message, until a call claims it. */
   start_ref?: string;
+  /** When its start ran out of time. */
+  start_timed_out_at?: string;
 }
+
+/** How long a thread waits for the session a timed-out start may have made before it starts a new one. */
+export const INBOX_CLOUD_START_WAIT_MS = 30 * 60_000;
 
 /** A session reserved for a start that has not answered yet. */
 export function cloudSessionPending(agent: InboxCloudAgent): boolean {
@@ -403,13 +408,13 @@ export function createInboxCloudAgents(options: {
     const found = agents.find((candidate) => candidate.parent === parent.session && candidate.remote?.kind === remote.kind && candidate.remote.id !== "" && remoteKey(remote.kind, candidate.remote.id) === remoteKey(remote.kind, remote.id));
     // A session the Inbox started is kept under the id its own environment gives.
     if (found && (found.remote!.id !== remote.id || found.start_ref)) {
-      const { start_ref: _claimed, ...rest } = found;
+      const { start_ref: _claimed, start_timed_out_at: _waited, ...rest } = found;
       replace({ ...rest, remote: { kind: remote.kind, id: remote.id } });
     }
     // A call with a start's reference is from the session that start made, whatever id the start answered. One call claims it.
     const reserved = !found && remote.started ? agents.find((candidate) => candidate.parent === parent.session && candidate.start_ref === remote.started) : undefined;
     if (reserved) {
-      const { start_ref: _claimed, ...rest } = reserved;
+      const { start_ref: _claimed, start_timed_out_at: _waited, ...rest } = reserved;
       replace({ ...rest, remote: { kind: remote.kind, id: remote.id }, ended_at: null });
     }
     const known = found ?? reserved ? agents.find((candidate) => candidate.session === (found ?? reserved)!.session) : undefined;
@@ -486,7 +491,10 @@ export function createInboxCloudAgents(options: {
   /** The session an environment starts for a thread: the one it already reserved there, else a new one. */
   const reserve = (parent: InboxCloudAgent, threadId: string, root: string, label: string): InboxCloudAgent => {
     const kind = inboxCloudSessionKindOf(parent.preset)!;
-    const known = agents.find((candidate) => candidate.parent === parent.session && candidate.launched_for === threadId && !candidate.ended_at);
+    const found = agents.find((candidate) => candidate.parent === parent.session && candidate.launched_for === threadId && !candidate.ended_at);
+    const lapsed = !!found?.start_timed_out_at && !found.remote?.id && now().getTime() - Date.parse(found.start_timed_out_at) >= INBOX_CLOUD_START_WAIT_MS;
+    if (lapsed) replace({ ...found!, ended_at: now().toISOString() });
+    const known = lapsed ? undefined : found;
     if (known) {
       // A start that has not made a session yet runs from the folder as it is now, which the person may have just fixed.
       if (known.remote?.id || known.launch_root === root) return known;
@@ -542,6 +550,11 @@ export function createInboxCloudAgents(options: {
     const name = subject.replace(/\s+/g, " ").trim().slice(0, 60);
     if (!agent || !agent.auto_named || agent.repo || !name) return;
     replace({ ...agent, name: agent.parent && agent.remote ? sessionName(name, agent.parent, agent.remote.id, agent.session) : name, auto_named: false });
+  };
+
+  const startTimedOut = (session: string) => {
+    const agent = agents.find((candidate) => candidate.session === session);
+    if (agent && !agent.remote?.id) replace({ ...agent, start_timed_out_at: now().toISOString() });
   };
 
   const markEnded = (session: string) => {
@@ -637,6 +650,7 @@ export function createInboxCloudAgents(options: {
     setLaunch,
     reserve,
     launched,
+    startTimedOut,
     child,
     nameFromThread,
     markEnded,

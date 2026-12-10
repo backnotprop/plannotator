@@ -144,13 +144,18 @@ describe("an environment that starts sessions", () => {
     expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
   });
 
-  test("a start that ran out of time is not sent again, and the session it made is that thread's agent when it calls", async () => {
-    const e = await starting();
+  test("a start that ran out of time is not sent again, its thread's replies wait for the session it made, and that session is the thread's agent when it calls", async () => {
+    const e = await starting(stubClaude(), { retryMs: 200 });
     e.claude.answers.push({ kind: "timeout" });
     const sent = await e.write("Fix the flaky login test.", "n1");
     const threadId = sent.json.thread_id as string;
     await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "uncertain");
     const ref = /--started ([a-f0-9]{12}) /.exec(e.claude.runs[0]!.args[1]!)![1]!;
+    // A reply before that session calls waits for it, and doesn't start a second session.
+    const root0 = (await e.w.thread(threadId)).messages[0]!;
+    await e.w.call(`/api/inbox/messages/${root0.id}/reply`, { words: "Start with the retry path.", idempotency_key: "r0" });
+    await until(async () => (await e.w.thread(threadId)).messages.at(-1)!.cloud_wake?.state === "held");
+    expect(e.claude.runs).toHaveLength(1);
     const late = e.as({ kind: "claude-code", id: "cse_01Late00000001", repo: "acme/api", branch: "main", started: ref });
     await late("send_message", { body: "On it.", reply_to: threadId, idempotency_key: "s1" });
     expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
@@ -158,9 +163,9 @@ describe("an environment that starts sessions", () => {
     await e.as({ kind: "claude-code", id: "cse_01Other0000002", started: ref })("whoami");
     expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(2);
     const root = (await e.w.thread(threadId)).messages[0]!;
-    await e.w.call(`/api/inbox/messages/${root.id}/reply`, { words: "Also check the retry path.", idempotency_key: "r1" });
     await until(() => e.claude.runs.length === 2);
     expect(e.claude.runs[1]!.args).toEqual(["-p", "--cloud", "cse_01Late00000001", "--output-format", "json"]);
+    expect(e.claude.runs[1]!.stdin).toContain("Start with the retry path.");
   });
 
   test("a session that calls with its reference before the start answers keeps its own id when the start prints another", async () => {

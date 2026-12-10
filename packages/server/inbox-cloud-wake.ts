@@ -16,7 +16,7 @@ import { assistantRelayBody, assistantRelayNotice, coordinatorStartNotice, coord
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { cloudAgentLaunches, cloudAgentRunning, cloudAgentWakes, cloudSessionPending, hasCloudWake, isCloudSessionChild, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
+import { INBOX_CLOUD_START_WAIT_MS, cloudAgentLaunches, cloudAgentRunning, cloudAgentWakes, cloudSessionPending, hasCloudWake, isCloudSessionChild, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
 import { cloudCheckoutOf } from "./inbox-cloud-checkout";
 import { postCloudWebhook, type CloudPostResult } from "./inbox-cloud-post";
 import { defaultCloudSessionWakers, sendToCloudSession, type InboxCloudSessionSend, type InboxCloudSessionWakers } from "./inbox-cloud-session-wakers";
@@ -26,6 +26,7 @@ const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const POSTED = new Set(["started", "uncertain", "sending"]);
 const START_TIMEOUT_MS = 120_000;
+const START_WAIT_CHECK_MS = 60_000;
 /** The CLI starts up before it queues a message, which a webhook does not. */
 const SESSION_SEND_TIMEOUT_MS = 30_000;
 
@@ -167,6 +168,14 @@ export function createInboxCloudWake(options: {
     const launches = cloudAgentLaunches(agent, wakers);
     const target = launches ? sessionStartedFor(agent, threadId, thread.thread_name || thread.subject || "") : agent;
     const starts = !!target && isCloudSessionChild(target) && cloudSessionPending(target);
+    // A start that ran out of time may still have made this thread's session. Its messages wait for its first call.
+    if (starts && target.start_timed_out_at) {
+      for (const item of items) store.handover.giveBack(item.id, agent.session);
+      const next = Math.min(at + (options.retryMs ?? START_WAIT_CHECK_MS), Date.parse(target.start_timed_out_at) + INBOX_CLOUD_START_WAIT_MS);
+      lastWake.set(slot, 0);
+      for (const item of items) setWake(item, agent.session, { state: "held", name: target.name, preset: agent.preset, at: iso(at), next_at: iso(next) });
+      return next;
+    }
     // Read before the "sending" record, which says when the CLI will upload the folder: its `origin` is missing or not on GitHub.
     const { github, ...checkout } = starts ? cloudCheckoutOf(target.launch_root!) : { github: true };
     const starting: { starts?: true; uploads?: true } = launches && (!target || starts) ? { starts: true as const, ...(github ? {} : { uploads: true as const }) } : {};
@@ -191,7 +200,7 @@ export function createInboxCloudWake(options: {
           viaSession = { kind: "started", ...(started.run_url ? { run_url: started.run_url } : {}) };
         } else {
           // A start that ran out of time may have made a session. Its first call sends this start's reference and takes this agent.
-          if (started.kind === "timeout") agents.markEnded(target.session);
+          if (started.kind === "timeout") agents.startTimedOut(target.session);
           viaSession = started;
         }
       } catch (error) {
