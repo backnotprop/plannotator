@@ -887,7 +887,7 @@ export interface InboxDeliveryPresence {
    * yet, the session has not been seen able to take it mid-turn). Null when
    * no clock runs. Absent: never known.
    */
-  waitOf?(session: string, itemId: string): { since: string; autoSince: string | null } | null;
+  waitOf?(session: string, itemId: string): { since: string; autoSince: string | null; sendingSince?: string | null } | null;
   /**
    * Whether the Inbox's own wake for this session found it gone (a T3 thread T3 no longer has, a cloud agent no
    * longer paired): nothing will send it a reply later (`owedToAnother`). Absent: never.
@@ -3012,6 +3012,7 @@ export class InboxStore {
       return {
         waitingSince: clock?.since ?? item.wait_started_at ?? null,
         autoSince: clock?.autoSince ?? null,
+        sendingSince: clock?.sendingSince ?? null,
         nowBy: item.deliver_now_by ?? null,
         nowAt: item.deliver_now_at ?? null,
         intoTurn: item.delivery?.into_turn ?? null,
@@ -3022,6 +3023,8 @@ export class InboxStore {
     };
     const waitWire = (decision: InboxDeliveryDecision) => ({
       ...(decision.wait ? { waiting_since: decision.wait.since, steerable: decision.wait.steerable, auto_send_at: decision.wait.autoSendAt } : {}),
+      // Its "Sending" minute's start, so the window turns the row with the thread (rowWait).
+      ...(decision.wait?.sending ? { sending_since: decision.wait.sending.from } : {}),
       ...(decision.autoAfterMin !== undefined ? { auto_after_min: decision.autoAfterMin } : {}),
       ...(decision.turnEnded ? { turn_ended: true } : {}),
     });

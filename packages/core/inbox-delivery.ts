@@ -132,6 +132,11 @@ export interface InboxDeliveryInput {
    */
   autoSince?: string | null;
   /**
+   * Since when its session should take it now (the server's clock: seen idle, not held, Inbox on). Its "Sending"
+   * minute counts from the later of this, the wait's start and a Send now press. Absent: from the wait's start.
+   */
+  sendingSince?: string | null;
+  /**
    * Delivered after an automatic mark: whether it went into a running turn
    * (`delivery.into_turn`). False: it waited for the turn to end (the
    * session's own Ask question held it). Absent: not known.
@@ -196,7 +201,7 @@ export function inboxDeliveryState(input: InboxDeliveryInput): InboxDeliveryDeci
   if (connection?.inbox_off === true) return { state: "queued", reason: "inbox_off", ...no };
   // Pressed, and the session can take it now. While it cannot (its own Ask this session question holds
   // it), the item waits for the turn to end: it reads as queued.
-  if (input.sendingNow && !(connection?.busy === true && !connection.send_now)) return { ...sending(input, "sending_now", input.nowAt ?? input.waitingSince), ...no, ...auto };
+  if (input.sendingNow && !(connection?.busy === true && !connection.send_now)) return { ...sending(input, "sending_now"), ...no, ...auto };
   if (connection?.busy === true) {
     const since = input.waitingSince ?? null;
     return {
@@ -206,25 +211,30 @@ export function inboxDeliveryState(input: InboxDeliveryInput): InboxDeliveryDeci
       ...(since ? { wait: { since, steerable: connection.send_now, autoSendAt: inboxAutoSendAt(input) } } : {}),
     };
   }
-  if (connection?.busy === false) return { ...sending(input, "idle", input.waitingSince), ...no };
+  if (connection?.busy === false) return { ...sending(input, "idle"), ...no };
   return { state: "queued", reason: "next_turn", ...no };
 }
 
 /**
  * "Sending" with a clock: its session should take it now (idle, or Send now pressed). With the server's clock
- * (`waitingSince`; a Send now press counts from the press, `from`) it carries the wait, and past
- * `INBOX_SENDING_FOR_MS` it is queued: the line says "Undelivered N min · X has not taken it yet". No clock (an
- * older Inbox): Sending, as before.
+ * (`waitingSince`) it carries the wait, and past `INBOX_SENDING_FOR_MS` it is queued: the line says "Undelivered N
+ * min · X has not taken it yet". That minute (`from`) counts from the latest of the wait's start, the session turning
+ * idle (`sendingSince`: a reply that waited on a busy turn reads Sending for a minute after the turn ends) and a Send
+ * now press; "Undelivered N min" still counts the whole wait. No clock (an older Inbox): Sending, as before.
  */
-function sending(
-  input: InboxDeliveryInput,
-  reason: "idle" | "sending_now",
-  from: string | null | undefined,
-): Pick<InboxDeliveryDecision, "state" | "reason" | "wait"> {
+function sending(input: InboxDeliveryInput, reason: "idle" | "sending_now"): Pick<InboxDeliveryDecision, "state" | "reason" | "wait"> {
   const since = input.waitingSince ?? null;
+  const from = latestIso([since, input.sendingSince, reason === "sending_now" ? input.nowAt : null]);
   if (!since || !from) return { state: "sending", reason };
   const wait = { since, steerable: false, autoSendAt: null, sending: { from, now: reason === "sending_now" } };
   return { state: inboxNotTakenYet(wait, input.now ?? Date.now()) ? "queued" : "sending", reason, wait };
+}
+
+/** The latest of some ISO times (unreadable and missing ones skipped), as given; null when none. */
+function latestIso(times: (string | null | undefined)[]): string | null {
+  let best: string | null = null;
+  for (const time of times) if (time && Number.isFinite(Date.parse(time)) && (best === null || Date.parse(time) > Date.parse(best))) best = time;
+  return best;
 }
 
 /**
@@ -407,6 +417,11 @@ export interface InboxRowDelivery {
   steerable?: boolean;
   /** With `waiting_since`: when it goes into the running turn by itself; null when it will not. */
   auto_send_at?: string | null;
+  /**
+   * `reason: "idle"` or `"sending_now"` with `waiting_since`: since when it reads "Sending" (the session turned idle,
+   * or Send now was pressed); a minute later, not taken, the row reads "Undelivered N min". Absent from an older Inbox.
+   */
+  sending_since?: string;
   /** It went (or is going) into the running turn by itself, after this many whole minutes of waiting. */
   auto_after_min?: number;
   /** Delivered after an automatic mark, but when the turn ended (the session's own Ask question held it). */

@@ -112,13 +112,13 @@ export function useTakeBack(host: {
           lost: (answer) => {
             const has = deliveredRefusal(answer);
             setState((s) => (s?.id === id ? { ...s, busy: false, ...(has ? { line: takeBackRefusal(answer, name) } : {}) } : s));
-            if (has) void host.changed();
+            if (has) host.changed().catch(() => undefined);
           },
         });
       } else {
         setState({ id, busy: false, line: takeBackRefusal(error, name), note: null });
         // The agent has it: the delivery line under the reply still says what it said before; read the thread again.
-        if (deliveredRefusal(error)) void host.changed();
+        if (deliveredRefusal(error)) host.changed().catch(() => undefined);
       }
     }
   };

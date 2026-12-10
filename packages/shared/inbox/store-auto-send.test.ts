@@ -203,13 +203,15 @@ describe("the row's delivery while it waits on a busy session", () => {
     const c = clocks();
     const busy = { busy: true as boolean | null, send_now: true };
     const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+    // When the server saw the session turn idle (its clock's `sendingSince`); null while busy.
+    let idleAt: number | null = null;
     store.setDeliveryPresence({
       connection: () => busy,
       askerLive: () => true,
       autoSendAfterMs: AFTER,
       waitOf: (_session, id) => {
         const k = c.clockOf(id);
-        return k ? { since: iso(k.since)!, autoSince: iso(k.autoSince) } : null;
+        return k ? { since: iso(k.since)!, autoSince: iso(k.autoSince), sendingSince: iso(idleAt) } : null;
       },
     });
     const reply = store.sendReply(asked.id, { words: "Parquet.", idempotency_key: "k1" }).reply!;
@@ -230,14 +232,19 @@ describe("the row's delivery while it waits on a busy session", () => {
     // Its connection cannot take it mid-turn: grey, and it will not go in by itself.
     busy.send_now = false;
     expect(store.listRow(asked.id)!.delivery).toMatchObject({ send_now: false, steerable: false, auto_send_at: null, waiting_since: iso(started) });
-    // Idle, and it still waits (the owner's report, 2026-12-10): the same clock, and past a minute queued, never
-    // "Sending" for good; grey, and it does not go in by itself.
+    // The turn ends: Sending, as before, for a minute from then (not from the start of its 3-minute wait).
     busy.busy = false;
+    idleAt = clock.now;
+    expect(store.listRow(asked.id)!.delivery).toMatchObject({ state: "sending", reason: "idle", send_now: false, waiting_since: iso(started), sending_since: iso(idleAt) });
+    // Not taken a minute later (the owner's report, 2026-12-10): queued, never "Sending" for good; the whole wait's
+    // clock, grey, and it does not go in by itself.
+    clock.now += 60_000;
     expect(store.listRow(asked.id)!.delivery).toMatchObject({ state: "queued", reason: "idle", send_now: false, waiting_since: iso(started), steerable: false, auto_send_at: null });
 
     busy.busy = true;
     busy.send_now = true;
-    clock.now += 2 * 60_000;
+    idleAt = null;
+    clock.now += 60_000;
     store.autoSendDue("ses_a", { afterMs: AFTER, clockOf: c.clockOf });
     expect(store.listRow(asked.id)!.delivery).toMatchObject({ state: "sending", reason: "sending_now", auto_after_min: 5 });
     clock.now += 30_000;

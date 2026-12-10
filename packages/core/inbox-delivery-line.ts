@@ -50,7 +50,7 @@ export interface RecipientConnection {
    * when each waits on the busy session, and since when it may go in by
    * itself (null: not yet). Absent from an older Inbox.
    */
-  waits?: Record<string, { since: string; auto_since: string | null }>;
+  waits?: Record<string, { since: string; auto_since: string | null; sending_since?: string | null }>;
   /**
    * Items that may not have reached this session (a Codex thread whose
    * `codex queue` call ran out of time): their line says saved, not queued.
@@ -88,11 +88,12 @@ export function waitInputs(
     delivery?: unknown;
     taken_back_at?: string | null;
   },
-): Pick<DeliveryLineInput, 'waitingSince' | 'autoSince' | 'nowBy' | 'nowAt' | 'intoTurn' | 'waitsOnT3'> {
+): Pick<DeliveryLineInput, 'waitingSince' | 'autoSince' | 'sendingSince' | 'nowBy' | 'nowAt' | 'intoTurn' | 'waitsOnT3'> {
   const clock = connection?.waits?.[itemId];
   return {
     waitingSince: clock?.since ?? item.wait_started_at ?? null,
     autoSince: clock?.auto_since ?? null,
+    sendingSince: clock?.sending_since ?? null,
     nowBy: item.deliver_now_by ?? null,
     nowAt: item.deliver_now_at ?? null,
     intoTurn: item.into_turn ?? null,
@@ -309,6 +310,8 @@ export interface DeliveryLineInput {
   waitingSince?: string | null;
   /** When the clock toward going in by itself started (the server's); null: it does not go in by itself yet. */
   autoSince?: string | null;
+  /** Since when its session should take it now (the server's clock); its "Sending" minute counts from then at the earliest. */
+  sendingSince?: string | null;
   /** Delivered after the Inbox's own mark: whether it went into the running turn (`delivery.into_turn`). */
   intoTurn?: boolean | null;
   /** Override the connection's wait before it goes in by itself (null: never, e.g. a 👍 note while they wait for the turn). */
@@ -335,6 +338,7 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
     connection: input.connection,
     waitingSince: input.waitingSince ?? null,
     autoSince: input.autoSince ?? null,
+    sendingSince: input.sendingSince ?? null,
     intoTurn: input.intoTurn ?? null,
     nowBy: input.nowBy ?? null,
     nowAt: input.nowAt ?? null,

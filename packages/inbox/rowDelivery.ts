@@ -48,7 +48,8 @@ export function rowWait(d: InboxRowDelivery | null | undefined, now?: number): N
   if (!d?.waiting_since) return null;
   if (d.reason === 'working') return { since: d.waiting_since, steerable: d.steerable === true, autoSendAt: d.auto_send_at ?? null };
   if (d.reason !== 'idle' && d.reason !== 'sending_now') return null;
-  const wait = { since: d.waiting_since, steerable: false, autoSendAt: null, sending: { from: d.waiting_since, now: d.reason === 'sending_now' } };
+  // Its "Sending" minute counts from the session turning idle or the Send now press (`sending_since`), as the thread's.
+  const wait = { since: d.waiting_since, steerable: false, autoSendAt: null, sending: { from: d.sending_since ?? d.waiting_since, now: d.reason === 'sending_now' } };
   return now === undefined || inboxNotTakenYet(wait, now) ? wait : null;
 }
 

@@ -124,15 +124,18 @@ const settle = (ms = 20) =>
 let thread = threadOf();
 let outbox: ReadonlyMap<string, OutboxView> = new Map();
 let changed = 0;
+/** The thread's re-read fails (the list read is refused). */
+let changedFails = false;
 const draw = () => (
   <div className="pn-inbox">
-    <ThreadPane thread={thread} machine={LAPTOP} outbox={threadOutbox(outbox, thread)} outboxAll={outbox} sent={{ at: '2026-11-20T10:20:00.000Z', checked_at: null }} onQuestions={() => {}} onChanged={async () => void (changed += 1)} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} onToast={(next) => void (next && toasts.push(next))} />
+    <ThreadPane thread={thread} machine={LAPTOP} outbox={threadOutbox(outbox, thread)} outboxAll={outbox} sent={{ at: '2026-11-20T10:20:00.000Z', checked_at: null }} onQuestions={() => {}} onChanged={async () => { changed += 1; if (changedFails) throw new Error('offline'); }} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} onToast={(next) => void (next && toasts.push(next))} />
   </div>
 );
 async function mount(value = threadOf()) {
   thread = value;
   outbox = new Map();
   changed = 0;
+  changedFails = false;
   host = document.createElement('div');
   document.body.appendChild(host);
   await act(async () => {
@@ -413,6 +416,26 @@ test.skipIf(!hasDom)("a reply's Send now held: its Take back busy too (a press s
   await redraw();
   expect(disabled('[data-take-back]')).toBe(false);
   expect(disabled('[data-send-now]')).toBe(false);
+});
+
+// A held Send now that Laptop refused because its session already took the reply: no "Not delivered", the thread read
+// again; when that read fails too, the refusal's own words, never nothing.
+test.skipIf(!hasDom)('Send now refused on Laptop because it was already delivered: read again; that read failing, its words', async () => {
+  for (const fails of [false, true]) {
+    heldRoutes.set('/send-now', 'ks');
+    await mount();
+    changedFails = fails;
+    await click('[data-send-now]');
+    const before = changed;
+    const refused = entry('ks', 'refused', `messages/${REPLY}/send-now`);
+    outbox = new Map([['ks', { ...refused, answer: { error: 'That session already took this.', code: 'already_delivered' } }]]);
+    await redraw();
+    expect(changed).toBe(before + 1);
+    expect(having('.ib-error, .ib-delivered, [role="alert"]', 'Not delivered').length).toBe(0);
+    expect(errorWith('That session already took this')).toBe(fails ? 1 : 0);
+    act(() => root?.unmount());
+    host?.remove();
+  }
 });
 
 // ---- A hand-off's Undo ---------------------------------------------------------------------------------------------

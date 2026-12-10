@@ -252,6 +252,9 @@ describe('held answers', () => {
     // Any other refusal of a take-back still says why.
     const other = outbox('k5', 'messages/msg_1/take-back', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'Only a message of words and files can be taken back.', code: 'cannot_take_back' } });
     expect(outboxLine(other, online)!.text).toBe('Not delivered: Only a message of words and files can be taken back.');
+    // Another write refused with the same code (Send to another session, the target session already took it) keeps its notice.
+    const moved = outbox('k6', 'messages/msg_1/to', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'That session already took this message.', code: 'already_delivered' } });
+    expect(outboxLine(moved, online)!.text).toBe('Not delivered: That session already took this message.');
   });
 
   test('a pick refused because the question changed reads the approved line, by its code; any other code keeps its words', () => {

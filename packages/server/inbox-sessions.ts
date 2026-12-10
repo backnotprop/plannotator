@@ -167,10 +167,11 @@ export interface InboxRecipientConnection {
    * The items waiting on this session, by id: since when it waits on the
    * session, busy or idle (`since`, the "Undelivered N min"), and since when it may go
    * in by itself (`auto_since`: the first time the session was seen busy with
-   * Send now possible; null until then). Kept in memory: the session going
-   * away or an Inbox restart starts the clock again. Additive.
+   * Send now possible; null until then), and since when the session should take
+   * it now (`sending_since`: seen idle, not held, Inbox on; null while not).
+   * Kept in memory: the session going away or an Inbox restart starts the clock again. Additive.
    */
-  waits: Record<string, { since: string; auto_since: string | null }>;
+  waits: Record<string, { since: string; auto_since: string | null; sending_since?: string | null }>;
   /**
    * An agy CLI conversation that has not handed its agent API over: the
    * command its agent runs once (`plannotator inbox antigravity`). The line
@@ -183,7 +184,15 @@ export interface InboxRecipientConnection {
 interface WaitClock {
   since: number;
   autoSince: number | null;
+  /**
+   * Since when its session should take it now (seen idle, not held, Inbox on; null while not): a reply that waited
+   * on a busy turn reads "Sending" for a minute from the turn's end, not from the start of its whole wait.
+   */
+  sendingSince: number | null;
 }
+
+/** Its session should take a waiting item now: idle, not held, Inbox on. */
+const takesNow = (entry: Pick<SeenSession, "busy" | "held" | "inboxOff">): boolean => entry.busy === false && entry.held !== true && entry.inboxOff !== true;
 
 interface SeenSession {
   host: string;
@@ -629,8 +638,9 @@ export function createInboxLiveSessions(options: {
     if (entry.busy !== null) {
       for (const item of pending) {
         clocks ??= new Map();
-        const clock = clocks.get(item.id) ?? { since: t, autoSince: null };
+        const clock = clocks.get(item.id) ?? { since: t, autoSince: null, sendingSince: null };
         if (clock.autoSince === null && entry.busy && entry.sendNow) clock.autoSince = t;
+        clock.sendingSince = takesNow(entry) ? (clock.sendingSince ?? t) : null;
         clocks.set(item.id, clock);
       }
     }
@@ -646,9 +656,9 @@ export function createInboxLiveSessions(options: {
   /** The clock of an item waiting on `session` (ms), or null. */
   const waitClockOf = (session: string, itemId: string): WaitClock | null => waits.get(standInOf(session)?.session ?? session)?.get(itemId) ?? null;
   /** The same, as the rows read it (ISO). */
-  const waitOf = (session: string, itemId: string): { since: string; autoSince: string | null } | null => {
+  const waitOf = (session: string, itemId: string): { since: string; autoSince: string | null; sendingSince: string | null } | null => {
     const clock = waitClockOf(session, itemId);
-    return clock ? { since: iso(clock.since), autoSince: clock.autoSince === null ? null : iso(clock.autoSince) } : null;
+    return clock ? { since: iso(clock.since), autoSince: clock.autoSince === null ? null : iso(clock.autoSince), sendingSince: clock.sendingSince === null ? null : iso(clock.sendingSince) } : null;
   };
   /**
    * Whether an item the Inbox marked to go in by itself at `markedAt` went
@@ -1359,7 +1369,7 @@ export function createInboxLiveSessions(options: {
       waits: Object.fromEntries(
         [...(waits.get(session) ?? new Map<string, WaitClock>())].map(([id, clock]) => [
           id,
-          { since: iso(clock.since), auto_since: clock.autoSince === null ? null : iso(clock.autoSince) },
+          { since: iso(clock.since), auto_since: clock.autoSince === null ? null : iso(clock.autoSince), sending_since: clock.sendingSince === null ? null : iso(clock.sendingSince) },
         ]),
       ),
       ...uncertainOf(session),
@@ -1419,8 +1429,8 @@ export function createInboxLiveSessions(options: {
       const recent = entry.holding > 0 || t - entry.lastSeen <= INBOX_ASKER_GRACE_MS;
       if (!recent) continue;
       const clocks = waits.get(id);
-      // `o`: how many have waited past INBOX_SENDING_FOR_MS, so a row that read Sending turns queued when one does.
-      const clocked = clocks ? `w${clocks.size}a${[...clocks.values()].filter((clock) => clock.autoSince !== null).length}o${[...clocks.values()].filter((clock) => t - clock.since >= INBOX_SENDING_FOR_MS).length}` : "";
+      // `o`: how many its session has not taken in INBOX_SENDING_FOR_MS, so a row that read Sending turns queued when one does.
+      const clocked = clocks ? `w${clocks.size}a${[...clocks.values()].filter((clock) => clock.autoSince !== null).length}o${[...clocks.values()].filter((clock) => clock.sendingSince !== null && t - clock.sendingSince >= INBOX_SENDING_FOR_MS).length}` : "";
       parts.push(`${id}:${isLive(entry) ? 1 : 0}${entry.busy === null ? "n" : entry.busy ? "b" : "i"}${entry.sendNow ? "s" : ""}${entry.held ? "h" : ""}${entry.inboxOff ? "o" : ""}${clocked}`);
     }
     for (const [id, entry] of mcpSeen) {

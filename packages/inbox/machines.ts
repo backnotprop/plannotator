@@ -284,9 +284,10 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
     case 'refused': {
       // A question that changed meanwhile: the approved line, never the refusal's key or revision (by its code).
       if (questionChanged(entry)) return { tone: 'failed', text: QUESTION_CHANGED_WORDS };
-      // Refused because the agent there already has it (a Take back, a Send now): it was delivered, so no failure.
+      // A Take back or Send now refused because the agent there already has it: it was delivered, so no failure.
       // The thread, read again, says Delivered (the owner's report, 2026-12-10: "Not delivered: The agent already has this message.").
-      if (deliveredRefusal(entry.answer)) return null;
+      // Any other write refused with those codes (a move to another session) keeps its words.
+      if (deliveredRefusal(entry.answer) && /^messages\/[^/]+\/(take-back|send-now)$/.test(entry.route)) return null;
       const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
       return { tone: 'failed', text: `Not delivered: ${typeof why === 'string' && why ? why.replace(/\.$/, '') : `${name} refused it`}.` };
     }
