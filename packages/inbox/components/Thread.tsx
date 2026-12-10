@@ -199,7 +199,7 @@ import { usePhoneFootFit } from '../thread/phoneFootFit';
 import { clearPhoneHead, fitPhoneHead } from '../headFit';
 import { useInboxTypeKey } from '../inboxFont';
 import { openCounts, openQuestionsShown, reaskItemLabel,skipToggledAnswer, threadOpenActions, threadOpenQuestions, type OpenQuestion } from '../openQuestions';
-import { newUuid } from '../uuid';
+import { newUuid } from '../uuid'; import { usePlanShare, type PlanSendMark } from '../plan/planShare'; import { planHoldsFiles } from '../plan/planModel';
 import { ShortcutHint, useShortcutAria, useShortcutHintShown, withShortcut } from '../shortcuts/hint';
 import { lastInput, traversedJustNow } from '../lastInput';
 import { bareKeyAllowed, inOverlay, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
@@ -1219,7 +1219,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   /** Counts the Sends that started posting: a Send that waited for the ended check goes only if none started meanwhile. */
   const sendStarts = useRef(0);
   /** The newest render's `send`: a Send that waited for the ended check goes on with the state of now, not of the press. */
-  const latestSend = useRef<(options?: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> }) => Promise<void>>(async () => {});
+  const latestSend = useRef<(options?: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark }) => Promise<void>>(async () => {});
   /** What the route choice is for: a reply, or a Re-ask (the same choice, its own words). */
   const [routeFor, setRouteFor] = useState<'reply' | 'reask'>('reply');
   const reaskRef = useRef<HTMLButtonElement>(null);
@@ -2891,7 +2891,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
    * the person must read in the thread first (a replaced pick's guard, where an ended session's reply goes)
    * takes them there, on the device's route.
    */
-  const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> } = {}): Promise<void> => {
+  const send = async (options: { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string>; plan?: PlanSendMark } = {}): Promise<void> => {
     const byChord = sentByChord.current;
     sentByChord.current = false;
     if (sending || voice.busy || voice.others.busyNow() || checkingEnded.current) return;
@@ -3224,7 +3224,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           ...(files.length > 0 ? { uploads: files } : {}),
           // The message the words answer (approval "inbox-reply-quote") rides the reply that carries them.
           ...(last && sendQuote && words.trim() !== '' ? { quote: sendQuote } : {}),
-          ...(tags.length > 0 ? { tags } : {}),
+          ...(tags.length > 0 ? { tags } : {}), ...(options.plan?.message_id === target.message.id ? { plan: { outcome: options.plan.outcome } } : {}), // a plan card's Send back / Start anyway rides the reply to its message
           // The reply that carries the box's words: their draft goes with the Send (that draft, or one holding exactly these words when the `updated_at` they were saved as is not known here).
           ...(last && sendClears ? { clear_draft: draftSavedAs ?? '' } : {}),
           // Only a message an ended session of this Send asked goes to the session picked; an answer to a live session's message still goes to that session. The words aimed with the pill at a session that never wrote here go to it alone.
@@ -4415,7 +4415,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const tryPrototype = (messageId: string, key: string) => setProto({ messageId, key });
   const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick, markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote };
   const acts = useRef(newest);
-  acts.current = newest;
+  acts.current = newest; usePlanShare(thread.thread_id, { messages: thread.messages, files: attachments, records, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, start: (id) => sendReply.mutateAsync({ messageId: id, input: { idempotency_key: newUuid(), words: '', questions: [], plan: { outcome: 'start' } }, shown: thread }).then(() => onChanged()), sendWith: (id, outcome) => latestSend.current({ plan: { message_id: id, outcome } }), change: (m) => acts.current.replyToMessage(m) }); // plan/planShare.ts: the plan cards' thread
   // A diagram's part quoted into the reply box (ask/diagramPartActions.tsx): ↩ with those words, where ↩ shows (MessageHead).
   useDiagramQuoteHost((id) => thread.messages.some((m) => m.id === id && liveMessage(m)), (id, words) => { const m = thread.messages.find((x) => x.id === id); if (m) acts.current.replyToMessage(m, words); });
   const reactApi = useMessageReactApi({ thread, onAck, agentOf: (m) => messageAuthorName(m), liveOf: liveMessage, reply: (m) => acts.current.replyToMessage(m), onToast, onChanged, announce });
@@ -5000,7 +5000,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     onSide={onSide} />
                 )}
                 {/* An agent's files, and the person's own (compose): the same tiles and viewers. */}
-                {(message.attachments?.length ?? 0) > 0 && (
+                {(message.attachments?.length ?? 0) > 0 && !planHoldsFiles(message) && (
                   <AttachmentTiles
                     attachments={attachments.filter((a) => a.message_id === message.id)}
                     annotationCounts={countsByPath}

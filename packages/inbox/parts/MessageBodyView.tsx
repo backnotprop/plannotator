@@ -14,6 +14,8 @@ import { ReviewAnchorLine } from '../components/ReviewAnchorLine';
 import type { MessageActsRef } from './messageActs';
 import { farChangeMessage } from '../scheduled/farLinks';
 import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
+import { planCardFor } from '../plan/PlanCard';
+import { hasPlanBlock } from '../plan/planModel';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
 import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
@@ -132,6 +134,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
           return old.length > 0 ? <ReplacesLine old={old} onJump={(target) => acts.current.jumpTo(target)} /> : null;
         }}
         renderRunBlock={isAgent && hasRunBlocks(message.body) ? (block) => runBlockFor(message, block, d.name) : undefined}
+        renderPlan={isAgent && !d.only && hasPlanBlock(message.body) ? (block) => planCardFor(message, block, d.live) : undefined}
         renderActions={
           isAgent && (message.actions?.length ?? 0) > 0
             ? {

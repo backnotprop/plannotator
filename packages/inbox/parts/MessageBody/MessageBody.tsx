@@ -42,6 +42,7 @@ import { useMentionLink } from '../../mentionLinks';
 import { useCommentPictures } from '../../commentPictures';
 import { LocalLinkMatchContext } from '@plannotator/ui/components/LocalLinkContext';
 import { threadRefLinkMatch } from '../../threadRefs/text';
+import { isPlanBlock } from '../../plan/PlanCard';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -65,6 +66,7 @@ export function MessageBody({
   renderReplacesLine,
   renderActions,
   renderRunBlock,
+  renderPlan,
   comments,
   sentAnswers,
   sentActions,
@@ -116,7 +118,7 @@ export function MessageBody({
   useLinkedReadsRev();
   const codeHovers = openInFiles && readsServedFor(message.id);
   const { tagLabels, tagHosts, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
-  const { renderFooter, acceptBehavior, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
+  const { renderFooter, acceptBehavior, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
   const pictures = useCommentPictures();
   const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate } = useBodyComments({ comments, message, blocks, onPick, pictures });
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
@@ -259,7 +261,9 @@ export function MessageBody({
         questionAcceptBehavior={acceptBehavior}
         renderQuestionCard={renderReplacedCard ? questionCard : undefined}
         renderQuestionBelowPrompt={renderReplacesLine ? belowPrompt : undefined}
-        renderDirectiveBlock={renderActions || renderRunBlock || noteBlocks.length > 0 ? directiveBlock : undefined}
+        renderDirectiveBlock={renderActions || renderRunBlock || renderPlan || noteBlocks.length > 0 ? directiveBlock : undefined}
+        // A plan's steps take comments like the message's other words (the card marks its own chrome excluded).
+        directiveBlockTextComments={renderPlan ? isPlanBlock : undefined}
       />
       )}
       {/* Right after the words: the chips' buttons come in the words' order, before the names on the skills line. */}

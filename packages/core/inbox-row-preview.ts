@@ -15,6 +15,7 @@
 import { answerWords, cleanInline, cutAtWord, firstWords, replyWords } from './inbox-folding';
 import type { InboxMessage, InboxQuestion } from './inbox-types';
 import { skillReactionText } from './inbox-skill-reaction';
+import { parseInboxPlanBlock } from './inbox-plan-block';
 
 /** The longest the row's line is (characters, before its "…"): two lines of a three-line row, one wide row. */
 export const INBOX_ROW_PREVIEW_MAX = 160;
@@ -75,6 +76,9 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
   const questions = (input.questions ?? []).filter(live);
   const asking = questions.filter((q) => q.kind !== 'action' && (q.state === 'open' || q.state === 'picked'));
   if (asking.length > 0) return cut(`Asked: ${plain(asking[0]!.prompt)}`);
+  // A plan to start (`:::plan`): "Plan: <the plan in one sentence>".
+  const plan = parseInboxPlanBlock(message.body);
+  if (plan) return cut(`Plan: ${plain(plan.summary ?? plan.steps[0]!.title)}`);
   const words = wordsOf();
   if (words) return words;
   const todo = questions.find((q) => q.kind === 'action' && q.state === 'open');

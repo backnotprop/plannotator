@@ -1,0 +1,59 @@
+/* A plan an agent proposes (plan/PlanCard.tsx): the Swarm plan's frame (swarm/swarmPlan.css: band, summary, foot), its
+   files as compact tiles, its numbered steps with their detail, and a foot that says what the person can do. No left
+   accents, no outlined rows, no inset wells: the tiles are the Inbox's file tiles, small. */
+.ib-pc { margin: 4px 0 2px; }
+.ib-pc .ib-swarm-plan { margin: 0; }
+.ib-plan-card .ib-sp-status [data-plan-card-focus]:focus { outline: none; }
+.ib-plan-card .ib-sp-status [data-plan-card-focus]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+
+/* ── Files: sized to their words, side by side, wrapping; two per row on a narrow card ── */
+.ib-pc-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 16px 0; }
+.ib-pc-file { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; padding: 7px 14px 7px 8px; border: 0; border-radius: 10px;
+  background: var(--card); box-shadow: 0 0 0 1px var(--border); color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
+.ib-pc-file:disabled { cursor: default; }
+@media (hover: hover) { .ib-pc-file:not(:disabled):hover { background: color-mix(in oklch, var(--muted) 55%, var(--card)); } }
+.ib-pc-file[aria-current="true"] { background: color-mix(in oklch, var(--primary) 9%, var(--card)); }
+.pn-inbox .ib-pc-file:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-pc-fi { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 7px; overflow: hidden;
+  background: var(--muted); color: var(--muted-foreground); }
+.ib-pc-file[data-plan-full] .ib-pc-fi { color: oklch(0.45 0.15 285); }
+:root:not(.light) .ib-pc-file[data-plan-full] .ib-pc-fi { color: oklch(0.82 0.09 285); }
+.ib-pc-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ib-pc-ft { display: flex; flex-direction: column; min-width: 0; }
+.ib-pc-fn { min-width: 0; overflow: hidden; font-size: var(--ib-fs-14, 14px); font-weight: 600; line-height: 1.35; white-space: nowrap; }
+.ib-pc-fl { overflow: hidden; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.35; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Steps: the number, the title, its detail in the message's own markdown ── */
+.ib-pc-steps { margin: 6px 0 0; padding: 4px 16px 10px; list-style: none; }
+.ib-pc-step { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: baseline; margin: 0; padding: 7px 0; }
+.ib-pc-step::before, .ib-pc-step::marker { content: none; }
+.ib-pc-n { font-size: var(--ib-fs-14, 14px); font-weight: 600; line-height: 1.45; color: oklch(0.5 0.14 285); }
+:root:not(.light) .ib-pc-n { color: oklch(0.78 0.1 285); }
+.ib-pc-title { font-size: var(--ib-fs-14, 14px); font-weight: 600; line-height: 1.45; color: var(--foreground); overflow-wrap: anywhere; }
+.ib-pc-detail { margin-top: 2px; font-size: var(--ib-fs-14, 14px); line-height: 1.5; color: var(--muted-foreground); }
+/* The detail's renderer is the message's; its outer spacing is the step's. */
+.ib-pc-detail article, .ib-pc-detail .viewer-content, .ib-pc-detail > div { padding: 0 !important; margin: 0 !important; max-width: none !important; box-shadow: none !important; background: none !important; border: 0 !important; }
+.ib-pc-detail p { margin: 0; color: inherit; }
+.ib-pc-detail [data-block-id] + [data-block-id] { margin-top: 8px; }
+
+/* ── Foot: a hint (or where the comments are), the quiet choice, the primary one ── */
+.ib-pc-foot { align-items: center; gap: 6px; padding: 8px 10px 8px 16px; }
+.ib-pc-hint { display: inline-flex; align-items: center; gap: 7px; min-width: 0; margin-right: auto; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-pc-where { color: var(--foreground); }
+.ib-pc-where svg { flex: none; color: oklch(0.66 0.16 55); }
+.ib-pc-quiet { justify-content: flex-start; padding: 10px 16px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+
+/* ── A version the agent replaced: one line in the band's look, opened on a press ── */
+.ib-pc-fold.ib-sp-band { display: flex; align-items: center; width: 100%; margin: 4px 0 2px; border: 0; border-radius: 12px; font: inherit; text-align: left; cursor: pointer;
+  box-shadow: 0 0 0 1px color-mix(in oklch, oklch(0.62 0.13 285) 30%, var(--border)); }
+.ib-pc-fold > svg:last-child { margin-left: auto; opacity: 0.7; }
+.pn-inbox .ib-pc-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* A narrow card (a phone, a narrow pane): two tiles a row, names cut in the middle; the hint goes, the buttons stay. */
+@container (max-width: 520px) {
+  .ib-pc-file { flex: 1 1 calc(50% - 4px); }
+  .ib-pc-foot { flex-wrap: wrap; }
+  .ib-pc-foot > .ib-pc-hint:not(.ib-pc-where) { display: none; }
+  .ib-pc-foot > .ib-pc-where { flex-basis: 100%; margin-bottom: 2px; }
+  .ib-pc-foot > .ib-btn:first-of-type { margin-left: auto; }
+}
