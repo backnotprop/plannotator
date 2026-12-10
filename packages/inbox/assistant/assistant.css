@@ -2,7 +2,26 @@
    card, which already draws the line between rows, so the foot's own rule and gap go. */
 [data-assistant-runs-as] .st-foot { margin: 0 -6px; padding-top: 0; border-top: 0; }
 
-/* The assistant's mark (AssistantMark.tsx): a picture that fills its box, as an agent's mark does. */
-.ib-amk { flex: none; display: block; }
+/* The assistant's mark (AssistantMark.tsx): the face picture with a rainbow band over it, blended by colour, masked to
+   the face's outline. The band is twice the mark's width and holds the spectrum twice, so sliding it by half its
+   width loops with no seam. Only `transform` moves (composited); the wrapper and the picture never change. */
+.ib-amk { position: relative; display: block; flex: none; overflow: hidden; isolation: isolate; mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; }
+.ib-amk > img { display: block; width: 100%; height: 100%; }
+.ib-amk-wave { position: absolute; top: -25%; left: 0; width: 200%; height: 150%; mix-blend-mode: color; animation: ib-amk-flow 7s linear infinite; }
+.ib-amk-band {
+  display: block; width: 100%; height: 100%;
+  background: linear-gradient(105deg, #ff3b3b, #ff9f1a, #ffe11a, #3ddc5a, #1ac8ff, #4b5bff, #b44bff, #ff3b3b, #ff9f1a, #ffe11a, #3ddc5a, #1ac8ff, #4b5bff, #b44bff, #ff3b3b);
+  animation: ib-amk-sway 3.5s ease-in-out infinite alternate;
+}
+@keyframes ib-amk-flow { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@keyframes ib-amk-sway { from { transform: translateY(-12%); } to { transform: translateY(12%); } }
+.ib-amk[data-paused] .ib-amk-wave, .ib-amk[data-paused] .ib-amk-band { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .ib-amk-wave, .ib-amk-band { animation: none; }
+}
+/* The line on a thread it placed (RoutedLine.tsx): the mark stays in front of the first line however long the why is
+   (`.ib-tmeta` wraps its children, which put a long why under the mark). */
+.ib-tmeta[data-routed-by] { flex-wrap: nowrap; align-items: flex-start; }
+.ib-tmeta[data-routed-by] > .ib-amk { margin-top: 1px; }
+.ib-tmeta[data-routed-by] > .ib-routed-why { flex: 1 1 auto; min-width: 0; white-space: normal; }
 .ib-sgroup > h2.ib-assistant-h { display: flex; align-items: center; gap: 6px; }
-.ib-sheet-mark > .ib-amk { width: 20px; height: 20px; }

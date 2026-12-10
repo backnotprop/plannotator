@@ -26,7 +26,7 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-/** App: the settings read's switch (`experimental.assistant`, present only while on). */
+/** App: the settings read's Experimental switch (`experimental.assistant`, `{ on, env }`; absent from an older Inbox). */
 export function useAssistantSwitchFromSettings(settings: Pick<SettingsModel, 'experimental'> | null): void {
   const next = (settings?.experimental as { assistant?: { on?: boolean } } | null | undefined)?.assistant?.on === true;
   useEffect(() => {

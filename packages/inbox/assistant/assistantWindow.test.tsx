@@ -16,6 +16,7 @@ const { RoutedLine } = (hasDom ? await import('./RoutedLine') : {}) as typeof im
 const { ToPicker } = (hasDom ? await import('../compose/ToPicker') : {}) as typeof import('../compose/ToPicker');
 const { HERE } = (hasDom ? await import('../compose/toMachines') : {}) as typeof import('../compose/toMachines');
 const { AssistantSwitchRow } = (hasDom ? await import('./AssistantSwitchRow') : {}) as typeof import('./AssistantSwitchRow');
+const { AssistantMark } = (hasDom ? await import('./AssistantMark') : {}) as typeof import('./AssistantMark');
 const { experimentalOfFrame } = (hasDom ? await import('../capabilities') : {}) as typeof import('../capabilities');
 
 let root: Root | null = null;
@@ -219,4 +220,30 @@ test.skipIf(!hasDom)('PLANNOTATOR_EXPERIMENTAL decides: the row is locked and sa
 test.skipIf(!hasDom)("another window's flip reaches this one: the capabilities frame keeps the assistant's switch", () => {
   expect(experimentalOfFrame({ decision_mode: { on: true, env: null }, assistant: { on: true, env: null } })?.assistant).toEqual({ on: true, env: null });
   expect(experimentalOfFrame({ decision_mode: { on: true, env: null }, assistant: { on: false, env: null } })?.assistant).toEqual({ on: false, env: null });
+});
+
+test.skipIf(!hasDom)('the moving mark pauses while it is off screen, and moves again once it is back', async () => {
+  const realIO = globalThis.IntersectionObserver;
+  let tellSeen: ((seen: boolean) => void) | null = null;
+  globalThis.IntersectionObserver = class {
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+      tellSeen = (seen) => callback([{ isIntersecting: seen }]);
+    }
+    observe() {}
+    disconnect() {}
+  } as unknown as typeof IntersectionObserver;
+  try {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<AssistantMark />));
+    const mark = host.querySelector('[data-assistant-mark]')!;
+    expect(mark.hasAttribute('data-paused')).toBe(false);
+    await act(async () => tellSeen!(false));
+    expect(mark.hasAttribute('data-paused')).toBe(true);
+    await act(async () => tellSeen!(true));
+    expect(mark.hasAttribute('data-paused')).toBe(false);
+  } finally {
+    globalThis.IntersectionObserver = realIO;
+  }
 });

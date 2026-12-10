@@ -312,6 +312,8 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
    */
   type NotesOut = { launchId?: string; timer?: ReturnType<typeof setTimeout>; off?: boolean };
   let notesOut: NotesOut | null = null;
+  /** The Experimental switch as `switched` last saw it (from the start): only a change starts or stops a run. */
+  let switchWas = deps.on();
   const endNotesRun = (out: NotesOut) => {
     if (notesOut === out) notesOut = null;
     clearTimeout(out.timer);
@@ -387,7 +389,11 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
      * still waiting on a run goes to the person now, its run stopped, so no run is left behind.
      */
     switched() {
-      if (deps.on()) {
+      // Only a change: the same switch saved again (`assistant: true` while on) starts and stops nothing.
+      const now = deps.on();
+      if (now === switchWas) return;
+      switchWas = now;
+      if (now) {
         if (!settings().agent) return;
         ensureWorkspace();
         void notesRun();

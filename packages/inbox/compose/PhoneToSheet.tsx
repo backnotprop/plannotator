@@ -155,7 +155,7 @@ export function PhoneToSheet({
               id={optionId(assistantIndex)}
               lead={
                 <span className="ib-sheet-mark">
-                  <AssistantMark size={20} />
+                  <AssistantMark size={17} />
                 </span>
               }
               title="Inbox assistant"

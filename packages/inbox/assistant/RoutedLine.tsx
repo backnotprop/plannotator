@@ -11,7 +11,7 @@ export function RoutedLine({ messages }: { messages: readonly InboxMessageWire[]
   return (
     <div className="ib-tmeta" data-routed-by={routed.placed ? 'placed' : 'waiting'}>
       <AssistantMark />
-      <span style={{ whiteSpace: 'normal' }}>
+      <span className="ib-routed-why">
         {routed.placed ? 'Sent here by Inbox assistant: ' : 'Inbox assistant could not place this. '}
         <bdi>{routed.why}</bdi>
       </span>

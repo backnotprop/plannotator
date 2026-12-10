@@ -4774,7 +4774,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       superThreads?.changed();
       scheduled.sync();
     }
-    // The Inbox assistant turned off: its background runs stop (inbox-assistant-router.ts `switched`).
+    // The Inbox assistant turned on or off (`switched` acts only on a change, as `gridWas` here): off stops its runs.
     if (change.assistant !== undefined) assistant.switched();
     // Grid turned on or off: the linked machines are asked again with or without Grid's fields and looks.
     if (gridOn() !== gridWas) machines?.gridChanged();
