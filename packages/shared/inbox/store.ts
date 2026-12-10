@@ -1148,6 +1148,8 @@ export class InboxStore {
    * none of the thread's messages changed (no line for it, no re-read) reads it from here, not from the messages.
    */
   private readonly lastSends = new Map<string, { version: string; sent: InboxRowLastSent | null }>();
+  /** During `buildRows`: the sent comments' words by reply id, null until first needed; undefined outside a build. */
+  private rowCommentWords: Map<string, string[]> | null | undefined = undefined;
   /** Per thread, how many message lines were applied to it: `threadVersion`. */
   private readonly threadLines = new Map<string, number>();
   /**
@@ -2865,7 +2867,8 @@ export class InboxStore {
       const reply = latest;
       // No words of their own: the answers it carried, from the thread's questions (only then read).
       const answered = words ? undefined : messages.flatMap((m) => (m.author.kind === "agent" ? this.questionsOf(m.id).filter((q) => q.sent_reply_id === reply.id) : []));
-      const text = inboxRowPreview({ message: latest, words, answered });
+      // Only comments (no words, no answers): their words, read only then, like the Last sent view's (`personLastSent`).
+      const text = inboxRowPreview({ message: latest, words, answered, comments: () => this.sentCommentWords(reply.thread_id, reply.id) });
       // Kept only when it is the reply's own words: its answers are read again each time, as their lines may land after it.
       if (words) this.previewLines.set(latest, { asks: "", text });
       return text;
@@ -3144,6 +3147,16 @@ export class InboxStore {
 
   /** `listRows` built from the store, every row worked out again. */
   private buildRows(filter: { projectId?: string | null; session?: string | null }): InboxListRow[] {
+    // One index of the sent comments for this build, made on first need (`sentCommentWords`).
+    this.rowCommentWords = null;
+    try {
+      return this.buildRowsOnce(filter);
+    } finally {
+      this.rowCommentWords = undefined;
+    }
+  }
+
+  private buildRowsOnce(filter: { projectId?: string | null; session?: string | null }): InboxListRow[] {
     const out: InboxListRow[] = [];
     for (const [threadId, members] of this.threadMembers) {
       const root = this.messages.get(threadId);
@@ -9273,11 +9286,34 @@ export class InboxStore {
     return sent;
   }
 
-  /** The words of the comments a reply carried, oldest first: read for a send with no words of its own (`personLastSent`). */
+  /**
+   * The words of the comments a reply carried, oldest first: read for a send with no words of its own (`personLastSent`,
+   * a comments-only reply's row line). Inside `buildRows`, from one index of every sent comment built on first need
+   * (`rowCommentWords`), so a list of comments-only rows reads the records once, not once per row.
+   */
   private sentCommentWords(threadId: string, replyId: string): string[] {
-    const carried = [...this.annotations.values()].filter((record) => record.thread_id === threadId && record.sent_reply_id === replyId && record.removed_at === null);
-    carried.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-    return carried.flatMap((record) => (typeof record.annotation.text === "string" && record.annotation.text.trim() ? [record.annotation.text] : []));
+    if (this.rowCommentWords !== undefined) {
+      this.rowCommentWords ??= this.sentCommentWordsByReply();
+      return this.rowCommentWords.get(replyId) ?? [];
+    }
+    return this.sentCommentWordsByReply((record) => record.thread_id === threadId && record.sent_reply_id === replyId).get(replyId) ?? [];
+  }
+
+  /** Each reply's sent comments' words (not removed, oldest first), by reply id, from one pass over the records. */
+  private sentCommentWordsByReply(only: (record: InboxAnnotationRecord) => boolean = () => true): Map<string, string[]> {
+    const byReply = new Map<string, InboxAnnotationRecord[]>();
+    for (const record of this.annotations.values()) {
+      if (record.sent_reply_id === null || record.removed_at !== null || !only(record)) continue;
+      const list = byReply.get(record.sent_reply_id);
+      if (list) list.push(record);
+      else byReply.set(record.sent_reply_id, [record]);
+    }
+    const out = new Map<string, string[]>();
+    for (const [replyId, carried] of byReply) {
+      carried.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+      out.set(replyId, carried.flatMap((record) => (typeof record.annotation.text === "string" && record.annotation.text.trim() ? [record.annotation.text] : [])));
+    }
+    return out;
   }
 
   /** A message first applied at `seq`: its session's latest, when it is an agent's and the newest of that session's. */
