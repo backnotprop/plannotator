@@ -35,7 +35,7 @@ function stubFetch() {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     asked.push(url);
-    if (url.includes('/api/inbox/assistant')) return Response.json({ assistant: { on: true, agent: 'claude-code' } });
+    if (url.includes('/api/inbox/assistant')) return Response.json({ assistant: { agent: 'claude-code' } });
     return Response.json({ projects: [], home: '/w', launch: null });
   }) as typeof fetch;
 }
@@ -181,6 +181,30 @@ test.skipIf(!hasDom)('the Experimental switch: off by default nothing of it draw
   await settle();
   expect(host!.querySelector('[data-settings-assistant]')).toBeNull();
   expect(host!.querySelector('[data-compose-assistant]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('one switch: its own section has none, and with no agent saved it saves the one Runs as shows, so To offers it', async () => {
+  const posted: unknown[] = [];
+  let agent: string | null = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    asked.push(url);
+    if (url.includes('/api/inbox/assistant')) {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { agent?: string };
+        posted.push(body);
+        agent = body.agent ?? agent;
+      }
+      return Response.json({ assistant: { agent } });
+    }
+    return Response.json({ projects: [], home: '/w', launch: { agents: [{ agent: 'codex', name: 'Codex', models: [] }], projects: [] } });
+  }) as typeof fetch;
+  await drawSwitch({ on: true, env: null });
+  await settle();
+  expect(host!.querySelector('[data-settings-assistant] [role="switch"]')).toBeNull();
+  expect(host!.querySelectorAll('[role="switch"]')).toHaveLength(1);
+  expect(posted).toEqual([expect.objectContaining({ agent: 'codex' })]);
+  expect(host!.querySelector('[data-compose-assistant]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('PLANNOTATOR_EXPERIMENTAL decides: the row is locked and says so, and the assistant is on as it says', async () => {

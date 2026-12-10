@@ -1,7 +1,7 @@
 /**
  * The Inbox assistant in the window (server inbox-assistant-routes.ts), behind the experimental switch `assistant`.
  * App adopts the switch from each settings read (app/experimentalSwitches.ts); off, nothing here reads, draws or
- * listens. On, Settings shows its section, and New message offers "Inbox assistant" in To once it is turned on there.
+ * listens. On, Settings shows its section, and New message offers "Inbox assistant" in To once it has an agent to run as.
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import { INBOX_ASSISTANT_WAITING_HOST, type InboxDraftTo } from '@plannotator/core/inbox-types';
@@ -9,7 +9,6 @@ import { apiGet, apiPost, type SettingsModel } from '../api';
 import { inboxUrl } from '../inboxUrl';
 
 export interface AssistantState {
-  on: boolean;
   agent: string | null;
   model?: string;
   effort?: string;
@@ -49,7 +48,7 @@ export async function readAssistant(): Promise<void> {
   tell();
 }
 
-export async function saveAssistant(change: Partial<Pick<AssistantState, 'on' | 'agent'>> & { model?: string | null; effort?: string | null }): Promise<void> {
+export async function saveAssistant(change: Partial<Pick<AssistantState, 'agent'>> & { model?: string | null; effort?: string | null }): Promise<void> {
   state = (await apiPost<{ assistant: AssistantState }>(inboxUrl('/assistant'), change)).assistant;
   tell();
 }
@@ -83,8 +82,8 @@ export function useAssistantTo(draftTo?: { host: string } | null): boolean {
 export const useAssistantSwitch = (): boolean => useSyncExternalStore(subscribe, () => switchOn, () => false);
 /** The assistant's settings while the switch is on, else null. */
 export const useAssistantState = (): AssistantState | null => useSyncExternalStore(subscribe, () => (switchOn ? state : null), () => null);
-/** Whether New message may offer it: the switch on, and the assistant turned on with an agent. */
-export const useAssistantReady = (): boolean => useSyncExternalStore(subscribe, () => switchOn && !!state?.on && !!state.agent, () => false);
+/** Whether New message may offer it: the switch on, and an agent to run as. */
+export const useAssistantReady = (): boolean => useSyncExternalStore(subscribe, () => switchOn && !!state?.agent, () => false);
 
 /** New message's To picked "Inbox assistant" (one dialog at a time; any other pick or a close clears it). */
 export const useAssistantPicked = (): boolean => useSyncExternalStore(subscribe, () => picked && switchOn, () => false);

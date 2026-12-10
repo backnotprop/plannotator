@@ -440,8 +440,8 @@ describe("Inbox assistant, its notes are the agent's own", () => {
     let starts = 0;
     const w = world({ timeoutMs: 15, start: async ({ promptText }) => (++starts === 1 ? { ok: false, code: "untrusted", error: "/w/scratch isn't a trusted folder yet." } : (w.calls.started.push(promptText), { ok: true, launchId: "lch_m", session: "run-m", deliveredFirstTurn: true })) });
     await settled();
-    // Settings is told only the switch and who it runs as.
-    expect(Object.keys(w.assistant.state()).sort()).toEqual(["agent", "notes", "on"]);
+    // Settings is told only who it runs as (the Experimental switch is the on/off).
+    expect(Object.keys(w.assistant.state()).sort()).toEqual(["agent", "notes"]);
     const { ticket } = w.assistant.route({ text: ODD });
     await settled();
     expect(ticketOf(w.calls.started.at(-1)!)).toBe(ticket);
@@ -461,27 +461,66 @@ describe("Inbox assistant, its notes are the agent's own", () => {
   });
 
   test("on, off, on again quickly starts one run with no message, not one per toggle", async () => {
-    const w = world();
-    w.assistant.save({ on: false });
-    w.assistant.save({ on: true });
-    w.assistant.save({ on: false });
-    w.assistant.save({ on: true });
+    let on = true;
+    const w = world({ on: () => on });
+    const flip = (next: boolean) => ((on = next), w.assistant.switched());
+    flip(false);
+    flip(true);
+    flip(false);
+    flip(true);
     await settled();
     expect(w.calls.started).toHaveLength(1);
     expect(w.calls.stopped).toEqual([]);
   });
 
   test("turning it off stops the run with no message, also one still starting", async () => {
-    const w = world();
+    let on = true;
+    const w = world({ on: () => on });
+    const flip = (next: boolean) => ((on = next), w.assistant.switched());
     await settled();
-    w.assistant.save({ on: false });
+    flip(false);
     expect(w.calls.stopped).toEqual(["lch_1"]);
     // Off while the start has not answered: stopped once it does.
-    w.assistant.save({ on: true });
-    w.assistant.save({ on: false });
+    flip(true);
+    flip(false);
     await settled();
     expect(w.calls.started).toHaveLength(2);
     expect(w.calls.stopped).toEqual(["lch_1", "lch_2"]);
+  });
+
+  test("one switch: the Experimental switch is the on/off; an older saved `on: false` reads as on, and an `on` saved now changes nothing", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "inbox-assistant-"));
+    mkdirSync(join(dataDir, "inbox"), { recursive: true });
+    writeFileSync(join(dataDir, "inbox", "assistant.json"), JSON.stringify({ on: false, agent: "claude-code" }));
+    let on = false;
+    const started: string[] = [];
+    const assistant = createInboxAssistant({
+      ...world().deps,
+      dataDir,
+      on: () => on,
+      start: async ({ promptText }) => (started.push(promptText), { ok: true, launchId: `lch_${started.length}`, session: "run", deliveredFirstTurn: true }),
+    });
+    expect(() => assistant.route({ text: "hello" })).toThrow(InboxError);
+    // Turned on in Experimental, with an agent saved before: one run with no message, and a Send is taken.
+    on = true;
+    assistant.switched();
+    await settled();
+    expect(started).toHaveLength(1);
+    expect(assistant.route({ text: "hello" }).ticket).toMatch(/^ast_/);
+    assistant.save({ on: false });
+    expect(assistant.route({ text: "again" }).ticket).toMatch(/^ast_/);
+  });
+
+  test("on with no agent yet: the first agent chosen starts one run with no message", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "inbox-assistant-"));
+    const started: string[] = [];
+    const assistant = createInboxAssistant({ ...world().deps, dataDir, on: () => true, start: async ({ promptText }) => (started.push(promptText), { ok: true, launchId: "lch_1", session: "run", deliveredFirstTurn: true }) });
+    assistant.switched();
+    await settled();
+    expect(started).toEqual([]);
+    assistant.save({ agent: "codex" });
+    await settled();
+    expect(started).toHaveLength(1);
   });
 
   test("the Experimental switch turned off stops every run: the one with no message, and a message's, whose words go to the person", async () => {
