@@ -576,6 +576,22 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     );
   }
 }
+// `plannotator inbox bring|quiet <event-id> --why "..."`: Super Threads reading-agent verdicts (inbox-super-verdict-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && (args[1] === "bring" || args[1] === "quiet")) {
+    const superDataDir = getPlannotatorDataDir();
+    const { runInboxSuperVerdictCommand } = await import("./inbox-super-verdict-command");
+    process.exit(
+      await runInboxSuperVerdictCommand(args[1], args.slice(2), {
+        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
+        env: process.env,
+        askAiChild: isAskAiChild(process.env),
+        ensureRunning: () => ensureInboxRunning(superDataDir),
+      }),
+    );
+  }
+}
 // `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts).
 {
   const args = rawArgs;

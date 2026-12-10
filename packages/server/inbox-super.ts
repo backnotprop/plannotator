@@ -20,29 +20,37 @@ import { basename, join } from "node:path";
 import type { InboxScheduledFolder, InboxScheduledThread } from "@plannotator/core/inbox-scheduled-types";
 import {
   inboxId,
+  isInboxStartIn,
   type InboxComposioAccount,
   type InboxComposioConnectLink,
   type InboxComposioKeyState,
   type InboxComposioToolkit,
   type InboxComposioTriggerType,
+  type InboxLaunchNotReady,
   type InboxMessage,
   type InboxProject,
+  type InboxStartIn,
   type InboxSuperComposioFilters,
   type InboxSuperComposioStatus,
   type InboxSuperComposioTrigger,
   type InboxSuperCountEntry,
+  type InboxSuperCurator,
   type InboxSuperDryRunResult,
   type InboxSuperGitHubStatus,
   type InboxSuperGoal,
   type InboxSuperGrouping,
   type InboxSuperIncomingEvent,
   type InboxSuperPollResult,
+  type InboxSuperPromoteResult,
   type InboxSuperQuietPage,
   type InboxSuperReach,
+  type InboxSuperReader,
+  type InboxSuperReaderState,
   type InboxSuperTrigger,
   type InboxSuperVerdict,
+  type InboxSuperVerdictResult,
 } from "@plannotator/core/inbox-types";
-export type { InboxSuperDryRunResult, InboxSuperPollResult };
+export type { InboxSuperDryRunResult, InboxSuperPollResult, InboxSuperPromoteResult, InboxSuperVerdictResult };
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createComposioKeyStore, type ComposioKeyStore } from "./inbox-composio-key";
@@ -57,6 +65,16 @@ import {
   sourceForToolkit,
   type ComposioFetch,
 } from "./inbox-super-composio";
+import { formatCuratedBody } from "./inbox-super-curated-body";
+import {
+  createSuperCurateWakes,
+  createSuperCurator,
+  type SuperCurateLauncher,
+  type SuperCurateSessionDeliverResult,
+  type SuperCurateSurfaceContext,
+  type SuperCurateWakes,
+} from "./inbox-super-curate";
+import type { CuratePromptRenderer } from "./inbox-super-curate-prompt";
 import { createDayFileSuperLedger, type InboxSuperEventLedger } from "./inbox-super-ledger";
 import { createSuperPacer, type InboxSuperPacer, type PacedSuperEmission } from "./inbox-super-pacer";
 import {
@@ -75,6 +93,9 @@ export interface InboxSuperCreateInput {
   name?: unknown;
   triggers?: unknown;
   reach?: unknown;
+  reader?: unknown;
+  start_in?: unknown;
+  curator?: unknown;
   grouping?: unknown;
   icon?: unknown;
   goal?: unknown;
@@ -88,10 +109,13 @@ export interface InboxSuperCreateInput {
 
 export interface InboxSuperRow extends InboxScheduledThread {
   counts: InboxSuperCountEntry;
+  /** Live health of the reading agent when `reach === "needs_me"` (CONTRACT.md). */
+  reader_state?: InboxSuperReaderState;
 }
 
 const NAME_MAX = 80;
 const ICON_MAX = 40;
+const PROMPT_MAX = 4_000;
 const MAX_REPOS = 50;
 const MAX_REASONS = 20;
 const MAX_COMPOSIO_TRIGGERS = 20;
@@ -118,6 +142,27 @@ export function createInboxSuperThreads(deps: {
   on: () => boolean;
   resolveProject: (path: string) => Promise<InboxProject>;
   ledger?: InboxSuperEventLedger;
+  curateWakes?: SuperCurateWakes;
+  curateSessionDeliver?: (input: {
+    superThreadId: string;
+    host: string;
+    session: string;
+    promptText: string;
+    command: import("@plannotator/shared/inbox/connection").InboxReplyCommand;
+  }) => Promise<SuperCurateSessionDeliverResult> | SuperCurateSessionDeliverResult;
+  curateLauncher?: SuperCurateLauncher;
+  /** Live check for whether a connected session can be woken (used for `reader` validation and `reader_state`). */
+  isCurateSessionLive?: (session: string, host: string) => boolean;
+  /** Live check for whether a launch agent can start on this computer (used for `reader_state`). */
+  checkCurateLaunchReady?: (
+    agent: string,
+  ) => Promise<{ ok: true } | { ok: false; code: InboxLaunchNotReady }> | { ok: true } | { ok: false; code: InboxLaunchNotReady };
+  curateRenderPrompt?: CuratePromptRenderer;
+  curateMaxPerHour?: number;
+  curateSessionBatchMs?: number;
+  curateTimeoutMs?: number;
+  curateMaxBatchSize?: number;
+  curateMaxConcurrentLaunches?: number;
   githubToken?: GitHubTokenResolver;
   ghInstalled?: () => boolean;
   githubFetch?: GitHubFetch;
@@ -138,6 +183,7 @@ export function createInboxSuperThreads(deps: {
   const log = deps.log ?? (() => {});
   const iso = () => new Date(now()).toISOString();
   const ledger = deps.ledger ?? createDayFileSuperLedger(deps.dataDir, { now });
+  const curateWakes = deps.curateWakes ?? createSuperCurateWakes();
   const tokenCache = createCachedGitHubTokenResolver({
     resolveRaw: deps.githubToken,
     ghInstalled: deps.ghInstalled,
@@ -289,6 +335,81 @@ export function createInboxSuperThreads(deps: {
   const formatSingleBody = (event: InboxSuperIncomingEvent, count: number): string =>
     count > 1 ? `${event.body}\n\n_Collapsed ${count} occurrences._` : event.body;
 
+  /** Surface one curated event directly into a real Inbox thread (on `bring`, fail-safe fallback, or "Bring to Inbox"). */
+  const surfaceCuratedEvent = (
+    record: InboxScheduledThread,
+    event: InboxSuperIncomingEvent,
+    count: number,
+    ctx: SuperCurateSurfaceContext,
+  ): { thread_id: string; message_id: string } | null => {
+    if (!deps.on()) return null;
+    const grouping: InboxSuperGrouping =
+      record.grouping ?? (githubTriggerOf(record) || composioTriggerOf(record) ? "per_item" : "rolling");
+    const version = event.version ?? event.occurred_at;
+    const projectId = projectFor(record, event.repo, event.toolkit_name);
+    const safeUrl = event.url ? (event.source === "github" ? safeGitHubUrl(event.url) : safeExternalUrl(event.url)) : undefined;
+    const dayKey = `day:${event.occurred_at.slice(0, 10)}`;
+    const lookupKey = grouping === "per_day" ? dayKey : event.external_key;
+    const prevKey = ledger.lookupKey(record.id, lookupKey);
+    let targetThreadId: string | null = null;
+    if (grouping === "rolling") {
+      targetThreadId = record.thread_id && store.message(record.thread_id) ? record.thread_id : null;
+    } else if (prevKey?.thread_id && store.message(prevKey.thread_id)) {
+      targetThreadId = prevKey.thread_id;
+    }
+    const idempotencyKey = `sup:curated:${record.id}:${ctx.ticketId ?? event.external_key}:${version}`;
+    const { message, replayed } = store.writeSuperLine({
+      project_id: projectId,
+      thread_id: targetThreadId,
+      name: record.name,
+      subject: grouping === "per_day" ? `${record.name} · ${event.occurred_at.slice(0, 10)}` : sanitizePlainText(event.title, 140),
+      body: formatCuratedBody(event, count, ctx),
+      key: idempotencyKey,
+      thread_name: grouping === "rolling" ? record.name : null,
+      super_event: {
+        super_id: record.id,
+        source: event.source,
+        ...(event.toolkit ? { toolkit: event.toolkit } : {}),
+        ...(event.toolkit_name ? { toolkit_name: event.toolkit_name } : {}),
+        key: event.external_key,
+        ...(safeUrl ? { url: safeUrl } : {}),
+        ...(count > 1 ? { count } : {}),
+        name: record.name,
+        grouping,
+        ...(record.icon ? { icon: record.icon } : {}),
+        ...(ctx.brought ? { brought: ctx.brought } : {}),
+        ...(ctx.reason ? { curated_reason: ctx.reason } : {}),
+      },
+    });
+    if (grouping === "rolling" && record.thread_id !== message.thread_id) {
+      store.putScheduledThread({ ...record, thread_id: message.thread_id, updated_at: iso() });
+    }
+    if (grouping === "per_day") {
+      ledger.linkSurfaced(record.id, dayKey, message.thread_id, message.id);
+    }
+    ledger.linkSurfaced(record.id, event.external_key, message.thread_id, message.id, version);
+    if (!replayed) {
+      ledger.record({
+        ...(ctx.ticketId ? { id: ctx.ticketId } : {}),
+        super_thread_id: record.id,
+        source: event.source,
+        external_key: event.external_key,
+        version,
+        title: event.title,
+        ...(event.author ? { author: event.author } : {}),
+        ...(event.repo ? { repo: event.repo } : {}),
+        ...(event.url ? { url: event.url } : {}),
+        verdict: "surfaced",
+        reason: ctx.reason,
+        count,
+        thread_id: message.thread_id,
+        message_id: message.id,
+        occurred_at: event.occurred_at,
+      });
+    }
+    return { thread_id: message.thread_id, message_id: message.id };
+  };
+
   /** Surface one paced emission into `InboxStore` via `writeSuperLine` and record in the sidecar ledger. */
   const surfaceEmission = (emission: PacedSuperEmission): InboxMessage | null => {
     if (!deps.on()) return null;
@@ -362,10 +483,11 @@ export function createInboxSuperThreads(deps: {
 
     const { event, count } = emission;
     const version = event.version ?? event.occurred_at;
-    // Belt-and-suspenders guard: never re-surface an unchanged version if a race or restart re-enqueued it.
+    // Belt-and-suspenders guard: never re-surface an unchanged version that was already surfaced
+    // (`message_id != null`), while allowing fallback/mode-switched events that were only `markSeen`.
     const existingItem = ledger.lookupKey(record.id, event.external_key);
-    if (existingItem && (existingItem.version ?? existingItem.last_at) === version) {
-      return existingItem.message_id ? store.message(existingItem.message_id) : null;
+    if (existingItem?.message_id && (existingItem.version ?? existingItem.last_at) === version) {
+      return store.message(existingItem.message_id);
     }
 
     const projectId = projectFor(record, event.repo, event.toolkit_name);
@@ -385,7 +507,9 @@ export function createInboxSuperThreads(deps: {
       thread_id: targetThreadId,
       name: record.name,
       subject: grouping === "per_day" ? `${record.name} · ${event.occurred_at.slice(0, 10)}` : sanitizePlainText(event.title, 140),
-      body: formatSingleBody(event, count),
+      body: emission.fallback_reason
+        ? `${formatSingleBody(event, count)}\n\n_${escapeComposioMarkdown(emission.fallback_reason, 240)}_`
+        : formatSingleBody(event, count),
       key: idempotencyKey,
       thread_name: grouping === "rolling" ? record.name : null,
       super_event: {
@@ -399,6 +523,7 @@ export function createInboxSuperThreads(deps: {
         name: record.name,
         grouping,
         ...(record.icon ? { icon: record.icon } : {}),
+        ...(emission.fallback_reason ? { curated_reason: emission.fallback_reason } : {}),
       },
     });
     if (grouping === "rolling" && record.thread_id !== message.thread_id) {
@@ -437,6 +562,39 @@ export function createInboxSuperThreads(deps: {
     minIntervalMs: deps.paceMs,
     perThreadGapMs: deps.perThreadGapMs,
     burstDigestThreshold: deps.burstDigestThreshold,
+    now,
+    log,
+  });
+
+  const curatorEngine = createSuperCurator({
+    ledger,
+    wakes: curateWakes,
+    on: deps.on,
+    getRecord: (superThreadId) => {
+      const rec = store.scheduledThread(superThreadId);
+      return rec && !rec.deleted_at && hasTriggers(rec) ? rec : null;
+    },
+    listActiveCurated: () =>
+      store
+        .scheduledThreads()
+        .filter((r) => hasTriggers(r) && r.enabled && !r.deleted_at && r.reach === "needs_me"),
+    deliverToSession: deps.curateSessionDeliver,
+    launcher: deps.curateLauncher,
+    isSessionLive: (host, session) => (deps.isCurateSessionLive ? deps.isCurateSessionLive(session, host) : true),
+    surfaceEvent: surfaceCuratedEvent,
+    fallbackSurface: (record, items, reason) => {
+      if (!deps.on() || items.length === 0) return;
+      pacer.enqueueBatch(
+        record.id,
+        items.map((item) => ({ event: item.event, count: item.count, fallback_reason: reason })),
+      );
+    },
+    renderPrompt: deps.curateRenderPrompt,
+    maxPerHour: deps.curateMaxPerHour,
+    sessionBatchMs: deps.curateSessionBatchMs,
+    timeoutMs: deps.curateTimeoutMs,
+    maxBatchSize: deps.curateMaxBatchSize,
+    maxConcurrentLaunches: deps.curateMaxConcurrentLaunches,
     now,
     log,
   });
@@ -611,13 +769,104 @@ export function createInboxSuperThreads(deps: {
     return value.map(parseOneTrigger);
   };
 
-  /** Step 1 ships `"every"` only; refuse `"needs_me"` explicitly rather than silently surfacing everything. */
   const parseReach = (value: unknown): InboxSuperReach => {
     if (value === undefined || value === "every") return "every";
-    if (value === "needs_me") {
-      throw new InboxError("validation_error", "reach: 'needs_me' is not available yet; use 'every'.", { field: "reach" });
+    if (value === "needs_me") return "needs_me";
+    throw new InboxError("validation_error", "reach: must be 'every' or 'needs_me'.", { field: "reach" });
+  };
+
+  const parseStartIn = (value: unknown, field = "start_in"): InboxStartIn | undefined => {
+    if (value === undefined || value === null || value === "") return undefined;
+    if (!isInboxStartIn(value)) {
+      throw new InboxError("validation_error", `${field}: must be 'inbox', 'orca', 'rex', or 't3'.`, { field });
     }
-    throw new InboxError("validation_error", "reach: must be 'every'.", { field: "reach" });
+    return value;
+  };
+
+  const parseReader = (value: unknown): InboxSuperReader | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== "object" || Array.isArray(value)) {
+      throw new InboxError("validation_error", "reader: { kind: 'session', host, session } or { kind: 'new' }.", { field: "reader" });
+    }
+    const v = value as Record<string, unknown>;
+    if (v.kind === "new") return { kind: "new" };
+    if (v.kind === "session") {
+      const host = typeof v.host === "string" ? v.host.trim() : "";
+      const session = typeof v.session === "string" ? v.session.trim() : "";
+      if (!host || host.length > 60) {
+        throw new InboxError("validation_error", "reader.host: required string.", { field: "reader" });
+      }
+      if (!session || session.length > 160) {
+        throw new InboxError("validation_error", "reader.session: required session id.", { field: "reader" });
+      }
+      if (deps.isCurateSessionLive && !deps.isCurateSessionLive(session, host)) {
+        throw new InboxError("validation_error", "That session cannot be woken right now (ended or Inbox tool is off).", {
+          field: "reader",
+        });
+      }
+      return { kind: "session", host, session };
+    }
+    throw new InboxError("validation_error", "reader.kind: must be 'session' or 'new'.", { field: "reader" });
+  };
+
+  const parseCurator = async (
+    value: unknown,
+    reach: InboxSuperReach,
+    fallback: { agent: string; model?: string; effort?: string; start_in?: InboxStartIn; folder: InboxScheduledFolder },
+  ): Promise<InboxSuperCurator | undefined> => {
+    if (value === undefined || value === null) {
+      if (reach !== "needs_me") return undefined;
+      return {
+        kind: "launch",
+        agent: fallback.agent,
+        ...(fallback.model ? { model: fallback.model } : {}),
+        ...(fallback.effort ? { effort: fallback.effort } : {}),
+        ...(fallback.start_in ? { start_in: fallback.start_in } : {}),
+        folder: fallback.folder,
+      };
+    }
+    if (typeof value !== "object" || Array.isArray(value)) {
+      throw new InboxError("validation_error", "curator: { kind: 'session', host, session } or { kind: 'launch', agent, folder }.", {
+        field: "curator",
+      });
+    }
+    const v = value as Record<string, unknown>;
+    if (v.kind === "session") {
+      const host = typeof v.host === "string" ? v.host.trim() : "";
+      const session = typeof v.session === "string" ? v.session.trim() : "";
+      if (!host || host.length > 60) {
+        throw new InboxError("validation_error", "curator.host: required string.", { field: "curator" });
+      }
+      if (!session || session.length > 160) {
+        throw new InboxError("validation_error", "curator.session: required session id.", { field: "curator" });
+      }
+      if (deps.isCurateSessionLive && !deps.isCurateSessionLive(session, host)) {
+        throw new InboxError("validation_error", "That session cannot be woken right now (ended or Inbox tool is off).", {
+          field: "reader",
+        });
+      }
+      const name = typeof v.name === "string" && v.name.trim() ? sanitizePlainText(v.name, 80) : undefined;
+      return { kind: "session", host, session, ...(name ? { name } : {}) };
+    }
+    if (v.kind === "launch") {
+      const agent = typeof v.agent === "string" && v.agent.trim() ? v.agent.trim() : "";
+      if (!agent || agent.length > 60) {
+        throw new InboxError("validation_error", "curator.agent: required launch agent id.", { field: "curator" });
+      }
+      const model = typeof v.model === "string" && v.model.trim() ? v.model.trim().slice(0, 120) : undefined;
+      const effort = typeof v.effort === "string" && v.effort.trim() ? v.effort.trim().slice(0, 40) : undefined;
+      const start_in = parseStartIn(v.start_in, "curator");
+      const folder = v.folder !== undefined ? await parseFolder(v.folder) : fallback.folder;
+      return {
+        kind: "launch",
+        agent,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(start_in ? { start_in } : {}),
+        folder,
+      };
+    }
+    throw new InboxError("validation_error", "curator.kind: must be 'session' or 'launch'.", { field: "curator" });
   };
 
   const parseGrouping = (value: unknown, triggers?: InboxSuperTrigger[]): InboxSuperGrouping => {
@@ -666,10 +915,47 @@ export function createInboxSuperThreads(deps: {
     throw new InboxError("validation_error", "folder: { project_id }, { path } or { scratch: true }.", { field: "folder" });
   };
 
-  const rowOf = (record: InboxScheduledThread): InboxSuperRow => ({
-    ...record,
-    counts: ledger.counts(record.id),
-  });
+  const readerOfRecord = (record: InboxScheduledThread): InboxSuperReader | undefined => {
+    if (record.reach !== "needs_me") return undefined;
+    if (record.reader) return record.reader;
+    if (record.curator?.kind === "session") {
+      return { kind: "session", host: record.curator.host, session: record.curator.session };
+    }
+    return { kind: "new" };
+  };
+
+  const readerStateSync = (record: InboxScheduledThread): InboxSuperReaderState | undefined => {
+    const reader = readerOfRecord(record);
+    if (!reader) return undefined;
+    if (reader.kind === "session") {
+      if (!deps.isCurateSessionLive) return { state: "ok" };
+      return deps.isCurateSessionLive(reader.session, reader.host) ? { state: "ok" } : { state: "ended" };
+    }
+    return { state: "ok" };
+  };
+
+  const readerStateAsync = async (record: InboxScheduledThread): Promise<InboxSuperReaderState | undefined> => {
+    const reader = readerOfRecord(record);
+    if (!reader) return undefined;
+    if (reader.kind === "session") {
+      if (!deps.isCurateSessionLive) return { state: "ok" };
+      return deps.isCurateSessionLive(reader.session, reader.host) ? { state: "ok" } : { state: "ended" };
+    }
+    if (!deps.checkCurateLaunchReady) return { state: "ok" };
+    const ready = await deps.checkCurateLaunchReady(record.agent || "claude-code");
+    return ready.ok ? { state: "ok" } : { state: "cant_start", code: ready.code };
+  };
+
+  const rowOf = (record: InboxScheduledThread, readerState?: InboxSuperReaderState): InboxSuperRow => {
+    const reader = readerOfRecord(record);
+    const rs = readerState ?? readerStateSync(record);
+    return {
+      ...record,
+      ...(reader ? { reader } : {}),
+      ...(rs ? { reader_state: rs } : {}),
+      counts: ledger.counts(record.id),
+    };
+  };
 
   /**
    * Ingest normalized incoming events for one Super Thread:
@@ -680,6 +966,9 @@ export function createInboxSuperThreads(deps: {
   const ingest = (superThreadId: string, events: readonly InboxSuperIncomingEvent[]): { queued: number; deduped: number } => {
     if (!deps.on()) return { queued: 0, deduped: 0 };
     const record = found(superThreadId);
+    if (record.reach === "needs_me") {
+      return curatorEngine.enqueue(record, events);
+    }
     const fresh: InboxSuperIncomingEvent[] = [];
     const batchSeen = new Set<string>();
     let deduped = 0;
@@ -1702,6 +1991,9 @@ export function createInboxSuperThreads(deps: {
       lastPruneAt = currentNow;
       ledger.prune();
     }
+    void curatorEngine.tick().catch((error) =>
+      log(`Inbox super curate tick failed: ${error instanceof Error ? error.message : String(error)}`),
+    );
     const enabledRecords = store.scheduledThreads().filter((r) => hasTriggers(r) && r.enabled && !r.deleted_at);
     const enabledGitHub = enabledRecords.filter((r) => githubTriggerOf(r) !== null);
     if (enabledGitHub.length > 0 && currentNow >= githubNextPollAt) {
@@ -1720,13 +2012,26 @@ export function createInboxSuperThreads(deps: {
   return {
     ledger,
     pacer,
+    curateWakes,
+    curator: curatorEngine,
+    modes: ["every", "needs_me"] as readonly InboxSuperReach[],
 
     list(): InboxSuperRow[] {
-      return store.scheduledThreads().filter(hasTriggers).map(rowOf);
+      return store.scheduledThreads().filter(hasTriggers).map((r) => rowOf(r));
+    },
+
+    async listWithReaderState(): Promise<InboxSuperRow[]> {
+      const records = store.scheduledThreads().filter(hasTriggers);
+      return Promise.all(records.map(async (r) => rowOf(r, await readerStateAsync(r))));
     },
 
     get(id: string): InboxSuperRow {
       return rowOf(found(id));
+    },
+
+    async getWithReaderState(id: string): Promise<InboxSuperRow> {
+      const rec = found(id);
+      return rowOf(rec, await readerStateAsync(rec));
     },
 
     async create(input: InboxSuperCreateInput): Promise<InboxSuperRow> {
@@ -1742,6 +2047,61 @@ export function createInboxSuperThreads(deps: {
       const icon = parseIcon(input.icon);
       const goal = parseGoal(input.goal);
       const folder = await parseFolder(input.folder);
+      const agent = typeof input.agent === "string" && input.agent.trim() ? input.agent.trim() : "claude-code";
+      const model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
+      const effort = typeof input.effort === "string" && input.effort.trim() ? input.effort.trim() : undefined;
+      const start_in = parseStartIn(input.start_in, "start_in");
+      const prompt = typeof input.prompt === "string" ? input.prompt.trim().slice(0, PROMPT_MAX) : "";
+      if (reach === "needs_me" && !prompt) {
+        throw new InboxError("validation_error", "prompt: tell the reading agent what to bring you.", { field: "prompt" });
+      }
+      const explicitReader = parseReader(input.reader);
+      const explicitCurator =
+        input.curator !== undefined
+          ? await parseCurator(input.curator, reach, { agent, model, effort, start_in, folder })
+          : undefined;
+
+      let reader: InboxSuperReader | undefined;
+      let curator: InboxSuperCurator | undefined;
+      if (reach === "needs_me") {
+        if (explicitReader) {
+          reader = explicitReader;
+          curator =
+            explicitReader.kind === "session"
+              ? { kind: "session", host: explicitReader.host, session: explicitReader.session }
+              : {
+                  kind: "launch",
+                  agent,
+                  ...(model ? { model } : {}),
+                  ...(effort ? { effort } : {}),
+                  ...(start_in ? { start_in } : {}),
+                  folder,
+                };
+        } else if (explicitCurator) {
+          curator = explicitCurator;
+          reader =
+            explicitCurator.kind === "session"
+              ? { kind: "session", host: explicitCurator.host, session: explicitCurator.session }
+              : { kind: "new" };
+        } else {
+          reader = { kind: "new" };
+          curator = {
+            kind: "launch",
+            agent,
+            ...(model ? { model } : {}),
+            ...(effort ? { effort } : {}),
+            ...(start_in ? { start_in } : {}),
+            folder,
+          };
+        }
+      }
+
+      const finalFolder = curator?.kind === "launch" ? curator.folder : folder;
+      const finalAgent = curator?.kind === "launch" ? curator.agent : agent;
+      const finalModel = curator?.kind === "launch" ? curator.model : model;
+      const finalEffort = curator?.kind === "launch" ? curator.effort : effort;
+      const finalStartIn = curator?.kind === "launch" ? (curator.start_in ?? start_in) : start_in;
+
       const enabled = input.enabled === undefined ? true : Boolean(input.enabled);
       const at = iso();
       const record: InboxScheduledThread = {
@@ -1749,19 +2109,22 @@ export function createInboxSuperThreads(deps: {
         name: input.name.trim().replace(/\s+/g, " "),
         enabled,
         approved_at: enabled ? at : null,
-        prompt: typeof input.prompt === "string" ? input.prompt.trim() : "",
+        prompt,
         schedule: null,
         if_missed: "skip",
         runs_on: "this_computer",
-        folder,
-        agent: typeof input.agent === "string" && input.agent.trim() ? input.agent.trim() : "claude-code",
-        ...(typeof input.model === "string" && input.model.trim() ? { model: input.model.trim() } : {}),
-        ...(typeof input.effort === "string" && input.effort.trim() ? { effort: input.effort.trim() } : {}),
+        folder: finalFolder,
+        agent: finalAgent,
+        ...(finalModel ? { model: finalModel } : {}),
+        ...(finalEffort ? { effort: finalEffort } : {}),
+        ...(finalStartIn ? { start_in: finalStartIn } : {}),
         attachments: [],
         thread_id: null,
         handled_through: null,
         triggers,
         reach,
+        ...(reader ? { reader } : {}),
+        ...(curator ? { curator } : {}),
         grouping,
         ...(icon ? { icon } : {}),
         ...(goal ? { goal } : {}),
@@ -1769,7 +2132,7 @@ export function createInboxSuperThreads(deps: {
         updated_at: at,
       };
       const saved = store.putScheduledThread(record);
-      return rowOf(saved);
+      return rowOf(saved, await readerStateAsync(saved));
     },
 
     async update(id: string, input: InboxSuperCreateInput): Promise<InboxSuperRow> {
@@ -1787,13 +2150,109 @@ export function createInboxSuperThreads(deps: {
       if (input.icon !== undefined) patch.icon = parseIcon(input.icon);
       if (input.goal !== undefined) patch.goal = parseGoal(input.goal);
       if (input.folder !== undefined) patch.folder = await parseFolder(input.folder);
-      if (input.prompt !== undefined) patch.prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
+      if (input.agent !== undefined && typeof input.agent === "string" && input.agent.trim()) patch.agent = input.agent.trim();
+      if (input.model !== undefined) patch.model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
+      if (input.effort !== undefined) patch.effort = typeof input.effort === "string" && input.effort.trim() ? input.effort.trim() : undefined;
+      if (input.start_in !== undefined) patch.start_in = parseStartIn(input.start_in, "start_in");
+      if (input.prompt !== undefined) patch.prompt = typeof input.prompt === "string" ? input.prompt.trim().slice(0, PROMPT_MAX) : "";
       if (input.enabled !== undefined) patch.enabled = Boolean(input.enabled);
+
+      const nextReach = patch.reach ?? prev.reach ?? "every";
+      const nextPrompt = patch.prompt ?? prev.prompt;
+      if (nextReach === "needs_me" && !nextPrompt.trim()) {
+        throw new InboxError("validation_error", "prompt: tell the reading agent what to bring you.", { field: "prompt" });
+      }
+
+      if (nextReach === "every") {
+        patch.reader = undefined;
+        patch.curator = undefined;
+      } else {
+        const nextFolder = patch.folder ?? prev.folder;
+        const nextAgent = patch.agent ?? prev.agent;
+        const nextModel = patch.model !== undefined ? patch.model : prev.model;
+        const nextEffort = patch.effort !== undefined ? patch.effort : prev.effort;
+        const nextStartIn = patch.start_in !== undefined ? patch.start_in : prev.start_in;
+
+        if (input.reader !== undefined) {
+          const parsedReader = parseReader(input.reader);
+          patch.reader = parsedReader ?? { kind: "new" };
+          patch.curator =
+            patch.reader.kind === "session"
+              ? { kind: "session", host: patch.reader.host, session: patch.reader.session }
+              : {
+                  kind: "launch",
+                  agent: nextAgent,
+                  ...(nextModel ? { model: nextModel } : {}),
+                  ...(nextEffort ? { effort: nextEffort } : {}),
+                  ...(nextStartIn ? { start_in: nextStartIn } : {}),
+                  folder: nextFolder,
+                };
+        } else if (input.curator !== undefined) {
+          const parsedCurator = await parseCurator(input.curator, nextReach, {
+            agent: nextAgent,
+            model: nextModel,
+            effort: nextEffort,
+            start_in: nextStartIn,
+            folder: nextFolder,
+          });
+          patch.curator = parsedCurator;
+          patch.reader =
+            parsedCurator?.kind === "session"
+              ? { kind: "session", host: parsedCurator.host, session: parsedCurator.session }
+              : { kind: "new" };
+          if (parsedCurator?.kind === "launch") {
+            patch.agent = parsedCurator.agent;
+            patch.model = parsedCurator.model;
+            patch.effort = parsedCurator.effort;
+            patch.start_in = parsedCurator.start_in;
+            patch.folder = parsedCurator.folder;
+          }
+        } else {
+          const keepReader = prev.reader ?? (prev.curator?.kind === "session" ? { kind: "session" as const, host: prev.curator.host, session: prev.curator.session } : { kind: "new" as const });
+          patch.reader = keepReader;
+          if (keepReader.kind === "new") {
+            patch.curator = {
+              kind: "launch",
+              agent: nextAgent,
+              ...(nextModel ? { model: nextModel } : {}),
+              ...(nextEffort ? { effort: nextEffort } : {}),
+              ...(nextStartIn ? { start_in: nextStartIn } : {}),
+              folder: nextFolder,
+            };
+          }
+        }
+      }
+
       const saved = store.putScheduledThread({ ...prev, ...patch });
+      if (!saved.enabled) curatorEngine.clearSuper(saved.id);
+      if (prev.reach === "needs_me" && saved.reach === "every") {
+        // Never strand queued or in-flight curated events when switching back to "Every event":
+        // move both queues through the "Every event" pacer and stop any active ephemeral launches.
+        const strandedWaiting = ledger.getWaitingCurate(saved.id);
+        const strandedInFlight = ledger.getInFlightCurate(saved.id);
+        const stranded = [
+          ...strandedWaiting.map((w) => ({ event: w.event, count: w.count })),
+          ...strandedInFlight.map((t) => ({ event: t.event, count: t.count })),
+        ];
+        // Re-queued first, paused or not, and only then cleared. Switched off, the pacer is paused: they wait on disk
+        // with its other pending events and go when the switch is on again (`resumePending`).
+        if (stranded.length > 0) {
+          if (deps.on()) {
+            pacer.enqueueBatch(saved.id, stranded);
+          } else {
+            const pending = ledger.getPending(saved.id);
+            const held = new Set(pending.map((p) => p.event.external_key));
+            ledger.setPending(saved.id, [...pending, ...stranded.filter((s) => !held.has(s.event.external_key))]);
+          }
+        }
+        curatorEngine.clearSuper(saved.id);
+        ledger.setWaitingCurate(saved.id, []);
+        ledger.setInFlightCurate(saved.id, []);
+      }
       if (input.triggers !== undefined && composioTriggerOf(prev)) {
         void composioClient.removeTriggerInstances(id).catch(() => {});
       }
-      return rowOf(saved);
+      return rowOf(saved, await readerStateAsync(saved));
     },
 
     setOn(id: string, on: boolean): InboxSuperRow {
@@ -1805,12 +2264,16 @@ export function createInboxSuperThreads(deps: {
         approved_at: on ? (prev.approved_at ?? at) : prev.approved_at,
         updated_at: at,
       });
-      // Turning a Super Thread on should check its source soon unless actively rate-limited;
-      // turning a Composio Super Thread off cleans up its unshared remote trigger instances.
-      if (on && githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
-      if (on && composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
-      if (!on && composioTriggerOf(saved)) {
-        void composioClient.removeTriggerInstances(id).catch(() => {});
+      if (!on) {
+        curatorEngine.clearSuper(id);
+        if (composioTriggerOf(saved)) {
+          void composioClient.removeTriggerInstances(id).catch(() => {});
+        }
+      } else {
+        // Turning a Super Thread on should check its source soon unless actively rate-limited.
+        if (githubTriggerOf(saved) && now() >= githubRateLimitedUntil) githubNextPollAt = 0;
+        if (composioTriggerOf(saved) && !composioAuthBlocked && now() >= composioRateLimitedUntil) composioNextPollAt = 0;
+        if (saved.reach === "needs_me") void curatorEngine.drainSuper(saved);
       }
       return rowOf(saved);
     },
@@ -1819,6 +2282,7 @@ export function createInboxSuperThreads(deps: {
       const prev = found(id);
       const at = iso();
       store.putScheduledThread({ ...prev, enabled: false, deleted_at: at, updated_at: at });
+      curatorEngine.clearSuper(id);
       pacer.drop(id);
       ledger.purge(id);
       if (composioTriggerOf(prev)) {
@@ -1831,6 +2295,9 @@ export function createInboxSuperThreads(deps: {
     dryRun,
     tick,
     resumePending,
+    applyVerdict: (raw: Record<string, unknown>): InboxSuperVerdictResult => curatorEngine.applyVerdict(raw),
+    promoteQuiet: (superThreadId: string, eventId: string): InboxSuperPromoteResult => curatorEngine.promoteQuiet(superThreadId, eventId),
+    readNow: (superThreadId: string): Promise<{ ok: true }> => curatorEngine.readNow(superThreadId),
 
     /**
      * Inject a safe synthetic test event through the real ledger + pacer + store pipeline.
@@ -1920,9 +2387,11 @@ export function createInboxSuperThreads(deps: {
     changed(): void {
       if (deps.on()) {
         resumePending();
+        void curatorEngine.tick();
       } else {
         // Pause draining immediately without erasing durable pending items on disk.
         pacer.pause();
+        curatorEngine.stop();
         pendingResumed = false;
       }
     },
@@ -1934,6 +2403,7 @@ export function createInboxSuperThreads(deps: {
         countTimer = null;
       }
       countListeners.clear();
+      curatorEngine.stop();
       pacer.stop();
     },
   };
