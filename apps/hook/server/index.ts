@@ -602,6 +602,15 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     );
   }
 }
+// `plannotator inbox assistant <ticket> …`: the Inbox assistant's one decision (inbox-assistant-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "assistant") {
+    const assistantDataDir = getPlannotatorDataDir();
+    const { runInboxAssistantCommand } = await import("./inbox-assistant-command");
+    process.exit(await runInboxAssistantCommand(args.slice(2), { ensureRunning: () => ensureInboxRunning(assistantDataDir) }));
+  }
+}
 // `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts).
 {
   const args = rawArgs;

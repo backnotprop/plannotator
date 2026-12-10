@@ -589,7 +589,10 @@ const CLAUDE = "claude-code" as const;
 /** The agent's own Inbox call never prompts, whatever the person's permission mode. */
 const INBOX_TOOL_PERMISSION = `mcp__plannotator__${INBOX_TOOL_NAME}`;
 /** A Super Thread reader's two verdict commands, allowed on top of whatever the person's own settings allow. */
-export const CLAUDE_VERDICT_ALLOW: readonly string[] = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)"];
+export const CLAUDE_VERDICT_ALLOW: readonly string[] = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)", "Bash(plannotator inbox assistant:*)"];
+/** The Inbox assistant's notes (inbox-assistant-router.ts): its run edits them without a prompt, as it reads its uploads. */
+export const claudeAssistantNotesRule = (dataDir: string, platform: NodeJS.Platform = process.platform) =>
+  claudeReadRule(join(launchUploadsDir(dataDir), "..", "router-workspace"), platform).replace(/^Read\(/, "Edit(");
 /**
  * Read of everything under a folder, whatever folder the session runs in: `//` makes a rule's path absolute (a single
  * `/` means the project's root). Windows: Claude matches rules in POSIX form, the drive first (`//c/Users/me/**`).
@@ -660,7 +663,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       }),
       enableAllProjectMcpServers: true,
       // A Super Thread reader is an ordinary launch whose two verdict commands are also allowed, so its answer never waits on a prompt.
-      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
+      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader ? [...CLAUDE_VERDICT_ALLOW, claudeAssistantNotesRule(ctx.dataDir)] : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
       // Permission prompts come to the launch thread as questions (inbox-launch-claude-permission.ts).
       hooks: launchPermissionHooks(ctx.selfCommand),
     };

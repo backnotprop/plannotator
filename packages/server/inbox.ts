@@ -263,6 +263,8 @@ import type { ComposioFetch } from "./inbox-super-composio";
 import type { SuperCurateLauncher, SuperCurateSessionDeliverResult } from "./inbox-super-curate";
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
+import { assistantRoute } from "./inbox-assistant-routes";
+import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
 import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
@@ -3919,6 +3921,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const coordinatorOn = () => resolveExperimental(loadConfig(), "coordinator");
   /** `super` (`PLANNOTATOR_EXPERIMENTAL=super`), off by default, local-only while Step 1 proves storage and pacing. */
   const superThreadsOn = () => resolveExperimental(loadConfig(), "super");
+  /** `assistant` (docs/agent-guides/inbox-assistant.md), off by default: the Inbox assistant. */
+  const assistantOn = () => resolveExperimental(loadConfig(), "assistant");
+  /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
+  const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
   const inCoordinatorChat = (messageId: string) => coordinatorOn() && coordinatorOfChat(coordinators.list(), store.message(messageId)?.thread_id ?? "") !== null;
   /**
@@ -4723,6 +4729,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     coordinator: { on: coordinatorOn(), env: parseExperimentalEnv("coordinator") ?? null },
     // Super Threads (Step 1: hidden behind experimental.super / PLANNOTATOR_EXPERIMENTAL=super).
     super: { on: superThreadsOn(), env: parseExperimentalEnv("super") ?? null },
+    // The Inbox assistant (inbox-assistant.md): only while on, so an Inbox with it off says nothing of it.
+    ...(assistantOn() ? { assistant: { on: true, env: parseExperimentalEnv("assistant") ?? null } } : {}),
   });
 
   /**
@@ -5530,7 +5538,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const commands = (items = handedOut()) => {
         // Then what a linked computer handed it from a thread there (inbox-far-wakes.ts), to a connection that words a tag,
         // followed by any Super Thread curation wakes queued for this session.
-        const curate = superThreadsOn() && superThreads ? superThreads.curateWakes.pendingFor(session) : [];
+        const curate = readerWakesOn() && superThreads ? superThreads.curateWakes.pendingFor(session) : [];
         const list = [
           ...items.map((item) => replyCommand(item.message, sendNow, item.as)),
           ...(tags ? farWakes.pendingFor(session).flatMap((wake) => (t3Thread && t3Wake.holds(session, farWakeItem(wake)) ? [] : [wake.command])) : []),
@@ -5581,7 +5589,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         });
         const stopCurateWakes = superThreads
           ? superThreads.curateWakes.onWake((waiting) => {
-              if (waiting === session && superThreadsOn()) finish();
+              if (waiting === session && readerWakesOn()) finish();
             })
           : () => {};
         req.signal.addEventListener("abort", finish);
@@ -6928,6 +6936,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onSent: noteSend,
   });
   compose.sweep();
+  // The Inbox assistant (inbox-assistant-wire.ts): a message still waiting on it from before this start goes to the person.
+  const assistant = wireInboxAssistant({ dataDir, on: assistantOn, store, compose, launch, resolveProject, wake: (session, command) => superThreads?.curateWakes.enqueue("assistant", session, command) });
+  assistant.recover();
   const liveReview = createInboxLiveReview({
     store,
     serverSession,
@@ -9060,6 +9071,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           signInTerminal: superSignInTerminal,
           fromDeviceDoor: fromDeviceDoor.has(req),
         });
+        if (answer) return answer;
+      }
+      // The Inbox assistant (inbox-assistant-routes.ts): hidden behind experimental.assistant.
+      if (path === "/api/inbox/assistant" || path.startsWith("/api/inbox/assistant/")) {
+        const farWindow = (r: Request) => fromDeviceDoor.get(r)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(r)?.window === true;
+        const answer = await assistantRoute(req, path, { assistant, on: assistantOn, serverSession, json, readBody, fromDeviceDoor: fromDeviceDoor.has(req), farWindow });
         if (answer) return answer;
       }
       // Voice dictation (inbox-voice.ts). A read here can start a `codex`, so another site's is refused too.

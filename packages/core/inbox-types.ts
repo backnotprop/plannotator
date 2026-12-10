@@ -749,6 +749,12 @@ export interface InboxMessage {
    */
   coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" };
   /**
+   * The person's own message, placed by the Inbox assistant (experimental switch `assistant`, server
+   * inbox-assistant-router.ts): `placed` true, it went where the assistant chose, for `why`; false, the assistant could
+   * not place it (`why` says what went wrong) and it waits for the person. The body is the person's, as they wrote it.
+   */
+  routed_by?: { why: string; placed: boolean };
+  /**
    * On the Inbox's note to an agent whose questions another session moved
    * (resolve_message's `moved_to`, the owner 2026-11-21: "The Inbox tells it,
    * quietly"): the thread they went to and the questions it names. A person

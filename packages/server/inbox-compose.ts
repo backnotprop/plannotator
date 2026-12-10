@@ -191,7 +191,7 @@ export function createInboxCompose(options: {
   const withStatus = (draft: InboxDraft) => ({ ...draft, status: draftStatus(draft) });
 
   /** A new thread the person writes, addressed to one live session (compose's Send). */
-  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null): Promise<Response> => {
+  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null, routedBy: InboxMessage["routed_by"] | null = null): Promise<Response> => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
     // A replayed Send answers the thread it wrote, whatever the session's state now.
@@ -291,6 +291,7 @@ export function createInboxCompose(options: {
         ...(picks.length > 0 ? { tags: picks } : {}),
         ...(prepared ? { launch: prepared.launch } : {}),
         ...(coordinatorNote ? { coordinator_note: coordinatorNote } : {}),
+        ...(routedBy ? { routed_by: routedBy } : {}),
         sent_from: sentFrom,
       });
     } catch (error) {
@@ -515,5 +516,11 @@ export function createInboxCompose(options: {
    */
   const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => (await startThread(body, null, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string } }>;
 
-  return { route, sweep, sessionsModel, startForCoordinator };
+  /**
+   * The Inbox assistant's placing (inbox-assistant-router.ts): New message's own Send from this computer, the person's
+   * words as they wrote them, marked with where the assistant put it and why. Answers what the Send answers.
+   */
+  const startRouted = async (body: Record<string, unknown>, routed: NonNullable<InboxMessage["routed_by"]>) => (await startThread(body, null, undefined, null, null, routed)).json() as Promise<{ thread_id: string; replayed: boolean }>;
+
+  return { route, sweep, sessionsModel, startForCoordinator, startRouted };
 }
