@@ -265,6 +265,11 @@ import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, ty
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
+import { createInboxAccountRoutes } from "./inbox-account-routes";
+import { createPlannotatorAccount, type PlannotatorAccount } from "./plannotator-account";
+import { computerName as thisComputerName } from "./computer-name";
+import { resolveBrowserIntent } from "@plannotator/shared/browser-intent";
+import { isRemoteSessionEnv } from "@plannotator/shared/remote-session";
 import { approveHeadNow, mergePull } from "@plannotator/shared/inbox-pull-merge";
 import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHomeOrRootFolder, nearestProjectHolding, type InboxGitRunner } from "./inbox-project-root";
 import { handleCustomThemesScript, handleFavicon } from "./shared-handlers";
@@ -706,6 +711,8 @@ export interface InboxServerOptions {
   superComposioFetch?: ComposioFetch;
   superComposioApiBase?: string;
   superComposioVault?: InboxSecretVault;
+  /** Tests: this computer's sign-in (plannotator-account.ts), with its own vault and sign-in service. */
+  plannotatorAccount?: PlannotatorAccount;
   superPaceMs?: number;
   superPerThreadGapMs?: number;
   superBurstThreshold?: number;
@@ -1651,6 +1658,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Bitbucket Cloud PRs through the review app's credentials; a test that runs its own CLIs passes its own reader.
   // Linear issue links answer from Linear (inbox-linear-cards.ts); a test's own runner gets no real Linear.
   const linearKey = createLinearKey({ dataDir, serverSession, json, readBody: (req) => readBody(req), changed: () => linearCards?.forget() });
+  // This computer's sign-in to a Plannotator account (Settings → Accounts → Plannotator; `plannotator login`). Signed
+  // out, nothing reads the vault and nothing leaves this computer.
+  const plannotatorAccount = options.plannotatorAccount ?? createPlannotatorAccount({ dataDir });
+  const accountRoutes = createInboxAccountRoutes({
+    account: plannotatorAccount,
+    serverSession,
+    json,
+    readBody: (req) => readBody(req),
+    openBrowser: (url) => openBrowser(url),
+    browserHere: () => resolveBrowserIntent(process.env).kind !== "none" && !isRemoteSessionEnv(process.env),
+    computerName: thisComputerName,
+    relay: () => relay,
+  });
+  plannotatorAccount.onChange(() => relay?.accountChanged());
   const linearCards = options.refRunner ? null : createLinearCards({ apiKey: () => linearKey.apiKey() });
   const refCards = withLinearCards(
     createRefCards(options.refRunner ? { run: options.refRunner, bitbucket: options.bitbucketRefReader } : { bitbucket: options.bitbucketRefReader ?? bitbucketRefReader }),
@@ -8971,6 +8992,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await linearKey.route(req, path, via);
         if (answer) return answer;
       }
+      // Settings → Accounts → Plannotator (inbox-account-routes.ts): this computer's sign-in. Another site gets no answer.
+      if (path === "/api/inbox/account" || path.startsWith("/api/inbox/account/")) {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        const answer = await accountRoutes.route(req, path, via);
+        if (answer) return answer;
+      }
       // Settings → Accounts: the owner's logins and usage, and a read that goes to the Keychain and to Anthropic,
       // so another site gets no answer and no way to start one. One check for this
       // computer's read and a linked machine's, which is not forwarded any other way. On the door for a machine only.
@@ -10372,7 +10401,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       refusalKeptMs: options.unlinkedRefusalKeptMs,
       tailscale: options.tailscale,
       probes: options.pairingProbes,
-      relay: { paired: async (device) => (relay ? relay.paired(device) : null), revoked: (device) => relay?.revoked(device) },
+      relay: {
+        paired: async (device, accountToken) => (relay ? relay.paired(device, accountToken) : null),
+        admit: async (candidate, secret, accountToken) => (relay ? relay.admit(candidate, secret, accountToken) : "later"),
+        carry: () => relay?.carry(),
+        revoked: (device) => relay?.revoked(device),
+      },
       phones: phonesOn,
       machines: () => machines ?? null,
       // A switch an agent on a linked computer turned here: this computer's own line for its person, in this
@@ -10462,6 +10496,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       devices: devices.devices,
       payload: eventPayload,
       apply: devices.asDevice,
+      dropDevice: devices.dropDevice,
+      account: plannotatorAccount,
       phones: phonesOn,
       // The push's badge and `time_sensitive` (push version 2): the rows as the window places them, a session on a prompt in Stopped on you.
       rows: () => store.listRows().map(launch.rowDecorator()),
