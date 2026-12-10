@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
@@ -15,6 +15,10 @@ import { inboxMarkHost } from '@plannotator/core/agents';
 const PATHS = {
   inbox:
     'M2.25 13.5h3.86a2.25 2.25 0 0 1 2.012 1.244l.256.512a2.25 2.25 0 0 0 2.013 1.244h3.218a2.25 2.25 0 0 0 2.013-1.244l.256-.512a2.25 2.25 0 0 1 2.013-1.244h3.859m-19.5.338V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18v-4.162c0-.224-.034-.447-.1-.661L19.24 5.338a2.25 2.25 0 0 0-2.15-1.588H6.911a2.25 2.25 0 0 0-2.15 1.588L2.35 13.177a2.25 2.25 0 0 0-.1.661Z',
+  // Super threads (the sidebar group; the owner's pick, 2026-12-08): the Inbox tray with its top off and a small bolt
+  // above it, an event landing in the Inbox. The tray is `inbox`'s own lip, walls and floor, so the two read as a family.
+  superThreads:
+    'M14.1 1.6 9.2 5.75h5.6L9.9 9.9M2.25 10.5V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V10.5M2.25 13.5h3.86a2.25 2.25 0 0 1 2.012 1.244l.256.512a2.25 2.25 0 0 0 2.013 1.244h3.218a2.25 2.25 0 0 0 2.013-1.244l.256-.512a2.25 2.25 0 0 1 2.013-1.244h3.859',
   settings:
     'M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75',
   // Light and dark (Heroicons outline): sun, moon, and computer-desktop for "Match system".
@@ -320,6 +324,14 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M2.25 15a4.5 4.5 0 0 0 4.5 4.5H18a3.75 3.75 0 0 0 1.332-7.257 3 3 0 0 0-3.758-3.848 5.25 5.25 0 0 0-10.233 2.33A4.502 4.502 0 0 0 2.25 15Z" />
+        </svg>
+      );
+    case 'cloud-dot':
+      // A ChatGPT dot: its face (a soft scalloped blob with two closed, smiling eyes), drawn here as a line mark from the
+      // icon ChatGPT shows beside a Dot (no brand asset in the repo). The attributes are the fallback outside `.ib-mk`.
+      return (
+        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-dot" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+          <path d={CHATGPT_DOT_FACE_PATH} />
         </svg>
       );
     case 'cloud-hermes':

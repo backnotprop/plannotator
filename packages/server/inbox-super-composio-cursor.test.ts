@@ -163,7 +163,8 @@ describe("Composio backlog cursor", () => {
     await w.engine.pollNow(s.id);
     expect(sent[before]).toMatchObject({ from: newest - 3 * 60 * 1000 });
     expect(sent[before]?.cursor).toBeUndefined();
-  });
+    // 1,500 events through the ledger: under a second locally, past the 5s default on a loaded CI runner.
+  }, 30_000);
 });
 
 describe("Composio transient cursor hold", () => {

@@ -43,6 +43,7 @@ export async function farSendMessage(base: InboxMcpContext, input: FarReplyInput
       return inboxUploadAttachments(store.dir, items as string[], new Date(base.now?.() ?? Date.now()).toISOString());
     },
     sessionWakes: async () => true,
+    ...(input.assistant ? { assistant: input.assistant } : {}),
   };
   const args = { ...input.args, agent_session: input.session, ...(input.host ? { agent_host: input.host } : {}), ...(input.name ? { agent_name: input.name } : {}) };
   const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: args } };
