@@ -75,11 +75,20 @@ describe("contract lines on the stored record", () => {
     expect(wire.choices[1]).toMatchObject({ label: "B · Total pinned", recommended: true, image: { alt: "Drawer B", src: "drawer-b.png" } });
   });
 
+  test("Goal and Assumes are served on the question (the phone draws from the wire)", () => {
+    const { store, project } = newStore();
+    const body = [":::question", ...INNER, "Goal: checkout ships Thursday", "Assumes: the total fits; Pay stays in reach", ":::"].join("\n");
+    const message = store.sendMessage({ project_id: project.id, author: AGENT, body }).message;
+    const wire = store.questionsOf(message.id)[0]!;
+    expect(wire.goal).toBe("checkout ships Thursday");
+    expect(wire.assumes).toEqual(["the total fits", "Pay stays in reach"]);
+  });
+
   test("a block without the lines stores and serves exactly what it did", () => {
     const { store, project } = newStore();
     const message = store.sendMessage({ project_id: project.id, author: AGENT, body: [":::question", "Pick?", "- [ ] A", "- [ ] B", ":::"].join("\n") }).message;
     const wire = store.questionsOf(message.id)[0]!;
-    for (const field of ["stakes", "shows", "why", "reversible"]) expect(wire).not.toHaveProperty(field);
+    for (const field of ["stakes", "shows", "why", "reversible", "goal", "assumes"]) expect(wire).not.toHaveProperty(field);
     expect(wire.choices).toEqual([
       { label: "A", description: null, recommended: false, settled: false },
       { label: "B", description: null, recommended: false, settled: false },

@@ -109,10 +109,26 @@ describe("report versions (a release from before a fact list change keeps counti
     expect(parseUsageReport(JSON.stringify({ ...v1, v: USAGE_SCHEMA_VERSION + 1 }), "2026-12-01")).toBeNull();
   });
 
-  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 2", () => {
+  test("a report says the oldest version that holds its groups: a review-tool report stays version 1 (an older Worker takes it), an Inbox report is version 3", () => {
     for (const g of ["plan", "annotate", "review"] as const) expect(usageReportBody("2026-11-30", [g], {}).v).toBe(1);
-    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(2);
-    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(2);
+    expect(usageReportBody("2026-11-30", ["inbox"], {}).v).toBe(3);
+    expect(usageReportBody("2026-11-30", ["inbox", "plan"], {}).v).toBe(3);
+  });
+
+  test("a version-2 report, exactly as released clients send it, is still accepted with no list facts; version 2 with a list fact, or version 3 without one, is refused", () => {
+    const v2Text = readFileSync(join(import.meta.dir, "..", "..", "apps", "telemetry", "test", "fixtures", "usage-report-v2.json"), "utf-8");
+    const parsed = parseUsageReport(v2Text, "2026-12-01");
+    expect(parsed?.v).toBe(2);
+    expect(parsed!.facts.map(([p]) => p).filter((p) => p.startsWith("inbox.list."))).toEqual([]);
+    const v2 = JSON.parse(v2Text);
+    expect(parseUsageReport(JSON.stringify({ ...v2, inbox: { ...v2.inbox, list: { view_smart: 1 } } }), "2026-12-01")).toBeNull();
+    const v3 = usageReportBody("2026-11-30", ["inbox"], { "inbox.list.view_agents": 1, "inbox.list.sort_sent": 1 }) as Record<string, any>;
+    const facts = parseUsageReport(JSON.stringify(v3), "2026-12-01")?.facts;
+    expect(facts).toContainEqual(["inbox.list.view_agents", "1"]);
+    expect(facts).toContainEqual(["inbox.list.sort_sent", "1"]);
+    expect(facts).toContainEqual(["inbox.list.view_smart", "0"]);
+    delete v3.inbox.list.view_switched;
+    expect(parseUsageReport(JSON.stringify(v3), "2026-12-01")).toBeNull();
   });
 
   test("every fact's version is one the Worker accepts, and the newest accepted version is the current one", () => {

@@ -576,6 +576,15 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     );
   }
 }
+// `plannotator inbox ghost --thread <id> [--to <name>] "<text>"`: an agent's words in a thread's ghost thread (inbox-ghost-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "ghost") {
+    const ghostDataDir = getPlannotatorDataDir();
+    const { runInboxGhostCommand } = await import("./inbox-ghost-command");
+    process.exit(await runInboxGhostCommand(args.slice(2), { env: process.env, askAiChild: isAskAiChild(process.env), ensureRunning: () => ensureInboxRunning(ghostDataDir) }));
+  }
+}
 // `plannotator inbox bring|quiet <event-id> --why "..."`: Super Threads reading-agent verdicts (inbox-super-verdict-command.ts).
 {
   const args = rawArgs;
@@ -653,6 +662,15 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
         saveTheme: (theme) => saveConfig({ theme }),
       }),
     );
+  }
+}
+// `plannotator login | logout | whoami`: this computer's sign-in to a Plannotator account (account-command.ts;
+// unreleased, HIDDEN_SUBCOMMANDS). Before the strict-annotate parse: they take their own flags, and their own --help.
+{
+  const args = rawArgs;
+  if (args[0] === "login" || args[0] === "logout" || args[0] === "whoami") {
+    const { runAccountCommand } = await import("./account-command");
+    process.exit(await runAccountCommand(args[0], args.slice(1), { dataDir: getPlannotatorDataDir(), env: process.env }));
   }
 }
 // `plannotator feedback --stdin`: the person's feedback about Plannotator,
