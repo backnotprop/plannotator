@@ -164,6 +164,17 @@ test.skipIf(!hasDom)('a quiet entry opens as the event with one Bring to Inbox a
   expect($('[data-super-quiet-entry="q1"]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('while a quiet entry is open the window holds data-sp-qpane (a phone hides the list by it), and drops it on close', async () => {
+  await draw(['sch_cur']);
+  host!.className = 'pn-inbox';
+  expect(host!.hasAttribute('data-sp-qpane')).toBe(false);
+  await click($('[data-super-quiet-entry="q1"]'));
+  expect(host!.hasAttribute('data-sp-qpane')).toBe(true);
+  await click($('[data-super-quiet-close]'));
+  expect($('[data-super-quiet-pane]')).toBeNull();
+  expect(host!.hasAttribute('data-sp-qpane')).toBe(false);
+});
+
 test.skipIf(!hasDom)('a failed bring says so in a plain line and the entry stays', async () => {
   bringFails = true;
   await draw(['sch_cur']);

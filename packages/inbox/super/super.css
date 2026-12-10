@@ -246,7 +246,7 @@ p.sp-tried { margin-top: -6px; }
 .sp-new .sp-app-icon { display: inline-grid; place-items: center; width: 30px; padding: 0; border-radius: 7px; }
 @media (max-width: 640px) {
   /* A phone shows one screen at a time: an open quiet entry covers the list as an open thread does (inbox.css). */
-  .pn-inbox:has(.sp-qpane) .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
+  .pn-inbox[data-sp-qpane] .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
   /* New super thread: a sheet from under the window's header, the same height at both steps; the close at the head's
      end, no Cancel; step 2's foot is Start watching alone. */
   .pn-inbox dialog.ib-dlg.sp-new, dialog.ib-dlg.sp-new { inset: auto 0 0 0; margin: 0; width: 100vw; max-width: none; height: calc(var(--ib-vvh, 100dvh) - 56px); border: 0; border-radius: var(--ib-sheet-corner, 16px) var(--ib-sheet-corner, 16px) 0 0; }

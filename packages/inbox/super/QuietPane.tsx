@@ -6,6 +6,7 @@
  * place and the entry leaves the quiet band; a failure says so in a plain line and the entry stays.
  */
 import { useState } from 'react';
+import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { recordApp, SuperMark } from './rowLook';
@@ -14,6 +15,13 @@ import { bringQuiet } from './QuietBand';
 import { openQuietEntry, useQuietOpen, type QuietOpen } from './quietList';
 import { readerPickOf } from './curateApi';
 import { SUPER_WORDS as W } from './words';
+
+/**
+ * While the pane is in the page, `.pn-inbox` holds `data-sp-qpane` (a phone's list column steps aside, super.css): an
+ * attribute in place of a `:has()` on the window's root (packages/inbox/pageMarks.ts says why). A ref callback, so the
+ * mark comes and goes in the same commit as the pane.
+ */
+const markQuietPane = (el: HTMLElement | null) => (el ? holdPageMarkAbove(el, '.pn-inbox', 'data-sp-qpane') : undefined);
 
 export function QuietPane() {
   const open = useQuietOpen();
@@ -36,7 +44,7 @@ function QuietPaneOf({ open }: { open: NonNullable<QuietOpen> }) {
     if (words) setFailed({ id: entry.id, words });
   };
   return (
-    <section className="ib-pane sp-qpane" aria-label={entry.title} data-super-quiet-pane={entry.id}>
+    <section ref={markQuietPane} className="ib-pane sp-qpane" aria-label={entry.title} data-super-quiet-pane={entry.id}>
       <div className="ib-phead">
         <h2 className="sp-qhead" dir="auto">
           <b>{record?.name ?? ''}</b> {entry.title}
