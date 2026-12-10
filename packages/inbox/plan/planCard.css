@@ -123,7 +123,7 @@
 .ib-pd-pick { font-weight: 600; }
 .ib-pd-changed { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: oklch(0.5 0.14 285); white-space: nowrap; }
 :root:not(.light) .ib-pd-changed, :root:not(.light) .ib-pd-use { color: oklch(0.78 0.1 285); }
-.ib-pd-detail.ib-pc-detail > * + * { margin-top: 4px; }
+.ib-pd-detail.ib-pc-detail > :where(:not(:first-child)) { margin-top: 4px; }
 .ib-pd-use { margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: oklch(0.5 0.14 285); cursor: pointer; white-space: nowrap; }
 @media (hover: hover) { .ib-pd-use:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .ib-pd-not-w { font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--muted-foreground); }
