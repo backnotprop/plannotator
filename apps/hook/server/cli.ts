@@ -257,9 +257,10 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
  * `t3` (the T3 Code connection) was the last one to launch. Today:
  * `t3-hook`, the T3 Claude hook's settings helper, which only the installer
  * runs; `system`, System's drawing commands, until the Inbox's
- * System surfaces ship; and `plans`, Plans' switch and list, until its screens ship.
+ * System surfaces ship; `plans`, Plans' switch and list, until its screens ship; and `login`, `logout` and
+ * `whoami` (computer sign-in, ACCOUNT_COMMAND_USAGE) until the owner approves their help and the first real sign-in.
  */
-export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans"]);
+export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans", "login", "logout", "whoami"]);
 
 /**
  * `plannotator card …` (card-command.ts): the Board's card call from a shell,
@@ -918,6 +919,32 @@ export const DATA_DIR_COMMAND_USAGE = [
 ].join("\n");
 
 /**
+ * `plannotator login`, `logout` and `whoami` (account-command.ts): this computer's sign-in to a Plannotator account.
+ * Agent-facing, and all of it here, so the owner reads it in one place. Unreleased (HIDDEN_SUBCOMMANDS) until the
+ * owner approves these words and the first real sign-in.
+ */
+export const ACCOUNT_COMMAND_USAGE = {
+  login: [
+    "Usage:",
+    "  plannotator login [--no-browser]",
+    "",
+    "Signs this computer in to your Plannotator account. Opens the sign-in page in",
+    "your browser; you approve there. With --no-browser (or over SSH) it prints a short",
+    "code to enter on any device instead. The computer key is kept in your system's",
+    "secret store, or in a file only you can read where there is none.",
+  ].join("\n"),
+  logout: [
+    "Usage:",
+    "  plannotator logout",
+    "",
+    "Signs this computer out of your Plannotator account and forgets its key. Phones",
+    "and cloud agents paired with this computer are disconnected; pair them again to",
+    "use them.",
+  ].join("\n"),
+  whoami: ["Usage:", "  plannotator whoami", "", "Prints the Plannotator account this computer is signed in to, and this computer's name.", "Exits 1 when it is not signed in."].join("\n"),
+};
+
+/**
  * `plannotator theme …`'s usage (theme-command.ts): a person's own theme files.
  * Agent-facing: an agent asked to "make Plannotator use my editor's theme" reads
  * only this, so it says what the files may be, where they go, and what each line
@@ -1237,6 +1264,9 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   plans: PLANS_COMMAND_USAGE,
   feedback: FEEDBACK_COMMAND_USAGE,
   system: SYSTEM_COMMAND_USAGE,
+  login: ACCOUNT_COMMAND_USAGE.login,
+  logout: ACCOUNT_COMMAND_USAGE.logout,
+  whoami: ACCOUNT_COMMAND_USAGE.whoami,
   "t3-hook": [
     "Usage:",
     "  plannotator t3-hook install --settings <settings.json> --executable <plannotator>",
