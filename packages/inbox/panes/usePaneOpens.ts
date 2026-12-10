@@ -5,6 +5,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { createPaneReads, type PaneOpenView, type PaneReads, type PaneReadsDeps } from './paneReads';
 import { createShownReads, watchStaleShown, type ShownReads, type ShownReadsDeps } from './shownReads';
 import { latestAgentSeq } from '../seenOnSight';
+import { heldThread } from '../data/queries/thread';
 import { useStaleOpenRead } from '../threadFlights';
 
 /** Every pane's reads and open (paneReads.ts), with their views as the window's state. */
@@ -103,10 +104,19 @@ export function usePaneOpening(reads: PaneReads, panes: PaneSet, opened: (thread
  * The reads that follow every thread on screen (shownReads.ts), and the re-read of one left stale: each thread on
  * screen with the switch (`watchStaleShown`), the address's thread without it, as main reads it (threadFlights.ts).
  */
-export function useShownReads(reads: PaneReads, deps: Omit<ShownReadsDeps, 'reads' | 'split'> & { split: boolean }, client: QueryClient): ShownReads {
+export function useShownReads(reads: PaneReads, deps: Omit<ShownReadsDeps, 'reads' | 'split' | 'ownStart'> & { split: boolean }, client: QueryClient): ShownReads {
   const depsRef = useRef(deps);
   depsRef.current = deps;
-  const [shown] = useState(() => createShownReads({ reads, latest: () => depsRef.current.latest(), filesSignals: deps.filesSignals, split: () => depsRef.current.split, open: () => depsRef.current.open() }));
+  const [shown] = useState(() =>
+    createShownReads({
+      reads,
+      latest: () => depsRef.current.latest(),
+      filesSignals: deps.filesSignals,
+      split: () => depsRef.current.split,
+      open: () => depsRef.current.open(),
+      ownStart: (threadId) => !!heldThread(client, threadId)?.run?.own,
+    }),
+  );
   const [single] = useState(() => ({
     get current() {
       return { thread: depsRef.current.split ? null : depsRef.current.open() };
