@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { StatusMark } from './StatusMark';
 import { PriorityMark } from './PriorityMark';
-import type { InboxCardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
+import type { InboxBoardColumnColour, InboxCardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
+import { useBoardLayout } from './boardColumns';
 import { formatCount } from '../format';
 import { Icon } from '../icons';
 import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
@@ -13,14 +14,17 @@ import type { BoardLayout } from './boardLayout';
 
 export interface BoardListProps extends CardCommon {
   cards: readonly InboxCardWire[];
-  onMove: (card: InboxCardWire, column: InboxCardColumn) => void;
+  /** A row dragged onto another group: the person's column. */
+  onMove: (card: InboxCardWire, lane: string) => void;
 }
 
 export function BoardList({ cards, onMove, ...common }: BoardListProps) {
-  const [folded, setFolded] = useState<ReadonlySet<InboxCardColumn>>(() => new Set(['done']));
-  const { dragging, zone, card: dragOf } = useCardDrag(onMove);
+  const layout = useBoardLayout();
+  // Done's groups start folded.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(layout.columns.filter((c) => c.counts_as === 'done').map((c) => c.id)));
+  const { dragging, zone, card: dragOf } = useCardDrag(onMove, layout);
   // Select mode: a group folded away takes its picks with it, so nothing hidden moves; its box opens it.
-  const toggle = (column: InboxCardColumn, ids: readonly string[], open?: boolean) => {
+  const toggle = (column: string, ids: readonly string[], open?: boolean) => {
     if (open === undefined && !folded.has(column)) common.picks?.drop(ids);
     setFolded((current) => {
       const next = new Set(current);
@@ -31,26 +35,26 @@ export function BoardList({ cards, onMove, ...common }: BoardListProps) {
   };
   return (
     <div className="ib-blrows" data-board-list="" data-dragging={dragging ? '' : undefined}>
-      {boardLanes(cards, common.now).map((lane) => {
-        const opened = !folded.has(lane.column);
-        const id = `ib-blgroup-${lane.column}`;
+      {boardLanes(cards, common.now, layout).map((lane) => {
+        const opened = !folded.has(lane.id);
+        const id = `ib-blgroup-${lane.id}`;
         const has = lane.cards.length > 0;
         const ids = lane.cards.map((card) => card.id);
         return (
-          <section key={lane.column} className="ib-blgroup" aria-labelledby={`${id}-h`} data-list-group={lane.column} {...zone(lane.column)}>
+          <section key={lane.id} className="ib-blgroup" aria-labelledby={`${id}-h`} data-list-group={lane.id} {...zone(lane.id)}>
             {/* The group's box sits before its heading, never in it (the group is named by its heading alone); an
                 empty group keeps the box's room, so every group's title lines up while selecting. */}
             <div className="ib-blgroup-top">
-              {common.picks && (has ? <LanePickBox picks={common.picks} ids={ids} label={lane.label} onPick={() => toggle(lane.column, ids, true)} /> : <span className="ib-blane-box" data-board-lane-room="" />)}
+              {common.picks && (has ? <LanePickBox picks={common.picks} ids={ids} label={lane.label} onPick={() => toggle(lane.id, ids, true)} /> : <span className="ib-blane-box" data-board-lane-room="" />)}
             <h2 className="ib-blgroup-h" id={`${id}-h`}>
               {has ? (
-                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.column, ids)} data-board-list-fold={lane.column}>
+                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.id, ids)} data-board-list-fold={lane.id}>
                   <Icon name={opened ? 'chevD' : 'chevR'} size={14} />
-                  <GroupLabel column={lane.column} label={lane.label} count={lane.cards.length} />
+                  <GroupLabel column={lane.column} tone={lane.color} label={lane.label} count={lane.cards.length} />
                 </button>
               ) : (
-                <span className="ib-blgroup-hs" data-board-list-empty={lane.column}>
-                  <GroupLabel column={lane.column} label={lane.label} count={0} />
+                <span className="ib-blgroup-hs" data-board-list-empty={lane.id}>
+                  <GroupLabel column={lane.column} tone={lane.color} label={lane.label} count={0} />
                 </span>
               )}
             </h2>
@@ -69,11 +73,13 @@ export function BoardList({ cards, onMove, ...common }: BoardListProps) {
   );
 }
 
-function GroupLabel({ column, label, count }: { column: InboxCardColumn; label: string; count: number }) {
+function GroupLabel({ column, tone, label, count }: { column: InboxCardColumn; tone: InboxBoardColumnColour; label: string; count: number }) {
   return (
     <>
-      <StatusMark column={column} />
-      <span className="ib-lane-l">{label}</span>
+      <StatusMark column={column} tone={tone} />
+      <span className="ib-lane-l" dir="auto">
+        {label}
+      </span>
       <span className="ib-lane-n">{formatCount(count)}</span>
     </>
   );
@@ -97,7 +103,9 @@ function ListRow({
 }) {
   const { openId, menuId, menuKeys, onOpen } = common;
   const project = common.projectOfCard(card);
-  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, project?.name ?? null);
+  // The person's column: its name in the row's label, its colour on the row's mark (the group heading's).
+  const lane = useBoardLayout().laneOf(card);
+  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, project?.name ?? null, lane?.name);
   const pick = cardPick(card, common.picks);
   return (
     <li
@@ -126,7 +134,7 @@ function ListRow({
     >
       {pick?.box}
       <PriorityMark card={card} slot />
-      <StatusMark column={card.column} />
+      <StatusMark column={card.column} tone={lane?.color} />
       <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" {...pick?.main} onClick={pick ? undefined : () => onOpen(card)}>
         <Tip content={card.title} when={titleCut}>
           <span className="ib-bc-t" dir="auto">

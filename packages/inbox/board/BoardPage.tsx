@@ -1,14 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBoardProjectNames } from './useBoardProjectNames';
-import { StatusMark } from './StatusMark';
-import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxCardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, type InboxBoardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { errorToast } from '../toastError';
 import type { MachinesModel } from '../machines';
 import { formatCount } from '../format';
-import { DroppedList, LANE_EMPTY, PhoneBoard } from './PhoneBoard';
+import { DroppedList, PhoneBoard } from './PhoneBoard';
 import { useBoardSelect } from './useBoardSelect';
-import { LanePickBox } from './cardPick';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { SidebarTrigger } from '../shell/sidebar';
@@ -29,7 +27,6 @@ import { useCardMarks } from './useCardMarks';
 import { BoardCard, type CardCommon } from './BoardCard';
 import { BoardList, LayoutSwitch } from './BoardList';
 import { useBoardLayout } from './boardLayout';
-import { useCardDrag } from './useCardDrag';
 import { NewCardDialog, type NewCardInput } from './NewCardDialog';
 import { BoardIntro, useCopyBoardPrompt } from './BoardIntro';
 import { TidyMenu, type TidyController } from '../components/Tidy';
@@ -39,10 +36,12 @@ import { restoreInitiatives } from './initiativeUndo';
 import type { TagsAcross } from '../tagsAcross';
 import { OpenedCard } from './OpenedCard';
 import { farMachine, NO_LOOKS, NO_MACHINES, useMachineSessions } from './farCards';
+import { Lanes } from './BoardLanes';
+import { BoardColumnsContext, useBoardColumns } from './boardColumns';
+import { isFirstOfState } from './boardColumnsModel';
+import { EditColumnsDialog, type ColumnsUndo } from './EditColumnsDialog';
 import {
-  BOARD_LANE_COLUMNS,
   boardCounts,
-  boardLanes,
   boardProjects,
   cardsInInitiative,
   cardsInProject,
@@ -56,8 +55,6 @@ import {
   cardMessageBody,
   cardUndoStillApplies,
   messageKey,
-  lanesThatFit,
-  laneWindowStart,
   cardOwnerName,
   moveSaid,
   unseenDrops,
@@ -170,6 +167,9 @@ export function BoardPage(props: BoardPageProps) {
   const counts = boardCounts(cards);
   const drops = unseenDrops(cards);
   const [creating, setCreating] = useState<null | 'backlog' | 'send'>(null);
+  // The person's columns (boardColumns.tsx): the five until they change them in Edit columns.
+  const columns = useBoardColumns(model?.board_columns);
+  const [editingColumns, setEditingColumns] = useState(false);
   /** The Tags dialog (the filter's New tag… or Edit tags…). */
   const [managing, setManaging] = useState<null | 'new' | 'edit'>(null);
   const [intro, setIntro] = useState(false);
@@ -257,7 +257,29 @@ export function BoardPage(props: BoardPageProps) {
    * Move a card. `fromMenu`: the right-click menu asked (or a Drop… it started): a card that leaves the
    * lanes says so in the window's toast, with Undo (`cardMenuToast`); any other move only in the live region.
    */
-  const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false): Promise<InboxCardWire | null> => {
+  /**
+   * Move a card to one of the person's columns: its state through the person's own move when it differs, then (this
+   * Inbox's card, in a column that is not the first of its state) the column. A linked computer's card takes the state.
+   */
+  const moveToLane = async (card: InboxCardWire, id: string, fromMenu = false) => {
+    const lane = columns.layout.columns.find((c) => c.id === id);
+    if (!lane) return;
+    const own = farMachine(card) === null;
+    const moves = card.column !== lane.counts_as;
+    // Where the card shows now: its Undo puts it back there, not only in its state.
+    const from = own ? columns.layout.laneOf(card)?.id : undefined;
+    const moved = moves ? await move(card, { op: 'move', column: lane.counts_as }, fromMenu, lane.name, from) : card;
+    if (!moved || !own || (moves && isFirstOfState(columns.layout.columns, lane.id))) return;
+    placeSaid(card, lane, await columns.place([moved.id], lane.id), moves);
+  };
+  /** After a place, the line says where the card is (a move already named `lane`): there, the first column left (deleted elsewhere), or, the column refusing it, the first of its state. */
+  const placeSaid = (card: InboxCardWire, lane: InboxBoardColumn, placed: InboxBoardColumn | null, moves: boolean) => {
+    if (placed?.id === lane.id) return moves || setSaid(`Moved “${card.title}” to ${lane.name}.`);
+    if (placed) return setSaid(`${lane.name} is gone, so “${card.title}” moved to ${placed.name}.`);
+    if (!moves) return setFailed(`“${card.title}” did not move. Try again.`);
+    setFailed(`“${card.title}” moved to ${columns.layout.columns.find((c) => c.counts_as === lane.counts_as)?.name ?? lane.name}, not ${lane.name}. Try again.`);
+  };
+  const move = async (card: InboxCardWire, change: BoardMove, fromMenu = false, name?: string, from?: string): Promise<InboxCardWire | null> => {
     setFailed(null);
     const moved = await props.onMove(card, change);
     if (moved === 'held') return null;
@@ -268,9 +290,10 @@ export function BoardPage(props: BoardPageProps) {
     const toast = fromMenu && props.onToast ? cardMenuToast(card, moved) : null;
     if (toast) {
       // The toast's live region says it, with how to undo it: the Board's own stays quiet.
-      props.onToast!({ icon: 'check', lead: toast.lead, detail: toast.detail, onUndo: () => void undoMove(moved, toast.undo) });
+      props.onToast!({ icon: 'check', lead: toast.lead, detail: toast.detail, onUndo: () => void undoMove(moved, toast.undo, from) });
     } else {
-      setSaid(moveSaid(card, moved));
+      // The person's column name: the one asked for, else the first of the new state (where a move lands it).
+      setSaid(moveSaid(card, moved, name ?? columns.layout.columns.find((c) => c.counts_as === moved.column)?.name));
     }
     return moved;
   };
@@ -291,18 +314,26 @@ export function BoardPage(props: BoardPageProps) {
    * The toast's Undo (or `Z`): the move back through the same route, then focus on the card where it is now.
    * A card moved on since (by an agent, or by the person elsewhere) is left where it is: nothing is sent.
    */
-  const undoMove = async (moved: InboxCardWire, change: BoardMove) => {
+  const undoMove = async (moved: InboxCardWire, change: BoardMove, from?: string) => {
     if (!cardUndoStillApplies(moved, cardsRef.current.find((c) => c.id === moved.id) ?? null)) {
       props.onToast?.({ icon: 'warn', lead: 'It has moved since', detail: `“${moved.title}”` });
       return;
     }
     props.onToast?.(null);
-    const back = await move(moved, change);
+    // Back in the column it was in (a second column of its state): the move lands it in the first, the place says where it is.
+    const lane = from && !isFirstOfState(columns.layout.columns, from) ? columns.layout.columns.find((c) => c.id === from) : undefined;
+    const back = await move(moved, change, false, lane?.name);
     if (!back) return;
+    if (lane) placeSaid(back, lane, await columns.place([back.id], lane.id), true);
     // Two frames: the cards read again, then the lanes draw the card in its place.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => pageRef.current?.querySelector<HTMLElement>(`.ib-bcard[data-card-id="${CSS.escape(back.id)}"] [data-card-open]`)?.focus()),
     );
+  };
+  /** Edit columns' Undo, closed (the window's toast): the toast goes first, so a second click cannot send the old columns again. */
+  const undoColumns = async (undo: ColumnsUndo) => {
+    props.onToast?.(null);
+    if (!(await columns.save(undo.back))) props.onToast?.({ icon: 'warn', lead: 'The columns did not change', detail: '', onUndo: () => void undoColumns(undo) });
   };
   /** The card whose right-click menu is open (its muted fill). */
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -547,6 +578,8 @@ export function BoardPage(props: BoardPageProps) {
     setSaid,
     onChanged: (changed) => props.onChanged(changed),
     onToast: props.onToast,
+    layout: columns.layout,
+    onPlace: columns.place,
   });
   const common: CardCommon = {
     picks: select.picks,
@@ -637,15 +670,8 @@ export function BoardPage(props: BoardPageProps) {
     );
   else if (view === 'cancelled')
     body = <CancelledPage cards={cards} inProject={filtered ? inProject : null} onRestore={(card) => move(card, { op: 'restore' })} onSeeDrops={props.onSeeDrops} unseen={drops} />;
-  else if (listed)
-    body = (
-      <BoardList
-        cards={cards}
-        {...common}
-        onMove={(card, column) => void move(card, { op: 'move', column })}
-      />
-    );
-  else body = <Lanes cards={cards} {...common} openColumn={open?.column ?? null} onMove={(card, column) => void move(card, { op: 'move', column })} />;
+  else if (listed) body = <BoardList cards={cards} {...common} onMove={(card, lane) => void moveToLane(card, lane)} />;
+  else body = <Lanes cards={cards} {...common} open={open} onMove={(card, lane) => void moveToLane(card, lane)} />;
 
   const titleId = useId();
   const panel = open ? (
@@ -662,7 +688,8 @@ export function BoardPage(props: BoardPageProps) {
       now={now}
       rowOf={props.rowOf}
       onClose={() => props.onOpenCard(null)}
-      onMove={async (change, fromMenu) => void (await move(open, change, fromMenu))}
+      onMove={async (change, fromMenu) => void (await move(open, change, fromMenu, undefined, farMachine(open) === null ? columns.layout.laneOf(open)?.id : undefined))}
+      onLane={(lane) => void moveToLane(open, lane)}
       dropAsk={dropAsk?.id === open.id ? dropAsk.n : 0}
       onSend={() => openSend(open)}
       onChanged={props.onChanged}
@@ -678,14 +705,17 @@ export function BoardPage(props: BoardPageProps) {
   // On a phone an opened card is a screen of its own, over the Board.
   if (phone && panel) {
     return (
-      <section className="ib-bpage ib-bpage-card" aria-label={`Card: ${open!.title}`} data-board-page="" data-board-view="card">
-        {panel}
-        {sendingCard && <SendDialog card={sendingCard} sessions={sessionsOf(sendingCard)} projects={props.projects} home={props.home} phone={phone} onClose={() => setSendingCard(null)} onSend={sendExisting} />}
-      </section>
+      <BoardColumnsContext.Provider value={columns.layout}>
+        <section className="ib-bpage ib-bpage-card" aria-label={`Card: ${open!.title}`} data-board-page="" data-board-view="card">
+          {panel}
+          {sendingCard && <SendDialog card={sendingCard} sessions={sessionsOf(sendingCard)} projects={props.projects} home={props.home} phone={phone} onClose={() => setSendingCard(null)} onSend={sendExisting} />}
+        </section>
+      </BoardColumnsContext.Provider>
     );
   }
 
   return (
+    <BoardColumnsContext.Provider value={columns.layout}>
     <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-board-layout={listed ? 'list' : undefined} data-card-open={open ? '' : undefined} data-selecting={select.on ? '' : undefined} data-picking={select.sheet ? '' : undefined}>
       <div className="ib-bhead" data-narrow={narrowHead && !phone ? '' : undefined} data-compact={compactHead && !phone ? '' : undefined}>
         <SidebarTrigger />
@@ -737,7 +767,7 @@ export function BoardPage(props: BoardPageProps) {
         )}
         {select.button}
         {props.tidy && (view === 'lanes' || phone) && (
-          <TidyMenu tidy={props.tidy} phone={phone} className="ib-bhead-more" onRefresh={() => props.onChanged()} />
+          <TidyMenu tidy={props.tidy} phone={phone} className="ib-bhead-more" onRefresh={() => props.onChanged()} onEditColumns={model ? () => setEditingColumns(true) : undefined} />
         )}
       </div>
       {tokenRow && <div className="ib-bfbar">{tokenRow}</div>}
@@ -754,7 +784,7 @@ export function BoardPage(props: BoardPageProps) {
         cardOf={(id) => allCards.find((c) => c.id === id) ?? null}
         rowOf={props.rowOf}
         onTarget={setMenuId}
-        onColumn={(card, column) => void move(card, { op: 'move', column }, true)}
+        onColumn={(card, lane) => void moveToLane(card, lane, true)}
         onRestore={(card) => void move(card, { op: 'restore' })}
         onDrop={(card) => {
           setDropAsk((ask) => ({ id: card.id, n: (ask?.n ?? 0) + 1 }));
@@ -812,10 +842,21 @@ export function BoardPage(props: BoardPageProps) {
           fallbackFocus={() => pageRef.current?.querySelector<HTMLElement>('[data-board-filter-button]') ?? null}
         />
       )}
+      {editingColumns && (
+        <EditColumnsDialog
+          wire={columns.wire}
+          phone={phone}
+          onSaved={columns.took}
+          onClose={() => setEditingColumns(false)}
+          onCloseWithUndo={(undo) => props.onToast?.({ icon: 'check', lead: undo.lead, detail: undo.detail, onUndo: () => void undoColumns(undo) })}
+          fallbackFocus={() => pageRef.current?.querySelector<HTMLElement>('[data-tidy-menu]') ?? null}
+        />
+      )}
       {intro && <BoardIntro mcpCommand={props.mcpCommand} phone={phone} onClose={() => setIntro(false)} />}
       {sendingCard && <SendDialog card={sendingCard} sessions={sessionsOf(sendingCard)} projects={props.projects} home={props.home} phone={phone} onClose={() => setSendingCard(null)} onSend={sendExisting} />}
       {select.sheet}
     </section>
+    </BoardColumnsContext.Provider>
   );
 }
 
@@ -860,73 +901,6 @@ function NewCardButton({ disabled, bare, onOpen }: { disabled: boolean; bare: bo
     </button>
   );
   return disabled ? <Tip content="A card needs a project: an agent's first message makes one.">{button}</Tip> : button;
-}
-
-function Lanes({
-  cards,
-  onMove,
-  openColumn,
-  ...common
-}: CardCommon & { cards: readonly InboxCardWire[]; openColumn: InboxCardColumn | null; onMove: (card: InboxCardWire, column: InboxCardColumn) => void }) {
-  const { dragging, zone, card: dragOf } = useCardDrag(onMove);
-  const scroller = useRef<HTMLDivElement>(null);
-  // With a card open the lanes narrow to as many whole lanes as fit (never a cut sliver of one),
-  // the open card's lane among them: the window centres on it, held at the ends (the mock).
-  const [fit, setFit] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!openColumn || !el) {
-      setFit(null);
-      return;
-    }
-    const measure = () => {
-      const style = getComputedStyle(el);
-      const width = el.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
-      setFit(lanesThatFit(width));
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    observer?.observe(el);
-    return () => observer?.disconnect();
-  }, [openColumn]);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!openColumn || !el || fit === null) return;
-    const index = BOARD_LANE_COLUMNS.indexOf(openColumn);
-    if (index < 0) return;
-    const start = laneWindowStart(index, fit, BOARD_LANE_COLUMNS.length);
-    const lane = el.querySelectorAll<HTMLElement>('[data-lane]')[start];
-    if (lane) el.scrollLeft = lane.offsetLeft - el.querySelector<HTMLElement>('[data-lane]')!.offsetLeft;
-  }, [openColumn, common.openId, fit]);
-  return (
-    <div
-      className="ib-blanes"
-      ref={scroller}
-      data-dragging={dragging ? '' : undefined}
-      data-fit={fit ?? undefined}
-      style={fit ? ({ '--ib-lanes-fit': fit } as CSSProperties) : undefined}
-    >
-      {boardLanes(cards, common.now).map((lane) => (
-          <section key={lane.column} className="ib-lane" aria-labelledby={`ib-lane-${lane.column}`} data-lane={lane.column} {...zone(lane.column)}>
-            <div className="ib-lane-top"><LanePickBox picks={common.picks} ids={lane.cards.map((card) => card.id)} label={lane.label} />
-              <h2 className="ib-lane-h" id={`ib-lane-${lane.column}`} tabIndex={-1}>
-                <StatusMark column={lane.column} />
-                <span className="ib-lane-l">{lane.label}</span>
-                <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
-              </h2></div>
-            {lane.cards.length > 0 ? (
-              <ul className="ib-lane-cards" aria-labelledby={`ib-lane-${lane.column}`}>
-                {lane.cards.map((card) => (
-                  <BoardCard key={card.id} card={card} {...common} {...dragOf(card)} />
-                ))}
-              </ul>
-            ) : (
-              <p className="ib-lane-empty">{LANE_EMPTY[lane.column]}</p>
-            )}
-          </section>
-      ))}
-    </div>
-  );
 }
 
 /** "2 cancelled by an agent", with each title and reason, until the person has looked. */

@@ -12,8 +12,10 @@
  * Cancelled, a phone's width) ends the mode, so no pick waits unseen.
  */
 import { Menu } from '@base-ui/react/menu';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { INBOX_CARD_COLUMN_LABELS, type InboxCardColumn, type InboxCardWire } from '@plannotator/core/inbox-types';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import type { InboxBoardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
+import { columnChoiceGroups } from './model';
+import { isFirstOfState, type BoardColumnsLayout } from './boardColumnsModel';
 import { InboxHeldError } from '../api';
 import type { InboxToastModel } from '../components/Toast';
 import { errorToast } from '../toastError';
@@ -23,8 +25,8 @@ import { Icon } from '../icons';
 import { StatusMark } from './StatusMark';
 import type { CardPicks } from './cardPick';
 import {
-  MOVE_TO_COLUMNS,
   bulkAlreadyToast,
+  bulkCardsWord,
   bulkMoveFailed,
   bulkMovePartial,
   bulkMoveRefusal,
@@ -66,6 +68,10 @@ export interface BoardSelectInput {
   /** The cards a move answered, all at once: the window's Board takes them in one update and reads once. */
   onChanged: (cards: readonly InboxCardWire[]) => void;
   onToast?: (toast: Omit<InboxToastModel, 'id'> | null) => void;
+  /** The person's columns: Move to lists them, in their order. */
+  layout: BoardColumnsLayout;
+  /** Put this Inbox's cards (in the state the column counts as) in one of the person's columns: the column they are in now, null when that failed. */
+  onPlace: (ids: readonly string[], lane: string) => Promise<InboxBoardColumn | null>;
 }
 
 export interface BoardSelect {
@@ -139,7 +145,9 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
   /** The toast says it where there is one (its live region, with Undo); the Board's own live region only otherwise. */
   const tell = (toast: Omit<InboxToastModel, 'id'>, said: string) => (input.onToast ? input.onToast(toast) : input.setSaid(said));
 
-  const moveTo = async (column: InboxCardColumn) => {
+  const moveTo = async (lane: InboxBoardColumn) => {
+    const column = lane.counts_as;
+    const name = lane.name;
     input.setFailed(null);
     const refused = bulkMoveRefusal(chosen, input.machineNames);
     if (refused) return input.setFailed(refused);
@@ -147,15 +155,30 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       leave();
       focusSelect();
     };
-    // A card already in that column is not sent (it would not move): every one already there, nothing is.
+    // One computer holds them all (bulkMoveRefusal): this one, or a linked one through its forward.
+    const machine = chosen.length > 0 ? farMachine(chosen[0]!) : null;
+    // This Inbox's cards also take the column: those already in its state but shown in another column move there.
+    const shifted = machine === null ? chosen.filter((card) => card.column === column && input.layout.laneOf(card)?.id !== lane.id) : [];
+    // A card already in that state is not sent (it would not move): every one already there, nothing is.
     const asked = chosen.filter((card) => card.column !== column);
+    // The column deleted in another window: the cards went to the first of its state, and the Board's line says so (as
+    // one card's), the toast naming that column.
+    const placedSaid = (placed: InboxBoardColumn, count: number) => {
+      if (placed.id === lane.id) return bulkMoveSaid(count, column, placed.name);
+      const line = `${name} is gone, so ${bulkCardsWord(count)} moved to ${placed.name}.`;
+      input.setSaid(line);
+      return line;
+    };
+    // Where each card shows now: Undo puts it back in that column, not only in its state.
+    const from = new Map(chosen.map((card) => [card.id, input.layout.laneOf(card)?.id ?? null]));
     if (asked.length === 0) {
+      const placed = shifted.length > 0 ? await input.onPlace(shifted.map((card) => card.id), lane.id) : null;
       finish();
-      return tell({ icon: 'check', ...bulkAlreadyToast(chosen.length, column) }, bulkMoveSaid(0, column));
+      if (placed) return tell({ icon: 'check', ...bulkMoveToast(shifted.length, column, placed.name) }, placedSaid(placed, shifted.length));
+      if (shifted.length > 0) return input.setFailed(`${bulkCardsWord(shifted.length)} did not move to ${name}. Try again.`);
+      return tell({ icon: 'check', ...bulkAlreadyToast(chosen.length, column, name) }, bulkMoveSaid(0, column, name));
     }
     setBusy(true);
-    // One computer holds them all (bulkMoveRefusal): this one, or a linked one through its forward.
-    const machine = farMachine(asked[0]!);
     try {
       const { cards: after, error, held } = await sendCardMoves(
         asked.map((card) => ({ card: card.id, column })),
@@ -164,18 +187,29 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       );
       if (after.length > 0) input.onChanged(after);
       const moved = bulkMoved(asked, after);
-      const toast = { icon: 'check' as const, ...bulkMoveToast(moved.length, column), ...(moved.length > 0 ? { onUndo: () => void undo(moved, machine) } : {}) };
+      // Into the column picked (the first of its state needs nothing: every move lands there). Placed elsewhere (the
+      // column went in another window) or not at all, the toast names where the moved cards are: the first column of
+      // the state; those that only changed column stayed, and the Board's line says so.
+      const first = input.layout.columns.find((c) => c.counts_as === column);
+      const placing = machine === null && (shifted.length > 0 || (moved.length > 0 && first?.id !== lane.id));
+      // A linked computer's cards take the state only: they show in its first column.
+      const placed = placing ? await input.onPlace([...moved.map((m) => m.now.id), ...shifted.map((card) => card.id)], lane.id) : machine === null ? lane : (first ?? lane);
+      const landed = placed ?? first ?? lane;
+      const count = placed ? moved.length + shifted.length : moved.length;
+      const toast = { icon: 'check' as const, ...bulkMoveToast(count, column, landed.name), ...(moved.length > 0 ? { onUndo: () => void undo(moved, machine, from) } : {}) };
+      if (!placed) input.setFailed(`${bulkCardsWord(moved.length + shifted.length)} did not go to ${name}${moved.length > 0 ? `: ${bulkCardsWord(moved.length)} moved to ${landed.name}` : ''}.`);
       // Moves held for an asleep computer land when it is back: neither moved nor failed, the clock toast says they wait.
       const waits = held ? { ...errorToast(held.cause, ''), ...(moved.length > 0 ? { detail: bulkMovedNow(moved.length, column) } : {}) } : null;
       if (error === null) {
         finish();
-        return waits ? tell(waits, waits.lead) : tell(toast, bulkMoveSaid(moved.length, column));
+        if (waits) return tell(waits, waits.lead);
+        return count > 0 ? tell(toast, placing && placed ? placedSaid(placed, count) : bulkMoveSaid(count, column, landed.name)) : undefined;
       }
       // Not every one went: those that did (or wait) leave the picks (with the toast's Undo), the rest stay picked, one line says which.
       const went = new Set([...moved.map((m) => m.was.id), ...(held?.cards ?? [])]);
       setPicked((was) => new Set([...was].filter((id) => !went.has(id))));
       const left = asked.filter((card) => !went.has(card.id));
-      input.setFailed(moved.length === 0 ? bulkMoveFailed(held ? left : chosen, error) : bulkMovePartial(moved.length, left, column, error));
+      input.setFailed(moved.length === 0 ? bulkMoveFailed(held ? left : chosen, error) : bulkMovePartial(moved.length, left, column, error, name));
       if (waits) input.onToast?.(waits);
       else if (moved.length > 0) input.onToast?.(toast);
     } catch (cause) {
@@ -189,13 +223,22 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     }
   };
   /** The toast's Undo (or `Z`): each card back to its own column, together, unless one moved on since. */
-  const undo = async (moved: ReturnType<typeof bulkMoved>, machine: string | null) => {
+  const undo = async (moved: ReturnType<typeof bulkMoved>, machine: string | null, from: ReadonlyMap<string, string | null>) => {
     const plan = bulkUndoPlan(moved, input.cardsNow());
     if ('since' in plan) return input.onToast?.({ icon: 'warn', lead: 'It has moved since', detail: `“${plan.since.title}”` });
     input.onToast?.(null);
     try {
       const { cards: back, error, held } = await sendCardMoves(plan.moves, machine, takesCardMoves(machine, input.machines));
       if (back.length > 0) input.onChanged(back);
+      // Each card back in its own column: those that were in a second column of their state, one write per column.
+      if (machine === null) {
+        const lanes = new Map<string, string[]>();
+        for (const card of back) {
+          const lane = from.get(card.id);
+          if (lane && !isFirstOfState(input.layout.columns, lane)) lanes.set(lane, [...(lanes.get(lane) ?? []), card.id]);
+        }
+        for (const [lane, ids] of lanes) await input.onPlace(ids, lane);
+      }
       if (held) input.onToast?.(errorToast(held.cause, ''));
       if (error === null) return held ? undefined : input.setSaid(`Moved ${back.length === 1 ? '1 card' : `${back.length} cards`} back.`);
       // The toast's Undo was spent and nothing is picked: the line says what is true, with nothing to try again.
@@ -231,7 +274,7 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       {chosen.length} selected
     </span>
   );
-  const menu = <MoveToMenu disabled={busy} phone={phone} onPick={(column) => void moveTo(column)} />;
+  const menu = <MoveToMenu columns={input.layout.columns} disabled={busy} phone={phone} onPick={(lane) => void moveTo(lane)} />;
   const actions =
     showing && !phone ? (
       <div className="ib-prs-acts ib-bsel-acts" data-board-actions="">
@@ -255,17 +298,21 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
   return { on, picks, button, actions, sheet };
 }
 
-/** Move to: the four lanes, a line, Done (the opened card's Move menu, without a checked column: the picks have many). A phone's is a sheet. */
-function MoveToMenu({ disabled, phone, onPick }: { disabled: boolean; phone: boolean; onPick: (column: InboxCardColumn) => void }) {
+/**
+ * Move to: the person's columns in their order, a line where Done's start (the opened card's Move menu, without a
+ * checked column: the picks have many). A phone's is a sheet.
+ */
+function MoveToMenu({ columns, disabled, phone, onPick }: { columns: readonly InboxBoardColumn[]; disabled: boolean; phone: boolean; onPick: (lane: InboxBoardColumn) => void }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
-  const item = (column: InboxCardColumn) => (
-    <Menu.Item key={column} className="ib-pmi" label={INBOX_CARD_COLUMN_LABELS[column]} onClick={() => onPick(column)} data-board-move-to={column}>
-      <StatusMark column={column} size={15} />
-      {INBOX_CARD_COLUMN_LABELS[column]}
+  const item = (lane: InboxBoardColumn) => (
+    <Menu.Item key={lane.id} className="ib-pmi" label={lane.name} onClick={() => onPick(lane)} data-board-move-to={lane.id}>
+      <StatusMark column={lane.counts_as} tone={lane.color} size={15} />
+      {lane.name}
     </Menu.Item>
   );
+  const groups = columnChoiceGroups(columns.map((lane) => ({ column: lane.counts_as, lane })));
   return (
     <Menu.Root modal={false}>
       <Menu.Trigger ref={trigger} className="ib-prs-btn" disabled={disabled} data-board-move="">
@@ -276,9 +323,12 @@ function MoveToMenu({ disabled, phone, onPick }: { disabled: boolean; phone: boo
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}
         <Menu.Positioner className="ib-pm-pos" side={phone ? 'top' : 'bottom'} align="end" sideOffset={4} data-phone={phone ? '' : undefined}>
           <Menu.Popup className="ib-pm" aria-label="Move the selected cards" data-board-move-menu="">
-            {MOVE_TO_COLUMNS.slice(0, -1).map(item)}
-            <Menu.Separator className="ib-pm-sep" />
-            {MOVE_TO_COLUMNS.slice(-1).map(item)}
+            {groups.map((group, at) => (
+              <Fragment key={at}>
+                {at > 0 && <Menu.Separator className="ib-pm-sep" />}
+                {group.map((choice) => item(choice.lane))}
+              </Fragment>
+            ))}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
