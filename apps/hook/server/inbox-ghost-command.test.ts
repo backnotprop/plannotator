@@ -5,14 +5,15 @@
  */
 import { expect, test } from "bun:test";
 import { GHOST_WORDS } from "@plannotator/shared/inbox/ghost-thread";
+import { INBOX_COMMAND_USAGE } from "./cli";
 import { parseGhostCommand, runInboxGhostCommand } from "./inbox-ghost-command";
 
-function run(argv: string[], answer: { status: number; json: unknown }) {
+function run(argv: string[], answer: { status: number; json: unknown }, env: Record<string, string> = {}) {
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   const out: string[] = [];
   const err: string[] = [];
   const code = runInboxGhostCommand(argv, {
-    env: {},
+    env,
     ensureRunning: () => Promise.reject(new Error("no Inbox in a test")),
     out: (text) => void out.push(text),
     err: (text) => void err.push(text),
@@ -55,11 +56,26 @@ test("every command an agent is shown runs when copied, with a name that has a s
   expect(wake.ok && wake.call.to).toBe("Claude Code 2");
 });
 
-test("a shell that names no session still asks, and prints the Inbox's answer naming the thread's agents", async () => {
-  const words = GHOST_WORDS.nameYourself("msg_1", [{ name: "Claude Code", session: "ses_a" }, { name: "Codex", session: "thr_b" }]);
-  const asked = await run(["--thread", "msg_1", "Hi"], { status: 422, json: { code: "session_unknown", error: words } });
-  expect(asked.sent[0]!.body.by).toEqual({});
+test("a name with a newline keeps a printed command on one line", () => {
+  const line = GHOST_WORDS.wake("Codex", "msg_1", "Claude\nCode\t2");
+  expect(line).not.toMatch(/[\n\r\t]/);
+  const parsed = parseGhostCommand(shellWords(/plannotator inbox ghost (.*?"<text>")/.exec(line)![1]!));
+  expect(parsed.ok && parsed.call.to).toBe("Claude Code 2");
+});
+
+test("a shell that names no session sends its host, so the Inbox can take its one agent, and prints a refusal", async () => {
+  const words = GHOST_WORDS.nameYourself("OpenCode");
+  const asked = await run(["--thread", "msg_1", "Hi"], { status: 422, json: { code: "session_unknown", error: words } }, { OPENCODE: "1" });
+  expect(asked.sent[0]!.body.by).toEqual({ name: "OpenCode", host: "opencode" });
   expect(asked).toMatchObject({ exit: 1, out: "", err: `session_unknown: ${words}\n` });
+  expect((await run(["--thread", "msg_1", "Hi"], { status: 422, json: {} })).sent[0]!.body.by).toEqual({});
+});
+
+test("inbox --help lists ghost, and every one-word entry's description starts in the same column", () => {
+  expect(INBOX_COMMAND_USAGE).toContain("  plannotator inbox ghost ");
+  const columns = INBOX_COMMAND_USAGE.split("\n").flatMap((line) => /^  plannotator inbox \S+ {2,}(?=\S)/.exec(line)?.[0].length ?? []);
+  expect(columns.length).toBeGreaterThan(5);
+  expect(new Set(columns)).toEqual(new Set([34]));
 });
 
 test("a refusal exits 1 with its code; an Inbox without the route is told to update", async () => {

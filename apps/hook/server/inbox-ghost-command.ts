@@ -13,7 +13,7 @@
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { GHOST_WORDS } from "@plannotator/shared/inbox/ghost-thread";
 import { hasHelpFlag } from "./cli";
-import { inboxCallerOf } from "./inbox-call-command";
+import { inboxCallerOf, inboxShellAgentOf } from "./inbox-call-command";
 import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
 import { writeWholeToStdout } from "./write-whole-stdout";
 
@@ -75,9 +75,10 @@ export async function runInboxGhostCommand(argv: readonly string[], deps: GhostC
   if (deps.askAiChild) return refused("inbox_off", "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.");
   const caller = inboxCallerOf(parsed.session, deps.env);
   if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
-  // A shell that names no session asks anyway: the Inbox answers `session_unknown` with the thread's agents and their
-  // session ids, so the agent can name itself with --session (GHOST_WORDS.nameYourself).
-  const by = caller.caller ? { host: caller.caller.host, session: caller.caller.session, name: caller.caller.name } : {};
+  // A shell that names no session sends its host: the Inbox takes the one agent of the thread with that host, and with
+  // none or several answers `session_unknown` (GHOST_WORDS.nameYourself), naming no session.
+  const shell = caller.caller ? null : inboxShellAgentOf(deps.env);
+  const by = caller.caller ? { host: caller.caller.host, session: caller.caller.session, name: caller.caller.name } : shell ? { ...shell } : {};
   let route: InboxRouteFetch;
   if (deps.fetchRoute) route = deps.fetchRoute;
   else {

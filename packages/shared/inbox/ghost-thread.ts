@@ -21,8 +21,11 @@ import type { InboxStore } from "./store";
 /** The longest ghost message, as a swarm's. */
 export const GHOST_SAY_MAX = 20_000;
 
-/** A name as a shell word, in double quotes, so a copied command keeps a name with a space whole ("Claude Code"). */
-export const ghostQuoted = (name: string): string => `"${name.replace(/["\\$`]/g, "\\$&")}"`;
+/**
+ * A name as a shell word, in double quotes, so a copied command keeps a name with a space whole ("Claude Code"). Any
+ * run of whitespace (a newline, a tab) becomes one space first, so a printed command stays on one line.
+ */
+export const ghostQuoted = (name: string): string => `"${name.replace(/\s+/g, " ").replace(/["\\$`]/g, "\\$&")}"`;
 
 /** Every line an agent reads about the ghost thread of a thread that is not a swarm (DRAFT, awaiting the owner). */
 export const GHOST_WORDS = {
@@ -42,9 +45,11 @@ export const GHOST_WORDS = {
   noSuchAgent: (name: string, names: string[]) => `No other agent of this thread is named ${ghostQuoted(name)}.${names.length ? ` Agents: ${names.map(ghostQuoted).join(", ")}.` : ""}`,
   /** `--to` names an agent of the thread whose words can't reach it there (a paired cloud agent, one on a linked computer, an older plugin). */
   cantReach: (name: string) => `${ghostQuoted(name)} can't be reached in the ghost thread, so nothing was sent.`,
-  /** A shell that names no agent session: the thread's agents and their session ids, to pick its own. */
-  nameYourself: (thread: string, agents: { name: string; session: string }[]) =>
-    `This shell names no agent session: run it again with --session <id>, your own session id. The agents of thread ${thread}: ${agents.map((a) => `${ghostQuoted(a.name)} ${a.session}`).join(", ")}.`,
+  /**
+   * A shell that names no agent session, and its host is not exactly one agent of the thread: the words the sibling
+   * commands give (swarm, coordinator). It never lists the thread's sessions: an agent must not pick another's.
+   */
+  nameYourself: (shell: string | null) => `This shell names no agent session${shell ? ` of ${shell}` : ""}: pass --session <id> (your agent's session id).`,
   notYourself: "--to names another agent, not you.",
   emptySay: "Write what to say.",
   tooLong: `Too long: at most ${GHOST_SAY_MAX} characters.`,

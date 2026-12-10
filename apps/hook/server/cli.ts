@@ -866,7 +866,7 @@ export const INBOX_COMMAND_USAGE = [
   "  plannotator inbox call          Run one Inbox action from a script: JSON in, one JSON",
   "                                  result on stdout. See 'Scripting the Inbox'.",
   "  plannotator inbox ghost         Write to a thread's other agents, only when needed.",
-  "  plannotator inbox pulls        A thread's PRs: list them, add or remove some",
+  "  plannotator inbox pulls         A thread's PRs: list them, add or remove some",
   "                                  (owner/repo#123, group/project!45 or the URL).",
   "  plannotator inbox export-decisions",
   "                                  A thread's decisions as a file; --pr puts them on",

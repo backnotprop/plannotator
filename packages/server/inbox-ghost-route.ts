@@ -55,16 +55,18 @@ export function ghostAgentSay(store: InboxStore, body: Record<string, unknown>):
   const thread = text(body.thread, "thread")?.trim();
   if (!thread) throw new InboxError("validation_error", "thread: the thread's id (--thread <id>).");
   const by = body.by && typeof body.by === "object" && !Array.isArray(body.by) ? (body.by as Record<string, unknown>) : {};
-  const session = typeof by.session === "string" ? by.session.trim() : "";
+  let session = typeof by.session === "string" ? by.session.trim() : "";
   const words = text(body.text, "text") ?? "";
   const to = text(body.to, "to");
   const threadId = ghostThreadOf(store, thread);
   if (!session) {
-    // A shell that names no session (Claude Code without PLANNOTATOR_SESSION_TAG, OpenCode): the thread's agents and
-    // their sessions, so the agent can pick its own and pass --session.
-    const members = store.ghostIsSwarm(threadId) ? [] : threadGhostMembers(store, threadId);
-    if (members.length < 2) throw new InboxError("session_unknown", "This shell names no agent session: pass --session <id> (your agent's session id).");
-    throw new InboxError("session_unknown", GHOST_WORDS.nameYourself(threadId, members));
+    // A shell that names no session (Claude Code without PLANNOTATOR_SESSION_TAG, OpenCode) but names its host: when
+    // exactly one agent of the thread has that host, it is the caller. Otherwise no session ids are listed, so an agent
+    // is never invited to guess and write as another.
+    const host = typeof by.host === "string" ? by.host.trim() : "";
+    const mine = host && !store.ghostIsSwarm(threadId) ? threadGhostMembers(store, threadId).filter((member) => member.host === host) : [];
+    if (mine.length !== 1) throw new InboxError("session_unknown", GHOST_WORDS.nameYourself(typeof by.name === "string" ? by.name.trim() || null : null));
+    session = mine[0]!.session;
   }
   if (store.ghostIsSwarm(threadId)) {
     const caller = { session, host: typeof by.host === "string" ? by.host.trim() || null : null, name: typeof by.name === "string" ? by.name.trim() || null : null };

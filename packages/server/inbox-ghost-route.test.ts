@@ -97,11 +97,21 @@ test("a ghost message is a notice naming the ghost command and the thread, with 
   expect(wake.notice!.length).toBeLessThanOrEqual(300);
 });
 
-test("an agent whose shell names no session is told the thread's agents and their sessions, nothing written", async () => {
-  const { store, thread, call } = world();
-  const asked = await call("/api/inbox/ghost", { method: "POST", body: { thread, text: "Hi.", by: {} } });
-  expect(asked).toEqual({ status: 422, json: { code: "session_unknown", error: GHOST_WORDS.nameYourself(thread, [{ name: "Claude Code", session: CLAUDE.session! }, { name: "Codex", session: CODEX.session! }]) } });
+test("a shell that names no session: its host's one agent writes; two of that host or none are told to pass --session, no ids listed", async () => {
+  const { store, project, thread, call } = world();
+  for (const session of ["ses_oc_a", "ses_oc_b"]) store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "opencode", session, name: "OpenCode" }, body: "Here.", reply_to: thread });
+  const bodies = [{ host: "opencode", name: "OpenCode" }, { name: "Gemini CLI" }, {}].map((by) => ({ thread, text: "Hi.", by }));
+  const [two, noHost, none] = await Promise.all(bodies.map((body) => call("/api/inbox/ghost", { method: "POST", body })));
+  expect(two).toEqual({ status: 422, json: { code: "session_unknown", error: GHOST_WORDS.nameYourself("OpenCode") } });
+  expect(noHost.json.error).toBe(GHOST_WORDS.nameYourself("Gemini CLI"));
+  expect(none.json.error).toBe(GHOST_WORDS.nameYourself(null));
+  for (const answer of [two, noHost, none]) expect(String(answer.json.error)).not.toMatch(/ses_/);
   expect(store.ghostIdOf(thread)).toBeNull();
+  const said = await call("/api/inbox/ghost", { method: "POST", body: { thread, text: "Ready?", to: "Codex", by: { host: "claude-code", name: "Claude Code" } } });
+  expect(said.status).toBe(200);
+  const message = store.message(said.json.message_id as string)!;
+  expect(message.author).toMatchObject({ kind: "agent", session: CLAUDE.session });
+  expect(store.ghostWaitsFor(message)).toEqual([CODEX.session]);
 });
 
 test("the person's first message to each agent of a two-agent thread carries the hint once", () => {
