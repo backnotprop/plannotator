@@ -137,8 +137,11 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
       if (now?.rule || saving.has(record.id)) throw new InboxError("validation_error", "rule: this question already added one. Undo it first.", { field: "rule" });
       return claimed(record.id, async () => {
         const slots = await addRule(text, hostOf(found));
-        const next: InboxDontAsk = { at: now?.at ?? at, reply_id: now?.reply_id ?? null, rule: { text, by: "person", at, slots } };
-        return store.setDontAsk(messageId, key, tellNow(record, next));
+        // The record as it is now: a Send that landed during the save carries its reply's id, and its answer is sent.
+        const latest = store.questionRecord(record.id) ?? record;
+        const was = latest.dont_ask ?? null;
+        const next: InboxDontAsk = { at: was?.at ?? at, reply_id: was?.reply_id ?? null, rule: { text, by: "person", at, slots } };
+        return store.setDontAsk(messageId, key, tellNow(latest, next));
       });
     }
     if (typeof body.on !== "boolean") throw new InboxError("validation_error", "body: { on: boolean } | { rule: string } | { undo: true }.");

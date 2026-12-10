@@ -6,7 +6,8 @@
  * at once when the answer already went. Ticked, it is one raised badge, "✓ Don't ask again" and a ⋯ ("Write it
  * yourself", its tooltip and name) that opens the card's own note-style field with a draft made from the card; Add
  * rule saves it straight into the person's rules, Cancel gives focus back to the ⋯. Once a
- * rule is in, "Added to your rules · Undo", and the rule's one line under the foot (a tap shows it whole).
+ * rule is in, "Added to your rules · Undo" ("Already in your rules", with no Undo, when the rules held the line
+ * already), and the rule's one line under the foot (a tap shows it whole).
  *
  * Drawn through ui's QuestionFoot seam; Cancel and Add rule take the status's place at the foot's right
  * (`footerEnd`, through the card's renderFooter). A plain unanswered card looks exactly as before.
@@ -79,6 +80,14 @@ export function useDontAsk(message: InboxMessageWire, on: boolean): { tools: Que
     const key = wire.key;
     const state = stateOf(wire);
     if (state?.rule) {
+      // The rules already held the line (it went into no slot): Undo would take out nothing, so none is offered.
+      if (state.rule.slots.length === 0) {
+        return (
+          <span className="ib-da-added" data-dont-ask-added="">
+            Already in your rules
+          </span>
+        );
+      }
       return (
         <span className="ib-da-added" data-dont-ask-added="">
           Added to your rules ·
@@ -97,9 +106,11 @@ export function useDontAsk(message: InboxMessageWire, on: boolean): { tools: Que
         type="button"
         className="ib-da-b"
         aria-pressed={!!state}
-        disabled={busy === key}
+        // Not `disabled` while the press is out: a focused button that turns disabled loses focus.
+        aria-disabled={busy === key || undefined}
         data-dont-ask=""
         onClick={() => {
+          if (busy === key) return;
           if (state) setEditing(null);
           void pressRef.current(key, { on: !state });
         }}
@@ -108,31 +119,35 @@ export function useDontAsk(message: InboxMessageWire, on: boolean): { tools: Que
         Don't ask again
       </button>
     );
-    if (!state) return tick;
     // Ticked: one raised badge, the tick and its ⋯ ("Write it yourself": the card's own draft rule, in its field).
+    // Unticked, the same span draws nothing of its own (`display: contents`): one element in both states, so a
+    // keyboard toggle keeps the focused button (a new wrapper would remount it and drop focus to the page).
+    const more = state && (
+      <Tip content="Write it yourself">
+        <button
+          type="button"
+          className="ib-da-b ib-da-more"
+          aria-label="Write it yourself"
+          aria-expanded={writing}
+          data-dont-ask-write=""
+          ref={(button) => {
+            if (button) moreRef.current.set(key, button);
+            else moreRef.current.delete(key);
+          }}
+          onClick={() => setEditing(writing ? null : { key, text: inboxDontAskDraft(wire.prompt, wire.state === 'sent' ? wire.answer : answer) })}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor">
+            <circle cx="3.5" cy="8" r="1.4" />
+            <circle cx="8" cy="8" r="1.4" />
+            <circle cx="12.5" cy="8" r="1.4" />
+          </svg>
+        </button>
+      </Tip>
+    );
     return (
-      <span className="ib-da-badge" data-dont-ask-badge="">
+      <span className={state ? 'ib-da-badge' : 'ib-da-plain'} data-dont-ask-badge={state ? '' : undefined}>
         {tick}
-        <Tip content="Write it yourself">
-          <button
-            type="button"
-            className="ib-da-b ib-da-more"
-            aria-label="Write it yourself"
-            aria-expanded={writing}
-            data-dont-ask-write=""
-            ref={(button) => {
-              if (button) moreRef.current.set(key, button);
-              else moreRef.current.delete(key);
-            }}
-            onClick={() => setEditing(writing ? null : { key, text: inboxDontAskDraft(wire.prompt, wire.state === 'sent' ? wire.answer : answer) })}
-          >
-            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor">
-              <circle cx="3.5" cy="8" r="1.4" />
-              <circle cx="8" cy="8" r="1.4" />
-              <circle cx="12.5" cy="8" r="1.4" />
-            </svg>
-          </button>
-        </Tip>
+        {more}
       </span>
     );
   };

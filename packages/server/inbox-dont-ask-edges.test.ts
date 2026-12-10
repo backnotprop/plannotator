@@ -1,6 +1,7 @@
 /**
  * "Don't ask again" at its edges (inbox-dont-ask.ts, shared/inbox/dont-ask.ts, take-back.ts, the store's Re-ask and
- * picks). What regresses: a card left ticked when no agent will ever be asked (a taken-back reply, a Re-ask, a skip);
+ * picks). What regresses: a card left ticked when no agent will ever be asked (a taken-back reply or note, a Re-ask, a
+ * skip); a person's rule written over a Send that landed during its save;
  * one request saving two rules (parallel `add_rule` calls, or a line the rules already hold); a rule that carries
  * invisible bidi or zero-width characters, or a note marker that drops every rule from the agents' notes; Undo
  * rewriting rules the person changed in Settings; and the "Write it yourself" draft reading like a transcript.
@@ -88,6 +89,24 @@ describe("a tick no agent will be asked about", () => {
     expect(other.q().dont_ask ?? null).toBeNull();
   });
 
+  test("Take back of the Inbox's own note on a sent answer: the tick goes; a rule the person wrote stays", async () => {
+    const w = world();
+    w.pick();
+    w.send();
+    await w.tick();
+    const note = w.q().dont_ask!.reply_id!;
+    expect(w.store.message(note)?.run_note).toBe(true);
+    w.store.takeBack(note);
+    expect(w.q().dont_ask ?? null).toBeNull();
+
+    const own = world();
+    own.pick();
+    own.send();
+    await own.dontAsk.press(own.asked.id, own.q().key, { rule: RULE });
+    own.store.takeBack(own.q().dont_ask!.reply_id!);
+    expect(own.q().dont_ask).toMatchObject({ reply_id: null, rule: { text: RULE, by: "person" } });
+  });
+
   test("an answer turned Skip takes the tick with it", async () => {
     const w = world();
     w.pick();
@@ -106,6 +125,22 @@ describe("one request, one line", () => {
     const results = await Promise.allSettled([w.add(reply.id), w.add(reply.id, "Another rule.")]);
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(w.config.prompts.inbox.rules).toBe(RULE);
+  });
+
+  test("a Send that lands while the person's own rule saves: the agent is told the rule, not left asked for one", async () => {
+    let release = () => {};
+    const w = world({ refresh: () => new Promise<void>((resolve) => (release = resolve)) });
+    w.pick();
+    await w.tick();
+    const adding = w.dontAsk.press(w.asked.id, w.q().key, { rule: RULE });
+    const reply = w.send();
+    expect(w.q().dont_ask?.reply_id).toBe(reply.id);
+    release();
+    await adding;
+    const told = w.q().dont_ask!;
+    expect(told.rule).toMatchObject({ text: RULE, by: "person" });
+    expect(told.reply_id).not.toBeNull();
+    expect(w.store.message(told.reply_id!)?.body).toContain(RULE);
   });
 
   test("a rule the rules already hold is not added twice, and the card still says it is in", async () => {

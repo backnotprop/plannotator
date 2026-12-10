@@ -8426,6 +8426,15 @@ export class InboxStore {
         if (live?.sent_reply_id === message.id) this.restoreQuestion(this.unsentByTakeBack(live));
       }
     }
+    // The Inbox's own "Don't ask again" note on a sent answer (`appendPersonNote`): the tick it told goes with it, so
+    // the card never stays ticked with no agent asked. A rule the person wrote stays (the line is in their rules).
+    if (message.run_note) {
+      for (const record of [...this.questions.values()]) {
+        const told = record.dont_ask;
+        if (told?.reply_id !== message.id || record.sent_reply_id === message.id || told.rule?.by === "agent") continue;
+        this.appendQuestion({ ...record, dont_ask: told.rule ? { ...told, reply_id: null } : null }, at);
+      }
+    }
     return taken;
   }
 

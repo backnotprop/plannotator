@@ -5,11 +5,14 @@
  * tick, or ticks without the checkmark; "Write it yourself" missing beside a tick, or opening an empty field instead
  * of the card's own draft; Add rule not sending the field's words; the card not saying "Added to your rules" with
  * Undo and the rule once a rule is in (by the person, or by the agent on a sent card); Undo not taking it back; a tick
- * left showing over a draft turned Skip; the control on a linked computer's thread (its press would fail).
+ * left showing over a draft turned Skip; the control on a linked computer's thread (its press would fail); a keyboard
+ * toggle that drops focus to the page; a phone ⋯ under 44 px; an Undo offered for a line the rules already held.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxDontAsk, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
@@ -20,6 +23,7 @@ import { QuestionFootProvider } from '@plannotator/ui/components/QuestionFoot';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 import { tooltipOf } from '../testing/tooltip';
+import { parseSheet } from '../../ui/scripts/build-inbox-thread-css';
 import { DontAskCards, useDontAsk } from './DontAsk';
 
 const hasDom = typeof document !== 'undefined';
@@ -127,6 +131,44 @@ test.skipIf(!hasDom)('one tap ticks it with a checkmark and offers "Write it you
   await click(host!.querySelector('[data-dont-ask]'));
   expect(presses.at(-1)).toEqual({ on: false });
   expect(host!.querySelector('[data-dont-ask]')!.getAttribute('aria-pressed')).toBe('false');
+});
+
+test.skipIf(!hasDom)('a keyboard toggle keeps focus on the control, ticking and unticking', async () => {
+  serve('picked', PICKED);
+  await mount({ state: 'picked', answer: PICKED, dontAsk: null });
+  // Space on a focused button is its click: the control must be the same element after the press redraws it.
+  const press = async () => {
+    const control = host!.querySelector<HTMLButtonElement>('[data-dont-ask]')!;
+    control.focus();
+    expectFocusOn(control, '"Don\'t ask again"');
+    await act(async () => control.click());
+  };
+  await press();
+  expect(host!.querySelector('[data-dont-ask]')!.getAttribute('aria-pressed')).toBe('true');
+  expectFocusOn(host!.querySelector('[data-dont-ask]'), 'the ticked "Don\'t ask again"');
+  await press();
+  expect(host!.querySelector('[data-dont-ask]')!.getAttribute('aria-pressed')).toBe('false');
+  expectFocusOn(host!.querySelector('[data-dont-ask]'), 'the unticked "Don\'t ask again"');
+});
+
+test('on a phone the ticked badge\'s ⋯ is a 44 px target, and the unticked wrapper draws no box of its own', () => {
+  const sheet = parseSheet(readFileSync(resolve(import.meta.dir, 'dontAsk.css'), 'utf8'));
+  const phone: Record<string, string> = {};
+  let plain = '';
+  sheet.walkRules((rule) => {
+    if (rule.selectors.includes('.ib-da-plain')) rule.walkDecls('display', (decl) => void (plain = decl.value));
+    if (rule.parent?.type === 'atrule' && rule.selectors.includes('.pn-inbox .ib-da-more')) rule.walkDecls((decl) => void (phone[decl.prop] = decl.value));
+  });
+  expect(plain).toBe('contents');
+  expect(Number.parseFloat(phone['min-width'] ?? '0')).toBeGreaterThanOrEqual(44);
+});
+
+test.skipIf(!hasDom)('a line the rules already held says "Already in your rules", with no Undo that would take out nothing', async () => {
+  const held: InboxDontAsk = { at: '2026-12-09T09:00:00Z', reply_id: null, rule: { text: 'Deploy staging yourself.', by: 'agent', at: '2026-12-09T09:01:00Z', slots: [] } };
+  await mount({ state: 'sent', answer: PICKED, dontAsk: held });
+  expect(host!.querySelector('[data-dont-ask-added]')!.textContent).toBe('Already in your rules');
+  expect(button('Undo')).toBeNull();
+  expect(host!.querySelector('[data-dont-ask-rule]')!.textContent).toBe('Deploy staging yourself.');
 });
 
 test.skipIf(!hasDom)('"Write it yourself" opens the card\'s draft rule; Add rule saves those words, then "Added to your rules · Undo" and the rule', async () => {
