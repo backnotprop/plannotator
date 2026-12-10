@@ -9,7 +9,7 @@ import type { InboxCloudAgentView, InboxCloudPreset, InboxCloudSetup } from '@pl
 import type { InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { inboxCommentPicture, type DecisionDataSummary, type InboxActionOutcome, type InboxAgentFaceChange, type InboxComposeSession, type InboxPriorityBefore, type InboxPullAsk, type InboxPullRiskAuto, type InboxFileContents, type InboxPullDetailsAnswer, type InboxPullDiffAnswer, type InboxPullDiffScope, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewsAnswer, type InboxTidyPlan, type InboxTidyRun, type InboxActivityModel } from '@plannotator/core/inbox-types';
 import type { FaviconStyle } from '@plannotator/core/favicon';
-import type { InboxShowMeTarget } from '@plannotator/core/inbox-review';
+import type { InboxAttachmentVerdictReply, InboxAttachmentViewDigest, InboxShowMeTarget } from '@plannotator/core/inbox-review';
 import type { SystemSetup, SystemSetupAnswer, SystemSetupInput } from '@plannotator/core/inbox-system-setup';
 import type { SystemDrawingAnswer, SystemProjectsAnswer, SystemPullsAnswer } from '@plannotator/core/inbox-system';
 import type { SystemModel } from '@plannotator/system';
@@ -1397,7 +1397,7 @@ export const inboxApi = {
   },
   reply: (
     messageId: string,
-    input: {
+    input: InboxAttachmentVerdictReply & {
       idempotency_key: string;
       words: string;
       /** The picks this reply sends; one on another message of the same session names it (`message_id`). */
@@ -2067,7 +2067,7 @@ export interface AttachmentsModel {
 }
 
 /** One version of a file: its text, and for HTML the page as annotate serves it. */
-export interface AttachmentView {
+export interface AttachmentView extends InboxAttachmentViewDigest {
   serverSession: string;
   attachment: InboxAttachmentState;
   /** "current" or the sent version's sha256: the key annotations are stored under. */
