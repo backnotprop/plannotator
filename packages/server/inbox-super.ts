@@ -22,9 +22,11 @@ import {
   inboxId,
   isInboxStartIn,
   type InboxComposioAccount,
+  type InboxComposioConfigField,
   type InboxComposioConnectLink,
   type InboxComposioKeyState,
   type InboxComposioToolkit,
+  type InboxComposioToolkitOptions,
   type InboxComposioTriggerType,
   type InboxLaunchNotReady,
   type InboxMessage,
@@ -56,11 +58,13 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createComposioKeyStore, type ComposioKeyStore } from "./inbox-composio-key";
 import type { InboxSecretVault } from "./inbox-secret-vault";
 import {
+  classifyComposioAccountStatus,
   computeComposioPollSeconds,
   createComposioClient,
   displayNameForToolkit,
   escapeComposioMarkdown,
   filterComposioEvents,
+  mergeTriggerConfigFields,
   safeExternalUrl,
   sourceForToolkit,
   type ComposioFetch,
@@ -127,7 +131,7 @@ const TOOLKIT_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const COMPOSIO_TRIGGER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,119}$/;
 const COUNT_EMIT_MIN_MS = 10_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
-const COMPOSIO_ACCOUNTS_CACHE_MS = 6 * 60 * 60 * 1000;
+const COMPOSIO_ACCOUNTS_CACHE_MS = 15 * 60 * 1000;
 const COMPOSIO_FIRST_POLL_LOOKBACK_MS = 5 * 60 * 1000;
 const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
 const COMPOSIO_CURSOR_HOLD_MAX_MS = 60 * 60 * 1000;
@@ -350,7 +354,8 @@ export function createInboxSuperThreads(deps: {
     const projectId = projectFor(record, event.repo, event.toolkit_name);
     const safeUrl = event.url ? (event.source === "github" ? safeGitHubUrl(event.url) : safeExternalUrl(event.url)) : undefined;
     const dayKey = `day:${event.occurred_at.slice(0, 10)}`;
-    const lookupKey = grouping === "per_day" ? dayKey : event.external_key;
+    const entityKey = event.entity_key ? `entity:${event.entity_key}` : event.external_key;
+    const lookupKey = grouping === "per_day" ? dayKey : grouping === "per_entity" ? entityKey : event.external_key;
     const prevKey = ledger.lookupKey(record.id, lookupKey);
     let targetThreadId: string | null = null;
     if (grouping === "rolling") {
@@ -359,11 +364,17 @@ export function createInboxSuperThreads(deps: {
       targetThreadId = prevKey.thread_id;
     }
     const idempotencyKey = `sup:curated:${record.id}:${ctx.ticketId ?? event.external_key}:${version}`;
+    const subject =
+      grouping === "per_day"
+        ? `${record.name} · ${event.occurred_at.slice(0, 10)}`
+        : grouping === "per_entity" && event.entity_label
+          ? sanitizePlainText(event.entity_label, 140)
+          : sanitizePlainText(event.title, 140);
     const { message, replayed } = store.writeSuperLine({
       project_id: projectId,
       thread_id: targetThreadId,
       name: record.name,
-      subject: grouping === "per_day" ? `${record.name} · ${event.occurred_at.slice(0, 10)}` : sanitizePlainText(event.title, 140),
+      subject,
       body: formatCuratedBody(event, count, ctx),
       key: idempotencyKey,
       thread_name: grouping === "rolling" ? record.name : null,
@@ -387,6 +398,8 @@ export function createInboxSuperThreads(deps: {
     }
     if (grouping === "per_day") {
       ledger.linkSurfaced(record.id, dayKey, message.thread_id, message.id);
+    } else if (grouping === "per_entity") {
+      ledger.linkSurfaced(record.id, entityKey, message.thread_id, message.id);
     }
     ledger.linkSurfaced(record.id, event.external_key, message.thread_id, message.id, version);
     if (!replayed) {
@@ -493,7 +506,8 @@ export function createInboxSuperThreads(deps: {
 
     const projectId = projectFor(record, event.repo, event.toolkit_name);
     const dayKey = `day:${event.occurred_at.slice(0, 10)}`;
-    const lookupKey = grouping === "per_day" ? dayKey : event.external_key;
+    const entityKey = event.entity_key ? `entity:${event.entity_key}` : event.external_key;
+    const lookupKey = grouping === "per_day" ? dayKey : grouping === "per_entity" ? entityKey : event.external_key;
     const prevKey = ledger.lookupKey(record.id, lookupKey);
     let targetThreadId: string | null = null;
     if (grouping === "rolling") {
@@ -503,11 +517,17 @@ export function createInboxSuperThreads(deps: {
     }
     const idempotencyKey = `sup:${record.id}:${event.external_key}:${version}`;
     const safeUrl = safeEventUrl(event);
+    const subject =
+      grouping === "per_day"
+        ? `${record.name} · ${event.occurred_at.slice(0, 10)}`
+        : grouping === "per_entity" && event.entity_label
+          ? sanitizePlainText(event.entity_label, 140)
+          : sanitizePlainText(event.title, 140);
     const { message, replayed } = store.writeSuperLine({
       project_id: projectId,
       thread_id: targetThreadId,
       name: record.name,
-      subject: grouping === "per_day" ? `${record.name} · ${event.occurred_at.slice(0, 10)}` : sanitizePlainText(event.title, 140),
+      subject,
       body: emission.fallback_reason
         ? `${formatSingleBody(event, count)}\n\n_${escapeComposioMarkdown(emission.fallback_reason, 240)}_`
         : formatSingleBody(event, count),
@@ -532,6 +552,8 @@ export function createInboxSuperThreads(deps: {
     }
     if (grouping === "per_day") {
       ledger.linkSurfaced(record.id, dayKey, message.thread_id, message.id);
+    } else if (grouping === "per_entity") {
+      ledger.linkSurfaced(record.id, entityKey, message.thread_id, message.id);
     }
     ledger.linkSurfaced(record.id, event.external_key, message.thread_id, message.id, version);
     if (!replayed) {
@@ -641,6 +663,8 @@ export function createInboxSuperThreads(deps: {
     if (f.from_people_only !== undefined) out.from_people_only = Boolean(f.from_people_only);
     const senders = parseStringList(f.senders, "triggers[].filters.senders", 50, 120);
     if (senders) out.senders = senders;
+    const scopeValues = parseStringList(f.scope_values, "triggers[].filters.scope_values", 50, 120);
+    if (scopeValues) out.scope_values = scopeValues;
     return Object.keys(out).length > 0 ? out : undefined;
   };
 
@@ -872,8 +896,8 @@ export function createInboxSuperThreads(deps: {
 
   const parseGrouping = (value: unknown, triggers?: InboxSuperTrigger[]): InboxSuperGrouping => {
     if (value === undefined) return triggers?.some((t) => t.kind === "github" || t.kind === "composio") ? "per_item" : "rolling";
-    if (value !== "rolling" && value !== "per_item" && value !== "per_day") {
-      throw new InboxError("validation_error", "grouping: 'rolling', 'per_item', or 'per_day'.", { field: "grouping" });
+    if (value !== "rolling" && value !== "per_item" && value !== "per_day" && value !== "per_entity") {
+      throw new InboxError("validation_error", "grouping: 'rolling', 'per_item', 'per_day', or 'per_entity'.", { field: "grouping" });
     }
     return value;
   };
@@ -1228,19 +1252,24 @@ export function createInboxSuperThreads(deps: {
       }
 
       const activeByToolkit = new Map<string, InboxComposioAccount>();
+      const expiredByToolkit = new Map<string, InboxComposioAccount>();
       const activeAccountIds = new Set<string>();
       for (const acc of accountsRes.data) {
-        if (acc.status === "ACTIVE") {
+        const slug = acc.toolkit.toLowerCase();
+        const state = acc.connection_state ?? classifyComposioAccountStatus(acc.status);
+        if (state === "connected") {
           activeAccountIds.add(acc.id);
-          if (!activeByToolkit.has(acc.toolkit.toLowerCase())) {
-            activeByToolkit.set(acc.toolkit.toLowerCase(), acc);
+          if (!activeByToolkit.has(slug)) {
+            activeByToolkit.set(slug, acc);
           }
+        } else if (state === "expired" && !expiredByToolkit.has(slug)) {
+          expiredByToolkit.set(slug, acc);
         }
       }
 
       // Ensure remote trigger instances per target; surface errors cleanly instead of swallowing them.
-      // Track only transient upsert failures (5xx, timeout/network, 429) for bounded cursor hold;
-      // permanent failures (e.g. 400 bad config / retired trigger) and unconnected apps never stall healthy apps.
+      // Track only transient upsert failures (5xx, timeout/network, 408, 425, 429) for bounded cursor hold;
+      // permanent failures (e.g. 400 bad config / retired trigger) and unconnected/expired apps never stall healthy apps.
       const readyTargets: InboxScheduledThread[] = [];
       const upsertFailedToolkits = new Set<string>();
       const transientUpsertFailedToolkits = new Set<string>();
@@ -1250,9 +1279,13 @@ export function createInboxSuperThreads(deps: {
         const acc = activeByToolkit.get(toolkitLower);
         if (!acc) {
           const appLabel = displayNameForToolkit(trigger.toolkit, trigger.toolkit_name);
-          const error = `Connect ${appLabel} to receive events.`;
-          ledger.notePoll(record.id, polledAt, error, "not_connected");
-          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: "not_connected" });
+          const isExpired = expiredByToolkit.has(toolkitLower);
+          const errorCode = isExpired ? "connection_expired" : "not_connected";
+          const error = isExpired
+            ? `Your ${appLabel} connection expired. Reconnect ${appLabel} to resume.`
+            : `Connect ${appLabel} to receive events.`;
+          ledger.notePoll(record.id, polledAt, error, errorCode);
+          outcomes.set(record.id, { queued: 0, deduped: 0, not_modified: false, error, error_code: errorCode });
           continue;
         }
         const upsertRes = await composioClient.ensureTriggerInstances(record.id, trigger, acc.id, false, () => {
@@ -1691,12 +1724,21 @@ export function createInboxSuperThreads(deps: {
     if (!accountsRes.ok && (accountsRes.unauthorized || accountsRes.errorCode === "key_missing")) {
       return { toolkits: [], error: accountsRes.error ?? "Composio is not connected.", error_code: accountsRes.errorCode ?? "error" };
     }
-    const activeToolkits = new Set(
-      (accountsRes.ok ? accountsRes.data ?? [] : [])
-        .filter((a) => a.status === "ACTIVE")
-        .map((a) => a.toolkit.toLowerCase()),
-    );
-    const res = await composioClient.listToolkits({ ...opts, activeToolkits });
+    const activeToolkits = new Set<string>();
+    const expiredToolkits = new Set<string>();
+    const accountLabels = new Map<string, string>();
+    for (const acc of accountsRes.ok ? accountsRes.data ?? [] : []) {
+      const slug = acc.toolkit.toLowerCase();
+      const state = acc.connection_state ?? classifyComposioAccountStatus(acc.status);
+      if (state === "connected") {
+        activeToolkits.add(slug);
+        if (acc.account_label) accountLabels.set(slug, acc.account_label);
+      } else if (state === "expired") {
+        expiredToolkits.add(slug);
+        if (acc.account_label && !accountLabels.has(slug)) accountLabels.set(slug, acc.account_label);
+      }
+    }
+    const res = await composioClient.listToolkits({ ...opts, activeToolkits, expiredToolkits, accountLabels });
     if (!res.ok) {
       return { toolkits: [], error: res.error ?? "Could not load Composio apps.", error_code: res.errorCode ?? "error" };
     }
@@ -1706,18 +1748,66 @@ export function createInboxSuperThreads(deps: {
   const listComposioTriggerTypes = async (
     toolkit: string,
     fresh = false,
-  ): Promise<{ toolkit: string; triggers: InboxComposioTriggerType[]; error: string | null; error_code: string | null }> => {
+  ): Promise<{
+    toolkit: string;
+    triggers: InboxComposioTriggerType[];
+    scope_fields: InboxComposioConfigField[];
+    error: string | null;
+    error_code: string | null;
+  }> => {
     const slug = toolkit.trim().toLowerCase();
     const res = await composioClient.listTriggerTypes(slug, fresh);
     if (!res.ok) {
       return {
         toolkit: slug,
         triggers: [],
+        scope_fields: [],
         error: res.error ?? "Could not load triggers for this app.",
         error_code: res.errorCode ?? "error",
       };
     }
-    return { toolkit: slug, triggers: res.data ?? [], error: null, error_code: null };
+    const triggers = res.data ?? [];
+    return {
+      toolkit: slug,
+      triggers,
+      scope_fields: mergeTriggerConfigFields(triggers),
+      error: null,
+      error_code: null,
+    };
+  };
+
+  const listComposioToolkitOptions = async (toolkit: string, fresh = false): Promise<InboxComposioToolkitOptions> => {
+    const slug = toolkit.trim().toLowerCase();
+    const accountsRes = await fetchComposioAccountsCached(fresh);
+    if (!accountsRes.ok) {
+      return {
+        toolkit: slug,
+        label: "Scope",
+        options: [],
+        supported: false,
+        error: accountsRes.error ?? "Could not reach Composio.",
+        error_code: accountsRes.errorCode ?? "error",
+      };
+    }
+    const rows = accountsRes.data ?? [];
+    const activeAccount =
+      rows.find((a) => a.toolkit.toLowerCase() === slug && (a.connection_state ?? classifyComposioAccountStatus(a.status)) === "connected") ??
+      null;
+    const hasExpired =
+      !activeAccount &&
+      rows.some((a) => a.toolkit.toLowerCase() === slug && (a.connection_state ?? classifyComposioAccountStatus(a.status)) === "expired");
+    const res = await composioClient.listToolkitScopeOptions(slug, activeAccount, { fresh, expired: hasExpired });
+    if (!res.ok || !res.data) {
+      return {
+        toolkit: slug,
+        label: "Scope",
+        options: [],
+        supported: false,
+        error: res.error ?? "Could not load app options.",
+        error_code: res.errorCode ?? "error",
+      };
+    }
+    return res.data;
   };
 
   const createComposioConnectLink = async (
@@ -1740,6 +1830,7 @@ export function createInboxSuperThreads(deps: {
       return { ok: false, error: res.error ?? "Could not disconnect account.", error_code: res.errorCode ?? "error" };
     }
     composioAccountsCache = null;
+    composioClient.invalidateCaches();
     return { ok: true, disconnected: true };
   };
 
@@ -1820,11 +1911,23 @@ export function createInboxSuperThreads(deps: {
           error_code: comp.state === "ok" ? null : comp.state,
         };
       }
-      const activeAccountIds = new Set(comp.accounts.filter((acc) => acc.status === "ACTIVE").map((acc) => acc.id));
+      const activeAccountIds = new Set(
+        comp.accounts
+          .filter((acc) => (acc.connection_state ?? classifyComposioAccountStatus(acc.status)) === "connected")
+          .map((acc) => acc.id),
+      );
+      const targetSlug = compTrigger.toolkit.toLowerCase();
       const hasActiveAccount = comp.accounts.some(
-        (acc) => acc.status === "ACTIVE" && acc.toolkit.toLowerCase() === compTrigger.toolkit.toLowerCase(),
+        (acc) =>
+          (acc.connection_state ?? classifyComposioAccountStatus(acc.status)) === "connected" &&
+          acc.toolkit.toLowerCase() === targetSlug,
       );
       if (!hasActiveAccount) {
+        const hasExpiredAccount = comp.accounts.some(
+          (acc) =>
+            (acc.connection_state ?? classifyComposioAccountStatus(acc.status)) === "expired" &&
+            acc.toolkit.toLowerCase() === targetSlug,
+        );
         const appLabel = displayNameForToolkit(compTrigger.toolkit, compTrigger.toolkit_name);
         return {
           dry_run: true,
@@ -1833,8 +1936,10 @@ export function createInboxSuperThreads(deps: {
           total_fetched: 0,
           matched: 0,
           sample: [],
-          error: `Connect ${appLabel} first before trying this Super Thread.`,
-          error_code: "not_connected",
+          error: hasExpiredAccount
+            ? `Your ${appLabel} connection expired. Reconnect ${appLabel} to resume.`
+            : `Connect ${appLabel} first before trying this Super Thread.`,
+          error_code: hasExpiredAccount ? "connection_expired" : "not_connected",
         };
       }
       const res = await composioClient.fetchTriggerLogs({ limit: 50, maxPages: 1, requestedPollSeconds: compTrigger.poll_seconds });
@@ -2327,7 +2432,16 @@ export function createInboxSuperThreads(deps: {
      */
     sendTestEvent(
       id: string,
-      overrides: { title?: string; external_key?: string; url?: string; version?: string; occurred_at?: string; reason?: string } = {},
+      overrides: {
+        title?: string;
+        external_key?: string;
+        url?: string;
+        version?: string;
+        occurred_at?: string;
+        reason?: string;
+        entity_key?: string;
+        entity_label?: string;
+      } = {},
     ): { queued: number; deduped: number } {
       const record = found(id);
       const at = iso();
@@ -2355,6 +2469,8 @@ export function createInboxSuperThreads(deps: {
           ...(url ? { url } : {}),
           occurred_at: overrides.occurred_at ?? at,
           reason: overrides.reason ? sanitizePlainText(overrides.reason, 40) : (compTrigger.triggers[0]?.toLowerCase() ?? "test"),
+          ...(overrides.entity_key ? { entity_key: sanitizePlainText(overrides.entity_key, 120) } : {}),
+          ...(overrides.entity_label ? { entity_label: sanitizePlainText(overrides.entity_label, 80) } : {}),
         };
         return ingest(id, [event]);
       }
@@ -2392,6 +2508,7 @@ export function createInboxSuperThreads(deps: {
     saveComposioKey,
     listComposioToolkits,
     listComposioTriggerTypes,
+    listComposioToolkitOptions,
     createComposioConnectLink,
     disconnectComposioAccount,
     fetchComposioToolkitLogo: (slug: string) => composioClient.fetchToolkitLogo(slug),

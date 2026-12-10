@@ -4219,6 +4219,7 @@
       "type": "string",
       "enum": [
         "archived",
+        "done",
         "holding",
         "new",
         "priority",
@@ -4424,6 +4425,9 @@
           "items": {
             "type": "string"
           }
+        },
+        "done": {
+          "$ref": "#/$defs/InboxRowDone"
         },
         "unseen": {
           "type": "number"
@@ -4754,6 +4758,7 @@
           "type": "string",
           "enum": [
             "per_day",
+            "per_entity",
             "per_item",
             "rolling"
           ],
@@ -7256,6 +7261,79 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-delivery.ts"
     },
+    "InboxRowDone": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "how": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "pulls"
+                },
+                "merged": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "closed": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "merged",
+                "closed"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "steps"
+                },
+                "done": {
+                  "type": "number"
+                },
+                "total": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "done",
+                "total"
+              ],
+              "additionalProperties": true
+            }
+          ]
+        },
+        "back": {
+          "type": "boolean",
+          "const": true
+        },
+        "back_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "how"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-done.ts"
+    },
     "InboxRowLastSent": {
       "type": "object",
       "properties": {
@@ -8113,6 +8191,7 @@
           "type": "string",
           "enum": [
             "per_day",
+            "per_entity",
             "per_item",
             "rolling"
           ],

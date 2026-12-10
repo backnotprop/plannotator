@@ -224,6 +224,8 @@ packages/inbox/boardList.test.tsx
 packages/inbox/boardSelect.test.tsx
 packages/inbox/boardSelectMoves.test.tsx
 packages/inbox/boardSelectPhone.test.tsx
+packages/inbox/boardColumns.test.tsx
+packages/inbox/boardColumnsEditor.test.tsx
 packages/inbox/hashtagPicker.test.tsx
 packages/inbox/threadPickerField.test.tsx
 packages/inbox/initiativePeekTap.test.tsx
@@ -1198,6 +1200,7 @@ packages/inbox/super/superGitHub.test.tsx
 packages/inbox/super/superWindow.test.tsx
 packages/inbox/super/newSuperThread.test.tsx
 packages/inbox/super/superFilterLoad.test.tsx
+packages/inbox/super/superGroupingShown.test.tsx
 packages/inbox/compose/threadNameChipHold.test.tsx
 packages/inbox/skillFileOpen.dom.test.tsx
 packages/inbox/reviewAnalysis.test.tsx
@@ -1257,4 +1260,5 @@ packages/inbox/phoneFootOneRow.test.tsx
 packages/ui/hoverInstant.test.tsx
 packages/inbox/hoverInstant.test.tsx
 packages/inbox/phoneMenuSheet.test.tsx
+packages/inbox/doneBandList.test.tsx
 packages/ui/components/rtlText.test.tsx

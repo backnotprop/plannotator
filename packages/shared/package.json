@@ -222,6 +222,7 @@
     "./spaces/signin": "./spaces/signin.ts",
     "./spaces/share-job": "./spaces/share-job.ts",
     "./inbox/board-seen": "./inbox/board-seen.ts",
+    "./inbox/board-columns": "./inbox/board-columns.ts",
     "./inbox/acted": "./inbox/acted.ts",
     "./inbox/reveals": "./inbox/reveals.ts",
     "./inbox/launch-tip": "./inbox/launch-tip.ts",

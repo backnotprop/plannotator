@@ -362,6 +362,8 @@ import { createInboxThreadTags } from "./inbox-thread-tags";
 import { createInboxTagsUsed, inboxTagsUsedIn, isInboxTagUse } from "./inbox-tags-used";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
 import { createInboxProjectTags } from "@plannotator/shared/inbox/project-tags";
+import { createInboxBoardColumnsRoute } from "./inbox-board-columns";
+import { createInboxBoardColumns } from "@plannotator/shared/inbox/board-columns";
 import { createInboxAgentFaces } from "./inbox-agent-faces";
 import { agentIconHeaders, createAgentIcons, createInboxAgentIcons, INBOX_AGENT_ICONS_DIR } from "./inbox-agent-icons";
 import { createInboxIconAnimate } from "./inbox-icon-animate";
@@ -436,6 +438,7 @@ import { createInboxPullLooked, pullLookedSeenOf } from "./inbox-pull-looked";
 import { createInboxGridSeen, gridSeenOf } from "./inbox-grid-seen";
 import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
+import { doneRowDecorator } from "./inbox-done-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
@@ -1021,6 +1024,8 @@ const ERROR_STATUS: Record<string, number> = {
   invalid_supersedes: 422,
   // A pick on a question a Mark read closed: end that Mark read first (Mark unread, `E`, the toast's Undo).
   question_set_aside: 409,
+  // The Board's columns file was written by a newer Plannotator (shared/inbox/board-columns.ts): never written over.
+  board_columns_newer: 409,
   // Re-ask: every question of that session is answered, picked or closed already.
   nothing_to_reask: 409,
   // Tidy: none of the sessions asked has anything to tidy now (asked a moment ago, or nothing left).
@@ -1404,6 +1409,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const stopImageCopies = makeInboxImageCopiesOnStore();
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
+  /** The Board's columns as the person names them (board-columns.ts): the window's alone, never an agent's. */
+  const boardColumns = createInboxBoardColumns(store);
   /** The person used tags, once and for good (inbox-tags-used.ts): the list's `tags_used`. */
   const tagsUsed = createInboxTagsUsed({ loadConfig: () => loadConfig({ quiet: true }), saveConfig });
   const serverSession = createServerSessionNonce();
@@ -1543,6 +1550,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const gridSeenListeners = new Set<() => void>();
   /** The pinned artifacts changed (inbox-artifact-pins.ts): the windows' streams say `event: artifact-pins`. */
   const artifactPinListeners = new Set<() => void>();
+  /** The Board's columns or a card's column changed (inbox-board-columns.ts): the windows' streams say `event: cards`. */
+  const boardColumnListeners = new Set<() => void>();
   /** A thread's tags changed (inbox-thread-tags.ts): the windows' streams say `event: tags`. */
   const threadTagListeners = new Set<() => void>();
   /** `plannotator inbox --open <thread>`: the thread, and the window (inbox-windows.ts `lastUsed`) that shows it. */
@@ -2508,9 +2517,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const tags = tagsOf.get(row.thread_id);
       return tags ? { ...row, tags } : row;
     };
+    // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
+    const withDone = doneRowDecorator(threadPulls, stepsOn() ? store.allSteps() : null, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
     const allOwn = store
       .listRows()
-      .map((row) => withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now))))))));
+      .map((row) => withDone(withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now)))))))));
     const own = hiddenPulls ? allOwn.filter((row) => !hiddenPulls.out(row)) : allOwn;
     hiddenPulls?.keep();
     if (pullsByThread.size > 0) {
@@ -2780,6 +2791,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(steps ? { steps } : {}),
       initiatives: store.initiatives(),
       initiative_threads: initiativeThreads,
+      // `board_columns` (additive): the person's columns and where they put cards (board-columns.ts); the window's only.
+      board_columns: boardColumns.read(),
     };
   };
 
@@ -5088,6 +5101,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Windows, and a linked machine that asks (`artifact-pins=1`, as `pins=1`: a pin writes no record).
         const onArtifactPins = () => send(`event: artifact-pins\ndata: {}\n\n`);
         if (windowId || url.searchParams.get("artifact-pins") === "1") artifactPinListeners.add(onArtifactPins);
+        // The Board's columns changed in any window: every window re-reads the Board. Windows only.
+        const onBoardColumns = () => send(`event: cards\ndata: {}\n\n`);
+        if (windowId) boardColumnListeners.add(onBoardColumns);
         // Show a thread (`plannotator inbox --open <thread>`): every tab hears it, only the window it names moves. This computer's windows only.
         const onShow = (threadId: string | null, target: string, page?: string) => send(`event: show\ndata: ${JSON.stringify(page ? { page, window: target } : { thread_id: threadId, window: target })}\n\n`);
         if (windowId && via === "local") showListeners.add(onShow);
@@ -5202,6 +5218,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           gridSeenListeners.delete(onGridSeen);
           threadTagListeners.delete(onThreadTags);
           artifactPinListeners.delete(onArtifactPins);
+          boardColumnListeners.delete(onBoardColumns);
           showListeners.delete(onShow);
           snoozeListeners.delete(onSnoozes);
           threadPullLiveListeners.delete(onThreadPullsLive);
@@ -6968,6 +6985,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Tags on threads (packages/server/inbox-thread-tags.ts).
   const threadTags = createInboxThreadTags({ store, serverSession, readBody: (req) => readBody(req), json });
   const projectTagsRoute = createInboxProjectTagsRoute({ tags: projectTags, serverSession, readBody: (req) => readBody(req), json });
+  const boardColumnsRoute = createInboxBoardColumnsRoute({ columns: boardColumns, serverSession, readBody: (req) => readBody(req), json, onChanged: () => { for (const listener of boardColumnListeners) listener(); } });
   // Pinned artifacts and the Artifacts wall (packages/server/inbox-artifact-pins.ts).
   // Across linked machines with `?machines=1` (inbox-artifacts-merged.ts); `machines` is made further down.
   const farArtifacts = { pinLists: () => machines.artifactPins.pinLists(), walls: (searchOf: (machine: string) => string) => machines.artifactPins.walls(searchOf) };
@@ -9326,6 +9344,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Tags on projects (project-tags.ts): the project's ⋯ → Add tag.
       const projectTagged = await projectTagsRoute(req, url);
       if (projectTagged) return projectTagged;
+      // The Board's columns as the person names them (inbox-board-columns.ts): Edit columns, and a card put in one.
+      const boardColumned = await boardColumnsRoute(req, url);
+      if (boardColumned) return boardColumned;
       // Pinned artifacts and the Artifacts wall (approval "inbox-artifact-stars").
       const artifactPinned = await artifactPins.route(req, url);
       if (artifactPinned) return artifactPinned;

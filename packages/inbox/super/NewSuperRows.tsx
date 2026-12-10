@@ -99,7 +99,8 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true }: { dra
     }
   };
   const toggle = (reason: string) => set({ reasons: draft.reasons.includes(reason) ? draft.reasons.filter((r) => r !== reason) : [...draft.reasons, reason] });
-  const grouping = SUPER_GROUPINGS.find((g) => g.value === draft.grouping) ?? SUPER_GROUPINGS[0]!;
+  // A grouping the menu does not offer (per_entity, set by an agent or the API) shows its own words, not the first choice's.
+  const groupingText = SUPER_GROUPINGS.find((g) => g.value === draft.grouping)?.label ?? W.groupingSays[draft.grouping] ?? SUPER_GROUPINGS[0]!.label;
   return (
     <div className="sp-rows">
       <span className="sp-rl" id={`${ids}-m`}>
@@ -147,7 +148,7 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true }: { dra
         {W.groupInto}
       </span>
       <div className="sp-rv">
-        <ValueMenu text={grouping.label} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
+        <ValueMenu text={groupingText} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
           <Menu.RadioGroup value={draft.grouping} onValueChange={(value: InboxSuperGrouping) => set({ grouping: value })}>
             {SUPER_GROUPINGS.map((g) => (
               <Menu.RadioItem key={g.value} value={g.value} closeOnClick className="ib-pmi sp-mi" data-super-grouping={g.value}>

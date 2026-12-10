@@ -21,6 +21,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { rowRecentlyActed } from './listFilterRecent';
+import { foldedBand } from './held';
 import { countListSort } from './listUsage';
 
 /** The list the view was turned on in (its place: the sidebar's project, machine, agent and tag), or null: off. */
@@ -81,8 +82,8 @@ export function useRecentViewLeaves(place: string | null): void {
 
 /**
  * The list with the view on: of `kept` (what the filter's picks keep of `listed`), only the threads acted in lately,
- * then `held` (listFilterRecent.ts `heldRecentRows`: which rows the list holds until it settles). The Snoozed band keeps
- * the filter's rows, so its count is never the view's. `now`: the clock at the last whole sort (`RecentActivity.at`).
+ * then `held` (listFilterRecent.ts `heldRecentRows`: which rows the list holds until it settles). The folded Snoozed and
+ * Done bands keep the filter's rows, so their counts are never the view's. `now`: the clock at the last whole sort (`RecentActivity.at`).
  */
 export function recentViewSections(
   listed: readonly InboxListSection[],
@@ -90,8 +91,8 @@ export function recentViewSections(
   held: (listed: readonly InboxListSection[], kept: InboxListSection[], now: number) => InboxListSection[],
   now: number,
 ): InboxListSection[] {
-  const recent = kept.map((section) => (section.id === 'snoozed' ? section : { ...section, threads: section.threads.filter((row) => rowRecentlyActed(row, now)) }));
-  return held(listed, recent, now).map((section, i) => (section.id === 'snoozed' ? kept[i]! : section));
+  const recent = kept.map((section) => (foldedBand(section.id) ? section : { ...section, threads: section.threads.filter((row) => rowRecentlyActed(row, now)) }));
+  return held(listed, recent, now).map((section, i) => (foldedBand(section.id) ? kept[i]! : section));
 }
 
 /** Tests only: a fresh page. */
