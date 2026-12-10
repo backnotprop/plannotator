@@ -29,12 +29,8 @@ export const SUPER_WORDS = {
   pickFolder: 'Pick a folder',
   inScratch: 'in a new scratch folder',
   bringMe: 'Bring me',
-  // "Bring me"'s starting points: a press adds its sentence to the field. GitHub's three; an app has the last only.
-  bringStarts: [
-    { label: 'Reviews waiting on me', words: 'Pull requests waiting on my review.' },
-    { label: 'Failures on my PRs', words: 'Checks that fail on pull requests I opened.' },
-    { label: 'Anything that mentions me', words: 'Anything that mentions me by name.' },
-  ],
+  // "Bring me"'s grey example, the same for every app; never sent (an empty field holds Start watching and Save).
+  bringPlaceholder: 'What should it bring you? For example: anything that needs a reply from me.',
   readerEnded: 'This session has ended. Events land as they are until you pick another.',
   readerCantStart: (line: string) => `${line}. Events land as they are meanwhile.`,
   lately: 'Lately',

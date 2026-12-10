@@ -5,7 +5,7 @@
  *   without one the Inbox cannot wake: Inbox tool off, or a cloud agent) and "A new agent for each event" (the agents
  *   New message can start here, and those it can't, disabled with New message's own words). A new agent then shows
  *   its model · effort (Routines' LaunchChoiceButton and menu) and "in <project>" (New message's folder menu).
- * - Bring me: the person's own words, with three starting points under the field that add a sentence to it.
+ * - Bring me: the person's own words, with a grey example inside the field and nothing under it.
  *
  * Every server read goes through curateApi.ts.
  */
@@ -253,25 +253,11 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
   );
 }
 
-/** "Bring me": the person's words, and three starting points that add a sentence to them. */
-export function BringMeValue({ text, set, labelledBy, app = false }: { text: string; set: (text: string) => void; labelledBy: string; app?: boolean }) {
-  // GitHub's reviews and checks mean nothing to another app: it keeps the one about the person.
-  const starts = app ? W.bringStarts.slice(-1) : W.bringStarts;
-  const add = (words: string) => {
-    if (text.includes(words)) return;
-    set(text.trim() ? `${text.trim()} ${words}` : words);
-  };
+/** "Bring me": the person's own words, with one grey example inside, the same for every app. */
+export function BringMeValue({ text, set, labelledBy }: { text: string; set: (text: string) => void; labelledBy: string }) {
   return (
     <div className="sp-bring">
-      <textarea className="sp-bring-in" rows={2} value={text} aria-labelledby={labelledBy} onChange={(e) => set(e.target.value)} data-super-bring="" />
-      <span className="sp-bring-starts">
-        {starts.map((s) => (
-          <button key={s.label} type="button" className="sp-pv sp-quiet" onClick={() => add(s.words)} data-super-bring-start={s.label}>
-            <Icon name="plus" size={12} />
-            {s.label}
-          </button>
-        ))}
-      </span>
+      <textarea className="sp-bring-in" rows={2} value={text} placeholder={W.bringPlaceholder} aria-labelledby={labelledBy} onChange={(e) => set(e.target.value)} data-super-bring="" />
     </div>
   );
 }

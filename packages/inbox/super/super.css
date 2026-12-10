@@ -188,7 +188,7 @@ p.sp-tried { margin-top: -6px; }
 .sp-err { margin: 0; font-size: var(--ib-fs-13, 13px); color: var(--destructive); }
 .sp-sp { flex: 1 1 auto; }
 .sp-wait { margin: 0; color: var(--muted-foreground); }
-/* "An agent curates" (CurateRows.tsx): Runs as is one row of quiet values; Bring me a field with its starting points. */
+/* "An agent curates" (CurateRows.tsx): Runs as is one row of quiet values; Bring me a field with a grey example. */
 .sp-dim { color: var(--muted-foreground); }
 .sp-rl.sp-rl-top { align-self: start; padding-top: 6px; }
 .sp-runs { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; min-width: 0; }
@@ -236,8 +236,6 @@ p.sp-tried { margin-top: -6px; }
 .sp-qwhy > b { font-weight: 600; }
 .sp-brought { margin-top: 14px; }
 .sp-qpane .sp-err { margin-top: 12px; }
-.sp-bring-starts { display: flex; flex-wrap: wrap; column-gap: 10px; }
-.sp-bring-starts > .sp-pv { margin-left: -8px; }
 .sp-lately { display: flex; gap: 16px; }
 /* An app's logo (AppLogo.tsx): a fixed box; its letter tile until the image is ready, then the image alone. */
 .sp-applogo { position: relative; display: inline-grid; place-items: center; flex: none; border-radius: 22%; overflow: hidden; background: oklch(0.56 0.11 var(--sp-hue)); color: #fff; font-weight: 650; line-height: 1; vertical-align: middle; }

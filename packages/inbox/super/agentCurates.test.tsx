@@ -47,6 +47,28 @@ test.skipIf(!hasDom)('picked, the agent mode adds Runs as and Bring me in the sa
   expect($('[data-super-bring]')).not.toBeNull();
 });
 
+// Bring me is the box alone: no per-app suggestions under it, and one grey example for GitHub and every app.
+const bringIsBoxAlone = () => {
+  const box = $<HTMLTextAreaElement>('[data-super-bring]')!;
+  expect(box.placeholder).toBe(W.bringPlaceholder);
+  expect(box.value).toBe('');
+  expect([...box.parentElement!.children]).toEqual([box]);
+  expect(box.parentElement!.parentElement!.querySelectorAll('button')).toHaveLength(0);
+};
+
+test.skipIf(!hasDom)('Bring me is the box alone with its grey example, for GitHub and for an app', async () => {
+  adoptSuperOn(true);
+  await openNew();
+  await click(agentCard());
+  await click($('[data-super-source="github"]'));
+  bringIsBoxAlone();
+  await click($('[data-super-back]'));
+  await click($('[data-super-source="app:linear"]'));
+  await settle();
+  expect($('[data-super-add-repo]')).toBeNull();
+  bringIsBoxAlone();
+});
+
 test.skipIf(!hasDom)('Runs as lists the running sessions the Inbox can wake and the agents it can start, never one with its Inbox off', async () => {
   await openRunsAs();
   expect($$('[data-super-runs-session]').map((el) => el.getAttribute('data-super-runs-session'))).toEqual(['s_cc', 's_cx']);

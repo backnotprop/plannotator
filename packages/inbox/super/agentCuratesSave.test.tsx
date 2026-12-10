@@ -1,8 +1,8 @@
 /**
  * "An agent curates" in the new super thread dialog, from Runs as to Start watching (NewSuperThread.tsx,
  * NewSuperRows.tsx, CurateRows.tsx), in their real components over a faked server (agentCurates.fixtures.tsx). What
- * this catches: Start watching going out before both rows are filled, or with anything but the contract's fields; a
- * starting point not filling Bring me; "Starts in" drawn as its own control, offering a place the agent cannot start
+ * this catches: Start watching going out before both rows are filled (an empty or blank Bring me), or with anything
+ * but the contract's fields; "Starts in" drawn as its own control, offering a place the agent cannot start
  * in, or not sent; a running session sent with a new agent's fields; a server's refusal shown in its own words; the
  * folder menu's button not closing it, or losing focus on Escape or a pick.
  *
@@ -17,7 +17,7 @@ const { SUPER_WORDS: W } = (hasDom ? await import('./words') : {}) as typeof imp
 
 useCurateWorld();
 
-test.skipIf(!hasDom)('Start watching waits for both rows, a starting point fills Bring me, and it sends exactly the contract’s fields', async () => {
+test.skipIf(!hasDom)('Start watching waits for both rows (the grey example is not words), and it sends exactly the contract’s fields', async () => {
   await openRunsAs();
   const save = $<HTMLButtonElement>('[data-super-save]')!;
   expect(save.disabled).toBe(true);
@@ -25,11 +25,13 @@ test.skipIf(!hasDom)('Start watching waits for both rows, a starting point fills
   // A new agent: its model and effort, and where it runs.
   expect($('[data-super-value="folder"]')?.textContent).toBe(W.inFolder('harbor'));
   expect($('[data-compose-choice]')).not.toBeNull();
+  // The empty box shows only its grey example: Start watching stays held, and blanks do not count as words.
+  expect($<HTMLTextAreaElement>('[data-super-bring]')!.placeholder).toBe(W.bringPlaceholder);
   expect(save.disabled).toBe(true);
-  await click($(`[data-super-bring-start="${W.bringStarts[1]!.label}"]`));
-  expect($<HTMLTextAreaElement>('[data-super-bring]')!.value).toBe(W.bringStarts[1]!.words);
-  expect(save.disabled).toBe(false);
+  await typeBringMe('   ');
+  expect(save.disabled).toBe(true);
   await typeBringMe('Only what needs me.');
+  expect(save.disabled).toBe(false);
   await click(save);
   const sent = posted()[0]!;
   expect(sent.reach).toBe('needs_me');
@@ -57,7 +59,7 @@ test.skipIf(!hasDom)('"Starts in" is a group in Runs as’s menu, not another co
     expect($('[data-super-menu="runs-as"]')!.contains($('[data-super-starts-in="orca"]'))).toBe(true);
     await click($('[data-super-starts-in="orca"]'));
     expect($('[data-super-starts-in-value]')?.getAttribute('data-super-starts-in-value')).toBe('orca');
-    await click($(`[data-super-bring-start="${W.bringStarts[1]!.label}"]`));
+    await typeBringMe('Only what needs me.');
     await click($('[data-super-save]'));
     expect(posted()[0]!.start_in).toBe('orca');
   } finally {
