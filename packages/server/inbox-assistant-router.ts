@@ -309,29 +309,62 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
     keepPending();
   };
 
+  /**
+   * The one-time initiation: done once it finished (`looked_at`), or when notes past the starting text are there. It
+   * never runs again after that: turning the switch off and on, or another agent, model or effort, does not start it.
+   */
+  const initiated = (): boolean => {
+    if (settings().looked_at !== null) return true;
+    try {
+      return readFileSync(notes, "utf8").trim() !== ASSISTANT_NOTES_START.trim();
+    } catch {
+      return false;
+    }
+  };
+  /** Messages sent before the initiation finished: routed once it has, or sent to the person if it could not. */
+  const afterLook = new Set<string>();
+  /** The initiation ended: the messages waiting on it are routed (their time runs from now), or go to the person. */
+  const lookEnded = (failed: string | null) => {
+    for (const ticket of [...afterLook]) {
+      afterLook.delete(ticket);
+      if (failed !== null) {
+        const item = take(ticket);
+        if (item) void fallBack(item, failed);
+      } else if (pending.has(ticket)) {
+        deadlines.set(ticket, now().getTime() + timeoutMs);
+        arm(ticket);
+        void dispatch(ticket);
+      }
+    }
+  };
+
   const lookAround = async () => {
     if (look) return;
     const ticket = ticketId();
     look = { ticket };
     lookError = null;
+    // Its time runs from now, whatever the start does: a start that never answers ends it too.
+    timers.set(ticket, setTimeout(() => endLook(ticket), deps.lookTimeoutMs ?? ASSISTANT_LOOK_TIMEOUT_MS));
+    const failed = (error: string) => {
+      if (look?.ticket !== ticket) return;
+      clearTimeout(timers.get(ticket));
+      timers.delete(ticket);
+      log(`Inbox assistant: look around could not start: ${error}`);
+      lookError = error;
+      look = null;
+      lookEnded(`The assistant could not start: ${error}`);
+    };
     try {
       const promptText = assistantLookAroundWords({ ticket, notes, context: contextText(await deps.context()) });
       const started = await run(ticket, "Look around", promptText);
-      if (!started.ok) {
-        log(`Inbox assistant: look around could not start: ${started.error}`);
-        lookError = started.error;
-        look = null;
-        return;
-      }
+      if (!started.ok) return failed(started.error);
       if (look?.ticket !== ticket) return stopRun(started.launchId);
       look.launch_id = started.launchId;
-      timers.set(ticket, setTimeout(() => endLook(ticket), deps.lookTimeoutMs ?? ASSISTANT_LOOK_TIMEOUT_MS));
     } catch (error) {
-      log(`Inbox assistant: look around failed: ${error instanceof Error ? error.message : String(error)}`);
-      lookError = error instanceof Error ? error.message : String(error);
-      look = null;
+      failed(error instanceof Error ? error.message : String(error));
     }
   };
+  /** `finished`: its `--done` came. Otherwise it ran out of time: not done, so the next turn-on, save or message tries again. */
   const endLook = (ticket: string, finished = false) => {
     if (look?.ticket !== ticket) return false;
     clearTimeout(timers.get(ticket));
@@ -339,6 +372,8 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
     stopRun(look.launch_id);
     look = null;
     if (finished) writeJson(settingsFile, { ...settings(), looked_at: now().toISOString() });
+    else lookError = "It did not finish in time.";
+    lookEnded(finished ? null : "The assistant did not answer in time.");
     return true;
   };
 
@@ -349,7 +384,7 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
     workspace,
     notes,
     state,
-    /** Settings → Inbox assistant: on/off and Runs as. Turning it on (or changing who it runs as while on) looks around. */
+    /** Settings → Inbox assistant: on/off and Runs as. Turned on before any initiation finished, it looks around (once ever). */
     save(input: unknown) {
       const body = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
       const was = settings();
@@ -377,7 +412,8 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
       if (!next.on) lookError = null;
       if (next.on && next.agent) {
         ensureWorkspace();
-        if (!was.on || next.agent !== was.agent || lookError) void lookAround();
+        // Once ever: only while no initiation has finished (one that failed or ran out of time is tried again).
+        if (!initiated()) void lookAround();
       }
       return state();
     },
@@ -410,6 +446,13 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
       if (sendKey) outcomes.set(`key:${sendKey}`, ticket);
       // On disk: the draft it came from is done.
       if (input.draft_id !== undefined && input.draft_id !== null) deps.dropDraft?.(input.draft_id);
+      // Not initiated yet (never, or the last try failed): it waits for the initiation, which starts now if it is not
+      // running; that has its own time limit, and this message's time runs from when it ends.
+      if (!initiated()) {
+        afterLook.add(ticket);
+        void lookAround();
+        return { ticket };
+      }
       // The time runs from the Send, whatever the start does.
       deadlines.set(ticket, now().getTime() + timeoutMs);
       arm(ticket);

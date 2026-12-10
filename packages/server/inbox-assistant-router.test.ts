@@ -28,8 +28,16 @@ const context: InboxAssistantContext = {
   threads: [],
 };
 
-function world(over: Partial<InboxAssistantDeps> = {}) {
+/** The one-time initiation already finished in this data folder (as after its `--done`). */
+const initiatedIn = (dataDir: string) => {
+  mkdirSync(join(dataDir, "inbox"), { recursive: true });
+  writeFileSync(join(dataDir, "inbox", "assistant.json"), JSON.stringify({ on: false, agent: null, looked_at: "2026-12-01T00:00:00.000Z" }));
+};
+
+/** `initiated: false`: a fresh install, where turning it on starts the one-time initiation. */
+function world(over: Partial<InboxAssistantDeps> = {}, { initiated = true }: { initiated?: boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "inbox-assistant-"));
+  if (initiated) initiatedIn(dataDir);
   const calls = { started: [] as string[], stopped: [] as string[], woken: [] as string[], newThread: [] as Parameters<InboxAssistantDeps["newThread"]>[0][], intoThread: [] as Parameters<InboxAssistantDeps["intoThread"]>[0][], waiting: [] as Parameters<InboxAssistantDeps["waiting"]>[0][] };
   const deps: InboxAssistantDeps = {
     dataDir,
@@ -56,7 +64,7 @@ const ticketOf = (prompt: string) => /assistant (ast_[A-Z0-9]+)/.exec(prompt)![1
 
 describe("Inbox assistant", () => {
   test("turning it on makes the notes, CLAUDE.md a link to AGENTS.md, and starts one look around", async () => {
-    const { calls, dataDir } = world();
+    const { calls, dataDir } = world({}, { initiated: false });
     await settled();
     const ws = join(dataDir, "inbox", "router-workspace");
     expect(readFileSync(join(ws, "AGENTS.md"), "utf8")).toContain("Inbox assistant notes");
@@ -78,7 +86,7 @@ describe("Inbox assistant", () => {
     expect(calls.newThread[0]!.to).toEqual({ host: "claude-code", session: "ses-harbor" });
     expect(calls.newThread[0]!.routed).toEqual({ why: "It owns the harbor tests", placed: true });
     // Its run is stopped once it decided; a second decision on the same ticket places nothing.
-    expect(calls.stopped).toContain("lch_2");
+    expect(calls.stopped).toContain(`lch_${calls.started.length}`);
     await expect(assistant.decide({ ticket, thread: "thr_x", why: "again" })).rejects.toThrow();
     expect(calls.intoThread).toHaveLength(0);
   });
@@ -218,7 +226,7 @@ describe("Inbox assistant", () => {
   });
 
   test("Settings hears why a look around could not run, instead of looking around for ever", async () => {
-    const w = world({ start: async () => ({ ok: false, code: "untrusted", error: "/w/scratch/inbox-assistant isn't a trusted folder yet." }) });
+    const w = world({ start: async () => ({ ok: false, code: "untrusted", error: "/w/scratch/inbox-assistant isn't a trusted folder yet." }) }, { initiated: false });
     expect(w.assistant.state()).toMatchObject({ looking: true });
     await settled();
     expect(w.assistant.state()).toMatchObject({ looking: false, look_error: "/w/scratch/inbox-assistant isn't a trusted folder yet." });
@@ -259,6 +267,7 @@ describe("Inbox assistant, written to a real store", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "inbox-assistant-store-"));
     const store = InboxStore.open(dataDir);
     const project = store.ensureProject({ name: "harbor", root: "/w/harbor" });
+    initiatedIn(dataDir);
     return { dataDir, store, project };
   };
   const wired = (s: ReturnType<typeof stage>, over: Partial<Parameters<typeof wireInboxAssistant>[0]> = {}) =>
@@ -413,6 +422,85 @@ describe("Inbox assistant, written to a real store", () => {
     await settled();
     const answer = await assistant.decide({ ticket, session: "nobody", why: "guess" });
     expect(s.store.thread(answer.thread_id!)!.messages[0]!.project_id).toBe(other.id);
+  });
+});
+
+describe("Inbox assistant, its one-time initiation", () => {
+  /** A fresh install turned on: the initiation's run starts, and its `--done` comes. */
+  const initiate = async (w: ReturnType<typeof world>) => {
+    await settled();
+    const look = w.calls.started.find((p) => p.includes("--done"))!;
+    await w.assistant.decide({ ticket: ticketOf(look), done: true });
+    return w.calls.started.length;
+  };
+
+  test("once it finished, turning it off and on again starts no run", async () => {
+    const w = world({}, { initiated: false });
+    const runs = await initiate(w);
+    expect(runs).toBe(1);
+    w.assistant.save({ on: false });
+    w.assistant.save({ on: true });
+    await settled();
+    expect(w.calls.started).toHaveLength(runs);
+  });
+
+  test("once it finished, another agent, model or effort starts no run", async () => {
+    const w = world({}, { initiated: false });
+    const runs = await initiate(w);
+    w.assistant.save({ agent: "codex" });
+    w.assistant.save({ model: "gpt-5", effort: "high" });
+    await settled();
+    expect(w.calls.started).toHaveLength(runs);
+  });
+
+  test("a message sent before the initiation finished waits for it, then is routed", async () => {
+    const w = world({}, { initiated: false });
+    const { ticket } = w.assistant.route({ text: ODD });
+    await settled();
+    // Only the initiation is running; the message has not been handed to a routing run yet.
+    expect(w.calls.started).toHaveLength(1);
+    expect(w.calls.started[0]).toContain("--done");
+    expect(w.calls.waiting).toHaveLength(0);
+    await w.assistant.decide({ ticket: ticketOf(w.calls.started[0]!), done: true });
+    await settled();
+    expect(w.calls.started).toHaveLength(2);
+    expect(w.calls.started[1]).toContain(ODD);
+    expect((await w.assistant.decide({ ticket, session: "ses-harbor", why: "It owns the harbor tests" })).placed).toBe(true);
+    expect(w.calls.newThread[0]!.text).toBe(ODD);
+  });
+
+  test("a failed initiation is tried again, and a message sent meanwhile goes to the person, never lost", async () => {
+    const asked: string[] = [];
+    const w = world({ start: async ({ promptText }) => (asked.push(promptText), { ok: false, code: "untrusted", error: "/w/scratch isn't a trusted folder yet." }) }, { initiated: false });
+    const starts = () => asked.length;
+    await settled();
+    expect(starts()).toBe(1);
+    expect(w.assistant.state()).toMatchObject({ looking: false, look_error: "/w/scratch isn't a trusted folder yet." });
+    // The next message tries the initiation again; it fails again, so the message waits for the person in its own thread.
+    w.assistant.route({ text: ODD });
+    await settled();
+    expect(starts()).toBe(2);
+    // What it tried again is the initiation, not a routing run without notes.
+    expect(asked[1]).toContain("--done");
+    expect(w.calls.waiting.map((m) => m.text)).toEqual([ODD]);
+    expect(w.calls.waiting[0]!.routed.why).toContain("isn't a trusted folder yet");
+    expect(w.assistant.pendingTickets()).toEqual([]);
+    // And the next save tries once more.
+    w.assistant.save({ on: true });
+    await settled();
+    expect(starts()).toBe(3);
+    expect(asked[2]).toContain("--done");
+  });
+
+  test("an initiation that runs out of time sends a message waiting on it to the person, and is not counted as done", async () => {
+    const w = world({ lookTimeoutMs: 15 }, { initiated: false });
+    w.assistant.route({ text: ODD });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(w.calls.waiting.map((m) => m.text)).toEqual([ODD]);
+    expect(w.assistant.state()).toMatchObject({ looked_at: null, looking: false });
+    w.assistant.save({ on: true });
+    await settled();
+    expect(w.calls.started.filter((p) => p.includes("--done"))).toHaveLength(2);
   });
 });
 
