@@ -272,6 +272,7 @@ packages/inbox/compose.test.tsx
 packages/inbox/decisionAsk.test.tsx
 packages/inbox/decisionData.test.tsx
 packages/inbox/settingsStorageActivity.test.tsx
+packages/inbox/settingsOldArchived.test.tsx
 packages/inbox/composeTrust.test.tsx
 packages/inbox/composeFirstStart.test.tsx
 packages/inbox/composeHeldStart.test.tsx

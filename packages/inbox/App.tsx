@@ -24,6 +24,7 @@ import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
 import { useMachineViews } from './data/machineViews';
+import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { putList, readListTaking, useListModel } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
@@ -1925,20 +1926,8 @@ function Inbox() {
     if (route.page === 'settings') void loadUpdateDetails();
   }, [route.page, updateKey, loadUpdateDetails]);
 
-  // Settings' Archived count in its nav: read while Settings is open, again whenever the store moves.
-  const [archivedTotal, setArchivedTotal] = useState<number | null>(null);
-  const storeCursor = latest?.cursor ?? null;
-  useEffect(() => {
-    if (route.page !== 'settings') return;
-    let cancelled = false;
-    inboxApi
-      .archived({ limit: 1 })
-      .then((model) => !cancelled && setArchivedTotal(model.total))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [route.page, storeCursor]);
+  // Settings' Archived count in its nav: read while Settings is open, again when the store moves or a Delete changes the sizes.
+  const archivedTotal = useArchivedTotal(route.page === 'settings', latest?.cursor ?? null, store);
 
   // "← Inbox" returns to where the person was before Settings: the last hash that was not a Settings page,
   // so moving between sections never changes where Back goes (Workspaces' BackLink).

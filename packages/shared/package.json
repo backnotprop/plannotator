@@ -130,6 +130,7 @@
     "./open-in-apps": "./open-in-apps.ts",
     "./open-in-locate": "./open-in-locate.ts",
     "./port-range": "./port-range.ts",
+    "./presenter": "./presenter.ts",
     "./tailscale": "./tailscale.ts",
     "./tailnet-audience": "./tailnet-audience.ts",
     "./this-machine-reader": "./this-machine-reader.ts",
