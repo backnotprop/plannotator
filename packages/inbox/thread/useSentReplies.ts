@@ -6,6 +6,7 @@
  */
 import { useMemo, useRef } from 'react';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { sentCommentWords } from '@plannotator/core/inbox-folding';
 import type { AttachmentsModel } from '../api';
 import { whenTime } from '../format';
 import { messageAuthorName } from '../scriptAuthor';
@@ -35,6 +36,14 @@ export function sentRecordsOf(files: SentFilesModel | null): InboxAnnotationReco
 }
 
 const agentNameOf = (message: InboxMessageWire) => messageAuthorName(message as never);
+
+/**
+ * The words of the comments `replyId` carried, oldest first, from the thread's files read (a folded comments-only
+ * reply's line, `foldSnippet`): its SENT lists, never `annotations`, which holds only the comments waiting for a Send.
+ */
+export function sentCommentWordsOf(files: SentFilesModel | null, replyId: string): string[] {
+  return sentCommentWords(sentRecordsOf(files) ?? files?.earlier_annotations ?? [], replyId);
+}
 
 /** `nameOf`: a message's author as the thread names it (thread/authorNames.tsx), for "<agent>'s message, <time>". */
 export function useSentReplies(messages: readonly InboxMessageWire[], files: SentFilesModel | null, nameOf: (message: InboxMessageWire) => string = agentNameOf) {
