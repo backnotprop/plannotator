@@ -1740,6 +1740,12 @@ export function createInboxLiveSessions(options: {
       return !!entry && entry.wakeOnly === undefined && entry.inboxOff === true;
     },
     markOff,
+    /** Whether the session's own connection, at its last poll, said it takes words it was tagged in; null for a session
+     *  that never polled here (one the Inbox wakes itself). The ghost thread reads it (ghost-thread.ts `setGhostReach`). */
+    takesTags: (session: string): boolean | null => {
+      const entry = sessions.get(session);
+      return entry && entry.wakeOnly === undefined ? entry.tags : null;
+    },
     keepsOwnOff: (session: string): boolean => {
       const entry = sessions.get(session);
       return !!entry && entry.wakeOnly === undefined && entry.pinned !== true && isLive(entry);

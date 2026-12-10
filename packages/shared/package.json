@@ -184,6 +184,7 @@
     "./inbox/thread-pane": "./inbox/thread-pane.ts",
     "./inbox/store": "./inbox/store.ts",
     "./inbox/dont-ask": "./inbox/dont-ask.ts",
+    "./inbox/ghost-thread": "./inbox/ghost-thread.ts",
     "./inbox/swarm": "./inbox/swarm.ts",
     "./inbox/swarm-convert-members": "./inbox/swarm-convert-members.ts",
     "./inbox/swarm-start": "./inbox/swarm-start.ts",

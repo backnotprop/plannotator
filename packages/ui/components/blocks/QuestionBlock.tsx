@@ -3,7 +3,7 @@ import { QuestionFootContext } from '../QuestionFoot';
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   canonicalQuestionAnswer,
-  contextWithoutScenarioTable,
+  contextTheCardDraws,
   emptyQuestionAnswer,
   isQuestionAnswerEmpty,
   isRecommendedQuestionAnswer,
@@ -17,6 +17,9 @@ import {
 import { InlineMarkdown } from '../InlineMarkdown';
 import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
+import { QuestionAssumptions } from './QuestionGoal';
+import { lookIsPicture, QuestionLooks } from './QuestionLooks';
+import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
 import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
@@ -154,13 +157,6 @@ const ZoomGlyph = () => (
   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
     <circle cx="11" cy="11" r="7" />
     <path d="m20 20-3.5-3.5M11 8v6M8 11h6" strokeLinecap="round" />
-  </svg>
-);
-
-const PictureGlyph = () => (
-  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className="shrink-0">
-    <rect x="3" y="4" width="18" height="16" rx="2" />
-    <path d="m3 16 5-5 4 4 3-3 6 6" strokeLinejoin="round" />
   </svg>
 );
 
@@ -535,6 +531,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const promptId = `q-prompt-${uid}`;
   const contextId = `q-context-${uid}`;
   const stakesId = `q-stakes-${uid}`;
+  const whyId = `q-why-${uid}`;
   const whereId = `q-where-${uid}`;
   const suggestId = `q-suggest-${uid}`;
   const noteLabelId = `q-note-${uid}`;
@@ -828,13 +825,15 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     && question.kind !== 'text'
     && pictures.some((url) => url !== null && !failedPictures.has(url));
   const recommendedLabels = question.choices.filter((c) => c.recommended).map((c) => c.label);
-  const showsUrl = question.shows?.kind === 'image' ? pictureSrc(question.shows.src) : null;
+  // A picture by its address too: `![clip](a.mp4)` is a recording, drawn as its link (QuestionLooks `lookIsPicture`).
+  const showsPicture = !!question.shows && lookIsPicture(question.shows);
+  const showsUrl = showsPicture ? pictureSrc(question.shows!.src) : null;
   // A `Shows:` picture that failed to load is its label, as a picture tile's is.
   const showsSrc = showsUrl !== null && !failedPictures.has(showsUrl) ? showsUrl : null;
   // A held `Shows:` picture's placeholder, once: '' (a cloud agent's unsent
   // picture with no alt text) means there is nothing to show, so no Shows row.
-  const showsHeld = question.shows?.kind === 'image' && !(showsSrc && onImageClick)
-    ? heldPlaceholder(question.shows.src, question.shows.label)
+  const showsHeld = showsPicture && !(showsSrc && onImageClick)
+    ? heldPlaceholder(question.shows!.src, question.shows!.label)
     : null;
 
   // A `Decision: when answered` question the host may switch off, or (with
@@ -859,12 +858,32 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     : null;
   // The `Shows:` picture is the place: with a Where it opens from "See it" there (with its `Source:`), not from the chip.
   const firstWhere = change ? change.where ?? change.groups.find((g) => g.where !== undefined)?.where : undefined;
-  const place = firstWhere !== undefined && question.shows?.kind === 'image' && showsSrc && onImageClick
-    ? { url: showsSrc, alt: [question.shows.label || 'The place', change!.source].filter(Boolean).join(' · ') }
+  const place = firstWhere !== undefined && showsPicture && showsSrc && onImageClick
+    ? { url: showsSrc, alt: [question.shows!.label || 'The place', change!.source].filter(Boolean).join(' · ') }
     : null;
 
   // A `Source:` the parser took with the place picture, shown as written when that picture cannot open here.
   const changeSource = change?.source && !place ? change.source : undefined;
+
+  // The grouped layout (QuestionGroups.tsx). The things to look at sit under "Based on" as previews, unless the one
+  // `Shows:` picture opens from the Where's "See it", or it is held (today's chip, with the host's placeholder).
+  // With a place, only the first `Shows:` moves to "See it": the rest stay under "Based on".
+  const singleHeld = question.looks?.length === 1 && showsHeld !== null;
+  const restLooks = place ? question.looks?.slice(1) : question.looks;
+  const basedOnLooks = restLooks?.length && !singleHeld ? restLooks : null;
+  const heldChip = !place && singleHeld && showsHeld !== '';
+  // A held picture with nothing to show ('' placeholder): its reason still shows.
+  const heldWhyOnly = !place && singleHeld && showsHeld === '' && !!question.shows?.why;
+  const ridesOn = questionRidesOn(question);
+  const grouped = ridesOn || !!basedOnLooks || heldChip || heldWhyOnly || !!question.details;
+  const whyLabel = recommendedLabels.length > 0
+    ? <>Why {recommendedLabels.map((label, i) => <React.Fragment key={label}>{i > 0 ? ', ' : ''}{inline(label)}</React.Fragment>)}:</>
+    : 'Why:';
+  // Why and the assumptions hang under the one recommended row (a text row, not a picture tile); else where they were.
+  const recommendedRows = question.choices.filter((c) => c.recommended);
+  const reasoningUnder = question.kind === 'text' || showTiles ? null
+    : suggestionRow ? SUGGESTION_ROW
+    : recommendedRows.length === 1 ? recommendedRows[0]!.label : null;
   // A choice's own change: its words, outside its label, describe its input.
   const choiceChanges = changeHost ? question.choices.map((c, i) => questionChoiceHasChange(question, c, i)) : null;
   const choiceChangeId = (index: number) => `${groupName}-change-${index}`;
@@ -894,7 +913,60 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
   // The scenario table stays in the question's context (every other reader shows it there); the card draws it as its
   // own section instead, so it leaves the context drawn here.
-  const context = question.kind !== 'text' && question.scenarios ? contextWithoutScenarioTable(question.context, question.scenarios) : question.context;
+  // Likewise Stopped / Holds up (rows under the question) and Details (its fold under "Based on").
+  const context = contextTheCardDraws(question.context, {
+    details: question.details,
+    waits: question.waits,
+    scenarios: question.kind !== 'text' ? question.scenarios : undefined,
+  });
+  const contextNode = context ? (
+    <QuestionContext
+      id={contextId}
+      markdown={context}
+      imageBaseDir={imageBaseDir}
+      onImageClick={onImageClick}
+      onOpenLinkedDoc={onOpenLinkedDoc}
+      onOpenCodeFile={onOpenCodeFile}
+      onNavigateAnchor={onNavigateAnchor}
+      githubRepo={githubRepo}
+      repoHost={repoHost}
+    />
+  ) : null;
+  const assumptions = question.assumes && question.assumes.length > 0 && (
+    <QuestionAssumptions
+      items={question.assumes}
+      note={answer?.note ?? ''}
+      readOnly={readOnly}
+      inline={inline}
+      // "Not true?" writes into the note and opens it, so the person sees what will be sent.
+      onToggle={(next, added) => {
+        setNote(next);
+        if (added) setNotePinned(true);
+      }}
+    />
+  );
+  // Under the recommended row, lined up with the choice's words (the row's 9 px, the control's 15 px and its 10 px gap).
+  const reasoning = reasoningUnder !== null && (question.why || assumptions) && (
+    <div className="grid gap-0.5 pb-1.5 pl-[34px] pr-[9px]" data-question-reasoning="">
+      {question.why && <QuestionWhyLine why={question.why} inline={inline} id={whyId} />}
+      {assumptions}
+    </div>
+  );
+  // With Why and the assumptions (and their "Not true?" buttons) among the rows, the rows' box is a plain group, not
+  // a radiogroup (which holds radios only): the native radios still make one set by their name, and Why describes
+  // the recommended one.
+  const choicesRole = inputType === 'radio' && !reasoning ? 'radiogroup' : 'group';
+  const describedByWhy = (label: string) => (reasoning && question.why && label === reasoningUnder ? whyId : null);
+  const irreversibleTag = question.reversible && (
+    <HostTitle title={question.reversible.why ? `Can't be undone: ${question.reversible.why}` : "Can't be undone"}>
+      <span className="inline-flex" data-question-irreversible="">
+        <Tag tone="warn">Can&rsquo;t be undone</Tag>
+        {question.reversible.why && <span className="sr-only">: {question.reversible.why}</span>}
+      </span>
+    </HostTitle>
+  );
+  // With a Stakes line, "Can't be undone" ends it; otherwise it stays in the eyebrow.
+  const irreversibleInStakes = ridesOn && !!question.stakes;
   const describedBy = [question.stakes ? stakesId : null, change?.where ? whereId : null, context ? contextId : null, question.kind === 'text' && question.suggestedText && !answered ? suggestId : null]
     .filter(Boolean)
     .join(' ') || undefined;
@@ -990,14 +1062,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           ) : (
             <><Tag tone="rec" style={DECISION_OFF_STYLE}><DiamondGlyph />Records a decision</Tag>{' '}</>
           ))}
-          {question.reversible && (
-            <><HostTitle title={question.reversible.why ? `Can't be undone: ${question.reversible.why}` : "Can't be undone"}>
-              <span className="inline-flex" data-question-irreversible="">
-                <Tag tone="warn">Can&rsquo;t be undone</Tag>
-                {question.reversible.why && <span className="sr-only">: {question.reversible.why}</span>}
-              </span>
-            </HostTitle>{' '}</>
-          )}
+          {irreversibleTag && !irreversibleInStakes && <>{irreversibleTag}{' '}</>}
           {statusTag !== 'none' && hostStatus && <Tag tone={hostStatus.tone ?? 'open'}>{hostStatus.label}</Tag>}
           {statusTag !== 'none' && !hostStatus && (
             <>
@@ -1013,43 +1078,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" data-question-part="prompt">
         {inline(question.prompt)}
       </p>
-      {question.stakes && (
-        <p id={stakesId} className="m-0 mt-1 text-[13px] font-medium leading-[1.45] text-foreground/90" data-question-part="stakes">
-          {inline(question.stakes)}
-        </p>
-      )}
+      {/* A grouped card keeps the agent's context right under the question (the owner, 2026-12-09), then what rides on it. */}
+      {grouped && contextNode}
+      {ridesOn && <QuestionRidesOn question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} />}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
-      {question.shows && !place && showsHeld !== '' && (
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px]" data-question-shows="">
-          <span className="annotation-exclude select-none text-muted-foreground" data-pinpoint-ignore="">Shows</span>
-          {question.shows.kind === 'image' ? (
-            showsSrc && onImageClick ? (
-              <button
-                type="button"
-                onClick={() => onImageClick(showsSrc, question.shows!.label || 'Picture')}
-                className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border/80 bg-background/60 py-0.5 pl-0.5 pr-2 text-foreground hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
-                data-question-shows-open=""
-              >
-                <img
-                  src={showsSrc}
-                  alt=""
-                  draggable={false}
-                  className="h-6 w-8 shrink-0 rounded-[4px] object-cover"
-                  data-question-picture=""
-                  data-zoomable=""
-                  data-image-src={question.shows.src}
-                  onError={() => markPictureFailed(showsSrc)}
-                />
-                <span className="truncate">{question.shows.label || 'Picture'}</span>
-              </button>
-            ) : (
-              showsHeld
-                ?? <span className="inline-flex items-center gap-1 text-foreground"><PictureGlyph />{question.shows.label || question.shows.src}</span>
-            )
-          ) : (
-            <span className="min-w-0 text-foreground">{inline(`[${question.shows.label}](${question.shows.src})`)}</span>
-          )}
-        </div>
+      {/* No Shows row (its picture opens from "See it"): its reason still shows. */}
+      {question.shows?.why && place && (
+        <p className="m-0 mt-1 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-shows-why="">{inline(question.shows.why)}</p>
       )}
       {renderBelowPrompt?.(indexed)}
       {(question.decision || (decisionCapable && recordingOn)) && (
@@ -1077,19 +1112,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           )}
         </div>
       )}
-      {context && (
-        <QuestionContext
-          id={contextId}
-          markdown={context}
-          imageBaseDir={imageBaseDir}
-          onImageClick={onImageClick}
-          onOpenLinkedDoc={onOpenLinkedDoc}
-          onOpenCodeFile={onOpenCodeFile}
-          onNavigateAnchor={onNavigateAnchor}
-          githubRepo={githubRepo}
-          repoHost={repoHost}
-        />
-      )}
+      {!grouped && contextNode}
       {/* The Where is the first thing under the prompt; the places' Now and After follow the context that explains them. */}
       {changeHost && change && <QuestionChangeGroups question={question} host={changeHost} place={place} source={change.where === undefined ? changeSource : undefined} />}
 
@@ -1112,10 +1135,12 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </>
       ) : (
         <>
+          {/* A card with groups names its choices quietly, as "Based on" names what it rests on; a plain card does not. */}
+          {grouped && <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>}
           <TrayIf on={hasAfterChoices} after={afterChoices}>
           <div
-            className={cx(hasAfterChoices ? 'grid gap-0.5' : 'mt-2.5 grid gap-0.5', skipped && 'opacity-55')}
-            role={inputType === 'radio' ? 'radiogroup' : 'group'}
+            className={cx(hasAfterChoices ? 'grid gap-0.5' : grouped ? 'mt-1 grid gap-0.5' : 'mt-2.5 grid gap-0.5', skipped && 'opacity-55')}
+            role={choicesRole}
             aria-labelledby={promptId}
           >
             {showTiles ? (
@@ -1180,7 +1205,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                       className="mt-[3px] h-[15px] w-[15px] shrink-0 cursor-pointer accent-primary disabled:cursor-default"
                       data-question-control=""
                       disabled={readOnly}
-                      aria-describedby={hasChange ? choiceChangeId(choiceIndex) : undefined}
+                      aria-describedby={[hasChange ? choiceChangeId(choiceIndex) : null, describedByWhy(choice.label)].filter(Boolean).join(' ') || undefined}
                     />
                     <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
                       <span className="font-[550]">{inline(choice.label)}</span>
@@ -1193,12 +1218,14 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   </label>
                 );
                 // A choice's own change (its version, its pictures, or today's words): under its row, outside its label.
-                return hasChange ? (
+                const drawn = hasChange ? (
                   <div key={choice.label} className={tint} data-question-option-with-change="" data-question-option-checked={checked ? '' : undefined} onPointerDown={onRowPointerDown}>
                     {row}
                     {choiceChange(choiceIndex, 'row')}
                   </div>
                 ) : row;
+                // The agent's reasoning stays under the recommended row whichever row is picked.
+                return reasoning && choice.label === reasoningUnder ? <React.Fragment key={choice.label}>{drawn}{reasoning}</React.Fragment> : drawn;
               })
             )}
             {suggestionRow && (
@@ -1224,6 +1251,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   className="mt-[3px] h-[15px] w-[15px] shrink-0 cursor-pointer accent-primary disabled:cursor-default"
                   data-question-control=""
                   disabled={readOnly}
+                  aria-describedby={describedByWhy(SUGGESTION_ROW) ?? undefined}
                 />
                 <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
                   <span className="font-[550]">{inline(question.suggestedText!)}</span>
@@ -1231,6 +1259,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 </span>
               </label>
             )}
+            {suggestionRow && reasoningUnder === SUGGESTION_ROW && reasoning}
             {/* A read-only card with no Other answer has nothing to show there (it drew a bare "+"). */}
             {(!readOnly || otherOn) && (
               <div className="flex items-center gap-2.5 rounded-[7px] px-[9px] py-[5px]">
@@ -1281,14 +1310,19 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </>
       )}
 
-      {question.why && (
+      {/* No one recommended text row to hang it under (picture tiles, a text question, several or no
+          recommendations): Why stays under the choices, naming what it explains. */}
+      {/* On a grouped card it is the same bulb line as under a row, its words naming the choice. */}
+      {question.why && reasoningUnder === null && (grouped ? (
+        <div className="mt-2"><QuestionWhyLine why={question.why} inline={inline} label={whyLabel} /></div>
+      ) : (
         <p className="m-0 mt-2 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-part="why">
-          <span className="font-semibold text-foreground/85">
-            {recommendedLabels.length > 0 ? <>Why {recommendedLabels.map((label, i) => <React.Fragment key={label}>{i > 0 ? ', ' : ''}{inline(label)}</React.Fragment>)}:</> : 'Why:'}
-          </span>{' '}
+          <span className="font-semibold text-foreground/85">{whyLabel}</span>{' '}
           {inline(question.why)}
         </p>
-      )}
+      ))}
+
+      {assumptions && reasoningUnder === null && <div className="mt-1.5">{assumptions}</div>}
 
       {question.kind !== 'text' && question.scenarios && <QuestionScenarios table={question.scenarios} picked={selected} inline={inline} />}
 
@@ -1346,6 +1380,27 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             ))}
           </div>
         </div>
+      )}
+
+      {/* "Based on" only with something to look at or a Details fold; otherwise nothing at the bottom. */}
+      {grouped && (basedOnLooks || heldChip || heldWhyOnly || question.details) && (
+        <QuestionBasedOn>
+          {basedOnLooks && (
+            <QuestionLooks looks={basedOnLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
+          )}
+          {heldChip && (
+            // One held picture: the host's placeholder, as the Shows chip has always drawn it.
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px]" data-question-shows="">
+              <span className="annotation-exclude select-none text-muted-foreground" data-pinpoint-ignore="">Shows</span>
+              {showsHeld}
+              {question.shows?.why && <span className="min-w-0 text-muted-foreground" data-question-shows-why="">{inline(question.shows.why)}</span>}
+            </div>
+          )}
+          {heldWhyOnly && <p className="m-0 mt-1 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-shows-why="">{inline(question.shows!.why!)}</p>}
+          {question.details && <QuestionDetailsFold details={question.details} renderBody={(markdown) => (
+            <QuestionContext id={`${contextId}-details`} markdown={markdown} imageBaseDir={imageBaseDir} onImageClick={onImageClick} onOpenLinkedDoc={onOpenLinkedDoc} onOpenCodeFile={onOpenCodeFile} onNavigateAnchor={onNavigateAnchor} githubRepo={githubRepo} repoHost={repoHost} />
+          )} />}
+        </QuestionBasedOn>
       )}
 
       {noteOpen && (!readOnly || !!answer?.note?.trim()) && (

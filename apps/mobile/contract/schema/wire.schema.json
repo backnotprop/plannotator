@@ -6171,6 +6171,40 @@
           ],
           "additionalProperties": true
         },
+        "looks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "link"
+                ],
+                "x-open": true
+              },
+              "label": {
+                "type": "string"
+              },
+              "src": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              },
+              "at": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "kind",
+              "label",
+              "src"
+            ],
+            "additionalProperties": true
+          }
+        },
         "why": {
           "type": "string"
         },
@@ -6197,6 +6231,15 @@
             "why"
           ],
           "additionalProperties": true
+        },
+        "goal": {
+          "type": "string"
+        },
+        "assumes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "prototype": {
           "type": "object",
@@ -8484,6 +8527,9 @@
         "swarm": {
           "$ref": "#/$defs/InboxThreadSwarm"
         },
+        "ghost": {
+          "$ref": "#/$defs/InboxThreadGhost"
+        },
         "archive_seq": {
           "anyOf": [
             {
@@ -8525,6 +8571,61 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxThreadGhost": {
+      "type": "object",
+      "properties": {
+        "ghost_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "session": {
+                "type": "string"
+              },
+              "host": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "session",
+              "host",
+              "name"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "ghost_unread": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ghost_id",
+        "members",
+        "ghost_unread"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-swarm-types.ts"
     },
     "InboxThreadPullState": {
       "type": "string",
