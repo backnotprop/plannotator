@@ -38,9 +38,11 @@ export function reaskReaches(row: Pick<InboxListRow, 'thread_id'>): boolean {
 /**
  * A row Re-ask all takes: this Inbox's own, drawn in a group of open questions, with a question open, and not already
  * asked again (its every open question is in a Re-ask note that still waits, `reask_pending`; such a row is in Sent anyway).
+ * A file the agent asked to approve counts in `open` (`approvals`) but is not a question to ask again: left out.
  */
 export function offersRowReask(row: InboxListRow, drawn: InboxListGroupId | null): boolean {
-  return drawn !== null && REASK_GROUPS.has(drawn) && row.questions.open > 0 && row.reask_pending !== true && reaskReaches(row);
+  const asks = row.questions.open - (row.questions.approvals ?? 0);
+  return drawn !== null && REASK_GROUPS.has(drawn) && asks > 0 && row.reask_pending !== true && reaskReaches(row);
 }
 
 /** The rows of these sections that `takes`, each once, in the order drawn. */

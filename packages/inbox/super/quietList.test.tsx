@@ -5,10 +5,8 @@
  * thread" super thread or with the switch off; a quiet entry opening as a thread (a Reply, a route) instead of the
  * event; Bring to Inbox not calling the route, not opening the thread it answers, or dropping the entry when it fails;
  * an entry already gone showing the server's words; a late bring answer taking over another open entry; a double press
- * sending two brings; a fresh read dropping the pages Show more read;
- * the brought line missing, or drawn on an event the agent did not bring; the hourly cap's line without its way out.
- *
- * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server, no browser.
+ * sending two brings; a fresh read dropping the pages Show more read; the brought line missing, or drawn on an event
+ * the agent did not bring; the hourly cap's line without its way out. DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server, no browser.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';

@@ -515,7 +515,8 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
         // Muted: the reason renders as a real Tooltip (hover + keyboard
         // focus) and as an aria-describedby description — a native title on
         // top of that would double the tooltip.
-        title={spec.primary.muted ? undefined : spec.primary.title}
+        // An empty title (a host that wants no native tip, the Inbox's file approval): none.
+        title={spec.primary.muted || !spec.primary.title ? undefined : spec.primary.title}
         aria-describedby={spec.primary.muted ? mutedReasonId : undefined}
         data-decision-primary="true"
         iconLeft={

@@ -279,6 +279,7 @@ import { createInboxProjectRoots, folderHoldsOtherWork, guessableProjects, isHom
 import { handleCustomThemesScript, handleFavicon } from "./shared-handlers";
 import { isRegisteredThemeId, pageWithCustomThemes } from "@plannotator/shared/theme-files";
 import { createInboxAttachmentRoutes } from "./inbox-attachments";
+import { checkedAttachmentVerdict, INBOX_APPROVAL_WINDOW_ONLY_TEXT } from "./inbox-attachment-approval";
 import { createInboxLiveSites, type InboxLiveBridgeSources, type InboxLiveSites } from "./inbox-live";
 import type { WebFraming } from "./inbox-web-prototypes";
 import { createInboxImageCapture, inboxMessageImageRoute, type InboxImageCapture } from "./inbox-message-images";
@@ -435,6 +436,7 @@ import { createInboxPullLooked, pullLookedSeenOf } from "./inbox-pull-looked";
 import { createInboxGridSeen, gridSeenOf } from "./inbox-grid-seen";
 import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
+import { doneRowDecorator } from "./inbox-done-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
@@ -1069,6 +1071,7 @@ const ERROR_STATUS: Record<string, number> = {
   attachment_not_found: 404,
   attachment_missing: 404,
   attachment_changed_type: 409,
+  attachment_version_changed: 409,
   attachment_not_text: 415,
   attachment_not_image: 415,
   attachment_not_video: 415,
@@ -2506,9 +2509,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const tags = tagsOf.get(row.thread_id);
       return tags ? { ...row, tags } : row;
     };
+    // `done` (additive; the Done pile, core inbox-done.ts): how the thread's work ended, after `last_sent` is on the row.
+    const withDone = doneRowDecorator(threadPulls, stepsOn() ? store.allSteps() : null, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
     const allOwn = store
       .listRows()
-      .map((row) => withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now))))))));
+      .map((row) => withDone(withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now)))))))));
     const own = hiddenPulls ? allOwn.filter((row) => !hiddenPulls.out(row)) : allOwn;
     hiddenPulls?.keep();
     if (pullsByThread.size > 0) {
@@ -10004,8 +10009,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
        * run's serverSession) or a paired device's through the device door (its token already checked).
        */
       const answeredFromWindow = (request: Request, body: Record<string, unknown>, target: InboxMessage | null | undefined): boolean => {
+        // A verdict on a file the agent asked to approve is the person's own press too, never an agent's call (#4434).
+        const fileVerdict = body.attachment_verdict !== undefined && body.attachment_verdict !== null;
         // A plan card's Start or Send back (`plan`) is the person's too: a window's or a paired device's press, never an agent's call.
-        if ((target?.author.kind !== "agent" || !isInboxPermissionSession(target.author.session)) && body.plan === undefined) return true;
+        if (!fileVerdict && body.plan === undefined && (target?.author.kind !== "agent" || !isInboxPermissionSession(target.author.session))) return true;
         // A linked machine answers for a press in a window there only (its Inbox checked it), never for an agent's call.
         const door = fromDeviceDoor.get(request);
         if (door) return door.platform !== MACHINE_PLATFORM || door.window;
@@ -10026,8 +10033,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const door = fromDeviceDoor.get(req);
           const from = door?.platform === MACHINE_PLATFORM ? machines.machineOfDevice(door.device_id) : null;
           if (from) return json({ error: `Update Plannotator on ${from.name} to answer from there.`, code: "window_only" }, 403);
-          // A plan's Start or Send back says so; a permission prompt's answer says that.
-          return json({ error: inboxPlanWindowRefusal(body) ?? "A permission prompt is answered in the Inbox window.", code: "window_only" }, 403);
+          // A file verdict says so; a plan's Start or Send back says so; a permission prompt's answer says that.
+          return json({ error: body.attachment_verdict !== undefined && body.attachment_verdict !== null ? INBOX_APPROVAL_WINDOW_ONLY_TEXT : (inboxPlanWindowRefusal(body) ?? "A permission prompt is answered in the Inbox window."), code: "window_only" }, 403);
         }
         switch (messageMatch[2]) {
           case "reopen": {
@@ -10053,6 +10060,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             const tagKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
             // A coordinator's chat (experimental `coordinator`): a tag names the agent to use and goes to no one, so none
             // is read or kept: the words keep the name, and only the coordinator gets the reply (the window sends none).
+            // A verdict on a file: the bytes the person read are the file's, checked before anything is written (a replay answers what it wrote).
+            if (body.attachment_verdict !== undefined && body.attachment_verdict !== null && !(tagKey && store.replyByKey(messageId, tagKey))) {
+              await checkedAttachmentVerdict(store, messageId, body.attachment_verdict);
+            }
             const tagsNew = !(body.tags === undefined || body.tags === null || (tagKey && store.replyByKey(messageId, tagKey)) || inCoordinatorChat(messageId));
             // A far session its computer's agents do not list (that computer restarted since `@` opened) is read there
             // once more: before the check below, so an agent's message written while it is read is not missed.
@@ -10132,6 +10143,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                         throw new InboxError("code_review_off", "Code review is off in this Inbox (Settings → Capabilities); nothing was sent.");
                       })()
                   : {}),
+                // A verdict on a file the agent asked to approve (checked above): any Inbox, any capability.
+                ...(body.attachment_verdict !== undefined && body.attachment_verdict !== null ? { attachment_verdict: body.attachment_verdict } : {}),
                 // The questions the person chose to skip ("Skip them"): only these. The old
                 // `skip_unanswered` flag is ignored (approval "inbox-explicit-skip", 2026-10-21).
                 skip: body.skip,

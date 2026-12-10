@@ -33,6 +33,13 @@ describe('which rows Re-ask all takes', () => {
     expect(offersRowReask(row('d', 'waiting'), 'new')).toBe(false);
   });
 
+  test('a row whose only open item is a file to approve is left out: Re-ask would ask nothing for it', () => {
+    const gated = row('g', 'waiting', { questions: { ...open(1), approvals: 1 } });
+    expect(offersRowReask(gated, 'waiting')).toBe(false);
+    expect(offersRowReask(row('h', 'waiting', { questions: { ...open(2), approvals: 1 } }), 'waiting')).toBe(true);
+    expect(bandMenuActions(band('waiting', [gated]))).not.toContain('reask');
+  });
+
   test('the picks offer Re-ask only when every picked thread has a question open', () => {
     const rules = { drawn: (r: InboxListRow) => r.section } as unknown as PickRules;
     expect(offersPicksReask([row('a', 'holding'), row('b', 'waiting')], rules)).toBe(true);

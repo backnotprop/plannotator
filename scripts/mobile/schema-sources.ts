@@ -21,6 +21,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-codex.ts',
   'packages/core/inbox-combine.ts',
   'packages/core/inbox-delivery.ts',
+  'packages/core/inbox-done.ts',
   'packages/core/inbox-door-version.ts',
   'packages/core/inbox-file-missing-words.ts',
   'packages/core/inbox-format.ts',

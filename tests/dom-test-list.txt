@@ -141,6 +141,8 @@ packages/inbox/farReplyDrafts.test.tsx
 packages/inbox/composeAutosave.test.tsx
 packages/inbox/issueRefs.test.tsx
 packages/inbox/attachmentKinds.test.tsx
+packages/inbox/attachmentApproval.test.tsx
+packages/inbox/attachmentApprovalSteps.test.tsx
 packages/inbox/updates.test.tsx
 packages/inbox/whatsNewLink.test.tsx
 packages/inbox/whatsNewPanel.test.tsx
@@ -1203,6 +1205,7 @@ packages/inbox/super/appLogo.test.tsx
 packages/inbox/super/curatedTruth.test.tsx
 packages/inbox/super/superSettingsSave.test.tsx
 packages/inbox/super/superEmptySettings.test.tsx
+packages/inbox/super/superGroupingShown.test.tsx
 packages/inbox/compose/threadNameChipHold.test.tsx
 packages/inbox/skillFileOpen.dom.test.tsx
 packages/inbox/reviewAnalysis.test.tsx
@@ -1262,4 +1265,5 @@ packages/inbox/phoneFootOneRow.test.tsx
 packages/ui/hoverInstant.test.tsx
 packages/inbox/hoverInstant.test.tsx
 packages/inbox/phoneMenuSheet.test.tsx
+packages/inbox/doneBandList.test.tsx
 packages/ui/components/rtlText.test.tsx

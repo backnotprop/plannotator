@@ -139,6 +139,7 @@ export const SUPER_WORDS = {
     per_item: 'Each PR or issue gets its own thread; news about it lands there.',
     rolling: 'Every event lands in one thread that keeps updating.',
     per_day: 'A new thread each day, with that day’s events.',
+    per_entity: 'Each customer, organization, contact or channel gets its own thread.',
   } satisfies Record<InboxSuperGrouping, string>,
   recent: 'Recent',
   recentNone: 'Nothing yet.',

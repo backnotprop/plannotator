@@ -193,20 +193,14 @@ p.sp-tried { margin-top: -6px; }
 .sp-rl.sp-rl-top { align-self: start; padding-top: 6px; }
 .sp-runs { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; min-width: 0; }
 .sp-runs .sp-pv .ib-hostmark, .sp-runs .sp-pv > .ib-mk { flex: none; }
-.sp-runs-more { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: 2px; }
-/* One line at the dialog's width: the value gives way (its name cut with "…"), never a second line; "Starts in" is a
-   group in its menu, a place besides the background a logo after the name. */
-@media (min-width: 641px) {
-  .sp-runs:not(:has(> .sp-note)) { flex-wrap: nowrap; }
-  .sp-runs > .sp-pv { flex: 0 1 auto; min-width: 0; }
-  .sp-runs-more { flex: none; flex-wrap: nowrap; }
-}
+/* A new agent's value whole on the first line ("Starts in" is a group in its menu, a place besides the background a
+   logo after the name); model and folder on the line under it, starting at the value's own edge. */
+.sp-runs-more { display: inline-flex; flex-wrap: wrap; flex-basis: 100%; align-items: center; column-gap: 2px; }
 .sp-pv-at { display: inline-flex; flex: none; align-items: center; }
 .sp-pv-at > svg { width: 14px; height: 14px; }
 .sp-mi-mk { display: inline-grid; place-items: center; width: 16px; height: 20px; flex: none; }
 .sp-mi-mk > svg { width: 15px; height: 15px; }
-.sp-runs-sep { flex: none; width: 1px; height: 16px; margin: 0 8px 0 6px; background: var(--border); }
-.sp-runs-more .sp-pv { margin-left: 0; }
+.sp-runs-at + .sp-runs-at .sp-pv { margin-left: 0; }
 .sp-runs-at { position: relative; display: inline-flex; }
 .sp-runs-at .ib-cp-picker:not([data-phone]) { top: calc(100% + 4px); left: 0; right: auto; }
 .sp-runs-at .ib-cp-picker.ib-cp-folders:not([data-phone]) { width: min(420px, calc(100vw - 48px)); }
@@ -286,8 +280,8 @@ p.sp-tried { margin-top: -6px; }
   .ib-pm-pos[data-phone] .sp-pm .sp-mi { height: auto; min-height: 48px; padding: 8px 12px; }
   .sp-nh2 > .sp-more { width: 40px; height: 40px; margin-top: -6px; }
   .sp-rows-recent > .sp-rl { padding-top: 8px; }
-  /* Runs as on a phone: its value whole on the first line (where it starts is in its menu), model and folder under it. */
-  .sp-runs .sp-pv-at, .sp-runs-sep { display: none; }
+  /* Runs as on a phone: where it starts is in its menu only, no logo after the name. */
+  .sp-runs .sp-pv-at { display: none; }
   /* A quiet entry lines up with the list's rows above it. */
   .sp-qrow > .ib-nrow { padding-inline: 16px; }
   /* The quiet entry's header has no back button (its close is at the end): its title keeps the page's margin. */

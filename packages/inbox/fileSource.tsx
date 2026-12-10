@@ -50,6 +50,14 @@ export function selectionOnPhrase(phrase: string, selected: string): boolean {
   return false;
 }
 
+/**
+ * A comment box's suggestion (the tour's, FileSuggestion) for words selected in a text file: offered when
+ * the selection is on its phrase (selectionOnPhrase); a stray selection, a single word of it included, opens an empty box.
+ */
+export function suggestionFor(_text: string, suggestion: { phrase?: string; comment: string }, selected: string): string | undefined {
+  return suggestion.phrase && selectionOnPhrase(suggestion.phrase, selected) ? suggestion.comment : undefined;
+}
+
 export interface InboxFileSource {
   imageUrl(attachment: InboxAttachmentState, version: Version): string;
   /** A film's bytes for `<video src>`, or a recording's for `<audio src>` (by its kind). */

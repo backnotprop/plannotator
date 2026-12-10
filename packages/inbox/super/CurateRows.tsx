@@ -195,7 +195,6 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state }: { pick: Rea
       </Menu.Root>
       {pick?.kind === 'new' && (
         <span className="sp-runs-more">
-          <span className="sp-runs-sep" aria-hidden="true" />
           {offered && (
             <span className="sp-runs-at">
               <LaunchChoiceButton choice={choice} choices={choices!} open={choiceOpen} className="sp-pv" onToggle={() => setChoiceOpen((was) => !was)} />

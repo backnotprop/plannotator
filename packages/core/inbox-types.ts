@@ -28,11 +28,12 @@ import type { InboxInitiative } from "./inbox-initiatives";
 import type { InboxScheduledChange, InboxScheduledRun, InboxScheduledThread } from "./inbox-scheduled-types";
 import type { InboxListRowSuper, InboxSuperEventMeta } from "./inbox-super-types";
 import type { InboxPictureItPage } from "./picture-it-page";
-import type { InboxReviewVerdictRecord } from "./inbox-review";
+import type { InboxAttachmentVerdictRecord, InboxReviewVerdictRecord } from "./inbox-review";
 import type { InboxReviewSource } from "./inbox-reviews";
 import type { InboxTidyMark } from "./inbox-tidy";
 import type { InboxLaunchChoices } from "./inbox-launch-choice";
 import type { InboxRowSnooze } from "./inbox-snooze";
+import type { InboxRowDone } from "./inbox-done";
 import type { InboxSentFrom } from "./inbox-sent-from";
 import { INBOX_CODEX_QUEUE_MIN_VERSION } from "./inbox-codex";
 import { INBOX_QWEN_WAKE_MIN_VERSION } from "./inbox-qwen";
@@ -61,6 +62,8 @@ export * from "./inbox-tag-colours";
 // Removing an agent from a thread (approval "inbox-remove-agent-from-thread"), the same way.
 export * from "./inbox-removed";
 export * from "./inbox-words-target";
+// The Done pile, the same way.
+export * from "./inbox-done";
 import type { InboxRemoval } from "./inbox-removed";
 // The surface bridge's messages (the phone, PLAN step S1), the same way.
 export * from "./inbox-surface-bridge";
@@ -945,6 +948,12 @@ export interface InboxMessage {
    * Absent on every other message.
    */
   review_verdict?: InboxReviewVerdictRecord;
+  /**
+   * On the person's reply that gave a verdict on a file the agent asked to approve (Approve or Send Feedback in the
+   * file's header): which file, the bytes answered, the verdict and how many comments rode it. Only the person's
+   * window (or their phone, or a linked computer's window) writes it. Absent on every other message.
+   */
+  attachment_verdict?: InboxAttachmentVerdictRecord;
   /**
    * The reviews (message ids) whose diff comments this person's reply carried
    * (code review in the Inbox), whichever message the reply answers. Set by
@@ -2270,6 +2279,8 @@ export interface InboxQuestionSummary {
   prompt: string | null;
   /** How many of `open` are action items (`kind: "action"`): the row reads "1 action item". Absent from an older Inbox. */
   actions?: number;
+  /** How many of `open` are files the agent asked to approve that wait: the row reads "1 file to approve". Absent: none. */
+  approvals?: number;
   /**
    * Action items the person marked Done or Can't do it that wait in their
    * reply draft, the agent still stopped on them (approval
@@ -2534,6 +2545,12 @@ export interface InboxListRow extends InboxThreadSummary {
    * A thread whose open PRs are all hidden is left out of that list (it stays in search and in Reviews' Hidden).
    */
   hide_pulls?: string[];
+  /**
+   * The thread's work ended (core inbox-done.ts): every PR merged or closed, or every checklist step done or dropped;
+   * how and when, and `back` once someone wrote after. The window draws it in the Done band (`inboxRowInDone`). Only on
+   * the list model the window and the phone read; absent otherwise, and from an older Inbox.
+   */
+  done?: InboxRowDone;
 
   /**
    * Agent messages after the person's last look (a reply of theirs counts as
@@ -2710,10 +2727,11 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
 
 /**
  * A group the list draws: a section, the Priority group above them all (`INBOX_PRIORITY_GROUP`), or the Snoozed band
- * under Quiet (`INBOX_SNOOZED_BAND`). The server places no row in either: the window draws them from the row. The
- * window's Archived group under them all (approval "inbox-archived-group") reads its own rows, never the list's.
+ * under Quiet (`INBOX_SNOOZED_BAND`), or the Done band under it (`INBOX_DONE_BAND`). The server places no row in any of
+ * them: the window draws them from the row. The window's Archived group under them all (approval
+ * "inbox-archived-group") reads its own rows, never the list's.
  */
-export type InboxListGroupId = InboxSectionId | "snoozed" | "priority" | "archived";
+export type InboxListGroupId = InboxSectionId | "snoozed" | "done" | "priority" | "archived";
 
 /**
  * A list of groups that names every section: one that misses a section (a new id) is a type error naming it, so no
@@ -4053,10 +4071,14 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * request shape), 18,316 bytes (the branch had drifted to 17,707; the words are +609: Goal/Assumes +258, Details +301,
  * Shows +50), description unchanged at 2,037 characters. The Board entry is not measured here (it needs a live Inbox):
  * the same +925 on 19,366, 20,291. Tokens scaled as before (3.72, 3.66).
+ * The plan card sentence, the Don't-ask-again `add_rule` action and the `approval` field (2026-12-10): CI measured
+ * the entry on the real Pi at 19,281 bytes (5.3% over 18,316). The Board entry is not measured (it needs a live
+ * Inbox): the same +965 on 20,291, 21,256. Tokens scaled at each entry's own bytes per token as before (3.72, 3.66),
+ * rounded to the nearest 10: 5,180 and 5,810.
  */
-const INBOX_TOOL_COST_NOW = { bytes: 18316, tokens: 4924 };
+const INBOX_TOOL_COST_NOW = { bytes: 19281, tokens: 5180 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20291, tokens: 5544 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 21256, tokens: 5810 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,

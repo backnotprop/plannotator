@@ -126,7 +126,8 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
   const toggle = (reason: string) => set({ reasons: draft.reasons.includes(reason) ? draft.reasons.filter((r) => r !== reason) : [...draft.reasons, reason] });
   // An app's items are its own (an issue, a ticket, a payment), not GitHub's PRs: "One per item".
   const groupings = draft.app ? SUPER_GROUPINGS.map((g) => (g.value === 'per_item' ? { ...g, label: W.perItemApp, what: W.perItemAppWhat } : g)) : SUPER_GROUPINGS;
-  const grouping = groupings.find((g) => g.value === draft.grouping) ?? groupings[0]!;
+  // A grouping the menu does not offer (per_entity, set by an agent or the API) shows its own words, not the first choice's.
+  const groupingText = groupings.find((g) => g.value === draft.grouping)?.label ?? W.groupingSays[draft.grouping] ?? groupings[0]!.label;
   return (
     <div className="sp-rows">
       <span className="sp-rl" id={`${ids}-m`}>
@@ -198,7 +199,7 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
         {W.groupInto}
       </span>
       <div className="sp-rv">
-        <ValueMenu text={grouping.label} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
+        <ValueMenu text={groupingText} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
           <Menu.RadioGroup value={draft.grouping} onValueChange={(value: InboxSuperGrouping) => set({ grouping: value })}>
             {groupings.map((g) => (
               <Menu.RadioItem key={g.value} value={g.value} closeOnClick className="ib-pmi sp-mi" data-super-grouping={g.value}>
