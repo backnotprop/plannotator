@@ -592,11 +592,12 @@ const INBOX_TOOL_PERMISSION = `mcp__plannotator__${INBOX_TOOL_NAME}`;
 export const CLAUDE_VERDICT_ALLOW: readonly string[] = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)"];
 /**
  * The Inbox assistant's own runs only (inbox-assistant-router.ts, `superReader: "assistant"`), never a Super Thread
- * reader: its decision command, and reading and editing its notes, which sit outside the scratch folder it runs in.
+ * reader: its decision command, the two read-only lookups its words name in their shell form, and reading and editing
+ * its notes, which sit outside the scratch folder it runs in.
  */
 export const claudeAssistantAllow = (dataDir: string, platform: NodeJS.Platform = process.platform): string[] => {
   const read = claudeReadRule(join(launchUploadsDir(dataDir), "..", "router-workspace"), platform);
-  return ["Bash(plannotator inbox assistant:*)", read, read.replace(/^Read\(/, "Edit(")];
+  return ["Bash(plannotator inbox assistant:*)", "Bash(plannotator inbox call read_thread:*)", "Bash(plannotator inbox call search:*)", read, read.replace(/^Read\(/, "Edit(")];
 };
 /**
  * Read of everything under a folder, whatever folder the session runs in: `//` makes a rule's path absolute (a single

@@ -305,17 +305,43 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
 
   /**
    * A run with no message, so the notes get written early: the agent decides from its notes whether it has looked
-   * around. Nothing waits on it or tracks how it went; it is stopped after its time.
+   * around. Nothing waits on it or tracks how it went. Process bookkeeping only: one at a time (`notesOut`), stopped
+   * after its time (counted from its start, so a start or a run that hangs is stopped too) or when it is turned off.
    */
+  type NotesOut = { launchId?: string; timer?: ReturnType<typeof setTimeout>; off?: boolean };
+  let notesOut: NotesOut | null = null;
+  const endNotesRun = (out: NotesOut) => {
+    if (notesOut === out) notesOut = null;
+    clearTimeout(out.timer);
+    stopRun(out.launchId);
+  };
   const notesRun = async () => {
+    // One is out (or still starting, and turned off and on again meanwhile): that one goes on.
+    if (notesOut) return void (notesOut.off = false);
+    const out: NotesOut = {};
+    notesOut = out;
+    out.timer = setTimeout(() => endNotesRun(out), deps.notesRunMs ?? ASSISTANT_NOTES_RUN_MS);
+    out.timer.unref?.();
+    const failed = (error: string) => {
+      if (notesOut === out) notesOut = null;
+      clearTimeout(out.timer);
+      log(`Inbox assistant: a run with no message could not start: ${error}`);
+    };
     try {
-      const ticket = ticketId();
-      const started = await run(ticket, "Look around", assistantWords({ notes, context: contextText(await deps.context()) }));
-      if (!started.ok) return log(`Inbox assistant: a run with no message could not start: ${started.error}`);
-      setTimeout(() => stopRun(started.launchId), deps.notesRunMs ?? ASSISTANT_NOTES_RUN_MS).unref?.();
+      const started = await run(ticketId(), "Look around", assistantWords({ notes, context: contextText(await deps.context()) }));
+      if (!started.ok) return failed(started.error);
+      out.launchId = started.launchId;
+      // Turned off while it started, or its time ran out first: stopped now.
+      if (out.off || notesOut !== out) endNotesRun(out);
     } catch (error) {
-      log(`Inbox assistant: a run with no message could not start: ${error instanceof Error ? error.message : String(error)}`);
+      failed(error instanceof Error ? error.message : String(error));
     }
+  };
+  /** Turned off: the run with no message stops (once its start answers, if it is still starting). */
+  const stopNotesRun = () => {
+    if (!notesOut) return;
+    if (notesOut.launchId) endNotesRun(notesOut);
+    else notesOut.off = true;
   };
 
   return {
@@ -348,6 +374,7 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
         else throw new InboxError("validation_error", `${key}: a string, or null.`, { field: key });
       }
       writeJson(settingsFile, next);
+      if (!next.on) stopNotesRun();
       if (next.on && next.agent) {
         ensureWorkspace();
         if (!(was.on && was.agent)) void notesRun();

@@ -460,6 +460,30 @@ describe("Inbox assistant, its notes are the agent's own", () => {
     expect(w.calls.started).toHaveLength(1);
   });
 
+  test("on, off, on again quickly starts one run with no message, not one per toggle", async () => {
+    const w = world();
+    w.assistant.save({ on: false });
+    w.assistant.save({ on: true });
+    w.assistant.save({ on: false });
+    w.assistant.save({ on: true });
+    await settled();
+    expect(w.calls.started).toHaveLength(1);
+    expect(w.calls.stopped).toEqual([]);
+  });
+
+  test("turning it off stops the run with no message, also one still starting", async () => {
+    const w = world();
+    await settled();
+    w.assistant.save({ on: false });
+    expect(w.calls.stopped).toEqual(["lch_1"]);
+    // Off while the start has not answered: stopped once it does.
+    w.assistant.save({ on: true });
+    w.assistant.save({ on: false });
+    await settled();
+    expect(w.calls.started).toHaveLength(2);
+    expect(w.calls.stopped).toEqual(["lch_1", "lch_2"]);
+  });
+
   test("the run with no message is stopped after its time, so it is not left running", async () => {
     const w = world({ notesRunMs: 10 });
     await new Promise((resolve) => setTimeout(resolve, 40));

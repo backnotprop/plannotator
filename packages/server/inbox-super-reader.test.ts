@@ -113,12 +113,17 @@ describe("a Claude reader starts as an ordinary launch, plus the two verdict com
       const reader = w.settingsOf("lch_reader");
       // A reader reads outside content: it gets only its two verdicts, never the Inbox assistant's command or notes.
       expect(reader.permissions.allow).toEqual([...plain.permissions.allow, ...CLAUDE_VERDICT_ALLOW]);
-      expect(JSON.stringify(reader.permissions)).not.toMatch(/inbox assistant|router-workspace/);
-      // The Inbox assistant's own run: its command, and reading and editing its notes outside its scratch folder; no verdicts.
+      expect(JSON.stringify(reader.permissions)).not.toMatch(/inbox assistant|inbox call|router-workspace/);
+      // Nor does an ordinary launch get the assistant's lookups.
+      expect(JSON.stringify(plain.permissions)).not.toMatch(/inbox call/);
+      // The Inbox assistant's own run: its command, its two read-only lookups, and reading and editing its notes outside
+      // its scratch folder; no verdicts, and no other `inbox call` action.
       const assistant = w.settingsOf("lch_assistant").permissions.allow;
       expect(assistant).toEqual([
         ...plain.permissions.allow,
         "Bash(plannotator inbox assistant:*)",
+        "Bash(plannotator inbox call read_thread:*)",
+        "Bash(plannotator inbox call search:*)",
         expect.stringMatching(/^Read\(\/\/.*\/inbox\/router-workspace\/\*\*\)$/),
         expect.stringMatching(/^Edit\(\/\/.*\/inbox\/router-workspace\/\*\*\)$/),
       ]);
