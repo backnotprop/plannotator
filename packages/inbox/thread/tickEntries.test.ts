@@ -163,3 +163,10 @@ test('where the person reads: the end, else the last top past the line, else jus
   // Every entry folded away: the newest.
   expect(readingEntry(ids, false, new Set(), new Set())).toBe(4);
 });
+
+test("a reply with only comments is titled Your comments, never the Inbox's feedback heading", () => {
+  const feedback = '# Feedback on the attached files\n\nThe following feedback is on the files you attached, one section per file and version.\n\n## plan.png\n\nI\'ve reviewed this document and have 1 piece of feedback:\n\n### 1. Feedback on: "plan.png"\n> Crop the header.\n\n---';
+  const thread = [THREAD[0]!, msg('msg_p9', PERSON, feedback)];
+  expect(threadTickEntries(thread).find((e) => e.id === 'msg_p9')?.title).toBe('Your comments');
+  expect(threadTickEntries([THREAD[0]!, msg('msg_p9', PERSON, '')]).find((e) => e.id === 'msg_p9')?.title).toBe('Your message');
+});
