@@ -79,6 +79,7 @@ import {
   type SuperCurateWakes,
 } from "./inbox-super-curate";
 import type { CuratePromptRenderer } from "./inbox-super-curate-prompt";
+import { createWatchTools } from "./inbox-super-watch-tools";
 import { createSuperWatch, SUPER_WATCH_CHEAP_MODEL, SUPER_WATCH_DEFAULT_MINUTES, SUPER_WATCH_MAX_MINUTES, SUPER_WATCH_MIN_MINUTES, watchTriggerOf } from "./inbox-super-watch";
 import { createDayFileSuperLedger, type InboxSuperEventLedger } from "./inbox-super-ledger";
 import { createSuperPacer, type InboxSuperPacer, type PacedSuperEmission } from "./inbox-super-pacer";
@@ -640,6 +641,22 @@ export function createInboxSuperThreads(deps: {
     limitMs: deps.watchRunLimitMs,
     now,
     log,
+  });
+
+  /** A watch's app tools, run by the Inbox on the person's connection; the key never leaves it. */
+  const watchTools = createWatchTools({
+    live: watch.live,
+    listTools: (toolkit, opts) => composioClient.listTools(toolkit, opts),
+    executeTool: (slug, accountId, args) => composioClient.executeTool(slug, accountId, args),
+    accountFor: async (toolkit) => {
+      const res = await fetchComposioAccountsCached(false);
+      if (!res.ok) return { ok: false, code: res.errorCode ?? "composio_error", error: res.error ?? "Could not reach Composio." };
+      const mine = (res.data ?? []).filter((a) => a.toolkit.toLowerCase() === toolkit);
+      const state = (a: InboxComposioAccount) => a.connection_state ?? classifyComposioAccountStatus(a.status);
+      const connected = mine.find((a) => state(a) === "connected");
+      return { ok: true, id: connected?.id ?? null, ...(!connected && mine.some((a) => state(a) === "expired") ? { expired: true } : {}) };
+    },
+    apiKey: () => composioKey.apiKey(),
   });
 
   /** A super thread's counts as every read and `super-counts` send them: the ledger's, and the events over the hourly cap. */
@@ -2478,6 +2495,8 @@ export function createInboxSuperThreads(deps: {
     resumePending,
     applyVerdict: (raw: Record<string, unknown>): InboxSuperVerdictResult => (watch.owns(raw.event_id) ? watch.applyVerdict(raw) : curatorEngine.applyVerdict(raw)),
     watch,
+    /** `plannotator inbox composio <run> list|run`: a check's app tools (inbox-super-watch-tools.ts). */
+    watchComposio: (raw: Record<string, unknown>) => watchTools.handle(raw),
     promoteQuiet: (superThreadId: string, eventId: string): InboxSuperPromoteResult => curatorEngine.promoteQuiet(superThreadId, eventId),
     readNow: (superThreadId: string): Promise<{ ok: true }> => curatorEngine.readNow(superThreadId),
 

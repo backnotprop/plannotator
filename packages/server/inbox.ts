@@ -6480,7 +6480,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     curateLauncher:
       options.superCurateLauncher ??
       {
-        startEphemeral: async ({ superThreadId, name, curator, promptText }) => {
+        startEphemeral: async ({ superThreadId, name, curator, promptText, watch }) => {
           const where = curator.folder;
           const target = (
             "project_id" in where
@@ -6494,7 +6494,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
           // `own:<name>` never reaches the launch engine (inbox-launch-start-in.ts); the reader starts in the background.
           if (curator.start_in && !isInboxStartInOwn(curator.start_in)) target.start_in = curator.start_in;
-          return launch.startEphemeral({ superThreadId, target, name, promptText, resolveProject });
+          return launch.startEphemeral({ superThreadId, target, name, promptText, resolveProject, ...(watch ? { watch } : {}) });
         },
         stopEphemeral: (launchId) => launch.stopEphemeral(launchId),
       },

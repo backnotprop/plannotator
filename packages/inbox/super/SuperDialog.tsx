@@ -66,7 +66,7 @@ const draftOf = (record: SuperRecord): SuperDraft => {
   if (watch) {
     return {
       name: record.name,
-      icon: record.icon ?? (watch.toolkit ? '' : 'github'),
+      icon: record.icon ?? '',
       app: watch.toolkit ? { slug: watch.toolkit, name: watch.toolkit_name ?? watch.toolkit } : null,
       repos: [],
       reasons: [],
@@ -77,6 +77,8 @@ const draftOf = (record: SuperRecord): SuperDraft => {
       reader: { kind: 'new', agent: record.agent || 'claude-code', ...(record.model ? { model: record.model } : {}), ...(record.effort ? { effort: record.effort } : {}), folder: { scratch: true } },
       prompt: '',
       watch: { every: watch.every_minutes, what: watch.what },
+      // No app: something on this computer (gh included), with no GitHub line or kinds.
+      ...(watch.toolkit ? {} : { local: true as const }),
     };
   }
   return {
@@ -139,11 +141,11 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
       <div className="sp-nh sp-nh2">
         <div className="sp-nh-main">
           <div className="sp-nh-title">
-            {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
+            {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} size={20} /></span> : draft.local && !draft.icon ? <span className="sp-icon sp-app-icon"><Icon name="terminal" size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
             <input id={titleId} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
           </div>
           {/* A watch has no saved filters to try: the line says the connection only. */}
-          {draft.app ? <AppLine app={draft.app} connected={appConnected} /> : <SuperGitHubLine github={github} record={draft.watch ? null : record} />}
+          {draft.app ? <AppLine app={draft.app} connected={appConnected} /> : !draft.local && <SuperGitHubLine github={github} record={draft.watch ? null : record} />}
         </div>
         <Menu.Root>
           <Menu.Trigger className="ib-iconbtn sp-more" aria-label={W.moreLabel(record.name)} data-super-more="">

@@ -74,6 +74,10 @@ export const SUPER_WORDS = {
   perItemAppWhat: 'Each item gets its own thread; news about it lands there.',
   sourcesTitle: 'Start from one of your sources',
   githubWhat: 'PRs, checks, issues',
+  // A watch with no app: an agent checks something on this computer on a schedule (its logs, jobs, CI through gh).
+  onComputer: 'This computer',
+  onComputerWhat: 'Logs, jobs, CI',
+  onComputerName: 'This computer',
   startersTitle: 'Or try a ready-made one',
   close: 'Close',
   // The second step's rows (label, then a value that opens a menu).

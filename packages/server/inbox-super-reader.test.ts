@@ -136,6 +136,17 @@ describe("a Claude reader starts as an ordinary launch, plus the two verdict com
     }
   });
 
+  test("a scheduled watch's check is also allowed its app's tools through the Inbox; no other launch is", async () => {
+    const w = world(true);
+    expect(await w.host.start(w.launch("lch_plain"), { name: "Harbor", login: w.login })).toMatchObject({ ok: true });
+    expect(await w.host.start(w.launch("lch_reader"), { name: "Harbor", login: w.login, superReader: true })).toMatchObject({ ok: true });
+    expect(await w.host.start(w.launch("lch_watch"), { name: "checkout-api incidents", login: w.login, superReader: "watch" })).toMatchObject({ ok: true });
+    expect(await w.host.start(w.launch("lch_assistant"), { name: "Inbox assistant", login: w.login, superReader: "assistant" })).toMatchObject({ ok: true });
+    const plain = w.settingsOf("lch_plain").permissions.allow;
+    expect(w.settingsOf("lch_watch").permissions.allow).toEqual([...plain, ...CLAUDE_VERDICT_ALLOW, "Bash(plannotator inbox composio:*)"]);
+    for (const id of ["lch_plain", "lch_reader", "lch_assistant"]) expect(JSON.stringify(w.settingsOf(id).permissions)).not.toContain("inbox composio");
+  });
+
   test("an ordinary launch starts exactly as on main", async () => {
     const w = world();
     expect(await w.host.start(w.launch("lch_plain"), { name: "Fix the build", login: w.login })).toMatchObject({ ok: true });

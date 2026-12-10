@@ -56,7 +56,7 @@ import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks } from "./i
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from "./inbox-launch-claude-trust";
 import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
-import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
+import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
 
 /**
  * The first Claude Code with `--bg`, `agents --json`, `respawn` as tested. Below it the To row is not offered, unless
@@ -590,6 +590,8 @@ const CLAUDE = "claude-code" as const;
 const INBOX_TOOL_PERMISSION = `mcp__plannotator__${INBOX_TOOL_NAME}`;
 /** A Super Thread reader's two verdict commands, allowed on top of whatever the person's own settings allow. */
 export const CLAUDE_VERDICT_ALLOW: readonly string[] = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)"];
+/** A scheduled watch's check only (`superReader: "watch"`): its app's tools, through the Inbox (inbox-super-watch-tools.ts). */
+export const CLAUDE_WATCH_ALLOW: readonly string[] = [...CLAUDE_VERDICT_ALLOW, "Bash(plannotator inbox composio:*)"];
 /**
  * The Inbox assistant's own runs only (inbox-assistant-router.ts, `superReader: "assistant"`), never a Super Thread
  * reader: its decision command, the two read-only lookups its words name in their shell form, and reading and editing
@@ -650,7 +652,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
    * folder's hooks held behind it. A server in the person's `disabledMcpjsonServers` still stays off (2.1.316: that
    * list is checked first), and it is here, not `enabledMcpjsonServers`, which Claude moves into the project's files.
    */
-  const writeSettings = (launch: InboxLaunchRecord, login: LaunchEnv, person: Record<string, unknown> | null, superReader: boolean | "assistant" = false): string => {
+  const writeSettings = (launch: InboxLaunchRecord, login: LaunchEnv, person: Record<string, unknown> | null, superReader: LaunchSuperReader | false = false): string => {
     const fullPermissions = inboxLaunchFullPermissions(launch);
     const dir = ctx.launchDir(launch.id);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -669,7 +671,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       }),
       enableAllProjectMcpServers: true,
       // A Super Thread reader is an ordinary launch whose two verdict commands are also allowed, so its answer never waits on a prompt.
-      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
+      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : superReader === "watch" ? CLAUDE_WATCH_ALLOW : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
       // Permission prompts come to the launch thread as questions (inbox-launch-claude-permission.ts).
       hooks: launchPermissionHooks(ctx.selfCommand),
     };
@@ -818,7 +820,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      * made), never the live switch or shell: a Try again after either changed starts the session the card
      * describes. Full permissions: bypass mode; the person's own default mode: no flag; otherwise auto mode.
      */
-    async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; superReader?: true | "assistant" }) {
+    async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; superReader?: LaunchSuperReader }) {
       const person = personSettings();
       if (person && !person.ok) {
         ctx.startLog(launch.id, person.text);
@@ -851,7 +853,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      * prompts come to the Inbox's card as well as its own dialog in the tab). The plugin connects it at its start,
      * as that id, and takes the root as its first turn: the message is never on the command line.
      */
-    async rexCommand(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: true | "assistant" }) {
+    async rexCommand(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: LaunchSuperReader }) {
       const person = personSettings();
       if (person && !person.ok) {
         ctx.startLog(launch.id, person.text);

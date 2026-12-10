@@ -117,7 +117,7 @@ import { createOrcaLaunchHost } from "./inbox-launch-orca";
 import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
 import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { pathFoldersOf } from "./env-path";
-import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchTrustOffer, LaunchTurnError } from "./inbox-launch-host";
+import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError } from "./inbox-launch-host";
 import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
@@ -1354,13 +1354,13 @@ export function createInboxLaunch(options: {
    * start again of an agent that started once (`resumeInRex`), never a first start or its Try again.
    */
   type RexStart = { ok: true; session: string; ref: string; line: string | null; pane: InboxPlace | null } | ({ ok: false } & LaunchStartFailure) | { away: RexAway };
-  const startInRex = async (root: Pick<InboxMessage, "project_id">, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: true | "assistant" }, restart = false): Promise<RexStart> => {
+  const startInRex = async (root: Pick<InboxMessage, "project_id">, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: LaunchSuperReader }, restart = false): Promise<RexStart> => {
     const asked = await askRex(root, host, launch, input, restart);
     // A place the person picked in Rex for this message ("Starts in"): there or not at all, never the background. The
     // line says why in a reply's restart's words (nothing claims it started elsewhere); a restart's failure is main's.
     return launch.rex?.place && "away" in asked ? { ok: false, code: "failed", text: rexAwayText(asked.away) } : asked;
   };
-  const askRex = async (root: Pick<InboxMessage, "project_id">, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: true | "assistant" }, restart: boolean): Promise<RexStart> => {
+  const askRex = async (root: Pick<InboxMessage, "project_id">, host: LaunchHost, launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: LaunchSuperReader }, restart: boolean): Promise<RexStart> => {
     // Why Rex is not here: a Mac's app is not open; a headless Rex's server is not running.
     const absent = options.rex?.headless ? ("server" as const) : ("absent" as const);
     if (!options.rex || !host.rexCommand) return { away: absent };
@@ -3564,6 +3564,8 @@ ${result.text}`);
       resolveProject: (path: string) => Promise<InboxProject>;
       /** The Inbox assistant's run (inbox-assistant-router.ts), not a Super Thread reader. */
       assistant?: true;
+      /** A scheduled watch's check (inbox-super-watch.ts): a reader that may also run `plannotator inbox composio`. */
+      watch?: true;
     }): Promise<
       | { ok: true; launchId: string; session: string; host: string; deliveredFirstTurn: boolean }
       | { ok: false; code: string; error: string }
@@ -3608,7 +3610,7 @@ ${result.text}`);
           return { ok: false, code: "untrusted", error: `${launch.folder} isn't a trusted folder yet.` };
         }
         const name = input.name;
-        const superReader = input.assistant ? ("assistant" as const) : true;
+        const superReader: LaunchSuperReader = input.assistant ? "assistant" : input.watch ? "watch" : true;
         let used = host;
         let viaRex = false;
         let result: Awaited<ReturnType<LaunchHost["start"]>> | null = null;

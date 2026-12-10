@@ -57,7 +57,7 @@ export interface SuperWatchDeps {
 }
 
 type Kept = { last_run_at?: number; launch_id?: string | null };
-type Run = { run: string; superId: string; launchId?: string; timer?: ReturnType<typeof setTimeout>; ended?: boolean };
+type Run = { run: string; superId: string; launchId?: string; timer?: ReturnType<typeof setTimeout>; ended?: boolean; posted?: number };
 
 export function createSuperWatch(deps: SuperWatchDeps) {
   const now = deps.now ?? Date.now;
@@ -164,6 +164,7 @@ export function createSuperWatch(deps: SuperWatchDeps) {
         curator: { kind: "launch", agent, ...(model ? { model } : {}), ...(record.effort ? { effort: record.effort } : {}), ...(record.start_in ? { start_in: record.start_in } : {}), folder: record.folder ?? { scratch: true } },
         promptText,
         command,
+        watch: true,
       })
       .catch((error) => ({ ok: false as const, code: "start_failed", error: error instanceof Error ? error.message : String(error) }));
     if (!started.ok) {
@@ -214,24 +215,35 @@ export function createSuperWatch(deps: SuperWatchDeps) {
   /** Whether a verdict names one of this module's checks. */
   const owns = (eventId: unknown): boolean => typeof eventId === "string" && RUN_ID.test(eventId.trim());
 
-  /**
-   * The agent's `plannotator inbox bring <run>`: one finding, written into the super thread. `quiet <run>` ends the
-   * check with nothing posted. The same finding sent again is written once.
-   */
-  const applyVerdict = (raw: Record<string, unknown>): InboxSuperVerdictResult => {
-    const run = String(raw.event_id).trim();
+  /** A check that is going now, with its super thread and watch; null when it ended (or never was one). */
+  const live = (rawRun: unknown): { record: InboxScheduledThread; trigger: InboxSuperWatchTrigger; posted: number } | null => {
+    const run = typeof rawRun === "string" ? rawRun.trim() : "";
+    if (!RUN_ID.test(run)) return null;
     const out = [...runs.values()].find((r) => r.run === run);
-    if (!out) throw new InboxError("super_event_not_found", `Check ${run} has ended, so nothing was posted.`);
+    if (!out || out.ended) return null;
     const record = deps.records().find((r) => r.id === out.superId);
     const trigger = record ? watchTriggerOf(record) : null;
     if (!record || !trigger || !active(record)) {
       stop(out.superId);
-      throw new InboxError("super_event_not_found", `Check ${run} has ended, so nothing was posted.`);
+      return null;
     }
+    return { record, trigger, posted: out.posted ?? 0 };
+  };
+
+  /**
+   * The agent's `plannotator inbox bring <run>`: one finding, written into the super thread. `quiet <run>` ends the
+   * check (its words end with it, so a finished check's agent is stopped at once). The same finding sent again is
+   * written once.
+   */
+  const applyVerdict = (raw: Record<string, unknown>): InboxSuperVerdictResult => {
+    const run = String(raw.event_id).trim();
+    const going = live(run);
+    if (!going) throw new InboxError("super_event_not_found", `Check ${run} has ended, so nothing was posted.`);
+    const { record, trigger } = going;
     const action = typeof raw.action === "string" ? raw.action.trim().toLowerCase() : "";
     if (action === "quiet") {
       stop(record.id);
-      return { ok: true, action: "quiet", event_id: run, super_thread_id: record.id, text: `Nothing posted. Check ${run} is done.` };
+      return { ok: true, action: "quiet", event_id: run, super_thread_id: record.id, text: going.posted > 0 ? `Check ${run} is done.` : `Nothing posted. Check ${run} is done.` };
     }
     if (action !== "bring") throw new InboxError("validation_error", 'action: must be "bring" or "quiet".', { field: "action" });
     const why = typeof raw.why === "string" ? sanitizeCurateReason(raw.why) : "";
@@ -255,6 +267,8 @@ export function createSuperWatch(deps: SuperWatchDeps) {
     };
     const written = deps.post(record, event, { reason: why, brought, ...(summary ? { summary } : {}) });
     if (!written) throw new InboxError("super_threads_off", "Super threads are off on this computer.");
+    const out = runs.get(record.id);
+    if (out) out.posted = (out.posted ?? 0) + 1;
     return { ok: true, action: "bring", event_id: run, super_thread_id: record.id, thread_id: written.thread_id, message_id: written.message_id, text: `Posted in ${record.name} (${written.thread_id}).` };
   };
 
@@ -263,6 +277,7 @@ export function createSuperWatch(deps: SuperWatchDeps) {
     stop,
     stopAll,
     owns,
+    live,
     applyVerdict,
     notesOf,
     /** The run going now for a super thread (tests, and the settings' reads). */

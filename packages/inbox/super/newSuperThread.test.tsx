@@ -179,7 +179,7 @@ test.skipIf(!hasDom)('a ready-made one fills the second step: its name, what it 
   adoptSuperOn(true);
   await openNew();
   // Only what the back end watches today is offered.
-  expect([...document.querySelectorAll('[data-super-source]')].map((b) => b.getAttribute('data-super-source'))).toEqual(['github']);
+  expect([...document.querySelectorAll('[data-super-source]')].map((b) => b.getAttribute('data-super-source'))).toEqual(['github', 'local']);
   expect([...document.querySelectorAll('[data-super-starter]')].map((b) => b.getAttribute('data-super-starter'))).toEqual(['reviews', 'checks', 'daily']);
   await click($('[data-super-starter="checks"]'));
   expect($<HTMLInputElement>('[data-super-name]')?.value).toBe('Checks');

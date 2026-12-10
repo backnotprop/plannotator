@@ -102,6 +102,27 @@ test.skipIf(!hasDom)('GitHub offers the schedule beside its kinds; a kind ticked
   expect($('[data-super-try]')).not.toBeNull();
 });
 
+test.skipIf(!hasDom)('"On this computer" goes straight to a watch with no app: no GitHub kinds or line, and no app is sent', async () => {
+  adoptSuperOn(true);
+  await openNew();
+  await click($('[data-super-source="local"]'));
+  await settle();
+  expect($('[data-super-value="listen"]')?.textContent).toBe(W.checkEvery(10));
+  expect($('[data-super-bring="watch"]')).not.toBeNull();
+  expect($('[data-super-add-repo]')).toBeNull();
+  await click($('[data-super-value="listen"]'));
+  expect($$('[data-super-reason]')).toEqual([]);
+  expect($$('[data-super-every]').length).toBe(4);
+  await click($('[data-super-every="60"]'));
+  await typeWatch("The nightly job's log in ~/jobs/nightly.log: any run that failed or did not finish.");
+  await click($('[data-super-value="runs-as"]'));
+  await click($('[data-super-runs-new="claude-code"]'));
+  await click($('[data-super-save]'));
+  const sent = posted()[0]!;
+  expect(sent.triggers).toEqual([{ kind: 'watch', what: "The nightly job's log in ~/jobs/nightly.log: any run that failed or did not finish.", every_minutes: 60 }]);
+  expect(sent.icon).toBeUndefined();
+});
+
 test.skipIf(!hasDom)("a saved watch's settings read back as one, and Save keeps it a watch", async () => {
   server.records = [{ id: 'sch_watch', name: 'checkout-api incidents', enabled: true, reach: 'every', grouping: 'rolling', agent: 'claude-code', model: 'haiku', triggers: [{ kind: 'watch', what: 'Any new incident on checkout-api.', every_minutes: 10, toolkit: 'pagerduty', toolkit_name: 'PagerDuty' }] }];
   await openSettings('sch_watch');

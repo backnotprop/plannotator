@@ -45,6 +45,8 @@ export interface SuperDraft {
    * `every` minutes at `what`, the person's words, and posts only what is new or strange. Null: it listens for events.
    */
   watch?: { every: number; what: string } | null;
+  /** A watch of something on this computer, no app and not GitHub ("On this computer"): Listen for offers only the schedule. */
+  local?: true;
 }
 
 /** The intervals Listen for's "On a schedule" offers; 10 is the default. */
@@ -188,7 +190,7 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
           <AppListen slug={draft.app.slug} picked={draft.reasons} toggle={toggle} labelledBy={`${ids}-l`} popup={popup} watch={draft.watch ?? null} every={every} />
         ) : (
         <ValueMenu text={draft.watch ? W.checkEvery(draft.watch.every) : reasonsSaid(draft.reasons)} labelledBy={`${ids}-l`} kind="listen" popup={popup}>
-          {SUPER_REASONS.map((r) => {
+          {!draft.local && SUPER_REASONS.map((r) => {
             const on = draft.reasons.includes(r.value);
             return (
               <Menu.CheckboxItem key={r.value} checked={on} onCheckedChange={() => toggle(r.value)} closeOnClick={false} className="ib-pmi sp-mi" data-super-reason={r.value}>
@@ -199,7 +201,7 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
               </Menu.CheckboxItem>
             );
           })}
-          <Menu.Separator className="ib-pm-sep" />
+          {!draft.local && <Menu.Separator className="ib-pm-sep" />}
           <ScheduleItems watch={draft.watch ?? null} every={every} />
         </ValueMenu>
         )}

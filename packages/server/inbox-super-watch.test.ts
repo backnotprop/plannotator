@@ -280,6 +280,30 @@ describe("its notes", () => {
   });
 });
 
+describe("its words", () => {
+  test("a watch of an app is told its app's tools through the Inbox for this check; one with no app is not; each ends with the command that stops it", async () => {
+    const w = world();
+    await w.sup.create(pagerduty);
+    await w.sup.create({ name: "Nightly job", triggers: [{ kind: "watch", what: "The nightly job's log on this computer.", every_minutes: 60 }] });
+    w.sup.tick();
+    await settle();
+    expect(w.started).toHaveLength(2);
+    const [app, local] = [0, 1].map((i) => ({ words: w.started[i]!.promptText, run: w.runOf(i), launchId: w.started[i]!.launchId }));
+    expect(app.words).toContain(`plannotator inbox composio ${app.run} list`);
+    expect(app.words).toContain(`plannotator inbox composio ${app.run} run <TOOL_SLUG>`);
+    expect(local.words).not.toContain("inbox composio");
+    for (const one of [app, local]) {
+      const last = one.words.split("\n").at(-1)!;
+      expect(last).toStartWith(`plannotator inbox quiet ${one.run} `);
+    }
+    // That last command, after a finding was posted, ends the check and stops its agent at once.
+    w.sup.applyVerdict({ action: "bring", event_id: app.run, why: "A new P1 on checkout-api." });
+    const done = w.sup.applyVerdict({ action: "quiet", event_id: app.run, why: "done" });
+    expect(done.text).toBe(`Check ${app.run} is done.`);
+    expect(w.stopped).toEqual([app.launchId]);
+  });
+});
+
 describe("an app with triggers still uses triggers", () => {
   test("a Composio trigger or GitHub super thread never starts a check", async () => {
     const w = world();

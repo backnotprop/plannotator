@@ -6,7 +6,8 @@
  * with a radio dot (Event per thread; An agent curates, pickable only while the server lists `needs_me` in `modes`,
  * curateApi.ts, else "Coming later."); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
  * line, the recipe). Only what the back end watches today is offered (GitHub and its ready-made ones); the next
- * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. The foot: Cancel.
+ * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. Last, "On this computer": a watch with no app, straight
+ * to its schedule. The foot: Cancel.
  *
  * Step 2, the setup (NewSuperRows.tsx): back, the mark (its icon menu), the name, the GitHub connection line
  * (SuperGitHubLine.tsx: Signed in, or Sign in), then the rows and Try it. The foot: Cancel, Start watching (held back
@@ -40,6 +41,10 @@ type Starter = (typeof SUPER_STARTERS)[number];
 
 /** The sources the first step offers: those the back end watches today. */
 const SOURCES: readonly { id: 'github'; name: string; what: string }[] = [{ id: 'github', name: 'GitHub', what: W.githubWhat }];
+
+/** "On this computer": a watch from the start, with no app (its Listen for offers only the schedule). */
+const LOCAL = 'local';
+const localDraft = (): SuperDraft => ({ ...draftOf(null, 'every'), name: W.onComputerName, icon: '', reasons: [], grouping: 'rolling', watch: { every: 10, what: '' }, local: true });
 
 const draftOf = (starter: Starter | null, reach: SuperDraft['reach'], app: InboxComposioToolkit | null = null): SuperDraft => ({
   name: app?.name ?? starter?.name ?? W.defaultName,
@@ -92,7 +97,7 @@ export function NewSuperThread() {
     if (app && !apps.some((a) => a.slug === app.slug)) setApps((had) => [...had, app]);
     if (key !== from) {
       setFrom(key);
-      setDraft(draftOf(starter, mode, app));
+      setDraft(key === LOCAL ? localDraft() : draftOf(starter, mode, app));
     }
     setError(null);
     setStep(2);
@@ -198,6 +203,15 @@ export function NewSuperThread() {
                     </span>
                   </button>
                 )}
+                <button type="button" className="sp-src" onClick={() => go(LOCAL, null)} data-super-source={LOCAL} data-super-pick={LOCAL}>
+                  <span className="sp-src-mk" aria-hidden="true">
+                    <Icon name="terminal" size={20} />
+                  </span>
+                  <span className="sp-src-t">
+                    <b>{W.onComputer}</b>
+                    <span>{W.onComputerWhat}</span>
+                  </span>
+                </button>
               </div>
               <p className="sp-hd sp-hd2">{W.startersTitle}</p>
               <div className="sp-tpls">
@@ -239,10 +253,10 @@ export function NewSuperThread() {
               </button>
               <div className="sp-nh-main">
                 <div className="sp-nh-title">
-                  {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} logo={logoKnown(apps, draft.app.slug)} size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
+                  {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} logo={logoKnown(apps, draft.app.slug)} size={20} /></span> : draft.local ? <span className="sp-icon sp-app-icon"><Icon name="terminal" size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
                   <input id={`${id}-t`} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
                 </div>
-                {draft.app ? <AppLine app={draft.app} connected={apps.find((a) => a.slug === draft.app!.slug)?.connected ?? null} /> : <SuperGitHubLine github={github} record={null} />}
+                {draft.app ? <AppLine app={draft.app} connected={apps.find((a) => a.slug === draft.app!.slug)?.connected ?? null} /> : !draft.local && <SuperGitHubLine github={github} record={null} />}
               </div>
               {close}
             </div>

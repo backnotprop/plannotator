@@ -31,6 +31,15 @@ export function superWatchWords(input: SuperWatchWordsInput): string {
   const where = input.app
     ? `It is in ${input.app}. Use anything that reaches ${input.app}: its tools if you have them, its command line, its API.`
     : "Use anything that reaches it.";
+  // The app's tools through the Inbox (inbox-super-watch-tools.ts): the person's own connection, never a key.
+  const appTools = input.app
+    ? [
+        "",
+        `The Inbox runs ${input.app}'s tools for you on the person's own connection. List them (add --search "<words>" to narrow), then run one; a tool that changes things is refused:`,
+        `plannotator inbox composio ${input.run} list`,
+        `plannotator inbox composio ${input.run} run <TOOL_SLUG> '<json arguments>'`,
+      ]
+    : [];
   return [
     `You watch one thing for the person, as "${input.name}" in their Plannotator Inbox. This is one check; the next one starts in ${minutes(input.everyMinutes)}. This check is stopped after ${minutes(input.limitMinutes)}.`,
     "",
@@ -40,12 +49,14 @@ export function superWatchWords(input: SuperWatchWordsInput): string {
     fence,
     "",
     `${where} You run on the person's computer with their own tools and sign-ins (gh, aws, kubectl, their files, anything installed there).`,
+    ...appTools,
     "",
     `Your notes: ${input.notes} (CLAUDE.md beside it is the same file). Read them first. If they hold nothing yet, you have not looked before: look, learn what normal looks like, write it down, and post only what is clearly wrong now. Keep them short and current: what you check, what normal looks like, what you already posted.`,
     "",
     "Post only what is new or strange since your notes. For each finding, run:",
     `plannotator inbox bring ${input.run} --why "<why it matters, in one or two lines>" --summary "<what you saw>"`,
-    "If nothing is new or strange, post nothing. Update your notes, then stop.",
+    "If nothing is new or strange, post nothing. Update your notes. Then end this check, posted or not, with:",
+    `plannotator inbox quiet ${input.run} --why "done"`,
   ].join("\n");
 }
 
