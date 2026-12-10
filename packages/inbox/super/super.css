@@ -191,6 +191,8 @@ p.sp-tried { margin-top: -6px; }
 /* "An agent curates" (CurateRows.tsx): Runs as is one row of quiet values; Bring me a field with a grey example. */
 .sp-dim { color: var(--muted-foreground); }
 .sp-rl.sp-rl-top { align-self: start; padding-top: 6px; }
+/* Runs as with a second line: its label beside the first line (centred on the 30px value), not between the two. */
+.sp-rl:has(+ .sp-rv > .sp-runs > .sp-runs-more) { align-self: start; padding-top: 5px; }
 .sp-runs { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; min-width: 0; }
 .sp-runs .sp-pv .ib-hostmark, .sp-runs .sp-pv > .ib-mk { flex: none; }
 /* A new agent's value whole on the first line ("Starts in" is a group in its menu, a place besides the background a
@@ -282,6 +284,7 @@ p.sp-tried { margin-top: -6px; }
   .sp-rows-recent > .sp-rl { padding-top: 8px; }
   /* Runs as on a phone: where it starts is in its menu only, no logo after the name. */
   .sp-runs .sp-pv-at { display: none; }
+  .sp-rl:has(+ .sp-rv > .sp-runs > .sp-runs-more) { padding-top: 10px; }
   /* A quiet entry lines up with the list's rows above it. */
   .sp-qrow > .ib-nrow { padding-inline: 16px; }
   /* The quiet entry's header has no back button (its close is at the end): its title keeps the page's margin. */
