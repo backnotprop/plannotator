@@ -80,10 +80,15 @@ export function claimRefusal(sql: SqlLike, person: Person): Refusal | null {
   return conflict ? { status: 409, code: "account_conflict" } : null;
 }
 
-/** `PUT .../devices/:dev`: an untied mailbox takes a device as before; a tied one only with a token of its own account. */
-export function deviceRefusal(sql: SqlLike, person: Person | null): Refusal | null {
+/**
+ * `PUT .../devices/:dev`: an untied mailbox takes a device as before; a tied one only with a token of its own
+ * account. A device already tied to that account here (`deviceId`) may be registered again without a token (the
+ * computer re-registering a phone at `hello`): it keeps the tie it has. A token is needed for a first registration only.
+ */
+export function deviceRefusal(sql: SqlLike, person: Person | null, deviceId?: string): Refusal | null {
   const tie = mailboxTie(sql);
   if (!tie) return null;
+  if (!person && deviceId !== undefined && deviceTie(sql, deviceId)?.sub === tie.sub) return null;
   if (!person) return { status: 401, code: "account_required" };
   return person.sub === tie.sub ? null : { status: 403, code: "wrong_account" };
 }

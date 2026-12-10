@@ -150,6 +150,19 @@ describe("one mailbox's ties", () => {
     expect(deviceRefusal(box.sql, ADA_PHONE)).toBeNull();
   });
 
+  test("a tied mailbox takes a device it already ties to its account again without a token, and keeps that tie; a first registration still needs one", () => {
+    const box = mailbox(["dev_phone", "dev_untied"]);
+    tieMailbox(box.sql, ADA);
+    tieDevice(box.sql, "dev_phone", ADA_PHONE);
+    expect(deviceRefusal(box.sql, null, "dev_phone")).toBeNull();
+    expect(deviceTie(box.sql, "dev_phone")).toEqual(ADA_PHONE);
+    // A device with no tie, a device of another account, and one the mailbox has never seen: a token is needed.
+    expect(deviceRefusal(box.sql, null, "dev_untied")).toEqual({ status: 401, code: "account_required" });
+    tieDevice(box.sql, "dev_untied", BOB);
+    expect(deviceRefusal(box.sql, null, "dev_untied")).toEqual({ status: 401, code: "account_required" });
+    expect(deviceRefusal(box.sql, null, "dev_new")).toEqual({ status: 401, code: "account_required" });
+  });
+
   test("the account's removal unties the mailbox, drops every device in it with what it holds, and keeps the mailbox", () => {
     const box = mailbox(["dev_phone", "dev_old"]);
     tieMailbox(box.sql, ADA);

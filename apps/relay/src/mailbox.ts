@@ -452,7 +452,7 @@ export class Mailbox extends DurableObject<Env> {
     // Asked again where the write happens: a removal may have landed while the body was read.
     const refused = person
       ? await tieAfterLink(person, this.linker(mailboxId), this.block, () => removedRefusal(this.sql, deviceId) ?? deviceRefusal(this.sql, person), write)
-      : (removedRefusal(this.sql, deviceId) ?? deviceRefusal(this.sql, null) ?? (write(), null));
+      : (removedRefusal(this.sql, deviceId) ?? deviceRefusal(this.sql, null, deviceId) ?? (write(), null));
     if (refused) return refuse(refused.status, refused.code);
     return json({ device_id: deviceId });
   }
