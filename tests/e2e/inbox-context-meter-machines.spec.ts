@@ -1,0 +1,226 @@
+/**
+ * The context meter in a thread's bar (thread/ThreadContextMeter.tsx), proved with two compiled Inboxes on loopback,
+ * Studio (the window's) and MacBook, linked through the real CLI pairing (inbox-machines.md: every feature works the
+ * same on a linked machine's thread).
+ *
+ *  1. Studio's own thread: its agent's poll says 63, the bar shows 63% (muted); the next poll's 92 shows red.
+ *  2. MacBook's thread, opened in Studio's window: MacBook's agent's figure (77, amber), never Studio's agent with the
+ *     same session id (12). A poll with no figure (an older engine) takes the meter away.
+ *  3. The same from MacBook's own window, the other way round: Studio's thread shows Studio's agent's figure.
+ *
+ * Screenshots (light and dark at 1440×900, phone at 390) land in PLANNOTATOR_E2E_PROOF_DIR/context-meter, else
+ * .local/proof/context-meter/. Build the binary first (see inbox.spec.ts).
+ */
+
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { INBOX_BRIDGE_POLL_PATH } from '../../packages/shared/inbox/connection';
+import { scratchProject } from '../../scripts/inbox-sim';
+import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { NO_BROWSER } from '../helpers/no-browser';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const shots = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'context-meter');
+const CLOSED = 'http://127.0.0.1:9';
+const SESSION = 'ses_e2e_context_meter';
+
+interface Machine {
+  name: string;
+  root: string;
+  dataDir: string;
+  env: Record<string, string>;
+  id: string;
+  url: string;
+}
+
+let studio: Machine;
+let macbook: Machine;
+let context: BrowserContext;
+let page: Page;
+const errors: string[] = [];
+
+function machine(name: string): Machine {
+  const root = inboxScratch(`plannotator-context-meter-${name.toLowerCase()}-`);
+  const bin = join(root, 'bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(bin, 'tailscale'), 0o755);
+  const dataDir = join(root, 'data');
+  const env = {
+    PATH: `${bin}:/usr/bin:/bin`,
+    HOME: root,
+    PLANNOTATOR_DATA_DIR: dataDir,
+    PLANNOTATOR_TEST_SANDBOX: root,
+    PLANNOTATOR_BROWSER: NO_BROWSER,
+    PLANNOTATOR_MACHINE_NAME: name,
+    PLANNOTATOR_INBOX_CONNECT: '0',
+    PLANNOTATOR_INBOX_PHONES: '0',
+    PLANNOTATOR_INBOX_NOTES: '0',
+    PLANNOTATOR_UPDATE_CHECK: '0',
+    NO_ANON_PING: '1',
+    PLANNOTATOR_RELAY_URL: CLOSED,
+    PLANNOTATOR_UPDATE_API_URL: `${CLOSED}/releases/latest`,
+    PLANNOTATOR_INSTALL_SCRIPT_URL: `${CLOSED}/install.sh`,
+    PLANNOTATOR_RELEASE_DOWNLOAD_URL: `${CLOSED}/download`,
+    PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
+  };
+  return { name, root, dataDir, env, id: '', url: '' };
+}
+
+function cli(m: Machine, ...args: string[]): { status: number; out: string; err: string } {
+  const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
+  return { status: run.status ?? -1, out: run.stdout ?? '', err: run.stderr ?? '' };
+}
+
+const registry = (m: Machine) => JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+const base = (m: Machine) => `http://127.0.0.1:${registry(m).port}`;
+
+/** One Claude Code poll, as the mod sends it: `context` only when given (an older engine sends none). */
+async function poll(m: Machine, project: string, context?: number): Promise<void> {
+  const now = new Date().toISOString();
+  const res = await fetch(`${base(m)}${INBOX_BRIDGE_POLL_PATH}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${registry(m).token}` },
+    body: JSON.stringify({ session: SESSION, host: 'claude-code', waitMs: 0, project_path: project, started_at: now, busy: false, idle_since: now, ...(context === undefined ? {} : { context }) }),
+  });
+  expect(res.ok, await res.clone().text()).toBe(true);
+}
+
+let rpc = 1;
+async function send(m: Machine, project: string, subject: string): Promise<string> {
+  const res = await fetch(`${base(m)}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'send_message', arguments: { agent_host: 'claude-code', agent_name: 'Claude Code', agent_session: SESSION, project_path: project, subject, body: 'Retried the 409 with the same key.' }, _meta: { 'ai.plannotator/inbox-wakes': true } } }),
+  });
+  const text = await res.text();
+  const line = text.split('\n').find((l) => l.startsWith('data:'));
+  const json = JSON.parse(line ? line.slice(5) : text);
+  if (json.error || json.result?.isError) throw new Error(text);
+  return json.result.structuredContent.thread_id as string;
+}
+
+async function shot(name: string): Promise<void> {
+  const band = page.getByRole('region', { name: 'Desktop notifications' }).getByRole('button', { name: 'Hide' });
+  if (await band.isVisible().catch(() => false)) await band.click();
+  await page.mouse.move(1, 1);
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await page.waitForTimeout(250);
+    await page.locator('section.ib-pane .ib-phead').screenshot({ path: join(shots, `${name}-${scheme}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+}
+
+const meter = (p: Page = page) => p.locator('section.ib-pane .ib-phead [data-thread-context]');
+const open = async (m: Machine, threadId: string, p: Page = page) => {
+  await p.goto(`${m.url}#thread=${threadId}`);
+  await expect(p.locator('section.ib-pane')).toBeVisible();
+};
+
+let studioProject = '';
+let macProject = '';
+let studioThread = '';
+let macThread = '';
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  mkdirSync(shots, { recursive: true });
+  studio = machine('Studio');
+  macbook = machine('MacBook');
+  for (const m of [studio, macbook]) {
+    const run = cli(m, '--background');
+    rememberInboxOf(m.dataDir);
+    expect(run.status, run.err).toBe(0);
+    m.url = run.out.trim();
+    m.id = ((await (await fetch(`${base(m)}/api/inbox/health`)).json()) as { inbox_id: string }).inbox_id;
+  }
+  const offered = cli(macbook, 'link', '--offer');
+  expect(offered.status, offered.err).toBe(0);
+  const linked = cli(studio, 'link', offered.out.trim(), '--address', base(macbook), '--back', base(studio));
+  expect(linked.status, linked.err).toBe(0);
+  expect(linked.out).toContain('both ways');
+
+  studioProject = scratchProject(join(studio.root, 'code'), 'billing-svc');
+  macProject = scratchProject(join(macbook.root, 'code'), 'ledger');
+  studioThread = await send(studio, studioProject, 'Refund webhook retries');
+  macThread = await send(macbook, macProject, 'Ledger export on the MacBook');
+
+  context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  page = await context.newPage();
+  page.on('pageerror', (error) => errors.push(error.message));
+});
+
+test.afterAll(async () => {
+  try {
+    await context?.close();
+  } finally {
+    await removeInboxScratch();
+  }
+  expect(errors).toEqual([]);
+});
+
+test("1. Studio's own thread: the agent's figure, muted at 63, red at 92 on the next poll", async () => {
+  await poll(studio, studioProject, 63);
+  await open(studio, studioThread);
+  await expect(meter()).toHaveAttribute('data-thread-context', '63');
+  await expect(meter()).toHaveAttribute('data-level', 'low');
+  await expect(meter()).toHaveAttribute('aria-label', 'Context 63% used');
+  await expect(meter()).toContainText('63%');
+  await shot('01-own-63');
+
+  await poll(studio, studioProject, 92);
+  await expect(meter()).toHaveAttribute('data-thread-context', '92', { timeout: 20_000 });
+  await expect(meter()).toHaveAttribute('data-level', 'full');
+  await shot('02-own-92');
+});
+
+test("2. MacBook's thread in Studio's window: MacBook's agent's figure, never Studio's same session id; no figure, no meter", async () => {
+  await poll(studio, studioProject, 12);
+  await poll(macbook, macProject, 77);
+  await open(studio, macThread);
+  await expect(page.locator('[data-thread-machine]').first()).toBeVisible();
+  await expect(meter()).toHaveAttribute('data-thread-context', '77', { timeout: 30_000 });
+  await expect(meter()).toHaveAttribute('data-level', 'high');
+  await shot('03-macbook-77');
+
+  // A poll with no figure (an engine before `$.session.usage()`, or before its first answer) clears it.
+  await poll(macbook, macProject);
+  await expect(meter()).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.locator('section.ib-pane .ib-phead h2.ib-phsubj')).toBeVisible();
+});
+
+test("3. the other way round: Studio's thread in MacBook's window shows Studio's agent's figure", async () => {
+  await poll(studio, studioProject, 45);
+  await poll(macbook, macProject, 88);
+  const other = await context.newPage();
+  other.on('pageerror', (error) => errors.push(error.message));
+  await open(macbook, studioThread, other);
+  await expect(meter(other)).toHaveAttribute('data-thread-context', '45', { timeout: 30_000 });
+  await other.close();
+});
+
+test('4. a phone: the meter fits beside the title, or leaves before the title does', async () => {
+  await poll(studio, studioProject, 74);
+  const phone = await page.context().browser()!.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light' });
+  try {
+    const p = await phone.newPage();
+    await p.goto(`${studio.url}#thread=${studioThread}`);
+    await expect(p.locator('section.ib-pane .ib-phead')).toBeVisible();
+    await p.waitForTimeout(1_000);
+    const head = p.locator('section.ib-pane .ib-phead');
+    // The title is always drawn; the meter is either whole and visible, or gone with the Artifacts count.
+    await expect(head.locator('h2.ib-phsubj')).toBeVisible();
+    const fit = (await head.getAttribute('data-fit')) ?? '';
+    if (fit.split(' ').includes('count')) await expect(meter(p)).toBeHidden();
+    else await expect(meter(p)).toBeVisible();
+    await p.screenshot({ path: join(shots, '04-phone.png') });
+  } finally {
+    await phone.close();
+  }
+});
