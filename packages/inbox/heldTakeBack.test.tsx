@@ -281,6 +281,24 @@ test.skipIf(!hasDom)('Take back refused on Laptop: said once (by the thread line
   expect(document.querySelector<HTMLButtonElement>('[data-take-back]')!.disabled).toBe(false);
 });
 
+// The owner's report (2026-12-10): Laptop's agent already had the reply. The window said "Not delivered: The agent
+// already has this message." in red and kept its old "Sending…" line. Now: no failure, the reply's own line says why,
+// and the thread is read again so its delivery line settles.
+test.skipIf(!hasDom)('Take back refused on Laptop because its agent already has the reply: never "Not delivered", the thread read again', async () => {
+  heldRoutes.set('/take-back', 'kt');
+  await mount();
+  await click('[data-take-back]');
+  const before = changed;
+  const refused = entry('kt', 'refused', `messages/${REPLY}/take-back`);
+  outbox = new Map([['kt', { ...refused, answer: { error: 'The agent already has this message.', code: 'agent_has_it', by: 'delivered' } }]]);
+  await redraw();
+  expect(statusWith(SENDING)).toBe(0);
+  expect(having('.ib-error, .ib-delivered, [role="alert"]', 'Not delivered').length).toBe(0);
+  expect(document.querySelector('[data-take-back-line]')?.textContent).toBe("Claude Code already has this message, so it can't be taken back. Reply below to change it.");
+  expect(changed).toBe(before + 1);
+  expect(document.querySelector<HTMLButtonElement>('[data-take-back]')!.disabled).toBe(false);
+});
+
 test.skipIf(!hasDom)('Take back, Laptop never answers: the status stays and the reply box still opens for words; the pane gone before the answer acts on nothing', async () => {
   heldRoutes.set('/take-back', 'kt');
   await mount();

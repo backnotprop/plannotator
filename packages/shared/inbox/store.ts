@@ -3016,6 +3016,8 @@ export class InboxStore {
         nowAt: item.deliver_now_at ?? null,
         intoTurn: item.delivery?.into_turn ?? null,
         autoSendAfterMs: ack ? null : (presence?.autoSendAfterMs ?? null),
+        // "Sending" past its first minute reads queued (inboxNotTakenYet): by the store's clock.
+        now: this.now().getTime(),
       };
     };
     const waitWire = (decision: InboxDeliveryDecision) => ({

@@ -2,6 +2,7 @@ import { useCallback, useState, type SetStateAction } from 'react';
 import { inboxSavedResume, type InboxDraft, type InboxMessageWire, type InboxReplyDraft } from '@plannotator/core/inbox-types';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
+import { deliveredRefusal } from './machines';
 
 export const TAKE_BACK_LABEL = 'Take back';
 
@@ -12,12 +13,15 @@ export interface TakeBackState {
   note: string | null;
 }
 
-export function takeBackRefusal(error: unknown, name: string): string {
-  if (error instanceof InboxApiError && error.code === 'agent_has_it') {
-    return error.by === 'handing'
+/** `refusal`: the error, or a held take-back's answer from the thread's linked computer (`{ error, code, by }`). */
+export function takeBackRefusal(refusal: unknown, name: string): string {
+  // The agent has it (`agent_has_it`), or it was delivered (`already_delivered`): one truthful line for both.
+  if (deliveredRefusal(refusal)) {
+    return (refusal as { by?: unknown }).by === 'handing'
       ? `${name} is picking up its messages right now, so this can't be taken back. Try again in a few seconds.`
       : `${name} already has this message, so it can't be taken back. Reply below to change it.`;
   }
+  const error = refusal;
   if (error instanceof InboxApiError && (error.code === 'cannot_take_back' || error.code === 'taken_back')) return error.message;
   return 'It was not taken back. Try again.';
 }
@@ -104,9 +108,18 @@ export function useTakeBack(host: {
         setState({ id, busy: true, line: null, note: null });
         held.say(error, '', {
           delivered: (answer) => void took(id, name, (answer ?? {}) as Awaited<ReturnType<typeof inboxApi.takeBack>>, from),
-          lost: () => setState((s) => (s?.id === id ? { ...s, busy: false } : s)),
+          // Refused there because its agent has it: that line (no failure notice: machines.ts), and the thread read again.
+          lost: (answer) => {
+            const has = deliveredRefusal(answer);
+            setState((s) => (s?.id === id ? { ...s, busy: false, ...(has ? { line: takeBackRefusal(answer, name) } : {}) } : s));
+            if (has) void host.changed();
+          },
         });
-      } else setState({ id, busy: false, line: takeBackRefusal(error, name), note: null });
+      } else {
+        setState({ id, busy: false, line: takeBackRefusal(error, name), note: null });
+        // The agent has it: the delivery line under the reply still says what it said before; read the thread again.
+        if (deliveredRefusal(error)) void host.changed();
+      }
     }
   };
   return { state, take, held, clear: () => setState(null) };

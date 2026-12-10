@@ -259,6 +259,15 @@ export function outboxPending(entry: Pick<OutboxView, 'state'>): boolean {
 }
 
 /**
+ * A refusal that means the message reached its agent: `agent_has_it` (a Take back too late) or `already_delivered`
+ * (a Send now, a move), as an error or a held write's answer from the other computer.
+ */
+export function deliveredRefusal(refusal: unknown): boolean {
+  const code = refusal && typeof refusal === 'object' ? (refusal as { code?: unknown }).code : null;
+  return code === 'agent_has_it' || code === 'already_delivered';
+}
+
+/**
  * What a thread says about a held write: waiting ("Sending to MacBook…", "Will send when MacBook is back"), or
  * why it did not land. Null once it landed (the reply is then in the thread itself).
  */
@@ -275,6 +284,9 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
     case 'refused': {
       // A question that changed meanwhile: the approved line, never the refusal's key or revision (by its code).
       if (questionChanged(entry)) return { tone: 'failed', text: QUESTION_CHANGED_WORDS };
+      // Refused because the agent there already has it (a Take back, a Send now): it was delivered, so no failure.
+      // The thread, read again, says Delivered (the owner's report, 2026-12-10: "Not delivered: The agent already has this message.").
+      if (deliveredRefusal(entry.answer)) return null;
       const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
       return { tone: 'failed', text: `Not delivered: ${typeof why === 'string' && why ? why.replace(/\.$/, '') : `${name} refused it`}.` };
     }

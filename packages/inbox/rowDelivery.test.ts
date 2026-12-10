@@ -13,7 +13,7 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxStore } from '../shared/inbox/store';
 import { inboxDeliveryState, type InboxListRow, type InboxListSection, type InboxRowDelivery } from '@plannotator/core/inbox-types';
 import { deliveryLine, waitInputs, type DeliveryLineInput, type RecipientConnection } from './deliveryLine';
-import { deliveriesReadList, hasMovingDelivery, rowDeliveryLine, rowDeliveryName, rowDeliverySpoken, rowTimeIso } from './rowDelivery';
+import { deliveriesReadList, hasMovingDelivery, rowDeliveryLine, rowDeliveryName, rowDeliverySpoken, rowTimeIso, rowWait } from './rowDelivery';
 
 const time = (iso: string) => `at ${iso.slice(11, 16)}`;
 const AT = '2026-10-20T15:41:00.000Z';
@@ -74,6 +74,27 @@ describe('the row and the thread agree', () => {
       count += 1;
     }
     expect(count).toBe(2 * 2 * 2 * 2 * 2 * connections.length);
+  });
+
+  // The owner's report (2026-12-10): "Sending to Claude Code…" for 36 minutes. The row says what the line says.
+  test('a reply its idle session has not taken for 10 minutes: the row is queued, with the Undelivered badge and the line as tooltip', () => {
+    const now = Date.parse(AT) + 10 * 60_000;
+    const connection: RecipientConnection = { busy: false, idle_since: AT, send_now: true };
+    const facts = { delivered: false, undelivered: false, askerEnded: false, wakes: true, sendingNow: false, connection, waitingSince: AT };
+    const line = deliveryLine({ name: 'Claude Code', deliveredAt: null, time, wakes: true, sendingNow: false, connection, waitingSince: AT, now });
+    const decision = inboxDeliveryState({ ...facts, now });
+    const row: InboxRowDelivery = {
+      kind: 'reply', state: decision.state, reason: decision.reason, send_now: decision.sendNow, message_id: 'msg_x', at: null, host: 'claude-code', name: null,
+      ...(decision.wait ? { waiting_since: decision.wait.since, steerable: decision.wait.steerable, auto_send_at: decision.wait.autoSendAt } : {}),
+    };
+    expect(row.state).toBe('queued');
+    expect(line.state).toBe('queued');
+    expect(rowDeliveryLine(row, time, now)).toBe('Undelivered 10 min · Claude Code has not taken it yet');
+    expect(rowDeliveryLine(row, time, now)).toBe(line.text);
+    expect(rowWait(row, now)).toMatchObject({ since: AT, steerable: false });
+    // Within its first minute the same row draws no badge: it is still on its way.
+    expect(rowWait(row, Date.parse(AT) + 30_000)).toBeNull();
+    expect(inboxDeliveryState({ ...facts, now: Date.parse(AT) + 30_000 }).state).toBe('sending');
   });
 
   test('each state is reached', () => {

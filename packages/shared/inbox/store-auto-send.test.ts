@@ -230,9 +230,10 @@ describe("the row's delivery while it waits on a busy session", () => {
     // Its connection cannot take it mid-turn: grey, and it will not go in by itself.
     busy.send_now = false;
     expect(store.listRow(asked.id)!.delivery).toMatchObject({ send_now: false, steerable: false, auto_send_at: null, waiting_since: iso(started) });
-    // Idle: not waiting on a busy agent.
+    // Idle, and it still waits (the owner's report, 2026-12-10): the same clock, and past a minute queued, never
+    // "Sending" for good; grey, and it does not go in by itself.
     busy.busy = false;
-    expect(store.listRow(asked.id)!.delivery!.waiting_since).toBeUndefined();
+    expect(store.listRow(asked.id)!.delivery).toMatchObject({ state: "queued", reason: "idle", send_now: false, waiting_since: iso(started), steerable: false, auto_send_at: null });
 
     busy.busy = true;
     busy.send_now = true;

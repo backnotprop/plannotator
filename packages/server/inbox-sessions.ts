@@ -37,7 +37,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
-import { INBOX_AUTO_SEND_AFTER_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
+import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
 import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
@@ -165,7 +165,7 @@ export interface InboxRecipientConnection {
   handed?: string[];
   /**
    * The items waiting on this session, by id: since when it waits on the
-   * busy session (`since`, the "Undelivered N min"), and since when it may go
+   * session, busy or idle (`since`, the "Undelivered N min"), and since when it may go
    * in by itself (`auto_since`: the first time the session was seen busy with
    * Send now possible; null until then). Kept in memory: the session going
    * away or an Inbox restart starts the clock again. Additive.
@@ -179,7 +179,7 @@ export interface InboxRecipientConnection {
   link_command?: string;
 }
 
-/** The server's clock for one item waiting on a busy session (ms). */
+/** The server's clock for one item waiting on a live session, busy or idle (ms). */
 interface WaitClock {
   since: number;
   autoSince: number | null;
@@ -603,7 +603,9 @@ export function createInboxLiveSessions(options: {
   /**
    * The clocks of the items waiting on each session (approval
    * "inbox-busy-agent-reply"): an item's wait starts the first time its
-   * session is seen busy while the item waits for it, and its clock toward
+   * session is seen live (busy, or idle: an idle session that does not take
+   * it reads "Undelivered N min" past a minute, never "Sending" for good;
+   * the owner's report, 2026-12-10) while the item waits for it, and its clock toward
    * going in by itself the first time that session is also seen able to take
    * it mid-turn (`send_now`). Never from `created_at`: a reply left for a
    * session that ended, or moved to another session, starts its wait when
@@ -618,17 +620,17 @@ export function createInboxLiveSessions(options: {
       waits.delete(session);
       return;
     }
-    if (entry.busy !== true && !clocks) return;
+    if (entry.busy === null && !clocks) return;
     const pending = pendingOf(session, { tags: entry.tags }).map((item) => item.message);
     if (clocks) {
       const ids = new Set(pending.map((item) => item.id));
       for (const id of [...clocks.keys()]) if (!ids.has(id)) clocks.delete(id);
     }
-    if (entry.busy === true) {
+    if (entry.busy !== null) {
       for (const item of pending) {
         clocks ??= new Map();
         const clock = clocks.get(item.id) ?? { since: t, autoSince: null };
-        if (clock.autoSince === null && entry.sendNow) clock.autoSince = t;
+        if (clock.autoSince === null && entry.busy && entry.sendNow) clock.autoSince = t;
         clocks.set(item.id, clock);
       }
     }
@@ -1417,7 +1419,8 @@ export function createInboxLiveSessions(options: {
       const recent = entry.holding > 0 || t - entry.lastSeen <= INBOX_ASKER_GRACE_MS;
       if (!recent) continue;
       const clocks = waits.get(id);
-      const clocked = clocks ? `w${clocks.size}a${[...clocks.values()].filter((clock) => clock.autoSince !== null).length}` : "";
+      // `o`: how many have waited past INBOX_SENDING_FOR_MS, so a row that read Sending turns queued when one does.
+      const clocked = clocks ? `w${clocks.size}a${[...clocks.values()].filter((clock) => clock.autoSince !== null).length}o${[...clocks.values()].filter((clock) => t - clock.since >= INBOX_SENDING_FOR_MS).length}` : "";
       parts.push(`${id}:${isLive(entry) ? 1 : 0}${entry.busy === null ? "n" : entry.busy ? "b" : "i"}${entry.sendNow ? "s" : ""}${entry.held ? "h" : ""}${entry.inboxOff ? "o" : ""}${clocked}`);
     }
     for (const [id, entry] of mcpSeen) {

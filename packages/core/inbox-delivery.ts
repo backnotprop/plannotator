@@ -32,6 +32,21 @@ export const INBOX_AUTO_SEND_AFTER_MS = 5 * 60_000;
  */
 export const INBOX_AUTO_SEND_ACK_NOTES = false;
 
+/**
+ * How long a reply reads "Sending to X…" (its session idle, or Send now pressed) before the line says how long it has
+ * waited instead: "Undelivered N min · X has not taken it yet" (the owner's report, 2026-12-10: an idle session did not
+ * take a reply for 36 minutes, and the line said Sending the whole time). The same minute as the connections'
+ * `INBOX_UNDELIVERED_AFTER_MS`.
+ */
+export const INBOX_SENDING_FOR_MS = 60_000;
+
+/** A wait on a session that should take the item now (`sending`), past `INBOX_SENDING_FOR_MS` at `now`. */
+export function inboxNotTakenYet(wait: { sending?: { from: string } } | null | undefined, now: number): boolean {
+  if (!wait?.sending) return false;
+  const from = Date.parse(wait.sending.from);
+  return Number.isFinite(from) && now - from >= INBOX_SENDING_FOR_MS;
+}
+
 /** Who asked for an item to go into the running turn: the person's Send now, or the Inbox after the wait. */
 export type InboxDeliverNowBy = "person" | "auto";
 
@@ -128,6 +143,8 @@ export interface InboxDeliveryInput {
   nowAt?: string | null;
   /** The server's wait before it goes in by itself (`INBOX_AUTO_SEND_AFTER_MS`); absent or null: never (an older Inbox). */
   autoSendAfterMs?: number | null;
+  /** The clock a "Sending" past `INBOX_SENDING_FOR_MS` is read at (ms); default `Date.now()`. */
+  now?: number;
 }
 
 export interface InboxDeliveryDecision {
@@ -141,8 +158,13 @@ export interface InboxDeliveryDecision {
    * running turn (the badge is blue, else grey: it cannot go in sooner);
    * `autoSendAt`: when it goes in by itself, null when it will not (the
    * connection cannot, or an automatic attempt already ran).
+   * `reason: "idle"` or `"sending_now"` with the server's clock: `sending`,
+   * since when it reads "Sending" (`from`: the clock's start, or the Send now
+   * press) and whether Send now was pressed (`now`); past
+   * `INBOX_SENDING_FOR_MS` the state is queued and the line "Undelivered N
+   * min · X has not taken it yet" (`inboxNotTakenYet`).
    */
-  wait?: { since: string; steerable: boolean; autoSendAt: string | null };
+  wait?: { since: string; steerable: boolean; autoSendAt: string | null; sending?: { from: string; now: boolean } };
   /** It went (or is going) into the turn by itself, after this many whole minutes. */
   autoAfterMin?: number;
   /** Delivered after an automatic mark, but at the end of the turn (not into it). */
@@ -174,7 +196,7 @@ export function inboxDeliveryState(input: InboxDeliveryInput): InboxDeliveryDeci
   if (connection?.inbox_off === true) return { state: "queued", reason: "inbox_off", ...no };
   // Pressed, and the session can take it now. While it cannot (its own Ask this session question holds
   // it), the item waits for the turn to end: it reads as queued.
-  if (input.sendingNow && !(connection?.busy === true && !connection.send_now)) return { state: "sending", reason: "sending_now", ...no, ...auto };
+  if (input.sendingNow && !(connection?.busy === true && !connection.send_now)) return { ...sending(input, "sending_now", input.nowAt ?? input.waitingSince), ...no, ...auto };
   if (connection?.busy === true) {
     const since = input.waitingSince ?? null;
     return {
@@ -184,8 +206,25 @@ export function inboxDeliveryState(input: InboxDeliveryInput): InboxDeliveryDeci
       ...(since ? { wait: { since, steerable: connection.send_now, autoSendAt: inboxAutoSendAt(input) } } : {}),
     };
   }
-  if (connection?.busy === false) return { state: "sending", reason: "idle", ...no };
+  if (connection?.busy === false) return { ...sending(input, "idle", input.waitingSince), ...no };
   return { state: "queued", reason: "next_turn", ...no };
+}
+
+/**
+ * "Sending" with a clock: its session should take it now (idle, or Send now pressed). With the server's clock
+ * (`waitingSince`; a Send now press counts from the press, `from`) it carries the wait, and past
+ * `INBOX_SENDING_FOR_MS` it is queued: the line says "Undelivered N min · X has not taken it yet". No clock (an
+ * older Inbox): Sending, as before.
+ */
+function sending(
+  input: InboxDeliveryInput,
+  reason: "idle" | "sending_now",
+  from: string | null | undefined,
+): Pick<InboxDeliveryDecision, "state" | "reason" | "wait"> {
+  const since = input.waitingSince ?? null;
+  if (!since || !from) return { state: "sending", reason };
+  const wait = { since, steerable: false, autoSendAt: null, sending: { from, now: reason === "sending_now" } };
+  return { state: inboxNotTakenYet(wait, input.now ?? Date.now()) ? "queued" : "sending", reason, wait };
 }
 
 /**

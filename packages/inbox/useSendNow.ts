@@ -1,6 +1,7 @@
 import { useCallback, useState, type SetStateAction } from 'react';
 import { inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
+import { deliveredRefusal } from './machines';
 
 const NOT_SENT = 'It was not sent now. Try again.';
 
@@ -23,7 +24,9 @@ export function useSendNow(lastId: string, changed: () => Promise<void>, reloadL
       await changed();
     } catch (cause) {
       setSendNowState({ id: lastId, busy: false, error: null });
-      heldNow.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadLive) });
+      heldNow.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadLive), lost: (answer) => void (deliveredRefusal(answer) && changed()) });
+      // Refused because it was already delivered: the thread is read again, so its line says so.
+      if (deliveredRefusal(cause)) void changed();
     }
     void reloadLive();
   };
@@ -35,7 +38,8 @@ export function useSendNow(lastId: string, changed: () => Promise<void>, reloadL
       await changed();
     } catch (cause) {
       setTagSendNow({ id: lastId, session, busy: false, error: null });
-      heldTag.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadTags) });
+      heldTag.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadTags), lost: (answer) => void (deliveredRefusal(answer) && changed()) });
+      if (deliveredRefusal(cause)) void changed();
     }
     void reloadTags();
   };
