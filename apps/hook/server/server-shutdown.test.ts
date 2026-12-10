@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { presentUrl } from "@plannotator/shared/presenter";
 import { createSignalExit, exitCodeForSignal } from "./server-shutdown";
 
 describe("createSignalExit", () => {
@@ -42,6 +43,59 @@ describe("createSignalExit", () => {
     expect(events).toEqual(["exit:130"]);
     await first;
     expect(events).toEqual(["exit:130", "exit:130"]);
+  });
+
+  // Ctrl-C while the presenter is still opening its pane: the present is let
+  // finish, and the pane it made (never tracked by its session) is closed
+  // before the exit. Real presenter bookkeeping, a stand-in presenter process.
+  test("a signal during a present waits for it, then dismisses the pane it opened", async () => {
+    const events: string[] = [];
+    let finishPresent!: () => void;
+    const presentGate = new Promise<void>((resolve) => {
+      finishPresent = resolve;
+    });
+    const presenting = presentUrl("http://localhost:4500", "plan", {
+      config: {},
+      env: { PLANNOTATOR_PRESENTER: "/presenter" },
+      invoke: async (_command, request) => {
+        if (request.action === "present") {
+          await presentGate;
+          events.push("presented");
+          return { ok: true, response: { protocol: 1, ok: true, handle: "pane-1" } };
+        }
+        events.push("dismissed");
+        return { ok: true, response: { protocol: 1, ok: true } };
+      },
+    });
+    const onSignal = createSignalExit({ exit: (code) => events.push(`exit:${code}`) });
+    const exiting = onSignal("SIGINT");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events).toEqual([]);
+    finishPresent();
+    await exiting;
+    await presenting;
+    expect(events).toEqual(["presented", "dismissed", "exit:130"]);
+  });
+
+  // The present and the dismiss each get the whole bound: a present that
+  // settles late still leaves the dismiss its full window.
+  test("a slow present does not eat the dismiss's time", async () => {
+    const events: string[] = [];
+    const onSignal = createSignalExit({
+      exit: (code) => events.push(`exit:${code}`),
+      hasPresentations: () => true,
+      settlePending: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        events.push("settled");
+      },
+      dismissAll: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        events.push("dismiss");
+      },
+      timeoutMs: 250,
+    });
+    await onSignal("SIGTERM");
+    expect(events).toEqual(["settled", "dismiss", "exit:143"]);
   });
 
   test("a failed dismissal still exits", async () => {

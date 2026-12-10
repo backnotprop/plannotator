@@ -36,7 +36,9 @@ import {
 	presenterDebug,
 	trackPresentation,
 	type PresentationKind,
+	type PresentUrlResult,
 } from "./generated/presenter.ts";
+import { resolveBrowserIntent } from "./generated/browser-intent.ts";
 import { detectProjectName } from "./server/project.ts";
 import { parsePRUrl, checkPRAuth, fetchPR } from "./server/pr.ts";
 import { reviewRuntimeWithEnv } from "./server/vcs.ts";
@@ -296,7 +298,10 @@ async function openBrowserForServer(
 	// An external presenter (a terminal host's browser pane, generated/presenter.ts)
 	// goes first when one is configured; the session's stop dismisses it. One
 	// that fails or times out falls back to the browser below, quietly.
-	const presented = await presentUrl(serverUrl, presentation.kind ?? "plan");
+	// PLANNOTATOR_BROWSER=none opens nothing, the presenter included.
+	const presented: PresentUrlResult = resolveBrowserIntent(process.env).kind === "none"
+		? { attempted: false, opened: false }
+		: await presentUrl(serverUrl, presentation.kind ?? "plan");
 	if (presented.opened) {
 		if (presentation.isStopped?.()) {
 			// The session stopped while the presenter was opening: close it now.

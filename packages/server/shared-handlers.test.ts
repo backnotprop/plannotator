@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -201,6 +201,14 @@ describe("SESSION_READY_LINE_PREFIX", () => {
 });
 
 describe("handleServerReady", () => {
+  // A presenter set in the contributor's shell (a Herdr pane) would open real
+  // panes from every call below that has no presentUrl seam: the root preload
+  // (tests/setup/feedback-archive-off.ts) turns it off.
+  test("no external presenter from the shell reaches these tests", () => {
+    expect(process.env.PLANNOTATOR_PRESENTER).toBe("");
+    expect(process.env.HERDR_ENV).toBeUndefined();
+  });
+
   test("does not open a browser when host-plugin mode handles it", async () => {
     let opened = false;
     await captureStreams(async () => {
@@ -266,6 +274,7 @@ describe("handleServerReady", () => {
           opened = u;
           return true;
         },
+        awaitLaunch: true,
       });
     });
     expect(opened).toBe("http://localhost:12347");
@@ -296,6 +305,7 @@ describe("handleServerReady", () => {
           opened = u;
           return true;
         },
+        awaitLaunch: true,
       });
     });
     expect(stderr).toBe("\n  Plannotator session ready: http://localhost:3000\n\n");
@@ -325,6 +335,83 @@ describe("handleServerReady", () => {
     expectSingleReadyLine(seenAtLaunch, "http://localhost:3100");
   });
 
+  // A launcher that stays in the foreground (WSL `cmd.exe /c start`, Firefox
+  // not yet running) must not hold up the session: the hook awaits this before
+  // it waits for the decision, so a blocked return would block the decision.
+  // Real launcher (a script that sleeps), no presenter: unset, or set empty.
+  describe.skipIf(process.platform === "win32")("a launcher that does not exit", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "plannotator-ready-launch-"));
+    afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+    function script(name: string, body: string): string {
+      const path = join(scratch, name);
+      writeFileSync(path, `#!/bin/sh\n${body}\n`);
+      chmodSync(path, 0o755);
+      return path;
+    }
+
+    async function waitFor(path: string): Promise<boolean> {
+      for (let i = 0; i < 100 && !existsSync(path); i++) await Bun.sleep(30);
+      return existsSync(path);
+    }
+
+    async function withEnv<T>(values: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
+      const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+      for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      try {
+        return await fn();
+      } finally {
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    }
+
+    test.each([
+      ["unset", undefined],
+      ["set empty", ""],
+    ])("with no presenter (%s), returns at once while the launcher runs", async (label, presenter) => {
+      const started = join(scratch, `started-${label.replace(" ", "-")}`);
+      const launcher = script(`launcher-${label.replace(" ", "-")}`, `: > "${started}"\nsleep 3`);
+      const elapsed = await withEnv(
+        { PLANNOTATOR_BROWSER: launcher, PLANNOTATOR_PRESENTER: presenter },
+        async () => {
+          const began = Date.now();
+          await captureStreams(() => handleServerReady("http://localhost:3200", false, 3200));
+          return Date.now() - began;
+        },
+      );
+      expect(elapsed).toBeLessThan(1_000);
+      // It did start the launcher, as before.
+      expect(await waitFor(started)).toBe(true);
+    }, 10_000);
+
+    test("with a presenter that takes 2 s, waits for the presenter only", async () => {
+      const started = join(scratch, "started-after-presenter");
+      const launcher = script("launcher-after-presenter", `: > "${started}"\nsleep 4`);
+      // Fails after 2 s, so the session falls back to the (hanging) launcher.
+      const presenter = script(
+        "slow-presenter",
+        `cat > /dev/null\nsleep 2\nprintf '%s\\n' '{"protocol":1,"ok":false,"error":{"code":"slow","message":"gave up"}}'`,
+      );
+      const elapsed = await withEnv(
+        { PLANNOTATOR_BROWSER: launcher, PLANNOTATOR_PRESENTER: presenter },
+        async () => {
+          const began = Date.now();
+          await captureStreams(() => handleServerReady("http://localhost:3300", false, 3300));
+          return Date.now() - began;
+        },
+      );
+      expect(elapsed).toBeGreaterThanOrEqual(1_800);
+      expect(elapsed).toBeLessThan(3_500);
+      expect(await waitFor(started)).toBe(true);
+    }, 15_000);
+  });
+
   // Regression: a remote session must surface a reachable URL regardless of
   // URL sharing; the forwarding advice is its own line under it.
   test("prints the URL once for a remote session, with the forwarding line under it", async () => {
@@ -343,6 +430,7 @@ describe("handleServerReady", () => {
     const { stderr } = await captureStreams(async () => {
       await handleServerReady("http://localhost:4000", false, 4000, {
         openBrowser: async () => false,
+        awaitLaunch: true,
       });
     });
     expectSingleReadyLine(stderr, "http://localhost:4000");
@@ -393,16 +481,24 @@ describe("handleServerReady", () => {
     // no-browser-guard: sentinel under test (in process; the opener is a stub that records)
     process.env.PLANNOTATOR_BROWSER = "none";
     let called = false;
+    let presented = false;
     try {
       const { stdout, stderr } = await captureStreams(async () => {
         await handleServerReady("http://localhost:6000", isRemote as boolean, 6000, {
+          // "none" opens nothing for every caller: no external presenter either.
+          presentUrl: async () => {
+            presented = true;
+            return { attempted: false, opened: false };
+          },
           openBrowser: async () => {
             called = true;
             return true;
           },
+          awaitLaunch: true,
         });
       });
       expect(called).toBe(false);
+      expect(presented).toBe(false);
       expect(stdout).toBe("");
       expect(stderr).toBe(
         "\n  Plannotator session ready: http://localhost:6000\n" +
@@ -447,6 +543,7 @@ describe("handleServerReady", () => {
             opened = u;
             return true;
           },
+          awaitLaunch: true,
         });
       });
       expect(stdout).toBe("");
@@ -469,6 +566,7 @@ describe("handleServerReady", () => {
     const { stdout, stderr } = await captureStreams(async () => {
       await handleServerReady("http://localhost:7000", isRemote as boolean, 7000, {
         openBrowser: async () => browserOpens as boolean,
+        awaitLaunch: true,
         ...(options as object),
       });
     });

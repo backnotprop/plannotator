@@ -105,6 +105,15 @@ process.env.PLANNOTATOR_INSTALL_SCRIPT_URL = "http://127.0.0.1:9/install.sh";
 // The .sha256 files `update-prepare` downloads next to it: never GitHub's.
 process.env.PLANNOTATOR_RELEASE_DOWNLOAD_URL = "http://127.0.0.1:9/download";
 
+// An external presenter (packages/shared/presenter.ts) opens real panes in a
+// terminal host such as Herdr. Tests never run one a contributor configured:
+// the empty value also disables a presenter in config.json, and without
+// HERDR_ENV a Herdr-only one does not apply, in this process and every child
+// that inherits it. Presenter tests pass their own env per call, or set and
+// restore PLANNOTATOR_PRESENTER inside their bodies.
+process.env.PLANNOTATOR_PRESENTER = "";
+delete process.env.HERDR_ENV;
+
 // Every session a test starts, in this process or in a child that inherits
 // this environment, runs a program that exits at once instead of a browser.
 // Not a sentinel such as `none`: packages/server/browser.ts reads those as

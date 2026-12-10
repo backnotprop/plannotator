@@ -6,9 +6,11 @@ import { fileURLToPath } from "node:url";
 import {
   dismissAllPresentations,
   hasActivePresentations,
+  hasPendingPresentations,
   invokePresenterCommand,
   presentUrl,
   resolvePresenterCommand,
+  settlePendingPresentations,
   takePresentation,
   trackPresentation,
   type ExternalPresentation,
@@ -258,8 +260,10 @@ describe("presentation ownership", () => {
     expect(hasActivePresentations()).toBe(false);
   });
 
-  // A signal can arrive while the presenter is still opening the pane.
-  test("dismissing everything waits for a present still in flight", async () => {
+  // A signal can arrive while the presenter is still opening the pane: the
+  // signal path settles it first, then dismisses the pane it opened, which
+  // its caller never got to track.
+  test("a present in flight is settled, then its untracked pane is dismissed", async () => {
     const requests: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -277,10 +281,33 @@ describe("presentation ownership", () => {
         return { ok: true, response: { protocol: 1, ok: true } };
       },
     });
-    const dismissing = dismissAllPresentations();
+    const settling = settlePendingPresentations();
+    expect(hasPendingPresentations()).toBe(true);
     release();
-    await dismissing;
-    await presenting;
+    await settling;
+    expect(hasPendingPresentations()).toBe(false);
+    // Opened, not tracked by anyone yet: still reachable.
+    expect(hasActivePresentations()).toBe(true);
+    await dismissAllPresentations();
+    expect((await presenting).opened).toBe(true);
+    expect(requests).toEqual(["present", "dismiss"]);
+    expect(hasActivePresentations()).toBe(false);
+  });
+
+  test("a pane its caller dismissed itself no longer counts as open for a signal exit", async () => {
+    const requests: string[] = [];
+    const presented = await presentUrl("http://localhost:4400", "plan", {
+      config: {},
+      env: { PLANNOTATOR_PRESENTER: "/presenter" },
+      invoke: async (_command, request) => {
+        requests.push(request.action);
+        return { ok: true, response: { protocol: 1, ok: true, handle: "pane-10" } };
+      },
+    });
+    if (!presented.opened) throw new Error("expected presentation");
+    await presented.presentation.dismiss();
+    expect(hasActivePresentations()).toBe(false);
+    await dismissAllPresentations();
     expect(requests).toEqual(["present", "dismiss"]);
   });
 });
@@ -332,6 +359,44 @@ describe.skipIf(process.platform === "win32")(
       expect(result.ok).toBe(false);
       if (result.ok) throw new Error("expected timeout");
       expect(result.error).toContain("timed out");
+    });
+
+    // A presenter that hangs after starting a helper of its own: the timeout
+    // kills its whole process group, so the helper does not outlive it.
+    test("a timed-out presenter's own helper process is killed with it", async () => {
+      const pidFile = join(scratch, "helper.pid");
+      let helperPid: number | undefined;
+      try {
+        const result = await invokePresenterCommand(fixture, presentRequest(), {
+          timeoutMs: 1_500,
+          env: fixtureEnv({
+            PLANNOTATOR_TEST_PRESENTER_MODE: "hang-with-helper",
+            PLANNOTATOR_TEST_PRESENTER_HELPER_PID: pidFile,
+          }),
+        });
+        expect(result.ok).toBe(false);
+        helperPid = Number(readFileSync(pidFile, "utf8"));
+        expect(helperPid).toBeGreaterThan(0);
+        const alive = (pid: number) => {
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        const deadline = Date.now() + 3_000;
+        while (alive(helperPid) && Date.now() < deadline) await Bun.sleep(50);
+        expect(alive(helperPid)).toBe(false);
+      } finally {
+        if (helperPid) {
+          try {
+            process.kill(helperPid, "SIGKILL");
+          } catch {
+            // Gone, as it should be.
+          }
+        }
+      }
     });
 
     test("cancels a pending presenter process", async () => {

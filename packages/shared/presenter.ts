@@ -51,7 +51,7 @@ function trackPresenterChild(child: ReturnType<typeof spawn>): void {
     process.on("exit", () => {
       for (const live of livePresenterChildren) {
         try {
-          live.kill("SIGKILL");
+          killPresenter(live, "SIGKILL");
         } catch {
           // The child may have exited between the check and the kill.
         }
@@ -210,6 +210,37 @@ export function resolvePresenterCommand(
 }
 
 /**
+ * Whether a presenter is configured for this process now: the same answer
+ * `presentUrl` would act on, read synchronously and without spawning. A
+ * session start asks first so that, without a presenter, the browser launch
+ * starts in the same call, exactly as before presenters existed.
+ */
+export function hasConfiguredPresenter(
+  env: NodeJS.ProcessEnv = childEnv(),
+  config: PlannotatorConfig = loadConfig({ quiet: true }),
+): boolean {
+  return resolvePresenterCommand(config, env) !== undefined;
+}
+
+/**
+ * Signal one presenter process, and on POSIX its whole process group: the
+ * presenter is spawned detached (its own group), so a helper it started (a
+ * terminal host's CLI) dies with it on a timeout or an exit. Windows has no
+ * process groups here; the presenter alone is signalled there.
+ */
+function killPresenter(child: ReturnType<typeof spawn>, signal: NodeJS.Signals): void {
+  if (process.platform !== "win32" && typeof child.pid === "number") {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // The group is gone already, or was never made: fall back to the child.
+    }
+  }
+  child.kill(signal);
+}
+
+/**
  * Invoke one presenter operation. Failures are returned as values so callers
  * can preserve the native-browser fallback.
  */
@@ -237,6 +268,10 @@ export async function invokePresenterCommand(
       child = spawn(command, [], {
         shell: false,
         windowsHide: true,
+        // Its own process group on POSIX, so a timeout or an exit kills what
+        // it started too (killPresenter). Not on Windows, where detached would
+        // open a console window.
+        detached: process.platform !== "win32",
         stdio: ["pipe", "pipe", "pipe"],
         // Explicit, never inherited: under Bun a missing env hands the child
         // the environment the process started with (child-env.ts).
@@ -269,14 +304,14 @@ export async function invokePresenterCommand(
 
     const terminate = (error: string) => {
       try {
-        child.kill("SIGTERM");
+        killPresenter(child, "SIGTERM");
       } catch {
         // Best effort; the operation has already failed from the caller's view.
       }
       const escalation = setTimeout(() => {
         if (child.exitCode === null && child.signalCode === null) {
           try {
-            child.kill("SIGKILL");
+            killPresenter(child, "SIGKILL");
           } catch {
             // The process may have exited between the state check and kill.
           }
@@ -424,6 +459,7 @@ async function presentUrlOnce(
   const presentation: ExternalPresentation = {
     handle,
     dismiss: () => {
+      untrackedPresentations.delete(presentation);
       dismissPromise ??= (async () => {
         const dismissed = await invoke(command, {
           protocol: PRESENTER_PROTOCOL_VERSION,
@@ -445,16 +481,22 @@ async function presentUrlOnce(
     },
   };
 
+  // Reachable by dismissAllPresentations until its caller tracks it under a
+  // URL (or dismisses it): a signal can land between the two.
+  untrackedPresentations.add(presentation);
   return { attempted: true, opened: true, presentation };
 }
 
 const activePresentations = new Map<string, ExternalPresentation>();
+/** Opened by a present whose caller has not tracked or dismissed it yet. */
+const untrackedPresentations = new Set<ExternalPresentation>();
 
 /** Associate a successfully opened presentation with its server URL. */
 export function trackPresentation(
   url: string,
   presentation: ExternalPresentation,
 ): void {
+  untrackedPresentations.delete(presentation);
   const previous = activePresentations.get(url);
   activePresentations.set(url, presentation);
   if (previous && previous !== presentation) {
@@ -496,7 +538,7 @@ export async function dismissPresentation(
 
 /** True while any presentation is open (a CLI's signal path asks first). */
 export function hasActivePresentations(): boolean {
-  return activePresentations.size > 0;
+  return activePresentations.size > 0 || untrackedPresentations.size > 0;
 }
 
 /** True while a present request is still running. */
@@ -505,20 +547,25 @@ export function hasPendingPresentations(): boolean {
 }
 
 /**
- * Dismiss every open presentation, each bounded by its own dismiss timeout.
- * For a CLI that is exiting on a signal: the server is about to die with the
- * process, so its presentation is closed without waiting for a server stop.
- * A present still in flight is waited for first, so a pane that opens during
- * the signal is closed too (the caller bounds the whole wait).
+ * Resolves once every present request in flight now has settled (opened,
+ * failed or timed out). A CLI exiting on a signal waits for this first, under
+ * its own bound, so a pane that opens during the signal gets its handle and
+ * can be dismissed.
+ */
+export async function settlePendingPresentations(): Promise<void> {
+  await Promise.allSettled([...pendingPresents]);
+}
+
+/**
+ * Dismiss every open presentation, each bounded by its own dismiss timeout,
+ * including one opened by a present that settled before its caller tracked
+ * it. For a CLI that is exiting on a signal: the server is about to die with
+ * the process, so its presentation is closed without waiting for a server
+ * stop. It does not wait for presents in flight (settlePendingPresentations).
  */
 export async function dismissAllPresentations(): Promise<void> {
-  const inFlight = [...pendingPresents];
-  const settled = await Promise.allSettled(inFlight);
-  const open = new Set(activePresentations.values());
-  for (const result of settled) {
-    // A present that resolved after the signal may not be tracked yet.
-    if (result.status === "fulfilled" && result.value.opened) open.add(result.value.presentation);
-  }
+  const open = new Set([...activePresentations.values(), ...untrackedPresentations]);
   activePresentations.clear();
+  untrackedPresentations.clear();
   await Promise.allSettled([...open].map((presentation) => presentation.dismiss()));
 }

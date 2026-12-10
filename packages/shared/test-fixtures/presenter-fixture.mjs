@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
 
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
@@ -11,6 +12,12 @@ const logPath = process.env.PLANNOTATOR_TEST_PRESENTER_LOG;
 if (logPath) appendFileSync(logPath, `${JSON.stringify(request)}\n`);
 
 if (mode === "hang") {
+  setInterval(() => {}, 1_000);
+} else if (mode === "hang-with-helper") {
+  // A helper of its own (as a presenter starts a terminal host's CLI), its
+  // pid written where the test can check that it died with the presenter.
+  const helper = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+  writeFileSync(process.env.PLANNOTATOR_TEST_PRESENTER_HELPER_PID, String(helper.pid));
   setInterval(() => {}, 1_000);
 } else if (mode === "flood") {
   process.stdout.write("x".repeat(128 * 1024));

@@ -14,6 +14,7 @@ import {
   dismissAllPresentations,
   hasActivePresentations,
   hasPendingPresentations,
+  settlePendingPresentations,
 } from "@plannotator/shared/presenter";
 
 export type FatalSignal = "SIGINT" | "SIGTERM";
@@ -22,10 +23,14 @@ export interface SignalExitOptions {
   exit: (code: number) => void;
   /** True while a presentation is open or being opened. */
   hasPresentations?: () => boolean;
+  /** Resolves once the presents in flight have settled (opened or failed). */
+  settlePending?: () => Promise<void>;
   dismissAll?: () => Promise<void>;
   /**
-   * Upper bound on the wait. Above PRESENTER_DISMISS_TIMEOUT_MS so a dismiss
-   * that times out still resolves inside it.
+   * Upper bound on each of the two waits (the present in flight, then the
+   * dismiss). Above PRESENTER_DISMISS_TIMEOUT_MS so a dismiss that times out
+   * still resolves inside it. A present still running at the bound is killed
+   * by the exit (presenter.ts), and the pane it may have made stays open.
    */
   timeoutMs?: number;
 }
@@ -39,10 +44,24 @@ export function exitCodeForSignal(signal: FatalSignal): number {
 export function createSignalExit({
   exit,
   hasPresentations = () => hasActivePresentations() || hasPendingPresentations(),
+  settlePending = settlePendingPresentations,
   dismissAll = dismissAllPresentations,
   timeoutMs = SIGNAL_DISMISS_BUDGET_MS,
 }: SignalExitOptions): (signal: FatalSignal) => Promise<void> {
   let started = false;
+  const bounded = async (work: () => Promise<void>) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        work().catch(() => {}),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
   return async (signal) => {
     const code = exitCodeForSignal(signal);
     if (started || !hasPresentations()) {
@@ -50,16 +69,13 @@ export function createSignalExit({
       return;
     }
     started = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await Promise.race([
-        dismissAll().catch(() => {}),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, timeoutMs);
-        }),
-      ]);
+      // A present still opening its pane is let finish first, so the pane it
+      // makes has a handle; then everything open is dismissed, with the
+      // dismiss getting its own full window.
+      await bounded(settlePending);
+      await bounded(dismissAll);
     } finally {
-      if (timer) clearTimeout(timer);
       exit(code);
     }
   };
