@@ -9,6 +9,7 @@ import { readRunStateFrame, runEvents } from './data/runEvents';
 import { observePinReceipts } from './outboxReceipt';
 import { shipEvents } from './data/shipEvents';
 import { coordinatorEvents } from './coordinator/coordinatorEvents';
+import { superCountsFrame } from './super/superStore';
 import { gridHeard } from './grid/gridOn';
 import { experimentalOfFrame } from './capabilities';
 import { settingsHeard } from './data/settingsTurn';
@@ -28,7 +29,7 @@ export interface InboxEventWindow {
   origin: string;
 }
 
-export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'ships', 'coordinators', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'canvas', 'canvas-job', 'heartbeat'] as const;
+export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'canvas', 'canvas-job', 'heartbeat'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
   name: InboxEventFrameName;
@@ -167,6 +168,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'coordinators':
       // The `coordinator` switch's record changed: it is read again (coordinator/coordinatorStore.ts).
       coordinatorEvents.emit();
+      return;
+    case 'super-counts':
+      // Super threads' counts moved (sent only while that switch is on): merged into their store (super/superStore.ts).
+      superCountsFrame(frame.data);
       return;
     case 'thread-pulls':
       try {
