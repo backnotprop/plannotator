@@ -15,7 +15,10 @@ import type { MessageActsRef } from './messageActs';
 import { farChangeMessage } from '../scheduled/farLinks';
 import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
 import { BroughtLine } from '../super/BroughtLine';
+import { planCardFor } from '../plan/PlanCard';
+import { hasPlanBlock } from '../plan/planModel';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
+import { inboxPlanShownWords } from '@plannotator/core/inbox-actions';
 import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
 
@@ -79,7 +82,8 @@ export function drawActionItems(d: MessageBodyData, records: readonly InboxQuest
 export function drawMessageBody(d: MessageBodyData) {
   // A skill emoji's reply is a reply like any other whose words read "🦃 /bro" (core inbox-skill-reaction.ts).
   const far = farChangeMessage(d.message, d.farMachine);
-  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far;
+  // A plan's Start or Send back: the person's own bubble says what they did, never the lead line the agent reads.
+  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far.plan_result && far.author.kind === 'person' ? inboxPlanShownWords(far) : far;
   // A swarm's plan card (`swarm propose`): the card while Swarm is on and the thread's read has its plan, else its words.
   if (message.swarm_plan && !d.only) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
   return wordsOf(d, message);
@@ -136,6 +140,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
           return old.length > 0 ? <ReplacesLine old={old} onJump={(target) => acts.current.jumpTo(target)} /> : null;
         }}
         renderRunBlock={isAgent && hasRunBlocks(message.body) ? (block) => runBlockFor(message, block, d.name) : undefined}
+        renderPlan={isAgent && !d.only && hasPlanBlock(message.body) ? (block) => planCardFor(message, block, d.live) : undefined}
         renderActions={
           isAgent && (message.actions?.length ?? 0) > 0
             ? {

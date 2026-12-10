@@ -29,12 +29,13 @@ export function useQuestionCards({
   renderReplacesLine,
   renderActions,
   renderRunBlock,
+  renderPlan,
   onTryPrototype,
   blocks,
   noteAtLine,
   notesRef,
   refRepo,
-}: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'onTryPrototype'> & {
+}: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'renderPlan' | 'onTryPrototype'> & {
   blocks: Block[];
   noteAtLine: ReadonlyMap<number, InboxNoteBlock>;
   notesRef: { readonly current: MessageBodyProps['contextNotes'] };
@@ -66,6 +67,8 @@ export function useQuestionCards({
   // `:::run` and `:::secret` (parts/RunBlocks): the host's card in place of each block.
   const runRef = useRef(renderRunBlock);
   runRef.current = renderRunBlock;
+  const planRef = useRef(renderPlan);
+  planRef.current = renderPlan;
   const actionsRef = useRef(renderActions);
   actionsRef.current = renderActions;
   const actionRuns = useMemo(() => {
@@ -102,6 +105,8 @@ export function useQuestionCards({
         );
       }
       if (block.directiveKind === 'run' || block.directiveKind === 'secret') return runRef.current?.(block);
+      // An agent's plan (plan/PlanCard.tsx): its card, or its text when the block is not the message's plan.
+      if (block.directiveKind === 'plan') return planRef.current?.(block);
       if (block.directiveKind !== 'action') return undefined;
       const run = actionRuns.get(block.id);
       if (!run) return undefined;

@@ -35,6 +35,8 @@ export function sentRecordsOf(files: SentFilesModel | null): InboxAnnotationReco
   return [...(files.earlier_annotations ?? []), ...files.sent_message_annotations];
 }
 
+const agentNameOf = (message: InboxMessageWire) => messageAuthorName(message as never);
+
 /**
  * The words of the comments `replyId` carried, oldest first, from the thread's files read (a folded comments-only
  * reply's line, `foldSnippet`): its SENT lists, never `annotations`, which holds only the comments waiting for a Send.
@@ -43,7 +45,8 @@ export function sentCommentWordsOf(files: SentFilesModel | null, replyId: string
   return sentCommentWords(sentRecordsOf(files) ?? files?.earlier_annotations ?? [], replyId);
 }
 
-export function useSentReplies(messages: readonly InboxMessageWire[], files: SentFilesModel | null) {
+/** `nameOf`: a message's author as the thread names it (thread/authorNames.tsx), for "<agent>'s message, <time>". */
+export function useSentReplies(messages: readonly InboxMessageWire[], files: SentFilesModel | null, nameOf: (message: InboxMessageWire) => string = agentNameOf) {
   const heldActions = useRef<ReadonlyMap<string, ActionRow[]> | null>(null);
   const sentActionsByReply = useMemo(() => (heldActions.current = keepEqualByKey(heldActions.current, sentActionsOf(messages))), [messages]);
 
@@ -56,12 +59,12 @@ export function useSentReplies(messages: readonly InboxMessageWire[], files: Sen
     const out = new Map<string, SentAnswerGroup[]>();
     for (const m of messages) {
       if (m.author.kind !== 'person') continue;
-      const groups = sentAnswersOf(m, messages, (asked) => `${messageAuthorName(asked as never)}'s message, ${whenTime(asked.created_at)}`);
+      const groups = sentAnswersOf(m, messages, (asked) => `${nameOf(asked)}'s message, ${whenTime(asked.created_at)}`);
       if (groups.length > 0) out.set(m.id, groups);
     }
     return (heldAnswers.current = keepEqualByKey(heldAnswers.current, out));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `day` is the key, not an input.
-  }, [messages, day]);
+  }, [messages, day, nameOf]);
 
   const heldComments = useRef<ReadonlyMap<string, SentComments> | null>(null);
   const sentCommentsByReply = useMemo(() => {
@@ -72,11 +75,11 @@ export function useSentReplies(messages: readonly InboxMessageWire[], files: Sen
     for (const m of messages) {
       if (m.author.kind !== 'person') continue;
       const mine = sentCommentRecords(m, records);
-      out.set(m.id, { groups: mine ? commentGroups(mine, messages, fileList) : null, agent: replyAgentName(m, messages, (host, session) => addressedHostName(host, session, messages)) });
+      out.set(m.id, { groups: mine ? commentGroups(mine, messages, fileList, nameOf) : null, agent: replyAgentName(m, messages, (host, session) => addressedHostName(host, session, messages)) });
     }
     return (heldComments.current = keepEqualByKey(heldComments.current, out));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `day` is the key, not an input.
-  }, [messages, files, day]);
+  }, [messages, files, day, nameOf]);
 
   return { sentActionsByReply, sentAnswersByReply, sentCommentsByReply };
 }
