@@ -60,14 +60,16 @@ export function Lanes({
     >
       {lanes.map((lane) => (
         <section key={lane.id} className="ib-lane" aria-labelledby={`ib-lane-${lane.id}`} data-lane={lane.id} data-counts-as={lane.id !== lane.column ? lane.column : undefined} {...zone(lane.id)}>
-          <h2 className="ib-lane-h" id={`ib-lane-${lane.id}`} tabIndex={-1}>
+          <div className="ib-lane-top">
             <LanePickBox picks={common.picks} ids={lane.cards.map((card) => card.id)} label={lane.label} />
-            <StatusMark column={lane.column} tone={lane.color} />
-            <span className="ib-lane-l" dir="auto">
-              {lane.label}
-            </span>
-            <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
-          </h2>
+            <h2 className="ib-lane-h" id={`ib-lane-${lane.id}`} tabIndex={-1}>
+              <StatusMark column={lane.column} tone={lane.color} />
+              <span className="ib-lane-l" dir="auto">
+                {lane.label}
+              </span>
+              <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>
+            </h2>
+          </div>
           {lane.cards.length > 0 ? (
             <ul className="ib-lane-cards" aria-labelledby={`ib-lane-${lane.id}`}>
               {lane.cards.map((card) => (

@@ -22,7 +22,8 @@ export interface CardPicks {
 
 /**
  * The box on a lane's heading (and a List group's), as the Pull requests board's on each repository: checked, mixed
- * or empty. Its name shows in the Board's own tooltip (never a native title).
+ * or empty. Its name shows in the Board's own tooltip (never a native title). It sits before the heading, never in it
+ * (`.ib-lane-top`, `.ib-blgroup-top`), so the lane is named "Backlog 2", not "Select all in Backlog Backlog 2".
  */
 export function LanePickBox({ picks, ids, label, onPick }: { picks: CardPicks | null | undefined; ids: readonly string[]; label: string; onPick?: () => void }) {
   if (!picks || ids.length === 0) return null;

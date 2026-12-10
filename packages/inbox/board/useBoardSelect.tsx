@@ -1,7 +1,7 @@
 /**
  * The Board's select mode, built as the Pull requests board's (approval "inbox-pr-board-bulk", the owner's pick B: a
  * mode of its own, never always on): no box shows until **Select** (at the end of the header's row) is pressed; it
- * turns into **Done** (`BOARD_SELECT_EXIT`), which leaves the mode. In it every lane card (and every List row, and a
+ * turns into **Cancel** (`BOARD_SELECT_EXIT`), which leaves the mode. In it every lane card (and every List row, and a
  * phone's cards) is a checkbox (cardPick.tsx): a click picks it, across lanes, a shift-click picks the range on screen,
  * and each lane's (or List group's) heading has a box that picks the whole lane. While something is picked the
  * header's row keeps its filter, and "N selected" · **Move to** take the place of List | Board, the "?", the links and
@@ -32,13 +32,19 @@ import {
   bulkMoveSaid,
   bulkMoveToast,
   bulkMoved,
+  bulkMovedNow,
   bulkUndoPlan,
   pickCards,
   sendCardMoves,
+  takesCardMoves,
 } from './bulkMove';
+import type { MachinesModel } from '../machines';
 
-/** The word on the button that leaves select mode (the owner may rename it: one place). */
-export const BOARD_SELECT_EXIT = 'Done';
+/**
+ * The word on the button that leaves select mode (the owner's pick, 2026-12-10: "Cancel" on the Board, desktop and
+ * phone; the Pull requests board keeps "Done"). One place.
+ */
+export const BOARD_SELECT_EXIT = 'Cancel';
 
 export interface BoardSelectInput {
   /** Select is offered: the lanes (or List, or a phone's Board), read. */
@@ -52,6 +58,10 @@ export interface BoardSelectInput {
   cardsNow: () => readonly InboxCardWire[];
   page: RefObject<HTMLElement | null>;
   machineNames: ReadonlyMap<string, string>;
+  /** The linked machines: only one whose list carries `cards-move` is sent the bulk route (takesCardMoves). */
+  machines?: MachinesModel;
+  /** The Board's failure line: on a phone it shows in the sheet, above Move to, where the person is looking. */
+  failed: string | null;
   setFailed: (line: string | null) => void;
   setSaid: (line: string) => void;
   /** The cards a move answered, all at once: the window's Board takes them in one update and reads once. */
@@ -67,7 +77,7 @@ export interface BoardSelect {
   /** Select mode is on (and offered). */
   on: boolean;
   picks: CardPicks | null;
-  /** Select, or Done while the mode is on. Null where Select is not offered. */
+  /** Select, or Cancel while the mode is on. Null where Select is not offered. */
   button: ReactNode;
   /** "N selected" · Move to, while something is picked on a desktop; null otherwise (the header's own controls show). */
   actions: ReactNode;
@@ -158,25 +168,29 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     }
     setBusy(true);
     try {
-      const { cards: after, error } = await sendCardMoves(
+      const { cards: after, error, held } = await sendCardMoves(
         asked.map((card) => ({ card: card.id, column })),
         machine,
+        takesCardMoves(machine, input.machines),
       );
       if (after.length > 0) input.onChanged(after);
       const moved = bulkMoved(asked, after);
       // Into the column picked (the first of its state needs nothing: every move lands there).
       if (machine === null && (moved.length > 0 || shifted.length > 0)) await input.onPlace([...moved.map((m) => m.now.id), ...shifted.map((card) => card.id)], lane.id);
       const toast = { icon: 'check' as const, ...bulkMoveToast(moved.length + shifted.length, column, name), ...(moved.length > 0 ? { onUndo: () => void undo(moved, machine) } : {}) };
+      // Moves held for an asleep computer land when it is back: neither moved nor failed, the clock toast says they wait.
+      const waits = held ? { ...errorToast(held.cause, ''), ...(moved.length > 0 ? { detail: bulkMovedNow(moved.length, column) } : {}) } : null;
       if (error === null) {
         finish();
-        return tell(toast, bulkMoveSaid(moved.length + shifted.length, column, name));
+        return waits ? tell(waits, waits.lead) : tell(toast, bulkMoveSaid(moved.length + shifted.length, column, name));
       }
-      // Not every one went: those that did leave the picks (with the toast's Undo), the rest stay picked, one line says which.
-      const went = new Set(moved.map((m) => m.was.id));
+      // Not every one went: those that did (or wait) leave the picks (with the toast's Undo), the rest stay picked, one line says which.
+      const went = new Set([...moved.map((m) => m.was.id), ...(held?.cards ?? [])]);
       setPicked((was) => new Set([...was].filter((id) => !went.has(id))));
       const left = asked.filter((card) => !went.has(card.id));
-      input.setFailed(moved.length === 0 ? bulkMoveFailed(chosen, error) : bulkMovePartial(moved.length, left, column, name));
-      if (moved.length > 0) input.onToast?.(toast);
+      input.setFailed(moved.length === 0 ? bulkMoveFailed(held ? left : chosen, error) : bulkMovePartial(moved.length, left, column, error, name));
+      if (waits) input.onToast?.(waits);
+      else if (moved.length > 0) input.onToast?.(toast);
     } catch (cause) {
       // Held for an asleep linked computer: not a failure; the window's clock toast says it waits, as for one card.
       if (cause instanceof InboxHeldError) {
@@ -193,16 +207,18 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
     if ('since' in plan) return input.onToast?.({ icon: 'warn', lead: 'It has moved since', detail: `“${plan.since.title}”` });
     input.onToast?.(null);
     try {
-      const { cards: back, error } = await sendCardMoves(plan.moves, machine);
+      const { cards: back, error, held } = await sendCardMoves(plan.moves, machine, takesCardMoves(machine, input.machines));
       if (back.length > 0) input.onChanged(back);
-      if (error === null) return input.setSaid(`Moved ${back.length === 1 ? '1 card' : `${back.length} cards`} back.`);
-      const went = new Set(back.map((card) => card.id));
+      if (held) input.onToast?.(errorToast(held.cause, ''));
+      if (error === null) return held ? undefined : input.setSaid(`Moved ${back.length === 1 ? '1 card' : `${back.length} cards`} back.`);
+      // The toast's Undo was spent and nothing is picked: the line says what is true, with nothing to try again.
+      const went = new Set([...back.map((card) => card.id), ...(held?.cards ?? [])]);
       const left = moved.map((m) => m.now).filter((card) => !went.has(card.id));
-      input.setFailed(back.length === 0 ? bulkMoveFailed(left, error) : bulkMovePartial(back.length, left, null));
+      input.setFailed(back.length === 0 ? bulkMoveFailed(left, error, true) : bulkMovePartial(back.length, left, null, error));
     } catch (cause) {
       // Held for an asleep linked computer, as the move itself: the clock toast, and no line (nothing failed).
       if (cause instanceof InboxHeldError) input.onToast?.(errorToast(cause, ''));
-      else input.setFailed(bulkMoveFailed(moved.map((m) => m.now), cause));
+      else input.setFailed(bulkMoveFailed(moved.map((m) => m.now), cause, true));
     }
   };
 
@@ -236,10 +252,15 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
         {menu}
       </div>
     ) : null;
-  // A phone: the PR board's sheet at the bottom (its styles), Move to in its row and the count under it; Done stays in the header.
+  // A phone: the PR board's sheet at the bottom (its styles), Move to in its row and the count under it; Cancel stays in the header.
   const sheet =
     showing && phone ? (
-      <div ref={toastAbove} className="ib-prs-picksheet ib-bsel-sheet" role="toolbar" aria-label="Selected cards" data-board-actions="" data-board-sheet="">
+      <div ref={toastAbove} className="ib-prs-picksheet ib-bsel-sheet" role="group" aria-label="Selected cards" data-board-actions="" data-board-sheet="">
+        {input.failed && (
+          <div className="ib-error ib-bfail" role="alert">
+            {input.failed}
+          </div>
+        )}
         <div className="ib-prs-pickrow">{menu}</div>
         <div className="ib-prs-pickhead">{count}</div>
       </div>

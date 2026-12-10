@@ -13,7 +13,6 @@ import type { InboxToastModel } from './components/Toast';
 export const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { forgetOlderComputers } = await import('./board/bulkMove');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 
 const CLAUDE: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_claude', name: 'Claude Code' };
@@ -66,7 +65,6 @@ export function useBoardHarness() {
     net.cards = new Map(CARDS.map((c) => [c.id, c]));
     net.columnWrites = [];
     net.board = null;
-    forgetOlderComputers();
     setStorageBackend({ getItem: (key) => net.stored.get(key) ?? null, setItem: (key, value) => void net.stored.set(key, value), removeItem: (key) => void net.stored.delete(key) });
     if (!hasDom) return;
     const original = globalThis.fetch;

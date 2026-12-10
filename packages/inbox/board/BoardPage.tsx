@@ -556,8 +556,8 @@ export function BoardPage(props: BoardPageProps) {
     cards: phone ? cards.filter((card) => card.column !== 'dropped') : cards.filter(onLanes),
     cardsNow: () => cardsRef.current,
     page: pageRef,
-    machineNames,
-    setFailed,
+    machineNames, machines: props.machines,
+    failed, setFailed,
     setSaid,
     onChanged: (changed) => props.onChanged(changed),
     onToast: props.onToast,
@@ -757,7 +757,7 @@ export function BoardPage(props: BoardPageProps) {
       {model && drops.length > 0 && view !== 'cancelled' && (
         <DroppedNotice drops={drops} onRestore={(card) => move(card, { op: 'restore' })} onSeen={() => props.onSeeDrops(drops.map((card) => card.id))} onOpenCancelled={phone ? null : () => props.onView('cancelled')} />
       )}
-      {failed && (
+      {failed && !select.sheet && (
         <div className="ib-error ib-bfail" role="alert">
           {failed}
         </div>

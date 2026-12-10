@@ -7,16 +7,25 @@
   --ib-prt-fill: color-mix(in oklch, var(--foreground) 6%, transparent);
   --ib-prt-hover: color-mix(in oklch, var(--foreground) 11%, transparent);
 }
-/* A phone: the PR board's sheet (prs.css .ib-prs-picksheet); the last cards scroll clear of it. */
-.ib-bpage[data-picking] .ib-bstack { padding-bottom: 96px; }
-/* Each lane's and List group's box (cardPick.tsx LanePickBox), the PR board's repository box. */
+/* A phone: the PR board's sheet (prs.css .ib-prs-picksheet); the last cards scroll clear of its real height
+   (toastAbove.ts sets it on the root, the safe area included). */
+.ib-bpage[data-picking] .ib-bstack { padding-bottom: calc(var(--ib-prs-sheet-h, 96px) + 8px); }
+/* The failure line inside the phone's sheet, above Move to (where the person is looking). */
+.ib-bsel-sheet .ib-bfail { margin: 0; }
+/* Each lane's and List group's box (cardPick.tsx LanePickBox), the PR board's repository box. It sits before the
+   heading, never in it (the heading names the lane), in the place it had inside it. */
 .ib-blane-box { flex: none; display: inline-flex; align-items: center; }
-.ib-bpage[data-selecting] .ib-blgroup-h { display: flex; align-items: center; gap: 2px; padding-left: 8px; }
-.ib-bpage[data-selecting] .ib-blgroup-h > :is(button, .ib-blgroup-hs) { flex: 1 1 auto; width: auto; min-width: 0; }
-/* The List heading's own button rules (full width, its hover, its muted icons) are not the box's. */
-.ib-blgroup-h .ib-blane-box .ib-prs-box { display: inline-grid; width: 16px; height: 16px; padding: 0; border-radius: 4px; background: var(--card); }
-.ib-blgroup-h .ib-blane-box .ib-prs-box[data-on] { background: var(--primary); }
-.ib-blgroup-h .ib-blane-box .ib-prs-box > svg { color: inherit; }
+.ib-lane-top { display: flex; align-items: center; flex: none; min-width: 0; }
+.ib-lane-top > .ib-lane-h { flex: 1 1 auto; }
+.ib-lane-top > .ib-blane-box { margin-left: 14px; }
+.ib-lane-top > .ib-blane-box + .ib-lane-h { padding-left: 8px; }
+/* The List: the box in the rows' box column (their 6 px edge); an empty group keeps the box's room, so titles line up. */
+.ib-bpage[data-selecting] .ib-blgroup-top { display: flex; align-items: center; gap: 2px; padding-left: 6px; }
+.ib-blgroup-top > .ib-blgroup-h { flex: 1 1 auto; min-width: 0; }
+.ib-blgroup-top > [data-board-lane-room] { width: 16px; height: 16px; }
+.ib-blgroup-top .ib-blane-box .ib-prs-box { display: inline-grid; width: 16px; height: 16px; padding: 0; border-radius: 4px; background: var(--card); }
+.ib-blgroup-top .ib-blane-box .ib-prs-box[data-on] { background: var(--primary); }
+.ib-blgroup-top .ib-blane-box .ib-prs-box > svg { color: inherit; }
 .ib-bpage[data-selecting] .ib-bcard { user-select: none; }
 .ib-bpage .ib-bcard .ib-bc-top > .ib-prs-box { align-self: flex-start; margin-top: 2px; }
 .ib-bpage[data-selecting] .ib-bcard[data-picked],

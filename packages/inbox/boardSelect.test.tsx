@@ -20,7 +20,7 @@ test.if(hasDom)('Select turns cards into checkboxes; ticks go across lanes; Move
   const drawn = draw();
   expect($('[role="checkbox"]')).toBeNull();
   click($('[data-board-select="select"]')!);
-  expect($('[data-board-select="done"]')!.textContent).toBe('Done');
+  expect($('[data-board-select="done"]')!.textContent).toBe('Cancel');
   expect($$('.ib-bcard [data-card-open][role="checkbox"]').length).toBe(4);
   // Three cards across two lanes; a click on a card picks it and opens nothing.
   click(box('crd_dock'));
@@ -31,7 +31,7 @@ test.if(hasDom)('Select turns cards into checkboxes; ticks go across lanes; Move
   expect(box('crd_dock').getAttribute('aria-checked')).toBe('true');
   expect(box('crd_api').getAttribute('aria-checked')).toBe('false');
   expect($('[data-board-picked]')!.textContent).toBe('3 selected');
-  // The picks' actions take the place of List | Board, the links and New card; Done stays.
+  // The picks' actions take the place of List | Board, the links and New card; Cancel stays.
   expect($('[data-board-layout-pick]')).toBeNull();
   expect($('[data-board-link]')).toBeNull();
   await moveTo('in_review');
@@ -84,7 +84,7 @@ test.if(hasDom)('a linked computer’s cards move there together; picks on two c
   CARDS.push(...far);
   for (const c of far) net.cards.set(c.id, c);
   restorers.push(() => void CARDS.splice(-2));
-  draw({ model: { serverSession: 's', cursor: 1, cards: [...CARDS], dropped_unseen: 0, seen_seq: 10 }, machines: { names: new Map([[LAPTOP, 'Laptop']]), linked: [] } as unknown as BoardPageProps['machines'] });
+  draw({ model: { serverSession: 's', cursor: 1, cards: [...CARDS], dropped_unseen: 0, seen_seq: 10 }, machines: { names: new Map([[LAPTOP, 'Laptop']]), linked: [{ id: LAPTOP, name: 'Laptop', marks: ['cards', 'cards-move'] }] } as unknown as BoardPageProps['machines'] });
   click($('[data-board-select="select"]')!);
   click(box('crd_dock'));
   click(box('crd_far1'));

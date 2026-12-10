@@ -8,7 +8,7 @@
 import { expect, test } from 'bun:test';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { act } from 'react';
-import { $, $$, CARDS, box, card, click, draw, hasDom, moveTo, net, pickedIds, useBoardHarness, wait } from './boardSelect.fixtures';
+import { $, $$, CARDS, box, card, click, draw, hasDom, json, moveTo, net, pickedIds, useBoardHarness, wait } from './boardSelect.fixtures';
 
 const { BOARD_LAYOUT_COOKIE } = await import('./board/boardLayout');
 
@@ -25,6 +25,8 @@ test.if(hasDom)('a phone: Select in the header, picks in the stacked list, Move 
   // The sheet holds the picks' actions; the header keeps its own controls and Done.
   const sheet = $('[data-board-sheet]')!;
   expect(sheet.classList.contains('ib-prs-picksheet')).toBe(true);
+  // A named group (one control: never a toolbar, which promises arrow keys).
+  expect([sheet.getAttribute('role'), sheet.getAttribute('aria-label')]).toEqual(['group', 'Selected cards']);
   expect(sheet.querySelector('[data-board-picked]')!.textContent).toBe('2 selected');
   expect($('.ib-bhead [data-board-actions]')).toBeNull();
   expect($('.ib-bhead [data-board-select="done"]')).not.toBeNull();
@@ -38,6 +40,18 @@ test.if(hasDom)('a phone: Select in the header, picks in the stacked list, Move 
   expect(pickedIds()).toEqual([]);
   expectFocusOn($('[data-board-select="select"]'), 'Select');
   expect(drawn.toasts.at(-1)!.lead).toBe('Moved to In progress');
+});
+
+test.if(hasDom)('a phone: a refusal shows inside the sheet, above Move to, never off screen above the list', async () => {
+  draw({ phone: true });
+  net.bulk = () => json({ error: 'Not now.', code: 'conflict' }, 409);
+  click($('[data-board-select="select"]')!);
+  click(box('crd_dock'));
+  click(box('crd_march'));
+  await moveTo('done');
+  const alerts = $$('[role="alert"]');
+  expect(alerts.map((el) => [el.closest('[data-board-sheet]') !== null, el.textContent])).toEqual([[true, 'None of the 2 cards moved. Try again.']]);
+  expect(alerts[0]!.compareDocumentPosition($('[data-board-sheet] [data-board-move]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 test.if(hasDom)('a phone’s Move to opens as a sheet (the filter menu’s), over a scrim', async () => {
@@ -61,6 +75,9 @@ test.if(hasDom)('each lane’s box picks the lane, shows mixed when some are pic
   expect(laneBox('backlog').getAttribute('aria-label')).toBe('Select all in Backlog');
   // Named by the Board's own tooltip, never a native title.
   expect(laneBox('backlog').hasAttribute('title')).toBe(false);
+  // The box is not in the heading that names the lane ("Backlog 2", not "Select all in Backlog Backlog 2").
+  expect($('#ib-lane-backlog [data-board-lane-box]')).toBeNull();
+  expect($('#ib-lane-backlog')!.textContent).toBe('Backlog2');
   click(laneBox('backlog'));
   expect(pickedIds()).toEqual(['crd_dock', 'crd_tide']);
   expect(laneBox('backlog').getAttribute('aria-checked')).toBe('true');
@@ -82,6 +99,9 @@ test.if(hasDom)('a List group’s box opens a folded group, so what it picks is 
   const shipped = card('crd_shipped', 'Ship the harbor map', 'done', { moved_at: new Date().toISOString() });
   draw({ model: { serverSession: 's', cursor: 1, cards: [...CARDS, shipped], dropped_unseen: 0, seen_seq: 10 } });
   click($('[data-board-select="select"]')!);
+  // No box in a group's heading; every group, an empty one too, holds the box's room, so the titles line up.
+  expect($$('.ib-blgroup-h [data-board-lane-box]')).toEqual([]);
+  expect($$('.ib-blgroup-top').map((el) => el.firstElementChild!.matches('[data-board-lane-box], [data-board-lane-room]'))).toEqual([true, true, true, true, true]);
   const fold = $('[data-board-list-fold="done"]')!;
   expect(fold.getAttribute('aria-expanded')).toBe('false');
   click($('[data-list-group="done"] [data-board-lane-box] [role="checkbox"]')!);
