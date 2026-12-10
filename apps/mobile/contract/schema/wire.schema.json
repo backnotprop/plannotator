@@ -5095,6 +5095,22 @@
           ],
           "additionalProperties": true
         },
+        "routed_by": {
+          "type": "object",
+          "properties": {
+            "why": {
+              "type": "string"
+            },
+            "placed": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "why",
+            "placed"
+          ],
+          "additionalProperties": true
+        },
         "moved_note": {
           "anyOf": [
             {

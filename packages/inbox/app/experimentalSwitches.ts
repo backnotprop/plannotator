@@ -7,6 +7,7 @@ import type { SettingsModel } from '../api';
 import { useSwarmOn } from '../swarm/swarmOn';
 import { useThreadPaneOn } from '../threadPane/threadPaneOn';
 import { useSuperOnFromSettings } from '../super/superOn';
+import { useAssistantSwitchFromSettings } from '../assistant/assistantStore';
 
 export { useWorkDecisionsIntro } from '../threadPane/useWorkDecisionsIntro';
 /** Super threads' dialog (super/SuperDialog.tsx): App mounts it once; it draws nothing while the switch is off. */
@@ -18,4 +19,5 @@ export function useExperimentalSwitches(settings: Pick<SettingsModel, 'experimen
   useSwarmOn(settings);
   useThreadPaneOn(settings);
   useSuperOnFromSettings(settings);
+  useAssistantSwitchFromSettings(settings);
 }

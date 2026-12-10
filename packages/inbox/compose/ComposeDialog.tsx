@@ -10,22 +10,19 @@
  *   To is filled only where the person already chose: a reopened draft, and
  *   "Message <host>" (the palette, the first-run screen) (`composeOpening`).
  *
- * - Sending needs a live session. With none, Send stays visible but does
- *   nothing except say so, and Save draft is offered.
- * - Closing with words or files keeps them as a draft, with no question
- *   (approval "inbox-compose-escape-keeps", 2026-11-09: one Escape always
- *   leaves and costs nothing). Escape, Cancel and the backdrop all do it; the
- *   toast's Reopen brings it back as it was. An empty compose keeps nothing.
- * - A reopened draft keeps the session it was for, struck through when that
- *   session has ended: it is never re-addressed on its own.
+ * - Sending needs a live session. With none, Send stays visible but does nothing except say so, and Save draft is offered.
+ * - Closing with words or files keeps them as a draft, with no question (approval "inbox-compose-escape-keeps",
+ *   2026-11-09: one Escape always leaves and costs nothing). Escape, Cancel and the backdrop all do it; the toast's
+ *   Reopen brings it back as it was. An empty compose keeps nothing.
+ * - A reopened draft keeps the session it was for, struck through when that session has ended: never re-addressed.
+ * - The Inbox assistant (experimental, assistant/assistantStore.ts): To's "Inbox assistant" sends the words to it.
  * - Files: the paperclip, a drop or a paste (paste.ts), uploaded at once (ComposeFiles.tsx).
  * - Launch on (`inboxLaunch.enabled`, on unless Settings → Agents turned it off; docs/agent-guides/inbox-launch.md): To can
  *   also name a new session ("New Claude Code session ▾ in <project> ▾"); Send
  *   writes the thread, then the Inbox starts the agent in the project's folder.
  *   A folder that is gone turns Send off and says so (UX screen 13).
- * - Trust and start (approval "inbox-launch-trust-compose"): for a folder the
- *   agent does not trust that the owner can trust from here, Send reads "Trust
- *   and start" and the press is the consent: there is no confirm step. A question
+ * - Trust and start (approval "inbox-launch-trust-compose"): for a folder the agent does not trust that the owner can
+ *   trust from here, Send reads "Trust and start" and the press is the consent: there is no confirm step. A question
  *   circle beside it opens the facts, when there are any.
  */
 
@@ -49,6 +46,7 @@ import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
 import { holdStartName } from './heldStartNames';
 import { composeToName } from './toName';
+import { assistantSend, useAssistantTo } from '../assistant/assistantStore';
 import { keepStartedAgentName } from '../agents/agentFaces';
 import { TrustDetails } from './TrustDetails';
 import { isLongPaste } from './pastedText';
@@ -765,7 +763,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
   useEffect(() => {
     setNameHolder(null);
   }, [chosen, start?.agent, start?.project.id, start?.machine]);
+  const viaAssistant = useAssistantTo();
   const send = async () => {
+    if (viaAssistant && !busy) return void assistantSend(body, autosave.mayHold() ? draftId.current : null, props.onClose, setError);
     leaveTip();
     // Still reading the live sessions: nothing to say yet, the status line says it. Dictation still running: the words are not in yet. Start held: its note says why.
     if (busy || !model || voice.busy || first.asking || held) return;
@@ -1219,7 +1219,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const noAgent = !!model && !anyLive && !canStart && !endedNote;
   const toValue = target ? target.session : start ? 'start' : endedNote ? 'ended' : 'choose';
   const targetName = target && !phone ? nameOf(target) : null; // Named first, shown and said alike (a phone as before).
-  const toName = composeToName({ target, name: targetName, apart: targetApart, machine: targetMachineName ?? null, start, ended: endedNote, loading });
+  const toName = viaAssistant ? 'Inbox assistant' : composeToName({ target, name: targetName, apart: targetApart, machine: targetMachineName ?? null, start, ended: endedNote, loading });
 
   // A computer: the To line at the top. A phone has none: To is the pill in the foot's row (`phoneTo`).
   const toRowOf = () => phone || first.asking ? null : (
@@ -1250,7 +1250,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             onClick={() => !loading && setPicker((open) => !open)}
             disabled={!loading && !anyLive && !canStart && !endedNote}
           >
-            {start ? null : target ? (
+            {viaAssistant ? <span data-compose-to-assistant="">Inbox assistant</span> : start ? null : target ? (
               <ToSessionWords target={target} name={targetName} machine={targetMachineName ?? null} apart={targetApart} />
             ) : endedNote ? (
               <EndedTo ended={endedNote} />
@@ -1287,7 +1287,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       host={start ? start.agent : target ? target.host : endedNote ? endedNote.host : undefined}
       agent={start ? null : (target?.session ?? endedNote?.session ?? null)}
       // A new session: the agent's name alone; the line over the row says "New <agent> session in <folder>".
-      label={start ? start.name : target ? (target.label ?? hostLabel(target.host, target.runtime)) : endedNote ? hostLabel(endedNote.host) : model ? 'Choose an agent' : 'Looking for live agents…'}
+      label={viaAssistant ? toName : start ? start.name : target ? (target.label ?? hostLabel(target.host, target.runtime)) : endedNote ? hostLabel(endedNote.host) : model ? 'Choose an agent' : 'Looking for live agents…'}
       detail={endedNote && !target && !start ? 'ended' : null}
       struck={!!endedNote && !target && !start}
       ask={!start && !target && !endedNote && !loading}

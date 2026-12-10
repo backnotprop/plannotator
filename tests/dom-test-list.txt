@@ -1199,6 +1199,7 @@ packages/inbox/swarm/makeSwarm.test.tsx
 packages/inbox/super/superGitHub.test.tsx
 packages/inbox/super/superWindow.test.tsx
 packages/inbox/super/newSuperThread.test.tsx
+packages/inbox/assistant/assistantWindow.test.tsx
 packages/inbox/super/superFilterLoad.test.tsx
 packages/inbox/super/superGroupingShown.test.tsx
 packages/inbox/compose/threadNameChipHold.test.tsx

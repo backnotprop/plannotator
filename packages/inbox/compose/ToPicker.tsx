@@ -12,6 +12,7 @@ import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/comme
 import { isCloudTarget, sessionNameAfter, useSessionNames } from './sessionNames';
 import { apartTails } from './sessionApart';
 import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
+import { pickAssistant, useAssistantPicked, useAssistantReady } from '../assistant/assistantStore';
 
 /**
  * The To picker (compose; approval "inbox-compose-to-picker"): a filter field
@@ -99,7 +100,10 @@ export function ToPicker({
   const found = options.findIndex((o) => o.key === hlKey);
   const hl = hlKey === null ? -1 : found >= 0 ? found : 0;
   const setHl = (index: number) => setHlKey(options[index]?.key ?? null);
+  const assistantReady = useAssistantReady();
+  const assistantPicked = useAssistantPicked();
   const pick = (option: ToItem | undefined) => {
+    if (option) pickAssistant(false);
     if (option?.type === 'start') onStart?.(option.start);
     else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
   };
@@ -213,6 +217,14 @@ export function ToPicker({
         data-session-labels={items.some((item) => item.type === 'session' && item.row.target.label) ? '' : undefined}
         data-session-names={!phone && items.some((item) => item.type === 'session' && nameOf(item.row.target)) ? '' : undefined}
       >
+        {/* The Inbox assistant (assistant/assistantStore.ts): first, only while it is on; it picks where the message goes. */}
+        {assistantReady && !typing && (
+          <div role="option" aria-selected={assistantPicked} className="ib-cp-opt" data-compose-assistant="" onClick={() => (pickAssistant(true), onClose())}>
+            <Icon name="inbox" size={16} />
+            <b className="ib-cp-oa">Inbox assistant</b>
+            <span className="ib-cp-op ib-cp-om">picks the agent or thread</span>
+          </div>
+        )}
         {items.length === 0 && <div className="ib-cp-none">{typing && parts ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}
         {items.map((item) => {
           if (item.type === 'cap') {
