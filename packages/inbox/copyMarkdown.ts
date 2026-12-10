@@ -65,6 +65,8 @@ interface QuestionShape {
   choices: { label: string; description: string | null; recommended: boolean }[];
   recommendation: string | null;
   suggested: string | null;
+  /** Its things to look at, when several or one with a reason (`InboxQuestionContract.looks`). */
+  looks?: readonly { label: string; src: string; why?: string }[];
 }
 
 /** An answer's words: the pick (Other and text too), then a note. */
@@ -83,6 +85,8 @@ function answerLine(question: InboxQuestion): string | null {
 function questionLines(number: number, shape: QuestionShape, record: InboxQuestion | null): string[] {
   const out = [`**Q${number}.** ${oneLine(shape.prompt)}`];
   if (shape.context) out.push(shape.context.trim());
+  // Each thing to look at, as the agent wrote it: the context holds no `Shows:` line, so these are its only copy.
+  for (const look of shape.looks ?? []) out.push(`Shows: [${look.label}](${look.src})${look.why ? ` — ${look.why}` : ''}`);
   for (const choice of shape.choices) {
     const recommended = choice.recommended || (shape.recommendation !== null && shape.recommendation === choice.label);
     out.push(`- ${choice.label}${choice.description ? ` — ${choice.description}` : ''}${recommended ? ' (recommended)' : ''}`);
@@ -145,9 +149,9 @@ function agentMarkdown(message: InboxMessageWire): string {
     const record = questionRecords.get(location.key) ?? null;
     const parsed = parsedQuestions.get(location.key);
     const shape: QuestionShape | null = record
-      ? { prompt: record.prompt, context: record.context, choices: record.choices, recommendation: record.recommendation, suggested: record.suggested_text }
+      ? { prompt: record.prompt, context: record.context, choices: record.choices, recommendation: record.recommendation, suggested: record.suggested_text, looks: record.looks }
       : parsed
-        ? { prompt: parsed.prompt, context: parsed.parsed.context, choices: parsed.parsed.choices, recommendation: parsed.parsed.recommendation, suggested: parsed.parsed.suggested_text }
+        ? { prompt: parsed.prompt, context: parsed.parsed.context, choices: parsed.parsed.choices, recommendation: parsed.parsed.recommendation, suggested: parsed.parsed.suggested_text, looks: parsed.parsed.looks }
         : null;
     if (!shape) return;
     const number = (record?.position ?? parsed?.position ?? index) + 1;

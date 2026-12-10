@@ -150,7 +150,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
     for (const switchValue of [undefined, "1", "on", ""]) {
       const on = setup({ switchValue });
       expect((await on.launch.composeBlock())!.agents.map((a) => a.agent)).toContain("antigravity");
-      expect(() => on.launch.target({ launch: { agent: "nobody", project_id: on.project.id } })).toThrow('"mistral-vibe" | "antigravity", project_id }');
+      expect(() => on.launch.target({ launch: { agent: "nobody", project_id: on.project.id } })).toThrow('"mistral-vibe" | "antigravity" | "muse", project_id }');
       expect(on.launch.offers("antigravity")).toBe(true);
     }
   });
@@ -160,7 +160,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       const off = setup({ switchValue });
       // Not even a not_ready entry: a linked machine's window never gets the kind.
       expect(JSON.stringify(await off.launch.composeBlock())).not.toContain("antigravity");
-      const list = '"claude-code" | "pi" | "oh-my-pi" | "codex" | "opencode" | "mistral-vibe"';
+      const list = '"claude-code" | "pi" | "oh-my-pi" | "codex" | "opencode" | "mistral-vibe" | "muse"';
       const others = `to.launch: { agent: ${list}, project_id }, { agent: ${list}, folder } or { agent: ${list}, scratch: true }.`;
       await expect(off.send("Hello")).rejects.toThrow(others);
       expect(() => off.launch.target({ launch: { agent: "nobody", project_id: off.project.id } })).toThrow(others);
@@ -229,7 +229,7 @@ describe("Antigravity through the launch engine, against the fake agy", () => {
       expect(t.launch.offers("antigravity")).toBe(switchOn);
       expect(t.launch.offers("codex")).toBe(true);
       if (!switchOn) {
-        await expect(run(ask, coordinators.get(c.id)!, "ses_coord")).rejects.toThrow("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe.");
+        await expect(run(ask, coordinators.get(c.id)!, "ses_coord")).rejects.toThrow("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, muse.");
         expect(t.fake.starts()).toHaveLength(0);
         expect(coordinators.get(c.id)!.managed).toEqual([]);
         continue;

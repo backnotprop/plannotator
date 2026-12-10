@@ -10,9 +10,10 @@ import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
 export const COORDINATOR_START_AGENTS = ["claude-code", "codex", "opencode", "pi", "oh-my-pi", "mistral-vibe"] as const satisfies readonly InboxLaunchAgent[];
 /**
  * Launch kinds a coordinator starts only while New message offers them (their host's `offered()`: Antigravity, on
- * unless its off switch PLANNOTATOR_ANTIGRAVITY_LAUNCH=0 is set), never a routine (inbox-scheduled.ts).
+ * unless its off switch PLANNOTATOR_ANTIGRAVITY_LAUNCH=0 is set; Muse Code has none, so always), never a routine
+ * (inbox-scheduled.ts), and not named in `coordinator --help`. Muse Code is not verified on a real install yet.
  */
-export const COORDINATOR_WHEN_OFFERED = ["antigravity"] as const satisfies readonly InboxLaunchAgent[];
+export const COORDINATOR_WHEN_OFFERED = ["antigravity", "muse"] as const satisfies readonly InboxLaunchAgent[];
 const everyLaunchKind: [Exclude<InboxLaunchAgent, (typeof COORDINATOR_START_AGENTS)[number] | (typeof COORDINATOR_WHEN_OFFERED)[number]>] extends [never] ? true : never = true;
 void everyLaunchKind;
 export const isCoordinatorStartAgent = (agent: string): agent is (typeof COORDINATOR_START_AGENTS)[number] => (COORDINATOR_START_AGENTS as readonly string[]).includes(agent);

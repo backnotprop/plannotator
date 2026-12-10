@@ -208,8 +208,9 @@ test.skipIf(!hasDom)('images the Inbox refuses show as their alt text; the card 
   expect(chips).toEqual(expect.arrayContaining(['Hidden shot', 'Gone shot', 'Raw hidden']));
   // A text comment never quotes a chip's alt text.
   expect([...host.querySelectorAll('[data-image-unavailable]')].every((chip) => chip.classList.contains('annotation-exclude'))).toBe(true);
-  // The card: Shows is its label, and the choices are text rows with their plain labels.
-  const shows = host.querySelector<HTMLElement>('[data-question-shows]')!;
+  // The card: Shows is its label (under "Based on": a held picture's chip, or a preview row's kind tile once its
+  // picture fails), and the choices are text rows with their plain labels.
+  const shows = host.querySelector<HTMLElement>('[data-question-group="based-on"] :is([data-question-shows], [data-question-look])')!;
   expect(shows.querySelector('img')).toBeNull();
   expect(shows.textContent).toContain('Both drawers');
   expect(host.querySelector('[data-question-tile]')).toBeNull();
