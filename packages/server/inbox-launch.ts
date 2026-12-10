@@ -173,7 +173,7 @@ export type InboxLaunchTarget = (
   trust?: InboxLaunchTrust;
   choice?: InboxLaunchChoice;
   /** New message's "Starts in" for this message only (inbox-launch-start-in.ts); absent: Settings → Agents' "Start new agents in". */
-  start_in?: InboxStartIn;
+  start_in?: Exclude<InboxStartIn, `own:${string}`>;
   /** With a runtime `start_in`: the place in it for this message only (inbox-launch-places.ts); absent: its default place. */
   place?: InboxStartPlace;
 };

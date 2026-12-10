@@ -165,6 +165,7 @@
   "inbox-order.spec.ts": 4,
   "inbox-own-agent-icon.spec.ts": 23,
   "inbox-own-and-question-comments.spec.ts": 7,
+  "inbox-own-start.spec.ts": 8,
   "inbox-pages-only.spec.ts": 6,
   "inbox-paste-text.spec.ts": 55,
   "inbox-paste.spec.ts": 12,
