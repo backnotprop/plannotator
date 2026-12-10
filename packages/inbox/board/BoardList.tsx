@@ -8,7 +8,7 @@ import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
 import { CardMeta, CardStateLine, cardFacts, type CardCommon } from './BoardCard';
 import { boardLanes } from './model';
 import { useCardDrag } from './useCardDrag';
-import { cardPick } from './cardPick';
+import { LanePickBox, cardPick } from './cardPick';
 import type { BoardLayout } from './boardLayout';
 
 export interface BoardListProps extends CardCommon {
@@ -19,24 +19,29 @@ export interface BoardListProps extends CardCommon {
 export function BoardList({ cards, onMove, ...common }: BoardListProps) {
   const [folded, setFolded] = useState<ReadonlySet<InboxCardColumn>>(() => new Set(['done']));
   const { dragging, zone, card: dragOf } = useCardDrag(onMove);
-  const toggle = (column: InboxCardColumn) =>
+  // Select mode: a group folded away takes its picks with it, so nothing hidden moves; its box opens it.
+  const toggle = (column: InboxCardColumn, ids: readonly string[], open?: boolean) => {
+    if (open === undefined && !folded.has(column)) common.picks?.drop(ids);
     setFolded((current) => {
       const next = new Set(current);
-      if (next.has(column)) next.delete(column);
+      if (open ?? next.has(column)) next.delete(column);
       else next.add(column);
       return next;
     });
+  };
   return (
     <div className="ib-blrows" data-board-list="" data-dragging={dragging ? '' : undefined}>
       {boardLanes(cards, common.now).map((lane) => {
         const opened = !folded.has(lane.column);
         const id = `ib-blgroup-${lane.column}`;
         const has = lane.cards.length > 0;
+        const ids = lane.cards.map((card) => card.id);
         return (
           <section key={lane.column} className="ib-blgroup" aria-labelledby={`${id}-h`} data-list-group={lane.column} {...zone(lane.column)}>
             <h2 className="ib-blgroup-h" id={`${id}-h`}>
+              <LanePickBox picks={common.picks} ids={ids} label={lane.label} onPick={() => toggle(lane.column, ids, true)} />
               {has ? (
-                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.column)} data-board-list-fold={lane.column}>
+                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.column, ids)} data-board-list-fold={lane.column}>
                   <Icon name={opened ? 'chevD' : 'chevR'} size={14} />
                   <GroupLabel column={lane.column} label={lane.label} count={lane.cards.length} />
                 </button>

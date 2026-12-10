@@ -216,6 +216,8 @@ packages/inbox/boardSend.test.tsx
 packages/inbox/boardOff.test.tsx
 packages/inbox/boardList.test.tsx
 packages/inbox/boardSelect.test.tsx
+packages/inbox/boardSelectMoves.test.tsx
+packages/inbox/boardSelectPhone.test.tsx
 packages/inbox/hashtagPicker.test.tsx
 packages/inbox/threadPickerField.test.tsx
 packages/inbox/initiativePeekTap.test.tsx

@@ -8,6 +8,7 @@ import type { MachinesModel } from '../machines';
 import { formatCount } from '../format';
 import { DroppedList, LANE_EMPTY, PhoneBoard } from './PhoneBoard';
 import { useBoardSelect } from './useBoardSelect';
+import { LanePickBox } from './cardPick';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { SidebarTrigger } from '../shell/sidebar';
@@ -103,8 +104,8 @@ export interface BoardPageProps {
   onView: (view: BoardView) => void;
   /** `held`: the move waits for an asleep linked machine, and the window's clock toast says so. */
   onMove: (card: InboxCardWire, move: BoardMove) => Promise<InboxCardWire | 'held' | null>;
-  /** A card was made or edited here: read the cards again (the event stream does too). */
-  onChanged: (card?: InboxCardWire) => void;
+  /** A card (or select mode's several, taken in one update) was made or edited here: read the cards again (the stream does too). */
+  onChanged: (card?: InboxCardWire | readonly InboxCardWire[]) => void;
   /** The person looked at these agents' drops ("Got it", or the Cancelled page while it is in front): only those are marked seen. */
   onSeeDrops: (ids: readonly string[]) => void;
   /** A thread of the opened card opens in the Inbox view, with a way back to the card. */
@@ -532,16 +533,19 @@ export function BoardPage(props: BoardPageProps) {
     return mark && mark.url === ref.url ? mark : { kind: ref.kind === 'issue' ? 'issue' : 'pr', ref: ref.ref, url: ref.url, state: 'unknown', title: null };
   };
 
-  // Select mode (useBoardSelect.tsx, the Pull requests board's): pick cards across the lanes or the List, move them together.
+  // Select mode (useBoardSelect.tsx, the Pull requests board's): pick cards across the lanes, the List or a phone's
+  // Board, move them together. A phone's Board also lists Done's older cards (All done).
   const select = useBoardSelect({
-    offered: !phone && view === 'lanes' && model !== null,
-    cards: cards.filter(onLanes),
+    offered: (phone || view === 'lanes') && model !== null,
+    scene: phone ? 'phone' : view,
+    phone,
+    cards: phone ? cards.filter((card) => card.column !== 'dropped') : cards.filter(onLanes),
     cardsNow: () => cardsRef.current,
     page: pageRef,
     machineNames,
     setFailed,
     setSaid,
-    onChanged: (card) => props.onChanged(card),
+    onChanged: (changed) => props.onChanged(changed),
     onToast: props.onToast,
   });
   const common: CardCommon = {
@@ -682,7 +686,7 @@ export function BoardPage(props: BoardPageProps) {
   }
 
   return (
-    <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-board-layout={listed ? 'list' : undefined} data-card-open={open ? '' : undefined} data-selecting={select.on ? '' : undefined}>
+    <section ref={pageRef} className="ib-bpage" aria-labelledby={titleId} data-board-page="" data-board-view={phone ? 'phone' : view} data-board-layout={listed ? 'list' : undefined} data-card-open={open ? '' : undefined} data-selecting={select.on ? '' : undefined} data-picking={select.sheet ? '' : undefined}>
       <div className="ib-bhead" data-narrow={narrowHead && !phone ? '' : undefined} data-compact={compactHead && !phone ? '' : undefined}>
         <SidebarTrigger />
         {view !== 'lanes' && !phone ? (
@@ -810,6 +814,7 @@ export function BoardPage(props: BoardPageProps) {
       )}
       {intro && <BoardIntro mcpCommand={props.mcpCommand} phone={phone} onClose={() => setIntro(false)} />}
       {sendingCard && <SendDialog card={sendingCard} sessions={sessionsOf(sendingCard)} projects={props.projects} home={props.home} phone={phone} onClose={() => setSendingCard(null)} onSend={sendExisting} />}
+      {select.sheet}
     </section>
   );
 }
@@ -904,6 +909,7 @@ function Lanes({
       {boardLanes(cards, common.now).map((lane) => (
           <section key={lane.column} className="ib-lane" aria-labelledby={`ib-lane-${lane.column}`} data-lane={lane.column} {...zone(lane.column)}>
             <h2 className="ib-lane-h" id={`ib-lane-${lane.column}`} tabIndex={-1}>
+              <LanePickBox picks={common.picks} ids={lane.cards.map((card) => card.id)} label={lane.label} />
               <StatusMark column={lane.column} />
               <span className="ib-lane-l">{lane.label}</span>
               <span className="ib-lane-n">{formatCount(lane.cards.length)}</span>

@@ -1,10 +1,10 @@
 /**
  * The Board's bulk move (select mode, like the Pull requests board's): the picks go to one column together, every
- * one or none (`POST /api/inbox/cards/move`, store.moveCards), with the window's toast and its Undo after. The rules
- * are here, pure, so a test reads them without a page.
+ * one or none (`POST /api/inbox/cards/move`, store.moveCards; an older linked computer, card by card), with the
+ * window's toast and its Undo after. The rules and their words are here, so a test reads them without a page.
  */
 import { INBOX_CARD_COLUMN_LABELS, type InboxCardColumn, type InboxCardWire } from '@plannotator/core/inbox-types';
-import { InboxApiError, post } from '../api';
+import { InboxApiError, InboxHeldError, get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { farMachine } from './farCards';
 import { cardUndoStillApplies } from './model';
@@ -25,6 +25,57 @@ export async function postCardMoves(moves: readonly CardMoveAsk[], machine: stri
   return (await post<{ cards: InboxCardWire[] }>(inboxUrl('/cards/move', undefined, machine), { moves: moves.map((m) => ({ card: m.card, column: m.column })) })).cards;
 }
 
+/** Linked computers whose Inbox has no `cards/move` (an older one: its door answers `device_route_not_found`). */
+const oneByOne = new Set<string>();
+/** Tests only: forget which computers are older. */
+export const forgetOlderComputers = () => oneByOne.clear();
+
+/** What a bulk move did: the cards that answered, as they are now, and why not every move went (null: every one did). */
+export interface MovesSent {
+  cards: InboxCardWire[];
+  error: unknown;
+}
+
+/**
+ * Send the moves to the computer that holds the cards. The bulk route moves every one or none; an older linked
+ * computer without it gets each card's own move (the card menu's), all of them sent, so the person sees the same
+ * thing. A bulk move that failed after the checks (a disk write) may have moved some: the cards are read back, so
+ * the window says which moved rather than "none". Throws when nothing was written (a refusal) or the move is held.
+ */
+export async function sendCardMoves(moves: readonly CardMoveAsk[], machine: string | null): Promise<MovesSent> {
+  if (machine === null || !oneByOne.has(machine)) {
+    try {
+      return { cards: await postCardMoves(moves, machine), error: null };
+    } catch (cause) {
+      const older = machine !== null && cause instanceof InboxApiError && cause.code === 'device_route_not_found';
+      if (!older && cause instanceof InboxApiError && cause.status < 500) throw cause;
+      if (!older) return { cards: await readBack(moves, machine, cause), error: cause };
+      oneByOne.add(machine);
+    }
+  }
+  const cards: InboxCardWire[] = [];
+  let error: unknown = null;
+  let held: InboxHeldError | null = null;
+  for (const m of moves) {
+    try {
+      cards.push((await post<{ card: InboxCardWire }>(inboxUrl(`/cards/${encodeURIComponent(m.card)}`, undefined, machine), { op: 'move', column: m.column })).card);
+    } catch (cause) {
+      if (cause instanceof InboxHeldError) held ??= cause;
+      else error ??= cause;
+    }
+  }
+  // Every move held for an asleep computer: the clock toast, as for one card.
+  if (held && cards.length === 0 && error === null) throw held;
+  return { cards, error };
+}
+
+/** The cards asked, read again: those now in the column asked for. A read that fails leaves the first failure as it was. */
+async function readBack(moves: readonly CardMoveAsk[], machine: string | null, cause: unknown): Promise<InboxCardWire[]> {
+  const read = await Promise.allSettled(moves.map((m) => get<{ card: InboxCardWire }>(inboxUrl(`/cards/${encodeURIComponent(m.card)}`, undefined, machine))));
+  if (read.some((answer) => answer.status === 'rejected')) throw cause;
+  return read.flatMap((answer, i) => (answer.status === 'fulfilled' && answer.value.card.column === moves[i]!.column ? [answer.value.card] : []));
+}
+
 const cardsWord = (n: number) => (n === 1 ? '1 card' : `${n} cards`);
 
 /**
@@ -34,19 +85,30 @@ const cardsWord = (n: number) => (n === 1 ? '1 card' : `${n} cards`);
 export function bulkMoveRefusal(picks: readonly InboxCardWire[], machineNames: ReadonlyMap<string, string>): string | null {
   const machines = [...new Set(picks.map((card) => farMachine(card)))];
   if (machines.length <= 1) return null;
-  const name = (machine: string | null) => (machine === null ? 'this computer' : (machineNames.get(machine) ?? 'another computer'));
-  const [a, b] = machines;
-  return `None of the ${cardsWord(picks.length)} moved: some are on ${name(a!)} and some on ${name(b!)}. Move each computer’s cards on their own.`;
+  const names = machines.map((machine) => (machine === null ? 'this computer' : (machineNames.get(machine) ?? 'another computer')));
+  const some = names.map((name) => `some on ${name}`);
+  return `None of the ${cardsWord(picks.length)} moved: ${some.slice(0, -1).join(', ').replace(/^some on/, 'some are on')} and ${some.at(-1)}. Move each computer’s cards on their own.`;
 }
 
 /** The one line when the route refused: nothing moved, and why when the answer names a card. */
 export function bulkMoveFailed(picks: readonly InboxCardWire[], cause: unknown): string {
-  const none = picks.length === 1 ? `“${picks[0]!.title}” did not move.` : `None of the ${cardsWord(picks.length)} moved.`;
+  const one = picks.length === 1 ? picks[0]! : null;
   if (cause instanceof InboxApiError && cause.code === 'card_not_found') {
     const gone = picks.find((card) => cause.message.includes(card.id));
-    if (gone) return `${none.replace(/\.$/, '')}: “${gone.title}” is no longer on the Board.`;
+    if (gone && one) return `“${gone.title}” is no longer on the Board.`;
+    if (gone) return `None of the ${cardsWord(picks.length)} moved: “${gone.title}” is no longer on the Board.`;
   }
-  return `${none} Try again.`;
+  return one ? `“${one.title}” did not move. Try again.` : `None of the ${cardsWord(picks.length)} moved. Try again.`;
+}
+
+/**
+ * Some moved and some did not (an older computer's one-by-one moves, or a write that failed part way): which, in one
+ * line. `column`: where they went; null: back where they were (Undo).
+ */
+export function bulkMovePartial(moved: number, left: readonly InboxCardWire[], column: InboxCardColumn | null): string {
+  const where = column ? ` to ${INBOX_CARD_COLUMN_LABELS[column]}` : ' back';
+  const rest = left.length === 1 ? `“${left[0]!.title}” did not.` : `${left.length} did not.`;
+  return `${moved} of the ${cardsWord(moved + left.length)} moved${where}; ${rest} Try again.`;
 }
 
 /** The toast after a bulk move, with Undo: "Moved to In review · 3 cards". */
@@ -54,9 +116,14 @@ export function bulkMoveToast(moved: number, column: InboxCardColumn): { lead: s
   return { lead: `Moved to ${INBOX_CARD_COLUMN_LABELS[column]}`, detail: cardsWord(moved) };
 }
 
-/** What the live region says after a bulk move. */
+/** Every pick was already in the column: nothing was sent, and the toast says so (no Undo: nothing changed). */
+export function bulkAlreadyToast(picks: number, column: InboxCardColumn): { lead: string; detail: string } {
+  return { lead: `Already in ${INBOX_CARD_COLUMN_LABELS[column]}`, detail: cardsWord(picks) };
+}
+
+/** What the live region says after a bulk move (only where no toast says it). */
 export function bulkMoveSaid(moved: number, column: InboxCardColumn): string {
-  return `Moved ${cardsWord(moved)} to ${INBOX_CARD_COLUMN_LABELS[column]}.`;
+  return moved === 0 ? `Already in ${INBOX_CARD_COLUMN_LABELS[column]}.` : `Moved ${cardsWord(moved)} to ${INBOX_CARD_COLUMN_LABELS[column]}.`;
 }
 
 /** The cards a bulk move changed (a card already in that column was left as it was): Undo puts back only these. */

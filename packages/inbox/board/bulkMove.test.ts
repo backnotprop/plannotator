@@ -6,7 +6,7 @@
 import { expect, test } from 'bun:test';
 import type { InboxCardWire } from '@plannotator/core/inbox-types';
 import { InboxApiError } from '../api';
-import { bulkMoveFailed, bulkMoved, bulkUndoPlan, pickCards } from './bulkMove';
+import { bulkMoveFailed, bulkMovePartial, bulkMoveRefusal, bulkMoved, bulkUndoPlan, pickCards } from './bulkMove';
 
 const card = (id: string, column: InboxCardWire['column'], moved_at = '2026-12-09T10:00:00.000Z') => ({ id, title: id, column, moved_at }) as InboxCardWire;
 
@@ -47,4 +47,23 @@ test('the failure line: the card the refusal names, else Try again', () => {
   expect(bulkMoveFailed(picks, new InboxApiError(404, 'card_not_found', 'No card crd_b.'))).toBe('None of the 2 cards moved: “crd_b” is no longer on the Board.');
   expect(bulkMoveFailed(picks, new Error('offline'))).toBe('None of the 2 cards moved. Try again.');
   expect(bulkMoveFailed([picks[0]!], new Error('offline'))).toBe('“crd_a” did not move. Try again.');
+  // One pick, gone: its title once.
+  expect(bulkMoveFailed([picks[1]!], new InboxApiError(404, 'card_not_found', 'No card crd_b.'))).toBe('“crd_b” is no longer on the Board.');
+});
+
+test('picks on three computers: the line names all three', () => {
+  const at = (id: string, machine: string | null) => ({ ...card(id, 'todo'), machine }) as InboxCardWire;
+  const names = new Map([
+    ['ibx_laptop', 'Laptop'],
+    ['ibx_studio', 'Studio'],
+  ]);
+  expect(bulkMoveRefusal([at('a', null), at('b', 'ibx_laptop'), at('c', 'ibx_studio')], names)).toBe(
+    'None of the 3 cards moved: some are on this computer, some on Laptop and some on Studio. Move each computer’s cards on their own.',
+  );
+  expect(bulkMoveRefusal([at('a', null), at('b', 'ibx_laptop')], names)).toBe('None of the 2 cards moved: some are on this computer and some on Laptop. Move each computer’s cards on their own.');
+});
+
+test('some moved and some did not: how many went, and which did not', () => {
+  expect(bulkMovePartial(1, [card('crd_b', 'todo')], 'done')).toBe('1 of the 2 cards moved to Done; “crd_b” did not. Try again.');
+  expect(bulkMovePartial(2, [card('crd_c', 'todo'), card('crd_d', 'todo')], null)).toBe('2 of the 4 cards moved back; 2 did not. Try again.');
 });

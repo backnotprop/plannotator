@@ -5104,11 +5104,11 @@ function Inbox() {
         // A card that leaves the lanes from its right-click menu: the one toast, with Undo (`Z`).
         onToast={(next) => (next ? showToast(next) : dismissToast())}
         onChanged={(changed) => {
-          if (changed) {
-            const card = boardCard(changed);
-            handleCard(card.id);
-            setCards((model) => (model ? { ...model, cards: [card, ...model.cards.filter((c) => c.id !== card.id)] } : model));
-          }
+          // One card, or select mode's several: all in one update, then one read.
+          const fresh = (!changed ? [] : 'id' in changed ? [changed] : changed).map(boardCard);
+          const ids = new Set(fresh.map((card) => card.id));
+          ids.forEach((id) => handleCard(id));
+          if (ids.size > 0) setCards((model) => (model ? { ...model, cards: [...fresh, ...model.cards.filter((c) => !ids.has(c.id))] } : model));
           refreshBoard();
           // A tag changed in the Tags dialog: the sidebar's merged list too.
           if (!changed) void refreshList(false);

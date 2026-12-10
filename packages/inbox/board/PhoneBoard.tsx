@@ -67,13 +67,16 @@ export function PhoneBoard({
 }: CardCommon & { cards: readonly InboxCardWire[]; counts: ReturnType<typeof boardCounts>; onRestore: (card: InboxCardWire) => unknown }) {
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(['done', 'dropped']));
   const [allDone, setAllDone] = useState(false);
-  const toggle = (key: string) =>
+  const toggle = (key: string) => {
+    // Select mode: a fold closed takes its picks with it, so nothing hidden moves.
+    if (!folded.has(key)) common.picks?.drop(cards.filter((card) => card.column === key).map((card) => card.id));
     setFolded((current) => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
+  };
   const list = (items: readonly InboxCardWire[], empty: string) =>
     items.length ? (
       <ul className="ib-lane-cards">

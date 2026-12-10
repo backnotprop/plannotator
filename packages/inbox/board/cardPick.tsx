@@ -6,13 +6,42 @@
  */
 import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react';
 import type { InboxCardWire } from '@plannotator/core/inbox-types';
-import { BoxMark } from '../prs/SelectBox';
+import { Tip } from '../components/Tip';
+import { BoxMark, SelectBox } from '../prs/SelectBox';
 
 /** Select mode's picks, as a card reads them. Absent from CardCommon: the mode is off. */
 export interface CardPicks {
   has: (id: string) => boolean;
   /** `range`: a shift-click, which picks every card from the last one clicked. */
   pick: (id: string, range: boolean) => void;
+  /** A lane's (or List group's) box: every one of these picked, or, when all already are, none of them. */
+  all: (ids: readonly string[]) => void;
+  /** These left the screen (their List group or phone fold closed): no longer picked, so nothing hidden moves. */
+  drop: (ids: readonly string[]) => void;
+}
+
+/**
+ * The box on a lane's heading (and a List group's), as the Pull requests board's on each repository: checked, mixed
+ * or empty. Its name shows in the Board's own tooltip (never a native title).
+ */
+export function LanePickBox({ picks, ids, label, onPick }: { picks: CardPicks | null | undefined; ids: readonly string[]; label: string; onPick?: () => void }) {
+  if (!picks || ids.length === 0) return null;
+  const name = `Select all in ${label}`;
+  const picked = ids.filter((id) => picks.has(id)).length;
+  return (
+    <Tip content={name}>
+      <span className="ib-blane-box" data-board-lane-box="">
+        <SelectBox
+          state={picked === 0 ? 'none' : picked === ids.length ? 'all' : 'some'}
+          label={name}
+          onClick={() => {
+            onPick?.();
+            picks.all(ids);
+          }}
+        />
+      </span>
+    </Tip>
+  );
 }
 
 export interface CardPick {

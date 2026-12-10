@@ -2,10 +2,21 @@
    the PR tiles' box inside each card, a picked card filled with --ib-cur-bg and never outlined, and no text selected
    while picking (a shift-click picks a range). Select, Done, "N selected" and Move to are the PR bar's own buttons. */
 /* The PR page's button fills (prs.css sets them on .ib-prs only), so Select, Done and Move to look as they do there. */
-.ib-bhead {
+.ib-bhead,
+.ib-bsel-sheet {
   --ib-prt-fill: color-mix(in oklch, var(--foreground) 6%, transparent);
   --ib-prt-hover: color-mix(in oklch, var(--foreground) 11%, transparent);
 }
+/* A phone: the PR board's sheet (prs.css .ib-prs-picksheet); the last cards scroll clear of it. */
+.ib-bpage[data-picking] .ib-bstack { padding-bottom: 96px; }
+/* Each lane's and List group's box (cardPick.tsx LanePickBox), the PR board's repository box. */
+.ib-blane-box { flex: none; display: inline-flex; align-items: center; }
+.ib-bpage[data-selecting] .ib-blgroup-h { display: flex; align-items: center; gap: 2px; padding-left: 8px; }
+.ib-bpage[data-selecting] .ib-blgroup-h > :is(button, .ib-blgroup-hs) { flex: 1 1 auto; width: auto; min-width: 0; }
+/* The List heading's own button rules (full width, its hover, its muted icons) are not the box's. */
+.ib-blgroup-h .ib-blane-box .ib-prs-box { display: inline-grid; width: 16px; height: 16px; padding: 0; border-radius: 4px; background: var(--card); }
+.ib-blgroup-h .ib-blane-box .ib-prs-box[data-on] { background: var(--primary); }
+.ib-blgroup-h .ib-blane-box .ib-prs-box > svg { color: inherit; }
 .ib-bpage[data-selecting] .ib-bcard { user-select: none; }
 .ib-bpage .ib-bcard .ib-bc-top > .ib-prs-box { align-self: flex-start; margin-top: 2px; }
 .ib-bpage[data-selecting] .ib-bcard[data-picked],

@@ -13,7 +13,7 @@
  * first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { devices, expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -30,6 +30,7 @@ interface World {
   page: Page;
   errors: string[];
   ids: Record<string, string>;
+  url: string;
 }
 
 let world: World;
@@ -90,7 +91,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  world = { agents: [claude], context, page, errors, ids };
+  world = { agents: [claude], context, page, errors, ids, url: started.stdout.trim() };
   await page.goto(`${started.stdout.trim()}#board`);
   await expect(cardEl(page, ids.march)).toBeVisible();
 });
@@ -143,4 +144,61 @@ test('a refused move moves nothing, says so in one line, and keeps the picks', a
   await page.locator('[data-board-select="done"]').click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(world.errors).toEqual([]);
+});
+
+test('a lane’s box picks the whole lane, reads mixed when one is unticked, and the lane moves together', async () => {
+  const { page, ids } = world;
+  await expect(page.locator('[data-board-lane-box]')).toHaveCount(0);
+  await page.locator('[data-board-select="select"]').click();
+  const backlog = page.locator('.ib-blanes [data-lane="backlog"] [data-board-lane-box] [role="checkbox"]');
+  await expect(backlog).toHaveAttribute('aria-label', 'Select all in Backlog');
+  await expect(backlog).not.toHaveAttribute('title', /.*/);
+  await backlog.click();
+  await expect(backlog).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-board-picked]')).toHaveText('2 selected');
+  await cardEl(page, ids.tide).locator('[data-card-open]').click();
+  await expect(backlog).toHaveAttribute('aria-checked', 'mixed');
+  await backlog.click();
+  await moveTo(page, 'Todo');
+  await expect(laneCard(page, 'todo', ids.dock)).toBeVisible();
+  expect(await columns(page, [ids.dock, ids.tide])).toEqual(['todo', 'todo']);
+  await expect(toast(page)).toContainText('2 cards');
+  await toast(page).getByRole('button', { name: /Undo/ }).click();
+  await expect(laneCard(page, 'backlog', ids.dock)).toBeVisible();
+  expect(world.errors).toEqual([]);
+});
+
+test('a phone: Select in the header, two cards ticked, Move to in the sheet at the bottom, the menu a sheet too', async ({ browser }: { browser: Browser }) => {
+  const { ids } = world;
+  const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7'] as (typeof devices)['Pixel 7'] & { defaultBrowserType?: string };
+  const context = await browser.newContext({ ...pixel, viewport: { width: 390, height: 760 }, reducedMotion: 'reduce' });
+  try {
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(`${world.url}#board`);
+    await expect(page.locator('[data-board-view="phone"]')).toBeVisible();
+    await page.locator('[data-board-select="select"]').tap();
+    await cardEl(page, ids.dock).locator('[data-card-open]').tap();
+    await cardEl(page, ids.march).locator('[data-card-open]').tap();
+    expect(page.url()).not.toContain('card=');
+    const sheet = page.locator('[data-board-sheet]');
+    await expect(sheet.locator('[data-board-picked]')).toHaveText('2 selected');
+    await expect(page.locator('.ib-bhead [data-board-actions]')).toHaveCount(0);
+    // At the bottom of the screen, 44 px to tap.
+    const box = (await sheet.boundingBox())!;
+    expect(Math.round(box.y + box.height)).toBe(760);
+    expect((await sheet.locator('[data-board-move]').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await sheet.locator('[data-board-move]').tap();
+    await expect(page.locator('.ib-pm-pos[data-phone] [data-board-move-menu]')).toBeVisible();
+    await page.getByRole('menuitem', { name: 'In progress' }).tap();
+    await expect(sheet).toHaveCount(0);
+    expect(await columns(page, [ids.dock, ids.march])).toEqual(['in_progress', 'in_progress']);
+    await expect(page.locator('[data-board-select="select"]')).toBeFocused();
+    await toast(page).getByRole('button', { name: /Undo/ }).tap();
+    await expect.poll(() => columns(page, [ids.dock, ids.march])).toEqual(['backlog', 'todo']);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
 });
