@@ -217,6 +217,7 @@ import { isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
 import { AckPill } from '../parts/AckPill';
 import { ThreadBarTitle } from '../thread/ThreadBarTitle';
+import { ThreadContextMeter } from '../thread/ThreadContextMeter';
 import { SkipChip } from '../parts/SkipChip';
 import { namedTagOptions, useThreadSessions } from '../thread/useThreadSessions';
 import { measureOpenPlaces } from '../thread/openPlaces';
@@ -4562,7 +4563,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             {/* The thread's title, always in the bar and nowhere in the body (the owner, 2026-11-15): its name (the list's
                 rule, `threadChipName`; in Reviews, `barName`) with its heading after it, muted, else its heading; cut, a
                 tap opens it whole (thread/ThreadBarTitle.tsx). The pane's h2, the focus target when focus has nowhere else to go. */}
-            <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />{!artifactsOn && swarmUi.button}
+            <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />{!artifactsOn && <ThreadContextMeter participants={participants} agentContext={agentContext} machine={machine?.id ?? null} />}{!artifactsOn && swarmUi.button}
             {/* The thread's PRs (approval "inbox-pr-binding"): left of Artifacts, at its icon's size; none, no button
                 (the ⋯ menu's Add a pull request shows it with its card open on the Add field). */}
             {!artifactsOn && pullsOffered && (

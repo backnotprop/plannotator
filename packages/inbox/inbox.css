@@ -7025,6 +7025,16 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-iconbtn.ib-artbtn[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
 .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 2px; }
 
+/* The context meter after the title (thread/ThreadContextMeter.tsx): muted, amber from 70%, red from 90%. */
+.ib-ctxm { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0 6px; font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted-foreground); cursor: default; }
+.ib-ctxm[data-level="high"] { color: color-mix(in oklab, var(--warning) 80%, var(--foreground)); }
+.ib-ctxm[data-level="full"] { color: var(--destructive); }
+.ib-ctxm-ring { flex: none; }
+.ib-ctxm-ring circle { fill: none; stroke-width: 2.5; }
+.ib-ctxm-track { stroke: color-mix(in oklch, currentColor 22%, transparent); }
+.ib-ctxm-fill { stroke: currentColor; }
+.ib-ctxm-tip { display: flex; flex-direction: column; gap: 2px; }
+
 .ib-art { padding: 2px 0 28px; }
 .ib-art-load { margin: 24px 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-art-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 14px; }
@@ -7122,6 +7132,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   .ib-phead > .ib-iconbtn, .ib-phead > .ib-artbtn { flex: none; }
   .pn-inbox .ib-phead[data-fit~="tight"] .ib-pback { padding-right: 6px; }
   .ib-phead[data-fit~="count"] .ib-artbtn-n { display: none; }
+  /* The context meter leaves with the count, before the subject gives way. */
+  .ib-phead[data-fit~="count"] .ib-ctxm { display: none; }
   .pn-inbox .ib-phead[data-fit~="count"] .ib-iconbtn.ib-artbtn { width: 44px; padding: 0; }
   .ib-phead[data-fit~="back"] .ib-pback-l { display: none; }
   .pn-inbox .ib-phead[data-fit~="back"] .ib-pback { width: 44px; padding: 0; justify-content: center; }

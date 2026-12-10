@@ -9,7 +9,8 @@
  * The header's icons keep their 44 px. When the row is short it gives way in
  * this order, trying each way in turn and keeping the first that fits:
  *   tight  the way back's end padding gets smaller
- *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name), the thread pane's too
+ *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name), the thread pane's too, and the
+ *          context meter leaves the bar (thread/ThreadContextMeter.tsx)
  *   pane   the thread pane's header button leaves the bar for the ⋯ sheet (threadPane/PaneMenuItem.tsx): the bar is
  *          then the one it was before that button came, so every rule above holds as it did
  *   back   the way back shows its chevron alone ("Back to Inbox" stays its name)
