@@ -43,6 +43,7 @@ export async function farSendMessage(base: InboxMcpContext, input: FarReplyInput
       return inboxUploadAttachments(store.dir, items as string[], new Date(base.now?.() ?? Date.now()).toISOString());
     },
     sessionWakes: async () => true,
+    ...(input.assistant ? { assistant: input.assistant } : {}),
   };
   // The file the person approves, named by its place among the files sent (inbox-far-tags.ts FAR_SEND_FIELDS).
   const { approval_index: gateAt, ...sentArgs } = input.args;

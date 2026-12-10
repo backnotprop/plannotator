@@ -27,7 +27,7 @@ import { INBOX_ACTION_EXAMPLE, INBOX_ACTION_GUIDE, INBOX_DONE_DESCRIPTION } from
 import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/answered-words";
 import { INBOX_RUN_TOOL_TEXT } from "@plannotator/core/inbox-run-guide";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
-import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, INBOX_SECTIONS, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxSectionId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
+import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, INBOX_SECTIONS, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxSectionId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
 import { INBOX_APPROVAL_FIELD_DESCRIPTION } from "@plannotator/shared/inbox/connection";
 import { approvalReadLines, approvalRefusal, approvalSendLine, markApproval, withApprovalPath } from "./inbox-attachment-approval";
 import { inboxBodyWithStyle, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY,inboxStopNoticeReply, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_PROACTIVE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
@@ -56,7 +56,7 @@ import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
 import { lastContactOf, noteSessionRead, staleThreadOf, staleThreadText } from "./inbox-session-reads";
-import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
+import { INBOX_BODY_CUT_BYTES, INBOX_THREAD_LINES, INBOX_THREAD_WINDOW, clip, inboxFullReadAuthor, inboxFullReadLines, shortTime, sizeText, windowedThread, windowedThreadText } from "./inbox-mcp-read";
 import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-answers";
 import { registerInboxSearchTool } from "./inbox-mcp-search";
 import { registerInboxCardTool } from "./inbox-mcp-cards";
@@ -73,6 +73,7 @@ import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp
 import { registerInboxRenameTool, type InboxRenameMcpContext } from "./inbox-mcp-rename";
 import { registerInboxHelpTool, type InboxHelpMcpContext } from "./inbox-mcp-help";
 import { farReplyRefusal, farThreadRead, farThreadWords, type InboxFarReadMcpContext } from "./inbox-mcp-far-read";
+import { assistantRelayTarget, relayForPerson, type InboxAssistantMcpContext } from "./inbox-assistant-relay";
 import { farThreadsFor, mergedThreadRows, type InboxFarFindMcpContext } from "./inbox-mcp-far-find";
 import { notePullFoundLater, pullsToLookUp, quietHint, type InboxKnownPulls } from "./inbox-mcp-hints";
 import { registerInboxScheduledTool, type InboxScheduledMcpContext } from "./inbox-mcp-scheduled";
@@ -300,7 +301,7 @@ export const SEND_ROUTING_FIELDS = {
   agent_host: z.string().optional().describe("Your agent host, e.g. claude-code, codex, cursor."),
 };
 
-export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext {
+export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext, InboxAssistantMcpContext {
   store: InboxStore;
   /** The base of the links agents are handed (inbox-agent-links.ts): the set address, else the tailnet's while it works, else `http://localhost:<port>/`. */
   baseUrl: () => string;
@@ -1296,8 +1297,13 @@ function personFacts(store: InboxStore, threadId: string, caller: string | null)
   let unread = false;
   let last: InboxMessage | null = null;
   for (const message of store.thread(threadId)?.messages ?? []) {
-    // The Inbox's own notes are not the person's words.
-    if (message.author.kind !== "person" || isInboxNote(message)) continue;
+    if (message.author.kind !== "person") continue;
+    // The Inbox's own notes are not the person's words. Their assistant's words passed on to this caller
+    // (inbox-assistant-relay.ts) are unread for it until it took them, as a reply addressed to it is.
+    if (isInboxNote(message)) {
+      if (isInboxAssistantRelay(message) && caller && message.to?.session === caller && !message.delivery) unread = true;
+      continue;
+    }
     last = message;
     // A reply that tags agents is unread for each recipient until it took it, never by another agent's read:
     // its delivery (its own read records it for an owner no connection wakes), or `read_at` for such a tag.
@@ -1432,6 +1438,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // The long-message note (long-message.ts), when that computer's answer has not given it already.
           const farLong = farSent.structured.long_message !== true && farSent.structured.replayed !== true && isLongInboxMessage(input.body);
           return farLong ? ok(`${farSent.text}\n${INBOX_LONG_MESSAGE_TEXT}`, { ...farSent.structured, long_message: true }) : ok(farSent.text, farSent.structured);
+        }
+        // The person's assistant into a thread another session owns: passed on to that owner as their reply is (inbox-assistant-relay.ts).
+        const relay = assistantRelayTarget(store, context, input, (id) => ownMessageId(store, id));
+        if (relay) {
+          const passed = relayForPerson(store, { assistant: context.assistant!, inlineImageFiles: context.inlineImageFiles }, input, relay);
+          return ok(passed.text, passed.structured);
         }
         // A list that does not read is refused before anything is sent, so a message never lands without its steps.
         const withSteps = (input as { steps?: unknown }).steps;
@@ -1647,7 +1659,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             store.recordAgentRead([...records.messages.map((m) => m.id), ...repliesOfShownAnswers(store, records)], reader);
             // What was on screen, and where the person wrote it, read the same here as in the transcript: the line, not its parts.
             // A paired cloud agent: without a person's pictures read from this disk (inbox-agent-files.ts).
-            const thread = { ...records, messages: records.messages.map((m) => inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m)) };
+            // The person's assistant's passed-on words carry the windowed read's author, never counted as the person's.
+            const thread = { ...records, messages: records.messages.map((m) => inboxFullReadAuthor(inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m))) };
             const replies = thread.messages.filter((m) => m.author.kind === "person").length;
             return ok(
               `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`,

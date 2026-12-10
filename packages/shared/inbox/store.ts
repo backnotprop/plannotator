@@ -3743,14 +3743,24 @@ export class InboxStore {
   }
 
   /**
+   * The person's assistant's passed-on note kept under this scoped key, in any thread (server inbox-assistant-relay.ts):
+   * a key is one send wherever it went, as the ordinary send's is.
+   */
+  assistantNoteByKey(key: string): InboxMessage | null {
+    for (const message of this.messages.values()) if (message.idempotency_key === key && message.coordinator_note?.kind === "assistant") return this.message(message.id);
+    return null;
+  }
+
+  /**
    * A coordinator's words into a thread it coordinates (server inbox-coordinator-run.ts `tell`): the same kind of note
    * as Ship's, to that session (`to`), marked `coordinator_note` so the wake and the window say whose words they are.
    */
-  tellAsCoordinator(threadId: string, input: { body: string; to: InboxAddressee | null; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }): InboxMessage | null {
-    return this.tellNote(threadId, input.body, input.to, { coordinator_note: input.coordinator_note });
+  tellAsCoordinator(threadId: string, input: { body: string; to: InboxAddressee | null; coordinator_note: NonNullable<InboxMessage["coordinator_note"]>; idempotency_key?: string }): InboxMessage | null {
+    // `idempotency_key`: the sender's scoped key, kept on the note so a retry finds it (server inbox-assistant-relay.ts).
+    return this.tellNote(threadId, input.body, input.to, { coordinator_note: input.coordinator_note, ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}) });
   }
 
-  private tellNote(threadId: string, body: string, to: InboxAddressee | null, mark: Pick<InboxMessage, "ship_note" | "coordinator_note">): InboxMessage | null {
+  private tellNote(threadId: string, body: string, to: InboxAddressee | null, mark: Pick<InboxMessage, "ship_note" | "coordinator_note"> & { idempotency_key?: string }): InboxMessage | null {
     const input = { body, to };
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) return null;

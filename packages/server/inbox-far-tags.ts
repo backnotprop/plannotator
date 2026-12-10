@@ -18,6 +18,7 @@
  */
 
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -68,6 +69,8 @@ export interface FarReplyInput {
   name: string | null;
   /** send_message's own arguments, as the agent gave them there (its files as upload ids here). */
   args: Record<string, unknown>;
+  /** Its computer's pairing makes it the person's assistant (inbox-assistant-relay.ts): the pairing's name. */
+  assistant?: { name: string };
 }
 
 /**
@@ -321,7 +324,12 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     if (typeof raw.body !== "string" || raw.body.length > FAR_REPLY_BODY_MAX) throw new InboxError("validation_error", "body: the message's words.", { field: "body" });
     if (!shortText(raw.idempotency_key, 200)) throw new InboxError("validation_error", "idempotency_key: required.", { field: "idempotency_key" });
     const args = Object.fromEntries(FAR_SEND_FIELDS.flatMap((field) => (raw[field] === undefined ? [] : [[field, raw[field]]])));
-    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: shortText(body.host, 64) ?? host, name: shortText(body.name, 80), args });
+    const sender = shortText(body.host, 64) ?? host;
+    // The person's assistant (its computer's pairing says so): passed on here by this thread's owner (inbox-assistant-relay.ts).
+    // Only from a paired cloud session of the assistant's kind: any other sender's claim is dropped, an ordinary send.
+    const claimed = body.assistant && typeof body.assistant === "object" ? shortText((body.assistant as { name?: unknown }).name, 60) : null;
+    const assistant = claimed && isInboxCloudSession(body.session) && sender === INBOX_CLOUD_HOSTS["chatgpt-dot"] ? claimed : null;
+    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
   /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`. */

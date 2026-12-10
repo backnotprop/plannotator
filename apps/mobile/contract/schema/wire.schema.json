@@ -2618,6 +2618,7 @@
         "preset": {
           "type": "string",
           "enum": [
+            "chatgpt-dot",
             "claude-routine",
             "grok-bot",
             "hermes",
@@ -5003,6 +5004,7 @@
             "kind": {
               "type": "string",
               "enum": [
+                "assistant",
                 "send",
                 "start",
                 "tell",
