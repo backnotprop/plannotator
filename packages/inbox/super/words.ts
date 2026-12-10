@@ -87,7 +87,7 @@ export const SUPER_WORDS = {
   reasonChecksWhat: 'CI on your PRs',
   tryHint: 'Shows what the last day would have brought. Nothing is added.',
   // Try it in the agent mode shows the events the filters let through, which go to the agent; an app's are its latest.
-  tryHintAgent: "Shows what the last day's events would have been sent to the agent. Nothing is added.",
+  tryHintAgent: "Shows which of the last day's events would have gone to the agent. Nothing is added.",
   tryHintApp: "Shows the app's latest events. Nothing is added.",
   defaultName: 'GitHub',
   loading: 'Super thread',

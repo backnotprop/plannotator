@@ -94,7 +94,7 @@ test.skipIf(!hasDom)('Try it’s hint in the agent mode says the events would go
   await openNew();
   await click($('[data-super-mode="agent"]'));
   await click($('[data-super-source="github"]'));
-  expect($('.sp-try .sp-hint')?.textContent).toBe("Shows what the last day's events would have been sent to the agent. Nothing is added.");
+  expect($('.sp-try .sp-hint')?.textContent).toBe("Shows which of the last day's events would have gone to the agent. Nothing is added.");
 });
 
 test.skipIf(!hasDom)('Try it waits for an app’s trigger, and its hint says it shows the app’s latest events', async () => {
