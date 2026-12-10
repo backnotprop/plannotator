@@ -13,7 +13,7 @@
  */
 
 import { cutAtWord, firstWords, replyWords } from './inbox-folding';
-import { INBOX_ACTIONS_HEADING, withoutInboxActionsSection } from './inbox-actions';
+import { INBOX_ACTIONS_HEADING, inboxPlanDidWords, withoutInboxActionsSection } from './inbox-actions';
 import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, INBOX_PULL_FEEDBACK_TITLE_LINE } from './inbox-review';
 import { INBOX_ROW_PREVIEW_MAX } from './inbox-row-preview';
 import { codeFenceCloseIndex } from './markdown-structure';
@@ -23,7 +23,7 @@ export type { InboxRowLastSent };
 
 type SendFields = Pick<
   InboxMessage,
-  'author' | 'created_at' | 'body' | 'attachments' | 'reask' | 'skill_reaction' | 'set_aside' | 'moved_note' | 'reopened' | 'not_marked' | 'ack_of' | 'tidy' | 'scheduled_run' | 'ship_note' | 'action_report' | 'run_note'
+  'author' | 'created_at' | 'body' | 'attachments' | 'reask' | 'skill_reaction' | 'set_aside' | 'moved_note' | 'reopened' | 'not_marked' | 'ack_of' | 'tidy' | 'scheduled_run' | 'ship_note' | 'action_report' | 'run_note' | 'plan_result'
 >;
 
 /** The message is a send of the person's (see the file's comment). */
@@ -75,9 +75,12 @@ export type InboxSentComments = () => readonly string[];
  * the person's words (a reply that only comments on the agent's message or a picture). With neither, the files it
  * carried. Never "You:" (everything the view shows is the person's).
  */
-export function inboxLastSentText(message: Pick<InboxMessage, 'body' | 'attachments' | 'reask'>, comments: InboxSentComments = () => []): string {
+export function inboxLastSentText(message: Pick<InboxMessage, 'body' | 'attachments' | 'reask' | 'plan_result'>, comments: InboxSentComments = () => []): string {
   const reasked = message.reask?.length ?? 0;
   if (reasked > 0) return reasked === 1 ? 'Asked to re-ask the open question' : `Asked to re-ask ${reasked} open questions in one message`;
+  // A plan card's Start or Send back: what the person did (inbox-plan-block.ts), never the lead the agent reads.
+  const planDid = inboxPlanDidWords(message);
+  if (planDid) return planDid;
   const [first = '', ...rest] = message.body.split(/\r?\n/);
   const lead = LEAD.test(first.trim()) ? first.trim() : null;
   const body = lead ? rest.join('\n') : message.body;

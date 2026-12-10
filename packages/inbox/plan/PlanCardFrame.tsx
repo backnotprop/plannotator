@@ -22,7 +22,10 @@ export function PlanCardFrame({
   summaryProps,
   children,
   foot,
+  bandEnd,
 }: {
+  /** After the count, at the band's right end (the plan card's Expand all, its fold-back chevron). */
+  bandEnd?: ReactNode;
   label: string;
   section?: DataProps;
   className?: string;
@@ -52,6 +55,7 @@ export function PlanCardFrame({
             {count}
           </span>
         )}
+        {bandEnd}
       </div>
       {summary != null && summary !== '' && (
         <p className="ib-sp-sum" dir="auto" {...summaryProps}>

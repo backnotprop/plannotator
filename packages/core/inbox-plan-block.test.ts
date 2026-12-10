@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { inboxPlanStates, inboxPlanWaiting, parseInboxPlanBlock, type InboxPlanMessageLike } from "./inbox-actions";
+import { INBOX_PLAN_NEEDS_YOU_RE, inboxPlanStates, inboxPlanWaiting, parseInboxPlanBlock, type InboxPlanMessageLike } from "./inbox-actions";
 import { inboxRowPreview } from "./inbox-row-preview";
 import { inboxSectionOf } from "./inbox-list";
 
@@ -51,6 +51,21 @@ describe("parseInboxPlanBlock", () => {
     expect(parseInboxPlanBlock("1. a list\n2. outside any block")).toBeNull();
     expect(parseInboxPlanBlock(undefined as never)).toBeNull();
     expect(parseInboxPlanBlock(":::action\nApprove it\n:::")).toBeNull();
+  });
+
+  test("an unindented ### line between steps is the caption of the next step, never a step; an indented one or one in a fence stays detail", () => {
+    const plan = parseInboxPlanBlock([":::plan", "Passkeys.", "### Groundwork", "1. Add the table", "   ### Columns", "   ```md", "### not a caption", "   ```", "### Build", "2. Build the routes", "3. Offer a passkey", "### Nothing after", ":::"].join("\n"))!;
+    expect(plan.steps.map((s) => [s.title, s.caption ?? null])).toEqual([["Add the table", "Groundwork"], ["Build the routes", "Build"], ["Offer a passkey", null]]);
+    expect(plan.steps[0]!.detail).toStartWith("### Columns");
+    expect(plan.steps[0]!.detail).toContain("\n### not a caption\n");
+    expect(JSON.stringify(plan)).not.toContain("Nothing after");
+  });
+
+  test("a Needs you: line stays the step's detail as written (the card draws it); in a fence it is code", () => {
+    const plan = parseInboxPlanBlock([":::plan", "Test.", "1. Test on real devices", "   Needs you: an iPhone and a Pixel.", "   ```", "   Needs you: code", "   ```", ":::"].join("\n"))!;
+    expect(plan.steps[0]!.detail).toBe(["Needs you: an iPhone and a Pixel.", "```", "Needs you: code", "```"].join("\n"));
+    expect(INBOX_PLAN_NEEDS_YOU_RE.exec("Needs you: an iPhone")?.[1]).toBe("an iPhone");
+    expect(INBOX_PLAN_NEEDS_YOU_RE.test("It needs you: later")).toBe(false);
   });
 
   test("a :::plan inside a code fence is code", () => {

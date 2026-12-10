@@ -44,7 +44,15 @@ export const INBOX_PLAN_LINE_MAX = 300;
 export interface InboxPlanStep {
   title: string;
   detail: string | null;
+  /**
+   * The phase caption drawn above this step (an unindented `### Groundwork` line before it). Not a step, not
+   * numbered, never in the checklist Start writes. Absent when none.
+   */
+  caption?: string;
 }
+
+/** A step detail line that says the step needs the person: drawn as the amber "Needs you" (display only). */
+export const INBOX_PLAN_NEEDS_YOU_RE = /^\s*needs you:\s*(.*)$/i;
 
 /** A message's `:::plan` block, read. */
 export interface ParsedInboxPlan {
@@ -61,6 +69,8 @@ export interface ParsedInboxPlan {
 const STEP_RE = /^ ?(\d{1,3})[.)]\s+(\S.*)$/;
 const FULL_PLAN_RE = /^ ?full plan\s*:\s*(.+?)\s*$/i;
 const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+// A phase caption: a heading at the block's own level (no indent), e.g. `### Groundwork`.
+const CAPTION_RE = /^#{1,6}\s+(\S.*)$/;
 
 /** A line's words, plain: a heading mark and emphasis around the whole line dropped, spaces closed up. */
 function plainLine(line: string): string {
@@ -95,8 +105,10 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
   const lines = inner.replace(/\r\n?/g, "\n").split("\n");
   let summary: string | null = null;
   let fullPlan: string | null = null;
-  const steps: { title: string; detail: string[] }[] = [];
+  const steps: { title: string; detail: string[]; caption?: string }[] = [];
   let fence: string | null = null;
+  // A phase caption waiting for the step it goes above (dropped when no step follows).
+  let caption: string | null = null;
   for (const raw of lines) {
     const marker = FENCE_RE.exec(raw)?.[1] ?? null;
     const current = steps.at(-1);
@@ -116,11 +128,21 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
       fullPlan = fileName(full[1]!);
       continue;
     }
+    // An unindented heading between steps is a phase caption; indented under a step, it stays that step's detail.
+    const heading = CAPTION_RE.exec(raw);
+    if (heading && (summary !== null || steps.length > 0)) {
+      const words = plainLine(heading[1]!);
+      if (words !== "") {
+        caption = words;
+        continue;
+      }
+    }
     const step = STEP_RE.exec(raw);
     if (step) {
       const title = plainLine(step[2]!);
       if (title !== "") {
-        steps.push({ title, detail: [] });
+        steps.push({ title, detail: [], ...(caption !== null ? { caption } : {}) });
+        caption = null;
         continue;
       }
     }
@@ -135,7 +157,7 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
     summary: summary === "" ? null : summary,
     steps: steps.slice(0, INBOX_PLAN_STEPS_MAX).map((s) => {
       const detail = dedent(s.detail).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-      return { title: s.title, detail: detail === "" ? null : detail };
+      return { title: s.title, detail: detail === "" ? null : detail, ...(s.caption ? { caption: s.caption } : {}) };
     }),
     full_plan: fullPlan,
   };
@@ -174,6 +196,19 @@ export interface InboxPlanResult {
   /** Start only: the plan's steps became the agent's checklist (false when it already had another one). */
   checklist?: boolean;
   at: string;
+}
+
+/**
+ * What the person did on a plan, in the person's words, for the places that say a reply in one line (the folded line,
+ * the message rail's title; the list row puts "You " first): "Started the plan", "Started the plan with 2 comments",
+ * "Sent the plan back with 3 comments". Never the lead line the agent reads. Null for a reply that answered no plan.
+ */
+export function inboxPlanDidWords(message: { plan_result?: Pick<InboxPlanResult, "outcome" | "comments"> | null }): string | null {
+  const result = message.plan_result;
+  if (!result) return null;
+  const n = result.comments > 0 ? `${result.comments} comment${result.comments === 1 ? "" : "s"}` : "";
+  if (result.outcome === "send_back") return n ? `Sent the plan back with ${n}` : "Sent the plan back";
+  return n ? `Started the plan with ${n}` : "Started the plan";
 }
 
 /** A thread message as the plan's state reads it. */

@@ -31,6 +31,11 @@ const THREAD = [
   msg('msg_a5', AGENT, 'One thing is left for you.\n\n:::action\nApprove the production cert push on the harbor deploy page\n:::', { actions: [action] }),
 ];
 
+test("a plan card's Start reads as what the person did, never the lead line the agent gets", () => {
+  const started = msg('msg_p9', PERSON, 'The person started your plan (message msg_a9, version 1): go ahead.', { plan_result: { message_id: 'msg_a9', outcome: 'start', version: 1, comments: 0, checklist: true, at: '2026-11-29T09:05:00.000Z' } });
+  expect(threadTickEntries([...THREAD, started]).find((e) => e.id === 'msg_p9')?.title).toBe('Started the plan');
+});
+
 test('a tick for each message the person sent and each agent message with a question or an action item, nothing else', () => {
   expect(threadTickEntries(THREAD).map((e) => e.id)).toEqual(['msg_p1', 'msg_a2', 'msg_p2', 'msg_a4', 'msg_a5']);
   // One of the Inbox's notes is the person's in the record, but not a message they sent.

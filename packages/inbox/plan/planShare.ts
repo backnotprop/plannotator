@@ -5,7 +5,7 @@
  * here, by the thread's id, and the card follows every read in place.
  */
 import { useLayoutEffect, useSyncExternalStore } from 'react';
-import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 
 /** The thread's Send, from a plan card: the reply to the plan's message carries `plan: { outcome }`. */
 export interface PlanSendMark {
@@ -19,6 +19,8 @@ export interface SharedPlanThread {
   files: readonly InboxAttachmentState[];
   /** The person's comments in the thread (on messages and files); the card counts the ones not sent. */
   records: readonly InboxAnnotationRecord[];
+  /** The thread's checklists (the foot's steps button's), for each step's mark after Start. */
+  steps?: readonly InboxStepsWire[];
   /** The file open beside the thread, for its tile's open look. */
   openId: string | null;
   /** Open a tile's file as any attachment opens (beside the thread; full screen with a back bar on a phone). */

@@ -66,6 +66,8 @@ test("a plan waits on the person; Start writes the go-ahead, the result and the 
   ]);
   expect(store.listRow(plan.thread_id)!.plan_waiting).toBeUndefined();
   expect(store.listRow(plan.thread_id)!.section).not.toBe("waiting");
+  // The row says what the person did, never the lead line the agent reads.
+  expect(store.listRow(plan.thread_id)!.latest_preview).toBe("You started the plan");
   // A second Start (another window, a retry with a new key) is refused and writes nothing.
   expect(refusal(() => store.sendReply(plan.id, { idempotency_key: "k2", words: "", questions: [], plan: { outcome: "start" } }))).toBe("plan_settled");
   expect(store.thread(plan.thread_id)!.messages).toHaveLength(2);
@@ -79,8 +81,9 @@ test("Send back carries the comments with one lead line; version 2 then waits, a
   expect(reply.body).toContain("Why 05:30?");
   expect(reply.plan_result).toMatchObject({ outcome: "send_back", comments: 1 });
   expect(store.stepsOf(plan.thread_id, "ses_a")).toBeNull();
+  expect(store.listRow(plan.thread_id)!.latest_preview).toBe("You sent the plan back with 1 comment");
   const v2 = store.sendMessage({ project_id: project.id, author: AGENT, body: PLAN, reply_to: plan.id }).message;
-  expect(store.listRow(plan.thread_id)!.plan_waiting).toBe(true);
+  expect(store.listRow(plan.thread_id)).toMatchObject({ plan_waiting: true, section: "waiting", latest_preview: "Plan: Move harbor's nightly backup from 01:30 to 04:00, after the ledger import ends." });
   expect(refusal(() => store.sendReply(plan.id, { idempotency_key: "k2", words: "", questions: [], plan: { outcome: "start" } }))).toBe("plan_settled");
   const started = store.sendReply(v2.id, { idempotency_key: "k3", words: "", questions: [], plan: { outcome: "start" } }).reply;
   expect(started.plan_result).toMatchObject({ message_id: v2.id, version: 2 });

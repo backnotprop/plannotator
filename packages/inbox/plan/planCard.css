@@ -49,8 +49,51 @@
 .ib-pc-fold > svg:last-child { margin-left: auto; opacity: 0.7; }
 .pn-inbox .ib-pc-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
+/* ── Long plans fold (planModel planFoldOf): the step's toggle at its right, the first detail line cut to one line ── */
+.ib-pc-step { grid-template-columns: 28px minmax(0, 1fr) auto; }
+.ib-pc-step[data-plan-step-open="false"] .ib-pc-body { cursor: pointer; }
+.ib-pc-line p, .ib-pc-line [data-block-id] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pc-tog { display: inline-flex; align-items: center; gap: 4px; align-self: start; margin: 1px -6px 0 8px; padding: 3px 6px; border: 0; border-radius: 6px;
+  background: none; color: var(--muted-foreground); cursor: pointer; }
+@media (hover: hover) { .ib-pc-tog:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 60%, transparent); } }
+.pn-inbox .ib-pc-tog:focus-visible, .pn-inbox .ib-pc-all:focus-visible, .pn-inbox .ib-pc-back:focus-visible, .pn-inbox .ib-pc-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-pc-cmark { display: inline-flex; color: oklch(0.66 0.16 55); }
+.ib-pc-all, .ib-pc-back { align-self: center; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: inherit; cursor: pointer; white-space: nowrap; }
+.ib-pc-all::before { content: "·"; margin-right: 8px; opacity: 0.6; }
+.ib-sp-band > .ib-sp-status + .ib-pc-all { margin-left: auto; }
+.ib-sp-band > .ib-sp-status + .ib-pc-all::before { content: none; }
+.ib-pc-back { display: inline-flex; margin-left: auto; opacity: 0.75; }
+.ib-sp-count ~ .ib-pc-back, .ib-pc-all ~ .ib-pc-back { margin-left: 4px; }
+
+/* ── Phase captions between steps: quiet, as written ── */
+.ib-pc-cap { margin: 10px 0 2px; padding: 0; font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--muted-foreground); list-style: none; }
+.ib-pc-cap:first-child { margin-top: 2px; }
+
+/* ── "Needs you:" in a step's detail: the checklist's waiting mark and amber words, the rest as written ── */
+.ib-pc-needs { display: flex; align-items: baseline; gap: 6px; margin: 0; }
+.ib-pc-needs > .ib-stg { align-self: center; }
+.ib-pc-md + .ib-pc-needs, .ib-pc-needs + .ib-pc-md, .ib-pc-needs + .ib-pc-needs { margin-top: 4px; }
+.ib-pc-needs-w { flex: none; font-weight: 600; color: var(--ib-st-amber); }
+
+/* ── After Start: each step's mark from the thread's checklist, before its number ── */
+.ib-pc-steps[data-plan-progress] .ib-pc-step { grid-template-columns: 46px minmax(0, 1fr) auto; }
+.ib-pc-n { display: inline-flex; align-items: center; gap: 8px; }
+.ib-pc-mark { display: inline-flex; width: 14px; }
+.ib-pc-step[data-plan-step-status="done"] .ib-pc-title { color: var(--ib-st-mut); }
+
+/* ── The foot's chip and Only questions' row for a plan waiting on the person ── */
+.ib-pc-chip svg { color: oklch(0.5 0.14 285); }
+:root:not(.light) .ib-pc-chip svg { color: oklch(0.78 0.1 285); }
+.ib-pc-qo > svg { flex: none; color: oklch(0.5 0.14 285); }
+.ib-pc-qo-w { flex: 1 1 auto; min-width: 0; }
+
+/* A tile's comment count: its own span, so a narrow card can show it alone. */
+.ib-pc-fc { color: var(--foreground); }
+
 /* A narrow card (a phone, a narrow pane): two tiles a row, names cut in the middle; the hint goes, the buttons stay. */
 @container (max-width: 520px) {
+  .ib-pc-all { display: none; }
+  .ib-pc-file[data-plan-commented] .ib-pc-fb { display: none; }
   .ib-pc-file { flex: 1 1 calc(50% - 4px); }
   .ib-pc-foot { flex-wrap: wrap; }
   .ib-pc-foot > .ib-pc-hint:not(.ib-pc-where) { display: none; }

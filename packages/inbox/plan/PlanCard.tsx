@@ -13,7 +13,12 @@ import { whenTime } from '../format';
 import { NO_ANNOTATIONS, noop } from '../thread/helpers';
 import { PlanCardFrame } from './PlanCardFrame';
 import { useSharedPlanThread, type SharedPlanThread } from './planShare';
-import { planCommentPlaces, planCommentWords, planFiles, planFoldWords, planFootOf, planStatusWords } from './planModel';
+import { planCommentPlaces, planCommentWords, planDetailParts, planFiles, planFoldOf, planFoldWords, planFootOf, planProgressOf, planProgressWords, planStatusWords } from './planModel';
+import { StepGlyph, StepsPie } from '../steps/StepsMarks';
+import type { InboxStepStatus } from '@plannotator/core/inbox-types';
+
+/** A step's checklist state, read aloud beside its number after Start. */
+const STEP_STATUS_WORDS: Record<InboxStepStatus, string> = { todo: 'To do', doing: 'In progress', done: 'Done', waiting: 'Waiting on you', dropped: 'Dropped' };
 
 /** Whether a block is the message's plan (the Viewer keeps its words commentable: `directiveBlockTextComments`). */
 export const isPlanBlock = (block: { directiveKind?: string }) => block.directiveKind === 'plan';
@@ -32,21 +37,33 @@ function PlanCardSlot({ message, plan, live }: { message: InboxMessageWire; plan
   const share = useSharedPlanThread(message.thread_id);
   const state = useMemo(() => (share ? inboxPlanStates(share.messages, isInboxNote).get(message.id) : null), [share, message.id]) ?? { message_id: message.id, version: 1, state: 'open' as const, result: null, replied: false };
   const [unfolded, setUnfolded] = useState(false);
-  // A version the agent replaced folds to one line ("Plan · version 1 · sent back with 3 comments"); a press opens it.
+  const slotRef = useRef<HTMLDivElement>(null);
+  // A version the agent replaced folds to one line ("Plan · version 1 · sent back with 3 comments"); a press opens it,
+  // and the open card's band chevron folds it back. Focus follows the press: the fold-back chevron, then the line.
   const replaced = state.state === 'superseded' || (state.state === 'sent_back' && !isNewest(share, message.id));
+  const turn = (next: boolean) => {
+    setUnfolded(next);
+    requestAnimationFrame(() => slotRef.current?.querySelector<HTMLElement>(next ? '[data-plan-fold-back]' : '[data-plan-fold]')?.focus());
+  };
   if (replaced && !unfolded) {
     return (
-      <button type="button" className="ib-sp-band ib-pc-fold annotation-exclude" aria-expanded={false} onClick={() => setUnfolded(true)} data-plan-fold="">
-        <span className="ib-sp-mark" aria-hidden="true">
-          <PlanBookGlyph />
-        </span>
-        <span className="ib-sp-title">Plan</span>
-        <span className="ib-sp-status">{planFoldWords(state)}</span>
-        <Icon name="chevR" size={13} />
-      </button>
+      <div ref={slotRef} className="ib-pc-slot">
+        <button type="button" className="ib-sp-band ib-pc-fold annotation-exclude" aria-expanded={false} onClick={() => turn(true)} data-plan-fold="">
+          <span className="ib-sp-mark" aria-hidden="true">
+            <PlanBookGlyph />
+          </span>
+          <span className="ib-sp-title">Plan</span>
+          <span className="ib-sp-status">{planFoldWords(state)}</span>
+          <Icon name="chevR" size={13} />
+        </button>
+      </div>
     );
   }
-  return <PlanCard message={message} plan={plan} state={state} share={share} live={live} />;
+  return (
+    <div ref={slotRef} className="ib-pc-slot">
+      <PlanCard message={message} plan={plan} state={state} share={share} live={live} onFoldBack={replaced ? () => turn(false) : undefined} />
+    </div>
+  );
 }
 
 /** The thread holds a newer plan than this one (its sent-back card then folds to one line). */
@@ -56,13 +73,41 @@ function isNewest(share: SharedPlanThread | null, id: string): boolean {
   return plans.at(-1)?.id === id;
 }
 
-export function PlanCard({ message, plan, state, share, live }: { message: InboxMessageWire; plan: ParsedInboxPlan; state: InboxPlanState; share: SharedPlanThread | null; live: boolean }) {
+export function PlanCard({ message, plan, state, share, live, onFoldBack }: { message: InboxMessageWire; plan: ParsedInboxPlan; state: InboxPlanState; share: SharedPlanThread | null; live: boolean; onFoldBack?: () => void }) {
   const sectionRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const own = useMemo(() => (share?.files ?? []).filter((f) => f.message_id === message.id), [share?.files, message.id]);
   const { files, fullId } = useMemo(() => planFiles(plan, own), [plan, own]);
   const places = useMemo(() => planCommentPlaces({ messageId: message.id, plan, fileIds: files.map((f) => f.id), records: share?.records ?? [] }), [message.id, plan, files, share?.records]);
-  const foot = planFootOf(state, places.total, live && share !== null);
+  const foot = planFootOf(state, places.total, live && share !== null, onFoldBack !== undefined);
+  // Long plans fold (planFoldOf): the steps open one by one, or all at once from the band.
+  const fold = useMemo(() => planFoldOf(plan), [plan]);
+  const foldable = fold.steps.flatMap((s, i) => (fold.folds && s.foldable ? [i] : []));
+  const [openSteps, setOpenSteps] = useState<ReadonlySet<number>>(() => new Set());
+  // After Start: each step's mark from the author's checklist while it still is the plan's steps (planProgressOf).
+  const progress = useMemo(() => (state.state === 'started' ? planProgressOf(plan, message.author.kind === 'agent' ? message.author : {}, share?.steps ?? []) : null), [state.state, plan, message.author, share?.steps]);
+  const allOpen = foldable.every((i) => openSteps.has(i));
+  const toggleStep = (i: number) =>
+    setOpenSteps((current) => {
+      const next = new Set(current);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+  const bandEnd = (
+    <>
+      {foldable.length > 0 && (
+        <button type="button" className="ib-pc-all annotation-exclude" onClick={() => setOpenSteps(allOpen ? new Set() : new Set(foldable))} data-plan-expand-all={allOpen ? 'collapse' : 'expand'}>
+          {allOpen ? 'Collapse all' : 'Expand all'}
+        </button>
+      )}
+      {onFoldBack && (
+        <button type="button" className="ib-pc-back annotation-exclude" aria-expanded={true} aria-label={`Fold ${planFoldWords(state)}`} onClick={onFoldBack} data-plan-fold-back="">
+          <Icon name="chevD" size={13} />
+        </button>
+      )}
+    </>
+  );
   const press = async (run: () => Promise<void>, focusCard: boolean) => {
     if (busy) return;
     setBusy(true);
@@ -85,6 +130,7 @@ export function PlanCard({ message, plan, state, share, live }: { message: Inbox
         status={
           <span tabIndex={-1} data-plan-card-focus="">
             {planStatusWords(state, whenTime)}
+            {state.state === 'started' ? planProgressWords(progress) : ''}
           </span>
         }
         statusProps={{ 'data-plan-status': '' }}
@@ -92,6 +138,7 @@ export function PlanCard({ message, plan, state, share, live }: { message: Inbox
         countProps={{ 'data-plan-count': '' }}
         summary={plan.summary}
         summaryProps={{ 'data-plan-summary': '' }}
+        bandEnd={bandEnd}
         foot={
           foot === 'start' ? (
             <div className="ib-sp-foot ib-pc-foot annotation-exclude" data-plan-foot="start">
@@ -124,31 +171,87 @@ export function PlanCard({ message, plan, state, share, live }: { message: Inbox
         }
       >
         {files.length > 0 && <PlanTiles files={files} fullId={fullId} counts={places.files} openId={share?.openId ?? null} onOpen={share?.open} />}
-        <ol className="ib-pc-steps">
-          {plan.steps.map((step, i) => (
-            <li key={i} className="ib-pc-step" data-plan-step={i + 1}>
-              <span className="ib-pc-n annotation-exclude" aria-hidden="true">
-                {i + 1}
-              </span>
-              <div className="ib-pc-body">
-                <div className="ib-pc-title" dir="auto">
-                  {step.title}
+        <ol className="ib-pc-steps" data-plan-progress={progress ? '' : undefined}>
+          {plan.steps.flatMap((step, i) => {
+            const folds = fold.folds && fold.steps[i]!.foldable;
+            const open = !folds || openSteps.has(i);
+            const shown = open ? step.detail : fold.steps[i]!.firstLine;
+            const comments = places.steps[i] ?? 0;
+            const status = progress?.[i] ?? null;
+            // A phase caption above its first step: quiet, as written; not a step and not numbered.
+            const caption = step.caption ? [<li key={`c${i}`} className="ib-pc-cap annotation-exclude" role="presentation" data-plan-caption="">{step.caption}</li>] : [];
+            return [...caption, (
+              <li key={i} className="ib-pc-step" data-plan-step={i + 1} data-plan-step-open={folds ? String(open) : undefined} data-plan-step-status={status ?? undefined}>
+                <span className="ib-pc-n annotation-exclude">
+                  {progress && <span className="ib-pc-mark">{status === 'doing' ? <StepsPie done={1} total={2} size={14} /> : status && status !== 'todo' ? <StepGlyph status={status} /> : null}<span className="ib-sr">{status ? STEP_STATUS_WORDS[status] : ''}</span></span>}
+                  <span aria-hidden="true">{i + 1}</span>
+                </span>
+                <div className="ib-pc-body" onClick={folds && !open ? (event) => openOnClick(event, () => toggleStep(i)) : undefined}>
+                  <div className="ib-pc-title" dir="auto">
+                    {step.title}
+                  </div>
+                  {shown && <StepDetail markdown={shown} oneLine={!open} />}
                 </div>
-                {step.detail && <StepDetail markdown={step.detail} />}
-              </div>
-            </li>
-          ))}
+                {folds && (
+                  <button
+                    type="button"
+                    className="ib-pc-tog annotation-exclude"
+                    aria-expanded={open}
+                    aria-label={`Step ${i + 1}${comments > 0 ? `, ${comments} ${comments === 1 ? 'comment' : 'comments'}` : ''}`}
+                    onClick={() => toggleStep(i)}
+                    data-plan-step-toggle={i + 1}
+                  >
+                    {/* A folded step that holds a comment says so by its chevron: the words may be out of sight. */}
+                    {!open && comments > 0 && (
+                      <span className="ib-pc-cmark" data-plan-step-comments={comments}>
+                        <Icon name="comment" size={13} />
+                      </span>
+                    )}
+                    <Icon name={open ? 'chevD' : 'chevR'} size={14} />
+                  </button>
+                )}
+              </li>
+            )];
+          })}
         </ol>
       </PlanCardFrame>
     </div>
   );
 }
 
-/** A step's detail: the message's markdown renderer (text, a fenced mermaid or html, code), read-only; its words take the message's comments. */
-function StepDetail({ markdown }: { markdown: string }) {
+/** A click on a folded step opens it, unless it ended a selection of its words (a comment starts that way) or hit a link. */
+function openOnClick(event: React.MouseEvent, open: () => void) {
+  const selection = typeof window !== 'undefined' ? window.getSelection() : null;
+  if (selection && !selection.isCollapsed) return;
+  if ((event.target as HTMLElement).closest?.('a, button, input, textarea')) return;
+  open();
+}
+
+/** A step's detail, its `Needs you:` lines drawn as the checklist's waiting mark and amber words (display only). */
+function StepDetail({ markdown, oneLine = false }: { markdown: string; oneLine?: boolean }) {
+  const parts = useMemo(() => planDetailParts(markdown), [markdown]);
+  return (
+    <div className={oneLine ? 'ib-pc-detail ib-pc-line' : 'ib-pc-detail'}>
+      {parts.map((part, i) =>
+        part.kind === 'needs' ? (
+          <p key={i} className="ib-pc-needs" data-plan-needs-you="">
+            <StepGlyph status="waiting" />
+            <span className="ib-pc-needs-w">Needs you</span>{' '}
+            <span dir="auto">{part.text}</span>
+          </p>
+        ) : (
+          <DetailMarkdown key={i} markdown={part.text} />
+        ),
+      )}
+    </div>
+  );
+}
+
+/** Markdown in a step's detail: the message's renderer (text, a fenced mermaid or html, code), read-only; its words take the message's comments. */
+function DetailMarkdown({ markdown }: { markdown: string }) {
   const blocks = useMemo(() => parseMarkdownToBlocks(markdown, { frontmatter: false }), [markdown]);
   return (
-    <div className="ib-pc-detail">
+    <div className="ib-pc-md">
       <Viewer
         blocks={blocks}
         markdown={markdown}
@@ -180,7 +283,10 @@ function PlanTiles({ files, fullId, counts, openId, onOpen }: { files: readonly 
       {files.map((file) => {
         const full = file.id === fullId;
         const count = counts.get(file.id) ?? 0;
-        const line = `${full ? 'Full plan' : sizeLine(file)}${count > 0 ? ` · ${count} ${count === 1 ? 'comment' : 'comments'}` : ''}`;
+        // Comments waiting on a file: "Full plan · 2 comments", "720 × 400, 6 KB, 1 comment"; a narrow card shows the count alone.
+        const base = full ? 'Full plan' : sizeLine(file);
+        const countWords = count > 0 ? `${count} ${count === 1 ? 'comment' : 'comments'}` : '';
+        const line = countWords ? `${base}${full ? ' · ' : ', '}${countWords}` : base;
         const image = readInboxAttachmentKind(file.kind) === 'image';
         return (
           <button
@@ -193,13 +299,23 @@ function PlanTiles({ files, fullId, counts, openId, onOpen }: { files: readonly 
             disabled={!onOpen}
             data-plan-file={file.name}
             data-plan-full={full ? '' : undefined}
+            data-plan-commented={count > 0 ? '' : undefined}
           >
             <span className={image ? 'ib-pc-fi ib-pc-thumb' : 'ib-pc-fi'} aria-hidden="true">
               {full ? <PlanBookGlyph /> : image ? <img src={drawnImageUrl(source.imageUrl(file, readableVersion(file)), file.width, TILE_IMAGE_WIDTH)} alt="" loading="lazy" draggable={false} /> : <Icon name={iconOf(file)} size={16} />}
             </span>
             <span className="ib-pc-ft">
               <FileName name={file.name} className="ib-pc-fn" />
-              <span className="ib-pc-fl">{line}</span>
+              <span className="ib-pc-fl">
+                {countWords ? (
+                  <>
+                    <span className="ib-pc-fb">{`${base}${full ? ' · ' : ', '}`}</span>
+                    <span className="ib-pc-fc">{countWords}</span>
+                  </>
+                ) : (
+                  base
+                )}
+              </span>
             </span>
           </button>
         );

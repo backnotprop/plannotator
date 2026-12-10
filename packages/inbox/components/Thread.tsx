@@ -199,7 +199,7 @@ import { usePhoneFootFit } from '../thread/phoneFootFit';
 import { clearPhoneHead, fitPhoneHead } from '../headFit';
 import { useInboxTypeKey } from '../inboxFont';
 import { openCounts, openQuestionsShown, reaskItemLabel,skipToggledAnswer, threadOpenActions, threadOpenQuestions, type OpenQuestion } from '../openQuestions';
-import { newUuid } from '../uuid'; import { usePlanShare, type PlanSendMark } from '../plan/planShare'; import { planHoldsFiles } from '../plan/planModel';
+import { newUuid } from '../uuid'; import { usePlanShare, type PlanSendMark } from '../plan/planShare'; import { planHoldsFiles } from '../plan/planModel'; import { PlanWaitingChip, usePlanWaiting } from '../plan/PlanWaiting';
 import { ShortcutHint, useShortcutAria, useShortcutHintShown, withShortcut } from '../shortcuts/hint';
 import { lastInput, traversedJustNow } from '../lastInput';
 import { bareKeyAllowed, inOverlay, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
@@ -3726,7 +3726,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // button lists them (Re-ask at its foot), and a row takes the person to the card (unfolding its message).
   const openQFromServer = resolved && !cameBack ? { questions: [], replaced: 0 } : threadOpenQuestions(thread.messages, liveMessage);
   // Its open action items too (owner, 2026-10-30): counted beside the questions and listed after them.
-  const openActions = resolved && !cameBack ? [] : threadOpenActions(thread.messages, liveMessage);
+  const openActions = resolved && !cameBack ? [] : threadOpenActions(thread.messages, liveMessage); const planWaiting = usePlanWaiting(thread.messages, resolved && !cameBack); // and a plan waiting for Start (plan/PlanWaiting.tsx)
   // A pick still being saved shows on its row at once, as on its card (a Skip from the list goes quiet: "Skipped").
   const openQ = {
     ...openQFromServer,
@@ -4339,7 +4339,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A phone's header gives way one step at a time so it stays on one line with room for the subject (headFit.ts):
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
   const headRef = useRef<HTMLDivElement>(null);
-  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total)].join('|');
+  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0))].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
@@ -4415,7 +4415,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const tryPrototype = (messageId: string, key: string) => setProto({ messageId, key });
   const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick, markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote };
   const acts = useRef(newest);
-  acts.current = newest; usePlanShare(thread.thread_id, { messages: thread.messages, files: attachments, records, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, start: (id) => sendReply.mutateAsync({ messageId: id, input: { idempotency_key: newUuid(), words: '', questions: [], plan: { outcome: 'start' } }, shown: thread }).then(() => onChanged()), sendWith: (id, outcome) => latestSend.current({ plan: { message_id: id, outcome } }), change: (m) => acts.current.replyToMessage(m) }); // plan/planShare.ts: the plan cards' thread
+  acts.current = newest; usePlanShare(thread.thread_id, { messages: thread.messages, files: attachments, records, steps: stepLists, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, start: (id) => sendReply.mutateAsync({ messageId: id, input: { idempotency_key: newUuid(), words: '', questions: [], plan: { outcome: 'start' } }, shown: thread }).then(() => onChanged()), sendWith: (id, outcome) => latestSend.current({ plan: { message_id: id, outcome } }), change: (m) => acts.current.replyToMessage(m) }); // plan/planShare.ts: the plan cards' thread
   // A diagram's part quoted into the reply box (ask/diagramPartActions.tsx): ↩ with those words, where ↩ shows (MessageHead).
   useDiagramQuoteHost((id) => thread.messages.some((m) => m.id === id && liveMessage(m)), (id, words) => { const m = thread.messages.find((x) => x.id === id); if (m) acts.current.replyToMessage(m, words); });
   const reactApi = useMessageReactApi({ thread, onAck, agentOf: (m) => messageAuthorName(m), liveOf: liveMessage, reply: (m) => acts.current.replyToMessage(m), onToast, onChanged, announce });
@@ -4616,7 +4616,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 review={pullReview}
               />
             )}
-            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total} />}{artifactsButton && (
+            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0)} />}{artifactsButton && (
               <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? 'Links' : 'Artifacts: every file, image and guided review in this thread', { scope: inboxThreadShortcuts, action: 'artifacts' })}>
                 <button
                   ref={artifactsButtonRef}
@@ -5349,7 +5349,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   skip={waiting && unanswered.length > 0 ? { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen } : null}
                 />
               )}
-              {/* The agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
+              {/* A plan waiting for Start (plan/PlanWaiting.tsx), then the agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}<PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
               {stepLists.length > 0 && (
                 <StepsButton
                   lists={stepLists}

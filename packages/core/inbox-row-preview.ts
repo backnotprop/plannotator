@@ -15,7 +15,7 @@
 import { answerWords, cleanInline, cutAtWord, firstWords, replyWords } from './inbox-folding';
 import type { InboxMessage, InboxQuestion } from './inbox-types';
 import { skillReactionText } from './inbox-skill-reaction';
-import { parseInboxPlanBlock } from './inbox-plan-block';
+import { inboxPlanDidWords, parseInboxPlanBlock } from './inbox-plan-block';
 
 /** The longest the row's line is (characters, before its "…"): two lines of a three-line row, one wide row. */
 export const INBOX_ROW_PREVIEW_MAX = 160;
@@ -43,7 +43,7 @@ function filesLine(names: readonly string[]): string {
 }
 
 export interface InboxRowPreviewInput {
-  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask' | 'skill_reaction'>;
+  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask' | 'skill_reaction' | 'plan_result'>;
   /** `inboxRowPreviewWords(message)`, when the caller keeps it. */
   words?: string;
   /** An agent message's own questions and action items. */
@@ -64,6 +64,9 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
     // A Re-ask note: what the person did (the thread's folded line says it the same way).
     const reasked = message.reask?.length ?? 0;
     if (reasked > 0) return `You: ${reasked === 1 ? 'Asked to re-ask the open question' : `Asked to re-ask ${reasked} open questions in one message`}`;
+    // A plan card's Start or Send back: "You started the plan" (never the lead line the agent reads).
+    const planDid = inboxPlanDidWords(message);
+    if (planDid) return `You ${planDid.charAt(0).toLowerCase()}${planDid.slice(1)}`;
     const words = wordsOf();
     if (words) return cut(`You: ${words}`);
     const answers = (input.answered ?? []).filter((q) => q.answer !== null && q.kind !== 'action');
