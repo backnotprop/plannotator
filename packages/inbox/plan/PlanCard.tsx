@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { PageFrame, previewOf } from '../components/ArtifactsView';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { inboxPlanStates, parseInboxPlanBlock, type InboxPlanState, type ParsedInboxPlan } from '@plannotator/core/inbox-actions';
@@ -154,7 +155,7 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
             <div className="ib-sp-foot ib-pc-foot annotation-exclude" data-plan-foot="send_back">
               <span className="ib-pc-hint ib-pc-where" data-plan-comments="">
                 <Icon name="comment" size={14} />
-                {planCommentWords(places, fullId, nameOf)}
+                <span className="ib-pc-where-w">{planCommentWords(places, fullId, nameOf)}</span>
               </span>
               <button type="button" className="ib-btn ib-ghost" disabled={busy} onClick={() => void press(() => share!.sendWith(message.id, 'start_anyway'), true)} data-plan-start-anyway="">
                 Start anyway
@@ -188,7 +189,7 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
                 </span>
                 <div className="ib-pc-body" onClick={folds && !open ? (event) => openOnClick(event, () => toggleStep(i)) : undefined}>
                   <div className="ib-pc-title" dir="auto">
-                    {step.title}
+                    {titleParts(step.title)}
                   </div>
                   {shown && <StepDetail markdown={shown} oneLine={!open} />}
                 </div>
@@ -217,6 +218,28 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
       </PlanCardFrame>
     </div>
   );
+}
+
+/** A step's title as written: its `code` spans drawn as code, the rest as plain words. */
+function titleParts(title: string): React.ReactNode[] {
+  return title.split(/(`[^`]+`)/).map((part, i) => (/^`[^`]+`$/.test(part) ? <code key={i}>{part.slice(1, -1)}</code> : part));
+}
+
+/** An html file's tile: its page drawn small, as the Artifacts page draws it (no script, no pointer); its kind icon until read or when it cannot be. */
+function HtmlThumb({ file }: { file: InboxAttachmentState }) {
+  const source = useInboxFileSource();
+  const [html, setHtml] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    previewOf(source, file).then(
+      (preview) => !cancelled && setHtml(preview.html ?? preview.text),
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [source, file]);
+  return html ? <PageFrame html={html} /> : <Icon name={iconOf(file)} size={16} />;
 }
 
 /** A click on a folded step opens it, unless it ended a selection of its words (a comment starts that way) or hit a link. */
@@ -288,6 +311,7 @@ function PlanTiles({ files, fullId, counts, openId, onOpen }: { files: readonly 
         const countWords = count > 0 ? `${count} ${count === 1 ? 'comment' : 'comments'}` : '';
         const line = countWords ? `${base}${full ? ' · ' : ', '}${countWords}` : base;
         const image = readInboxAttachmentKind(file.kind) === 'image';
+        const html = !full && readInboxAttachmentKind(file.kind) === 'html';
         return (
           <button
             key={file.id}
@@ -301,8 +325,8 @@ function PlanTiles({ files, fullId, counts, openId, onOpen }: { files: readonly 
             data-plan-full={full ? '' : undefined}
             data-plan-commented={count > 0 ? '' : undefined}
           >
-            <span className={image ? 'ib-pc-fi ib-pc-thumb' : 'ib-pc-fi'} aria-hidden="true">
-              {full ? <PlanBookGlyph /> : image ? <img src={drawnImageUrl(source.imageUrl(file, readableVersion(file)), file.width, TILE_IMAGE_WIDTH)} alt="" loading="lazy" draggable={false} /> : <Icon name={iconOf(file)} size={16} />}
+            <span className={image || html ? 'ib-pc-fi ib-pc-thumb' : 'ib-pc-fi'} aria-hidden="true">
+              {full ? <PlanBookGlyph /> : image ? <img src={drawnImageUrl(source.imageUrl(file, readableVersion(file)), file.width, TILE_IMAGE_WIDTH)} alt="" loading="lazy" draggable={false} /> : html ? <HtmlThumb file={file} /> : <Icon name={iconOf(file)} size={16} />}
             </span>
             <span className="ib-pc-ft">
               <FileName name={file.name} className="ib-pc-fn" />

@@ -51,6 +51,11 @@ export interface InboxPlanStep {
   caption?: string;
 }
 
+/** The checklist line Start writes for a step: its title's `code` marks dropped (the checklist is plain words), cut to the checklist's length. */
+export function inboxPlanChecklistLine(title: string, max: number): string {
+  return cutText(title.replace(/`([^`]+)`/g, "$1"), max);
+}
+
 /** A step detail line that says the step needs the person: drawn as the amber "Needs you" (display only). */
 export const INBOX_PLAN_NEEDS_YOU_RE = /^\s*needs you:\s*(.*)$/i;
 

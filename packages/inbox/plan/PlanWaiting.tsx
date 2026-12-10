@@ -47,7 +47,11 @@ export function PlanWaitingChip({ messages, closed, onJump }: { messages: readon
       }}
     >
       <PlanBookGlyph size={15} />
-      <span>{PLAN_WAITING_WORDS}</span>
+      {/* A phone's foot keeps one row: "Plan" there, the whole words in its name. */}
+      <span aria-hidden="true" className="ib-pc-chip-short">
+        Plan
+      </span>
+      <span className="ib-pc-chip-long">{PLAN_WAITING_WORDS}</span>
     </button>
   );
 }

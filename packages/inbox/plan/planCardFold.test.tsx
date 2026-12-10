@@ -13,8 +13,8 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
-import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { inboxPlanChecklistLine, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
+import { INBOX_STEP_TEXT_MAX, type InboxMessageWire, type InboxProject, type InboxThread } from '@plannotator/core/inbox-types';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -164,7 +164,8 @@ test.skipIf(!hasDom)('c2: version 1 folds to its line, opens, and folds back; fo
 test.skipIf(!hasDom)('the foot says "Plan waiting on you" while the plan waits, and a press lands focus on the card', async () => {
   await draw(pane([ROOT, agent(PLAN_ID)]));
   const chip = document.querySelector<HTMLButtonElement>('[data-plan-waiting]')!;
-  expect(text(chip)).toBe('Plan waiting on you');
+  expect(text(chip.querySelector('.ib-pc-chip-long'))).toBe('Plan waiting on you');
+  expect(text(chip.querySelector('[aria-hidden="true"].ib-pc-chip-short'))).toBe('Plan');
   await act(async () => chip.click());
   await settle();
   expectFocusOn(card()!.querySelector('[data-plan-card-focus]'), 'the plan card after the foot chip');
@@ -188,7 +189,7 @@ test.skipIf(!hasDom)("Only questions lists the waiting plan with Open, which lan
 
 test.skipIf(!hasDom)('after Start: each step carries its checklist mark, done steps dim, the band names the next step; a changed checklist shows none', async () => {
   const plan = parseInboxPlanBlock(BIG)!;
-  const steps = (statuses: string[], titles = plan.steps.map((s) => s.title)) => [{ agent: AUTHOR, steps: titles.map((step, i) => ({ step, status: statuses[i] ?? 'todo', note: null, at: AT })) }];
+  const steps = (statuses: string[], titles = plan.steps.map((s) => inboxPlanChecklistLine(s.title, INBOX_STEP_TEXT_MAX))) => [{ agent: AUTHOR, steps: titles.map((step, i) => ({ step, status: statuses[i] ?? 'todo', note: null, at: AT })) }];
   const state = { message_id: PLAN_ID, version: 1, state: 'started' as const, result: { message_id: PLAN_ID, outcome: 'start' as const, version: 1, comments: 0, checklist: true, at: '2026-12-10T20:52:00.000Z' }, replied: true };
   const share = (lists: unknown) => ({ messages: [], files: [], records: [], steps: lists, openId: null, open: () => {}, start: async () => {}, sendWith: async () => {}, change: () => {} }) as never;
   await draw(<PlanCard message={agent(PLAN_ID)} plan={plan} state={state} share={share(steps(['done', 'done', 'done', 'doing']))} live />);

@@ -3,9 +3,8 @@
  * where the person's comments waiting for a Send sit ("2 on the full plan · 1 on step 3"), and which foot it shows.
  */
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
-import { INBOX_PLAN_NEEDS_YOU_RE, parseInboxPlanBlock, type InboxPlanState, type ParsedInboxPlan } from '@plannotator/core/inbox-actions';
+import { INBOX_PLAN_NEEDS_YOU_RE, inboxPlanChecklistLine, parseInboxPlanBlock, type InboxPlanState, type ParsedInboxPlan } from '@plannotator/core/inbox-actions';
 import { INBOX_STEP_TEXT_MAX, type InboxStepStatus } from '@plannotator/core/inbox-types';
-import { cutText } from '@plannotator/core/inbox-questions';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -110,7 +109,7 @@ const sameStep = (a: string, b: string) => flat(a) === flat(b);
 export function planProgressOf(plan: ParsedInboxPlan, author: { host?: string | null; session?: string | null }, lists: readonly PlanChecklistLike[]): InboxStepStatus[] | null {
   const list = lists.find((l) => (l.agent.session ?? null) === (author.session ?? null) && (l.agent.host ?? null) === (author.host ?? null));
   if (!list || list.steps.length !== plan.steps.length) return null;
-  if (!list.steps.every((s, i) => sameStep(s.step, cutText(plan.steps[i]!.title, INBOX_STEP_TEXT_MAX)))) return null;
+  if (!list.steps.every((s, i) => sameStep(s.step, inboxPlanChecklistLine(plan.steps[i]!.title, INBOX_STEP_TEXT_MAX)))) return null;
   return list.steps.map((s) => s.status);
 }
 

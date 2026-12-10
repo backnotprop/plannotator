@@ -5305,7 +5305,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               {/* 👍 Looks good beside Reply: sent to the agent after the Undo window; hidden while a question waits.
                   Before the checklist: the actions first, the status after. */}
               {/* With its tray of reactions (approval "inbox-reaction-tray"): one click still marks it Looks good. */}
-              {ackOffered && !waiting && !draftKept && (
+              {ackOffered && !waiting && !planWaiting && !draftKept && (
                 <ReactionTray
                   messageId={ackTarget!.id}
                   agent={messageAuthorName(ackTarget!)}

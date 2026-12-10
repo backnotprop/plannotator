@@ -10,6 +10,7 @@
 import {
   INBOX_PLAN_OUTCOMES,
   INBOX_PLAN_REFUSALS,
+  inboxPlanChecklistLine,
   inboxPlanReplyLead,
   inboxPlanStates,
   parseInboxPlanBlock,
@@ -17,7 +18,6 @@ import {
   type InboxPlanResult,
 } from "@plannotator/core/inbox-actions";
 import { INBOX_STEP_TEXT_MAX, isInboxNote, type InboxMessage, type InboxSteps } from "@plannotator/core/inbox-types";
-import { cutText } from "@plannotator/core/inbox-questions";
 import { InboxError } from "./schema";
 
 /** What the Send writes for a plan: the reply's `plan_result`, its lead line, and (Start) the checklist to set. */
@@ -30,7 +30,7 @@ export interface PlannedPlanReply {
 
 /** The plan's steps as checklist lines (the checklist's own length). */
 export function planChecklistSteps(titles: readonly string[]): string[] {
-  return titles.map((title) => cutText(title, INBOX_STEP_TEXT_MAX));
+  return titles.map((title) => inboxPlanChecklistLine(title, INBOX_STEP_TEXT_MAX));
 }
 
 /**

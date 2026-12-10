@@ -6,8 +6,8 @@
  * - the foot's places: "2 on the full plan · 1 on step 3 · 1 on architecture.svg" in that order, a file by its name.
  */
 import { expect, test } from 'bun:test';
-import { parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
-import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
+import { inboxPlanChecklistLine, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
+import { INBOX_STEP_TEXT_MAX, type InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { planCommentPlaces, planCommentWords, planDetailParts, planFoldOf, planProgressOf, planProgressWords } from './planModel';
 
 const plan = (lines: string[]) => parseInboxPlanBlock([':::plan', 'The plan.', ...lines, ':::'].join('\n'))!;
@@ -38,6 +38,14 @@ test('after Start: each step reads its checklist status by order; the band says 
   expect(progress?.slice(0, 4)).toEqual(['done', 'done', 'dropped', 'doing']);
   expect(planProgressWords(progress)).toBe(' · step 4 of 9');
   expect(planProgressWords(titles.map(() => 'done' as const))).toBe(' · done');
+});
+
+test('a title with `code` is written to the checklist as plain words, and the card still matches it', () => {
+  const coded = plan(['1. Add the `webauthn_credentials` table', '2. Roll out behind `passkeys_enabled`: 5%']);
+  // The line Start writes (shared plan-reply.ts planChecklistSteps maps each title through this).
+  const lines = coded.steps.map((s) => inboxPlanChecklistLine(s.title, INBOX_STEP_TEXT_MAX));
+  expect(lines).toEqual(['Add the webauthn_credentials table', 'Roll out behind passkeys_enabled: 5%']);
+  expect(planProgressOf(coded, AUTHOR, [list(lines, ['done', 'doing'])])).toEqual(['done', 'doing']);
 });
 
 test('no marks once the checklist is no longer the plan one to one, or it belongs to another session', () => {
