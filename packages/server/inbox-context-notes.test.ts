@@ -10,6 +10,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as z from "zod";
 import { FIXTURE_PATCH_TS_JSON, FIXTURE_V1_LOCAL } from "@plannotator/core/guide-format-fixtures";
 import { buildGuideSnapshot } from "@plannotator/core/guide-format";
 import { INBOX_GUIDE_FIELD_DESCRIPTION, INBOX_GUIDE_FIELD_DESCRIPTION_WITH_NOTES, INBOX_NOTE_BLOCK_LINE, INBOX_REVIEW_NOTES_RULE } from "@plannotator/core/inbox-review";
@@ -106,12 +107,17 @@ describe("submit_guide: the guide author's notes", () => {
 });
 
 describe("the words that tell an agent about notes ride the Code review switch", () => {
-  type Registered = Record<string, { description?: string; inputSchema?: { shape?: Record<string, { description?: string }> }; handler?: (input: unknown, ctx: unknown) => Promise<unknown> }>;
+  type Registered = Record<string, { description?: string; inputSchema?: z.ZodType; handler?: (input: unknown, ctx: unknown) => Promise<unknown> }>;
   const tools = (codeReview: boolean): Registered => {
     const server = createInboxMcpServer({ codeReviewOn: () => codeReview } as unknown as InboxMcpContext);
     return (server as unknown as { _registeredTools: Registered })._registeredTools;
   };
-  const field = (registered: Registered, tool: string, name: string) => registered[tool]?.inputSchema?.shape?.[name]?.description ?? "";
+  // A field's words as `tools/list` serves them (the schema's input side), not the zod shape the tool was built from.
+  const field = (registered: Registered, tool: string, name: string) => {
+    const schema = registered[tool]?.inputSchema;
+    const listed = schema ? (z.toJSONSchema(schema, { io: "input" }).properties?.[name] as { description?: string } | undefined) : undefined;
+    return listed?.description ?? "";
+  };
   const brief = async (codeReview: boolean) => JSON.stringify(await tools(codeReview).get_guide_brief!.handler!({}, {}));
 
   test("send_message's body names the `:::note` block only while Code review is on", () => {

@@ -73,6 +73,7 @@ import {
   type ListFilter,
 } from '../listFilter';
 import { menuCounts, type MenuCounts } from '../listFilterCounts';
+import { useSuperOn } from '../super/superOn';
 
 /** The header's icon: three lines narrowing (Lucide's `list-filter`, ISC; the owner's pick on #2921, 2026-11-08). */
 export function FilterGlyph({ size }: { size: number }) {
@@ -136,7 +137,9 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const isRoutine = routineThreads.state === 'ready' ? routineThreads.test : null;
   const routinesOn = routineThreads.state !== 'off';
   const liveTags = host?.tags ?? null;
-  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn), liveTags), [source.filter, scoped, tagScoped, routinesOn, liveTags]);
+  // Super threads: a saved pick steps aside until the switch reads on, then applies (no reload).
+  const superOn = useSuperOn();
+  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn, superOn), liveTags), [source.filter, scoped, tagScoped, routinesOn, superOn, liveTags]);
   // A row's tags as the Tag group reads them: its own and its project's (projectTags.ts).
   const tagsOf = host?.filterTags ?? host?.rowTags;
   const routineTest = isRoutine ?? undefined;

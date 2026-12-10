@@ -9,6 +9,7 @@ import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
 import { Tip } from './Tip';
+import { OwnRunLine } from './OwnRunLine';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
 
@@ -50,7 +51,12 @@ const STOP_TIP = 'Stops the session. Commands it started in the background keep 
  * network) and keeps the message, with Try again (and Copy clone command, or Change the URL); a cancelled one says
  * nothing was kept; a repo that brings hooks, MCP servers or settings waits for Trust and start.
  */
-export function RunLine({
+export function RunLine(props: Parameters<typeof AgentRunLine>[0]) {
+  // Started by the person's own start command (config.json `inboxStarts`): its own short line (OwnRunLine.tsx).
+  return props.run.own ? <OwnRunLine run={props.run} own={props.run.own} machine={props.machine ?? null} onChanged={props.onChanged} /> : <AgentRunLine {...props} />;
+}
+
+function AgentRunLine({
   run,
   canOpen,
   canReaddress = false,

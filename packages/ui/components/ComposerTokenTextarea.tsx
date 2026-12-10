@@ -29,6 +29,14 @@ export const COMPOSER_TEXT_CLASSES = 'w-full bg-transparent text-sm px-1 py-0.5'
  */
 const KEEP_TEXT_CHILD_EMPTY = '';
 
+/**
+ * With `dir="auto"`, on the textarea and on its mirror alike: each line takes its own direction from its first
+ * letter (a Hebrew or Arabic line from the right, an English line from the left), and both boxes lay the words out
+ * the same way, so a token's highlight stays on its word. English text lays out as before. A class, not a style
+ * attribute: the mirror carries no `style` unless it has to (the gutter sync below writes there).
+ */
+const LINE_DIRECTION = '[unicode-bidi:plaintext]';
+
 /** Per-composer memo for the overlay gutter sync below. */
 interface OverlayGutterState {
   /** The overlay the applied value belongs to (a remount invalidates it). */
@@ -372,7 +380,8 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         onKeyDown={onKeyDown}
         onSelect={onSelectCaret}
         placeholder={placeholder}
-        className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none ${sizeClassName}${extra(inputClassName)}`}
+        className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none ${LINE_DIRECTION} ${sizeClassName}${extra(inputClassName)}`}
+        dir="auto"
         style={{ fieldSizing: 'content' } as React.CSSProperties}
       />
     );
@@ -429,7 +438,9 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         // mentions-only overlay is found by its mirror attribute below.
         data-skill-ref-overlay={skillReferences ? 'true' : undefined}
         data-pn-mobile-editable-mirror="true"
-        className={`${textClassName} ${sizeClassName} pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words${extra(mirrorClassName)}`}
+        className={`${textClassName} ${sizeClassName} pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words ${LINE_DIRECTION}${extra(mirrorClassName)}`}
+        // The same direction rules as the textarea's, so a highlight stays on its word in a Hebrew or Arabic line.
+        dir="auto"
         style={composing ? { visibility: 'hidden' } : undefined}
       >
         {segments}
@@ -456,7 +467,8 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         placeholder={placeholder}
         className={`${textClassName} placeholder:text-muted-foreground resize-none focus:outline-none relative pn-ref-input ${
           composing ? 'pn-ref-composing' : ''
-        } ${sizeClassName}${extra(inputClassName)}`}
+        } ${LINE_DIRECTION} ${sizeClassName}${extra(inputClassName)}`}
+        dir="auto"
         style={{ fieldSizing: 'content' } as React.CSSProperties}
       />
     </div>
