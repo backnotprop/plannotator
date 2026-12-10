@@ -5105,7 +5105,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   </div>
                 )}
                 <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />
-                {/* Once the line says it was delivered, an earlier press's refusal no longer holds. */}
                 {message === last && delivered?.state !== 'delivered' && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {message === last && savedFor && delivered && (
                   <SavedLine
