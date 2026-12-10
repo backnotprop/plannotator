@@ -54,7 +54,9 @@ export type ComposioErrorCode =
   | "invalid_toolkit"
   | "not_connected"
   | "connection_expired"
-  | "execute_failed";
+  | "execute_failed"
+  | "inactive"
+  | "stale";
 
 export interface ComposioRawTriggerLog {
   id: string;
@@ -75,7 +77,10 @@ export interface ComposioTriggerLogsResult {
   ok: boolean;
   items: ComposioRawTriggerLog[];
   nextCursor?: string;
+  /** True when the safety page cap was reached with a full page and another cursor still remaining. */
+  truncated?: boolean;
   pollIntervalSeconds: number;
+  httpStatus?: number;
   unauthorized?: boolean;
   quotaExceeded?: boolean;
   rateLimited?: boolean;
@@ -87,6 +92,7 @@ export interface ComposioTriggerLogsResult {
 export interface ComposioCallResult<T> {
   ok: boolean;
   data?: T;
+  httpStatus?: number;
   unauthorized?: boolean;
   quotaExceeded?: boolean;
   rateLimited?: boolean;
@@ -102,11 +108,19 @@ interface TriggerInstanceBinding {
   connected_account_id: string;
 }
 
+export interface ComposioBacklogCursor {
+  cursor: string;
+  high_water_iso: string;
+  /** The `from` in force when the drain began: older items are dropped and end the drain. Absent in older state files. */
+  floor_ms?: number;
+}
+
 interface PersistedComposioState {
   user_id: string;
   trigger_instances: Record<string, TriggerInstanceBinding[]>;
   pending_delete_trigger_ids: string[];
   seen_log_ids: string[];
+  backlog_cursor?: ComposioBacklogCursor | null;
 }
 
 export const DEFAULT_COMPOSIO_API_BASE = "https://backend.composio.dev";
@@ -121,8 +135,8 @@ const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_LOGO_BYTES = 64 * 1024;
 const MAX_CONFIG_FIELDS = 20;
 const MAX_SCOPE_OPTIONS = 100;
-const MAX_LOG_PAGES = 3;
-const MAX_SEEN_LOG_IDS = 500;
+const MAX_LOG_PAGES = 10;
+const MAX_SEEN_LOG_IDS = 1_000;
 const MIN_RETRY_AFTER_SECONDS = 5;
 const MAX_RETRY_AFTER_SECONDS = 3_600;
 const TITLE_MAX = 160;
@@ -160,11 +174,20 @@ const AUTOMATED_GMAIL_LABELS: ReadonlySet<string> = new Set([
 
 /**
  * Escape untrusted external text so it can NEVER inject markdown images, links, HTML,
- * code fences (`~~~`, ```` ``` ````), or Plannotator live blocks (`:::question`, `:::action`, `:::run`, `:::secret`).
+ * inline math, code fences (`~~~`, ```` ``` ````), or Plannotator live blocks (`:::question`, `:::action`, `:::run`, `:::secret`).
+ *
+ * Only backslash-escapes characters that `InlineMarkdown` unescapes (`\\*_`[]~!.#>+-|{}$&`),
+ * leaving single `:` plain (breaking 3+ colon runs with U+200B so `TypeError:` has no stray `\:`
+ * while `:::` never opens a live block), leaving `(` / `)` plain (so `\( ... \)` never triggers
+ * inline math), and encoding `<` as `&lt;`.
  */
 export function escapeComposioMarkdown(input: string, maxLen = TITLE_MAX): string {
   const plain = sanitizePlainText(input, maxLen);
-  return plain.replace(/([\\`*_{}[\]()#+\-.!<>|:~])/g, "\\$1");
+  return plain
+    .replace(/([\\*_`[\]~!.#>+\-|{}$&])/g, "\\$1")
+    .replace(/</g, "&lt;")
+    .replace(/:{3,}/g, (run) => run.split("").join("\u200b"))
+    .replace(/:\/\//g, ":\u200b//");
 }
 
 /** Map any Composio toolkit slug to a first-class `InboxSuperSource` or `"composio"`. */
@@ -210,6 +233,19 @@ export function safeExternalUrl(raw: unknown): string | undefined {
     if (parsed.protocol !== "https:") return undefined;
     if (!parsed.hostname) return undefined;
     return trimmed.replace(/[\x00-\x1f\x7f\s()<>]/g, (ch) => encodeURIComponent(ch));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Validate a Composio toolkit logo URL strictly to `https://` on Composio's own hosts (`composio.dev`, `*.composio.dev`). */
+export function safeComposioLogoUrl(raw: unknown): string | undefined {
+  const safe = safeExternalUrl(raw);
+  if (!safe) return undefined;
+  try {
+    const host = new URL(safe).hostname.toLowerCase();
+    if (host === "composio.dev" || host.endsWith(".composio.dev")) return safe;
+    return undefined;
   } catch {
     return undefined;
   }
@@ -1648,6 +1684,18 @@ export function createComposioClient(options: {
             seen_log_ids: Array.isArray(parsed.seen_log_ids)
               ? parsed.seen_log_ids.filter((id): id is string => typeof id === "string").slice(-MAX_SEEN_LOG_IDS)
               : [],
+            backlog_cursor:
+              parsed.backlog_cursor &&
+              typeof parsed.backlog_cursor === "object" &&
+              typeof parsed.backlog_cursor.cursor === "string" &&
+              parsed.backlog_cursor.cursor.trim() &&
+              typeof parsed.backlog_cursor.high_water_iso === "string"
+                ? {
+                    cursor: parsed.backlog_cursor.cursor.trim(),
+                    high_water_iso: parsed.backlog_cursor.high_water_iso,
+                    ...(Number.isFinite(parsed.backlog_cursor.floor_ms) ? { floor_ms: parsed.backlog_cursor.floor_ms } : {}),
+                  }
+                : null,
           };
           return persisted;
         }
@@ -1783,6 +1831,7 @@ export function createComposioClient(options: {
       if (res.status === 401) {
         return {
           ok: false,
+          httpStatus: res.status,
           unauthorized: true,
           errorCode: "key_rejected",
           error: "Composio API key was rejected (401). Check or replace your key.",
@@ -1791,6 +1840,7 @@ export function createComposioClient(options: {
       if (res.status === 402 || (res.status === 403 && /quota|limit|plan|billing|credits/i.test(errMsg))) {
         return {
           ok: false,
+          httpStatus: res.status,
           quotaExceeded: true,
           errorCode: "quota_exceeded",
           error: "Composio usage limit reached. Check your Composio plan or billing.",
@@ -1800,6 +1850,7 @@ export function createComposioClient(options: {
         const retryAfterSeconds = clampRetryAfterSeconds(res.headers.get("Retry-After"), 60);
         return {
           ok: false,
+          httpStatus: res.status,
           rateLimited: true,
           retryAfterSeconds,
           errorCode: "rate_limited",
@@ -1809,12 +1860,14 @@ export function createComposioClient(options: {
       if (res.status === 403) {
         return {
           ok: false,
+          httpStatus: res.status,
           errorCode: "forbidden",
           error: "Composio denied access (403). Check your project permissions.",
         };
       }
       return {
         ok: false,
+        httpStatus: res.status,
         errorCode: "http_error",
         error: errMsg
           ? `Composio returned HTTP ${res.status}: ${sanitizePlainText(errMsg, 140)}`
@@ -2301,11 +2354,39 @@ export function createComposioClient(options: {
     trigger: InboxSuperComposioTrigger,
     connectedAccountId: string,
     force = false,
+    /** "inactive": deleted or switched off; "stale": its trigger config changed. Either drops this upsert's bindings. */
+    threadState?: () => "current" | "inactive" | "stale",
   ): Promise<ComposioCallResult<TriggerInstanceBinding[]>> => {
     const st = loadState();
     const existing = st.trigger_instances[superThreadId] ?? [];
     const existingBySlug = new Map(existing.map((b) => [b.trigger_slug.toLowerCase(), b]));
     const nextBindings: TriggerInstanceBinding[] = [];
+    const newlyCreatedIds: string[] = [];
+    const gone = (): "inactive" | "stale" | null => {
+      const state = threadState?.() ?? "current";
+      return state === "current" ? null : state;
+    };
+
+    /** Saves partial bindings; returns why it saved none when the thread is gone. */
+    const persistBindings = async (bindings: TriggerInstanceBinding[]): Promise<"inactive" | "stale" | null> => {
+      const why = gone();
+      if (why) {
+        // Thread was deleted, switched off or edited while upserts were in flight: queue newly created triggers for cleanup.
+        if (newlyCreatedIds.length > 0) await queueTriggerDeletes(newlyCreatedIds, superThreadId);
+        return why;
+      }
+      if (bindings.length === 0) return null;
+      const current = st.trigger_instances[superThreadId] ?? [];
+      const bySlug = new Map<string, TriggerInstanceBinding>();
+      for (const b of current) bySlug.set(b.trigger_slug.toLowerCase(), b);
+      for (const b of bindings) bySlug.set(b.trigger_slug.toLowerCase(), b);
+      const merged = [...bySlug.values()];
+      const activeIds = new Set(merged.map((b) => b.trigger_id));
+      st.pending_delete_trigger_ids = st.pending_delete_trigger_ids.filter((id) => !activeIds.has(id));
+      st.trigger_instances[superThreadId] = merged;
+      saveState();
+      return null;
+    };
 
     for (const slug of trigger.triggers) {
       const prev = existingBySlug.get(slug.toLowerCase());
@@ -2318,16 +2399,24 @@ export function createComposioClient(options: {
         trigger_config: trigger.config ?? {},
         user_id: st.user_id,
       });
-      if (!res.ok) return res as ComposioCallResult<TriggerInstanceBinding[]>;
+      if (!res.ok) {
+        // Save any triggers already created before failing so nothing is orphaned at Composio.
+        const why = await persistBindings(nextBindings);
+        if (why) return { ok: false, errorCode: why };
+        return res as ComposioCallResult<TriggerInstanceBinding[]>;
+      }
       const root = asObj(res.data);
       const triggerId = firstStr(root.trigger_id, root.triggerId, root.id, asObj(root.data).trigger_id);
       if (!triggerId) {
+        const why = await persistBindings(nextBindings);
+        if (why) return { ok: false, errorCode: why };
         return {
           ok: false,
           errorCode: "bad_shape",
           error: `Composio did not return a trigger id when subscribing to ${slug}.`,
         };
       }
+      newlyCreatedIds.push(triggerId);
       nextBindings.push({
         trigger_slug: slug,
         trigger_id: triggerId,
@@ -2336,6 +2425,11 @@ export function createComposioClient(options: {
       });
     }
 
+    const goneNow = gone();
+    if (goneNow) {
+      if (newlyCreatedIds.length > 0) await queueTriggerDeletes(newlyCreatedIds, superThreadId);
+      return { ok: false, errorCode: goneNow };
+    }
     const activeIds = new Set(nextBindings.map((b) => b.trigger_id));
     const replacedIds = existing
       .map((b) => b.trigger_id)
@@ -2379,7 +2473,8 @@ export function createComposioClient(options: {
       const catalog = await listToolkits({ q: slug, limit: 20, activeToolkits: new Set() });
       if (catalog.ok && catalog.data) logoUrl = catalog.data.find((tk) => tk.slug === slug)?.logo;
     }
-    const safeUrl = safeExternalUrl(logoUrl);
+    // Strictly restrict logo fetches to Composio's own hosts (`composio.dev`, `*.composio.dev`).
+    const safeUrl = safeComposioLogoUrl(logoUrl);
     if (!safeUrl) return null;
 
     const controller = new AbortController();
@@ -2432,16 +2527,19 @@ export function createComposioClient(options: {
     limit?: number;
     maxPages?: number;
     requestedPollSeconds?: number;
+    /** Drop items older than this and stop paging at the first page that reaches below it. */
+    floorMs?: number;
   }): Promise<ComposioTriggerLogsResult> => {
     const pollIntervalSeconds = computeComposioPollSeconds(params.requestedPollSeconds);
     const maxPages = Math.max(1, Math.min(MAX_LOG_PAGES, params.maxPages ?? MAX_LOG_PAGES));
-    const pageLimit = Math.max(1, Math.min(100, params.limit ?? 50));
+    const pageLimit = Math.max(1, Math.min(100, params.limit ?? 100));
     const userId = loadState().user_id;
 
     const collected: ComposioRawTriggerLog[] = [];
     const pageSeenIds = new Set<string>();
     let cursor = params.cursor;
     let lastNextCursor: string | undefined;
+    let truncated = false;
 
     for (let page = 0; page < maxPages; page++) {
       const body: Record<string, unknown> = {
@@ -2463,6 +2561,7 @@ export function createComposioClient(options: {
           quotaExceeded: res.quotaExceeded,
           rateLimited: res.rateLimited,
           retryAfterSeconds: res.retryAfterSeconds,
+          httpStatus: res.httpStatus,
           errorCode: res.errorCode,
           error: res.error,
         };
@@ -2479,25 +2578,38 @@ export function createComposioClient(options: {
         };
       }
 
+      const floor = params.floorMs;
+      let belowFloor = false;
       for (const item of parsed.items) {
+        if (floor !== undefined && Date.parse(item.timestamp) < floor) {
+          belowFloor = true;
+          continue;
+        }
         if (pageSeenIds.has(item.id)) continue;
         pageSeenIds.add(item.id);
         collected.push(item);
       }
 
-      // Stop paging on a short page or when no new cursor is returned (keeps normal polls to 1 call).
+      // Stop paging on a short page, when no new cursor is returned (keeps normal polls to 1 call), or once a
+      // page reaches below the floor; keep paging across full pages even if a page contained already-seen overlap items.
+      if (belowFloor) {
+        lastNextCursor = undefined;
+        break;
+      }
       if (parsed.items.length < pageLimit || !parsed.nextCursor || parsed.nextCursor === cursor) {
         lastNextCursor = parsed.nextCursor;
         break;
       }
       cursor = parsed.nextCursor;
       lastNextCursor = parsed.nextCursor;
+      if (page === maxPages - 1) truncated = true;
     }
 
     return {
       ok: true,
       items: collected,
       nextCursor: lastNextCursor,
+      ...(truncated ? { truncated: true } : {}),
       pollIntervalSeconds,
     };
   };
@@ -2506,6 +2618,21 @@ export function createComposioClient(options: {
     userId: () => loadState().user_id,
     pendingDeleteTriggerIds: () => [...loadState().pending_delete_trigger_ids],
     seenLogIds: () => new Set(loadState().seen_log_ids),
+    backlogCursor: (): ComposioBacklogCursor | null => {
+      const b = loadState().backlog_cursor;
+      return b ? { ...b } : null;
+    },
+    setBacklogCursor(backlog: ComposioBacklogCursor | null): void {
+      const st = loadState();
+      st.backlog_cursor = backlog
+        ? {
+            cursor: backlog.cursor,
+            high_water_iso: backlog.high_water_iso,
+            ...(Number.isFinite(backlog.floor_ms) ? { floor_ms: backlog.floor_ms } : {}),
+          }
+        : null;
+      saveState();
+    },
     markLogIdsSeen(ids: readonly string[]): void {
       if (ids.length === 0) return;
       const st = loadState();

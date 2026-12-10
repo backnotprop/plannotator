@@ -379,6 +379,26 @@ describe("Composio security: live-block injection prevention & user isolation", 
         expect(line.startsWith("~~~")).toBe(false);
       }
     }
+
+    // Normal colons, parentheses, and `<` in titles (e.g. Sentry `TypeError: upload.retry is not a function`)
+    // must NOT emit stray backslashes (`\:`, `\<`, `\(`) that InlineMarkdown leaves visible.
+    const sentryEv = normalizeComposioEvent({
+      id: "sentry_clean_1",
+      trigger_slug: "SENTRY_NEW_ISSUE",
+      toolkit_slug: "sentry",
+      timestamp: "2026-12-09T18:00:00Z",
+      payload: {
+        id: "iss_1",
+        title: "TypeError: upload.retry is not a function (harbor-web) <anonymous> http://localhost:8080/x",
+        url: "https://sentry.io/issues/1",
+      },
+    });
+    expect(sentryEv.body).not.toContain("\\:");
+    expect(sentryEv.body).not.toContain("\\(");
+    expect(sentryEv.body).not.toContain("\\<");
+    expect(sentryEv.body).not.toContain("http://localhost");
+    expect(sentryEv.body).toContain("http:\u200b//localhost:8080/x");
+    expect(sentryEv.body).toContain("TypeError: upload\\.retry is not a function (harbor\\-web) &lt;anonymous\\>");
   });
 
   test("strictly isolates events to this computer's user_id / active connected_account_id and filters polished apps", () => {
@@ -1023,6 +1043,379 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
     await fetch(`${srv.url}/api/inbox/super/sources/composio/status?fresh=1`);
     await new Promise((r) => setTimeout(r, 30));
     expect(deletedIds).toContain("ti_slack_retry");
+  });
+
+  test("post-merge polish: holds cursor on partial upsert failure, saves partial trigger upserts, pages past 150-event bursts, and restricts logo hosts to composio.dev", async () => {
+    const dir = makeTempDir();
+    const vault = memoryVault("keychain");
+    const keyStore = createComposioKeyStore({ dataDir: dir, vault });
+    await keyStore.save("cmp_polish_123456");
+
+    let upsertStep = 0;
+    const deletedIds: string[] = [];
+    let logoFetchedFromExternal = false;
+    let pageCalls = 0;
+
+    const fakeFetch: ComposioFetch = async (url, init) => {
+      if (url.includes("/api/v3/toolkits")) {
+        return jsonResponse({
+          items: [
+            { slug: "goodapp", name: "Good", meta: { triggers_count: 1, logo: "https://logos.composio.dev/api/goodapp" } },
+            { slug: "foreign", name: "Foreign", meta: { triggers_count: 1, logo: "https://evil.example/logo.png" } },
+          ],
+        });
+      }
+      if (url === "https://logos.composio.dev/api/goodapp") {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      if (url === "https://evil.example/logo.png") {
+        logoFetchedFromExternal = true;
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        upsertStep += 1;
+        if (upsertStep === 1) return jsonResponse({ trigger_id: "ti_first_created" });
+        return jsonResponse({ message: "boom" }, 500);
+      }
+      if (url.includes("/api/v3.1/trigger_instances/manage/") && init.method === "DELETE") {
+        deletedIds.push(decodeURIComponent(url.split("/manage/")[1]!));
+        return jsonResponse({ deleted: true });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        pageCalls += 1;
+        // 4 full pages of 50 (200 events > old 150 cap) + short 5th page of 10.
+        const count = pageCalls < 5 ? 50 : 10;
+        const items = Array.from({ length: count }, (_, idx) => ({
+          id: `log_p${pageCalls}_${idx}`,
+          trigger_slug: "SLACK_CHANNEL_MESSAGE_RECEIVED",
+          toolkit_slug: "slack",
+          timestamp: `2026-12-09T12:${String(pageCalls).padStart(2, "0")}:${String(idx).padStart(2, "0")}.000Z`,
+          payload: { text: `msg ${pageCalls}-${idx}` },
+        }));
+        return jsonResponse({
+          data: items,
+          ...(pageCalls < 5 ? { next_cursor: `cur_${pageCalls}` } : {}),
+        });
+      }
+      return jsonResponse({});
+    };
+
+    const client = createComposioClient({ dataDir: dir, apiKey: () => keyStore.apiKey(), fetchImpl: fakeFetch });
+
+    // Item 4: logo host restricted strictly to composio.dev / *.composio.dev (foreign host never even fetched!).
+    expect(await client.fetchToolkitLogo("goodapp")).not.toBeNull();
+    expect(await client.fetchToolkitLogo("foreign")).toBeNull();
+    expect(logoFetchedFromExternal).toBe(false);
+
+    // Item 2: partial upsert failure (1st succeeds, 2nd fails) persists `ti_first_created` so delete cleans it up!
+    const partialRes = await client.ensureTriggerInstances(
+      "sch_partial",
+      { kind: "composio", toolkit: "slack", triggers: ["SLACK_FIRST", "SLACK_SECOND"] },
+      "ca_1",
+    );
+    expect(partialRes.ok).toBe(false);
+    await client.removeTriggerInstances("sch_partial");
+    expect(deletedIds).toContain("ti_first_created");
+
+    // Item 3: >150-event burst across 5 pages fetches ALL 210 events cleanly without stopping at 3 pages!
+    const logsRes = await client.fetchTriggerLogs({ limit: 50 });
+    expect(logsRes.ok).toBe(true);
+    expect(logsRes.items.length).toBe(210);
+    expect(logsRes.truncated).toBeUndefined();
+    expect(pageCalls).toBe(5);
+
+    // Item 1: cursor stays held ONLY for transient (5xx/network/429) failures and at most 1 hour;
+    // permanent 400 setup errors NEVER freeze healthy apps. Fake honors `from`, and Linear's event is >3m before Slack's!
+    const dir2 = makeTempDir();
+    const vault2 = memoryVault("keychain");
+    const ks2 = createComposioKeyStore({ dataDir: dir2, vault: vault2 });
+    await ks2.save("cmp_cursor_123456");
+    let nowMs = Date.parse("2026-12-09T14:00:00.000Z");
+    let linearUpsertStatus: number = 502;
+    let jiraUpsertStatus: number = 400;
+    let capturedUid = "";
+    const fromStamps: number[] = [];
+
+    const allLogs = () => [
+      {
+        id: "ev_lin_older",
+        trigger_slug: "LINEAR_ISSUE_CREATED",
+        toolkit_slug: "linear",
+        user_id: capturedUid,
+        connected_account_id: "ca_linear",
+        // 4m30s before Slack's newest event -> strictly outside the 3-minute clock-skew overlap!
+        timestamp: "2026-12-09T13:55:30.000Z",
+        payload: { identifier: "ENG-99", title: "Recover after transient 502", url: "https://linear.app/a/issue/ENG-99" },
+      },
+      {
+        id: "ev_slk_ok",
+        trigger_slug: "SLACK_DIRECT_MESSAGE_RECEIVED",
+        toolkit_slug: "slack",
+        user_id: capturedUid,
+        connected_account_id: "ca_slack",
+        timestamp: "2026-12-09T14:00:00.000Z",
+        payload: { channel: "D1", channel_type: "im", user_name: "Ana", text: "Hi", ts: "1.1" },
+      },
+    ];
+
+    const fetch2: ComposioFetch = async (url, init) => {
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      if (url.includes("/api/v3/connected_accounts")) {
+        const u = new URL(url).searchParams.get("user_ids");
+        if (u) capturedUid = u;
+        return jsonResponse({
+          items: [
+            { id: "ca_slack", toolkit: { slug: "slack" }, status: "ACTIVE" },
+            { id: "ca_linear", toolkit: { slug: "linear" }, status: "ACTIVE" },
+            { id: "ca_jira", toolkit: { slug: "jira" }, status: "ACTIVE" },
+          ],
+        });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/LINEAR_ISSUE_CREATED/upsert")) {
+        return linearUpsertStatus === 200
+          ? jsonResponse({ trigger_id: "ti_lin" })
+          : jsonResponse({ message: "upstream error" }, linearUpsertStatus);
+      }
+      if (url.includes("/api/v3.1/trigger_instances/JIRA_BAD_TRIGGER/upsert")) {
+        return jiraUpsertStatus === 200
+          ? jsonResponse({ trigger_id: "ti_jira" })
+          : jsonResponse({ message: "invalid trigger config" }, jiraUpsertStatus);
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        return jsonResponse({ trigger_id: "ti_slk" });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        const from = typeof (body as { from?: number } | undefined)?.from === "number" ? (body as { from: number }).from : 0;
+        fromStamps.push(from);
+        // Honor `from` strictly so an advanced cursor truly hides older events!
+        const items = allLogs().filter((ev) => Date.parse(ev.timestamp) >= from);
+        return jsonResponse({ data: items });
+      }
+      return jsonResponse({});
+    };
+
+    const prevExp = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "super";
+    cleanups.push(() => {
+      if (prevExp === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = prevExp;
+    });
+    const srv = await startInboxServer({
+      port: 0,
+      host: "127.0.0.1",
+      dataDir: dir2,
+      superComposioVault: vault2,
+      superComposioFetch: fetch2,
+      superPaceMs: 1,
+      superPerThreadGapMs: 1,
+      superNow: () => nowMs,
+    });
+    cleanups.push(() => srv.stop());
+    const settings = (await (await fetch(`${srv.url}/api/inbox/settings?store=0`)).json()) as { serverSession: string };
+    const winHeaders = {
+      "Content-Type": "application/json",
+      Host: new URL(srv.url).host,
+      Origin: srv.url,
+      "Sec-Fetch-Site": "same-origin",
+    };
+
+    const s1 = (await (
+      await fetch(`${srv.url}/api/inbox/super`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({
+          serverSession: settings.serverSession,
+          name: "Slack",
+          triggers: [{ kind: "composio", toolkit: "slack", triggers: ["SLACK_DIRECT_MESSAGE_RECEIVED"] }],
+        }),
+      })
+    ).json()) as { super: { id: string } };
+    await fetch(`${srv.url}/api/inbox/super`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({
+        serverSession: settings.serverSession,
+        name: "Linear",
+        triggers: [{ kind: "composio", toolkit: "linear", triggers: ["LINEAR_ISSUE_CREATED"] }],
+      }),
+    });
+    // Jira has a permanent 400 config error — must NEVER freeze the cursor once Linear recovers!
+    await fetch(`${srv.url}/api/inbox/super`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({
+        serverSession: settings.serverSession,
+        name: "Broken Jira",
+        triggers: [{ kind: "composio", toolkit: "jira", triggers: ["JIRA_BAD_TRIGGER"] }],
+      }),
+    });
+
+    // Poll 1: Linear fails with transient 502, Slack succeeds -> cursor held (NOT advanced to 14:00:00Z)!
+    await fetch(`${srv.url}/api/inbox/super/${s1.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(fromStamps).toEqual([Date.parse("2026-12-09T13:55:00.000Z")]);
+
+    // Poll 2 (10 minutes later): Linear recovers (200), Jira STILL permanently 400 ->
+    // Linear's 13:55:30Z event is recovered because Poll 1 held the cursor, AND cursor now advances to 14:00:00Z
+    // despite Jira's permanent 400!
+    linearUpsertStatus = 200;
+    nowMs += 610_000;
+    const poll2 = await fetch(`${srv.url}/api/inbox/super/${s1.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(poll2.status).toBe(200);
+    nowMs += 20;
+    await new Promise((r) => setTimeout(r, 50));
+    const subjects = srv.store.listRows().map((r) => r.subject);
+    expect(subjects.some((s) => s.includes("ENG-99"))).toBe(true);
+    expect(subjects.filter((s) => s.includes("Ana")).length).toBe(1);
+
+    // Poll 3: verify cursor DID advance to 14:00:00Z (so `from` = 13:57:00Z, NOT stuck at 13:55) despite Jira 400!
+    nowMs += 610_000;
+    await fetch(`${srv.url}/api/inbox/super/${s1.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(fromStamps[2]).toBe(Date.parse("2026-12-09T13:57:00.000Z"));
+  });
+
+  test("backlog pagination drains >1,000 newest-first burst across polls without losing older events or sticking cursor", async () => {
+    const dir = makeTempDir();
+    const vault = memoryVault("keychain");
+    const ks = createComposioKeyStore({ dataDir: dir, vault });
+    await ks.save("cmp_backlog_123456");
+    let nowMs = Date.parse("2026-12-09T16:00:00.000Z");
+    let capturedUid = "";
+    const seenCursors: Array<string | undefined> = [];
+    const seenFroms: Array<number | undefined> = [];
+
+    // 1,050 newest-first events 200ms apart across 11 pages (10 pages of 100 + 1 final page of 50), all inside
+    // the first poll's 5-minute lookback (15:59:59 down to 15:56:29.2). The fake honours `from`: the cursor
+    // pages keep the `from` the drain began with, as a real cursor would.
+    const totalEvents = 1050;
+    const baseNewestMs = Date.parse("2026-12-09T15:59:59.000Z");
+    let drainFrom = 0;
+
+    const fakeFetch: ComposioFetch = async (url, init) => {
+      const body = init.body ? (JSON.parse(String(init.body)) as { cursor?: string; from?: number; limit?: number }) : {};
+      if (url.includes("/api/v3/connected_accounts")) {
+        const u = new URL(url).searchParams.get("user_ids");
+        if (u) capturedUid = u;
+        return jsonResponse({ items: [{ id: "ca_slk", toolkit: { slug: "slack" }, status: "ACTIVE" }] });
+      }
+      if (url.includes("/api/v3.1/trigger_instances/") && url.endsWith("/upsert")) {
+        return jsonResponse({ trigger_id: "ti_slk_backlog" });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        const pageIdx = body.cursor ? Number.parseInt(body.cursor.replace("pg_", ""), 10) : 0;
+        if (pageIdx === 0 || body.cursor) {
+          if (!body.cursor) seenFroms.push(body.from);
+          seenCursors.push(body.cursor);
+        }
+        if (!body.cursor) drainFrom = body.from ?? 0;
+        const limit = body.limit ?? 100;
+        const start = pageIdx * limit;
+        const end = Math.min(totalEvents, start + limit);
+        const items = [];
+        for (let i = start; i < end; i++) {
+          if (baseNewestMs - i * 200 < drainFrom) break;
+          const tsIso = new Date(baseNewestMs - i * 200).toISOString();
+          items.push({
+            id: `burst_${i}`,
+            trigger_slug: "SLACK_DIRECT_MESSAGE_RECEIVED",
+            toolkit_slug: "slack",
+            user_id: capturedUid,
+            connected_account_id: "ca_slk",
+            timestamp: tsIso,
+            payload: { channel: "D1", channel_type: "im", user_name: "Bot", text: `Burst #${i}`, ts: `100.${i}` },
+          });
+        }
+        return jsonResponse({
+          data: items,
+          ...(end < totalEvents ? { next_cursor: `pg_${pageIdx + 1}` } : {}),
+        });
+      }
+      return jsonResponse({});
+    };
+
+    const prevExp = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "super";
+    cleanups.push(() => {
+      if (prevExp === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = prevExp;
+    });
+    const srv = await startInboxServer({
+      port: 0,
+      host: "127.0.0.1",
+      dataDir: dir,
+      superComposioVault: vault,
+      superComposioFetch: fakeFetch,
+      superPaceMs: 1,
+      superPerThreadGapMs: 1,
+      superNow: () => nowMs,
+    });
+    cleanups.push(() => srv.stop());
+    const settings = (await (await fetch(`${srv.url}/api/inbox/settings?store=0`)).json()) as { serverSession: string };
+    const winHeaders = {
+      "Content-Type": "application/json",
+      Host: new URL(srv.url).host,
+      Origin: srv.url,
+      "Sec-Fetch-Site": "same-origin",
+    };
+    const created = (await (
+      await fetch(`${srv.url}/api/inbox/super`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({
+          serverSession: settings.serverSession,
+          name: "Burst Slack",
+          triggers: [{ kind: "composio", toolkit: "slack", triggers: ["SLACK_DIRECT_MESSAGE_RECEIVED"] }],
+        }),
+      })
+    ).json()) as { super: { id: string } };
+
+    // Poll 1: fetches pages 0..9 (1,000 newest events) and saves `backlog_cursor: pg_10`!
+    const p1 = (await (
+      await fetch(`${srv.url}/api/inbox/super/${created.super.id}/poll`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession }),
+      })
+    ).json()) as { queued: number };
+    expect(p1.queued).toBe(1000);
+
+    // Poll 2 (after cooldown): resumes from `pg_10` (no `from`) and drains the remaining 50 older events!
+    nowMs += 610_000;
+    const p2 = (await (
+      await fetch(`${srv.url}/api/inbox/super/${created.super.id}/poll`, {
+        method: "POST",
+        headers: winHeaders,
+        body: JSON.stringify({ serverSession: settings.serverSession }),
+      })
+    ).json()) as { queued: number };
+    expect(p2.queued).toBe(50);
+    expect(seenCursors).toContain("pg_10");
+
+    // Poll 3: backlog is cleared and `last_modified` advanced to `baseNewestMs` (`from` = baseNewestMs - 3m)!
+    nowMs += 610_000;
+    await fetch(`${srv.url}/api/inbox/super/${created.super.id}/poll`, {
+      method: "POST",
+      headers: winHeaders,
+      body: JSON.stringify({ serverSession: settings.serverSession }),
+    });
+    expect(seenFroms[seenFroms.length - 1]).toBe(baseNewestMs - 3 * 60 * 1000);
   });
 
   test("paper Composio gaps: expired connections + account labels, trigger config_fields & read-only scope options, and per_entity customer grouping", async () => {

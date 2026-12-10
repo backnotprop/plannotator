@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUILTIN_DEFAULT_ID } from "@plannotator/shared/review-profiles";
+import { NO_REVIEW_SUBJECT } from "@plannotator/shared/skill-sources";
 import {
   BUILTIN_DEFAULT_PROFILE,
   type ResolvedReviewProfile,
@@ -127,7 +128,7 @@ describe("discoverSkills — root resolution", () => {
     writeSkill(join(home, ".codex", "skills"), "codex-skill");
     writeSkill(join(home, ".config", "agents", "skills"), "universal-skill");
 
-    const names = discoverSkills().map((s) => s.name).sort();
+    const names = discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name).sort();
     expect(names).toEqual(["claude-skill", "codex-skill", "universal-skill"]);
   });
 
@@ -135,7 +136,7 @@ describe("discoverSkills — root resolution", () => {
     const claude = join(home, ".claude", "skills");
     writeSkill(join(claude, "category"), "nested-skill");
 
-    const found = discoverSkills().find((s) => s.name === "nested-skill");
+    const found = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === "nested-skill");
     expect(found).toBeDefined();
     expect(found!.sourcePath).toBe(join(claude, "category", "nested-skill"));
   });
@@ -144,7 +145,7 @@ describe("discoverSkills — root resolution", () => {
     writeSkill(join(home, ".claude", "skills"), "dup", "# claude version");
     writeSkill(join(home, ".codex", "skills"), "dup", "# codex version");
 
-    const dups = discoverSkills().filter((s) => s.name === "dup");
+    const dups = discoverSkills(NO_REVIEW_SUBJECT).filter((s) => s.name === "dup");
     expect(dups).toHaveLength(1);
     expect(dups[0].root).toBe("claude");
   });
@@ -157,7 +158,7 @@ describe("discoverSkills — root resolution", () => {
     symlinkSync(join(home, ".claude"), join(home, ".codex-link"));
     setEnv("CODEX_HOME", join(home, ".codex-link"));
 
-    const matches = discoverSkills().filter((s) => s.name === "shared-skill");
+    const matches = discoverSkills(NO_REVIEW_SUBJECT).filter((s) => s.name === "shared-skill");
     expect(matches).toHaveLength(1);
   });
 });
@@ -218,7 +219,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(outside);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(outside));
-      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
 
       // The env overrides, too. Folders that do not exist yet are still listed.
       setEnv("CLAUDE_CONFIG_DIR", join(outside, "c"));
@@ -244,7 +245,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(outside);
 
       expect(resolveGlobalSkillRoots()).toEqual([]);
-      expect(discoverSkills()).toEqual([]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT)).toEqual([]);
       expect(listReferenceSkills()).toEqual([]);
     });
 
@@ -254,7 +255,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(home);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(home));
-      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
     });
 
     test(`sandbox ${value}: judged folder by folder, as for a runner's HOME with scratch overrides`, () => {
@@ -264,7 +265,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       setEnv("HOME", outside);
       // CLAUDE_CONFIG_DIR, CODEX_HOME and XDG_CONFIG_HOME stay in the scratch home (beforeEach).
 
-      expect(discoverSkills().map((s) => s.name)).toEqual(["scratch-skill"]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["scratch-skill"]);
     });
 
     test(`sandbox ${value}: a scratch link to a folder that is not scratch is not read`, () => {
@@ -273,7 +274,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       symlinkSync(join(outside, ".claude"), join(home, "claude-link"));
       setEnv("CLAUDE_CONFIG_DIR", join(home, "claude-link"));
 
-      expect(discoverSkills()).toEqual([]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT)).toEqual([]);
     });
   }
 });
@@ -284,7 +285,7 @@ describe("Claude Code's claude.ai-synced skills", () => {
   test("a skill synced from claude.ai (skills/synced/<account>/<skill>) is discovered", () => {
     writeSkill(join(claudeHome(), "skills", "synced", "account-1"), "synced-skill");
 
-    const found = discoverSkills().find((s) => s.name === "synced-skill");
+    const found = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === "synced-skill");
     expect(found?.root).toBe("claude");
     expect(found?.sourcePath).toBe(join(claudeHome(), "skills", "synced", "account-1", "synced-skill"));
   });
@@ -293,7 +294,7 @@ describe("Claude Code's claude.ai-synced skills", () => {
     writeSkill(join(home, ".agents", "skills"), "code-review", "# global version");
     writeSkill(join(claudeHome(), "skills", "synced", "account-1"), "code-review", "# synced version");
 
-    const dups = discoverSkills().filter((s) => s.name === "code-review");
+    const dups = discoverSkills(NO_REVIEW_SUBJECT).filter((s) => s.name === "code-review");
     expect(dups).toHaveLength(1);
     expect(dups[0].sourcePath).toBe(join(home, ".agents", "skills", "code-review"));
   });
@@ -309,7 +310,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     mkdirSync(root, { recursive: true });
     symlinkSync(target, join(root, "linked-skill"));
 
-    const found = discoverSkills().find((s) => s.name === "linked-skill");
+    const found = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === "linked-skill");
     expect(found).toBeDefined();
     expect(found!.root).toBe("claude");
     // And it flows through to the reference catalog / picker.
@@ -323,7 +324,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     mkdirSync(root, { recursive: true });
     symlinkSync(category, join(root, "category-link"));
 
-    const found = discoverSkills().find((s) => s.name === "nested-linked");
+    const found = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === "nested-linked");
     expect(found).toBeDefined();
   });
 
@@ -332,7 +333,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     writeSkill(root, "real-skill");
     symlinkSync(join(home, "does-not-exist"), join(root, "dangling"));
 
-    const names = discoverSkills().map((s) => s.name);
+    const names = discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name);
     expect(names).toContain("real-skill");
     expect(names).not.toContain("dangling");
   });
@@ -343,7 +344,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     writeFileSync(join(home, "some-file.md"), "not a dir");
     symlinkSync(join(home, "some-file.md"), join(root, "file-link"));
 
-    expect(discoverSkills().map((s) => s.name)).not.toContain("file-link");
+    expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).not.toContain("file-link");
   });
 
   test("a symlink cycle neither hangs nor throws (depth-2 walk bounds it)", () => {
@@ -353,7 +354,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     symlinkSync(join(root, "loop"), join(root, "loop"));
     symlinkSync(root, join(root, "up-link"));
 
-    const names = discoverSkills().map((s) => s.name);
+    const names = discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name);
     expect(names).toContain("real-skill");
     expect(names).not.toContain("loop");
   });
@@ -512,6 +513,20 @@ describe("trust gating — global roots only", () => {
     const ids = loadReviewProfiles().map((p) => p.id);
     expect(ids).not.toContain("skill:repo-only-skill");
     expect(ids).toEqual([BUILTIN_DEFAULT_ID]);
+  });
+
+  test("a review subject naming the repo still reads none of its skills", () => {
+    const repo = join(home, "work", "some-repo");
+    writeSkill(join(repo, ".agents", "skills"), "repo-agents-skill");
+    writeSkill(join(repo, ".claude", "skills"), "repo-claude-skill");
+    writeSkill(join(home, ".claude", "skills"), "global-skill");
+
+    for (const subject of [
+      { kind: "local", repo },
+      { kind: "pr", repo, base: "origin/main" },
+    ] as const) {
+      expect(discoverSkills(subject).map((s) => s.name)).toEqual(["global-skill"]);
+    }
   });
 });
 
@@ -1018,7 +1033,7 @@ describe("plugin skills in the catalog", () => {
     const ext = join(home, ".gemini", "extensions", "ext", "skills", "shared");
     mkdirSync(ext, { recursive: true });
     writeFileSync(join(ext, "SKILL.md"), "extension copy");
-    const shared = discoverSkills().filter((s) => s.name === "shared");
+    const shared = discoverSkills(NO_REVIEW_SUBJECT).filter((s) => s.name === "shared");
     expect(shared).toHaveLength(1);
     expect(shared[0]).toMatchObject({ root: "universal" });
   });
@@ -1045,7 +1060,7 @@ describe("plugin skills in the catalog", () => {
     });
     const errors = spyOn(console, "error").mockImplementation(() => {});
     try {
-      expect(discoverSkills().map((s) => s.name)).toEqual(["mine", "plug:audit"]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["mine", "plug:audit"]);
       expect(errors.mock.calls.some((call) => String(call[0]).includes("codex exploded"))).toBe(true);
     } finally {
       exists.mockRestore();
