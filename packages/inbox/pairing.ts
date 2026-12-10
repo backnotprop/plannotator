@@ -152,8 +152,7 @@ const REFUSED: Record<NonNullable<PairingAttempt['reason']>, string> = {
   account_required: 'Sign in to Plannotator on the phone, then try this code again.',
   account_expired: 'Sign in again on the phone, then try this code again.',
   wrong_account: 'The phone is signed in to a different Plannotator account. Sign in to the same account on the phone, then try this code again.',
-  device_removed: 'Try this code again.',
-  relay_unreachable: "Couldn't reach the relay. Try again.",
+  relay_unreachable: "Couldn't reach Plannotator's servers. Try again.",
 };
 
 /**

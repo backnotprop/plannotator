@@ -45,13 +45,16 @@ function world(env: Record<string, string> = {}) {
   return { dataDir, secrets, service, run, read, opened: () => opened, offline: () => void (site = false) };
 }
 
-test("signing in off (not live, no test site): one plain line, exit 1, no browser, nothing on the network", async () => {
+test("signing in off (not live, no test site): one plain line each, no browser, nothing on the network", async () => {
   const w = world();
   w.offline();
-  for (const command of ["login", "whoami", "logout"] as const) {
-    expect(await w.run(command)).toBe(1);
-    expect(w.read()).toBe("! Signing in isn't available yet.");
-  }
+  expect(await w.run("login")).toBe(1);
+  expect(w.read()).toBe("! Signing in isn't available yet.");
+  // Not signed in is simply true; nothing says to sign in while it can't be done.
+  expect(await w.run("whoami")).toBe(1);
+  expect(w.read()).toBe("Not signed in.");
+  expect(await w.run("logout")).toBe(0);
+  expect(w.read()).toBe("Not signed in.");
   expect(await w.run("login", "--no-browser")).toBe(1);
   expect(w.opened()).toBe(0);
   expect(w.service.calls).toHaveLength(0);
@@ -140,6 +143,26 @@ test("logout with the service down still forgets the key, and says so", async ()
   expect(await fileVault(w.secrets).get("account:computer_key")).toBeNull();
   w.service.mode.down = false;
   expect(await w.run("whoami")).toBe(1);
+});
+
+test("a key that cannot be read (a locked vault): whoami never says the computer was removed, and logout says the service was not reached", async () => {
+  const w = world();
+  await w.run("login");
+  w.read();
+  InboxDevices.open(w.dataDir).add({ id: "dev_phone", name: "iPhone", platform: "ios", token: "tok_x", secret: "s", at: new Date().toISOString() });
+  writeFileSync(join(w.dataDir, "inbox", "relay.json"), JSON.stringify({ v: 1, url: "http://127.0.0.1:9", mailbox_id: "mbx", secret: "x", account: { sub: "usr_charlie", sid: "sin_1" } }));
+  // The key is kept but cannot be read, as a locked Keychain answers.
+  const locked = { ...fileVault(w.secrets), get: async () => Promise.reject(new Error("locked")), remove: async () => Promise.reject(new Error("locked")) };
+  const run = (command: "whoami" | "logout") =>
+    runAccountCommand(command, [], { dataDir: w.dataDir, env: { PLANNOTATOR_ACCOUNT_URL: w.service.origin! }, live: false, out: (l) => said.push(l), err: (l) => said.push(`! ${l}`), vault: locked });
+  const said: string[] = [];
+  const calls = w.service.calls.length;
+  expect(await run("whoami")).toBe(1);
+  expect(said.splice(0)).toEqual(["! Couldn't reach the sign-in service."]);
+  expect(await run("logout")).toBe(0);
+  expect(said.splice(0)).toEqual(["Signed out on this computer. Couldn't reach the sign-in service to end the sign-in there."]);
+  // Nothing was sent without the key.
+  expect(w.service.calls.length).toBe(calls);
 });
 
 test("whoami after the computer was removed elsewhere: signed out, the key forgotten; unreachable: one line", async () => {

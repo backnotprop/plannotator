@@ -48,8 +48,10 @@ const REQUEST_MS = 15_000;
 export const ACCOUNT_UNREACHABLE = "Couldn't reach the sign-in service.";
 /** Said when the sign-in service answered a redirect: never followed, never a sign-out. */
 export const ACCOUNT_REFUSED = "The sign-in service didn't accept this sign-in.";
-/** Said by `plannotator login`, `whoami` and `logout` while signing in is off (ACCOUNT_SIGN_IN_LIVE) and this computer is not signed in. */
+/** Said by `plannotator login` (and the window's sign-in) while signing in is off (ACCOUNT_SIGN_IN_LIVE) and this computer is not signed in. */
 export const ACCOUNT_NOT_AVAILABLE = "Signing in isn't available yet.";
+/** Said when the sign-in worked but this computer could not keep it (the vault or the disk refused). */
+export const ACCOUNT_NOT_SAVED = "Couldn't save the sign-in on this computer. Try again.";
 
 /**
  * The origin new sign-ins go to: `PLANNOTATOR_ACCOUNT_URL` when it is `https` (or `http` on this computer), else
@@ -112,7 +114,14 @@ export class AccountRedirectError extends AccountUnreachableError {
   }
 }
 
-export type AccountFetch = (url: string, init: RequestInit) => Promise<Response>;
+/** A sign-in the service gave could not be kept on this computer (the vault or the disk refused it). */
+export class AccountSaveError extends Error {
+  constructor() {
+    super(ACCOUNT_NOT_SAVED);
+  }
+}
+
+export type AccountFetch =(url: string, init: RequestInit) => Promise<Response>;
 
 /** The store this computer keeps the key in; a sandboxed run (PLANNOTATOR_TEST_SANDBOX) keeps it in a file under its data dir. */
 export function defaultAccountVault(dataDir: string, env: Readonly<Record<string, string | undefined>> = process.env): InboxSecretVault {
@@ -240,8 +249,11 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
     return key.startsWith("pct_") ? key : null;
   };
 
-  /** One call with the key. Null when signed out (no key, or a 401, which forgets it). Throws when unreachable. */
-  const authed = async (method: string, path: string, key?: string, origin?: string): Promise<Response | null> => {
+  /**
+   * One call with the key. Null when signed out (no key, or a 401, which forgets it unless `key` is one not kept yet;
+   * `kept`: it is this computer's own). Throws when unreachable.
+   */
+  const authed = async (method: string, path: string, key?: string, origin?: string, kept = !key): Promise<Response | null> => {
     const bearer = key ?? (await computerKey());
     const base = origin ?? meta()?.origin;
     if (!bearer || !base) return null;
@@ -254,7 +266,7 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
     }
     if ((answer.status >= 300 && answer.status < 400) || answer.type === "opaqueredirect") throw new AccountRedirectError();
     if (answer.status === 401) {
-      if (!key) await forget();
+      if (kept) await forget();
       return null;
     }
     if (answer.status >= 500) throw new AccountUnreachableError();
@@ -288,9 +300,17 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
       const current = meta();
       return current && lastMe && lastMe.computerId === current.computer_id ? lastMe.me : null;
     },
-    /** `GET /v1/me`. Null when signed out (a 401 forgets the key). Throws AccountUnreachableError. */
+    /**
+     * `GET /v1/me`. Null when signed out (a 401 forgets the key). Throws AccountUnreachableError, also when signed in
+     * but the key cannot be read (a locked or unavailable vault): that says nothing about the sign-in itself.
+     */
     async me(): Promise<AccountMe | null> {
-      const me = await readMe(await authed("GET", "/v1/me"));
+      const key = await computerKey();
+      if (!key) {
+        if (meta()) throw new AccountUnreachableError();
+        return null;
+      }
+      const me = await readMe(await authed("GET", "/v1/me", key, undefined, true));
       const current = meta();
       if (!me || !current) return null;
       if (current.account_id !== me.id || current.computer_id !== me.computer.id || current.computer_name !== me.computer.name) {
@@ -307,8 +327,13 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
       if (!/^pct_[\x21-\x7e]{8,1024}$/.test(key)) throw new Error("The sign-in service sent something that is not a computer key.");
       const me = await readMe(await authed("GET", "/v1/me", key, origin));
       if (!me) throw new Error("The sign-in service did not accept the new key.");
-      await vault.set(ACCOUNT_VAULT_ACCOUNT, key);
-      writeMeta({ v: 1, origin, account_id: me.id, computer_id: me.computer.id, computer_name: me.computer.name, signed_in_at: new Date(now()).toISOString() });
+      try {
+        await vault.set(ACCOUNT_VAULT_ACCOUNT, key);
+        writeMeta({ v: 1, origin, account_id: me.id, computer_id: me.computer.id, computer_name: me.computer.name, signed_in_at: new Date(now()).toISOString() });
+      } catch {
+        // The vault (a locked Keychain) or the disk would not keep it: said as that, never as the service's refusal.
+        throw new AccountSaveError();
+      }
       lastMe = { computerId: me.computer.id, me };
       pass = null;
       changed();
@@ -349,9 +374,11 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
       let reached = false;
       const tied = relayTied();
       const paired = pairedDevices(options.dataDir);
-      if (meta()) {
+      // A key that cannot be read (a locked or unavailable vault) sends nothing: the service is not reached.
+      const key = meta() ? await computerKey() : null;
+      if (key) {
         try {
-          const answer = await authed("POST", "/v1/sign-out");
+          const answer = await authed("POST", "/v1/sign-out", key);
           reached = answer === null || answer.ok;
         } catch {
           reached = false;

@@ -692,13 +692,12 @@ export const PAIRING_CHECKS_FRESH_MS = 3_000;
  * Why the relay would not take a phone at pairing, in a mailbox tied to a Plannotator account (inbox-relay.ts
  * `admit`), and what the phone is told. The code stays open: the phone fixes it and pairs again with the same code.
  */
-export type InboxPairRefusal = "account_required" | "account_expired" | "wrong_account" | "device_removed" | "relay_unreachable";
+export type InboxPairRefusal = "account_required" | "account_expired" | "wrong_account" | "relay_unreachable";
 export const PAIR_REFUSALS: Record<InboxPairRefusal, { status: number; error: string }> = {
   account_required: { status: 401, error: "Sign in on this phone first, then pair again." },
   account_expired: { status: 401, error: "Sign in on this phone again, then pair again." },
   wrong_account: { status: 403, error: "This phone is signed in to a different Plannotator account than this computer. Sign in to the same account, then pair again." },
-  device_removed: { status: 409, error: "This phone was removed from your Plannotator account. Pair again." },
-  relay_unreachable: { status: 503, error: "Couldn't reach the relay. Try again." },
+  relay_unreachable: { status: 503, error: "Couldn't reach Plannotator's servers. Try again." },
 };
 
 /** The most attempts one offer keeps (a phone retrying in a loop must not grow it without end). */

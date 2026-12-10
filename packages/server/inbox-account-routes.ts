@@ -16,7 +16,7 @@
  */
 import type { InboxAccountView } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { AccountUnreachableError, signedOutWords, type AccountFetch, type PlannotatorAccount } from "./plannotator-account";
+import { AccountSaveError, AccountUnreachableError, signedOutWords, type AccountFetch, type PlannotatorAccount } from "./plannotator-account";
 import { browserSignIn, deviceSignIn, SignInError, SIGN_IN_WORDS, type DeviceCode } from "./plannotator-account-login";
 
 export type { InboxAccountView };
@@ -77,7 +77,7 @@ export function createInboxAccountRoutes(options: InboxAccountRoutesOptions) {
       })
       .catch((cause: unknown) => {
         if (cause instanceof SignInError && cause.reason === "stopped") return;
-        error = cause instanceof SignInError || cause instanceof AccountUnreachableError ? cause.message : SIGN_IN_WORDS.refused;
+        error = cause instanceof SignInError || cause instanceof AccountUnreachableError || cause instanceof AccountSaveError ? cause.message : SIGN_IN_WORDS.refused;
       })
       .finally(() => {
         if (flow === current) flow = null;

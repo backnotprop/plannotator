@@ -2,7 +2,7 @@
  * Pairing a phone with a computer whose Inbox is tied to a Plannotator account (handbook, "Relay and sign-in
  * contract", "How the phone's token reaches the relay"), through the real phone door wired to the relay client, all on
  * loopback (tests/helpers/relay-account-world.ts). In a tied mailbox the relay takes the phone before it is added
- * here: any refusal (401 of any code, 403, 409 device_removed) or a relay not reached (a 503, a redirect) refuses
+ * here: any refusal (401 of any code, 403) or a relay not reached (a 503, a redirect) refuses
  * the pairing in plain words, adds nothing, and leaves the code open for a retry, and one code never pairs two phones.
  * An untied mailbox pairs as before. Also: a claim's 409 is said and cloud agents wait; a claim never holds up the
  * socket; a relay 401 never signs the computer out; a sign-out the service never heard still drops the tie here.
@@ -33,9 +33,8 @@ test("tied: every refusal of the phone's first registration refuses the pairing,
     [null, undefined, 401, "account_required", "Sign in on this phone first, then pair again."],
     [json(401, "unauthorized"), phonePass("usr_charlie"), 401, "account_expired", "Sign in on this phone again, then pair again."],
     [null, phonePass("usr_bob"), 403, "wrong_account", "This phone is signed in to a different Plannotator account than this computer. Sign in to the same account, then pair again."],
-    [json(409, "device_removed"), phonePass("usr_charlie"), 409, "device_removed", "This phone was removed from your Plannotator account. Pair again."],
-    [json(503, "try_again"), phonePass("usr_charlie"), 503, "relay_unreachable", "Couldn't reach the relay. Try again."],
-    [() => new Response(null, { status: 307, headers: { Location: "http://localhost:9/elsewhere" } }), phonePass("usr_charlie"), 503, "relay_unreachable", "Couldn't reach the relay. Try again."],
+    [json(503, "try_again"), phonePass("usr_charlie"), 503, "relay_unreachable", "Couldn't reach Plannotator's servers. Try again."],
+    [() => new Response(null, { status: 307, headers: { Location: "http://localhost:9/elsewhere" } }), phonePass("usr_charlie"), 503, "relay_unreachable", "Couldn't reach Plannotator's servers. Try again."],
   ];
   for (const [put, pass, status, code, words] of cases) {
     w.relayState.put = put;
@@ -113,6 +112,49 @@ test("untied (signed out): a phone pairs as before even when the relay answers 5
   expect(phonesHere(w)).toHaveLength(1);
   expect(w.seen.every((s) => s.pass === null)).toBe(true);
 });
+
+test("untied, never signed in: a relay 401 or 403 to the mailbox (a stale relay.json) never blocks a pairing nor asks for a sign-in", async () => {
+  const w = world();
+  expect((await w.pair(await w.offer())).status).toBe(201);
+  for (const [status, code] of [[401, "unauthorized"], [403, "forbidden"]] as const) {
+    w.relayState.put = () => Response.json({ code }, { status });
+    const answer = await w.pair(await w.offer());
+    expect([answer.status, answer.body.code]).toEqual([201, undefined]);
+  }
+  expect(phonesHere(w)).toHaveLength(3);
+  expect((await w.offerView()).attempts.some((a) => a.result === "refused")).toBe(false);
+});
+
+test("untied: the relay still tying the mailbox (401 account_required), or refusing the phone's own pass, refuses the pairing", async () => {
+  const w = world();
+  expect((await w.pair(await w.offer())).status).toBe(201);
+  const cases = [
+    [401, "account_required", undefined, "account_required"],
+    [401, "unauthorized", phonePass("usr_charlie"), "account_expired"],
+    [403, "wrong_account", phonePass("usr_bob"), "wrong_account"],
+  ] as const;
+  for (const [status, code, pass, refused] of cases) {
+    w.relayState.put = () => Response.json({ code }, { status });
+    const answer = await w.pair(await w.offer(), pass);
+    expect([answer.status, answer.body.code]).toEqual([status, refused]);
+  }
+  expect(phonesHere(w)).toHaveLength(1);
+});
+
+test("signed in, the sign-in service slow: a pairing waits on it a few seconds at most, pairs, and the claim carries on beside it", async () => {
+  const w = world();
+  await w.signIn();
+  // Slower than the phone should wait (each of the mailbox and the claim used to wait on it in turn).
+  w.service.mode.passDelayMs = 6_000;
+  const started = Date.now();
+  const answer = await w.pair(await w.offer(), phonePass("usr_charlie"));
+  expect(answer.status).toBe(201);
+  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(phonesHere(w)).toHaveLength(1);
+  expect((await w.offerView()).state).toBe("redeemed");
+  // The pass arrives: the mailbox made untied meanwhile is claimed then.
+  await waitFor(() => w.relayFile().account !== undefined, "never claimed after the pairing", 6_000);
+}, 15_000);
 
 test("a claim answered 409: said to the window, and cloud agents are not tried with a pass that would be refused", async () => {
   const w = world();

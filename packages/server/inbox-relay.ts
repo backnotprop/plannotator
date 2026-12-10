@@ -67,6 +67,8 @@ export const INBOX_RELAY_FILE = "relay.json";
 
 /** How long one call to the relay may take: a pairing waits on it before answering. */
 const RELAY_REQUEST_MS = 10_000;
+/** How long a pairing waits on the sign-in service for this computer's relay pass (a signed-in computer only). */
+const PAIRING_PASS_MS = 3_000;
 /** What `hello` from a relay that names no version means: the first relay, 1.0. */
 export const RELAY_VERSION_BEFORE_HELLO = "1.0";
 /**
@@ -360,8 +362,15 @@ export function createInboxRelay(context: InboxRelayContext) {
   /** The sign-in a claim was last tried for in this run: one try per sign-in per run, whatever it answered. */
   let claimTried: string | null = null;
   let claiming: Promise<void> | null = null;
-  /** This computer's relay pass, or null (signed out, or the sign-in service not reached: the call goes without it). */
-  const ownPass = async (): Promise<string | null> => (context.account?.signedIn() ? await context.account.relayToken().catch(() => null) : null);
+  /**
+   * This computer's relay pass, or null (signed out, or the sign-in service not reached: the call goes without it).
+   * `by`: a phone is pairing, so the pass is waited for only until then (null after; the request carries on).
+   */
+  const ownPass = async (by?: number): Promise<string | null> => {
+    if (!context.account?.signedIn()) return null;
+    const asked = context.account.relayToken().catch(() => null);
+    return by === undefined ? asked : until(asked, by);
+  };
   const tieOf = (pass: string): { sub: string; sid: string } | null => {
     const claims = jwtClaims(pass);
     return typeof claims?.sub === "string" && typeof claims.sid === "string" ? { sub: claims.sub, sid: claims.sid } : null;
@@ -413,16 +422,25 @@ export function createInboxRelay(context: InboxRelayContext) {
       conflict = true;
     }
   };
+  /** A due claim, run in the background (one at a time): a pairing waits on it only until its deadline. */
+  const claimBeside = (): Promise<void> => {
+    claiming ??= claim()
+      .catch(() => log("claim failed"))
+      .finally(() => {
+        claiming = null;
+      });
+    return claiming;
+  };
 
   /** The mailbox, made on the first call that needs one. Null when the relay cannot be reached. */
-  const ensureMailbox = (): Promise<InboxRelayFile | null> => {
+  const ensureMailbox = (by?: number): Promise<InboxRelayFile | null> => {
     if (mailbox) return Promise.resolve(mailbox);
     making ??= (async () => {
       const url = context.url ?? relayUrl();
       const secret = randomBytes(32).toString("base64url");
       try {
-        // Signed in: the mailbox is made tied to the account. Without a pass: untied, as before.
-        const pass = await ownPass();
+        // Signed in: the mailbox is made tied to the account. Without a pass: untied, as before (a claim ties it later).
+        const pass = await ownPass(by);
         const answer = await call("POST", "/v1/mailboxes", null, { secret_sha256: sha256Hex(secret) }, url, pass);
         if (answer.status !== 201) {
           log(`mailbox not made: ${answer.status}`);
@@ -490,15 +508,30 @@ export function createInboxRelay(context: InboxRelayContext) {
   /**
    * Why a phone's first registration refuses its pairing. In a tied mailbox every refusal does, and so does a relay not
    * reached (`status` 0, a redirect, a server error): the phone is not added until the relay took it. In an untied one
-   * (`tied` false) only the relay's account answers do; anything else pairs as before and registers at the next hello.
+   * (`tied` false) only `401 account_required` (the relay still ties the mailbox: a sign-out it never heard), or a 401
+   * or 403 to the phone's own pass, does; anything else (a stale relay.json's wrong mailbox secret too) pairs as
+   * before and registers at the next hello. (`409 device_removed` cannot answer a pairing: its device id is new.)
    */
-  const pairRefusal = (answer: { status: number; code: string }, tied: boolean): InboxPairRefusal | null => {
+  const pairRefusal = (answer: { status: number; code: string }, tied: boolean, phonePass: boolean): InboxPairRefusal | null => {
     if (answer.status >= 200 && answer.status < 300) return null;
-    if (answer.status === 401) return answer.code === "account_required" ? "account_required" : "account_expired";
-    if (answer.status === 403) return "wrong_account";
-    if (answer.status === 409 && answer.code === "device_removed") return "device_removed";
+    if (answer.status === 401 && answer.code === "account_required") return "account_required";
+    if (tied || phonePass) {
+      if (answer.status === 401) return "account_expired";
+      if (answer.status === 403) return "wrong_account";
+    }
     return tied ? "relay_unreachable" : null;
   };
+
+  /** What `work` gives by `by`, or null once that time is up (the work carries on). */
+  const until = <T>(work: Promise<T>, by: number): Promise<T | null> =>
+    new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(null), Math.max(0, by - Date.now()));
+      (timer as { unref?: () => void }).unref?.();
+      work.then(
+        (value) => (clearTimeout(timer), resolve(value)),
+        () => (clearTimeout(timer), resolve(null)),
+      );
+    });
 
   const remove = async (deviceId: string): Promise<void> => {
     if (!mailbox) return;
@@ -942,17 +975,19 @@ export function createInboxRelay(context: InboxRelayContext) {
   return {
     /** A phone just paired: the mailbox (made now when there is none), its registration, the socket. Null when the relay cannot be reached. */
     async paired(device: InboxDevice, accountToken: string | null = null): Promise<{ url: string; mailbox_id: string } | { refused: InboxPairRefusal } | null> {
-      const made = await ensureMailbox();
+      const by = Date.now() + PAIRING_PASS_MS;
+      const made = await ensureMailbox(by);
       if (!made) return null;
-      // A tied mailbox made before this sign-in is claimed before the phone is registered in it.
-      if (claimDue()) await (claiming ?? claim()).catch(() => log("claim failed"));
+      // A mailbox made before this sign-in is claimed before the phone is registered in it; the phone waits on the
+      // sign-in service only until `by`, and the claim carries on beside it.
+      if (claimDue()) await until(claimBeside(), by);
       // A registration that fails here is made when the socket next says hello.
       const registered = await register(device, { accountToken }).catch(() => {
         log(`register ${device.id} failed`);
         return { status: 0, code: "" };
       });
       // An untied mailbox here can still be tied at the relay (a sign-out it never heard): its account answers refuse a phone.
-      const refused = device.platform === AGENT_PLATFORM ? null : pairRefusal(registered, false);
+      const refused = device.platform === AGENT_PLATFORM ? null : pairRefusal(registered, false, accountToken !== null);
       if (refused) return { refused };
       connect();
       return { url: made.url, mailbox_id: made.mailbox_id };
@@ -968,12 +1003,15 @@ export function createInboxRelay(context: InboxRelayContext) {
       untieIfSignedOut();
       const signedIn = context.account?.signedIn() ?? false;
       if (!signedIn && !mailbox?.account) return "later";
-      const made = await ensureMailbox();
+      // The phone waits on the sign-in service only until `by`: past it, the mailbox is made (or stays) untied, the
+      // phone pairs as before, and the claim carries on beside it.
+      const by = Date.now() + PAIRING_PASS_MS;
+      const made = await ensureMailbox(by);
       // Signed in, a mailbox made now would be tied: no phone joins it unseen by the relay.
       if (!made) return signedIn ? { refused: "relay_unreachable" } : "later";
-      if (claimDue()) await (claiming ?? claim()).catch(() => log("claim failed"));
+      if (claimDue()) await until(claimBeside(), by);
       if (!mailbox?.account) return "later";
-      const refused = pairRefusal(await register(candidate, { accountToken, secret }), true);
+      const refused = pairRefusal(await register(candidate, { accountToken, secret }), true, accountToken !== null);
       return refused ? { refused } : { url: made.url, mailbox_id: made.mailbox_id };
     },
     /** A phone `admit` registered was added here: the socket carries it. */

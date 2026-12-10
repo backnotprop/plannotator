@@ -28,7 +28,7 @@ export const ACCOUNT_WORDS = {
   /** After `plannotator logout`: signedOutWords (plannotator-account.ts), true about the phones and cloud agents it disconnected. */
   loggedOut: signedOutWords,
   notSignedIn: "Not signed in.",
-  /** Signing in is off (ACCOUNT_SIGN_IN_LIVE, no PLANNOTATOR_ACCOUNT_URL) and this computer is not signed in. */
+  /** `login` while signing in is off (ACCOUNT_SIGN_IN_LIVE, no PLANNOTATOR_ACCOUNT_URL) and this computer is not signed in. */
   notAvailable: ACCOUNT_NOT_AVAILABLE,
   unknownFlag: (flag: string) => `Unknown option: ${flag}`,
 };
@@ -66,10 +66,14 @@ export async function runAccountCommand(command: "login" | "logout" | "whoami", 
     return 2;
   }
   const account = createPlannotatorAccount({ dataDir: deps.dataDir, env: deps.env, vault: deps.vault, fetch: deps.fetch, live: deps.live });
-  // Off and not signed in: one line, no browser, no listener, nothing on the network.
+  // Off and not signed in: one line, no browser, no listener, nothing on the network. Only `login` says it is off.
   if (!account.available()) {
-    err(ACCOUNT_WORDS.notAvailable);
-    return 1;
+    if (command === "login") {
+      err(ACCOUNT_WORDS.notAvailable);
+      return 1;
+    }
+    out(ACCOUNT_WORDS.notSignedIn);
+    return command === "whoami" ? 1 : 0;
   }
   try {
     if (command === "whoami") {

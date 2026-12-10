@@ -22,12 +22,14 @@ afterEach(() => {
 
 const SESSION = "0".repeat(32);
 
-function world(options: { site?: boolean; live?: boolean } = {}) {
+function world(options: { site?: boolean; live?: boolean; vaultWontSave?: boolean } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-account-routes-"));
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const service = standInSignIn();
   cleanup.push(() => service.stop());
-  const vault = fileVault(join(dataDir, "inbox", "secrets"));
+  const files = fileVault(join(dataDir, "inbox", "secrets"));
+  // `vaultWontSave`: the vault refuses to keep the key, as a locked Keychain does.
+  const vault = options.vaultWontSave ? { ...files, set: async () => Promise.reject(new Error("The Keychain did not save it.")) } : files;
   const make = (site: boolean, live: boolean) =>
     createPlannotatorAccount({ dataDir, env: site ? { PLANNOTATOR_ACCOUNT_URL: service.origin } : {}, vault, live });
   const account = make(options.site ?? true, options.live ?? false);
@@ -100,6 +102,18 @@ test("signed in already: Sign in starts nothing (no second key), and the row sho
   await Bun.sleep(50);
   expect(w.service.calls.filter((c) => c.path === "/cli/login" || c.path === "/cli/device/code")).toHaveLength(logins);
   expect(w.service.keys.size).toBe(1);
+});
+
+test("a sign-in this computer could not keep (the vault refused it) says so, never that the service refused it", async () => {
+  const w = world({ vaultWontSave: true });
+  await w.call("/api/inbox/account/sign-in", {});
+  let view: Record<string, unknown> | null = null;
+  for (let i = 0; i < 300 && !view?.error; i++) {
+    await Bun.sleep(10);
+    view = await w.call("/api/inbox/account");
+  }
+  expect(view).toMatchObject({ state: "signed_out", error: "Couldn't save the sign-in on this computer. Try again." });
+  expect(w.account.signedIn()).toBe(false);
 });
 
 test("a mailbox tied to another account is said in the row in plain words", async () => {
