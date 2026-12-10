@@ -9,7 +9,7 @@ const SIGNING_IN_POLL_MS = 2000;
 
 /**
  * Settings → Accounts → Plannotator: this computer's sign-in to a Plannotator account (inbox-account-routes.ts). One
- * row, and nothing anywhere else: signed out it offers Sign in. No row at all while the Inbox answers 404 (signing in
+ * row, and nothing anywhere else: signed out it offers Sign in. No row at all while the Inbox answers `off` (signing in
  * is off: not live yet and no test site set, and this computer is not signed in).
  */
 export function PlannotatorAccountSettings() {
@@ -65,7 +65,7 @@ export function PlannotatorAccountSettings() {
     }
   };
 
-  if (!view) return null;
+  if (!view || view.state === 'off') return null;
   let row;
   if (view.state === 'signed_in') {
     row = (

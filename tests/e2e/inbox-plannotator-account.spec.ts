@@ -5,7 +5,7 @@
  * test site (PLANNOTATOR_ACCOUNT_URL) has it. So two Inboxes: one pointed at a closed loopback port (the "test site":
  * nothing is reached, and signed out the Inbox asks nothing of it anyway), whose person sees one new row and nothing
  * anywhere else; and one with no address at all, whose Accounts page has no Plannotator section and whose
- * `/api/inbox/account` is a 404. The row's states and focus are packages/inbox/plannotatorAccountSettings.test.tsx.
+ * `/api/inbox/account` answers 200 `{ state: "off" }` (so opening Settings logs no failed request). The row's states and focus are packages/inbox/plannotatorAccountSettings.test.tsx.
  */
 
 import { expect, test } from './inbox-test';
@@ -72,10 +72,12 @@ test('pointed at a test site, signed out: one Account row with Sign in in Settin
   await expect(section.locator('[role="alert"]')).toHaveCount(0);
 });
 
-test('signing in off (not live, no test site): no Plannotator section in Settings → Accounts, and its route is absent', async ({ page }) => {
+test('signing in off (not live, no test site): no Plannotator section in Settings → Accounts, and its read says off (no failed request)', async ({ page }) => {
   const answered = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/inbox/account');
   await page.goto(`${off.replace(/\/$/, '')}/#settings/accounts`);
-  expect((await answered).status()).toBe(404);
+  const response = await answered;
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toEqual({ state: 'off' });
   await expect(page.getByRole('heading', { name: 'Accounts' }).first()).toBeVisible();
   await expect(page.locator('[data-settings-plannotator-account]')).toHaveCount(0);
   await expect(page.getByText('Not signed in')).toHaveCount(0);

@@ -59,9 +59,21 @@ function world(options: { site?: boolean; live?: boolean; vaultWontSave?: boolea
   return { dataDir, service, account, relay, call, signIn, make };
 }
 
-test("off (not live, no test site), not signed in: the routes are absent, so the window draws no row", async () => {
+test("off (not live, no test site), not signed in: the read answers 200 `off` (the window draws no row, and logs no failed request); the POSTs are absent", async () => {
   const w = world({ site: false });
-  expect(await w.call("/api/inbox/account")).toBeNull();
+  const read = await createInboxAccountRoutes({
+    account: w.make(false, false),
+    serverSession: SESSION,
+    json: (body, status = 200) => Response.json(body, { status }),
+    readBody: async () => ({}),
+    openBrowser: async () => false,
+    browserHere: () => true,
+    computerName: () => "Studio",
+    relay: () => null,
+  }).route(new Request("http://127.0.0.1/api/inbox/account"), "/api/inbox/account", "local");
+  expect(read?.status).toBe(200);
+  expect(await read?.json()).toEqual({ state: "off" });
+  expect(await w.call("/api/inbox/account")).toEqual({ state: "off" });
   expect(await w.call("/api/inbox/account/sign-in", {})).toBeNull();
   expect(await w.call("/api/inbox/account/sign-out", {})).toBeNull();
   expect(w.service.calls).toHaveLength(0);
@@ -90,7 +102,8 @@ test("off, but signed in before: the row stays, and signing out works", async ()
   const view = async (path: string, method = "GET") => (await (await off.route(new Request(`http://127.0.0.1${path}`, { method }), path, "local"))!.json()) as { state: string };
   expect((await view("/api/inbox/account")).state).toBe("signed_in");
   expect((await view("/api/inbox/account/sign-out", "POST")).state).toBe("signed_out");
-  expect(await off.route(new Request("http://127.0.0.1/api/inbox/account"), "/api/inbox/account", "local")).toBeNull();
+  expect(await view("/api/inbox/account")).toEqual({ state: "off" });
+  expect(await off.route(new Request("http://127.0.0.1/api/inbox/account/sign-in", { method: "POST" }), "/api/inbox/account/sign-in", "local")).toBeNull();
 });
 
 test("signed in already: Sign in starts nothing (no second key), and the row shows who", async () => {

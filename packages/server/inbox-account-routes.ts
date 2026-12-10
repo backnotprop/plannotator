@@ -10,7 +10,8 @@
  *   POST /api/inbox/account/sign-out         sign out, and forget the key even when the service cannot be reached
  *
  * While signing in is off (ACCOUNT_SIGN_IN_LIVE false, no PLANNOTATOR_ACCOUNT_URL) and this computer is not signed in,
- * none of these exist: the server answers 404 as for any unknown path, and the window draws no row.
+ * the read answers `{ state: "off" }` (200, so opening Settings logs no failed request) and the window draws no row;
+ * the three POSTs do not exist (404, as for any unknown path).
  *
  * Never the key: answers carry the account's name and email, this computer's name, and the code being shown.
  */
@@ -113,8 +114,8 @@ export function createInboxAccountRoutes(options: InboxAccountRoutesOptions) {
   return {
     async route(req: Request, path: string, via: string): Promise<Response | null> {
       if (path !== "/api/inbox/account" && !path.startsWith("/api/inbox/account/")) return null;
-      // Off (not live, no test site) and not signed in: as if these routes did not exist.
-      if (!account.available()) return null;
+      // Off (not live, no test site) and not signed in: the read says so, and the rest are as if they did not exist.
+      if (!account.available()) return path === "/api/inbox/account" && req.method === "GET" ? json({ state: "off" }) : null;
       if (path === "/api/inbox/account") {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
         return json(await view());
