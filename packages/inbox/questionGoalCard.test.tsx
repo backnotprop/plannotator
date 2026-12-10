@@ -3,7 +3,8 @@
  * thread passes as "You asked" (thread/youAsked.ts) and decision mode's card, which draws the thread's own card.
  *
  * What regresses if this fails: "You asked" quotes an agent's opening message or the sections a Send appends, decision
- * mode loses the line or the assumptions, or "Not true?" in decision mode does not reach the question's draft note.
+ * mode's card draws "You asked" again (only a Goal gets a row) or loses the assumptions, or "Not true?" in decision
+ * mode does not reach the question's draft note.
  *
  * DOM-gated (DOM_TESTS=1, happy-dom), from tests/dom-test-list.txt.
  */
@@ -136,18 +137,13 @@ function mount(youAsked: string | null, answers = new Map<string, QuestionAnswer
 }
 
 describe.skipIf(!hasDom)("decision mode's card", () => {
-  test('shows You asked on a weighty question with no Goal, and the assumptions under Why', () => {
+  test('with the thread\'s words but no Goal, no You asked row (the owner, 2026-12-09); Stakes leads, the assumptions sit under Why', () => {
     mount(ASKED);
     const card = host!.querySelector('fieldset[data-question-key]')!;
-    // The "You asked" badge names the row; the part is the person's words.
-    expect(card.querySelector('[data-question-part="you-asked"]')!.textContent).toBe(`“${ASKED}”`);
-    expect(card.querySelector('[data-question-row="you-asked"] [data-question-badge]')!.textContent).toBe('You asked');
-    expect(card.querySelectorAll('[data-question-assumption]').length).toBe(2);
-  });
-
-  test('without the thread\'s words (an agent started it) there is no You asked line', () => {
-    mount(null);
-    expect(host!.querySelector('[data-question-part="you-asked"]')).toBeNull();
+    expect(card.textContent).not.toContain('You asked');
+    expect(card.querySelector('[data-question-part="you-asked"]')).toBeNull();
+    expect([...card.querySelectorAll('[data-question-row]')].map((r) => r.getAttribute('data-question-row'))).toEqual(['stakes', 'holds-up']);
+    expect(card.querySelectorAll('[data-question-reasoning] [data-question-assumption]').length).toBe(2);
   });
 
   test('"Not true?" writes its line into the draft note with the real key', () => {

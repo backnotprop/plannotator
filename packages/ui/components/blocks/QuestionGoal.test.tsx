@@ -1,8 +1,8 @@
 /**
  * A question card's Goal line, "You asked" and its assumptions with "Not true?" (QuestionGoal.tsx).
  *
- * What regresses if this fails: a small question stops looking exactly as it did, "You asked" shows on a question
- * that does not need it (or where the host gave no words), "Not true?" writes the wrong thing into the note the
+ * What regresses if this fails: a small question stops looking exactly as it did, "You asked" shows on the card at
+ * all (only a Goal the agent wrote gets a row, the owner's call of 2026-12-09), "Not true?" writes the wrong thing into the note the
  * agent gets back, takes the person's own note words with it, stays pressed after the line is deleted by hand, or
  * a read-only card offers a control that does nothing; a phone loses the 24 px target (or it overlaps the next line) or a screen reader loses which
  * assumption the control is about.
@@ -174,17 +174,17 @@ describe.skipIf(!hasDom)('Goal, You asked and Assumes on the card', () => {
     expect(el.querySelector('[data-question-part="you-asked"]')).toBeNull();
   });
 
-  test('with no Goal, a weighty question quotes the person\'s first message; without the host\'s words it shows nothing', () => {
-    const el = mount(
+  test('with no Goal, a weighty question draws no "You asked", even with the host\'s words (the owner, 2026-12-09)', () => {
+    const withAsked = markup(
       <QuestionAskedContext.Provider value={ASKED}>
         <Harness doc={NO_GOAL} />
       </QuestionAskedContext.Provider>,
     );
-    expect(el.querySelector('[data-question-part="you-asked"]')!.textContent).toBe(`“${ASKED}”`);
-    expect(el.querySelector('[data-question-row="you-asked"] [data-question-badge]')!.textContent).toBe('You asked');
-    act(() => root!.render(<Harness doc={NO_GOAL} />));
-    expect(el.querySelector('[data-question-part="you-asked"]')).toBeNull();
-    expect(el.querySelector('[data-question-part="goal"]')).toBeNull();
+    expect(withAsked).toBe(markup(<Harness doc={NO_GOAL} />));
+    expect(withAsked).not.toContain('You asked');
+    expect(withAsked).not.toContain('data-question-part="goal"');
+    // Its other rows still draw: Stakes is the first row.
+    expect(withAsked).toContain('data-question-row="stakes"');
   });
 
   test('a small question renders exactly the same markup with and without the host\'s words', () => {

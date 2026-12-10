@@ -1,11 +1,12 @@
 /**
  * The question card's grouped layout (QuestionGroups.tsx; the owner's pick "A · Stakes, then choices", 2026-12-09).
  *
- * What regresses if this fails: a plain question gains a node; a part lands in the wrong group (Goal, Stakes, Holds
- * up and Stopped under the question; the choices under "Your options"; the context, the previews and Details under
- * "Based on"); "Can't be undone" leaves the end of the Stakes line; Why and the assumptions leave the recommended
- * choice (or move with the person's pick); a caption shows on a card with no groups; "Not true?" stops filling the
- * note; the Details fold stops opening, or stops being reachable from the keyboard.
+ * What regresses if this fails: a plain question gains a node; a part lands in the wrong place (the context directly
+ * under the question; then Goal, Stakes, Holds up and Stopped; the choices under "Your options"; only the previews and
+ * Details under "Based on", and no "Based on" without them); "Can't be undone" leaves the end of the Stakes line; Why
+ * and the assumptions leave the recommended choice (or move with the person's pick); a caption shows on a card with no
+ * groups; "Not true?" stops filling the note; the Details fold stops opening, or stops being reachable from the
+ * keyboard; Why under picture tiles stops looking like the other Why lines.
  *
  * DOM-gated (DOM_TESTS=1).
  */
@@ -96,14 +97,19 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
     expect(el.querySelector('[role="radiogroup"]')!.className).toContain('mt-2.5');
   });
 
-  test('Stakes alone: a badge row under the question, then "Your options", then the context under "Based on"', () => {
+  test('Stakes alone: the context right under the question, then the badge row, then "Your options"; no "Based on"', () => {
     const el = mount(STAKES_ONLY);
-    const rides = el.querySelector('[data-question-group="rides-on"]')!;
+    const context = el.querySelector('[data-question-part="prompt"]')!.nextElementSibling!;
+    expect(context.getAttribute('data-question-part')).toBe('context');
+    const rides = context.nextElementSibling!;
+    expect(rides.getAttribute('data-question-group')).toBe('rides-on');
     expect([...rides.querySelectorAll('[data-question-row]')].map((r) => r.getAttribute('data-question-row'))).toEqual(['stakes']);
     expect(rides.querySelector('[data-question-badge]')!.textContent).toBe('Stakes');
+    // With no previews and no Details, nothing at the bottom: no "Based on" caption or group.
     const captions = [...el.querySelectorAll('[data-question-group-caption]')].map((c) => c.textContent);
-    expect(captions).toEqual(['Your options', 'Based on']);
-    expect(parts(el.querySelector('[data-question-group="based-on"]'))).toEqual(['context']);
+    expect(captions).toEqual(['Your options']);
+    expect(el.querySelector('[data-question-group="based-on"]')).toBeNull();
+    expect(el.querySelectorAll('[data-question-part="context"]')).toHaveLength(1);
     // The card is still described by the Stakes words and the context, as before.
     const fieldset = el.querySelector('fieldset')!;
     expect(fieldset.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.getAttribute('data-question-part'))).toEqual(['stakes', 'context']);
@@ -124,7 +130,11 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
 
   test('the harbor card: every part in its group, in order', () => {
     const el = mount(HARBOR);
-    const rides = el.querySelector('[data-question-group="rides-on"]')!;
+    // The context sentence (no Holds up line, no Details lines) right under the question, then what rides on it.
+    const context = el.querySelector('[data-question-part="prompt"]')!.nextElementSibling!;
+    expect(context.textContent).toBe('The last 14 days show 0 requests to the old addresses.');
+    const rides = context.nextElementSibling!;
+    expect(rides.getAttribute('data-question-group')).toBe('rides-on');
     expect([...rides.querySelectorAll('[data-question-row]')].map((r) => r.getAttribute('data-question-row'))).toEqual(['goal', 'stakes', 'holds-up']);
     expect([...rides.querySelectorAll('[data-question-badge]')].map((b) => [b.textContent, b.getAttribute('data-question-badge')])).toEqual([
       ['Goal', 'primary'],
@@ -147,9 +157,9 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
     expect(reasoning.previousElementSibling).toBe(recommendedLabel(el));
     expect(parts(reasoning)).toEqual(['why', 'assumes']);
     expect([...reasoning.querySelectorAll('[data-question-assumption] [data-question-icon="Question"]')]).toHaveLength(2);
-    // Based on: the context sentence (no Holds up line, no Details lines), the two previews, the Details fold.
+    // Based on, last: the two previews and the Details fold, never the context.
     const based = el.querySelector('[data-question-group="based-on"]')!;
-    expect(based.querySelector('[data-question-part="context"]')!.textContent).toBe('The last 14 days show 0 requests to the old addresses.');
+    expect(based.querySelector('[data-question-part="context"]')).toBeNull();
     expect([...based.querySelectorAll('[data-question-look]')].map((r) => r.textContent)).toEqual([
       'Traffic, last 14 days0 requests to the old addresses',
       'November billthe $5 it costs each month',
@@ -217,5 +227,26 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
     ]);
     expect(el.querySelector('[data-question-part="holds-up"]')!.textContent).toBe('the demo');
     expect(el.querySelector('[data-question-part="context"]')!.textContent).toBe('The old one clashes with the proxy.');
+  });
+
+  test('picture tiles on a grouped card: Why stays under the tiles naming the choice, as the same bulb line', () => {
+    const el = mount([
+      ':::question',
+      'Which header?',
+      'Stakes: every customer sees it first',
+      '',
+      '- [ ] ![Compact header](compact.png) Compact',
+      '- [ ] ![Tall header](tall.png) Tall',
+      '',
+      'Recommended: Compact',
+      'Why: it keeps the line items above the fold.',
+      ':::',
+    ].join('\n'));
+    expect(el.querySelector('[data-question-reasoning]')).toBeNull();
+    const why = el.querySelector('[data-question-part="why"]')!;
+    expect(why.textContent).toBe('Why Compact: it keeps the line items above the fold.');
+    expect(why.querySelector('[data-question-icon="Bulb"]')).not.toBeNull();
+    // Not the plain card's bold label: the quiet weight the other grouped lines use.
+    expect(why.querySelector('.font-semibold')).toBeNull();
   });
 });

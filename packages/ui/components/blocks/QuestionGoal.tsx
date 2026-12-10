@@ -4,7 +4,9 @@
  * - The line under the prompt: "Goal: <text>" when the block has `Goal:`; otherwise, only where the host says what
  *   the person asked (the Inbox thread and decision mode, through `QuestionAskedContext`, when the thread's first
  *   message is the person's), "You asked: “<their words>”", and only on a question that is not small
- *   (`questionIsWeighty`). A small question draws nothing from here.
+ *   (`questionIsWeighty`). A small question draws nothing from here. The question card no longer draws "You asked"
+ *   (the owner, 2026-12-09: only a Goal the agent wrote gets a row, `QuestionGroups.tsx`); the hosts still provide
+ *   `QuestionAskedContext`.
  * - Under Why: "Assumes:", then each assumption on its own line with a quiet "Not true?" control. Pressing it adds the
  *   line "Not true: <assumption>" to the question's note (the note is what the agent gets back, so the person sees
  *   what will be sent); pressing again takes exactly that line out. The note is the only record: a line deleted by

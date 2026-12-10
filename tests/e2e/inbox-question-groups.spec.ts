@@ -4,8 +4,9 @@
  * PLANNOTATOR_DATA_DIR and HOME, and a Claude Code agent asks through `plannotator inbox mcp` (scripts/inbox-sim.ts).
  *
  * What regresses if this fails: a card with Goal, Stakes, Holds up, Assumes, several Shows and Details stops drawing
- * its three groups (what rides on it, the choices, "Based on"); the Details fold stops opening; picking another
- * choice moves Why away from the recommended one; a plain question gains any of the new parts.
+ * the context right under the question and then its groups (what rides on it, the choices, "Based on"); the Details
+ * fold stops opening; picking another choice moves Why away from the recommended one; the badges stop sharing one
+ * column on a wide card or stop sitting above their words on a phone; a plain question gains any of the new parts.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
@@ -113,7 +114,14 @@ test.afterAll(async () => {
 test('the full card draws its three groups; Details opens; another pick keeps Why under Recommended', async () => {
   const card = await open('Preview cleanup', FULL);
 
-  // 1. What rides on it, under the question.
+  // 0. The context sentence right under the question (no raw contract line), then 1. what rides on it.
+  const nextOf = (selector: string) => card.locator(selector).evaluate((el) => {
+    const next = el.nextElementSibling;
+    return next?.getAttribute('data-question-part') ?? next?.getAttribute('data-question-group') ?? null;
+  });
+  expect(await nextOf('[data-question-part="prompt"]')).toBe('context');
+  expect(await nextOf('[data-question-part="context"]')).toBe('rides-on');
+  await expect(card.locator('[data-question-part="context"]')).toHaveText('The last 30 days show 0 visits to the 8 old previews.');
   const rides = card.locator('[data-question-group="rides-on"]');
   await expect(rides.locator('[data-question-row]')).toHaveCount(3);
   await expect(rides.locator('[data-question-row="goal"]')).toContainText('Stop paying for previews nobody opens');
@@ -127,9 +135,9 @@ test('the full card draws its three groups; Details opens; another pick keeps Wh
   await expect(reasoning.locator('[data-question-assumption]')).toHaveCount(2);
   await expect(reasoning.locator('button[data-question-not-true]')).toHaveCount(2);
 
-  // 3. Based on: the context sentence, the two previews, the Details fold (closed), and no raw contract line.
+  // 3. Based on, last: the two previews and the Details fold (closed), never the context.
   const based = card.locator('[data-question-group="based-on"]');
-  await expect(based.locator('[data-question-part="context"]')).toHaveText('The last 30 days show 0 visits to the 8 old previews.');
+  await expect(based.locator('[data-question-part="context"]')).toHaveCount(0);
   await expect(based.locator('[data-question-look]')).toHaveCount(2);
   // (The fold's button says "Details: …" to a screen reader, so the raw-line check is on the drawn context only.)
   await expect(card.locator('[data-question-part="context"]')).toHaveCount(1);
@@ -151,6 +159,30 @@ test('the full card draws its three groups; Details opens; another pick keeps Wh
   await expect(rows.nth(1).locator('input')).toBeChecked();
   const under = await reasoning.evaluate((el) => !!el.previousElementSibling?.querySelector('[data-question-tag="rec"]'));
   expect(under).toBe(true);
+  expect(world.errors).toEqual([]);
+});
+
+test('badges beside their text on a wide card, above it on a phone; no "Based on" without previews or Details', async () => {
+  const card = await open('Backup window', PLAIN.replace('use?\n', 'use?\nStakes: every developer\'s local setup, and the proxy that two teams share\nHolds up: the demo\n'));
+  await expect(card.locator('[data-question-group-caption]')).toHaveText(['Your options']);
+  const boxes = async (row: string) => {
+    const badge = (await card.locator(`[data-question-row="${row}"] [data-question-badge]`).boundingBox())!;
+    const words = (await card.locator(`[data-question-part="${row}"]`).boundingBox())!;
+    return { badge, words };
+  };
+  // Wide: one badge column (both badges as wide as the widest), each badge left of its words.
+  const [stakes, holds] = [await boxes('stakes'), await boxes('holds-up')];
+  expect(stakes.badge.x + stakes.badge.width).toBeLessThan(stakes.words.x);
+  expect(Math.abs(stakes.badge.width - holds.badge.width)).toBeLessThan(1);
+  // A phone: each badge on its own line above its words, which start at the badge's left edge.
+  await world.page.setViewportSize({ width: 390, height: 900 });
+  try {
+    const narrow = await boxes('stakes');
+    expect(narrow.badge.y + narrow.badge.height).toBeLessThanOrEqual(narrow.words.y);
+    expect(Math.abs(narrow.badge.x - narrow.words.x)).toBeLessThan(2);
+  } finally {
+    await world.page.setViewportSize({ width: 1440, height: 900 });
+  }
   expect(world.errors).toEqual([]);
 });
 

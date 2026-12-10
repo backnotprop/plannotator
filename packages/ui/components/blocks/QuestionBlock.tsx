@@ -18,7 +18,7 @@ import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
-import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn, useYouAsked } from './QuestionGroups';
+import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
 import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
@@ -520,7 +520,6 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const hasAfterChoices = afterChoices !== null && afterChoices !== undefined && afterChoices !== false;
   const hasHostFooter = hostFooter !== null && hostFooter !== undefined && hostFooter !== false;
   const uid = useId().replace(/:/g, '');
-  const youAsked = useYouAsked(question);
   const tradeoffsId = `q-tradeoffs-${uid}`;
   const promptId = `q-prompt-${uid}`;
   const contextId = `q-context-${uid}`;
@@ -866,8 +865,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const heldChip = !place && singleHeld && showsHeld !== '';
   // A held picture with nothing to show ('' placeholder): its reason still shows.
   const heldWhyOnly = !place && singleHeld && showsHeld === '' && !!question.shows?.why;
-  const ridesOn = questionRidesOn(question, youAsked);
+  const ridesOn = questionRidesOn(question);
   const grouped = ridesOn || !!basedOnLooks || heldChip || heldWhyOnly || !!question.details;
+  const whyLabel = recommendedLabels.length > 0
+    ? <>Why {recommendedLabels.map((label, i) => <React.Fragment key={label}>{i > 0 ? ', ' : ''}{inline(label)}</React.Fragment>)}:</>
+    : 'Why:';
   // Why and the assumptions hang under the one recommended row (a text row, not a picture tile); else where they were.
   const recommendedRows = question.choices.filter((c) => c.recommended);
   const reasoningUnder = question.kind === 'text' || showTiles ? null
@@ -1067,7 +1069,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" data-question-part="prompt">
         {inline(question.prompt)}
       </p>
-      {ridesOn && <QuestionRidesOn question={question} youAsked={youAsked} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} />}
+      {/* A grouped card keeps the agent's context right under the question (the owner, 2026-12-09), then what rides on it. */}
+      {grouped && contextNode}
+      {ridesOn && <QuestionRidesOn question={question} inline={inline} stakesId={stakesId} irreversible={irreversibleInStakes ? irreversibleTag : null} />}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
       {/* No Shows row (its picture opens from "See it"): its reason still shows. */}
       {question.shows?.why && place && (
@@ -1299,14 +1303,15 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
       {/* No one recommended text row to hang it under (picture tiles, a text question, several or no
           recommendations): Why stays under the choices, naming what it explains. */}
-      {question.why && reasoningUnder === null && (
+      {/* On a grouped card it is the same bulb line as under a row, its words naming the choice. */}
+      {question.why && reasoningUnder === null && (grouped ? (
+        <div className="mt-2"><QuestionWhyLine why={question.why} inline={inline} label={whyLabel} /></div>
+      ) : (
         <p className="m-0 mt-2 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-part="why">
-          <span className="font-semibold text-foreground/85">
-            {recommendedLabels.length > 0 ? <>Why {recommendedLabels.map((label, i) => <React.Fragment key={label}>{i > 0 ? ', ' : ''}{inline(label)}</React.Fragment>)}:</> : 'Why:'}
-          </span>{' '}
+          <span className="font-semibold text-foreground/85">{whyLabel}</span>{' '}
           {inline(question.why)}
         </p>
-      )}
+      ))}
 
       {assumptions && reasoningUnder === null && <div className="mt-1.5">{assumptions}</div>}
 
@@ -1368,9 +1373,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </div>
       )}
 
-      {grouped && (contextNode || basedOnLooks || heldChip || heldWhyOnly || question.details) && (
+      {/* "Based on" only with something to look at or a Details fold; otherwise nothing at the bottom. */}
+      {grouped && (basedOnLooks || heldChip || heldWhyOnly || question.details) && (
         <QuestionBasedOn>
-          {contextNode}
           {basedOnLooks && (
             <QuestionLooks looks={basedOnLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
           )}
