@@ -86,10 +86,22 @@ function dropPseudo(compound: string, name: string): string {
   return out;
 }
 
-/** Whether Chromium can key an invalidation on the compound: a class, id, attribute or type, outside :not() and :has(). */
+/**
+ * The element types a long document is made of. Keyed on one alone, the set is still most of the page: a phone's
+ * plan bar rule ending in `> div:not(…)` restyled every block of a 2,000-line file on each change inside it, about
+ * 60 ms a frame at 4x CPU slowdown while its code highlighting landed (2026-12-10).
+ */
+const EVERYWHERE_TYPES = new Set(['div', 'span', 'p', 'li', 'a']);
+
+/**
+ * Whether Chromium can key an invalidation on the compound: a class, id, attribute or type (not one of the
+ * `EVERYWHERE_TYPES`), outside :not() and :has().
+ */
 function hasFeature(compound: string): boolean {
   const rest = dropPseudo(dropPseudo(compound, 'not'), 'has');
-  return /[.#[]/.test(rest) || /(^|[(,]\s*)[a-z]/i.test(rest);
+  if (/[.#[]/.test(rest)) return true;
+  const types = rest.match(/(?:^|[(,]\s*)([a-z][a-z0-9-]*)/gi)?.map((t) => t.replace(/^[(,]?\s*/, '').toLowerCase()) ?? [];
+  return types.some((t) => !EVERYWHERE_TYPES.has(t));
 }
 
 /** The selectors whose part after a `:has()` (past a combinator) has nothing to key on. */
@@ -103,7 +115,13 @@ export function subtreeHasSelectors(css: string): string[] {
 
 describe(':has() invalidation', () => {
   test('the check finds the shapes that restyle the whole page, and passes the rewrites', () => {
-    const bad = ['.a:has(> .b) > * { x: 1 }', '.a:has(.v) > :not(.d, .c) { x: 1 }', '.a:has(> .h) > :not(.h) { x: 1 }'];
+    const bad = [
+      '.a:has(> .b) > * { x: 1 }',
+      '.a:has(.v) > :not(.d, .c) { x: 1 }',
+      '.a:has(> .h) > :not(.h) { x: 1 }',
+      '.p[data-phone] nav[data-h]:has([data-done]) > div:not([data-acts]) { x: 1 }',
+      '.a:has(.v) span { x: 1 }',
+    ];
     const good = [
       '.a > :where(:not(.b)):has(~ .b), .a > .b ~ * { x: 1 }',
       '.a > :not(.d, .c):has(~ :where(.d) .v) { x: 1 }',
@@ -112,6 +130,8 @@ describe(':has() invalidation', () => {
       '.pn-inbox :is(button.f, .f:has(> .h)):hover { x: 1 }',
       'body:has(.pn-inbox) :is(input, textarea) { x: 1 }',
       '@media (max-width: 767px) { .a:has(.b) .c { x: 1 } }',
+      '.p[data-phone][data-editing] nav[data-h] > div:not([data-acts]) { x: 1 }',
+      '.a:has(> .b) > svg { x: 1 }',
     ];
     for (const rule of bad) expect(subtreeHasSelectors(rule)).not.toEqual([]);
     for (const rule of good) expect(subtreeHasSelectors(rule)).toEqual([]);
@@ -121,5 +141,12 @@ describe(':has() invalidation', () => {
     const css = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8');
     expect(selectorsOf(css).filter((s) => s.includes(':has(')).length).toBeGreaterThan(50);
     expect(subtreeHasSelectors(css)).toEqual([]);
+  });
+
+  test("none of the Inbox's other sheets has one (they load with it, in the same page)", () => {
+    const files = [...new Bun.Glob('**/*.css').scanSync(import.meta.dir)].filter((f) => !f.includes('node_modules') && f !== 'inbox.css');
+    expect(files).toContain(join('plans', 'planHeader.css'));
+    const found = files.flatMap((f) => subtreeHasSelectors(readFileSync(join(import.meta.dir, f), 'utf8')).map((s) => `${f}: ${s}`));
+    expect(found).toEqual([]);
   });
 });

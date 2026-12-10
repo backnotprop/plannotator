@@ -321,6 +321,9 @@ test.skipIf(!hasDom)('a phone’s menu holds what the file-name row and the chip
     expect(text(nav)).not.toContain('trailhead-api');
     expect(text(nav)).not.toContain('Rate limiting');
     expect(host.querySelector('section[data-plan-page]')!.getAttribute('aria-label')).toBe('Rate limiting for public endpoints');
+    // The page says it is editing: planHeader.css keys the bar's editing layout (no Share, the crumbs' place gives way)
+    // on it, not on `:has()` (hasInvalidation.test.ts).
+    expect(host.querySelector('section[data-plan-page]')!.hasAttribute('data-plan-editing')).toBe(true);
     await openMenu(host);
     await pick('versions');
     expect(document.querySelector('[data-versions-panel]')).not.toBeNull();
@@ -328,6 +331,7 @@ test.skipIf(!hasDom)('a phone’s menu holds what the file-name row and the chip
     await settle();
     expect(host.querySelector('nav [data-plan-decision-mark]')).not.toBeNull();
     expect(host.querySelector('nav [data-plan-bartitle]')).not.toBeNull();
+    expect(host.querySelector('section[data-plan-page]')!.hasAttribute('data-plan-editing')).toBe(false);
 
     await openMenu(host);
     await pick('close');
