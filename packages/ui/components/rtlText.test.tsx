@@ -21,6 +21,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { ComposerTokenTextareaProps } from './ComposerTokenTextarea';
 
 const hasDom = typeof document !== 'undefined';
 const { RenderedMarkdown } = (hasDom ? await import('./RenderedMarkdown') : {}) as typeof import('./RenderedMarkdown');
@@ -172,7 +173,7 @@ describe.skipIf(!hasDom)('right-to-left text in rendered markdown', () => {
 });
 
 describe.skipIf(!hasDom)('right-to-left text in the composer', () => {
-  const props = (over: Partial<import('./ComposerTokenTextarea').ComposerTokenTextareaProps>) => ({
+  const props = (over: Partial<ComposerTokenTextareaProps>): ComposerTokenTextareaProps => ({
     value: 'שלום @Dana, הפריסה של harbor מוכנה.\nThe rollback is ready.',
     onChange: () => {},
     onKeyDown: () => {},
@@ -182,7 +183,7 @@ describe.skipIf(!hasDom)('right-to-left text in the composer', () => {
     textareaRef: () => {},
     tokens: [],
     skillReferences: false,
-    mentionChips: { people: [{ id: 'u1', kind: 'user' as const, label: 'Dana', detail: null }] },
+    mentionChips: { people: [{ id: 'u1', kind: 'user', label: 'Dana', detail: null, canOpen: true }] },
     listboxId: 'list',
     listboxOpen: false,
     ...over,
