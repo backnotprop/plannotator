@@ -2,22 +2,31 @@
    card, which already draws the line between rows, so the foot's own rule and gap go. */
 [data-assistant-runs-as] .st-foot { margin: 0 -6px; padding-top: 0; border-top: 0; }
 
-/* The assistant's mark (AssistantMark.tsx): the face picture with a rainbow band over it, blended by colour, masked to
-   the face's outline. The band is twice the mark's width and holds the spectrum twice, so sliding it by half its
-   width loops with no seam. Only `transform` moves (composited); the wrapper and the picture never change. */
+/* The assistant's mark (AssistantMark.tsx): the face picture with an iridescent sheen over it, blended by colour,
+   masked to the face's outline. The sheen is two layers, both three times the mark's size so their edges never show:
+   a wide soft gradient that drifts back and forth (11 s, eased, alternate: no seam), and two soft glows that circle
+   the other way (17 s, one full turn: no seam). 11 and 17 share no small multiple, so the field never repeats in step.
+   Close hues at even lightness and moderate chroma: violet, indigo, blue, teal, soft pink. Only `transform` moves
+   (composited); the wrapper and the picture never change. */
 .ib-amk { position: relative; display: block; flex: none; overflow: hidden; isolation: isolate; mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; }
 .ib-amk > img { display: block; width: 100%; height: 100%; }
-.ib-amk-wave { position: absolute; top: -25%; left: 0; width: 200%; height: 150%; mix-blend-mode: color; animation: ib-amk-flow 7s linear infinite; }
-.ib-amk-band {
-  display: block; width: 100%; height: 100%;
-  background: linear-gradient(105deg, #ff3b3b, #ff9f1a, #ffe11a, #3ddc5a, #1ac8ff, #4b5bff, #b44bff, #ff3b3b, #ff9f1a, #ffe11a, #3ddc5a, #1ac8ff, #4b5bff, #b44bff, #ff3b3b);
-  animation: ib-amk-sway 3.5s ease-in-out infinite alternate;
+.ib-amk-sheen { position: absolute; inset: 0; mix-blend-mode: color; opacity: .85; }
+.ib-amk-drift, .ib-amk-swirl { position: absolute; left: -100%; top: -100%; width: 300%; height: 300%; }
+.ib-amk-drift {
+  background: linear-gradient(125deg, oklch(.68 .16 300), oklch(.66 .16 275), oklch(.68 .15 245), oklch(.72 .13 200), oklch(.70 .15 345), oklch(.68 .16 300), oklch(.66 .16 275), oklch(.68 .15 245));
+  animation: ib-amk-drift 11s ease-in-out infinite alternate;
 }
-@keyframes ib-amk-flow { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-@keyframes ib-amk-sway { from { transform: translateY(-12%); } to { transform: translateY(12%); } }
-.ib-amk[data-paused] .ib-amk-wave, .ib-amk[data-paused] .ib-amk-band { animation-play-state: paused; }
+.ib-amk-swirl {
+  background:
+    radial-gradient(circle at 39% 41%, oklch(.70 .15 345 / .7), oklch(.70 .15 345 / 0) 19%),
+    radial-gradient(circle at 62% 61%, oklch(.72 .13 200 / .6), oklch(.72 .13 200 / 0) 20%);
+  animation: ib-amk-swirl 17s linear infinite;
+}
+@keyframes ib-amk-drift { from { transform: translate(-18%, 10%) rotate(-8deg); } to { transform: translate(18%, -10%) rotate(8deg); } }
+@keyframes ib-amk-swirl { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+.ib-amk[data-paused] .ib-amk-drift, .ib-amk[data-paused] .ib-amk-swirl { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .ib-amk-wave, .ib-amk-band { animation: none; }
+  .ib-amk-drift, .ib-amk-swirl { animation: none; }
 }
 /* The line on a thread it placed (RoutedLine.tsx): the mark stays in front of the first line however long the why is
    (`.ib-tmeta` wraps its children, which put a long why under the mark). */
