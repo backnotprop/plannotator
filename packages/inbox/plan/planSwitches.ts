@@ -10,12 +10,41 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ParsedInboxPlan } from '@plannotator/core/inbox-actions';
 import { commentDrafts, type ReasonStore } from '../decisions/reasonDrafts';
-import { NO_SWITCHES, planSwitchesText, readPlanSwitches, type PlanSwitches } from './planDecisionsModel';
+import { NO_SWITCHES, planChanges, planSwitchesText, readPlanSwitches, type PlanSwitches } from './planDecisionsModel';
+import type { PlanDecisionSwitch, PlanSendMark } from './planShare';
 
 /** The comment-draft key of a plan's switches. */
 export const planSwitchKey = (messageId: string) => `plan-switch:${messageId}`;
 
 let store: Pick<ReasonStore, 'read' | 'write'> = commentDrafts;
+
+/**
+ * One plan's draft writes go one after another, each with the set as it was when clicked, so the last click always
+ * lands last (as decisions/reasonDrafts.ts chains a reason's writes): a quick Use this instead then Switch back never
+ * leaves the switch in the draft for a reload to read back.
+ */
+const chains = new Map<string, Promise<void>>();
+function writeInOrder(threadId: string, key: string, text: string): void {
+  const next = (chains.get(key) ?? Promise.resolve()).then(() => store.write(threadId, key, text, false).catch(() => {}));
+  chains.set(key, next);
+  void next.then(() => {
+    if (chains.get(key) === next) chains.delete(key);
+  });
+}
+
+/**
+ * The switches each card shows now, by plan message, as a press carries them: a press held while the recipient list
+ * or the route choice it opened is up goes with the switches as they are at its Send (usePlanThread `markOf`).
+ */
+const shown = new Map<string, PlanDecisionSwitch[]>();
+
+/** A press as its Send carries it: the plan card's switches as they are now (none: no `decisions`). */
+export function planMarkNow(mark: PlanSendMark): PlanSendMark {
+  if (!shown.has(mark.message_id)) return mark;
+  const { decisions: _old, ...rest } = mark;
+  const now = shown.get(mark.message_id)!;
+  return now.length > 0 ? { ...rest, decisions: now } : rest;
+}
 
 /** Tests only: another store for the switches; returns the restore. */
 export function setPlanSwitchStore(next: Pick<ReasonStore, 'read' | 'write'>): () => void {
@@ -56,8 +85,16 @@ export function usePlanSwitches(threadId: string, messageId: string, plan: Parse
     if (!answered || !held.current) return;
     held.current = false;
     setSwitches(NO_SWITCHES);
-    void store.write(threadId, planSwitchKey(messageId), '', false).catch(() => {});
+    writeInOrder(threadId, planSwitchKey(messageId), '');
   }, [answered, threadId, messageId]);
+  // What a press made now carries (planMarkNow), kept while the plan waits.
+  useEffect(() => {
+    if (!waiting) {
+      shown.delete(messageId);
+      return;
+    }
+    shown.set(messageId, planChanges(plan.decisions, switches));
+  }, [waiting, messageId, plan, switches]);
   const set = (key: number, to: string | null) => {
     touched.current = true;
     const next = new Map(switches);
@@ -65,7 +102,7 @@ export function usePlanSwitches(threadId: string, messageId: string, plan: Parse
     else next.set(key, to);
     held.current = true;
     setSwitches(next);
-    void store.write(threadId, planSwitchKey(messageId), planSwitchesText(next), false).catch(() => {});
+    writeInOrder(threadId, planSwitchKey(messageId), planSwitchesText(next));
   };
   return { switches, set };
 }

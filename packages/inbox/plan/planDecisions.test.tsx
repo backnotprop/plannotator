@@ -15,7 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { planDecisionCommentLine, planFootActions } from './planDecisionsModel';
-import { planSwitchKey, setPlanSwitchStore } from './planSwitches';
+import { planMarkNow, planSwitchKey, setPlanSwitchStore } from './planSwitches';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
@@ -172,6 +172,48 @@ test.skipIf(!hasDom)('Switch back undoes it: the foot offers Start again and the
   await click('[data-plan-decision-use="back"]');
   expect(footParts()).toEqual(['Select words in a step to comment on it', 'Change something', 'Start']);
   expect(drafts.has(planSwitchKey(PLAN_ID))).toBe(false);
+});
+
+test.skipIf(!hasDom)('a quick switch and switch back land in order: a slow first write never leaves the switch behind', async () => {
+  const order: string[] = [];
+  let first = true;
+  restoreStore?.();
+  restoreStore = setPlanSwitchStore({
+    read: async (_t, key) => drafts.get(key) ?? null,
+    write: async (_t, key, value) => {
+      order.push(`start ${value || '(empty)'}`);
+      // The first write is slow: unchained, the second would land first and this one would win.
+      if (first) {
+        first = false;
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      if (value === '') drafts.delete(key);
+      else drafts.set(key, value);
+      order.push(`end ${value || '(empty)'}`);
+    },
+  });
+  await render(BODY);
+  await click('[data-plan-decisions-toggle]');
+  await click('[data-plan-decision-toggle="1"]');
+  await act(async () => card().querySelector<HTMLElement>('[data-plan-decision-use="Adaptive size per upload"]')!.click());
+  await act(async () => card().querySelector<HTMLElement>('[data-plan-decision-use="back"]')!.click());
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 80))));
+  expect(order).toEqual(['start {"1":"Adaptive size per upload"}', 'end {"1":"Adaptive size per upload"}', 'start (empty)', 'end (empty)']);
+  expect(drafts.has(planSwitchKey(PLAN_ID))).toBe(false);
+});
+
+test.skipIf(!hasDom)('each switch button names its choice; a press held for the recipient list takes the switches as they are at its Send', async () => {
+  await render(BODY);
+  await click('[data-plan-decisions-toggle]');
+  await click('[data-plan-decision-toggle="1"]');
+  expect(card().querySelector('[data-plan-decision-use="Adaptive size per upload"]')!.getAttribute('aria-label')).toBe('Use Adaptive size per upload instead');
+  const held = planMarkNow({ message_id: PLAN_ID, outcome: 'start' });
+  expect(held.decisions).toBeUndefined();
+  await click('[data-plan-decision-use="Adaptive size per upload"]');
+  expect(card().querySelector('[data-plan-decision-use="back"]')!.getAttribute('aria-label')).toBe('Switch back to Fixed 8 MB chunks');
+  expect(planMarkNow(held).decisions).toEqual([{ key: 1, title: 'Chunk size', from: 'Fixed 8 MB chunks', to: 'Adaptive size per upload' }]);
+  await click('[data-plan-decision-use="back"]');
+  expect(planMarkNow({ ...held, decisions: [{ key: 1, title: 'Chunk size', from: 'Fixed 8 MB chunks', to: 'Adaptive size per upload' }] }).decisions).toBeUndefined();
 });
 
 test.skipIf(!hasDom)('a switch survives a reload: the draft is read back; one naming a choice the plan lacks is ignored', async () => {

@@ -105,13 +105,19 @@ function DecisionRow({ decision, to, onSwitch, comments, isOpen, onToggle }: { d
   const changed = used !== pick;
   const turnedDown = decision.options.filter((o) => o !== used && o !== pick);
   const choice = (option: typeof pick, agents: boolean) => (
-    <p key={option.label} className="ib-pd-alt" data-plan-decision-option={option.label}>
+    <p key={decision.options.indexOf(option)} className="ib-pd-alt" data-plan-decision-option={option.label}>
       <span className="ib-pd-k">{agents ? "Agent's pick:" : 'Turned down:'}</span> {option.label}
       {option.note ? ` (${option.note})` : ''}
       {onSwitch && (
         <>
           {' '}
-          <button type="button" className="ib-pd-use annotation-exclude" onClick={() => onSwitch(decision.key, agents ? null : option.label)} data-plan-decision-use={agents ? 'back' : option.label}>
+          <button
+            type="button"
+            className="ib-pd-use annotation-exclude"
+            aria-label={agents ? `Switch back to ${option.label}` : `Use ${option.label} instead`}
+            onClick={() => onSwitch(decision.key, agents ? null : option.label)}
+            data-plan-decision-use={agents ? 'back' : option.label}
+          >
             {agents ? 'Switch back' : 'Use this instead'}
           </button>
         </>

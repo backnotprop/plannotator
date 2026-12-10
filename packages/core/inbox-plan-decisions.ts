@@ -62,14 +62,15 @@ export interface InboxPlanPreamble {
 const GOAL_RE = /^ ?goal\s*:\s*(\S.*)$/i;
 const NOT_DOING_RE = /^ ?not doing\s*:\s*(\S.*)$/i;
 const DECISION_RE = /^ ?decision\s*:\s*(\S.*)$/i;
-const OPTION_RE = /^\s+[-*+]\s+\[( |x|X)\]\s+(\S.*)$/;
-const WHY_RE = /^\s+why\s*:\s*(\S.*)$/i;
-const COST_RE = /^\s+cost\s*:\s*(\S.*)$/i;
+// A decision's own lines, indented under it or not (agents often write column-0 markdown).
+const OPTION_RE = /^\s*[-*+]\s+\[( |x|X)\]\s+(\S.*)$/;
+const WHY_RE = /^\s*why\s*:\s*(\S.*)$/i;
+const COST_RE = /^\s*cost\s*:\s*(\S.*)$/i;
 const INDENTED_RE = /^\s+\S/;
 
-/** A choice's words: its label, then after " — " (or " – ", " - ") its one-line note. */
+/** A choice's words: its label, then after " — " (or " – ") its one-line note. A hyphen never splits: it may be the label's. */
 function optionParts(text: string, plain: (line: string) => string): { label: string; note: string | null } {
-  const at = text.search(/\s[—–-]\s/);
+  const at = text.search(/\s[—–]\s/);
   if (at < 0) return { label: plain(text), note: null };
   const note = plain(text.slice(at + 3));
   return { label: plain(text.slice(0, at)), note: note === "" ? null : note };
@@ -87,7 +88,7 @@ export function readInboxPlanPreamble(lines: readonly string[], plain: (line: st
   const blocks: Block[] = [];
   let open: Block | null = null;
   for (const raw of lines) {
-    if (open && (INDENTED_RE.test(raw) || raw.trim() === "")) {
+    if (open && (INDENTED_RE.test(raw) || raw.trim() === "" || OPTION_RE.test(raw) || WHY_RE.test(raw) || COST_RE.test(raw))) {
       open.raw.push(raw);
       const option = OPTION_RE.exec(raw);
       if (option) open.options.push({ ...optionParts(option[2]!, plain), chosen: option[1] !== " " });

@@ -14,6 +14,7 @@ import { useEndedSessions } from '../components/ReplyRoute';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { planCommentPlaces, planFiles } from './planModel';
 import { planPressWord } from './planDecisionsModel';
+import { planMarkNow } from './planSwitches';
 import { isInboxNote, type InboxAnnotationRecord, type InboxAttachmentState, type InboxMessageWire, type InboxStepsWire } from '@plannotator/core/inbox-types';
 import { sameSession, type SendTarget } from '../sendTargets';
 import { usePlanShare, type PlanSendMark } from './planShare';
@@ -156,7 +157,8 @@ export function usePlanThread(input: PlanThreadInput): PlanThread {
       if (options.plan && !options.endedChecked && !(again && kept?.via === 'list')) pressed();
       if (options.plan) return options.plan;
       const mark = options.routed ? (kept?.via === 'route' && kept.thread === thread.thread_id ? kept.mark : undefined) : nextOf(kept);
-      return mark && inboxPlanStates(thread.messages, isInboxNote).get(mark.message_id)?.state === 'open' ? mark : undefined;
+      // A held press goes with the card's switches as they are now, not as they were when its list opened.
+      return mark && inboxPlanStates(thread.messages, isInboxNote).get(mark.message_id)?.state === 'open' ? planMarkNow(mark) : undefined;
     },
     hold: (mark, via) => {
       held.current = mark ? { thread: thread.thread_id, mark, via, box: input.box(), picked: input.picked } : undefined;
@@ -172,7 +174,7 @@ export function usePlanThread(input: PlanThreadInput): PlanThread {
       await new Promise((resolve) => setTimeout(resolve, 0));
       return found;
     },
-    sendWord: pending ? planSendWord(pending, thread.messages, input.files, input.records) : undefined,
+    sendWord: pending ? planSendWord(planMarkNow(pending), thread.messages, input.files, input.records) : undefined,
   };
 }
 

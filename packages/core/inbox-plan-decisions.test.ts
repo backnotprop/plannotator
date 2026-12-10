@@ -61,6 +61,24 @@ test("a decision with no pick, or two, stays as its text; the rest are still dec
   expect(plan.decisions_over).toBeUndefined();
 });
 
+test("choices, Why and Cost written without indentation still belong to the open decision", () => {
+  const plan = parseInboxPlanBlock(block("Summary.", "Decision: Queue", "- [x] Redis — fast", "- [ ] Postgres — one less service", "Why: simpler", "Cost: one more service", "Goal: ship it", ...STEPS))!;
+  expect(plan.decisions).toEqual([
+    { key: 1, title: "Queue", options: [{ label: "Redis", note: "fast", chosen: true }, { label: "Postgres", note: "one less service", chosen: false }], why: "simpler", cost: "one more service" },
+  ]);
+  expect(plan.goal).toBe("ship it");
+  expect(plan.decisions_text).toBeUndefined();
+});
+
+test("a choice's note starts at its dash (— or –); a hyphen in the label stays in it", () => {
+  const plan = parseInboxPlanBlock(block("Summary.", "Decision: Store", "  - [x] Postgres - managed — cheap", "  - [ ] Self-hosted - on Studio", "  - [ ] SQLite – one file", ...STEPS))!;
+  expect(plan.decisions![0]!.options.map((o) => [o.label, o.note])).toEqual([
+    ["Postgres - managed", "cheap"],
+    ["Self-hosted - on Studio", null],
+    ["SQLite", "one file"],
+  ]);
+});
+
 test("past the 7th decision the rest stay as text, counted", () => {
   const many = Array.from({ length: 9 }, (_, i) => [`Decision: Topic ${i + 1}`, `  - [x] Pick ${i + 1}`, `  - [ ] Other ${i + 1}`]).flat();
   const plan = parseInboxPlanBlock(block("Summary.", ...many, ...STEPS))!;
