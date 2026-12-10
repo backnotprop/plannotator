@@ -5714,8 +5714,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ]),
     onLabel: (session, label, title) => sessionLabelStore.note(session, label, title),
   });
-  // The ghost thread (ghost-thread.ts): a connection that said it takes no tags is never handed ghost words, so it is no member.
-  setGhostReach(store, (session) => live.takesTags(session) !== false);
+  // The ghost thread (ghost-thread.ts): a connection that said it takes no tags is never handed ghost words, and a
+  // session known to have ended (`endedOf`: it polled in this run and no longer does) never reads them, so neither is a
+  // member. One not heard from since this Inbox started counts until its first poll.
+  setGhostReach(store, (session) => live.takesTags(session) !== false && !live.endedOf(session));
 
   // The Codex wake: the person's items for a Codex thread go in as a new turn through `codex queue`,
   // once each (inbox-codex-wake.ts). Worded like any bridge command.

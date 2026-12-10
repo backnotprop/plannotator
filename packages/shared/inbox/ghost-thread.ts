@@ -80,9 +80,11 @@ export interface GhostMember {
 }
 
 /**
- * Whether a session's connection takes words it was tagged in: the Inbox server's own word, from its connections
- * (inbox.ts `setGhostReach`). False only for a connection that said at its last poll that it does not (an older
- * plugin); a session it does not know (one the Inbox wakes itself, a launched one resting) is taken to.
+ * Whether the ghost thread's words can reach a session: the Inbox server's own word, from its connections (inbox.ts
+ * `setGhostReach`). False for a connection that said at its last poll that it takes no tags (an older plugin), and for
+ * a session known to have ended (it polled in this run and no longer does, or the Inbox wakes it and its thread is
+ * gone). An idle connected session still counts; a session it does not know (one from before an Inbox restart that has
+ * not polled yet, a launched one resting) is taken to.
  */
 const reachOf = new WeakMap<InboxStore, (session: string) => boolean>();
 
@@ -93,7 +95,7 @@ export function setGhostReach(store: InboxStore, takesTags: (session: string) =>
 /**
  * Whether an agent of a thread can take part in its ghost thread: be handed its words and answer with
  * `plannotator inbox ghost`. Not a paired cloud agent (the agent door has no such route), not an agent on a linked
- * computer (its own Inbox has no such thread), not a connection that does not take tags.
+ * computer (its own Inbox has no such thread), not a connection that does not take tags, not a session that has ended.
  */
 export function ghostCanTakePart(store: InboxStore, agent: { session: string; machine: string | null }): boolean {
   return !agent.machine && !isInboxCloudSession(agent.session) && (reachOf.get(store)?.(agent.session) ?? true);
@@ -104,7 +106,8 @@ type Seen = { session: string; host: string | null; name: string | null; machine
 /**
  * The one scan of a thread's agents, oldest message first: every agent that wrote in it (not a permission prompt's
  * `perm:` author, a script's or the Inbox's own launch note), and every agent the person addressed (a message's `to`
- * and its tags). A hand-off's former owner is away until it writes or is addressed again. `visit` sees the agents
+ * and its tags). Being live in the thread's project is not being in it. A hand-off's former owner, and an asker whose
+ * reply the person sent on to another session, are away until they write or are addressed again. `visit` sees the agents
  * after each message; returning true stops the scan.
  */
 function scanAgents(store: InboxStore, threadId: string, visit?: (message: InboxMessage, agents: Map<string, Seen>) => boolean): Map<string, Seen> {
@@ -122,6 +125,10 @@ function scanAgents(store: InboxStore, threadId: string, visit?: (message: Inbox
     const author = message.author;
     if (author.kind === "agent" && !inboxScriptAuthor(author) && !message.launch_note) add(author.session, author.host, author.name, author.machine, true);
     if (author.kind === "person") {
+      // A reply sent on to another session because the one that asked had ended (`redirectedFrom`): the asker is away,
+      // as a hand-off's former owner, until it writes or is addressed again; its wake tells the new one it ended.
+      const asker = store.redirectedFrom(message);
+      if (asker?.session && out.has(asker.session)) out.get(asker.session)!.away = true;
       if (message.to) add(message.to.session, message.to.host, null, message.to.machine, false);
       for (const tag of message.tags ?? []) {
         if (tag.handed_away) {
