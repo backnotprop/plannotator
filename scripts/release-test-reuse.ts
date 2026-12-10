@@ -31,6 +31,7 @@
  * scripts/release-test-reuse.test.ts checks the decision and its fallbacks.
  */
 import { appendFileSync } from 'node:fs';
+import { HEAVY_GATE, pagedJobs, type Job } from './ci-heavy';
 
 /** The JSON files whose top-level `version` a release bumps (scripts/check-release-version.mjs JSON_VERSION_PATHS). */
 export const JSON_VERSION_FILES = [
@@ -114,10 +115,13 @@ export function passedMainRuns(api: Deps['api'], repo: string): Run[] {
   );
 }
 
-/** Its `Heavy CI (all green)` job passed (a scheduled run that skipped has it skipped). One API call. */
+/** Its `Heavy CI (all green)` job passed (a scheduled run that skipped has it skipped). The jobs list is read page by page. */
 export function ranInFull(api: Deps['api'], repo: string, id: number): boolean {
-  const body = api(`repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100`) as { jobs?: { name?: string; conclusion?: string | null }[] };
-  return Array.isArray(body?.jobs) && body.jobs.some((j) => j.name === 'Heavy CI (all green)' && j.conclusion === 'success');
+  const jobs = pagedJobs((n) => {
+    const body = api(`repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100&page=${n}`) as { jobs?: unknown; total_count?: number } | null;
+    return { jobs: Array.isArray(body?.jobs) ? (body.jobs as Job[]) : [], total_count: body?.total_count };
+  });
+  return jobs.some((j) => j.name === HEAVY_GATE && j.conclusion === 'success');
 }
 
 /**

@@ -11,15 +11,8 @@ name: Browser slice
 # and the changed paths no rule matches, go to the run summary; neither fails
 # the run. The specs Browser smoke runs on every PR (SMOKE_SPECS) are left out.
 #
-# The whole suite still runs on main every two hours and on a release
-# (inbox-e2e.yml), and on a PR once it is marked ready to merge (the `ci:e2e`
-# or `ci:e2e-all` label); this workflow does not read labels.
-#
-# The slice runs when a PR is ready for review: a draft runs the plan only (its
-# summary shows the slice), and marking it ready (`ready_for_review`) starts
-# the shards. The Test workflow's unit and DOM lanes follow the same rule on a
-# draft (test.yml, the draft-lanes trial). An empty slice (a docs-only PR)
-# skips the shards, so the run is green in seconds.
+# An empty slice (a docs-only branch) skips the shards, so the run is green in
+# seconds. This workflow reads no labels.
 #
 # Each shard is one job, as in browser-smoke.yml: the apps and the binary are
 # built on the runner while the Playwright image is pulled, then the shard's
@@ -30,10 +23,8 @@ name: Browser slice
 # retried once; one that passes on the retry passes the shard and is named in
 # the summary.
 #
-# Forks: the jobs run on GitHub's own ubuntu-24.04, never on the E2E_RUNNER
-# machines (a self-hosted runner must never run a fork's code, see
-# inbox-e2e.yml), with a read-only token and no secrets, on `pull_request`
-# (never `pull_request_target`), so a fork's code never runs with secrets.
+# Only someone with write access can start it (workflow_dispatch), with a
+# read-only token and no secrets.
 
 on:
   # By hand only, on a PR's branch (`gh workflow run e2e-slice.yml --ref

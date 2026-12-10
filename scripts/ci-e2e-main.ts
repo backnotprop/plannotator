@@ -45,6 +45,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { E2E_CONFIG, fileFilter, repoRoot, shardOf } from './ci-e2e-shard';
+import { pagedJobs } from './ci-heavy';
 import type { Report } from './ci-e2e-reuse';
 
 /** The workflow's build job: a run in which it did not run (a scheduled run that skipped) ran no specs. */
@@ -273,7 +274,7 @@ function git(args: string[], cwd = repoRoot): { ok: boolean; out: string } {
 function jobsFetcher(github: GitHub, repo: string): (id: number) => Job[] {
   const cache = new Map<number, Job[]>();
   return (id) => {
-    if (!cache.has(id)) cache.set(id, (github.api(`repos/${repo}/actions/runs/${id}/jobs?per_page=100`) as { jobs: Job[] }).jobs);
+    if (!cache.has(id)) cache.set(id, pagedJobs((n) => github.api(`repos/${repo}/actions/runs/${id}/jobs?filter=latest&per_page=100&page=${n}`) as { jobs: Job[]; total_count?: number }));
     return cache.get(id)!;
   };
 }

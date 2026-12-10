@@ -45,14 +45,9 @@ name: Inbox window e2e
 # full-size screenshots), so pictures loaded at full size, a JS heap or
 # listener count over budget, or a copy of the thread kept per read fails it.
 #
-# On a PR, a run whose own change is the same as an earlier run's (a merge of
-# main to pick up a fix or a quarantine after a red run, or a run cancelled
-# half way) leaves out the specs that passed there, at the same blob, and runs
-# the rest on as many shards as they need (the plan job,
-# scripts/ci-e2e-reuse.ts). A pass counts for a day from the run that really
-# ran the spec, and only with the same quarantine entries. The runs on main,
-# manual runs, PRs from forks and a PR with the `ci:e2e-all` label always run
-# every spec.
+# Every run runs every spec: the plan job (scripts/ci-e2e-reuse.ts) leaves
+# out specs that passed earlier only on a pull_request event, and this workflow
+# no longer runs on one.
 
 on:
   # The heavy run (heavy.yml) calls it, with every other heavy suite: every
@@ -184,12 +179,11 @@ jobs:
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.result == 'success' }}
     # The repo variable E2E_RUNNER picks the machine for the shards (e.g. a
     # Namespace label); unset, they run on GitHub's own ubuntu-24.04. Setting
-    # it moves them without a PR, and deleting it moves them back. A PR from a
-    # fork stays on ubuntu-24.04 whatever it says: a self-hosted runner must
-    # never run a fork's code, and once a fork PR has the `ci:e2e` label, every
-    # later push from its author would run there unreviewed. A PR a bot opened
-    # (the PR author's account type is Bot) stays on ubuntu-24.04 too: its freshly
-    # bumped packages run their install scripts unreviewed.
+    # it moves them without a PR, and deleting it moves them back. Only a heavy
+    # run or a manual run (both need write access) uses it; the pull_request
+    # terms below (a fork or a bot's PR stays on ubuntu-24.04: a self-hosted
+    # runner must never run unreviewed code) apply only if a PR trigger is
+    # ever added back.
     runs-on: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.E2E_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     container:

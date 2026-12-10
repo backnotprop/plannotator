@@ -160,7 +160,7 @@ describe('a version-only tag reuses the nearest passed Test run on main', () => 
     const d = deps(runs);
     const counting: Deps = { ...d, api: (path) => { if (path.includes('/jobs')) read.push(path); return d.api(path); } };
     expect(decide(ENV, counting).run?.id).toBe(40);
-    expect(read).toEqual([`repos/${REPO}/actions/runs/41/jobs?filter=latest&per_page=100`, `repos/${REPO}/actions/runs/40/jobs?filter=latest&per_page=100`]);
+    expect(read).toEqual([`repos/${REPO}/actions/runs/41/jobs?filter=latest&per_page=100&page=1`, `repos/${REPO}/actions/runs/40/jobs?filter=latest&per_page=100&page=1`]);
   });
 
   test('a manual run on the tag reuses too', () => {

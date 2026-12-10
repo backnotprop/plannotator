@@ -5,7 +5,9 @@
  *   bun run scripts/ci-heavy.ts summary   # heavy.yml's heavy-ci job
  *   bun run scripts/ci-heavy.ts gate      # did a heavy run pass on this commit?
  *
- * `summary`: passes when every suite the run called succeeded. Otherwise it
+ * `summary`: passes when every suite the run called succeeded and no job in
+ * the run skipped beyond EXPECTED_SKIPS (a suite whose jobs all skipped still
+ * reports success to its caller). Otherwise it
  * fails, and its job summary names the first failing job (the suites in
  * heavy.yml's order, then the failed job inside it, `<suite> / <job>`) and, on
  * main, main's first-parent commits since the last green heavy run (at most
@@ -71,10 +73,42 @@ export function lastGreenHeavy(runs: Run[], selfId: number, jobsOf: (id: number)
   return runs.find((run) => run.id < selfId && run.head_branch === 'main' && greenHeavy(run, jobsOf)) ?? null;
 }
 
-/** The suites that did not succeed, in heavy.yml's order (the head job is not a suite). */
+/**
+ * The suites that did not succeed, in heavy.yml's order (the head job is not a
+ * suite). A suite heavy.yml calls that is missing from heavy-ci's `needs` is
+ * one the verdict never saw, so it counts as failed (`resultOf` says
+ * `missing`): a suite added without its line in `needs` cannot pass silently.
+ */
 export function failedSuites(needs: Needs, order: string[]): string[] {
-  const ids = [...order.filter((id) => id in needs), ...Object.keys(needs).filter((id) => !order.includes(id))];
-  return ids.filter((id) => id !== 'head' && needs[id]!.result !== 'success');
+  const ids = [...order, ...Object.keys(needs).filter((id) => !order.includes(id))];
+  return ids.filter((id) => id !== 'head' && resultOf(needs, id) !== 'success');
+}
+
+/** A suite's result in `needs`, or `missing` when heavy-ci does not need it. */
+export const resultOf = (needs: Needs, id: string): string => needs[id]?.result ?? 'missing';
+
+/**
+ * The jobs a heavy run skips by design: the head check (it runs only in a
+ * scheduled run) and the e2e blame (it runs only when a shard failed). Any
+ * other skipped job means a suite's gate or plan left work out, which its
+ * suite still reports as `success`: the verdict counts that as red.
+ */
+export const EXPECTED_SKIPS = ["Heavy (has main's head had a heavy run?)", "Inbox window e2e / Inbox window (which merge turned main red?)"];
+
+/** The jobs of this run that skipped and should not have, by name. */
+export function unexpectedSkips(jobs: Job[]): string[] {
+  return jobs.filter((job) => job.conclusion === 'skipped' && !EXPECTED_SKIPS.includes(job.name)).map((job) => job.name);
+}
+
+/** A jobs list read page by page (the API gives at most 100 a page); `page` reads page n, from 1. */
+export function pagedJobs(page: (n: number) => { jobs: Job[]; total_count?: number }): Job[] {
+  const all: Job[] = [];
+  for (let n = 1; n <= 20; n++) {
+    const body = page(n);
+    all.push(...body.jobs);
+    if (body.jobs.length < 100 || (typeof body.total_count === 'number' && all.length >= body.total_count)) break;
+  }
+  return all;
 }
 
 /** The first failed job inside the run, by start time ("Test / Unit tests (unit-3)"), or null. */
@@ -120,7 +154,7 @@ function api(path: string): unknown {
 function jobsFetcher(): (id: number) => Job[] {
   const cache = new Map<number, Job[]>();
   return (id) => {
-    if (!cache.has(id)) cache.set(id, (api(`actions/runs/${id}/jobs?filter=latest&per_page=100`) as { jobs: Job[] }).jobs);
+    if (!cache.has(id)) cache.set(id, pagedJobs((n) => api(`actions/runs/${id}/jobs?filter=latest&per_page=100&page=${n}`) as { jobs: Job[]; total_count?: number }));
     return cache.get(id)!;
   };
 }
@@ -141,12 +175,24 @@ function summary(): number {
   const needs = JSON.parse(process.env.NEEDS ?? '{}') as Needs;
   const order = suiteOrder(readFileSync(join(import.meta.dir, '..', '.github/workflows/heavy.yml'), 'utf8'));
   const failed = failedSuites(needs, order);
-  if (!failed.length) {
-    write([`### Heavy run: all green`, '', `Every suite passed on ${(process.env.GITHUB_SHA ?? '').slice(0, 9)}.`]);
-    return 0;
-  }
-  const lines = ['### Heavy run: RED', '', `Failed: ${failed.map((id) => `${id} (${needs[id]!.result})`).join(', ')}.`];
   const selfId = Number(process.env.GITHUB_RUN_ID);
+  if (!failed.length) {
+    let skipped: string[];
+    try {
+      skipped = unexpectedSkips(jobsFetcher()(selfId));
+    } catch (e) {
+      write([`### Heavy run: not proven`, '', `Every suite reported success, but this run's jobs could not be read to check that none was skipped (${(e as Error).message}). Re-run this job.`]);
+      return 1;
+    }
+    if (!skipped.length) {
+      write([`### Heavy run: all green`, '', `Every suite passed on ${(process.env.GITHUB_SHA ?? '').slice(0, 9)}.`]);
+      return 0;
+    }
+    write(['### Heavy run: RED', '', `Every suite reported success, but these jobs skipped, so their tests did not run: ${skipped.join(', ')}.`]);
+    console.log(`::error title=Heavy run red::${skipped.length} job(s) skipped in a heavy run; see this job's summary.`);
+    return 1;
+  }
+  const lines = ['### Heavy run: RED', '', `Failed: ${failed.map((id) => `${id} (${resultOf(needs, id)})`).join(', ')}.`];
   try {
     const first = firstFailedJob(jobsFetcher()(selfId));
     if (first) lines.push(`First failing job: **${first}**.`);
