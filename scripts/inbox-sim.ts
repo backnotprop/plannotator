@@ -94,6 +94,11 @@ export class SimAgent {
     return this.call('send_message', { ...input, agent_name: this.name, agent_host: this.host }, options.wakes ? { [INBOX_WAKES_META_KEY]: true } : undefined);
   }
 
+  /** add_rule: the rule a person's reply asked for ("Don't ask again"), by that reply's id. */
+  addRule(rule: string, replyTo: string): Promise<Structured> {
+    return this.call('add_rule', { rule, reply_to: replyTo });
+  }
+
   /** resolve_message: the agent archives the thread; `movedTo`, the thread its questions were asked again in. */
   resolve(messageId: string, movedTo?: string): Promise<Structured> {
     return this.call('resolve_message', { message_id: messageId, ...(movedTo ? { moved_to: movedTo } : {}) });

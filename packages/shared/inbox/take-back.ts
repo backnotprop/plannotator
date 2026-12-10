@@ -100,6 +100,8 @@ export function inboxUnsentRecord(record: InboxQuestionRecord, earlier: InboxSen
   // A mark the timer sent (the phone door, an older window) waits in the draft now, as a staged mark does: the timer
   // (`settleActions`) never sends it again, only the person's next Send.
   const timed = record.action_result?.by === "person" && !record.action_result.staged;
+  // "Don't ask again" the taken-back reply carried: it waits for the next Send again, which asks (or tells) anew.
+  const told = record.dont_ask?.reply_id === record.sent_reply_id && record.dont_ask?.rule?.by !== "agent";
   return {
     ...record,
     revision: record.revision + 1,
@@ -107,5 +109,6 @@ export function inboxUnsentRecord(record: InboxQuestionRecord, earlier: InboxSen
     sent_reply_id: earlier.sent_reply_id,
     ...(skippedByReply ? { answer: null, picked_by: null, picked_at: null } : {}),
     ...(timed ? { action_result: { ...record.action_result!, staged: true } } : {}),
+    ...(told ? { dont_ask: { ...record.dont_ask!, reply_id: null } } : {}),
   };
 }

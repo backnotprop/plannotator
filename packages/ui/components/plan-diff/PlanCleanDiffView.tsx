@@ -983,7 +983,7 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
       if (block.alertKind) {
         const paragraphs = block.content.split(/\n\n+/);
         return (
-          <blockquote className={BLOCKQUOTE_CLASS_NAME}>
+          <blockquote className={BLOCKQUOTE_CLASS_NAME} dir="auto">
             {paragraphs.map((para, i) => (
               <p key={i} className={i > 0 ? "mt-2" : ""}>
                 <InlineMarkdown text={para} />

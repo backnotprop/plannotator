@@ -147,6 +147,7 @@ export const SCHEMA_SOURCES = [
   'packages/shared/inbox/decision-export.ts',
   'packages/shared/inbox/decisions.ts',
   'packages/shared/inbox/devices.ts',
+  'packages/shared/inbox/dont-ask.ts',
   'packages/shared/inbox/drafts.ts',
   'packages/shared/inbox/ghost-thread.ts',
   'packages/shared/inbox/grid-nudge-mark.ts',

@@ -2047,6 +2047,8 @@ export interface InboxQuestionRecord {
    * written before this field).
    */
   attachment?: InboxQuestionAttachment | null;
+  /** The person's "Don't ask again" (`InboxDontAsk`). Absent or null: not ticked (every record written before it). */
+  dont_ask?: InboxDontAsk | null;
 }
 
 /**
@@ -2202,6 +2204,21 @@ export interface InboxQuestion extends InboxQuestionContract {
   action_result?: InboxActionResult | null;
   /** A question inside an attached Markdown file (`InboxQuestionRecord.attachment`). Absent: a question of the body, or an older Inbox. */
   attachment?: InboxQuestionAttachment | null;
+  /** The person's "Don't ask again" on this question (`InboxQuestionRecord.dont_ask`). Absent or null: not ticked. */
+  dont_ask?: InboxDontAsk | null;
+}
+
+/**
+ * "Don't ask again" on an answered question card: the person does not want to be asked this kind of question again.
+ * `reply_id` is the person's reply (or note) that told the asking agent, null while the tick waits in the draft;
+ * the agent's `add_rule` with that reply's id saves one rule, once. `rule` is the line added to the person's
+ * "Rules for your agents" (by the agent, or written by the person), with the rule slots it went into, so Undo
+ * takes it out of exactly those.
+ */
+export interface InboxDontAsk {
+  at: string;
+  reply_id: string | null;
+  rule: { text: string; by: "agent" | "person"; at: string; slots: ("shared" | InboxPromptHost)[] } | null;
 }
 
 /**
@@ -4296,8 +4313,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `subject` with or without `name`). An agent's rename of a thread on a machine without it is refused, nothing sent.
  * `agent-commands`: its reply route takes `command` (a `run` command from the `/` list) and its sessions list `commands`.
  * The window hides agent commands on a thread whose machine lacks it.
+ * `cards-move`: its door takes `cards/move`, select mode's bulk move (every one or none). To a machine without it the
+ * Board sends each card's own `cards/:id` move, which its outbox holds while it sleeps (packages/inbox/board/bulkMove.ts).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "agent-commands"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "agent-commands"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

@@ -71,6 +71,8 @@
 @import "../../packages/inbox/floaters/floaters.css";
 /* The Pull requests page and a stack's page (packages/inbox/prs/). */
 @import "../../packages/inbox/prs/prs.css";
+/* The Board's select mode (packages/inbox/board/useBoardSelect.tsx): the PR board's boxes and picked fill on cards. */
+@import "../../packages/inbox/board/boardSelect.css";
 /* A PR's thread: its line, the empty thread before its first message, "Sent with" (packages/inbox/pulls/). */
 @import "../../packages/inbox/pulls/pullThread.css";
 /* Reviews' "On this computer" +: its heading's control and picker (packages/inbox/pulls/OpenLocalPicker.tsx). */
@@ -120,6 +122,8 @@
 @import "../../packages/inbox/cloudflare.css";
 /* Picking thread rows: the boxes, the picks' bar and a phone's sheet (packages/inbox/picks.css). */
 @import "../../packages/inbox/picks.css";
+/* "Don't ask again" on an answered question card (packages/inbox/components/DontAsk.tsx). */
+@import "../../packages/inbox/components/dontAsk.css";
 /* Picking Reviews' rows: the boxes in the PR icons' place and the picks' bar (packages/inbox/pulls/reviewPicks.css). */
 @import "../../packages/inbox/pulls/reviewPicks.css";
 /* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */

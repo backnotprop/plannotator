@@ -8,6 +8,7 @@ import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
 import { CardMeta, CardStateLine, cardFacts, type CardCommon } from './BoardCard';
 import { boardLanes } from './model';
 import { useCardDrag } from './useCardDrag';
+import { LanePickBox, cardPick } from './cardPick';
 import type { BoardLayout } from './boardLayout';
 
 export interface BoardListProps extends CardCommon {
@@ -18,24 +19,32 @@ export interface BoardListProps extends CardCommon {
 export function BoardList({ cards, onMove, ...common }: BoardListProps) {
   const [folded, setFolded] = useState<ReadonlySet<InboxCardColumn>>(() => new Set(['done']));
   const { dragging, zone, card: dragOf } = useCardDrag(onMove);
-  const toggle = (column: InboxCardColumn) =>
+  // Select mode: a group folded away takes its picks with it, so nothing hidden moves; its box opens it.
+  const toggle = (column: InboxCardColumn, ids: readonly string[], open?: boolean) => {
+    if (open === undefined && !folded.has(column)) common.picks?.drop(ids);
     setFolded((current) => {
       const next = new Set(current);
-      if (next.has(column)) next.delete(column);
+      if (open ?? next.has(column)) next.delete(column);
       else next.add(column);
       return next;
     });
+  };
   return (
     <div className="ib-blrows" data-board-list="" data-dragging={dragging ? '' : undefined}>
       {boardLanes(cards, common.now).map((lane) => {
         const opened = !folded.has(lane.column);
         const id = `ib-blgroup-${lane.column}`;
         const has = lane.cards.length > 0;
+        const ids = lane.cards.map((card) => card.id);
         return (
           <section key={lane.column} className="ib-blgroup" aria-labelledby={`${id}-h`} data-list-group={lane.column} {...zone(lane.column)}>
+            {/* The group's box sits before its heading, never in it (the group is named by its heading alone); an
+                empty group keeps the box's room, so every group's title lines up while selecting. */}
+            <div className="ib-blgroup-top">
+              {common.picks && (has ? <LanePickBox picks={common.picks} ids={ids} label={lane.label} onPick={() => toggle(lane.column, ids, true)} /> : <span className="ib-blane-box" data-board-lane-room="" />)}
             <h2 className="ib-blgroup-h" id={`${id}-h`}>
               {has ? (
-                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.column)} data-board-list-fold={lane.column}>
+                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.column, ids)} data-board-list-fold={lane.column}>
                   <Icon name={opened ? 'chevD' : 'chevR'} size={14} />
                   <GroupLabel column={lane.column} label={lane.label} count={lane.cards.length} />
                 </button>
@@ -45,6 +54,7 @@ export function BoardList({ cards, onMove, ...common }: BoardListProps) {
                 </span>
               )}
             </h2>
+            </div>
             {has && (
               <ul id={id} className="ib-blgroup-rows" hidden={!opened}>
                 {lane.cards.map((card) => (
@@ -88,6 +98,7 @@ function ListRow({
   const { openId, menuId, menuKeys, onOpen } = common;
   const project = common.projectOfCard(card);
   const { unread, sent, mark, label, hasLine } = cardFacts(card, common, project?.name ?? null);
+  const pick = cardPick(card, common.picks);
   return (
     <li
       className="ib-bcard ib-brow"
@@ -98,8 +109,11 @@ function ListRow({
       data-open={openId === card.id ? '' : undefined}
       data-menu={menuId === card.id ? '' : undefined}
       data-sent={sent ? '' : undefined}
-      draggable={draggable}
+      data-picked={pick?.row['data-picked']}
+      draggable={draggable && !pick}
+      onMouseDown={pick?.row.onMouseDown}
       onClick={(event) => {
+        if (pick) return pick.row.onClick(event);
         if ((event.target as Element).closest('button, a')) return;
         onOpen(card);
       }}
@@ -110,9 +124,10 @@ function ListRow({
       }}
       onDragEnd={onDragEnd}
     >
+      {pick?.box}
       <PriorityMark card={card} slot />
       <StatusMark column={card.column} />
-      <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
+      <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" {...pick?.main} onClick={pick ? undefined : () => onOpen(card)}>
         <Tip content={card.title} when={titleCut}>
           <span className="ib-bc-t" dir="auto">
             {card.title}
@@ -120,7 +135,7 @@ function ListRow({
         </Tip>
       </button>
       {hasLine && (
-        <span className="ib-brow-state">
+        <span className="ib-brow-state" inert={pick ? true : undefined}>
           <CardStateLine card={card} rowOf={common.rowOf} onOpenThread={common.onOpenThread} />
         </span>
       )}
