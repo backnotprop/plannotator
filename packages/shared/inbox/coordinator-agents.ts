@@ -9,9 +9,8 @@ import type { InboxLaunchAgent } from "@plannotator/core/inbox-types";
 
 export const COORDINATOR_START_AGENTS = ["claude-code", "codex", "opencode", "pi", "oh-my-pi", "mistral-vibe"] as const satisfies readonly InboxLaunchAgent[];
 /**
- * Launch kinds a coordinator starts only while New message offers them (their host's `offered()`: Antigravity's
- * testing switch, PLANNOTATOR_ANTIGRAVITY_LAUNCH=1), never a routine (inbox-scheduled.ts). Antigravity: not yet
- * verified on a real install.
+ * Launch kinds a coordinator starts only while New message offers them (their host's `offered()`: Antigravity, on
+ * unless its off switch PLANNOTATOR_ANTIGRAVITY_LAUNCH=0 is set), never a routine (inbox-scheduled.ts).
  */
 export const COORDINATOR_WHEN_OFFERED = ["antigravity"] as const satisfies readonly InboxLaunchAgent[];
 const everyLaunchKind: [Exclude<InboxLaunchAgent, (typeof COORDINATOR_START_AGENTS)[number] | (typeof COORDINATOR_WHEN_OFFERED)[number]>] extends [never] ? true : never = true;
