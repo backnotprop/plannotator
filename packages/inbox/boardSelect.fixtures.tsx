@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
 import type { BoardPageProps } from './board/BoardPage';
 import type { InboxToastModel } from './components/Toast';
+import { inboxUrl } from './inboxUrl';
 
 export const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
@@ -86,8 +87,8 @@ export function useBoardHarness() {
         net.reads.push(path);
         return json({ card: net.cards.get(one[1]!), history: [] });
       }
-      if (path === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/ada', projects: [] });
-      if (path === '/api/inbox/board/intro') return json({ show: false });
+      if (path === inboxUrl('/sessions')) return json({ serverSession: 's', home: '/Users/ada', projects: [] });
+      if (path === inboxUrl('/board/intro')) return json({ show: false });
       return json({ error: 'not scripted' }, 404);
     }) as typeof fetch;
     restorers.push(() => void (globalThis.fetch = original));
