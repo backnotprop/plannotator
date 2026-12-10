@@ -170,11 +170,13 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     expect(rows(el)[1]!.className).toContain('--ib-sel');
   });
 
-  test('a thing nothing can open is plain words, never a button that does nothing', () => {
-    // No link resolver and no picture viewer: the file rows have nothing to open; the picture and the web address do.
+  test('with no host link resolver, a file is its name as a markdown link (as the Shows chip drew it), never a dead button', () => {
+    // No LocalLinkContext: the file rows are not buttons; their names are the card's own links, as before the
+    // grouped card. The picture opens in the viewer and the web address in a new tab.
     const el = mount(<Card doc={FOUR} onImageClick={() => {}} />);
     expect(rows(el).map((row) => row.tagName)).toEqual(['BUTTON', 'SPAN', 'SPAN', 'A']);
-    expect(rows(el).map((row) => row.hasAttribute('data-question-look-unavailable'))).toEqual([false, true, true, false]);
+    expect(rows(el).map((row) => row.hasAttribute('data-question-look-unavailable'))).toEqual([false, false, false, false]);
+    for (const file of rows(el).slice(1, 3)) expect(file.querySelector('a, button, [role="link"], span.text-primary')).not.toBeNull();
   });
 
   test('a thing the host cannot show opens the way its link does (a web address in a new tab, a file by its link)', () => {
@@ -201,7 +203,7 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
       expect(why.className).not.toContain('truncate');
       expect(why.className).not.toContain('line-clamp');
     }
-    expect(rows(el)[0]!.querySelector('a')).toBeNull();
+    expect(whys[0]!.querySelector('a')).toBeNull();
   });
 
   test('a recording written as a picture is a recording: never the picture viewer', () => {

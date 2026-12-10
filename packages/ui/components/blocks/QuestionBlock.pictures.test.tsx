@@ -399,11 +399,12 @@ describe('contract lines on the card', () => {
     expect(tiles(el)).toHaveLength(3);
   });
 
-  test.skipIf(!hasDom)('Shows as a file is its kind tile and name under "Based on"; with no host to open it, nothing dead to press', async () => {
+  test.skipIf(!hasDom)('Shows as a file is its kind tile and name under "Based on"; with no host link resolver the name is a link, as before', async () => {
     const el = await mount(<Harness markdown={`:::question\nRestructure the nav?\nShows: [the nav plan](docs-nav-plan.md)\n- [ ] Yes\n- [ ] No\n:::`} />);
     const shows = el.querySelector('[data-question-group="based-on"] [data-question-look="file"]')!;
     expect(shows.textContent).toContain('the nav plan');
     expect(shows.querySelector('[data-question-look-tile]')).not.toBeNull();
-    expect(shows.hasAttribute('data-question-look-unavailable')).toBe(true);
+    expect(shows.querySelector('a, button, [role="link"], span.text-primary')).not.toBeNull();
+    expect(shows.hasAttribute('data-question-look-unavailable')).toBe(false);
   });
 });

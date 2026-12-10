@@ -2,9 +2,7 @@ import { QuestionOtherToolsContext } from '../QuestionOtherTools';
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   canonicalQuestionAnswer,
-  contextWithoutDetails,
-  contextWithoutScenarioTable,
-  contextWithoutWaits,
+  contextTheCardDraws,
   emptyQuestionAnswer,
   isQuestionAnswerEmpty,
   isRecommendedQuestionAnswer,
@@ -527,6 +525,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const promptId = `q-prompt-${uid}`;
   const contextId = `q-context-${uid}`;
   const stakesId = `q-stakes-${uid}`;
+  const whyId = `q-why-${uid}`;
   const whereId = `q-where-${uid}`;
   const suggestId = `q-suggest-${uid}`;
   const noteLabelId = `q-note-${uid}`;
@@ -904,9 +903,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   // The scenario table stays in the question's context (every other reader shows it there); the card draws it as its
   // own section instead, so it leaves the context drawn here.
   // Likewise Stopped / Holds up (rows under the question) and Details (its fold under "Based on").
-  let context = question.kind !== 'text' && question.scenarios ? contextWithoutScenarioTable(question.context, question.scenarios) : question.context;
-  if (question.waits) context = contextWithoutWaits(context);
-  if (question.details) context = contextWithoutDetails(context, question.details);
+  const context = contextTheCardDraws(question.context, {
+    details: question.details,
+    waits: question.waits,
+    scenarios: question.kind !== 'text' ? question.scenarios : undefined,
+  });
   const contextNode = context ? (
     <QuestionContext
       id={contextId}
@@ -936,10 +937,15 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   // Under the recommended row, lined up with the choice's words (the row's 9 px, the control's 15 px and its 10 px gap).
   const reasoning = reasoningUnder !== null && (question.why || assumptions) && (
     <div className="grid gap-0.5 pb-1.5 pl-[34px] pr-[9px]" data-question-reasoning="">
-      {question.why && <QuestionWhyLine why={question.why} inline={inline} />}
+      {question.why && <QuestionWhyLine why={question.why} inline={inline} id={whyId} />}
       {assumptions}
     </div>
   );
+  // With Why and the assumptions (and their "Not true?" buttons) among the rows, the rows' box is a plain group, not
+  // a radiogroup (which holds radios only): the native radios still make one set by their name, and Why describes
+  // the recommended one.
+  const choicesRole = inputType === 'radio' && !reasoning ? 'radiogroup' : 'group';
+  const describedByWhy = (label: string) => (reasoning && question.why && label === reasoningUnder ? whyId : null);
   const irreversibleTag = question.reversible && (
     <HostTitle title={question.reversible.why ? `Can't be undone: ${question.reversible.why}` : "Can't be undone"}>
       <span className="inline-flex" data-question-irreversible="">
@@ -1121,7 +1127,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           <TrayIf on={hasAfterChoices} after={afterChoices}>
           <div
             className={cx(hasAfterChoices ? 'grid gap-0.5' : grouped ? 'mt-1 grid gap-0.5' : 'mt-2.5 grid gap-0.5', skipped && 'opacity-55')}
-            role={inputType === 'radio' ? 'radiogroup' : 'group'}
+            role={choicesRole}
             aria-labelledby={promptId}
           >
             {showTiles ? (
@@ -1186,7 +1192,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                       className="mt-[3px] h-[15px] w-[15px] shrink-0 cursor-pointer accent-primary disabled:cursor-default"
                       data-question-control=""
                       disabled={readOnly}
-                      aria-describedby={hasChange ? choiceChangeId(choiceIndex) : undefined}
+                      aria-describedby={[hasChange ? choiceChangeId(choiceIndex) : null, describedByWhy(choice.label)].filter(Boolean).join(' ') || undefined}
                     />
                     <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
                       <span className="font-[550]">{inline(choice.label)}</span>
@@ -1232,6 +1238,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   className="mt-[3px] h-[15px] w-[15px] shrink-0 cursor-pointer accent-primary disabled:cursor-default"
                   data-question-control=""
                   disabled={readOnly}
+                  aria-describedby={describedByWhy(SUGGESTION_ROW) ?? undefined}
                 />
                 <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
                   <span className="font-[550]">{inline(question.suggestedText!)}</span>
@@ -1365,7 +1372,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         <QuestionBasedOn>
           {contextNode}
           {basedOnLooks && (
-            <QuestionLooks looks={basedOnLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} />
+            <QuestionLooks looks={basedOnLooks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} renderLink={inline} />
           )}
           {heldChip && (
             // One held picture: the host's placeholder, as the Shows chip has always drawn it.

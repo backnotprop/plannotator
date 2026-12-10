@@ -156,7 +156,7 @@ export {
   type QuestionScenarioRow,
   type QuestionScenarioTable,
 } from './question-scenarios';
-export { contextWithoutDetails, contextWithoutWaits, type QuestionDetails, type QuestionWaits } from './question-details';
+export { contextTheCardDraws, contextWithoutDetails, contextWithoutWaits, type QuestionDetails, type QuestionWaits } from './question-details';
 import { stripInlineMarkup } from "./inline-markdown";
 import {
   DIRECTIVE_OPEN_RE,
@@ -289,8 +289,6 @@ export interface QuestionShows {
   at?: number;
 }
 
-/** At most this many `Shows:` lines are read as things to look at; a later one stays text, as written. */
-export const MAX_QUESTION_LOOKS = 6;
 
 /** `Reversible: no — <why>`: the answer cannot be taken back. */
 export interface QuestionIrreversible {
@@ -334,7 +332,7 @@ export interface ParsedQuestion {
   stakes?: string;
   /** `Shows:` — the picture or file the decision is about: the first of `looks`. */
   shows?: QuestionShows;
-  /** Every `Shows:` line, in order (at most MAX_QUESTION_LOOKS): the things to look at. Absent with none. */
+  /** Every `Shows:` line, in order: the things to look at. Absent with none. */
   looks?: QuestionShows[];
   /** `Why:` — why the recommendation. */
   why?: string;
@@ -1607,8 +1605,9 @@ const parseQuestionBlockWith = (
       fenceBefore || bodyFence || continuationFence || !atBlockIndent
         ? null
         : (readContractLine(line, readContractLines) ?? (readOptionLines ? readSharedPrototypeLine(line) : null));
-    // A later `Shows:` line is one more thing to look at (up to MAX_QUESTION_LOOKS; past that it stays text).
-    const moreLooks = contractLine?.field === 'shows' && readContractLines && 'shows' in contract && looks.length < MAX_QUESTION_LOOKS;
+    // A later `Shows:` line is one more thing to look at: every one is read (the card draws them all, never a few
+    // previews and then the rest as raw lines).
+    const moreLooks = contractLine?.field === 'shows' && readContractLines && 'shows' in contract;
     if (contractLine && (moreLooks || !(contractLine.field in contract))) {
       if (!moreLooks) (contract as Record<string, unknown>)[contractLine.field] = contractLine.value;
       if (contractLine.field === 'shows' && readContractLines) looks.push(contractLine.value);
@@ -1994,11 +1993,15 @@ const parseQuestionBlockWith = (
   // draw `scenarios` shows the table as before); the card that draws the
   // section leaves them out when it renders (`contextWithoutScenarioTable`).
   let scenarios: QuestionScenarioTable | undefined;
+  // The table's first line, trimmed: a `Details:` body ends there (the card draws the table as its own section).
+  let scenarioFirstLine: string | undefined;
   if (kind !== 'text') {
     const names = choices.map((c, i) => [...(choiceNames[i] ?? []), ...(c.aliases ?? []), ...(marked[i] ? [marked[i]!.label] : [])]);
     const matchHeader = (header: string): number =>
       matchRecommendation(header, raws, choices, false, names, choicesArePlainBullets)[0] ?? firstWordsChoice(header, choices);
-    scenarios = readQuestionScenarioTable(contextLines, indentWidth(lines[promptLine] ?? ''), choices.map((c) => c.label), matchHeader)?.table;
+    const read = readQuestionScenarioTable(contextLines, indentWidth(lines[promptLine] ?? ''), choices.map((c) => c.label), matchHeader);
+    scenarios = read?.table;
+    scenarioFirstLine = read ? contextLines[read.indices[0]!]?.trim() : undefined;
   }
 
   // Context keeps each line's indentation (a nested list, a wrapped list item,
@@ -2017,6 +2020,7 @@ const parseQuestionBlockWith = (
     ? readQuestionDetails(
       contextOf(contextBeforeChoices === -1 ? contextLines : contextLines.slice(0, contextBeforeChoices)),
       Math.max(0, indentWidth(lines[promptLine] ?? '') - (Number.isFinite(shared) ? shared : 0)),
+      scenarioFirstLine ? (line) => line.trim() === scenarioFirstLine : undefined,
     )
     : undefined;
   const waits = readContractLines ? readQuestionWaits(context) : undefined;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { contextWithoutDetails, contextWithoutWaits, parseQuestionBlock } from './question-block';
+import { contextTheCardDraws, contextWithoutDetails, contextWithoutWaits, parseQuestionBlock } from './question-block';
 
 const HARBOR = [
   'Delete the old prototype on Cloudflare?',
@@ -68,8 +68,8 @@ describe('Details: the fold before the choices', () => {
   });
 
   test('only the first Details line counts; a later one is part of the body', () => {
-    const q = parseQuestionBlock('question', 'Pick?\nDetails: one\nfirst\nDetails: two\nsecond\n\n- [ ] Yes\n- [ ] No')!;
-    expect(q.details).toEqual({ summary: 'one', body: 'first\nDetails: two\nsecond' });
+    const q = parseQuestionBlock('question', 'Pick?\nDetails: one\n\nfirst\n\nDetails: two\nsecond\n\n- [ ] Yes\n- [ ] No')!;
+    expect(q.details).toEqual({ summary: 'one', body: 'first\n\nDetails: two\nsecond' });
   });
 
   test('plan review and annotate (contract lines off) read nothing: the lines are text', () => {
@@ -96,6 +96,55 @@ describe('Stopped and Holds up, as the card draws them', () => {
 
   test('a bare negative is no wait', () => {
     expect(parseQuestionBlock('question', 'Go?\nStopped: no\nHolds up: none\n\n- [ ] A\n- [ ] B')!.waits).toBeUndefined();
+  });
+});
+
+describe('each line the card draws once (review of #4835)', () => {
+  const drawn = (body: string) => {
+    const q = parseQuestionBlock('question', body)!;
+    return { q, text: contextTheCardDraws(q.context, { details: q.details, waits: q.waits, scenarios: q.scenarios }) };
+  };
+
+  test('a Stopped line after the Details list: the list only in the fold, Stopped only as its row', () => {
+    const { q, text } = drawn('Delete them?\n\nDetails: what goes\n\n- a\n- b\n\nStopped: waiting on you\n\n- [ ] Yes\n- [ ] No');
+    expect(q.details).toEqual({ summary: 'what goes', body: '- a\n- b' });
+    expect(q.waits).toEqual({ stopped: 'waiting on you' });
+    expect(text).toBe('');
+  });
+
+  test('a scenario table after the Details list stays out of the fold and out of the text', () => {
+    const body = [
+      'Which cache?', '', 'Details: the two caches', '', '- a', '- b', '',
+      '| Situation | Redis | Memory |', '| --- | --- | --- |', '| one box | Kept | Kept |', '| many boxes | Kept | Lost — stale |', '',
+      '- [ ] Redis', '- [ ] Memory',
+    ].join('\n');
+    const { q, text } = drawn(body);
+    expect(q.scenarios?.rows.length).toBe(2);
+    expect(q.details?.body).toBe('- a\n- b');
+    expect(text).toBe('');
+  });
+
+  test('an indented Details line earlier is text; the real one is folded once', () => {
+    const { q, text } = drawn('Go?\n\n- note\n  Details: nested words\n\nDetails: real one\n\n- x\n- y\n\n- [ ] Yes\n- [ ] No');
+    expect(q.details).toEqual({ summary: 'real one', body: '- x\n- y' });
+    expect(text).toBe('- note\n  Details: nested words');
+  });
+
+  test('Details inside a paragraph is prose: no fold, nothing hidden', () => {
+    for (const body of [
+      'Ship?\n\nI checked twice.\nDetails: I ran the suite twice.\n\nBoth runs passed.\n\n- [ ] Yes\n- [ ] No',
+      'Ship?\n\nDetails: I ran the suite twice.\nBoth runs passed.\n\nThe log is clean.\n\n- [ ] Yes\n- [ ] No',
+    ]) {
+      const { q, text } = drawn(body);
+      expect([body, q.details]).toEqual([body, undefined]);
+      expect(text).toContain('Both runs passed.');
+    }
+  });
+
+  test('Stopped and Holds up inside a code fence are code: no row, the fence keeps its lines', () => {
+    const { q, text } = drawn('Retry?\n\n```\nStopped: worker 3 exited\nHolds up: queue\n```\n\n- [ ] Yes\n- [ ] No');
+    expect(q.waits).toBeUndefined();
+    expect(text).toBe('```\nStopped: worker 3 exited\nHolds up: queue\n```');
   });
 });
 

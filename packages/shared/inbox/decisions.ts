@@ -52,16 +52,22 @@ const ITEM_RE = /^(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?/;
 function plainProse(markdown: string): string {
   let out = "";
   let lastWasItem = false;
+  let lastWasHeading = false;
   for (const raw of markdown.replace(/\r\n?/g, "\n").split("\n")) {
     if (FENCE_LINE_RE.test(raw) || TABLE_RULE_RE.test(raw)) continue;
-    let line = raw.replace(/^\s*(?:>\s?)+/, "").trim().replace(/^#{1,6}\s+/, "");
+    let line = raw.replace(/^\s*(?:>\s?)+/, "").trim();
+    const heading = /^#{1,6}\s+/.test(line);
+    line = line.replace(/^#{1,6}\s+/, "");
     const item = ITEM_RE.exec(line);
     if (item) line = line.slice(item[0].length);
     line = inlinePlain(line.replace(/^\||\|$/g, "").replace(/\s*\|\s*/g, " · "));
     if (!line) continue;
-    const joiner = !out ? "" : item && lastWasItem && !/[.!?;:,]$/.test(out) ? "; " : " ";
+    // A heading is set off from what follows it ("Preview cleanup: I checked…"), never run into it.
+    const stopped = /[.!?;:,]$/.test(out);
+    const joiner = !out ? "" : lastWasHeading && !stopped ? ": " : item && lastWasItem && !stopped ? "; " : " ";
     out += joiner + line;
     lastWasItem = !!item;
+    lastWasHeading = heading;
   }
   return out.replace(/\s+/g, " ").trim();
 }

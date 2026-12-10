@@ -183,37 +183,46 @@ export function QuestionAssumptions({
           const marked = isMarkedNotTrue(note, assumption);
           const textId = `${labelId}-${i}`;
           return (
+            // Two columns, as the Why line above: the icon, then the words. "Not true?" flows after the last word, or
+            // onto the next line of the words' column when it does not fit: never under the icon.
             <li
               key={`${i}:${assumption}`}
-              className="flex min-h-[22px] flex-wrap items-baseline gap-x-2 pointer-coarse:items-center"
+              className="grid grid-cols-[12px_minmax(0,1fr)] items-start gap-x-2"
               data-question-assumption=""
               data-not-true={marked ? '' : undefined}
             >
-              <span className="inline-flex w-3 shrink-0 select-none self-start pt-[3px] text-muted-foreground pointer-coarse:self-center pointer-coarse:pt-0" aria-hidden="true">
+              <span className="inline-flex h-[18px] w-3 select-none items-center text-muted-foreground" aria-hidden="true">
                 <QuestionIcon name="Question" size={12} />
               </span>
-              <span id={textId} className={marked ? 'min-w-0 text-foreground line-through decoration-destructive/60' : 'min-w-0 text-muted-foreground'}>
-                {inline(assumption)}
+              <span className="min-w-0" data-question-assumption-words="">
+                <span id={textId} className={marked ? 'text-foreground line-through decoration-destructive/60' : 'text-muted-foreground'}>
+                  {inline(assumption)}
+                </span>
+                {readOnly ? (
+                  marked && <>{' '}<span className="ml-1 whitespace-nowrap font-medium text-destructive" data-question-not-true-sent="">Not true</span></>
+                ) : (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      // One name pressed or not ("Not true?" reads "Not true" once pressed): aria-pressed says which.
+                      aria-label="Not true"
+                      aria-pressed={marked}
+                      aria-describedby={textId}
+                      onClick={() => onToggle(toggleNotTrue(note, assumption), !marked)}
+                      // Underlined, as a thing to press (H1). On a touch screen the target grows to 44 px without
+                      // moving a line: an invisible box around the words.
+                      className={
+                        "relative ml-1 cursor-pointer whitespace-nowrap rounded-[3px] border-0 bg-transparent p-0 text-[12px] underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:before:absolute pointer-coarse:before:-inset-x-2 pointer-coarse:before:-inset-y-[13px] pointer-coarse:before:content-[''] " +
+                        (marked ? 'font-medium text-destructive decoration-destructive/45' : 'text-muted-foreground decoration-muted-foreground/45')
+                      }
+                      data-question-not-true=""
+                    >
+                      {marked ? 'Not true' : 'Not true?'}
+                    </button>
+                  </>
+                )}
               </span>
-              {readOnly ? (
-                marked && <span className="font-medium text-destructive" data-question-not-true-sent="">Not true</span>
-              ) : (
-                <button
-                  type="button"
-                  // One name pressed or not ("Not true?" reads "Not true" once pressed): aria-pressed says which.
-                  aria-label="Not true"
-                  aria-pressed={marked}
-                  aria-describedby={textId}
-                  onClick={() => onToggle(toggleNotTrue(note, assumption), !marked)}
-                  className={
-                    'cursor-pointer rounded-[5px] border-0 bg-transparent px-1 py-0 text-[12px] hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:min-h-11 pointer-coarse:px-2 ' +
-                    (marked ? 'font-medium text-destructive' : 'text-muted-foreground/80')
-                  }
-                  data-question-not-true=""
-                >
-                  {marked ? 'Not true' : 'Not true?'}
-                </button>
-              )}
             </li>
           );
         })}

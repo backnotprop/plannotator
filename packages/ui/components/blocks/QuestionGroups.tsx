@@ -134,9 +134,9 @@ export const QuestionGroupCaption = ({ part, children }: { part: string; childre
 );
 
 /** The agent's Why as a quiet line with the bulb: no "Why <label>:" words (the Recommended tag above marks the choice). */
-export function QuestionWhyLine({ why, inline }: { why: string; inline: Inline }) {
+export function QuestionWhyLine({ why, inline, id }: { why: string; inline: Inline; id?: string }) {
   return (
-    <p className="m-0 flex items-start gap-2 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-part="why">
+    <p id={id} className="m-0 flex items-start gap-2 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-part="why">
       <span className="inline-flex h-[18px] w-3 shrink-0 items-center" aria-hidden="true">
         <QuestionIcon name="Bulb" size={12} />
       </span>
@@ -184,7 +184,8 @@ export function QuestionDetailsFold({ details, renderBody }: { details: Question
           <Icon name="chevR" size={12} className={open ? 'rotate-90' : undefined} />
         </span>
       </button>
-      <div id={bodyId} hidden={!open} className="pl-5" data-question-details-body="">
+      {/* Open, it ends with the space the card leaves under its other groups (none while closed: it is hidden). */}
+      <div id={bodyId} hidden={!open} className="pb-3 pl-5" data-question-details-body="">
         {open && renderBody(details.body)}
       </div>
     </div>

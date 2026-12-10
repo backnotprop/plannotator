@@ -3,11 +3,11 @@
  * (the owner's pick "B · Quiet list", 2026-12-08).
  *
  * What regresses if this fails: a second `Shows:` line is lost or read out of order, a reason swallows the link (or
- * the link its reason), a recording does not open at the moment its reason names, a list grows without bound, or
+ * the link its reason), a recording does not open at the moment its reason names, a seventh one shows as raw text, or
  * words the asker wrote stop showing on the card.
  */
 import { describe, expect, test } from "bun:test";
-import { MAX_QUESTION_LOOKS, parseQuestionBlock } from "./question-block";
+import { parseQuestionBlock } from "./question-block";
 import { inboxQuestionMedia, parseInboxQuestionBlocks } from "./inbox-questions";
 
 const parse = (...lines: string[]) => parseQuestionBlock("question", ["Which retry policy for the uploader?", ...lines, "", "- [ ] Fixed", "- [ ] Back off"].join("\n"))!;
@@ -75,12 +75,11 @@ describe("things to look at", () => {
     expect(at("since the 10:30 deploy, see 0:42")).toBe(42);
   });
 
-  test(`at most ${MAX_QUESTION_LOOKS} are read; the rest stay as written, visible text`, () => {
-    const lines = Array.from({ length: MAX_QUESTION_LOOKS + 2 }, (_, i) => `Shows: [shot ${i + 1}](shots/${i + 1}.png)`);
+  test("every one is read, in order: never a few things to look at and then the rest as raw lines", () => {
+    const lines = Array.from({ length: 12 }, (_, i) => `Shows: [shot ${i + 1}](shots/${i + 1}.png) why ${i + 1}`);
     const q = parse(...lines);
-    expect(q.looks!.length).toBe(MAX_QUESTION_LOOKS);
-    expect(q.context).toContain(`[shot ${MAX_QUESTION_LOOKS + 1}](shots/${MAX_QUESTION_LOOKS + 1}.png)`);
-    expect(q.context).toContain(`[shot ${MAX_QUESTION_LOOKS + 2}](shots/${MAX_QUESTION_LOOKS + 2}.png)`);
+    expect(q.looks!.map((l) => [l.label, l.why])).toEqual(lines.map((_l, i) => [`shot ${i + 1}`, `why ${i + 1}`]));
+    expect(q.context).not.toContain("Shows:");
   });
 
   test("a `Shows:` line with no picture or link stays text, between things read", () => {

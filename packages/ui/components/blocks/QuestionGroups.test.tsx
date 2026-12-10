@@ -136,7 +136,12 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
     expect(rides.querySelector('[data-question-row="stakes"] [data-question-irreversible]')).not.toBeNull();
     // Your options, then the choices.
     const caption = el.querySelector('[data-question-group-caption="options"]')!;
-    expect(caption.parentElement!.nextElementSibling!.getAttribute('role')).toBe('radiogroup');
+    // Why and the assumptions sit among the rows, so the rows' box is a plain group (a radiogroup holds radios only);
+    // Why describes the recommended radio.
+    expect(caption.parentElement!.nextElementSibling!.getAttribute('role')).toBe('group');
+    expect(el.querySelector('[role="radiogroup"]')).toBeNull();
+    const recInput = recommendedLabel(el).querySelector('input')!;
+    expect(document.getElementById(recInput.getAttribute('aria-describedby')!)!.getAttribute('data-question-part')).toBe('why');
     // Why, then the two assumptions with Not true?, under the recommended choice.
     const reasoning = el.querySelector('[data-question-reasoning]')!;
     expect(reasoning.previousElementSibling).toBe(recommendedLabel(el));
@@ -191,6 +196,16 @@ describe.skipIf(!hasDom)('the grouped question card', () => {
     expectFocusOn(toggle, 'the Details line after opening');
     act(() => toggle.click());
     expect(body.hidden).toBe(true);
+  });
+
+  test('a Stopped line after the Details list: the list only in the fold, Stopped only as its row', () => {
+    const el = mount([':::question', 'Delete them?', '', 'Details: what goes', '', '- alpha', '- beta', '', 'Stopped: waiting on you', '', '- [ ] Yes', '- [ ] No', ':::'].join('\n'));
+    expect(el.querySelector('[data-question-part="context"]')).toBeNull();
+    const toggle = el.querySelector<HTMLButtonElement>('button[data-question-details-toggle]')!;
+    act(() => toggle.click());
+    const count = (words: string) => el.textContent!.split(words).length - 1;
+    expect([count('alpha'), count('waiting on you')]).toEqual([1, 1]);
+    expect(el.querySelector('[data-question-part="stopped"]')!.textContent).toBe('waiting on you');
   });
 
   test('Stopped is a warning row before Holds up', () => {

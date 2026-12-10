@@ -275,7 +275,10 @@ describe.skipIf(!hasDom)('Goal, You asked and Assumes on the card', () => {
       const described = document.getElementById(button.getAttribute('aria-describedby')!)!;
       expect(items[i]!.contains(described)).toBe(true);
       expect(described.textContent).toBe(['Files are under 50 MB', 'The app stays open while uploading', 'Most drops end within 3 minutes'][i]!);
-      expect(button.className).toContain('pointer-coarse:min-h-11');
+      expect(button.className).toContain('pointer-coarse:before:-inset-y-[13px]');
+      // Two columns (icon | words): the control flows in the words' column, so a wrap never leaves the icon alone.
+      expect([...items[i]!.children].map((c) => c.hasAttribute('aria-hidden') ? 'icon' : c.hasAttribute('data-question-assumption-words') ? 'words' : c.tagName)).toEqual(['icon', 'words']);
+      expect(button.parentElement!.hasAttribute('data-question-assumption-words')).toBe(true);
     }
     const list = el.querySelector('[data-question-part="assumes"] ul')!;
     expect(document.getElementById(list.getAttribute('aria-labelledby')!)!.textContent).toBe('Assumes:');

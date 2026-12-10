@@ -25,10 +25,15 @@ describe("the Decision mode excerpt", () => {
   test("plain words: no markdown marks; a list reads as a list", () => {
     const excerpt = inboxDecisionExcerpt(HARBOR)!;
     expect(excerpt).toBe(
-      "Would be deleted (Cloudflare) 4 Workers and their addresses: harbor-old-api (api.harbor-old.dev), harbor-old-realtime; 3 storage buckets: harbor-old-assets, harbor-old-uploads; 1 cache: harbor-old-sessions (1,204 saved sign-ins, all expired) Kept, on purpose: the database…",
+      "Would be deleted (Cloudflare): 4 Workers and their addresses: harbor-old-api (api.harbor-old.dev), harbor-old-realtime; 3 storage buckets: harbor-old-assets, harbor-old-uploads; 1 cache: harbor-old-sessions (1,204 saved sign-ins, all expired) Kept, on purpose: the database…",
     );
     expect(excerpt.length).toBeLessThanOrEqual(INBOX_DECISION_EXCERPT_CHARS);
     for (const mark of ["**", "`", "## ", "- ", "> "]) expect([mark, excerpt.includes(mark)]).toEqual([mark, false]);
+  });
+
+  test("a heading is set off from the sentence after it, never run into it", () => {
+    expect(inboxDecisionExcerpt("## Preview cleanup\n\nI checked the previews.\n\n:::question\nQ?\n:::")).toBe("Preview cleanup: I checked the previews.");
+    expect(inboxDecisionExcerpt("## Done.\n\nI checked.\n\n:::question\nQ?\n:::")).toBe("Done. I checked.");
   });
 
   test("snake_case and a lone star stay as written", () => {

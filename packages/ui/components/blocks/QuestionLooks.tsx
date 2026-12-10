@@ -74,6 +74,11 @@ interface QuestionLooksProps {
   pictureSrc: (src: string) => string | null;
   /** The card's picture viewer. */
   onImageClick?: (url: string, alt: string) => void;
+  /**
+   * The card's inline markdown: with no host link resolver (`LocalLinkContext`), a file's name is drawn as its
+   * markdown link, as the `Shows` chip always drew it, so the card's own link handling still opens it.
+   */
+  renderLink?: (markdown: string) => React.ReactNode;
 }
 
 const ROW =
@@ -88,7 +93,7 @@ const PREVIEW_EDGE: React.CSSProperties = { boxShadow: '0 0 0 0.5px color-mix(in
  * The things to look at, under the card's "Based on": each a small real preview (a picture) or a kind icon of the
  * same size, with its name and the agent's reason beside it. Two to a row from 520 px of card, one below.
  */
-export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooksProps) {
+export function QuestionLooks({ looks, pictureSrc, onImageClick, renderLink }: QuestionLooksProps) {
   const host = useContext(QuestionLooksHost);
   const resolveLink = useLocalLinkResolver();
   const matchLink = useLocalLinkMatch();
@@ -102,6 +107,10 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooks
           const open = openIndex === index;
           const picture = lookIsPicture(look) ? pictureSrc(look.src) : null;
           const shown = picture && !failed.has(picture) ? picture : null;
+          const hostOpen = host?.open?.(index, looks) ?? null;
+          const opensHere = hostOpen !== null;
+          // A file with no host to resolve it: its name is its markdown link (the card's own link handling).
+          const asLink = look.kind === 'link' && !WEB_RE.test(look.src) && !resolveLink && !opensHere && !!renderLink;
           const words = (
             <span className="flex min-w-0 flex-1 items-center gap-2.5">
               {shown ? (
@@ -114,7 +123,9 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooks
                 </span>
               )}
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="min-w-0 max-w-full truncate text-[13px] font-medium leading-[1.35] text-foreground">{lookName(look)}</span>
+                <span className="min-w-0 max-w-full truncate text-[13px] font-medium leading-[1.35] text-foreground">
+                  {asLink ? renderLink!(`[${lookName(look)}](${look.src})`) : lookName(look)}
+                </span>
                 {/* The reason wraps: every word the asker wrote can be read here, never cut. Plain words, never a link inside the row. */}
                 {look.why && <span className="min-w-0 text-[12px] leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]" data-question-look-why="">{plainReason(look.why)}</span>}
               </span>
@@ -122,10 +133,14 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick }: QuestionLooks
           );
           const cls = `${ROW} ${open ? ROW_OPEN : 'bg-transparent hover:bg-muted'}`;
           const resolved = !WEB_RE.test(look.src) && resolveLink && matchLink(look.src) ? resolveLink(look.src) : null;
-          const hostOpen = host?.open?.(index, looks) ?? null;
-          const opensHere = hostOpen !== null;
           let row: React.ReactNode;
-          if (WEB_RE.test(look.src) && !opensHere) {
+          if (asLink) {
+            row = (
+              <span className={`${ROW} bg-transparent`} data-question-look={kind}>
+                {words}
+              </span>
+            );
+          } else if (WEB_RE.test(look.src) && !opensHere) {
             row = (
               <a href={look.src} target="_blank" rel="noopener noreferrer" className={cls} data-question-look={kind}>
                 {words}
