@@ -18,6 +18,8 @@ import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { BlockRenderer } from '@plannotator/ui/components/BlockRenderer';
 import { QuestionFootProvider } from '@plannotator/ui/components/QuestionFoot';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
+import { expectFocusOn } from '../../../tests/helpers/focus';
+import { tooltipOf } from '../testing/tooltip';
 import { DontAskCards, useDontAsk } from './DontAsk';
 
 const hasDom = typeof document !== 'undefined';
@@ -88,7 +90,8 @@ async function mount(props: Parameters<typeof Card>[0]) {
   return host;
 }
 
-const button = (words: string) => [...host!.querySelectorAll('button')].find((b) => b.textContent?.trim() === words) ?? null;
+/** A button by its words, or by its accessible name when it shows none (the ticked badge's ⋯). */
+const button = (words: string) => [...host!.querySelectorAll('button')].find((b) => b.textContent?.trim() === words || b.getAttribute('aria-label') === words) ?? null;
 const click = async (target: Element | null) => {
   expect(target).not.toBeNull();
   await act(async () => (target as HTMLElement).click());
@@ -111,7 +114,14 @@ test.skipIf(!hasDom)('one tap ticks it with a checkmark and offers "Write it you
   expect(presses).toEqual([{ on: true }]);
   expect(host!.querySelector('[data-dont-ask]')!.textContent).toBe("✓ Don't ask again");
   expect(host!.querySelector('[data-dont-ask]')!.getAttribute('aria-pressed')).toBe('true');
-  expect(button('Write it yourself')).not.toBeNull();
+  // One badge: the tick, and its ⋯ named "Write it yourself" with no words of its own in the row.
+  const badge = host!.querySelector('[data-dont-ask-badge]')!;
+  expect(badge.contains(host!.querySelector('[data-dont-ask]'))).toBe(true);
+  expect(badge.contains(button('Write it yourself'))).toBe(true);
+  expect(button('Write it yourself')!.textContent).toBe('');
+  expect(host!.textContent).not.toContain('Write it yourself');
+  expect(button('Write it yourself')!.hasAttribute('title')).toBe(false);
+  expect(await tooltipOf(button('Write it yourself')!)).toBe('Write it yourself');
   // Nothing else opened.
   expect(host!.querySelector('textarea[aria-label="Rule for your agents"]')).toBeNull();
   await click(host!.querySelector('[data-dont-ask]'));
@@ -138,14 +148,16 @@ test.skipIf(!hasDom)('"Write it yourself" opens the card\'s draft rule; Add rule
   expect(host!.querySelector('[data-dont-ask]')!.getAttribute('aria-pressed')).toBe('false');
 });
 
-test.skipIf(!hasDom)('Cancel closes the field and keeps the tick', async () => {
+test.skipIf(!hasDom)('Cancel closes the field, keeps the tick, and gives focus back to the ⋯', async () => {
   serve('picked', PICKED);
   await mount({ state: 'picked', answer: PICKED, dontAsk: { at: '2026-12-09T09:00:00Z', reply_id: null, rule: null } });
   await click(button('Write it yourself'));
+  expect(button('Write it yourself')!.getAttribute('aria-expanded')).toBe('true');
   await click(button('Cancel'));
   expect(presses).toEqual([]);
   expect(host!.querySelector('textarea[aria-label="Rule for your agents"]')).toBeNull();
   expect(host!.querySelector('[data-dont-ask]')!.getAttribute('aria-pressed')).toBe('true');
+  expectFocusOn(button('Write it yourself'), 'the ⋯');
 });
 
 test.skipIf(!hasDom)('a tick over a draft answer turned Skip shows nothing ticked', async () => {
