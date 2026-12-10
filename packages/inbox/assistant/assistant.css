@@ -22,6 +22,18 @@
     radial-gradient(circle at 62% 61%, oklch(.72 .13 200 / .6), oklch(.72 .13 200 / 0) 20%);
   animation: ib-amk-swirl 17s linear infinite;
 }
+/* Aurora (AssistantMark.tsx ASSISTANT_MARK_LOOK): jewel tones, cool-led, travelling through teal and magenta so it
+   never sits in Codex's blue; the sheen takes all of his hue (no orange under it), his form from the picture's light
+   and dark. The motion is the same. */
+.ib-amk[data-look="aurora"] .ib-amk-sheen { opacity: 1; }
+.ib-amk[data-look="aurora"] .ib-amk-drift {
+  background: linear-gradient(125deg, oklch(.60 .24 295), oklch(.62 .22 268), oklch(.70 .16 215), oklch(.66 .25 335), oklch(.60 .24 295), oklch(.62 .22 268), oklch(.70 .16 215), oklch(.66 .25 335));
+}
+.ib-amk[data-look="aurora"] .ib-amk-swirl {
+  background:
+    radial-gradient(circle at 39% 41%, oklch(.66 .25 335 / .8), oklch(.66 .25 335 / 0) 19%),
+    radial-gradient(circle at 62% 61%, oklch(.72 .16 205 / .8), oklch(.72 .16 205 / 0) 20%);
+}
 @keyframes ib-amk-drift { from { transform: translate(-18%, 10%) rotate(-8deg); } to { transform: translate(18%, -10%) rotate(8deg); } }
 @keyframes ib-amk-swirl { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
 .ib-amk[data-paused] .ib-amk-drift, .ib-amk[data-paused] .ib-amk-swirl { animation-play-state: paused; }

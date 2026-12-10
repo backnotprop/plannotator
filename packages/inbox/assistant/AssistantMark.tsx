@@ -16,6 +16,9 @@ import './assistant.css';
  * while off screen (as the sidebar's Tater does, components/TaterMark.tsx), and a hidden tab runs no frames; under
  * prefers-reduced-motion it is the same sheen, still.
  */
+/** Its colours (assistant.css): `aurora`, jewel tones that take all of his hue; `sheen`, softer, his warm tone showing. */
+const ASSISTANT_MARK_LOOK: 'aurora' | 'sheen' = 'aurora';
+
 export function AssistantMark({ size = 16 }: { size?: number }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [offscreen, setOffscreen] = useState(false);
@@ -28,7 +31,7 @@ export function AssistantMark({ size = 16 }: { size?: number }) {
   }, []);
   const outline = `url(${face})`;
   return (
-    <span ref={ref} className="ib-amk" data-assistant-mark="" data-paused={offscreen ? '' : undefined} aria-hidden="true" style={{ width: size, height: size, maskImage: outline, WebkitMaskImage: outline }}>
+    <span ref={ref} className="ib-amk" data-assistant-mark="" data-look={ASSISTANT_MARK_LOOK} data-paused={offscreen ? '' : undefined} aria-hidden="true" style={{ width: size, height: size, maskImage: outline, WebkitMaskImage: outline }}>
       <img src={face} alt="" draggable={false} width={size} height={size} />
       <span className="ib-amk-sheen">
         <span className="ib-amk-drift" />
