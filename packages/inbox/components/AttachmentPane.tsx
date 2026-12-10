@@ -31,7 +31,7 @@ import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/u
 import { InboxApiError, type AttachmentView } from '../api';
 import { attachmentDrawReady } from '../threadDrawReady';
 import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
-import { pageFrameTooLarge, selectionOnPhrase, useInboxFileSource } from '../fileSource';
+import { pageFrameTooLarge, suggestionFor, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
 import { htmlAssetRouteFromDocument } from '@plannotator/ui/utils/htmlLinkNavigation';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
@@ -61,7 +61,7 @@ import { ImageAttachmentView, type ImageSwipeEdges } from './ImageAttachmentView
 import type { WheelHintGate } from '@plannotator/ui/components/ImageZoomStage';
 import { VideoAttachmentView, type VideoAttachmentViewHandle } from './VideoAttachmentView';
 import { FullScreenMore, OpenInControl, type OpenInSurface } from './OpenIn';
-import { AttachmentStepper, type StepSource } from './AttachmentStepper';
+import { AttachmentStepper, FilePeek, peekSheetHost, type StepSource } from './AttachmentStepper';
 import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, type AttachmentStep } from '../stepping';
 import { Icon } from '../icons';
 import { useHeldWrite } from './heldWrite';
@@ -86,7 +86,6 @@ import { HtmlPageCommentRow, useHtmlPageComment, type PageCommentParking } from 
 import { markSavedHere } from '../fileSavedHere';
 import { anchorKeyOf, draftHasWords, FileDraftContext, fileDraftKey, keepFileDrafts, peekFileDrafts, takeFileDrafts, type CommentDraft, type FileCommentDraft, type FileDraftSeat, type RowDraft } from '../fileCommentDrafts';
 import { releaseWindowZoom, useWindowPinched } from '../windowPinch';
-import { FilePeek, peekSheetHost } from './AttachmentStepper';
 import { EarlierSection } from './EarlierSection';
 import { PaneCommentsButton } from '../parts/PaneCommentsButton';
 import { inHostSlot, type PaneHost } from '../parts/paneHost';
@@ -105,6 +104,7 @@ import { useShortcutScope } from '../panes/scope';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { ShortcutHint } from '../shortcuts/hint';
 import { ViewHead } from './ViewHead';
+import { approvalParts } from './AttachmentApproval';
 import { inOverlay, isComposingKey, isEditableTarget, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
 import { escapeRung, type EscapeRung } from '../escapeLadder';
 import { Tip } from './Tip';
@@ -327,14 +327,6 @@ export interface AttachmentPaneHandle {
 
 /** The panes on screen (one per thread pane) say what they hold in fileCommentsUnsaved.ts: links (App.tsx) and Reload ask. */
 export { openPaneUnsaved };
-
-/**
- * A comment box's suggestion (the tour's, FileSuggestion) for words selected in a text file: offered when
- * the selection is on its phrase (selectionOnPhrase); a stray selection, a single word of it included, opens an empty box.
- */
-export function suggestionFor(_text: string, suggestion: { phrase?: string; comment: string }, selected: string): string | undefined {
-  return suggestion.phrase && selectionOnPhrase(suggestion.phrase, selected) ? suggestion.comment : undefined;
-}
 
 /** What the pane keeps per file until it closes: the version chosen, where it was read to, and the image's size. */
 interface FileMemory {
@@ -1550,8 +1542,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   // ── An HTML page on a phone (approval "inbox-html-attachments-phone") ──────
   const phoneHtml = full && phone && isHtml;
-  /** A phone's HTML page: Pin / Unpin lives in full screen's ⋯, not in the bar (no room for it at 320 px). */
-  const pinInMenu = phoneHtml;
+  // A file the agent asked to approve: its verdict control in the header and in full screen's bar (AttachmentApproval.tsx).
+  const approval = approvalParts({ attachment, version: effectiveVersion, view, records: props.records, projectRoot: props.projectRoot, readOnly: props.readOnly }, phone);
+  /** A phone's HTML page, or a phone's file waiting for approval (Approve takes the room): Pin / Unpin lives in full screen's ⋯, not in the bar. */
+  const pinInMenu = phoneHtml || (full && approval.takesBar);
   const threadId = props.composer?.threadId ?? null;
   // Part B, "Fit the page" (pageSize.ts): Desktop size lays the page out at a laptop's width and scales it to the
   // phone's. A press is remembered per file; until then a page wider than the phone opens on Desktop size by itself.
@@ -1676,6 +1670,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
    * no reuse button until the card opens. Not drawn rather than hidden, so every button in the bar is a 44 px target.
    */
   const phonePillShown = useComposerFolded(threadId, phoneHtml) && phone && composerValue !== null;
+  /** Approve took a phone's bar (`approval.takesBar`): Add to your reply moves into ⋯ with Pin, unless the pill holds it. */
+  const reuseInMenu = pinInMenu && !phoneHtml && !phonePillShown;
   /** Back from the corner: focus where the person gathered from. The card's field, when it was the card's ⌄. */
   const restoreTarget = () => {
     const from = gatheredFrom.current;
@@ -2274,7 +2270,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                   page has it in the ⋯ menu instead (`pinInMenu`): its bar, the widest, must fit at 320 px with the reply's
                   pill on its row or its card open. */}
               {props.pin && !pinInMenu && <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={attachment.name} surface="bar" big={phone} />}
-              {phonePillShown ? null : <ReuseButton file={attachment} surface="bar" version={effectiveVersion} big={phone} />}
+              {phonePillShown || reuseInMenu ? null : <ReuseButton file={attachment} surface="bar" version={effectiveVersion} big={phone} />}
+              {approval.bar}
             </>
           }
           state={shownToolbar}
@@ -2351,6 +2348,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               }}
               versionAction={versionAction}
               pin={pinInMenu && props.pin ? { threadId: props.pin.threadId, key: props.pin.key, name: attachment.name } : null}
+              reuse={reuseInMenu}
             />
           }
           moreOpen={moreOpen}
@@ -2381,6 +2379,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           onKeepView={() => props.onKeepView?.()}
           onFull={() => toggleFull()}
           onClose={close}
+          end={approval.head}
         >
           {isHtml && !props.readOnly && !linkedTop && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
           {props.pin && <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={attachment.name} surface="bar" />}

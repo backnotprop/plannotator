@@ -21,6 +21,7 @@ export function ViewHead({
   onFull,
   onClose,
   children,
+  end,
 }: {
   name: string;
   /** With more than one file the bar under the file names it. */
@@ -33,6 +34,8 @@ export function ViewHead({
   onFull: () => void;
   onClose: () => void;
   children?: ReactNode;
+  /** After the view switch, before ×: a file the agent asked to approve has the verdict control here (AttachmentApproval). */
+  end?: ReactNode;
 }) {
   return (
     <div className="ib-vhead">
@@ -64,6 +67,7 @@ export function ViewHead({
           </Tip>
         </div>
       )}
+      {end}
       <Tip content="Close">
         <button type="button" className="ib-iconbtn" onClick={onClose} aria-label={`Close ${name}`}>
           <Icon name="x" />
