@@ -571,10 +571,11 @@ export interface PairingOffer {
 /** What reached the door while a code showed (GET /api/inbox/pairing, packages/server/inbox-devices.ts). */
 export interface PairingAttempt {
   via: 'wifi' | 'tailnet' | 'local';
-  result: 'wrong_code' | 'code_over_wifi' | 'old_code' | 'expired' | 'redeemed';
+  result: 'wrong_code' | 'code_over_wifi' | 'old_code' | 'expired' | 'redeemed' | 'refused';
   at: string;
   tries_left?: number;
   device?: string;
+  reason?: 'account_required' | 'account_expired' | 'wrong_account' | 'relay_unreachable'; // `refused`: why; the code stays open
 }
 
 /** The last pairing offer as the window reads it: never its secret or code. */

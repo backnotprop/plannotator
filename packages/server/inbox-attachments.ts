@@ -279,6 +279,8 @@ export interface InboxAttachmentRoutesContext {
   streamIdleMs?: number;
   /** Ask for the thread's uncaptured message images to be copied in the background (inbox-message-images.ts); a read never waits for it. */
   scheduleImageCapture?: (threadId: string) => void;
+  /** A thread or a project was deleted: what ran for its threads ends (an own start's command and pairing, inbox-own-start.ts). */
+  onThreadsGone?: () => void;
 }
 
 type Version = "current" | "sent";
@@ -713,6 +715,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
       store.deleteThread(deleteThread[1]!);
+      context.onThreadsGone?.();
       return json({ ok: true, store: store.diskUsage() });
     }
 
@@ -722,6 +725,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
       store.deleteProject(deleteProject[1]!);
+      context.onThreadsGone?.();
       return json({ ok: true, store: store.diskUsage() });
     }
 

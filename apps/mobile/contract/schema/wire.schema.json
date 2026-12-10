@@ -3130,14 +3130,7 @@
           "$ref": "#/$defs/InboxDraftStart"
         },
         "start_in": {
-          "type": "string",
-          "enum": [
-            "inbox",
-            "orca",
-            "rex",
-            "t3"
-          ],
-          "x-open": true
+          "type": "string"
         },
         "start_place": {
           "$ref": "#/$defs/InboxDraftStartPlace"
@@ -3812,6 +3805,7 @@
         "claude-code",
         "codex",
         "mistral-vibe",
+        "muse",
         "oh-my-pi",
         "opencode",
         "pi"
@@ -5782,6 +5776,18 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxOwnRunLink": {
+      "type": "string",
+      "enum": [
+        "connected",
+        "failed",
+        "starting",
+        "stopped",
+        "waiting"
+      ],
+      "x-open": true,
+      "x-source": "packages/core/inbox-own-start.ts"
+    },
     "InboxParticipant": {
       "type": "object",
       "properties": {
@@ -7581,6 +7587,26 @@
               "const": true
             }
           },
+          "additionalProperties": true
+        },
+        "own": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "link": {
+              "$ref": "#/$defs/InboxOwnRunLink"
+            },
+            "stop_command": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "link",
+            "stop_command"
+          ],
           "additionalProperties": true
         }
       },
