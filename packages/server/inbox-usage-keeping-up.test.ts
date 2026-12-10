@@ -65,9 +65,11 @@ function world() {
     questions.push(q);
     return q;
   };
-  const input = () => ({ messages, byId: new Map(messages.map((m) => [m.id, m])), questions, headOf: (id: string) => id, labelOf: () => SECRET, closedByArchive: () => false, reaskListedIds: () => new Set<string>() }) as any;
+  /** Question ids a still-waiting Re-ask lists, by thread. */
+  const reasked = new Map<string, Set<string>>();
+  const input = () => ({ messages, byId: new Map(messages.map((m) => [m.id, m])), questions, headOf: (id: string) => id, labelOf: () => SECRET, closedByArchive: () => false, reaskListedIds: (threadId: string) => reasked.get(threadId) ?? new Set<string>() }) as any;
   const k = (day = DAY): InboxKeepingUp => inboxKeepingUp(day, input());
-  return { thread, reply, ask, input, k, messages };
+  return { thread, reply, ask, input, k, messages, reasked };
 }
 
 describe("the seven, on hand-built stores", () => {
@@ -128,6 +130,19 @@ describe("the seven, on hand-built stores", () => {
     expect(k.waiting).toBeLessThanOrEqual(k.open);
     // The day before, only what was asked by then waited.
     expect(w.k("2026-11-29").waiting).toBe(1);
+  });
+
+  test("waiting: a question a still-waiting Re-ask lists does not wait, as in the Inbox's own count; another open one in its thread still does", () => {
+    const w = world();
+    const only = w.thread("2026-11-20T10:00:00Z");
+    const q1 = w.ask(w.reply(only, `${DAY}T09:00:00Z`));
+    w.reasked.set(only.id, new Set([q1.id])); // the agent's to ask again
+    const both = w.thread("2026-11-20T10:00:00Z");
+    const q2 = w.ask(w.reply(both, `${DAY}T09:00:00Z`));
+    w.ask(w.reply(both, `${DAY}T10:00:00Z`)); // still waits on the person
+    w.reasked.set(both.id, new Set([q2.id]));
+    w.ask(w.reply(w.thread("2026-11-20T10:00:00Z"), `${DAY}T09:00:00Z`)); // not re-asked: waits
+    expect(w.k().waiting).toBe(2);
   });
 
   test("time to answer: under 5 minutes, under an hour, under a day, longer, each at its edge; across midnight counts on the answer's day", () => {
@@ -226,6 +241,21 @@ describe("the seven, on hand-built stores", () => {
       expect(w.k().answerHours).toBe(4);
       process.env.TZ = "America/Adak";
       expect(w.k().answerHours).toBe(4);
+    });
+
+    test("only answers count: starting a thread or writing where no agent has written yet is not answering; a reply after an agent's message and a mark on an action item are", () => {
+      const w = world();
+      const mine = w.thread(`${DAY}T03:00:00Z`, { author: PERSON }); // the person starts a thread
+      w.reply(mine, `${DAY}T04:00:00Z`, PERSON); // and adds to it before any agent wrote
+      w.reply(mine, `${DAY}T06:00:00Z`); // an agent answers it
+      w.reply(mine, `${DAY}T07:00:00Z`, PERSON); // the person's reply to the agent: an answer
+      w.thread(`${DAY}T05:00:00Z`, { author: PERSON }); // another thread the person starts
+      const t = w.thread("2026-11-01T00:00:00Z");
+      w.ask(w.reply(t, `${DAY}T08:00:00Z`), { kind: "action" }).action_result = { outcome: "done", note: null, at: `${DAY}T11:15:00Z`, by: "person" }; // marked Done
+      w.ask(w.reply(t, `${DAY}T08:00:00Z`), { kind: "action" }).action_result = { outcome: "done", note: null, at: `${DAY}T13:15:00Z`, by: "person", staged: true }; // staged, not sent yet
+      w.ask(w.reply(t, `${DAY}T08:00:00Z`), { kind: "action" }).action_result = { outcome: "done", note: null, at: "2026-12-01T09:00:00Z", by: "agent", person: { outcome: "cant", note: null, at: `${DAY}T14:15:00Z` } }; // the person's mark an agent's done settled
+      // UTC hours 7, 11 and 14.
+      expect(w.k().answerHours).toBe(3);
     });
   });
 });

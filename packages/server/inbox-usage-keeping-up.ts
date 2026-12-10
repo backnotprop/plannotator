@@ -22,7 +22,8 @@
  *    agent asked by the end of the day that still waited on the person then:
  *    not yet sent as answered or skipped, marked done, can't or skip, answered
  *    in a reply, set aside by Mark read, or replaced (each by its own moment).
- *    A pick not yet sent still waits.
+ *    A pick not yet sent still waits. As in the Inbox's own waiting count, one
+ *    a still-waiting Re-ask lists does not wait (the agent will ask it again).
  *  - answer time: questions answered that day (sent, not skipped), by the time
  *    from the agent's message to the answer (the pick, or the Send that
  *    carried it): under 5 minutes, 5 minutes to under an hour, an hour to
@@ -37,15 +38,18 @@
  *  - ask nothing: agents' messages written that day that hold no question and
  *    no action item, of all agents' messages written that day.
  *  - answer hours: the different UTC hours of the day in which the person
- *    picked or skipped an answer or wrote a message. The Inbox's own notes (a
- *    👍 or tray reaction's note, Mark read, Tidy and the like), a skill emoji's
- *    reply (a reaction, not words) and a Re-ask press are not answers.
+ *    answered: picked or skipped a sent answer to a question, marked an action
+ *    item (Done, Can't do it, Skip), or wrote a reply in a thread an agent had
+ *    already written in. A message that starts a thread, or a reply in a
+ *    thread no agent has written in yet, is not an answer. Nor are the Inbox's
+ *    own notes (a 👍 or tray reaction's note, Mark read, Tidy and the like), a
+ *    skill emoji's reply (a reaction, not words) or a Re-ask press.
  * Taken-back messages count nowhere. Action items are not questions.
  */
 import { isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { USAGE_SHARE_MIN } from "@plannotator/core/usage-metrics";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
-import { decisionRowOf, type DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
+import { decisionRowOf, reaskedLookup, type DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
 
 export interface InboxKeepingUp {
   open: number;
@@ -122,7 +126,12 @@ export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () =
   for (const q of input.questions) asking.add(q.message_id);
 
   const hours = new Set<number>();
+  const addHour = (at: number | null) => {
+    if (at !== null && at >= start && at < end) hours.add(new Date(at).getUTCHours());
+  };
   const newest = new Map<string, string>(); // thread → newest message's UTC day, up to `day`
+  const firstAgent = new Map<string, number>(); // thread → its earliest agent message (ms), up to `day`
+  const replies: { thread: string; at: number }[] = []; // the person's replies written that day
   const roots: InboxMessage[] = [];
   for (const m of input.messages) {
     tick();
@@ -132,15 +141,26 @@ export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () =
     const seen = newest.get(m.thread_id);
     if (seen === undefined || d > seen) newest.set(m.thread_id, d);
     if (m.reply_to === null) roots.push(m);
+    if (m.author.kind === "agent") {
+      const at = msOf(m.created_at);
+      const first = firstAgent.get(m.thread_id);
+      if (at !== null && (first === undefined || at < first)) firstAgent.set(m.thread_id, at);
+    }
     if (d !== day) continue;
     if (m.author.kind === "agent") {
       out.agentMessages++;
       if (!asking.has(m.id)) out.askNothing++;
-    } else if (personAnswer(m)) {
+    } else if (m.reply_to !== null && personAnswer(m)) {
       const at = msOf(m.created_at);
-      if (at !== null) hours.add(new Date(at).getUTCHours());
+      if (at !== null) replies.push({ thread: m.thread_id, at });
     }
   }
+  // A reply answers only in a thread an agent had already written in; starting a thread is not answering.
+  for (const r of replies) {
+    const first = firstAgent.get(r.thread);
+    if (first !== undefined && first < r.at) addHour(r.at);
+  }
+  const isReasked = reaskedLookup(input);
   const openThreads = new Set<string>();
   for (const root of roots) {
     const archived = dayOf(root.resolved_at);
@@ -157,8 +177,12 @@ export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () =
     const asked = input.byId.get(q.message_id);
     if (asked && openThreads.has(asked.thread_id) && !waiting.has(asked.thread_id) && msOf(asked.created_at)! < end) {
       const settled = settledAt(q, input.byId);
-      if (settled !== null && settled >= end) waiting.add(asked.thread_id);
+      // As the Inbox's own waiting count: one a still-waiting Re-ask lists is the agent's to ask again.
+      if (settled !== null && settled >= end && !isReasked(asked.thread_id, q.id)) waiting.add(asked.thread_id);
     }
+    // The person's own mark on an action item (Done, Can't do it, Skip) answers it.
+    const mark = q.action_result;
+    if (mark) addHour(mark.by === "person" ? (mark.staged ? null : msOf(mark.at)) : msOf(mark.person?.at));
     const row = decisionRowOf(q, input.byId, input.headOf, input.closedByArchive);
     if (!row) continue;
     if (row.fate === "replaced") {
@@ -168,7 +192,7 @@ export function inboxKeepingUp(day: string, input: DecisionDataInput, tick: () =
     }
     if ((row.fate !== "answered" && row.fate !== "skipped") || row.answered_at === null) continue;
     if (!(row.answered_at >= start && row.answered_at < end)) continue;
-    hours.add(new Date(row.answered_at).getUTCHours());
+    addHour(row.answered_at);
     if (row.fate === "skipped") {
       out.how.skipped++;
       continue;
