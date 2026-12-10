@@ -184,10 +184,11 @@ export function QuestionAssumptions({
           const textId = `${labelId}-${i}`;
           return (
             // Two columns, as the Why line above: the icon, then the words. "Not true?" flows after the last word, or
-            // onto the next line of the words' column when it does not fit: never under the icon.
+            // onto the next line of the words' column when it does not fit: never under the icon. On a touch screen each
+            // line gets 4 px above and below (a 26 px pitch), so "Not true?"'s 24 px box stays inside its own line.
             <li
               key={`${i}:${assumption}`}
-              className="grid grid-cols-[12px_minmax(0,1fr)] items-start gap-x-2"
+              className="grid grid-cols-[12px_minmax(0,1fr)] items-start gap-x-2 pointer-coarse:py-1"
               data-question-assumption=""
               data-not-true={marked ? '' : undefined}
             >
@@ -210,10 +211,10 @@ export function QuestionAssumptions({
                       aria-pressed={marked}
                       aria-describedby={textId}
                       onClick={() => onToggle(toggleNotTrue(note, assumption), !marked)}
-                      // Underlined, as a thing to press (H1). On a touch screen the target grows to 44 px without
-                      // moving a line: an invisible box around the words.
+                      // Underlined, as a thing to press (H1). On a touch screen the target grows to 24 px tall (WCAG
+                      // 2.5.8), an invisible box centred on the words that never reaches the next line or a choice row.
                       className={
-                        "relative ml-1 cursor-pointer whitespace-nowrap rounded-[3px] border-0 bg-transparent p-0 text-[12px] underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:before:absolute pointer-coarse:before:-inset-x-2 pointer-coarse:before:-inset-y-[13px] pointer-coarse:before:content-[''] " +
+                        "relative ml-1 cursor-pointer whitespace-nowrap rounded-[3px] border-0 bg-transparent p-0 text-[12px] underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:before:absolute pointer-coarse:before:-inset-x-2 pointer-coarse:before:inset-y-[calc(50%-12px)] pointer-coarse:before:content-[''] " +
                         (marked ? 'font-medium text-destructive decoration-destructive/45' : 'text-muted-foreground decoration-muted-foreground/45')
                       }
                       data-question-not-true=""

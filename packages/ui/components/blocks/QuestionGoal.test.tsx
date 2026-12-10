@@ -4,7 +4,7 @@
  * What regresses if this fails: a small question stops looking exactly as it did, "You asked" shows on a question
  * that does not need it (or where the host gave no words), "Not true?" writes the wrong thing into the note the
  * agent gets back, takes the person's own note words with it, stays pressed after the line is deleted by hand, or
- * a read-only card offers a control that does nothing; a phone loses the 44 px target or a screen reader loses which
+ * a read-only card offers a control that does nothing; a phone loses the 24 px target (or it overlaps the next line) or a screen reader loses which
  * assumption the control is about.
  *
  * DOM-gated (DOM_TESTS=1).
@@ -275,7 +275,9 @@ describe.skipIf(!hasDom)('Goal, You asked and Assumes on the card', () => {
       const described = document.getElementById(button.getAttribute('aria-describedby')!)!;
       expect(items[i]!.contains(described)).toBe(true);
       expect(described.textContent).toBe(['Files are under 50 MB', 'The app stays open while uploading', 'Most drops end within 3 minutes'][i]!);
-      expect(button.className).toContain('pointer-coarse:before:-inset-y-[13px]');
+      // Touch: a 24 px box centred on the control, in a line padded to a 26 px pitch: no box reaches a neighbour.
+      expect(button.className).toContain('pointer-coarse:before:inset-y-[calc(50%-12px)]');
+      expect(items[i]!.className).toContain('pointer-coarse:py-1');
       // Two columns (icon | words): the control flows in the words' column, so a wrap never leaves the icon alone.
       expect([...items[i]!.children].map((c) => c.hasAttribute('aria-hidden') ? 'icon' : c.hasAttribute('data-question-assumption-words') ? 'words' : c.tagName)).toEqual(['icon', 'words']);
       expect(button.parentElement!.hasAttribute('data-question-assumption-words')).toBe(true);

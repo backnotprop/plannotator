@@ -112,6 +112,9 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     ]);
     // A picture is its small preview; everything else its kind's icon in a tile of the same size.
     expect(rows(el).map((row) => (row.querySelector('[data-question-look-preview] img') ? 'preview' : row.querySelector('[data-question-look-tile] svg') ? 'tile' : null))).toEqual(['preview', 'tile', 'tile', 'tile']);
+    // A long thread of cards does not fetch and decode every preview at once: only the ones scrolled near.
+    const preview = rows(el)[0]!.querySelector('[data-question-look-preview] img')!;
+    expect([preview.getAttribute('loading'), preview.getAttribute('decoding')]).toEqual(['lazy', 'async']);
     // Two to a row from 520 px of card.
     expect(list.querySelector('ul')!.className).toContain('@min-[520px]/qcard:grid-cols-2');
     // A pull request is its link, opening as links do.

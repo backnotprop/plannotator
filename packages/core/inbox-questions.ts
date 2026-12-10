@@ -61,6 +61,7 @@ import {
   questionChoiceWithoutRecommendedMarker,
   parseQuestionChoiceText,
 } from "./question-block";
+import { fencedLines } from "./question-details";
 import { INBOX_ROW_WAITS_MAX, INBOX_ROW_WAIT_ENTRY_MAX, INBOX_ROW_WAIT_HOLDS_MAX, INBOX_ROW_WAIT_TEXT_MAX, readInboxQuestionKind } from "./inbox-types";
 import type {
   InboxRowWait,
@@ -345,13 +346,17 @@ export function isNegativeWaitValue(value: string): boolean {
  * The `Stopped:` and `Holds up:` lines of a block's context; the first of each
  * wins. A first `Stopped:` that is a bare negative (`Stopped: no`) decides
  * there is no stop; bare-negative `Holds up:` entries are dropped. The lines
- * stay in the context either way.
+ * stay in the context either way. A line inside a code fence is code, as on
+ * the card (question-details.ts `waitLines`).
  */
 function waitsOf(context: string): { stopped: string | null; holds_up: string[] } {
   let stopped: string | null = null;
   let sawStopped = false;
   let holdsUp: string[] | null = null;
-  for (const raw of context.split("\n")) {
+  const lines = context.split("\n");
+  const fenced = fencedLines(lines);
+  for (const [i, raw] of lines.entries()) {
+    if (fenced[i]) continue;
     const line = raw.trim();
     if (!sawStopped) {
       const match = STOPPED_RE.exec(line);

@@ -44,8 +44,11 @@ const NEGATIVE_WAIT_RE = /^(?:no|none|n\/a|na|nothing|false|nil|null|[-–—]+)
 
 const indentOf = (line: string): number => line.length - line.trimStart().length;
 
-/** Each line's index paired with whether it sits inside a code fence (the fence lines themselves count as inside). */
-function fencedLines(lines: readonly string[]): boolean[] {
+/**
+ * Each line's index paired with whether it sits inside a code fence (the fence lines themselves count as inside).
+ * Also read by the list's `waitsOf` (inbox-questions.ts), so the list and the card skip the same lines.
+ */
+export function fencedLines(lines: readonly string[]): boolean[] {
   const inside: boolean[] = [];
   let fence: string | null = null;
   for (const line of lines) {

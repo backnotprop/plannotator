@@ -115,7 +115,7 @@ export function QuestionLooks({ looks, pictureSrc, onImageClick, renderLink }: Q
             <span className="flex min-w-0 flex-1 items-center gap-2.5">
               {shown ? (
                 <span className={PREVIEW} style={PREVIEW_EDGE} data-question-look-preview="">
-                  <img src={shown} alt="" draggable={false} className="h-full w-full object-cover" onError={() => setFailed((was) => new Set(was).add(shown))} />
+                  <img src={shown} alt="" loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" onError={() => setFailed((was) => new Set(was).add(shown))} />
                 </span>
               ) : (
                 <span className={`${PREVIEW} bg-muted text-muted-foreground`} style={PREVIEW_EDGE} aria-hidden="true" data-question-look-tile="">
