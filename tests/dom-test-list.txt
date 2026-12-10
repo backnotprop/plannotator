@@ -162,6 +162,7 @@ packages/inbox/threadPane/workingSpinner.test.tsx
 packages/inbox/panePollsPause.test.tsx
 packages/inbox/decisionMode.test.tsx
 packages/inbox/decisionCardContract.test.tsx
+packages/inbox/questionGoalCard.test.tsx
 packages/inbox/decisionCardFiles.test.tsx
 packages/inbox/decisionModeSettings.test.tsx
 packages/inbox/decisionSittingWait.test.tsx
@@ -487,6 +488,7 @@ packages/ui/components/blocks/TableBlock.phone.test.tsx
 packages/ui/components/blocks/tablePopoutMarks.test.tsx
 packages/ui/components/blocks/tablePopoutMeta.test.tsx
 packages/inbox/tableCodeWrapScope.test.tsx
+packages/ui/components/blocks/QuestionGoal.test.tsx
 packages/ui/hooks/useAnnotationHighlighter.questionSkip.test.tsx
 packages/ui/hooks/usePinpoint.question.test.tsx
 packages/ui/hooks/usePinpoint.links.test.tsx

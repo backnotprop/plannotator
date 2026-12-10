@@ -1864,6 +1864,10 @@ export interface InboxQuestionContract {
   why?: string;
   /** `Reversible: no — <why>`: the answer cannot be taken back. Absent means reversible. */
   reversible?: { value: false; why: string | null };
+  /** `Goal:` — what the person wants from this, one line. */
+  goal?: string;
+  /** `Assumes: a; b; c` — what the recommendation takes for granted (1 to 3 items). */
+  assumes?: string[];
   /** `Prototype:` at the block's own indent: one page every option shows (approval "inbox-question-tradeoffs"), as written. */
   prototype?: { target: string; label?: string };
   /**
@@ -3977,10 +3981,14 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * line); Board on 18,465 → 19,366. The description stays under Claude Code's 2,048 characters: 2,037, 2,039 with the
  * Board. Tokens scaled at each entry's own bytes per token as stated before (3.72 and 3.66): 4,679 and 5,287. Not
  * measured on the real Pi (that test starts an Inbox and Pi; CI runs it).
+ * The `Goal:` / `Assumes:` sentence on send_message's body (INBOX_GOAL_ASSUMES_RULE, 2026-12-08): re-measured on the
+ * entry as the tool builds it from the bundled default list (Pi's request shape), 17,852 bytes (main had drifted to
+ * about 17,594; the sentence is +258 with its line break), description unchanged at 2,037 characters. The Board entry
+ * is not measured here (it needs a live Inbox): the same +461 on 19,366, 19,827. Tokens scaled as before (3.72, 3.66).
  */
-const INBOX_TOOL_COST_NOW = { bytes: 17391, tokens: 4679 };
+const INBOX_TOOL_COST_NOW = { bytes: 17852, tokens: 4799 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19366, tokens: 5287 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19827, tokens: 5417 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,

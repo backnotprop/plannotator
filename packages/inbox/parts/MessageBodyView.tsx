@@ -17,6 +17,8 @@ import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
 import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
+import { QuestionAskedContext } from '@plannotator/ui/components/blocks/QuestionGoal';
+export { youAskedOf } from '../thread/youAsked';
 
 /**
  * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
@@ -65,6 +67,8 @@ export type MessageBodyData = {
   acts: MessageActsRef;
   /** Only this question's card (the thread's questions view, thread/QuestionsOnly.tsx): nothing else of the message. */
   only?: string;
+  /** The person's first message of the thread (thread/youAsked.ts): a weighty question card's "You asked". */
+  youAsked?: string | null;
 };
 
 /** A message's action items as its checklist card (the body's, and the questions view's). */
@@ -91,6 +95,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   return (
     <>
       {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
+      <QuestionAskedContext.Provider value={isAgent ? (d.youAsked ?? null) : null}>
       <MessageBody
         message={message}
         sentAnswers={d.sentAnswers}
@@ -156,6 +161,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
             : undefined
         }
       />
+      </QuestionAskedContext.Provider>
     </>
   );
 }

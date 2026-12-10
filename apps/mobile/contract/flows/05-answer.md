@@ -17,6 +17,7 @@ Kinds and how each is given:
 | Free text | A text box; the microphone dictates into it; the camera adds a photo to the reply |
 | Voice | The microphone in any text box. Speech becomes text on the phone; the text is what is sent |
 | Pros and cons, stakes, "Can't be undone" | Shown on the card; "Can't be undone" is repeated on the Send page of the sheet |
+| Goal and assumptions (`goal`, `assumes`) | Optional fields of the question; a client that does not know them shows nothing for them |
 | Prototypes (a running app per choice) | The choice is shown and can be picked; its running app opens on the computer (later: on the phone) |
 
 Refusals read as the window's: a question the agent replaced says "Replaced" and shows the new one; a pick whose question was replaced while the thread was open stops the Send once and says so; a question set aside says "Closed unanswered when you marked it read · <time>".

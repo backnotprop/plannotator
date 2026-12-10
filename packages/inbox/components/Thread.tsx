@@ -103,7 +103,7 @@ import { usePickSave } from '../data/actions/picks';
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
 import { MessageView } from '../parts/MessageView';
 import { drawMessageHead, HeadMark } from '../parts/MessageHead';
-import { drawActionItems, drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView';
+import { drawActionItems, drawMessageBody, youAskedOf, type MessageBodyData } from '../parts/MessageBodyView';
 import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thread/QuestionsOnly';
 import { threadSpeaker } from '../thread/speaker';
 import { LaunchDeleteConfirm } from '../parts/LaunchDeleteConfirm';
@@ -4395,7 +4395,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       side: !!onSide,
       farMachine: machine?.name ?? null,
       fileRefs: !!onOpenNamedFile && fileRefsHere,
-      acts, ...(only ? { only } : {}),
+      acts, youAsked: isAgent && questions.length > 0 ? youAskedOf(thread.messages) : null, ...(only ? { only } : {}),
     };
   };
   /** Who wrote a message, as the thread names them (thread/speaker.ts): its heads and bodies, and the questions view's. */

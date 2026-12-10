@@ -16,6 +16,7 @@ import {
 import { InlineMarkdown } from '../InlineMarkdown';
 import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
+import { QuestionAssumptions, QuestionGoalLine } from './QuestionGoal';
 import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
@@ -1006,6 +1007,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" data-question-part="prompt">
         {inline(question.prompt)}
       </p>
+      <QuestionGoalLine question={question} inline={inline} />
       {question.stakes && (
         <p id={stakesId} className="m-0 mt-1 text-[13px] font-medium leading-[1.45] text-foreground/90" data-question-part="stakes">
           {inline(question.stakes)}
@@ -1281,6 +1283,20 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           </span>{' '}
           {inline(question.why)}
         </p>
+      )}
+
+      {question.assumes && question.assumes.length > 0 && (
+        <QuestionAssumptions
+          items={question.assumes}
+          note={answer?.note ?? ''}
+          readOnly={readOnly}
+          inline={inline}
+          // "Not true?" writes into the note and opens it, so the person sees what will be sent.
+          onToggle={(next, added) => {
+            setNote(next);
+            if (added) setNotePinned(true);
+          }}
+        />
       )}
 
       {question.kind !== 'text' && question.scenarios && <QuestionScenarios table={question.scenarios} picked={selected} inline={inline} />}
