@@ -390,6 +390,10 @@ const leakedIds =
   // The Search tip (search-tip.ts) as shown, so no test's first search opens it beside the palette.
   const revealsLast = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsLast?.search_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsLast, search_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  // The "straight into the list" tip (held-tip.ts) as shown, so no "N new · Show" line a test draws has it hanging from
+  // it. A test about the tip writes its own `held_tip` (one without `shownAt`) before the Inbox starts.
+  const revealsHeld = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
+  if (revealsHeld?.held_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsHeld, held_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   // The message rail tip (ticks-tip.ts) as shown, so no thread a test opens shows it beside the rail.
   const revealsRail = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsRail?.ticks_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsRail, ticks_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });

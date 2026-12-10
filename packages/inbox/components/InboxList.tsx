@@ -5,7 +5,7 @@ import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
-import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
 import { RowAgents, RowAgentTiles, rowScriptOf } from './RowAgents';
@@ -18,11 +18,11 @@ import { notePressPointer, pressRow } from '../starPress';
 import { ListColumnEdge } from '../shell/ListColumnEdge';
 import { SidebarTrigger, useSidebar } from '../shell/sidebar';
 import { useNarrowerThan } from '../narrower';
-import { inboxRowArchived } from '@plannotator/core/inbox-types';
 import { rowLabel, scheduledLook, scheduledOf, ScheduledTile, SuperCount, superLook, superOf, SuperTile, useScheduled, useSuperOn } from '../scheduled/rowLook';
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar, noticeLines, type ListNotice } from './HeldNoticeLine';
 import { listBarShows } from '../listNewState';
 import { useShowHold } from '../holdView';
+import { useStraightInShow } from '../data/actions/straightIn';
 import { ThreadRowMenu, bandMenuId, useRowDragA11y } from './RowMenu';
 import type { RowMenuAction } from '../rowMenu';
 import { WIDE_ROW_WAIT_WORDS, WaitWords, rowHasBadge } from './RowBadge';
@@ -883,10 +883,10 @@ export function InboxList(props: InboxListProps) {
   const heldBar = listBarShows(props.notice?.count ?? 0);
   const bar = noticeLines(props.notice, heldBar, props.onShowAll !== undefined);
   const holdShow = useShowHold(bodyRef); // Show never moves the reader (holdView.ts).
+  useStraightInShow(bodyRef, props.sections, asList || asAgents ? null : groups, () => asAgents && setShows((n) => n + 1)); // So does a straight-in arrival.
   const showNew = () => {
     holdShow();
-    // The groups the rows land in open with the press (the owner, 2026-11-08), in the same render as the
-    // rows: closed, they would come in out of sight and Show would seem to do nothing.
+    // The groups the rows land in open with the press (the owner, 2026-11-08), in the same render as the rows: closed, they would come in out of sight and Show would seem to do nothing.
     const lands = props.notice?.lands;
     if (lands && !asList && !asAgents) groups.open(lands); else if (asAgents) setShows((n) => n + 1);
     props.onShowNew();
@@ -1160,7 +1160,7 @@ export function InboxList(props: InboxListProps) {
             </p>
           ))}
           <HoldViewOnBar body={bodyRef} lines={bar.lines}>
-            <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} />
+            <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} tip={props.notice?.tip} />
           </HoldViewOnBar>
           {/* The band alone is an empty list with a band under it: nothing else says the list is clear. */}
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}

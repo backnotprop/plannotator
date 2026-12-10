@@ -3,6 +3,8 @@ import { KeyboardSettings } from './KeyboardSettings';
 import { INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
 import type { InboxSound } from '../sound';
 import { SoundRow, Switch } from './SoundRow';
+import { StraightInRow } from './StraightInRow';
+import { straightInSetting } from '../data/actions/straightIn';
 import { type AgentToolHost, type InboxCookieHost, type InboxExperimentalSettings, type InboxStorageModel, type MachineView, type SettingsModel } from '../api';
 import { cookieHostDescription } from '@plannotator/ui/hooks/useCookieHostSetting';
 import { formatBytes, formatCount, plural, tildePath } from '../format';
@@ -398,6 +400,8 @@ function GeneralSection({
               </span>
             </div>
           )}
+          {/* New agent activity straight into the list, or behind "N new · Show" (data/actions/straightIn.ts). An older Inbox: no row. */}
+          {straightInSetting(settings) && <StraightInRow saved={straightInSetting(settings)!.on} />}
         </div>
         <div className="ib-note">
           <Icon name="info" />

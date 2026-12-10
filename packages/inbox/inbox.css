@@ -1495,6 +1495,19 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 .ib-prlist .ib-notice b { margin-left: 2px; color: var(--primary); font-weight: 500; }
 .ib-prlist .ib-notice:hover b { text-decoration: underline; text-underline-offset: 2px; }
 .pn-inbox .ib-listcol:has(.ib-notice-stick) > .ib-lnew:not([data-edge="bottom"]) > .ib-npill { margin-top: calc(var(--ib-held-h) + 12px); }
+/* The line's one-time "straight into the list" tip (app/heldTip.tsx): a small card hanging from the line, its caret at
+   Show, over the first rows. It covers only its own box and moves nothing. The Swarm tip's look (swarmBadge.css). */
+.ib-held-tip { position: absolute; top: calc(100% - 4px); right: 0; z-index: 9; display: grid; gap: 10px; width: max-content; max-width: min(320px, 100%);
+  padding: 12px 12px 10px 14px; border-radius: 10px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow);
+  font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.35; transform-origin: calc(100% - 32px) 0; }
+.ib-held-tip::before { content: ''; position: absolute; top: -5px; right: 27px; width: 10px; height: 10px; background: var(--popover); transform: rotate(45deg);
+  border-radius: 2px 0 0 0; box-shadow: -1px -1px 0 0 color-mix(in oklch, var(--border) 70%, transparent); }
+.ib-held-tip > p { margin: 0; font-weight: 500; }
+.ib-held-tip-acts { display: flex; justify-content: flex-end; gap: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-held-tip { animation: ib-held-tip-in 200ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+}
+@keyframes ib-held-tip-in { from { opacity: 0; transform: translateY(-4px) scale(0.97); } }
 /* "Inbox updated to X · Reload" (StalePageNotice, stalePage.ts): the "N new · Show" line, its words one button (Reload)
    and a × beside them. The line's own padding moves into the buttons, so each fills its height. */
 .ib-notice.ib-stale { padding: 0; gap: 0; overflow: hidden; }
