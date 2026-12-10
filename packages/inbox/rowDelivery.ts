@@ -53,6 +53,15 @@ export function rowWait(d: InboxRowDelivery | null | undefined, now?: number): N
   return now === undefined || inboxNotTakenYet(wait, now) ? wait : null;
 }
 
+/**
+ * The row's delivery as drawn at `now`: one decision with the badge (`rowWait`). A row the server last called `sending`
+ * whose first minute is over (a kept list, a read that raced, an older Inbox) is queued, never the sending dots beside
+ * "Undelivered N min".
+ */
+export function rowDeliveryAt(d: InboxRowDelivery, now: number): InboxRowDelivery {
+  return d.state === 'sending' && rowWait(d, now)?.sending ? { ...d, state: 'queued' } : d;
+}
+
 /** The state in words, for the row's accessible name (the time follows it there). */
 export function rowDeliverySpoken(d: InboxRowDelivery): string {
   const name = rowDeliveryName(d);

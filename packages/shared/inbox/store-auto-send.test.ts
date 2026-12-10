@@ -252,6 +252,32 @@ describe("the row's delivery while it waits on a busy session", () => {
     expect(store.listRow(asked.id)!.delivery).toMatchObject({ state: "delivered", auto_after_min: 5 });
   });
 
+  // The list's rows are kept while nothing they read changed; the store's clock is one thing a sending row reads.
+  test("the list's kept rows end with a sending row's minute: read again with nothing else changed, it is queued", () => {
+    const { store, clock, asked } = setup();
+    const c = clocks();
+    const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+    const reply = store.sendReply(asked.id, { words: "Parquet.", idempotency_key: "k1" }).reply!;
+    const started = clock.now;
+    c.start(reply.id, started, null);
+    store.setDeliveryPresence({
+      connection: () => ({ busy: false, send_now: true }),
+      askerLive: () => true,
+      autoSendAfterMs: AFTER,
+      waitOf: (_session, id) => {
+        const k = c.clockOf(id);
+        return k ? { since: iso(k.since)!, autoSince: null, sendingSince: iso(started) } : null;
+      },
+    });
+    const row = () => store.listRows().find((r) => r.thread_id === asked.thread_id)!.delivery!;
+    clock.now = started + 10_000;
+    expect(row()).toMatchObject({ state: "sending", reason: "idle" });
+    clock.now = started + 30_000;
+    expect(row().state).toBe("sending");
+    clock.now = started + 70_000;
+    expect(row()).toMatchObject({ state: "queued", reason: "idle", waiting_since: iso(started) });
+  });
+
   test("delivered after the Inbox's mark but at the end of the turn: no \"by itself\", it says the turn ended", () => {
     const { store, clock, asked } = setup();
     const c = clocks();
