@@ -4,7 +4,7 @@
  *
  * - `GET /api/inbox/assistant`: Settings' section (on, who it runs as, whether it is looking around now).
  * - `POST /api/inbox/assistant` `{ on?, agent?, model?, effort? }`: the window saves it.
- * - `POST /api/inbox/assistant/send` `{ body, uploads?, idempotency_key, draft_id? }`: New message's Send to "Inbox
+ * - `POST /api/inbox/assistant/send` `{ body, uploads?, idempotency_key, draft_id?, project_id? }`: New message's Send to "Inbox
  *   assistant"; answers `{ ticket }` at once (the same key again: the same ticket).
  * - `POST /api/inbox/assistant/decide`: the assistant's agent (`plannotator inbox assistant <ticket> …`), local only.
  */
@@ -50,6 +50,6 @@ export async function assistantRoute(
     return json({ ...INBOX_WINDOW_ONLY_BODY, error: "The Inbox assistant is used from the Inbox window." }, 403);
   }
   if (rest === "") return json({ assistant: assistant.save(body) });
-  if (rest === "/send") return json(assistant.route({ text: body.body, uploads: body.uploads, send_key: body.idempotency_key, draft_id: body.draft_id }));
+  if (rest === "/send") return json(assistant.route({ text: body.body, uploads: body.uploads, send_key: body.idempotency_key, draft_id: body.draft_id, project_id: body.project_id }));
   return json({ error: "Not found.", code: "not_found" }, 404);
 }

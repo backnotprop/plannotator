@@ -6902,10 +6902,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const replyLaunch = createInboxReplyLaunch({ store, launch, live, resolveProject, orcaChatOf: (session) => orcaWake.chatOf(session) });
   // A Combine's files copied from a linked computer wait as uploads until its new thread is here (inbox-combine-across.ts).
   let combineUploads: () => string[] = () => [];
+  let assistantUploads: () => string[] = () => [];
   const compose = createInboxCompose({
     // So do an agent's files held with its answer for a linked computer (inbox-outbox-files.ts), read from the outbox's
     // own files, so the first sweep at start, before the linked machines are made, keeps them too.
-    keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir)],
+    // And a message waiting on the Inbox assistant keeps its files until it is written somewhere (the draft it came from is gone).
+    keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir), ...assistantUploads()],
     store,
     serverSession,
     live,
@@ -6938,8 +6940,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onSent: noteSend,
     background: () => launch.ephemeralSessions("assistant"),
   });
-  compose.sweep();
-  // The Inbox assistant (inbox-assistant-wire.ts): a message still waiting on it from before this start goes to the person.
+  // The Inbox assistant (inbox-assistant-wire.ts): a message still waiting on it from before this start goes to the person,
+  // its files kept from the sweep below until it is written; its runs a restart left going are stopped.
+  void launch.stopKeptAssistantRuns();
   const assistant = wireInboxAssistant({
     dataDir,
     on: assistantOn,
@@ -6948,12 +6951,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launch,
     resolveProject,
     wake: (session, command) => superThreads?.curateWakes.enqueue("assistant", session, command),
-    isLive: (session) => live.isSessionLive(session),
+    // As a normal reply's: a running agent, or a launched one a reply starts again.
+    reaches: (threadId, session) => thereInThread(live, launch, threadId).askerLive(session),
     draftsChanged: () => {
       for (const listener of draftListeners) listener(null);
     },
   });
+  assistantUploads = () => assistant.pendingUploads();
   assistant.recover();
+  compose.sweep();
   const liveReview = createInboxLiveReview({
     store,
     serverSession,

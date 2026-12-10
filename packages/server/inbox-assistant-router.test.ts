@@ -4,13 +4,15 @@
  * pick never loses the message; and with the switch off nothing of it answers. No agent runs: the start is a stand-in.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxId } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { listInboxDrafts, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
-import { receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
+import { receiveInboxUpload, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { InboxError } from "@plannotator/shared/inbox/schema";
+import { thereInThread } from "./inbox-sessions";
 import { parseAssistantCommand, runInboxAssistantCommand } from "../../apps/hook/server/inbox-assistant-command";
 import { createInboxAssistant, type InboxAssistantContext, type InboxAssistantDeps } from "./inbox-assistant-router";
 import { assistantRoute } from "./inbox-assistant-routes";
@@ -268,7 +270,7 @@ describe("Inbox assistant, written to a real store", () => {
       launch: { composeBlock: async () => undefined, startEphemeral: async () => ({ ok: true, launchId: "lch_x", session: "run-x", host: "claude-code", deliveredFirstTurn: true }), stopEphemeral: async () => {} },
       resolveProject: async () => s.project,
       wake: () => {},
-      isLive: () => true,
+      reaches: () => true,
       ...over,
     });
   const upload = async (s: ReturnType<typeof stage>, name: string, text: string) =>
@@ -303,7 +305,7 @@ describe("Inbox assistant, written to a real store", () => {
   test("a thread whose agent has ended is not a place: the message waits for the person, and the assistant is told", async () => {
     const s = stage();
     const asked = s.store.sendMessage({ project_id: s.project.id, author: { kind: "agent", host: "claude-code", session: "ses-gone" }, body: "Which branch?" }).message;
-    const assistant = wired(s, { isLive: (session) => session !== "ses-gone" });
+    const assistant = wired(s, { reaches: (_thread, session) => session !== "ses-gone" });
     assistant.save({ on: true, agent: "claude-code" });
     const { ticket } = assistant.route({ text: ODD });
     await settled();
@@ -364,5 +366,84 @@ describe("Inbox assistant, written to a real store", () => {
     expect(assistant.pendingTickets()).toEqual([]);
     // No agent has it: it waits on the person in the list, never in Sent.
     expect(s.store.listRow(answer.thread_id!)?.section).toBe("waiting");
+  });
+
+  test("its files are kept from the sweep while it waits; one gone anyway never stops the words: the thread says a file could not be attached", async () => {
+    const s = stage();
+    const assistant = wired(s);
+    assistant.save({ on: true, agent: "claude-code" });
+    const log = await upload(s, "old.log", "a log from yesterday");
+    const shot = await upload(s, "screen.png", "png bytes");
+    const { ticket } = assistant.route({ text: "why does this fail?", uploads: [log, shot] });
+    // What the Inbox's upload sweep keeps (inbox.ts keepUploads): the files of a message not written yet.
+    expect(assistant.pendingUploads().sort()).toEqual([log, shot].sort());
+    await settled();
+    // Gone before it could be placed (removed by hand, or a sweep before this start).
+    removeInboxUploads(s.store.dir, [log]);
+    const answer = await assistant.decide({ ticket, session: "nobody", why: "guess" });
+    const root = s.store.thread(answer.thread_id!)!.messages[0]!;
+    expect(root.body).toBe("why does this fail?");
+    expect(root.attachments?.map((a) => a.name)).toEqual(["screen.png"]);
+    expect(root.routed_by?.why).toContain("A file sent with it could not be attached.");
+    expect(assistant.pendingTickets()).toEqual([]);
+    expect(assistant.pendingUploads()).toEqual([]);
+  });
+
+  test("an ended thread a normal reply would still reach (a launched agent a reply starts again) gets the message there", async () => {
+    const s = stage();
+    const asked = s.store.sendMessage({ project_id: s.project.id, author: { kind: "agent", host: "claude-code", session: "ses-launched" }, body: "Which branch?" }).message;
+    // As inbox.ts wires it: a normal reply's own test, with this agent not polling but its launch resuming on a reply.
+    const launch = { resumes: (thread: string, session: string) => thread === asked.thread_id && session === "ses-launched", gone: () => false };
+    const assistant = wired(s, { reaches: (thread, session) => thereInThread({ askerLive: () => false }, launch, thread).askerLive(session) });
+    assistant.save({ on: true, agent: "claude-code" });
+    const { ticket } = assistant.route({ text: ODD });
+    await settled();
+    expect((await assistant.decide({ ticket, thread: asked.thread_id, why: "Same bug" })).placed).toBe(true);
+    expect(s.store.thread(asked.thread_id)!.messages.at(-1)!.body).toBe(ODD);
+  });
+
+  test("a message it could not place waits in the project the window showed at Send, not the newest thread's", async () => {
+    const s = stage();
+    const other = s.store.ensureProject({ name: "ledger", root: "/w/ledger" });
+    // The newest thread is in harbor; the person pressed Send while looking at ledger.
+    s.store.sendMessage({ project_id: s.project.id, author: { kind: "agent", host: "claude-code", session: "ses-1" }, body: "Busy here" });
+    const assistant = wired(s);
+    assistant.save({ on: true, agent: "claude-code" });
+    const { ticket } = assistant.route({ text: ODD, project_id: other.id });
+    await settled();
+    const answer = await assistant.decide({ ticket, session: "nobody", why: "guess" });
+    expect(s.store.thread(answer.thread_id!)!.messages[0]!.project_id).toBe(other.id);
+  });
+});
+
+describe("Inbox assistant, small promises", () => {
+  test("a Send whose message could not be kept on disk fails, and the same key again is not a false success", () => {
+    const { assistant, dataDir } = world();
+    // The pending file's write fails (as a full disk would): its temp file's name is taken by a folder.
+    mkdirSync(join(dataDir, "inbox", `assistant-pending.json.${process.pid}.tmp`));
+    expect(() => assistant.route({ text: ODD, send_key: "snd_full" })).toThrow();
+    expect(() => assistant.route({ text: ODD, send_key: "snd_full" })).toThrow();
+    expect(assistant.pendingTickets()).toEqual([]);
+  });
+
+  test("a refused pick is said once, without the place's advice to whoever pressed Send", async () => {
+    const said = "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.";
+    const w = world({ newThread: async () => { throw new InboxError("session_not_live", said); } });
+    const { ticket } = w.assistant.route({ text: ODD });
+    const answer = await w.assistant.decide({ ticket, session: "ses-harbor", why: "x" });
+    const why = w.calls.waiting[0]!.routed.why;
+    expect(why).toBe("Its pick did not work: That session is not live any more: nothing was sent.");
+    expect(why).not.toContain("..");
+    expect(answer.text).not.toContain("save it as a draft");
+  });
+
+  test("a phone's browser over the tailnet sends to it as the window does", async () => {
+    const { assistant } = world();
+    const json = (body: unknown, status = 200) => Response.json(body, { status });
+    const host = "box.tail1234.ts.net";
+    const req = new Request(`https://${host}/api/inbox/assistant/send`, { method: "POST", headers: { origin: `https://${host}`, host } });
+    const res = await assistantRoute(req, "/api/inbox/assistant/send", { assistant, on: () => true, serverSession: "srv", json, readBody: async () => ({ body: ODD, idempotency_key: "snd_phone", serverSession: "srv" }), fromDeviceDoor: false });
+    expect(res!.status).toBe(200);
+    expect(((await res!.json()) as { ticket: string }).ticket).toMatch(/^ast_/);
   });
 });

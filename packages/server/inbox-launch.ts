@@ -129,7 +129,7 @@ import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
 import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
 
 /** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
-type EphemeralReader = { via: "own" | "rex" | "t3" | "orca"; ref: string; launch: InboxLaunchRecord; project_id: string };
+type EphemeralReader = { via: "own" | "rex" | "t3" | "orca"; ref: string; launch: InboxLaunchRecord; project_id: string; session?: string; assistant?: true };
 const EPHEMERAL_READER_FILE = "super-reader.json";
 
 const AVAILABLE_TTL_MS = 30_000;
@@ -3634,7 +3634,7 @@ ${result.text}`);
           return { ok: false, code: result.code, error: result.text };
         }
         // Kept with the launch's own files, so a stop after an Inbox restart still finds the session and its folder.
-        const kept: EphemeralReader = { via: viaRex ? "rex" : used === t3 ? "t3" : used === orca ? "orca" : "own", ref: result.ref, launch, project_id: project.id };
+        const kept: EphemeralReader = { via: viaRex ? "rex" : used === t3 ? "t3" : used === orca ? "orca" : "own", ref: result.ref, launch, project_id: project.id, session: result.session, ...(input.assistant ? { assistant: true as const } : {}) };
         mkdirSync(launchDir(launch.id), { recursive: true, mode: 0o700 });
         writeFileSync(join(launchDir(launch.id), EPHEMERAL_READER_FILE), `${JSON.stringify(kept)}\n`, { mode: 0o600 });
         ephemeral.set(launch.id, { session: result.session, assistant: input.assistant === true });
@@ -3649,6 +3649,29 @@ ${result.text}`);
         discard();
         return { ok: false, code: "start_failed", error: error instanceof Error ? error.message : String(error) };
       }
+    },
+
+    /**
+     * At the Inbox's start: the Inbox assistant's runs a restart left going (each is one-shot, and nothing waits on them
+     * now) are hidden at once and stopped. A Super Thread reader's are left to Super Threads.
+     */
+    async stopKeptAssistantRuns(): Promise<void> {
+      let ids: string[];
+      try {
+        ids = readdirSync(join(store.dir, "launch"));
+      } catch {
+        return;
+      }
+      const runs = ids.flatMap((id) => {
+        try {
+          const kept = JSON.parse(readFileSync(join(launchDir(id), EPHEMERAL_READER_FILE), "utf8")) as EphemeralReader;
+          return kept.assistant === true && typeof kept.session === "string" ? [{ id, session: kept.session }] : [];
+        } catch {
+          return [];
+        }
+      });
+      for (const run of runs) ephemeral.set(run.id, { session: run.session, assistant: true });
+      await Promise.all(runs.map((run) => api.stopEphemeral(run.id).catch(() => {})));
     },
 
     /** The sessions of the background runs going now, and of the Inbox assistant's ended ones (`assistant`: its only). */

@@ -49,6 +49,7 @@ export function ToPicker({
   machines,
   opensOn,
   checked,
+  assistant,
 }: {
   groups: readonly ComposeGroup[];
   /** The session To names, or a start row's key (`toStartKey`). */
@@ -67,6 +68,11 @@ export function ToPicker({
   opensOn?: string;
   /** Sessions also picked (New message's other agents, swarm/useSwarmPicks.tsx): their rows carry the check too. */
   checked?: ReadonlySet<string>;
+  /**
+   * Offer "Inbox assistant" (while it is on): only a plain New message's To. Never New review, a PR hand-off, a Board
+   * card, a coordinator, the tour or another computer's compose, whose Send carries more than words and files.
+   */
+  assistant?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const nameOf = useSessionNames();
@@ -103,8 +109,8 @@ export function ToPicker({
   const assistantReady = useAssistantReady();
   const assistantPicked = useAssistantPicked();
   // The Inbox assistant's row (assistant/assistantStore.ts) leads the list while it is on and nothing is typed, and the
-  // arrows and Enter reach it as any other row.
-  const assistantRow = assistantReady && !typing;
+  // arrows and Enter reach it as any other row. Only where the caller offers it (a plain New message), on this computer.
+  const assistantRow = assistant === true && assistantReady && !typing && chosen === HERE;
   const navKeys = useMemo(() => [...(assistantRow ? [ASSISTANT_KEY] : []), ...options.map((o) => o.key)], [assistantRow, options]);
   const found = navKeys.indexOf(hlKey ?? '');
   const hl = hlKey === null ? -1 : found >= 0 ? found : 0;

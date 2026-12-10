@@ -9,7 +9,7 @@ export function assistantLookAroundWords(input: { ticket: string; notes: string;
   return [
     "You are the person's Inbox assistant. Later you will send each new message they write to the right agent or thread. First, look around.",
     "",
-    `Write your notes in ${input.notes} (CLAUDE.md beside it is the same file): which agents they use, on which computers, in which projects, and what kinds of threads they keep. Short lines, facts only. Read more with your Plannotator Inbox tool if you need to.`,
+    `Write your notes in ${input.notes} (CLAUDE.md beside it is the same file): which agents they use, in which projects, and what kinds of threads they keep. Short lines, facts only. Read more with your Plannotator Inbox tool if you need to.`,
     "",
     "What the Inbox sees now:",
     input.context,
@@ -30,6 +30,7 @@ export function assistantRouteWords(input: { ticket: string; notes: string; cont
     `- an existing thread: plannotator inbox assistant ${input.ticket} --thread <thread id> --why "<one short line>"`,
     `- a running agent: plannotator inbox assistant ${input.ticket} --session <session id> --why "<one short line>"`,
     `- a new agent in a project: plannotator inbox assistant ${input.ticket} --agent <agent> --project <project id> --why "<one short line>"`,
+    "The person reads that line on the thread, so say why in their terms.",
     "",
     "What the Inbox sees now:",
     input.context,

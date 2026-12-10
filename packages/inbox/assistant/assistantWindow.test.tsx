@@ -13,6 +13,7 @@ const store = (hasDom ? await import('./assistantStore') : {}) as typeof import(
 const { AssistantSettings } = (hasDom ? await import('./AssistantSettings') : {}) as typeof import('./AssistantSettings');
 const { RoutedLine } = (hasDom ? await import('./RoutedLine') : {}) as typeof import('./RoutedLine');
 const { ToPicker } = (hasDom ? await import('../compose/ToPicker') : {}) as typeof import('../compose/ToPicker');
+const { HERE } = (hasDom ? await import('../compose/toMachines') : {}) as typeof import('../compose/toMachines');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -42,7 +43,7 @@ function Harness({ on, onClose, draftTo }: { on: boolean; onClose: () => void; d
   return (
     <div className="pn-inbox">
       <AssistantSettings />
-      <ToPicker groups={[]} selected={null} home={null} phone={false} onPick={() => {}} onClose={onClose} />
+      <ToPicker groups={[]} selected={null} home={null} phone={false} onPick={() => {}} onClose={onClose} assistant />
       <output data-to={picked ? 'assistant' : 'none'} />
     </div>
   );
@@ -114,6 +115,24 @@ test.skipIf(!hasDom)("To's arrows reach the Inbox assistant row as any other row
   await act(async () => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
   expect(closed).toBe(1);
   expect(host!.querySelector('output')!.getAttribute('data-to')).toBe('assistant');
+});
+
+test.skipIf(!hasDom)("only a plain New message on this computer offers it: not a Board card's or a swarm's To, nor To opened on another computer", async () => {
+  stubFetch();
+  await draw(true);
+  expect(host!.querySelector('[data-compose-assistant]')).not.toBeNull();
+  const machine = (key: string, self: boolean) => ({ key, machine: self ? null : key, name: self ? '' : 'Studio', self, asleep: false, since: null, home: null, groups: [], launch: null, notice: null });
+  const elsewhere = document.createElement('div');
+  document.body.append(elsewhere);
+  const other = createRoot(elsewhere);
+  // As the Board's New card and swarm's Add an agent draw it: no `assistant`.
+  await act(async () => other.render(<div className="pn-inbox"><ToPicker groups={[]} selected={null} home={null} phone={false} onPick={() => {}} onClose={() => {}} /></div>));
+  expect(elsewhere.querySelector('[data-compose-assistant]')).toBeNull();
+  // New message's To, opened on a linked computer: the assistant places only here.
+  await act(async () => other.render(<div key="opened-again" className="pn-inbox"><ToPicker groups={[]} selected={null} home={null} phone={false} onPick={() => {}} onClose={() => {}} assistant machines={[machine(HERE, true), machine('studio', false)]} opensOn="studio" /></div>));
+  expect(elsewhere.querySelector('[data-compose-assistant]')).toBeNull();
+  await act(async () => other.unmount());
+  elsewhere.remove();
 });
 
 test.skipIf(!hasDom)('a thread it placed says where from and why; one it could not place says so', async () => {

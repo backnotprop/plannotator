@@ -26,15 +26,18 @@ export function wireInboxAssistant(input: {
   launch: Pick<InboxLaunch, "composeBlock" | "startEphemeral" | "stopEphemeral"> & Partial<Pick<InboxLaunch, "ephemeralSessions">>;
   resolveProject: (path: string) => Promise<InboxProject>;
   wake: (session: string, command: InboxReplyCommand) => void;
-  /** Whether a session is running now (a reply there reaches it). Absent: every session counts as running. */
-  isLive?: (session: string) => boolean;
+  /**
+   * Whether a reply in this thread to this session reaches an agent, as a normal reply's does (inbox-sessions.ts
+   * `thereInThread`: running, or a launched agent a reply starts again). Absent: every session counts.
+   */
+  reaches?: (thread_id: string, session: string) => boolean;
   /** Drafts changed (the one a Send to the assistant came from is gone): the windows read them again. */
   draftsChanged?: () => void;
   /** How long it has to place a message (tests). */
   timeoutMs?: number;
 }) {
   const { store, compose, launch } = input;
-  const isLive = input.isLive ?? (() => true);
+  const reaches = input.reaches ?? (() => true);
   /** The agent a reply in this thread goes to: the latest message an agent wrote, else the thread's first message. */
   const answeredIn = (thread_id: string) => {
     const thread = store.thread(thread_id);
@@ -66,20 +69,37 @@ export function wireInboxAssistant(input: {
         }
         const answered = answeredIn(row.thread_id);
         const session = answered?.author.kind === "agent" ? answered.author.session : null;
-        return { thread_id: row.thread_id, project: row.project.name, title: row.thread_name ?? row.subject ?? "(no title)", with: [...agents], waiting_on_person: row.waiting_on_person, agent_live: !!session && isLive(session) };
+        return { thread_id: row.thread_id, project: row.project.name, title: row.thread_name ?? row.subject ?? "(no title)", with: [...agents], waiting_on_person: row.waiting_on_person, agent_live: !!session && reaches(row.thread_id, session) };
       }),
     };
   };
 
-  /** The project a message that could not be placed waits in: the most recently active one, else the notes' folder. */
-  const waitingProject = async (): Promise<string> => {
-    const newest = store.listRows().sort((a, b) => (a.last_at < b.last_at ? 1 : -1))[0];
+  /**
+   * The project a message that could not be placed waits in: the one the window showed when the person pressed Send,
+   * else the most recently active one that is not a scratch folder a launch made, else the notes' folder.
+   */
+  const waitingProject = async (sentIn: string | undefined): Promise<string> => {
+    if (sentIn && store.project(sentIn)) return sentIn;
+    const newest = store
+      .listRows()
+      .sort((a, b) => (a.last_at < b.last_at ? 1 : -1))
+      .find((row) => store.thread(row.thread_id)?.messages[0]?.launch?.scratch !== true);
     if (newest) return newest.project.id;
     return (await input.resolveProject(assistant.workspace)).id;
   };
 
   /** The Send's files as attachments now; they leave the uploads once the message holding them is written. */
   const attach = async (uploads: string[]) => (uploads.length > 0 ? inboxUploadAttachments(store.dir, uploads, new Date().toISOString()) : []);
+  /**
+   * The files that can still be attached, for a message that must land: a file gone (swept, removed) is left out and the
+   * thread says so in one line, so the words always arrive.
+   */
+  const attachWhatIsLeft = async (uploads: string[]) => {
+    const there = uploads.filter((id) => readInboxUpload(store.dir, id));
+    const attachments = await attach(there).catch(() => null);
+    const lost = attachments ? uploads.length - there.length : uploads.length;
+    return { attachments: attachments ?? [], attached: attachments ? there : [], lost };
+  };
 
   const assistant = createInboxAssistant({
     dataDir: input.dataDir,
@@ -96,8 +116,9 @@ export function wireInboxAssistant(input: {
       const answered = answeredIn(thread_id);
       if (!answered) throw new Error(`no thread ${thread_id}`);
       const session = answered.author.kind === "agent" ? answered.author.session : answered.to?.session;
-      // A reply nobody would read is not placed: it goes to the person instead, who can send it on.
-      if (!session || !isLive(session)) throw new Error(`the agent in thread ${thread_id} has ended`);
+      // A reply nobody would read is not placed: it goes to the person instead, who can send it on. One a normal reply
+      // would still reach (a launched agent a reply starts again) is.
+      if (!session || !reaches(thread_id, session)) throw new Error(`the agent in thread ${thread_id} has ended`);
       const fresh = !store.replyByKey(answered.id, key);
       const attachments = fresh ? await attach(uploads) : [];
       const result = store.sendReply(answered.id, { words: text, questions: [], idempotency_key: key, routed_by: routed, ...(attachments.length > 0 ? { attachments } : {}) });
@@ -105,15 +126,16 @@ export function wireInboxAssistant(input: {
       else removeInboxUploads(store.dir, uploads);
       return { thread_id };
     },
-    waiting: async ({ text, uploads, routed, key, ticket }) => {
+    waiting: async ({ text, uploads, routed, key, ticket, project_id: sentIn }) => {
       const to = { host: ASSISTANT_WAITING_HOST, session: `assistant:${ticket}` };
-      const project_id = await waitingProject();
+      const project_id = await waitingProject(sentIn);
       // Written before (a crash between the write and the pending file's): that thread, its files already in it.
       const before = store.personThreadByKey(key);
-      const attachments = before ? [] : await attach(uploads);
-      const { message, replayed } = store.startPersonThread({ project_id, body: text, to, idempotency_key: key, routed_by: routed, ...(attachments.length > 0 ? { attachments } : {}) });
+      const { attachments, attached, lost } = before ? { attachments: [], attached: [], lost: 0 } : await attachWhatIsLeft(uploads);
+      const why = lost === 0 ? routed.why : `${routed.why} ${lost === 1 ? "A file" : `${lost} files`} sent with it could not be attached.`;
+      const { message, replayed } = store.startPersonThread({ project_id, body: text, to, idempotency_key: key, routed_by: { ...routed, why }, ...(attachments.length > 0 ? { attachments } : {}) });
       if (replayed) removeInboxAttachmentFiles(store.dir, attachments);
-      else removeInboxUploads(store.dir, uploads);
+      else removeInboxUploads(store.dir, attached);
       return { thread_id: message.thread_id };
     },
     checkUploads: (ids) => {

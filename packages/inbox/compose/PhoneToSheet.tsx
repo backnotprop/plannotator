@@ -38,6 +38,7 @@ export function PhoneToSheet({
   checked,
   onAdd,
   aside,
+  assistant,
 }: {
   open: boolean;
   groups: readonly ComposeGroup[];
@@ -61,6 +62,8 @@ export function PhoneToSheet({
   onAdd?: (target: ComposeTarget, machine: string | null) => void;
   /** At the head's right end (New message's Swarm switch on a phone, swarm/useSwarmPicks.tsx). */
   aside?: ReactNode;
+  /** Offer "Inbox assistant" (while it is on): only a plain New message's To, as ToPicker's `assistant`. */
+  assistant?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(opensOn ?? HERE);
@@ -80,7 +83,7 @@ export function PhoneToSheet({
   const items = useMemo(() => toItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
   const options = useMemo(() => items.filter(pickable), [items]);
   // The Inbox assistant's row (assistant/assistantStore.ts) leads while it is on and nothing is typed, as in ToPicker.
-  const assistantRow = useAssistantReady() && !typing;
+  const assistantRow = useAssistantReady() && assistant === true && !typing && chosen === HERE;
   const assistantPicked = useAssistantPicked();
   const navKeys = useMemo(() => [...(assistantRow ? [ASSISTANT_ROW_KEY] : []), ...options.map((o) => o.key)], [assistantRow, options]);
   // The highlight follows a row's key (the list is read again every 5 s). Null: none, until typing or an arrow key.

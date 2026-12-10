@@ -65,7 +65,7 @@ export interface InboxAssistantDeps {
   /** The person's words as a reply in an existing thread (throws when nobody would read it there). */
   intoThread: (input: Words & { thread_id: string; routed: Routed; key: string }) => Promise<{ thread_id: string }> | { thread_id: string };
   /** A thread of its own that waits for the person (the assistant could not place it). */
-  waiting: (input: Words & { routed: Routed; key: string; ticket: string }) => Promise<{ thread_id: string }>;
+  waiting: (input: Words & { routed: Routed; key: string; ticket: string; project_id?: string }) => Promise<{ thread_id: string }>;
   /** The Send's files: checked when the Send comes (throws when one is gone). */
   checkUploads?: (ids: unknown) => string[];
   /** The draft the Send came from is done: called once the message is on disk. */
@@ -82,6 +82,8 @@ interface Pending {
   uploads?: string[];
   /** The window's Send key: the same Send again answers this ticket. */
   send_key?: string;
+  /** The project the window showed when the person pressed Send: where it waits if it cannot be placed. */
+  project_id?: string;
   at: string;
   launch_id?: string;
 }
@@ -270,7 +272,7 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
   /** The message goes to the person as it is, in a thread of its own, saying why. */
   const fallBack = async (item: Pending, why: string) => {
     try {
-      const kept = await deps.waiting({ ...wordsOf(item), routed: { why, placed: false }, key: `assistant:${item.ticket}`, ticket: item.ticket });
+      const kept = await deps.waiting({ ...wordsOf(item), routed: { why, placed: false }, key: `assistant:${item.ticket}`, ticket: item.ticket, ...(item.project_id ? { project_id: item.project_id } : {}) });
       done(item, `It already went to the person in its own thread (${why})`);
       return kept;
     } catch (error) {
@@ -383,7 +385,7 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
      * New message to "Inbox assistant": answers at once with a ticket; the placing happens in the background. The same
      * Send again (`send_key`: a double press, a retry after a lost answer) answers the same ticket and starts nothing.
      */
-    route(input: { text: unknown; uploads?: unknown; send_key?: unknown; draft_id?: unknown }): { ticket: string; replayed?: true } {
+    route(input: { text: unknown; uploads?: unknown; send_key?: unknown; draft_id?: unknown; project_id?: unknown }): { ticket: string; replayed?: true } {
       const s = settings();
       if (!s.on || !s.agent) throw new InboxError("assistant_off", "The Inbox assistant is off. Turn it on in Settings.");
       const sendKey = typeof input.send_key === "string" && input.send_key.trim() ? input.send_key.trim() : null;
@@ -396,8 +398,15 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
       if (typeof input.text !== "string" || (input.text.trim() === "" && uploads.length === 0)) throw new InboxError("validation_error", "body: write a message.", { field: "body" });
       ensureWorkspace();
       const ticket = ticketId();
-      pending.set(ticket, { ticket, text: input.text, ...(uploads.length > 0 ? { uploads } : {}), ...(sendKey ? { send_key: sendKey } : {}), at: now().toISOString() });
-      keepPending();
+      const sentIn = typeof input.project_id === "string" && input.project_id.trim() ? input.project_id.trim() : null;
+      pending.set(ticket, { ticket, text: input.text, ...(uploads.length > 0 ? { uploads } : {}), ...(sendKey ? { send_key: sendKey } : {}), ...(sentIn ? { project_id: sentIn } : {}), at: now().toISOString() });
+      try {
+        keepPending();
+      } catch (error) {
+        // Not on disk (a full disk): the Send fails as any Send would, and the same key again is a new try, not a replay.
+        pending.delete(ticket);
+        throw error;
+      }
       if (sendKey) outcomes.set(`key:${sendKey}`, ticket);
       // On disk: the draft it came from is done.
       if (input.draft_id !== undefined && input.draft_id !== null) deps.dropDraft?.(input.draft_id);
@@ -438,7 +447,7 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
         }
       } catch (error) {
         if (error instanceof InboxError && error.code === "validation_error" && pending.has(ticket)) throw error;
-        const reason = error instanceof Error ? error.message : String(error);
+        const reason = reasonOf(error);
         // The thread's line already opens with "Inbox assistant could not place this." (RoutedLine.tsx).
         const kept = await fallBack(item, `Its pick did not work: ${reason}.`);
         return { text: `That did not work (${reason}). The message waits for the person in its own thread.`, ...(kept ? { thread_id: kept.thread_id } : {}), placed: false };
@@ -455,6 +464,8 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
     },
     /** Tests: the tickets still waiting on the assistant, or being written. */
     pendingTickets: () => [...pending.keys(), ...taken.keys()],
+    /** The files of the messages not written yet: the upload sweep keeps them (the draft that named them is gone). */
+    pendingUploads: () => [...pending.values(), ...taken.values()].flatMap((p) => p.uploads ?? []),
   };
 
   async function targetOf(body: Record<string, unknown>): Promise<InboxAssistantTo | { refused: string }> {
@@ -479,6 +490,16 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
 }
 
 export type InboxAssistant = ReturnType<typeof createInboxAssistant>;
+
+/**
+ * Why a pick did not work, said to the person on the thread and to the agent: the first sentence only, without its
+ * period. A place's refusal goes on with advice for whoever pressed Send ("Pick a live session, or save it as a draft."),
+ * which is neither the person's next step here nor the agent's.
+ */
+const reasonOf = (error: unknown): string => {
+  const text = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
+  return (text.split(/(?<=[.!?])\s+(?=[A-Z])/)[0] ?? text).replace(/[.\s]+$/, "") || "it was refused";
+};
 
 /** A ticket: one message to place, or one look around. */
 const ticketId = () => `ast_${ulid()}`;

@@ -63,7 +63,7 @@ export async function saveAssistant(change: Partial<Pick<AssistantState, 'on' | 
  * background (the thread shows where it went). The same key again answers the same message; the server drops the
  * draft once it holds the message. Throws as a Send does.
  */
-export async function assistantSend(input: { body: string; uploads: string[]; idempotency_key: string; draft_id?: string }): Promise<void> {
+export async function assistantSend(input: { body: string; uploads: string[]; idempotency_key: string; draft_id?: string; project_id?: string }): Promise<void> {
   await apiPost<{ ticket: string }>('/api/inbox/assistant/send', input);
   pickAssistant(false);
 }
