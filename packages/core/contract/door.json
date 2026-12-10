@@ -589,6 +589,22 @@
       "relay": true
     },
     {
+      "name": "POST cards/move",
+      "method": "POST",
+      "path": "cards/move",
+      "params": [],
+      "call": "postCardsMove",
+      "window": "/api/inbox/cards/move",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST cards/seen",
       "method": "POST",
       "path": "cards/seen",
