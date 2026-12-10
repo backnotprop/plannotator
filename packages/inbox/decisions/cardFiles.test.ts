@@ -41,6 +41,18 @@ test('the file its Shows: names is not listed again, every copy of it', () => {
   expect(ids(decisionCardFiles(decision(files, { shows }), { root: ROOT }))).toEqual(['a2']);
 });
 
+test('every thing the question lists to look at is not counted again', () => {
+  const files = [file('a1', `${ROOT}/shots/failed.png`, 'image'), file('a2', `${ROOT}/shots/wifi.mp4`, 'video'), file('a3', `${ROOT}/logs/upload-errors.log`, 'text'), file('a4', `${ROOT}/notes.md`, 'markdown')];
+  const looks = [
+    { kind: 'image' as const, label: 'Failed upload', src: 'shots/failed.png' },
+    { kind: 'link' as const, label: 'Screen recording', src: 'shots/wifi.mp4', why: 'at 0:42', at: 42 },
+    { kind: 'link' as const, label: 'upload-errors.log', src: 'logs/upload-errors.log' },
+    { kind: 'link' as const, label: 'PR #418', src: 'https://github.com/acme/harbor/pull/418' },
+  ];
+  expect(ids(decisionCardFiles(decision(files, { shows: looks[0], looks }), { root: ROOT }))).toEqual(['a4']);
+  expect(cardFilesLine(decisionCardFiles(decision(files, { shows: looks[0], looks }), { root: ROOT }).length)).toBe('1 file in this message');
+});
+
 test('picture choices and Prototype: pages, the block\'s and a choice\'s, are not listed again', () => {
   const files = [
     file('a1', `${ROOT}/shots/a.png`, 'image'),

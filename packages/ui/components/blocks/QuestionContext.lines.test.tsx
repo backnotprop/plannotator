@@ -42,7 +42,9 @@ afterEach(async () => {
 describe('question context lines', () => {
   test.skipIf(!hasDom)('Stopped: and Holds up: stay on their own lines; inline markdown still renders', async () => {
     const blocks = parseMarkdownToBlocks(DOC);
-    const [question] = indexQuestionBlocks(blocks);
+    // Where the lines are text (plan review, annotate, a host that reads no contract lines). A card that reads them
+    // draws Stopped and Holds up as rows under the question (QuestionGroups.test.tsx).
+    const [question] = indexQuestionBlocks(blocks, { contractLines: false });
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);

@@ -7,6 +7,8 @@ import { AuthorMark, Icon } from '../icons';
 import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
 import { useStatusOnTop } from '../coordinator/statusOnTop';
 import { labelledAuthorName } from './AuthorName';
+import { OwnStartTile, useOwnStartName } from './ownStartMark';
+import { SuperMessageMark } from '../super/rowLook';
 import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
@@ -42,7 +44,13 @@ export type MessageHeadData = {
  */
 export function HeadMark({ message }: { message: InboxMessageWire }) {
   const onTop = useStatusOnTop(message.author.kind === 'agent' ? message.author.session : null);
-  if (message.author.kind === 'agent') return <AuthorMark author={message.author} big noStatus={onTop} />;
+  const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
+  if (own) return <OwnStartTile name={own} />;
+  if (message.author.kind === 'agent') {
+    const mark = <AuthorMark author={message.author} big noStatus={onTop} />;
+    // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.
+    return message.super_event ? <SuperMessageMark event={message.super_event} otherwise={mark} /> : mark;
+  }
   // The person's assistant passing their words on: its own mark, as its own messages show it.
   if (message.coordinator_note?.kind === 'assistant') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big noStatus />;
   if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
