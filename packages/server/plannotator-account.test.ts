@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { standInSignIn } from "../../tests/helpers/stand-in-sign-in";
 import { fileVault } from "./inbox-secret-vault";
-import { ACCOUNT_META_FILE, ACCOUNT_VAULT_ACCOUNT, accountOrigin, createPlannotatorAccount, PLANNOTATOR_ACCOUNT_ORIGIN, RELAY_PASS_MARGIN_MS } from "./plannotator-account";
+import { ACCOUNT_META_FILE, ACCOUNT_SIGN_IN_LIVE, ACCOUNT_VAULT_ACCOUNT, accountOrigin, createPlannotatorAccount, PLANNOTATOR_ACCOUNT_ORIGIN, RELAY_PASS_MARGIN_MS } from "./plannotator-account";
 import { browserSignIn, deviceSignIn, SignInError } from "./plannotator-account-login";
 
 const cleanup: (() => void)[] = [];
@@ -46,9 +46,26 @@ const signInByBrowser = async (w: ReturnType<typeof world>) => {
 
 test("tests never reach a real sign-in address: the preload pins it to a closed port, and only https or loopback is taken", () => {
   expect(process.env.PLANNOTATOR_ACCOUNT_URL).toBe("http://127.0.0.1:9");
-  expect(accountOrigin({})).toBe(PLANNOTATOR_ACCOUNT_ORIGIN);
-  expect(accountOrigin({ PLANNOTATOR_ACCOUNT_URL: "http://10.0.0.5:8787" })).toBe(PLANNOTATOR_ACCOUNT_ORIGIN);
+  expect(accountOrigin({ PLANNOTATOR_ACCOUNT_URL: "http://10.0.0.5:8787" }, true)).toBeNull();
   expect(accountOrigin({ PLANNOTATOR_ACCOUNT_URL: "https://signin.example/" })).toBe("https://signin.example");
+});
+
+test("signing in is off until the real site is live: no origin without PLANNOTATOR_ACCOUNT_URL, production once live", () => {
+  expect(accountOrigin({})).toBe(ACCOUNT_SIGN_IN_LIVE ? PLANNOTATOR_ACCOUNT_ORIGIN : null);
+  expect(accountOrigin({}, false)).toBeNull();
+  expect(accountOrigin({}, true)).toBe(PLANNOTATOR_ACCOUNT_ORIGIN);
+  expect(accountOrigin({ PLANNOTATOR_ACCOUNT_URL: "http://127.0.0.1:4100" }, false)).toBe("http://127.0.0.1:4100");
+});
+
+test("off, a computer signed in before keeps working: available, its key, its origin", async () => {
+  const w = world();
+  await signInByBrowser(w);
+  const off = createPlannotatorAccount({ dataDir: w.dataDir, env: {}, vault: fileVault(w.secrets), live: false });
+  expect(off.origin()).toBeNull();
+  expect(off.available()).toBe(true);
+  expect((await off.me())?.email).toBe("charlie@acme.example");
+  await off.signOut();
+  expect(off.available()).toBe(false);
 });
 
 test("browser sign-in: loopback redirect, PKCE checked by the service, computer_name sent; the key goes to the vault and nowhere else", async () => {
@@ -157,12 +174,12 @@ test("sign-out tells the service, then forgets the key; with the service down it
   const w = world();
   await signInByBrowser(w);
   const key = (await w.account.computerKey())!;
-  expect(await w.account.signOut()).toEqual({ reached: true });
+  expect(await w.account.signOut()).toMatchObject({ reached: true });
   expect(w.service.keys.has(key)).toBe(false);
   expect(w.account.signedIn()).toBe(false);
   await signInByBrowser(w);
   w.service.mode.down = true;
-  expect(await w.account.signOut()).toEqual({ reached: false });
+  expect(await w.account.signOut()).toMatchObject({ reached: false });
   expect(w.account.signedIn()).toBe(false);
   expect(await fileVault(w.secrets).get(ACCOUNT_VAULT_ACCOUNT)).toBeNull();
 });

@@ -4,9 +4,10 @@
  * Keychain; the stand-in plays the browser, so none opens. What a person reads, and the exit codes, are what can regress.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { InboxDevices } from "@plannotator/shared/inbox/devices";
 import { fileVault } from "@plannotator/server/inbox-secret-vault";
 import { standInSignIn } from "../../../tests/helpers/stand-in-sign-in";
 import { runAccountCommand } from "./account-command";
@@ -24,21 +25,61 @@ function world(env: Record<string, string> = {}) {
   cleanup.push(() => service.stop());
   const secrets = join(dataDir, "inbox", "secrets");
   const said: string[] = [];
+  let opened = 0;
+  /** `site: false`: no PLANNOTATOR_ACCOUNT_URL, and signing in not live: off. */
+  let site = true;
   const run = (command: "login" | "logout" | "whoami", ...args: string[]) =>
     runAccountCommand(command, args, {
       dataDir,
-      env: { PLANNOTATOR_ACCOUNT_URL: service.origin, ...env },
+      env: { ...(site ? { PLANNOTATOR_ACCOUNT_URL: service.origin } : {}), ...env },
+      live: false,
       out: (line) => said.push(line),
       err: (line) => said.push(`! ${line}`),
-      open: service.browse,
+      open: (url) => ((opened += 1), service.browse(url)),
       vault: fileVault(secrets),
       sleep: async () => {},
       computerName: () => "Studio",
     });
   /** What was said since the last read. */
   const read = () => said.splice(0).join("\n");
-  return { dataDir, secrets, service, run, read };
+  return { dataDir, secrets, service, run, read, opened: () => opened, offline: () => void (site = false) };
 }
+
+test("signing in off (not live, no test site): one plain line, exit 1, no browser, nothing on the network", async () => {
+  const w = world();
+  w.offline();
+  for (const command of ["login", "whoami", "logout"] as const) {
+    expect(await w.run(command)).toBe(1);
+    expect(w.read()).toBe("! Signing in isn't available yet.");
+  }
+  expect(await w.run("login", "--no-browser")).toBe(1);
+  expect(w.opened()).toBe(0);
+  expect(w.service.calls).toHaveLength(0);
+});
+
+test("signing in off, but this computer signed in before: whoami and logout keep working", async () => {
+  const w = world();
+  await w.run("login");
+  w.read();
+  w.offline();
+  expect(await w.run("whoami")).toBe(0);
+  expect(w.read()).toBe("Charlie Dunn (charlie@acme.example)\nThis computer: Studio");
+  expect(await w.run("logout")).toBe(0);
+  expect(w.read()).toBe("Signed out.");
+  expect(await w.run("login")).toBe(1);
+  expect(w.read()).toBe("! Signing in isn't available yet.");
+});
+
+test("logout with a phone paired in a tied mailbox says, in one line, that the phone was disconnected", async () => {
+  const w = world();
+  await w.run("login");
+  w.read();
+  InboxDevices.open(w.dataDir).add({ id: "dev_phone", name: "iPhone", platform: "ios", token: "tok_x", secret: "s", at: new Date().toISOString() });
+  writeFileSync(join(w.dataDir, "inbox", "relay.json"), JSON.stringify({ v: 1, url: "http://127.0.0.1:9", mailbox_id: "mbx", secret: "x", account: { sub: "usr_charlie", sid: "sin_1" } }));
+  expect(await w.run("logout")).toBe(0);
+  expect(w.read()).toBe("Signed out. Phones paired with this computer were disconnected; pair them again to use them.");
+  expect(JSON.parse(readFileSync(join(w.dataDir, "inbox", "relay.json"), "utf8")).account).toBeUndefined();
+});
 
 test("login through the browser, then whoami and logout: the words, the exit codes, and no key anywhere but the vault", async () => {
   const w = world();

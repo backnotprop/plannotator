@@ -930,9 +930,16 @@ export const ACCOUNT_COMMAND_USAGE = {
     "Signs this computer in to your Plannotator account. Opens the sign-in page in",
     "your browser; you approve there. With --no-browser (or over SSH) it prints a short",
     "code to enter on any device instead. The computer key is kept in your system's",
-    "secret store. Your Inbox works the same signed in or not.",
+    "secret store, or in a file only you can read where there is none.",
   ].join("\n"),
-  logout: ["Usage:", "  plannotator logout", "", "Signs this computer out of your Plannotator account and forgets its key."].join("\n"),
+  logout: [
+    "Usage:",
+    "  plannotator logout",
+    "",
+    "Signs this computer out of your Plannotator account and forgets its key. Phones",
+    "and cloud agents paired with this computer are disconnected; pair them again to",
+    "use them.",
+  ].join("\n"),
   whoami: ["Usage:", "  plannotator whoami", "", "Prints the Plannotator account this computer is signed in to, and this computer's name.", "Exits 1 when it is not signed in."].join("\n"),
 };
 

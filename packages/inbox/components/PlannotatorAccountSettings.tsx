@@ -9,7 +9,8 @@ const SIGNING_IN_POLL_MS = 2000;
 
 /**
  * Settings → Accounts → Plannotator: this computer's sign-in to a Plannotator account (inbox-account-routes.ts). One
- * row, and nothing anywhere else: signed out it offers Sign in, and the Inbox works the same either way.
+ * row, and nothing anywhere else: signed out it offers Sign in. No row at all while the Inbox answers 404 (signing in
+ * is off: not live yet and no test site set, and this computer is not signed in).
  */
 export function PlannotatorAccountSettings() {
   const [view, setView] = useState<InboxAccountView | null>(null);
@@ -133,7 +134,7 @@ export function PlannotatorAccountSettings() {
       <div className="ib-prow" data-plannotator-account="signed-out">
         <span className="ib-txt">
           <span className="ib-l">Not signed in</span>
-          <span className="ib-desc">{view.relay_needs_sign_in ? 'The relay needs this computer to sign in again.' : 'Sign this computer in to your Plannotator account.'}</span>
+          <span className="ib-desc">{view.relay_needs_sign_in ? 'Sign in again on this computer to keep your cloud agents connected.' : 'Sign this computer in to your Plannotator account.'}</span>
         </span>
         <span className="ib-ctl">
           <button type="button" className="ib-btn" ref={first} disabled={busy} onClick={() => void act('/account/sign-in')} data-plannotator-account-sign-in="">
@@ -144,12 +145,20 @@ export function PlannotatorAccountSettings() {
     );
   }
   const error = failed ?? view.error;
+  // Not errors: what the last sign-out disconnected, or a mailbox tied to another account.
+  const note = view.state === 'signed_out' ? view.note : view.state === 'signed_in' ? view.relay_conflict : undefined;
   return (
     <section className="ib-acct-m" aria-labelledby="ib-acct-plannotator" data-settings-plannotator-account="" ref={section}>
       <h2 className="ib-acct-mh" id="ib-acct-plannotator">
         Plannotator
       </h2>
       <div className="ib-acct-plan">{row}</div>
+      {note && (
+        <div className="ib-acct-fail ib-acct-plan-note" role="status" data-plannotator-account-note="" data-note={view.state === 'signed_in' ? undefined : ''}>
+          {view.state === 'signed_in' && <Icon name="excl" size={15} />}
+          <span>{note}</span>
+        </div>
+      )}
       {error && (
         <div className="ib-error" role="alert" data-plannotator-account-error="">
           {error}

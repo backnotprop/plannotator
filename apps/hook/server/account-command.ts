@@ -10,7 +10,7 @@
 import { isRemoteSessionEnv } from "@plannotator/shared/remote-session";
 import { resolveBrowserIntent } from "@plannotator/shared/browser-intent";
 import { computerName } from "@plannotator/server/computer-name";
-import { AccountUnreachableError, createPlannotatorAccount, type AccountFetch, type AccountMe } from "@plannotator/server/plannotator-account";
+import { ACCOUNT_NOT_AVAILABLE, AccountUnreachableError, createPlannotatorAccount, plainText, signedOutWords, type AccountFetch, type AccountMe } from "@plannotator/server/plannotator-account";
 import { browserSignIn, deviceSignIn, SignInError } from "@plannotator/server/plannotator-account-login";
 import type { InboxSecretVault } from "@plannotator/server/inbox-secret-vault";
 import { ACCOUNT_COMMAND_USAGE, hasHelpFlag } from "./cli";
@@ -25,13 +25,16 @@ export const ACCOUNT_WORDS = {
   whoami: (me: AccountMe) => `${who(me)}\nThis computer: ${me.computer.name || "Plannotator"}`,
   signedOut: "Not signed in. Run 'plannotator login' to sign in.",
   removed: "Not signed in: this computer was removed or its sign-in expired. Run 'plannotator login' to sign in again.",
-  loggedOut: "Signed out.",
-  loggedOutHere: "Signed out on this computer. Couldn't reach the sign-in service to end the sign-in there.",
+  /** After `plannotator logout`: signedOutWords (plannotator-account.ts), true about the phones and cloud agents it disconnected. */
+  loggedOut: signedOutWords,
   notSignedIn: "Not signed in.",
+  /** Signing in is off (ACCOUNT_SIGN_IN_LIVE, no PLANNOTATOR_ACCOUNT_URL) and this computer is not signed in. */
+  notAvailable: ACCOUNT_NOT_AVAILABLE,
   unknownFlag: (flag: string) => `Unknown option: ${flag}`,
 };
 
-const who = (me: AccountMe) => (me.name && me.email ? `${me.name} (${me.email})` : me.name || me.email || "your account");
+// The service's words are printed: no control characters (parseMe strips them too; this is the printer's own guard).
+const who = (me: AccountMe) => plainText(me.name && me.email ? `${me.name} (${me.email})` : me.name || me.email || "your account");
 
 export interface AccountCommandDeps {
   dataDir: string;
@@ -44,6 +47,8 @@ export interface AccountCommandDeps {
   vault?: InboxSecretVault;
   sleep?: (ms: number) => Promise<void>;
   computerName?: () => string;
+  /** Tests: ACCOUNT_SIGN_IN_LIVE as if flipped. */
+  live?: boolean;
 }
 
 export async function runAccountCommand(command: "login" | "logout" | "whoami", args: string[], deps: AccountCommandDeps): Promise<number> {
@@ -60,7 +65,12 @@ export async function runAccountCommand(command: "login" | "logout" | "whoami", 
     err(`Run 'plannotator ${command} --help' for usage.`);
     return 2;
   }
-  const account = createPlannotatorAccount({ dataDir: deps.dataDir, env: deps.env, vault: deps.vault, fetch: deps.fetch });
+  const account = createPlannotatorAccount({ dataDir: deps.dataDir, env: deps.env, vault: deps.vault, fetch: deps.fetch, live: deps.live });
+  // Off and not signed in: one line, no browser, no listener, nothing on the network.
+  if (!account.available()) {
+    err(ACCOUNT_WORDS.notAvailable);
+    return 1;
+  }
   try {
     if (command === "whoami") {
       if (!account.signedIn()) {
@@ -76,8 +86,7 @@ export async function runAccountCommand(command: "login" | "logout" | "whoami", 
         out(ACCOUNT_WORDS.notSignedIn);
         return 0;
       }
-      const { reached } = await account.signOut();
-      out(reached ? ACCOUNT_WORDS.loggedOut : ACCOUNT_WORDS.loggedOutHere);
+      out(ACCOUNT_WORDS.loggedOut(await account.signOut()));
       return 0;
     }
     if (account.signedIn()) {
@@ -88,6 +97,11 @@ export async function runAccountCommand(command: "login" | "logout" | "whoami", 
       }
     }
     const origin = account.origin();
+    if (!origin) {
+      // Signed in a moment ago, and that sign-in just ended (a 401): nowhere to sign in again while signing in is off.
+      err(ACCOUNT_WORDS.notAvailable);
+      return 1;
+    }
     const name = (deps.computerName ?? computerName)();
     const noBrowser = args.includes("--no-browser") || isRemoteSessionEnv(deps.env) || resolveBrowserIntent(deps.env).kind === "none";
     let key: string;
@@ -98,9 +112,9 @@ export async function runAccountCommand(command: "login" | "logout" | "whoami", 
         fetch: deps.fetch,
         sleep: deps.sleep,
         onCode: (code) => {
-          out(ACCOUNT_WORDS.codeIntro(code.verification_uri));
+          out(ACCOUNT_WORDS.codeIntro(plainText(code.verification_uri)));
           out("");
-          out(`  ${code.user_code}`);
+          out(`  ${plainText(code.user_code)}`);
           out("");
           out(ACCOUNT_WORDS.waiting);
         },

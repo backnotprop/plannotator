@@ -25,14 +25,19 @@ let restoreFetch: (() => void) | null = null;
 /** The Inbox's answers: GET gives `current`; a POST's path picks the next one. */
 let current: InboxAccountView = SIGNED_OUT;
 let posts: string[] = [];
-const answers: Record<string, InboxAccountView> = { '/sign-in': CODE, '/sign-in/cancel': SIGNED_OUT, '/sign-out': SIGNED_OUT };
+let answers: Record<string, InboxAccountView> = {};
+/** Signing in off: the Inbox has no such route. */
+let absent = false;
 
 beforeEach(() => {
   if (!hasDom) return;
   current = SIGNED_OUT;
   posts = [];
+  absent = false;
+  answers = { '/sign-in': CODE, '/sign-in/cancel': SIGNED_OUT, '/sign-out': SIGNED_OUT };
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (absent) return Response.json({ error: 'Not found' }, { status: 404 });
     const path = new URL(String(input), 'http://localhost').pathname.replace(/^.*\/api\/inbox\/account/, '');
     if ((init?.method ?? 'GET') === 'POST') {
       posts.push(path);
@@ -112,5 +117,25 @@ test.skipIf(!hasDom)('the service out of reach, or the relay wanting a sign-in: 
   act(() => root?.unmount());
   current = { ...SIGNED_OUT, relay_needs_sign_in: true };
   await mount();
-  expect(row()?.textContent).toContain('The relay needs this computer to sign in again.');
+  expect(row()?.textContent).toContain('Sign in again on this computer to keep your cloud agents connected.');
+});
+
+test.skipIf(!hasDom)('signing in off (the Inbox answers 404): no Plannotator section at all', async () => {
+  absent = true;
+  await mount();
+  expect(host!.querySelector('[data-settings-plannotator-account]')).toBeNull();
+  expect(host!.textContent).toBe('');
+});
+
+test.skipIf(!hasDom)('after Sign out, what it disconnected in one line; a mailbox tied to another account, said under the row', async () => {
+  current = SIGNED_IN;
+  answers['/sign-out'] = { ...SIGNED_OUT, note: 'Signed out. Phones paired with this computer were disconnected; pair them again to use them.' };
+  await mount();
+  await click('[data-plannotator-account-sign-out]');
+  expect(host!.querySelector('[data-plannotator-account-note]')?.textContent).toBe('Signed out. Phones paired with this computer were disconnected; pair them again to use them.');
+  expect(host!.querySelector('[role="dialog"]')).toBeNull();
+  act(() => root?.unmount());
+  current = { ...SIGNED_IN, relay_conflict: 'Tied to another account.' };
+  await mount();
+  expect(host!.querySelector('[data-plannotator-account-note]')?.textContent).toBe('Tied to another account.');
 });

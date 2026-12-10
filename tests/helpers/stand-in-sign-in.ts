@@ -37,6 +37,16 @@ export function standInSignIn(options: { account?: StandInAccount; computerName?
     deviceBusy: false,
     /** Every call answers 503. */
     down: false,
+    /** Every call but /cli/login answers this redirect (307, 302) to `to` + the same path; null: none. */
+    redirect: null as null | { status: number; to: string },
+    /** /cli/device/code's `verification_uri_complete` (and `verification_uri`), when set: a link elsewhere. */
+    verificationUri: null as string | null,
+    /** /cli/device/code's `interval` and `expires_in` (seconds), when set. */
+    deviceTiming: null as null | { interval: number; expires_in: number },
+    /** /v1/me's name, when set (a name with control characters). */
+    name: null as string | null,
+    /** /v1/relay-token answers after this long (a slow service). */
+    passDelayMs: 0,
     /** Relay passes last this long (seconds). */
     passSeconds: 900,
   };
@@ -62,6 +72,7 @@ export function standInSignIn(options: { account?: StandInAccount; computerName?
       const auth = req.headers.get("authorization");
       calls.push({ method: req.method, path: url.pathname, auth, form });
       if (mode.down) return bad("unavailable", 503);
+      if (mode.redirect && url.pathname !== "/cli/login") return new Response(null, { status: mode.redirect.status, headers: { Location: `${mode.redirect.to}${url.pathname}` } });
       const p = url.searchParams;
       if (req.method === "GET" && url.pathname === "/cli/login") {
         const redirect = p.get("redirect_uri") ?? "";
@@ -88,7 +99,14 @@ export function standInSignIn(options: { account?: StandInAccount; computerName?
         if (mode.deviceBusy) return bad("slow_down", 429);
         deviceAsked = 0;
         const origin = `http://127.0.0.1:${server.port}`;
-        return Response.json({ device_code: "dvc_standin", user_code: "WDJB-MJHT", verification_uri: `${origin}/device`, verification_uri_complete: `${origin}/device?user_code=WDJB-MJHT`, expires_in: 600, interval: 5 });
+        return Response.json({
+          device_code: "dvc_standin",
+          user_code: "WDJB-MJHT",
+          verification_uri: mode.verificationUri ?? `${origin}/device`,
+          verification_uri_complete: mode.verificationUri ?? `${origin}/device?user_code=WDJB-MJHT`,
+          expires_in: mode.deviceTiming?.expires_in ?? 600,
+          interval: mode.deviceTiming?.interval ?? 5,
+        });
       }
       if (req.method === "POST" && url.pathname === "/cli/device/token") {
         if (form.device_code !== "dvc_standin") return bad("invalid_grant");
@@ -100,8 +118,9 @@ export function standInSignIn(options: { account?: StandInAccount; computerName?
       const key = auth?.startsWith("Bearer ") ? auth.slice(7) : "";
       const computer = keys.get(key);
       if (url.pathname.startsWith("/v1/") && !computer) return bad("unauthorized", 401);
-      if (req.method === "GET" && url.pathname === "/v1/me") return Response.json({ ...account, computer: computer! });
+      if (req.method === "GET" && url.pathname === "/v1/me") return Response.json({ ...account, ...(mode.name === null ? {} : { name: mode.name }), computer: computer! });
       if (req.method === "POST" && url.pathname === "/v1/relay-token") {
+        if (mode.passDelayMs) await Bun.sleep(mode.passDelayMs);
         passes += 1;
         const iat = nowSeconds();
         return Response.json({ token: jwt({ iss: `http://127.0.0.1:${server.port}`, aud: "plannotator-relay", sub: account.id, sid: computer!.id, jti: `j${passes}`, iat, exp: iat + mode.passSeconds }) });

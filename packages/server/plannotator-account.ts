@@ -19,14 +19,22 @@
  * A 401 on any call means the computer was removed or its key expired: the key and the metadata are forgotten, and
  * the computer carries on as the free local tool.
  */
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { InboxDevices, INBOX_DEVICES_FILE } from "@plannotator/shared/inbox/devices";
 import { childPath } from "@plannotator/shared/child-env";
 import { normalizeSpacesUrl } from "@plannotator/shared/spaces/url";
 import { fileVault, spawnVaultRun, systemSecretVault, type InboxSecretVault } from "./inbox-secret-vault";
 
 /** The sign-in service's production origin, as the handbook names it. `PLANNOTATOR_ACCOUNT_URL` points elsewhere (staging, a test). */
 export const PLANNOTATOR_ACCOUNT_ORIGIN = "https://spaces.plannotator.ai";
+/**
+ * The production sign-in site is live (owner decision 2026-12-10). False until it launches, then flipped in a one-line
+ * PR. While false, signing in is offered only to a computer pointed at a test site (`PLANNOTATOR_ACCOUNT_URL`): no
+ * Settings row, no account routes, and `plannotator login` says it isn't available. A computer already signed in keeps
+ * working either way. Nothing on the network decides this.
+ */
+export const ACCOUNT_SIGN_IN_LIVE = false;
 /** The vault entry that holds the computer key. */
 export const ACCOUNT_VAULT_ACCOUNT = "account:computer_key";
 /** Non-secret metadata, under the data dir. */
@@ -38,12 +46,40 @@ const REQUEST_MS = 15_000;
 
 /** The one line said when the sign-in service cannot be reached (the commands and the Settings row). */
 export const ACCOUNT_UNREACHABLE = "Couldn't reach the sign-in service.";
+/** Said when the sign-in service answered a redirect: never followed, never a sign-out. */
+export const ACCOUNT_REFUSED = "The sign-in service didn't accept this sign-in.";
+/** Said by `plannotator login`, `whoami` and `logout` while signing in is off (ACCOUNT_SIGN_IN_LIVE) and this computer is not signed in. */
+export const ACCOUNT_NOT_AVAILABLE = "Signing in isn't available yet.";
 
-/** The origin new sign-ins go to: `PLANNOTATOR_ACCOUNT_URL` when it is `https` (or `http` on this computer), else production. */
-export function accountOrigin(env: Readonly<Record<string, string | undefined>> = process.env): string {
+/**
+ * The origin new sign-ins go to: `PLANNOTATOR_ACCOUNT_URL` when it is `https` (or `http` on this computer), else
+ * production once ACCOUNT_SIGN_IN_LIVE, else null: signing in is off.
+ */
+export function accountOrigin(env: Readonly<Record<string, string | undefined>> = process.env, live: boolean = ACCOUNT_SIGN_IN_LIVE): string | null {
   const raw = env.PLANNOTATOR_ACCOUNT_URL?.trim();
-  return (raw && normalizeSpacesUrl(raw)) || PLANNOTATOR_ACCOUNT_ORIGIN;
+  if (raw) return normalizeSpacesUrl(raw);
+  return live ? PLANNOTATOR_ACCOUNT_ORIGIN : null;
 }
+
+/** Phones and cloud agents paired with this computer (devices.jsonl; `machine` and `agent` as inbox-devices.ts names them). */
+export function pairedDevices(dataDir: string): { phones: number; agents: number } {
+  if (!existsSync(join(dataDir, "inbox", INBOX_DEVICES_FILE))) return { phones: 0, agents: 0 };
+  const list = InboxDevices.open(dataDir).list();
+  return { phones: list.filter((d) => d.platform !== "machine" && d.platform !== "agent").length, agents: list.filter((d) => d.platform === "agent").length };
+}
+
+/** The one line a sign-out says (the command and the Settings row): true about the phones and cloud agents it disconnected. */
+export function signedOutWords(outcome: { reached: boolean; dropped: { phones: number; agents: number } }): string {
+  if (!outcome.reached) return "Signed out on this computer. Couldn't reach the sign-in service to end the sign-in there.";
+  const { phones, agents } = outcome.dropped;
+  if (phones > 0 && agents > 0) return "Signed out. Phones and cloud agents paired with this computer were disconnected; pair them again to use them.";
+  if (phones > 0) return "Signed out. Phones paired with this computer were disconnected; pair them again to use them.";
+  if (agents > 0) return "Signed out. Cloud agents connected to this computer were disconnected; connect them again to use them.";
+  return "Signed out.";
+}
+
+/** Text from the sign-in service, as it is printed or drawn: control characters (terminal escapes) out. */
+export const plainText = (value: string): string => value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
 
 export interface AccountMeta {
   v: 1;
@@ -64,8 +100,15 @@ export interface AccountMe {
 
 /** The sign-in service could not be reached, or answered with a server error. Its words never carry the key. */
 export class AccountUnreachableError extends Error {
+  constructor(message: string = ACCOUNT_UNREACHABLE) {
+    super(message);
+  }
+}
+
+/** The sign-in service answered a redirect (3xx): not followed, the key kept, and the call refused. */
+export class AccountRedirectError extends AccountUnreachableError {
   constructor() {
-    super(ACCOUNT_UNREACHABLE);
+    super(ACCOUNT_REFUSED);
   }
 }
 
@@ -97,7 +140,8 @@ function parseMe(value: unknown): AccountMe | null {
   const body = value as Record<string, unknown>;
   const computer = (body.computer && typeof body.computer === "object" ? body.computer : {}) as Record<string, unknown>;
   if (!str(body.id)) return null;
-  return { id: str(body.id), name: str(body.name), email: str(body.email), computer: { id: str(computer.id), name: str(computer.name) } };
+  // Names come from Apple, Google or GitHub, or the person: printed in a terminal and drawn, so no control characters.
+  return { id: str(body.id), name: plainText(str(body.name)), email: plainText(str(body.email)), computer: { id: str(computer.id), name: plainText(str(computer.name)) } };
 }
 
 export interface PlannotatorAccountOptions {
@@ -106,6 +150,8 @@ export interface PlannotatorAccountOptions {
   vault?: InboxSecretVault;
   fetch?: AccountFetch;
   now?: () => number;
+  /** Tests: ACCOUNT_SIGN_IN_LIVE as if flipped. */
+  live?: boolean;
 }
 
 export type PlannotatorAccount = ReturnType<typeof createPlannotatorAccount>;
@@ -126,7 +172,8 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
   const meta = (): AccountMeta | null => {
     try {
       const value = JSON.parse(readFileSync(metaPath, "utf8")) as AccountMeta;
-      return value?.v === 1 && typeof value.origin === "string" && typeof value.computer_id === "string" ? value : null;
+      // The origin is checked again as read back: `https`, or `http` on this computer only, before any call goes to it.
+      return value?.v === 1 && typeof value.origin === "string" && normalizeSpacesUrl(value.origin) === value.origin && typeof value.computer_id === "string" ? value : null;
     } catch {
       return null;
     }
@@ -148,11 +195,40 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
     for (const listener of listeners) listener();
   };
 
-  /** Removed, expired, or signed out: the key and the metadata go, and nothing else changes. */
+  const relayTied = (): boolean => {
+    try {
+      const value = JSON.parse(readFileSync(join(metaDir, "relay.json"), "utf8")) as { account?: unknown } | null;
+      return !!value?.account;
+    } catch {
+      return false;
+    }
+  };
+
+  /**
+   * relay.json's `account` (inbox-relay.ts, the account the mailbox was tied to) goes with the key, even when a
+   * sign-out did not reach the service, so a later sign-in, as anyone, starts clean. An Inbox running in another
+   * process sees the sign-out and drops its copy too.
+   */
+  const untieRelay = () => {
+    const path = join(metaDir, "relay.json");
+    try {
+      const value = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
+      if (!value || typeof value !== "object" || !("account" in value)) return;
+      const { account: _tie, ...rest } = value;
+      const temp = `${path}.${process.pid}.tmp`;
+      writeFileSync(temp, `${JSON.stringify(rest, null, 2)}\n`, { mode: 0o600 });
+      renameSync(temp, path);
+    } catch {
+      // No mailbox yet.
+    }
+  };
+
+  /** Removed, expired, or signed out: the key, the metadata and the relay tie go, and nothing else changes. */
   const forget = async (): Promise<void> => {
     const had = meta() !== null;
     rmSync(metaPath, { force: true });
     await vault.remove(ACCOUNT_VAULT_ACCOUNT).catch(() => {});
+    untieRelay();
     lastMe = null;
     pass = null;
     if (had) changed();
@@ -171,10 +247,12 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
     if (!bearer || !base) return null;
     let answer: Response;
     try {
-      answer = await doFetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${bearer}`, Accept: "application/json" }, signal: AbortSignal.timeout(REQUEST_MS) });
+      // `manual`: a redirect is never followed, so the key never reaches another host and another host's 401 never signs out.
+      answer = await doFetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${bearer}`, Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(REQUEST_MS) });
     } catch {
       throw new AccountUnreachableError();
     }
+    if ((answer.status >= 300 && answer.status < 400) || answer.type === "opaqueredirect") throw new AccountRedirectError();
     if (answer.status === 401) {
       if (!key) await forget();
       return null;
@@ -193,9 +271,12 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
 
   const account = {
     /** Where a new sign-in goes. */
-    origin: (): string => accountOrigin(env),
+    /** Where a new sign-in goes; null while signing in is off (ACCOUNT_SIGN_IN_LIVE, no PLANNOTATOR_ACCOUNT_URL). */
+    origin: (): string | null => accountOrigin(env, options.live),
     meta,
     signedIn: (): boolean => meta() !== null,
+    /** The Settings row and the commands are offered: signing in is on here, or this computer is signed in already. */
+    available: (): boolean => accountOrigin(env, options.live) !== null || meta() !== null,
     computerKey,
     /** `Authorization: Bearer pct_…` for a call to Spaces, or null when signed out. */
     async accountHeaders(): Promise<Record<string, string> | null> {
@@ -258,9 +339,16 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
       })();
       return asking;
     },
-    /** `POST /v1/sign-out`, then forget the key whatever it answered. `reached`: the service heard it (204, or 401 for a key already gone). */
-    async signOut(): Promise<{ reached: boolean }> {
+    /**
+     * `POST /v1/sign-out`, then forget the key whatever it answered. `reached`: the service heard it (204, or 401 for a
+     * key already gone). `dropped`: the phones and cloud agents the relay now drops from this computer's mailbox (the
+     * contract: a computer's sign-out unties its mailbox and drops every device in it), counted when the service heard
+     * it and the mailbox was tied; zero otherwise.
+     */
+    async signOut(): Promise<{ reached: boolean; dropped: { phones: number; agents: number } }> {
       let reached = false;
+      const tied = relayTied();
+      const paired = pairedDevices(options.dataDir);
       if (meta()) {
         try {
           const answer = await authed("POST", "/v1/sign-out");
@@ -270,7 +358,7 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
         }
       }
       await forget();
-      return { reached };
+      return { reached, dropped: reached && tied ? paired : { phones: 0, agents: 0 } };
     },
     forget,
     /** Called after a sign-in, a sign-out or a 401 in this process. */

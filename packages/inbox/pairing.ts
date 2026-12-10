@@ -147,6 +147,15 @@ export function continueHint(on: { wifi: boolean; tailscale: boolean }, network:
 
 const VIA: Record<PairingAttempt['via'], string> = { wifi: 'over Wi-Fi', tailnet: 'over Tailscale', local: "on this computer's own address" };
 
+/** A `refused` attempt (this computer's Inbox is tied to a Plannotator account): what to do. The same code still works. */
+const REFUSED: Record<NonNullable<PairingAttempt['reason']>, string> = {
+  account_required: 'Sign in to Plannotator on the phone, then try this code again.',
+  account_expired: 'Sign in again on the phone, then try this code again.',
+  wrong_account: 'The phone is signed in to a different Plannotator account. Sign in to the same account on the phone, then try this code again.',
+  device_removed: 'Try this code again.',
+  relay_unreachable: "Couldn't reach the relay. Try again.",
+};
+
 /**
  * What the computer saw while the code showed, newest first, as notes: a
  * phone that came and failed says what to do. A pairing is not a note
@@ -184,6 +193,8 @@ export function attemptNotes(attempts: readonly PairingAttempt[]): AttemptNote[]
       notes.push({ key, kind: attempt.result, via: attempt.via, title: `A phone reached this computer ${VIA[attempt.via]} with an older code.`, text: 'Scan the code on screen now.' });
     } else if (attempt.result === 'expired') {
       notes.push({ key, kind: attempt.result, via: attempt.via, title: `A phone reached this computer ${VIA[attempt.via]} after the code closed.`, text: 'Make a new code and scan it.' });
+    } else if (attempt.result === 'refused') {
+      notes.push({ key, kind: attempt.result, via: attempt.via, title: `A phone reached this computer ${VIA[attempt.via]}, but it couldn't be added.`, text: REFUSED[attempt.reason ?? 'relay_unreachable'] });
     }
   }
   return notes;

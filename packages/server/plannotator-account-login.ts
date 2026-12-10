@@ -9,13 +9,15 @@
  *   polled every `interval` seconds (five more after each `slow_down`) until approved, denied or expired.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { AccountFetch } from "./plannotator-account";
+import { normalizeSpacesUrl } from "@plannotator/shared/spaces/url";
+import { plainText, type AccountFetch } from "./plannotator-account";
 
 /** Why a sign-in stopped, and its words (the commands and the Settings row say these). */
 export const SIGN_IN_WORDS = {
   cancelled: "Sign-in was cancelled.",
   denied: "Sign-in was denied.",
   expired: "The sign-in code expired. Start again.",
+  timedOut: "Sign-in timed out. Start again.",
   refused: "The sign-in service didn't accept this sign-in. Start again.",
   unreachable: "Couldn't reach the sign-in service.",
   busy: "The sign-in service is busy. Try again in a minute.",
@@ -72,11 +74,14 @@ async function post(doFetch: AccountFetch, url: string, body: string | null): Pr
       method: "POST",
       headers: { Accept: "application/json", ...(body === null ? {} : { "Content-Type": "application/x-www-form-urlencoded" }) },
       body: body ?? undefined,
+      // `manual`: a redirect is never followed, so the code and the PKCE verifier go to the sign-in origin only.
+      redirect: "manual",
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
     throw new SignInError("unreachable");
   }
+  if ((answer.status >= 300 && answer.status < 400) || answer.type === "opaqueredirect") throw new SignInError("refused");
   const json = ((await answer.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   return { status: answer.status, json };
 }
@@ -148,7 +153,7 @@ export async function browserSignIn(options: BrowserSignInOptions): Promise<stri
     }
   }, options.ports ?? []);
   redirectUri = `http://127.0.0.1:${server.port}/callback`;
-  const timer = setTimeout(() => finish(new SignInError("expired")), options.timeoutMs ?? 10 * 60_000);
+  const timer = setTimeout(() => finish(new SignInError("timedOut")), options.timeoutMs ?? 10 * 60_000);
   const onAbort = () => finish(new SignInError("stopped"));
   options.signal?.addEventListener("abort", onAbort, { once: true });
   if (options.signal?.aborted) onAbort();
@@ -184,6 +189,27 @@ export interface DeviceSignInOptions {
   signal?: AbortSignal;
 }
 
+/** The device flow's longest life, whatever `expires_in` says (seconds). */
+export const DEVICE_LIFETIME_MAX_S = 15 * 60;
+/** Seconds between polls, kept between 1 and 60 whatever `interval` says. */
+export const pollInterval = (seconds: number): number => Math.min(Math.max(seconds, 1), 60);
+
+/**
+ * A verification link the service sent, kept only when it is `https` (or `http` on this computer) and on the sign-in
+ * origin's own host; null otherwise.
+ */
+export function verificationLink(value: unknown, origin: string): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const link = new URL(value);
+    const home = new URL(origin);
+    if (normalizeSpacesUrl(link.origin) !== link.origin || link.hostname !== home.hostname) return null;
+    return plainText(link.toString());
+  } catch {
+    return null;
+  }
+}
+
 /** Sign in with a short code typed on another device. Resolves with the computer key; rejects with SignInError. */
 export async function deviceSignIn(options: DeviceSignInOptions): Promise<string> {
   const doFetch = options.fetch ?? ((url, init) => fetch(url, init));
@@ -194,12 +220,15 @@ export async function deviceSignIn(options: DeviceSignInOptions): Promise<string
   if (start.status >= 500) throw new SignInError("unreachable");
   const s = start.json;
   if (start.status !== 200 || typeof s.device_code !== "string" || typeof s.user_code !== "string" || typeof s.verification_uri !== "string") throw new SignInError("refused");
-  const expiresIn = typeof s.expires_in === "number" && s.expires_in > 0 ? s.expires_in : 600;
-  let interval = typeof s.interval === "number" && s.interval > 0 ? s.interval : 5;
+  // Bounded whatever the service says: polled every 1 to 60 seconds, for at most 15 minutes.
+  const expiresIn = Math.min(typeof s.expires_in === "number" && s.expires_in > 0 ? s.expires_in : 600, DEVICE_LIFETIME_MAX_S);
+  let interval = pollInterval(typeof s.interval === "number" && s.interval > 0 ? s.interval : 5);
+  // The link shown is the service's only when it is on the sign-in origin's own host; else the origin itself.
+  const uri = verificationLink(s.verification_uri, options.origin) ?? options.origin;
   options.onCode({
-    user_code: s.user_code,
-    verification_uri: s.verification_uri,
-    verification_uri_complete: typeof s.verification_uri_complete === "string" ? s.verification_uri_complete : s.verification_uri,
+    user_code: plainText(s.user_code),
+    verification_uri: uri,
+    verification_uri_complete: (typeof s.verification_uri_complete === "string" ? verificationLink(s.verification_uri_complete, options.origin) : null) ?? uri,
     expires_in: expiresIn,
   });
   const deadline = now() + expiresIn * 1000;
@@ -222,7 +251,7 @@ export async function deviceSignIn(options: DeviceSignInOptions): Promise<string
     const error = answer.json.error;
     if (error === "authorization_pending") continue;
     if (error === "slow_down") {
-      interval += 5;
+      interval = pollInterval(interval + 5);
       continue;
     }
     if (error === "access_denied") throw new SignInError("denied");

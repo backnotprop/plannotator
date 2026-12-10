@@ -52,7 +52,7 @@ import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxLine } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
-import { AGENT_PLATFORM } from "./inbox-devices";
+import { AGENT_PLATFORM, type InboxPairRefusal } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
 import { inboxPushSummary, sizedPushEnvelope } from "./inbox-relay-push";
 import { jwtClaims } from "./plannotator-account";
@@ -347,12 +347,16 @@ export function createInboxRelay(context: InboxRelayContext) {
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+      // A person's pass is never carried to a redirect's host (a custom header would be forwarded): a 3xx is a refusal.
+      ...(pass ? { redirect: "manual" as const } : {}),
       signal: AbortSignal.timeout(RELAY_REQUEST_MS),
     });
 
   // ── This computer's sign-in (relay and sign-in contract, "Tying mailboxes and phones to an account") ──
   /** The relay refused a device for want of a pass (`401 account_required` on a tied mailbox): the window says to sign in again. */
   let accountRequired = false;
+  /** The claim answered 409: the mailbox is tied to another account. Cleared by a claim that takes, or a sign-in or out. */
+  let conflict = false;
   /** The sign-in a claim was last tried for in this run: one try per sign-in per run, whatever it answered. */
   let claimTried: string | null = null;
   let claiming: Promise<void> | null = null;
@@ -367,6 +371,13 @@ export function createInboxRelay(context: InboxRelayContext) {
     const { account: _old, ...rest } = mailbox;
     mailbox = tie ? { ...rest, account: tie } : rest;
     writeRelayFile(context.dataDir, mailbox);
+  };
+  /** Signed out in another process (`plannotator logout`): this copy of the tie goes too. Never signed in: nothing to do. */
+  const untieIfSignedOut = () => {
+    if (mailbox?.account && context.account && !context.account.signedIn()) {
+      saveTie(null);
+      conflict = false;
+    }
   };
   /** Delete a device the relay dropped for good: here too, with its pairing and keys, and never registered again. */
   const drop = (deviceId: string) => {
@@ -396,6 +407,10 @@ export function createInboxRelay(context: InboxRelayContext) {
     if (answer?.status === 204) {
       saveTie(tieOf(pass));
       accountRequired = false;
+      conflict = false;
+    } else if (answer?.status === 409) {
+      // Tied to another account (or holding its devices): the Settings row says so, and cloud agents wait.
+      conflict = true;
     }
   };
 
@@ -435,39 +450,54 @@ export function createInboxRelay(context: InboxRelayContext) {
   const mailboxPath = (rest: string) => `/v1/mailboxes/${mailbox!.mailbox_id}${rest}`;
 
   /**
-   * Register one phone by the SHA-256 of its relay secret, with the store cursor now. A pass goes with it: the phone's
-   * own (`account_token` at pairing, used this once), else, while the mailbox is tied, this computer's, except for a
-   * phone pairing without one, which a tied mailbox refuses (`account_required`, said back to the phone). A device the
-   * relay dropped for good (`409 device_removed`) is deleted here and not tried again.
+   * Register one device by the SHA-256 of its relay secret, with the store cursor now. Who it carries a pass for
+   * (contract, "PUT /v1/mailboxes/<id>/devices/<dev>"): a phone only its own (`account_token` at pairing, used this
+   * once) and never this computer's, so its tie stays its own sign-in's; registered again (at `hello`) it carries none
+   * and the relay keeps the tie it has. A cloud agent carries this computer's while the mailbox is tied, and is not
+   * tried while the mailbox is tied to another account (a claim answered 409). A device the relay dropped for good
+   * (`409 device_removed`) is deleted here and not tried again. `status` 0: the relay was not reached.
    */
-  const register = async (device: InboxDevice, pairing?: { accountToken: string | null }): Promise<"ok" | "account_required" | "failed"> => {
-    const secret = devices.secret(device.id);
-    if (!mailbox || !secret) return "failed";
+  const register = async (device: Pick<InboxDevice, "id" | "platform">, pairing?: { accountToken: string | null; secret?: string }): Promise<{ status: number; code: string }> => {
+    const secret = pairing?.secret ?? devices.secret(device.id);
+    if (!mailbox || !secret) return { status: 0, code: "" };
+    const agent = device.platform === AGENT_PLATFORM;
+    if (agent && conflict) {
+      log(`register ${device.id} skipped: mailbox tied to another account`);
+      return { status: 0, code: "account_conflict" };
+    }
     const { relaySecret } = await deriveRelayKeys(secret, device.id);
     const cursor = store.cursor();
-    const agent = device.platform === AGENT_PLATFORM;
     const body = agent
       ? { secret_sha256: sha256Hex(relaySecret), cursor, kind: "agent", signal_sha256: sha256Hex(await deriveRelaySignalToken(secret, device.id)) }
       : { secret_sha256: sha256Hex(relaySecret), cursor };
-    const phonePairing = pairing !== undefined && !agent;
-    const pass = pairing?.accountToken ?? (mailbox.account && !phonePairing ? await ownPass() : null);
-    const answer = await call("PUT", mailboxPath(`/devices/${device.id}`), mailbox.secret, body, mailbox.url, pass);
+    const pass = agent ? (mailbox.account ? await ownPass() : null) : (pairing?.accountToken ?? null);
+    const answer = await call("PUT", mailboxPath(`/devices/${device.id}`), mailbox.secret, body, mailbox.url, pass).catch(() => null);
+    if (!answer) {
+      log(`register ${device.id} failed`);
+      return { status: 0, code: "" };
+    }
     const code = answer.ok ? "" : await relayCode(answer);
     log(`register ${device.id} ${answer.status}${code ? ` ${code}` : ""}`);
-    if (answer.status === 409 && code === "device_removed") {
-      drop(device.id);
-      return "failed";
-    }
-    if (answer.status === 401 && code === "account_required") {
-      // A phone pairing without its pass: the phone is told. Anything else: this computer has no pass to give.
-      if (!phonePairing) accountRequired = true;
-      return "account_required";
-    }
-    if (answer.ok && pass && !pairing?.accountToken) accountRequired = false;
-    if (agent || !answer.ok) return answer.ok ? "ok" : "failed";
+    if (answer.status === 409 && code === "device_removed") drop(device.id);
+    // A cloud agent refused for want of a pass: this computer has none to give (signed out, still tied at the relay).
+    if (agent && answer.status === 401 && code === "account_required") accountRequired = true;
+    if (agent && answer.ok && pass) accountRequired = false;
     // On an open socket the phone is carried from here; otherwise the next hello lists it with this cursor.
-    if (socket?.readyState === WebSocket.OPEN && !sent.has(device.id)) sent.set(device.id, cursor);
-    return "ok";
+    if (!agent && answer.ok && socket?.readyState === WebSocket.OPEN && !sent.has(device.id)) sent.set(device.id, cursor);
+    return { status: answer.status, code };
+  };
+
+  /**
+   * Why a phone's first registration refuses its pairing. In a tied mailbox every refusal does, and so does a relay not
+   * reached (`status` 0, a redirect, a server error): the phone is not added until the relay took it. In an untied one
+   * (`tied` false) only the relay's account answers do; anything else pairs as before and registers at the next hello.
+   */
+  const pairRefusal = (answer: { status: number; code: string }, tied: boolean): InboxPairRefusal | null => {
+    if (answer.status >= 200 && answer.status < 300) return null;
+    if (answer.status === 401) return answer.code === "account_required" ? "account_required" : "account_expired";
+    if (answer.status === 403) return "wrong_account";
+    if (answer.status === 409 && answer.code === "device_removed") return "device_removed";
+    return tied ? "relay_unreachable" : null;
   };
 
   const remove = async (deviceId: string): Promise<void> => {
@@ -714,16 +744,16 @@ export function createInboxRelay(context: InboxRelayContext) {
 
   /** The one socket, open while the mailbox has a paired device; it reconnects when it drops. */
   const connect = () => {
-    if (stopped || socket || retry || claiming || !mailbox || served().length === 0) return;
-    // Signed in since the mailbox was made or last claimed: claim it first, so this socket's registrations are tied.
-    if (claimDue()) {
+    if (stopped || socket || retry || !mailbox || served().length === 0) return;
+    untieIfSignedOut();
+    // Signed in since the mailbox was made or last claimed: claimed beside the connect, never holding it up (the
+    // sign-in service may be slow or down; messages keep flowing). One that did not take is tried on the next connect.
+    if (claimDue() && !claiming) {
       claiming = claim()
         .catch(() => log("claim failed"))
         .finally(() => {
           claiming = null;
-          connect();
         });
-      return;
     }
     const url = `${mailbox.url.replace(/^http/, "ws")}${mailboxPath("/socket")}`;
     // Bun's WebSocket takes headers: the Inbox's bearer goes in Authorization, never in the URL.
@@ -911,7 +941,7 @@ export function createInboxRelay(context: InboxRelayContext) {
 
   return {
     /** A phone just paired: the mailbox (made now when there is none), its registration, the socket. Null when the relay cannot be reached. */
-    async paired(device: InboxDevice, accountToken: string | null = null): Promise<{ url: string; mailbox_id: string } | { refused: "account_required" } | null> {
+    async paired(device: InboxDevice, accountToken: string | null = null): Promise<{ url: string; mailbox_id: string } | { refused: InboxPairRefusal } | null> {
       const made = await ensureMailbox();
       if (!made) return null;
       // A tied mailbox made before this sign-in is claimed before the phone is registered in it.
@@ -919,17 +949,46 @@ export function createInboxRelay(context: InboxRelayContext) {
       // A registration that fails here is made when the socket next says hello.
       const registered = await register(device, { accountToken }).catch(() => {
         log(`register ${device.id} failed`);
-        return "failed" as const;
+        return { status: 0, code: "" };
       });
-      if (registered === "account_required" && device.platform !== AGENT_PLATFORM) return { refused: "account_required" };
+      // An untied mailbox here can still be tied at the relay (a sign-out it never heard): its account answers refuse a phone.
+      const refused = device.platform === AGENT_PLATFORM ? null : pairRefusal(registered, false);
+      if (refused) return { refused };
       connect();
       return { url: made.url, mailbox_id: made.mailbox_id };
     },
     /**
+     * Before a phone is added here (inbox-devices.ts): in a mailbox tied to an account, the relay takes the phone first,
+     * with the phone's own pass (`account_token`), and any refusal, or a relay not reached, refuses the pairing (the
+     * code stays open). `later`: no account in play (signed out, untied, no pass), or the mailbox is untied: the phone is
+     * added and then `paired`, exactly as before. Registered: `carry` once it is added.
+     */
+    async admit(candidate: Pick<InboxDevice, "id" | "platform">, secret: string, accountToken: string | null): Promise<"later" | { url: string; mailbox_id: string } | { refused: InboxPairRefusal }> {
+      if (candidate.platform === AGENT_PLATFORM) return "later";
+      untieIfSignedOut();
+      const signedIn = context.account?.signedIn() ?? false;
+      if (!signedIn && !mailbox?.account) return "later";
+      const made = await ensureMailbox();
+      // Signed in, a mailbox made now would be tied: no phone joins it unseen by the relay.
+      if (!made) return signedIn ? { refused: "relay_unreachable" } : "later";
+      if (claimDue()) await (claiming ?? claim()).catch(() => log("claim failed"));
+      if (!mailbox?.account) return "later";
+      const refused = pairRefusal(await register(candidate, { accountToken, secret }), true);
+      return refused ? { refused } : { url: made.url, mailbox_id: made.mailbox_id };
+    },
+    /** A phone `admit` registered was added here: the socket carries it. */
+    carry(): void {
+      connect();
+    },
+    /** The mailbox is tied to another account at the relay (a claim answered 409): the Settings row says so. */
+    accountConflict: (): boolean => conflict && (context.account?.signedIn() ?? false),
+    /**
      * This computer signed in or out (plannotator-account.ts `onChange`). Signed in: the mailbox is claimed now.
-     * Signed out: the relay unties it on its own (the sign-out removes this sign-in there), so it is untied here too.
+     * Signed out: the relay unties it on its own (the sign-out removes this sign-in there), so it is untied here too,
+     * even when the sign-out did not reach the service: a later sign-in, as anyone, starts clean.
      */
     accountChanged(): void {
+      conflict = false;
       if (!context.account?.signedIn()) {
         if (mailbox?.account) saveTie(null);
         claimTried = null;

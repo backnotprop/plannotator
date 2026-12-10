@@ -4922,13 +4922,15 @@ export type InboxLinearKeyState = InboxVoiceKeyState;
 
 /**
  * Settings → Accounts → Plannotator (`GET /api/inbox/account`): this computer's sign-in to a Plannotator account.
- * Never the key. `relay_needs_sign_in`: the relay refused a device for want of this computer's pass.
+ * Never the key. `relay_needs_sign_in`: the relay refused a cloud agent for want of this computer's pass. `note`: what
+ * the last sign-out disconnected. `relay_conflict`: the words for a mailbox tied to another account (a claim's 409).
+ * The route is absent (404) while signing in is off and this computer is not signed in: no row.
  */
 export type InboxAccountView =
-  | { state: "signed_out"; error: string | null; relay_needs_sign_in: boolean }
+  | { state: "signed_out"; error: string | null; relay_needs_sign_in: boolean; note?: string }
   | { state: "signing_in"; flow: "browser"; error: null }
   | { state: "signing_in"; flow: "code"; user_code: string; verification_uri: string; verification_uri_complete: string; error: null }
-  | { state: "signed_in"; name: string; email: string; computer: string; error: string | null };
+  | { state: "signed_in"; name: string; email: string; computer: string; error: string | null; relay_conflict?: string };
 
 /** Settings → Voice (`GET /api/inbox/settings` `voice`). */
 export interface InboxVoiceSettings {
