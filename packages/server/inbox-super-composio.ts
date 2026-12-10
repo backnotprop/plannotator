@@ -35,6 +35,7 @@ import type {
   InboxSuperSource,
 } from "@plannotator/core/inbox-types";
 import { sanitizePlainText } from "./inbox-super-github";
+import { matchesScopeValues, SCOPE_CONFIG_KEY_RE } from "./inbox-super-composio-scope";
 
 export type ComposioFetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -1147,111 +1148,6 @@ function extractGenericEntity(log: ComposioRawTriggerLog): { entity_key: string;
   }
 
   return null;
-}
-
-const SCOPE_CONFIG_KEY_RE = /(?:calendar|view|channel|project|team|account|org|organization|workspace|board|queue|repo)/i;
-
-function triggerConfigHasScope(config?: Record<string, unknown>): boolean {
-  if (!config) return false;
-  for (const [k, v] of Object.entries(config)) {
-    if (!SCOPE_CONFIG_KEY_RE.test(k)) continue;
-    if (typeof v === "string" && v.trim()) return true;
-    if (typeof v === "number" && Number.isFinite(v)) return true;
-    if (Array.isArray(v) && v.length > 0) return true;
-  }
-  return false;
-}
-
-function scopeCandidatesForToolkit(toolkit: string, log: ComposioRawTriggerLog): string[] {
-  const p = log.payload;
-  const obj = asObj(p.object);
-  const ticket = asObj(p.ticket);
-  const issue = asObj(p.issue);
-  const fields = asObj(issue.fields ?? p.fields);
-
-  let raw: string[];
-  switch (toolkit.trim().toLowerCase()) {
-    case "googlecalendar":
-      raw = [
-        firstId(p.calendar_id, p.calendarId, obj.calendar_id),
-        firstStr(p.calendar_name, p.calendarName, obj.calendar_name),
-      ];
-      break;
-    case "zendesk":
-      raw = [
-        firstId(p.view_id, p.viewId, obj.view_id, ticket.view_id),
-        firstStr(p.view_name, p.viewName, obj.view_name, ticket.view_name),
-      ];
-      break;
-    case "slack":
-      raw = [
-        firstId(p.channel, p.channel_id, asObj(p.channel).id),
-        firstStr(p.channel_name, asObj(p.channel).name).replace(/^#/, ""),
-      ];
-      break;
-    case "jira":
-      raw = [
-        firstId(p.project_key, p.project_id, asObj(fields.project).key, asObj(fields.project).id, asObj(p.project).key, asObj(p.project).id),
-        firstStr(p.project_name, asObj(fields.project).name, asObj(p.project).name),
-      ];
-      break;
-    case "linear":
-      raw = [
-        firstId(p.team_id, p.team_key, asObj(issue.team).id, asObj(issue.team).key, asObj(p.team).id, asObj(p.team).key),
-        firstStr(p.team_name, asObj(issue.team).name, asObj(p.team).name),
-      ];
-      break;
-    case "stripe":
-      raw = [firstId(p.account_id, p.account, obj.account_id, obj.account)];
-      break;
-    default:
-      raw = [
-        firstId(p.calendar_id, p.calendarId, obj.calendar_id),
-        firstStr(p.calendar_name, p.calendarName, obj.calendar_name),
-        firstId(p.view_id, p.viewId, obj.view_id, ticket.view_id),
-        firstStr(p.view_name, p.viewName, obj.view_name, ticket.view_name),
-        firstId(p.channel, p.channel_id, asObj(p.channel).id),
-        firstStr(p.channel_name, asObj(p.channel).name).replace(/^#/, ""),
-        firstId(p.project_key, p.project_id, asObj(fields.project).key, asObj(fields.project).id, asObj(p.project).key, asObj(p.project).id),
-        firstStr(p.project_name, asObj(fields.project).name, asObj(p.project).name),
-        firstId(p.team_id, p.team_key, asObj(issue.team).id, asObj(issue.team).key, asObj(p.team).id, asObj(p.team).key),
-        firstStr(p.team_name, asObj(issue.team).name, asObj(p.team).name),
-        firstId(p.account_id, p.account, obj.account_id, obj.account),
-        firstId(p.organization_id, asObj(p.organization).id, ticket.organization_id),
-        firstStr(p.organization_name, asObj(p.organization).name),
-        firstId(p.workspace_id, asObj(p.workspace).id),
-        firstStr(p.workspace_name, asObj(p.workspace).name),
-        firstId(p.board_id, p.queue_id),
-        firstStr(p.repository, p.repo),
-      ];
-      break;
-  }
-  return raw.map((c) => c.trim().toLowerCase()).filter(Boolean);
-}
-
-/**
- * Client-side scope matching for `filters.scope_values` (calendars, views, channels, projects, teams, accounts).
- * - Handles both string and numeric IDs (e.g. Zendesk `view_id: 101`).
- * - Skips client-side filtering when `trigger.config` already scopes the trigger server-side at Composio.
- * - Lets events through when the upstream webhook payload carries no scope field for this toolkit (so apps
- *   whose payloads omit e.g. `view_id` never silently drop every event).
- */
-function matchesScopeValues(log: ComposioRawTriggerLog, trigger: InboxSuperComposioTrigger): boolean {
-  const scopeValues = trigger.filters?.scope_values;
-  if (!scopeValues || scopeValues.length === 0) return true;
-  if (triggerConfigHasScope(trigger.config)) return true;
-  const allowed = new Set(scopeValues.map((v) => v.trim().replace(/^#/, "").toLowerCase()).filter(Boolean));
-  if (allowed.size === 0) return true;
-
-  const payloadCandidates = scopeCandidatesForToolkit(trigger.toolkit, log);
-  if (payloadCandidates.length === 0) {
-    return true;
-  }
-
-  const allCandidates = log.connected_account_id
-    ? [...payloadCandidates, log.connected_account_id.trim().toLowerCase()]
-    : payloadCandidates;
-  return allCandidates.some((c) => allowed.has(c));
 }
 
 /** Generic "Any App" normalizer handling every Composio toolkit cleanly and safely. */
