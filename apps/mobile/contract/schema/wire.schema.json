@@ -947,6 +947,31 @@
             },
             "message_id": {
               "type": "string"
+            },
+            "decisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "number"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "to"
+                ],
+                "additionalProperties": true
+              }
             }
           },
           "required": [
@@ -5490,6 +5515,33 @@
             },
             "checklist": {
               "type": "boolean"
+            },
+            "decisions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "number"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "title",
+                  "from",
+                  "to"
+                ],
+                "additionalProperties": true
+              }
             },
             "at": {
               "type": "string"

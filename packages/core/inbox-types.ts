@@ -936,6 +936,8 @@ export interface InboxMessage {
     version: number;
     comments: number;
     checklist?: boolean;
+    /** The key decisions the person switched (core inbox-plan-decisions.ts); absent for none. */
+    decisions?: { key: number; title: string; from: string; to: string }[];
     at: string;
   };
   /**
@@ -4339,8 +4341,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `subject` with or without `name`). An agent's rename of a thread on a machine without it is refused, nothing sent.
  * `cards-move`: its door takes `cards/move`, select mode's bulk move (every one or none). To a machine without it the
  * Board sends each card's own `cards/:id` move, which its outbox holds while it sleeps (packages/inbox/board/bulkMove.ts).
+ * `plan-decisions`: its reply route takes a plan card's switched key decisions (`plan.decisions`). A press carrying a
+ * switch to a machine without it is refused here, nothing sent (server inbox-plan-decisions-far.ts).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

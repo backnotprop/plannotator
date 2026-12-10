@@ -16,6 +16,9 @@ import { PlanCardFrame } from './PlanCardFrame';
 import { useSharedPlanThread, type SharedPlanThread } from './planShare';
 import { planCarrierOf, planCommentPlaces, planCommentWords, planDetailParts, planFiles, planFoldOf, planFoldWords, planFootOf, planProgressOf, planProgressWords, planStatusWords } from './planModel';
 import { StepGlyph, StepsPie } from '../steps/StepsMarks';
+import { DecisionRows, DecisionsLine, PlanGoal, useDecisionFold } from './PlanDecisions';
+import { planChanges, planChangeWords, planFootActions, planShownSwitches, type PlanFootAction } from './planDecisionsModel';
+import { usePlanSwitches } from './planSwitches';
 import type { InboxStepStatus } from '@plannotator/core/inbox-types';
 
 /** A step's checklist state, read aloud beside its number after Start. */
@@ -83,7 +86,31 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
   const own = useMemo(() => (share?.files ?? []).filter((f) => f.message_id === message.id), [share?.files, message.id]);
   const { files, fullId } = useMemo(() => planFiles(plan, own), [plan, own]);
   const places = useMemo(() => planCommentPlaces({ messageId: message.id, plan, fileIds: files.map((f) => f.id), records: share?.records ?? [] }), [message.id, plan, files, share?.records]);
-  const foot = planFootOf(state, places.total, live && share !== null, onFoldBack !== undefined);
+  // Key decisions (plan/PlanDecisions.tsx): the person's switches, a draft until a Start or Send back carries them.
+  const answerable = state.state === 'open' && live && share !== null && onFoldBack === undefined;
+  const drafts = usePlanSwitches(message.thread_id, message.id, plan, answerable, state.state === 'started' || state.state === 'sent_back');
+  const switches = planShownSwitches(state, drafts.switches);
+  const changes = planChanges(plan.decisions, switches);
+  const sentChanges = changes.map((c) => ({ key: c.key, title: c.title, from: c.from, to: c.to }));
+  const dfold = useDecisionFold();
+  const foot = planFootOf(state, places.total, live && share !== null, onFoldBack !== undefined, changes.length);
+  const actions = planFootActions(places.total, changes.length);
+  const run = (action: PlanFootAction) => {
+    if (action.kind === 'change') return share!.change(message);
+    const decisions = sentChanges.length > 0 ? sentChanges : undefined;
+    void press(() => (action.outcome === 'start' ? share!.start(message.id, decisions) : share!.sendWith(message.id, action.outcome, decisions)), true);
+  };
+  const footButton = (action: PlanFootAction, primary: boolean) => (
+    <button
+      type="button"
+      className={primary ? 'ib-btn ib-pri' : 'ib-btn ib-ghost'}
+      disabled={busy}
+      onClick={() => run(action)}
+      {...(action.kind === 'change' ? { 'data-plan-change': '' } : { [action.outcome === 'start' ? 'data-plan-start' : action.outcome === 'start_anyway' ? 'data-plan-start-anyway' : 'data-plan-send-back']: '' })}
+    >
+      {action.label}
+    </button>
+  );
   // Long plans fold (planFoldOf): the steps open one by one, or all at once from the band.
   const fold = useMemo(() => planFoldOf(plan), [plan]);
   const foldable = fold.steps.flatMap((s, i) => (fold.folds && s.foldable ? [i] : []));
@@ -145,28 +172,28 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
         summaryProps={{ 'data-plan-summary': '' }}
         bandEnd={bandEnd}
         foot={
-          foot === 'start' ? (
-            <div className="ib-sp-foot ib-pc-foot annotation-exclude" data-plan-foot="start">
-              <span className="ib-pc-hint">Select words in a step to comment on it</span>
-              <button type="button" className="ib-btn ib-ghost" disabled={busy} onClick={() => share!.change(message)} data-plan-change="">
-                Change something
-              </button>
-              <button type="button" className="ib-btn ib-pri" disabled={busy} onClick={() => void press(() => share!.start(message.id), true)} data-plan-start="">
-                Start
-              </button>
-            </div>
-          ) : foot === 'send_back' ? (
-            <div className="ib-sp-foot ib-pc-foot annotation-exclude" data-plan-foot="send_back">
-              <span className="ib-pc-hint ib-pc-where" data-plan-comments="">
-                <Icon name="comment" size={14} />
-                <span className="ib-pc-where-w">{planCommentWords(places, fullId, nameOf)}</span>
-              </span>
-              <button type="button" className="ib-btn ib-ghost" disabled={busy} onClick={() => void press(() => share!.sendWith(message.id, 'start_anyway'), true)} data-plan-start-anyway="">
-                Start anyway
-              </button>
-              <button type="button" className="ib-btn ib-pri" disabled={busy} onClick={() => void press(() => share!.sendWith(message.id, 'send_back'), true)} data-plan-send-back="">
-                {`Send back ${places.total} ${places.total === 1 ? 'comment' : 'comments'}`}
-              </button>
+          foot === 'start' || foot === 'send_back' || foot === 'changed' ? (
+            <div className="ib-sp-foot ib-pc-foot annotation-exclude" data-plan-foot={foot}>
+              {foot === 'start' ? (
+                <span className="ib-pc-hint">Select words in a step to comment on it</span>
+              ) : (
+                <span className="ib-pc-hint ib-pc-where">
+                  {places.total > 0 && (
+                    <span className="ib-pc-where-i" data-plan-comments="">
+                      <Icon name="comment" size={14} />
+                      <span className="ib-pc-where-w">{planCommentWords(places, fullId, nameOf, (plan.decisions ?? []).map((d) => d.title))}</span>
+                    </span>
+                  )}
+                  {changes.length > 0 && (
+                    <span className="ib-pc-where-i ib-pd-where" data-plan-changes="">
+                      <Icon name="swap" size={14} />
+                      <span className="ib-pc-where-w">{planChangeWords(changes)}</span>
+                    </span>
+                  )}
+                </span>
+              )}
+              {footButton(actions.quiet, false)}
+              {footButton(actions.primary, true)}
             </div>
           ) : foot === 'waiting_version' ? (
             <div className="ib-sp-foot ib-pc-foot ib-pc-quiet annotation-exclude" data-plan-foot="waiting">
@@ -175,8 +202,23 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
           ) : null
         }
       >
+        <PlanGoal plan={plan} />
         {files.length > 0 && <PlanTiles files={files} fullId={fullId} counts={places.files} openId={share?.openId ?? null} onOpen={share?.open} />}
+        {/* Decision blocks with no single pick, and no decision to list them under: as written, above the steps. */}
+        {!plan.decisions && plan.decisions_text && (
+          <div className="ib-pc-after ib-pd-text" data-plan-decisions-text="">
+            <StepDetail markdown={plan.decisions_text} />
+          </div>
+        )}
         <ol className="ib-pc-steps" data-plan-progress={progress ? '' : undefined}>
+          {plan.decisions && (
+            <>
+              <DecisionsLine count={plan.decisions.length} changed={changes.length} comments={places.decisions.reduce((a, b) => a + b, 0)} listed={dfold.listed} onToggle={dfold.toggle} />
+              {dfold.listed && (
+                <DecisionRows plan={plan} switches={switches} onSwitch={answerable ? drafts.set : undefined} counts={places.decisions} open={dfold.open} onToggle={dfold.toggleRow} renderText={(markdown) => <StepDetail markdown={markdown} />} />
+              )}
+            </>
+          )}
           {plan.steps.flatMap((step, i) => {
             const folds = fold.folds && fold.steps[i]!.foldable;
             const open = !folds || openSteps.has(i);

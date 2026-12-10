@@ -5,7 +5,7 @@
  *   Send back or Start went without the plan's answer (the agent never told not to start, the card still waiting);
  * - another agent wrote after it: comments only on the full plan's file went to that other agent, and the plan's
  *   agent got nothing;
- * - the person's own bubble after Start reading the agent's lead line ("The person started your plan (message …");
+ * - the person's own bubble after Start reading the agent's lead line ("The person approved your plan (message …");
  * - a title's **bold** drawn with its asterisks, steps past the 12th dropped with no word, and a long file name cut
  *   to its last few letters instead of its start and its extension.
  *
@@ -144,7 +144,7 @@ test.skipIf(!hasDom)('another agent wrote after the plan: comments only on the f
 });
 
 test.skipIf(!hasDom)("the person's own reply after Start reads what they did, never the agent's lead line", async () => {
-  const lead = `The person started your plan (message ${PLAN_ID}, version 1): go ahead. Its 3 steps are now this thread's checklist: update them as you work.`;
+  const lead = `The person approved your plan (message ${PLAN_ID}, version 1): start now. Its 3 steps are now this thread's checklist: update them as you work.`;
   // As the store writes it: the lead first, and the words the person typed kept apart (`own_words`, drawn as theirs).
   const started = { message_id: PLAN_ID, outcome: 'start', version: 1, comments: 0, checklist: true, at: AT } as const;
   const reply = msg(REPLY_ID, `${lead}\n\nStart with the table.`, { kind: 'person' }, { reply_to: PLAN_ID, plan_result: started, own_words: 'Start with the table.' });

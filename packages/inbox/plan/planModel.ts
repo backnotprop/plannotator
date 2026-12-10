@@ -5,6 +5,7 @@
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { INBOX_PLAN_NEEDS_YOU_RE, inboxPlanChecklistLine, parseInboxPlanBlock, type InboxPlanState, type ParsedInboxPlan } from '@plannotator/core/inbox-actions';
 import { INBOX_STEP_TEXT_MAX, type InboxStepStatus } from '@plannotator/core/inbox-types';
+import { planDecisionInLine } from './planDecisionsModel';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -47,15 +48,21 @@ export interface PlanCommentPlaces {
   files: Map<string, number>;
   /** By step, 0-based. */
   steps: number[];
-  /** On the plan's other words (the summary, or words not found in a step). */
+  /** By key decision, 0-based (words in no step but in a decision). */
+  decisions: number[];
+  /** On the plan's other words (the summary, the goal, or words not found in a step or a decision). */
   other: number;
 }
+
+/** A decision's words as drawn, for finding which one a comment's words are in. */
+const decisionText = (d: NonNullable<ParsedInboxPlan['decisions']>[number]) => [d.title, ...d.options.flatMap((o) => [o.label, o.note ?? '']), d.why ?? '', d.cost ?? ''].join(' ');
 
 const flat = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
 /** The comments on the plan's message and its files that wait for a Send (not sent, not removed), by place. */
 export function planCommentPlaces(input: { messageId: string; plan: ParsedInboxPlan; fileIds: readonly string[]; records: readonly InboxAnnotationRecord[] }): PlanCommentPlaces {
-  const out: PlanCommentPlaces = { total: 0, files: new Map(), steps: input.plan.steps.map(() => 0), other: 0 };
+  const decisions = (input.plan.decisions ?? []).map((d) => flat(decisionText(d)));
+  const out: PlanCommentPlaces = { total: 0, files: new Map(), steps: input.plan.steps.map(() => 0), decisions: decisions.map(() => 0), other: 0 };
   // The title as drawn (its code and emphasis marks are not in the words a selection takes).
   const steps = input.plan.steps.map((s) => flat(`${inboxPlanChecklistLine(s.title, Number.MAX_SAFE_INTEGER)} ${s.detail ?? ''}`));
   for (const record of input.records) {
@@ -63,7 +70,9 @@ export function planCommentPlaces(input: { messageId: string; plan: ParsedInboxP
     if (record.message && record.message_id === input.messageId) {
       const words = flat(String((record.annotation as { originalText?: unknown }).originalText ?? ''));
       const at = words === '' ? -1 : steps.findIndex((step) => step.includes(words));
+      const inDecision = at >= 0 || words === '' ? -1 : decisions.findIndex((d) => d.includes(words));
       if (at >= 0) out.steps[at]! += 1;
+      else if (inDecision >= 0) out.decisions[inDecision]! += 1;
       else out.other += 1;
       out.total += 1;
     } else if (input.fileIds.includes(record.attachment_id)) {
@@ -75,23 +84,28 @@ export function planCommentPlaces(input: { messageId: string; plan: ParsedInboxP
 }
 
 /** The foot's left line while comments wait: "2 on the full plan · 1 on step 3 · 1 on import-times.png". */
-export function planCommentWords(places: PlanCommentPlaces, fullId: string | null, nameOf: (id: string) => string): string {
+export function planCommentWords(places: PlanCommentPlaces, fullId: string | null, nameOf: (id: string) => string, decisionTitles: readonly string[] = []): string {
   const parts: string[] = [];
   if (fullId && places.files.get(fullId)) parts.push(`${places.files.get(fullId)} on the full plan`);
+  // The decisions sit above the steps on the card: their comments are named first, by the decision ("1 on chunk size").
+  places.decisions.forEach((n, i) => n > 0 && parts.push(`${n} on ${planDecisionInLine(decisionTitles[i] ?? 'a key decision')}`));
   places.steps.forEach((n, i) => n > 0 && parts.push(`${n} on step ${i + 1}`));
   for (const [id, n] of places.files) if (id !== fullId) parts.push(`${n} on ${nameOf(id)}`);
   if (places.other > 0) parts.push(`${places.other} on the plan`);
   return parts.join(' · ');
 }
 
-/** Which foot the card draws: the plan waiting with no comments (a), with comments (b), sent back (c), none once started (d) or replaced. */
-export type PlanFoot = 'start' | 'send_back' | 'waiting_version' | null;
+/**
+ * Which foot the card draws: the plan waiting with nothing on it (a), with comments (b), with key decisions switched
+ * and no comment (`changed`), sent back (c), none once started (d) or replaced. Its buttons: planFootActions.
+ */
+export type PlanFoot = 'start' | 'send_back' | 'changed' | 'waiting_version' | null;
 
-export function planFootOf(state: InboxPlanState, comments: number, live: boolean, replaced = false): PlanFoot {
+export function planFootOf(state: InboxPlanState, comments: number, live: boolean, replaced = false, changes = 0): PlanFoot {
   if (replaced) return null;
   if (state.state === 'sent_back') return 'waiting_version';
   if (state.state !== 'open' || !live) return null;
-  return comments > 0 ? 'send_back' : 'start';
+  return comments > 0 ? 'send_back' : changes > 0 ? 'changed' : 'start';
 }
 
 /** A thread checklist as the card's progress reads it (core inbox-steps `InboxSteps`). */
