@@ -22,6 +22,7 @@ export const INBOX_TOOL_ACTIONS = [
   'resolve_message',
   'snooze_thread',
   'rename_thread',
+  'add_rule',
   'thread_pulls',
   'submit_guide',
   'get_guide_brief',
@@ -592,7 +593,7 @@ function wakeSteps(value: unknown): { done: number; total: number; doing: string
  * Routines on, its line would pass Claude Code's 2,048 and cut off the
  * `--help` line; `plannotator routine --help` says the rest.
  */
-export const INBOX_AGENT_ACTIONS_NO_LINE: readonly string[] = ['snooze_thread', 'rename_thread', 'thread_pulls', 'routine']
+export const INBOX_AGENT_ACTIONS_NO_LINE: readonly string[] = ['snooze_thread', 'rename_thread', 'add_rule', 'thread_pulls', 'routine']
 
 /**
  * Before saying something was never discussed (approved 2026-11-15): the MCP search tool's description and --help's

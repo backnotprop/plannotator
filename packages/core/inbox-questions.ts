@@ -513,6 +513,7 @@ export function toInboxQuestion(record: InboxQuestionRecord, threadResolved: boo
         }
       : {}),
     ...(record.attachment ? { attachment: { ...record.attachment } } : {}),
+    ...(record.dont_ask ? { dont_ask: { ...record.dont_ask, rule: record.dont_ask.rule ? { ...record.dont_ask.rule, slots: [...record.dont_ask.rule.slots] } : null } } : {}),
   };
 }
 
@@ -1271,4 +1272,24 @@ function pictureWords(input: string): string {
     .replace(/<img\b[^>]*>/gi, (tag) => /\balt\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1] ?? "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// ─────────────────────── "Don't ask again" (InboxDontAsk) ───────────────────────
+
+/** A rule as one line: line breaks and runs of spaces folded, trimmed. */
+export function inboxRuleLine(text: string): string {
+  return text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Whether an answer is one a rule can be made from: a pick, an Other answer or a text answer (never a skip). */
+export function inboxDontAskAnswered(answer: QuestionAnswer | null | undefined): boolean {
+  if (!answer || answer.skipped) return false;
+  return answer.selected.length > 0 || !!answer.other?.trim() || !!answer.text?.trim();
+}
+
+/** The rule the person's "Write it yourself" starts from: `"<question>" <answer>. Don't ask this again.` */
+export function inboxDontAskDraft(prompt: string, answer: QuestionAnswer | null | undefined): string {
+  const said = [...(answer?.selected ?? []), answer?.other?.trim() ?? "", answer?.text?.trim() ?? ""].filter((part) => part !== "").join(", ");
+  const words = said.replace(/[.\s]+$/, "");
+  return inboxRuleLine(`"${prompt}" ${words ? `${words}. ` : ""}Don't ask this again.`);
 }

@@ -2919,6 +2919,77 @@
       "additionalProperties": true,
       "x-source": "packages/shared/inbox/devices.ts"
     },
+    "InboxDontAsk": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "reply_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "by": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "person"
+                  ],
+                  "x-open": true
+                },
+                "at": {
+                  "type": "string"
+                },
+                "slots": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "claude-code",
+                      "opencode",
+                      "pi",
+                      "shared"
+                    ],
+                    "x-open": true
+                  }
+                }
+              },
+              "required": [
+                "text",
+                "by",
+                "at",
+                "slots"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "at",
+        "reply_id",
+        "rule"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxDoorHealth": {
       "type": "object",
       "properties": {
@@ -6054,6 +6125,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/InboxQuestionAttachment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dont_ask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxDontAsk"
             },
             {
               "type": "null"

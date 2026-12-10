@@ -17,6 +17,7 @@ import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
 import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
+import { DontAskCards } from '../components/DontAsk';
 
 /**
  * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
@@ -89,7 +90,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   const questions = message.questions ?? [];
   const at = (key: string) => questions.findIndex((q) => q.key === key);
   return (
-    <>
+    <DontAskCards message={message} on={isAgent && !d.movedThread}>
       {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
       <MessageBody
         message={message}
@@ -156,6 +157,6 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
             : undefined
         }
       />
-    </>
+    </DontAskCards>
   );
 }

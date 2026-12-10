@@ -1,0 +1,15 @@
+/* "Don't ask again" (DontAsk.tsx): Skip's twin in the card's foot, and the rule's one quiet line under it. */
+.ib-da-b { padding: 3px 7px; border-radius: 5px; font-size: 12px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; }
+.ib-da-b[aria-pressed="true"] { color: var(--foreground); }
+@media (hover: hover) { .ib-da-b:hover { background: var(--muted); color: var(--foreground); } }
+.ib-da-b:disabled { opacity: 0.6; }
+.ib-da-added { display: inline-flex; align-items: center; gap: 2px; padding-left: 7px; font-size: 12px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; }
+.ib-da-undo { color: var(--foreground); font-weight: 500; }
+.ib-da-rule { display: block; width: 100%; margin-top: 2px; padding: 0 7px; text-align: start; font-size: 12px; line-height: 16px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-da-rule[data-open] { white-space: normal; overflow-wrap: anywhere; }
+.ib-da-err { margin: 2px 0 0; padding: 0 7px; font-size: 12px; line-height: 16px; color: var(--destructive); }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-da-b { min-height: 44px; padding-left: 10px; padding-right: 10px; font-size: var(--ib-fs-14, 14px); }
+  .pn-inbox .ib-da-added { font-size: var(--ib-fs-14, 14px); }
+  .pn-inbox .ib-da-rule { font-size: var(--ib-fs-13, 13px); line-height: 18px; }
+}

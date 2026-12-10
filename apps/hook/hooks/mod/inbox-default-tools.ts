@@ -350,6 +350,37 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
     }
   },
   {
+    "name": "add_rule",
+    "description": "Only when the person's reply asks for it: save one short rule to their rules for every agent.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "One line, in your words."
+        },
+        "reply_to": {
+          "type": "string",
+          "description": "The id of the person's reply that asked for it."
+        },
+        "agent_session": {
+          "description": "Session id (filled by the connection).",
+          "type": "string"
+        },
+        "agent_host": {
+          "description": "Agent host (filled by the connection).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "reply_to"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "thread_pulls",
     "description": "A thread's pull/merge requests: `add`, `remove`, or neither to list them with live state and who added each. The thread's agent owns the list; the person can change it too.",
     "inputSchema": {
