@@ -245,8 +245,8 @@ import { capabilityRoute, type InboxCapabilityContext } from "./inbox-capability
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute } from "./inbox-swarm-route";
 import { inboxSwarmContext } from "./inbox-swarm-context";
 import { swarmWakeOf } from "./inbox-swarm-wake";
-import { startSwarm, swarmWire } from "@plannotator/shared/inbox/swarm";
-import { inboxMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
+import { swarmWire } from "@plannotator/shared/inbox/swarm";
+import { swarmOnWrite } from "./inbox-swarm-on-write";
 import { createInboxScheduled, INBOX_SCHEDULED_ERROR_STATUS, INBOX_SCHEDULED_OFF_TEXT, type InboxScheduled } from "./inbox-scheduled";
 import { createRoutineGrants, sendRecipients } from "./inbox-routine-grants";
 import { scheduledRoute, scheduledSwitch } from "./inbox-scheduled-routes";
@@ -6050,17 +6050,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (line.kind !== "message" || (line.record.author.kind !== "person" && !store.isGhostSay(line.record))) return;
     const record = line.record;
     queueMicrotask(() => farTags.onPersonMessage(record));
-    // Swarm: a person's message whose skills block names `/swarm` starts the swarm of its thread (swarm-start.ts),
-    // once, when it is written (a later rewrite of it never turns a swarm the person turned off back on).
-    if (line.at === record.created_at && swarmOn() && inboxMessageStartsSwarm(record) && !store.swarmOf(record.thread_id)) {
-      queueMicrotask(() => {
-        try {
-          startSwarm(store, record.thread_id);
-        } catch (error) {
-          process.stderr.write(`Inbox: the swarm of ${record.thread_id} did not start (${error instanceof Error ? error.message : String(error)})\n`);
-        }
-      });
-    }
+    // Swarm: a person's message naming `/swarm` starts its thread's swarm, once, when written (inbox-swarm-on-write.ts).
+    swarmOnWrite(store, swarmOn, { at: line.at, record });
   });
   const tagsRoute = createInboxTagsRoute({
     store,

@@ -6,7 +6,7 @@
  * (components/Thread.tsx) draws what these decide.
  */
 
-import { isInboxActionReport, isInboxNote, isInboxRunDivider, type InboxMessageWire, type InboxQuestion, type InboxThread } from './inbox-types';
+import { isInboxActionReport, isInboxAssistantRelay, isInboxNote, isInboxRunDivider, type InboxMessageWire, type InboxQuestion, type InboxThread } from './inbox-types';
 import { QUESTION_ANSWERS_HEADING, type QuestionAnswer } from './question-block';
 import { INBOX_STILL_OPEN_LINE, inboxQuestionWaitsForList, sliceText } from './inbox-questions';
 import { withoutInboxSkillsBlock } from './skill-reference-block';
@@ -32,9 +32,12 @@ export function lookBoundary(thread: InboxThread): number | null {
   return seen;
 }
 
-/** A thread's last message with the Inbox's own notes read past (the one a reply's line sits on). */
+/**
+ * A thread's last message with the Inbox's own notes read past (the one a reply's line sits on). The person's
+ * assistant's words passed on to the thread's agent are not read past: they carry their own delivery line.
+ */
 export function lastNonNote(messages: readonly InboxMessageWire[]): InboxMessageWire | undefined {
-  for (let i = messages.length - 1; i >= 0; i--) if (!isInboxNote(messages[i]!)) return messages[i];
+  for (let i = messages.length - 1; i >= 0; i--) if (!isInboxNote(messages[i]!) || isInboxAssistantRelay(messages[i]!)) return messages[i];
   return undefined;
 }
 
