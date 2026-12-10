@@ -56,6 +56,24 @@ test.skipIf(!hasDom)('the settings of an app Composio says is not connected say 
   expect(document.body.textContent).not.toContain(W.appConnected('Linear'));
 });
 
+test.skipIf(!hasDom)('the settings ask past the server’s cache, once: an app disconnected since is not “Connected”', async () => {
+  server.records = [LINEAR];
+  server.linear = false;
+  // The server's cached answer (hours old) still says connected; only a fresh read says what Composio says now.
+  const live = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (/\/composio\/toolkits\?/.test(path) && !path.includes('fresh=1')) {
+      server.calls.push({ path, method: 'GET', body: null });
+      return Response.json({ toolkits: [{ slug: 'linear', name: 'Linear', connected: true }], error: null, error_code: null });
+    }
+    return live(input, init);
+  }) as typeof fetch;
+  await openSettings('sch_lin');
+  expect($('[data-super-app-line]')?.getAttribute('data-super-app-line')).toBe('not-connected');
+  expect(server.calls.filter((c) => /\/composio\/toolkits\?/.test(c.path)).map((c) => new URL(c.path, 'http://x').searchParams.get('fresh'))).toEqual(['1']);
+});
+
 test.skipIf(!hasDom)('the settings say nothing of the connection while Composio’s answer does not name the app', async () => {
   server.records = [LINEAR];
   server.linear = null;

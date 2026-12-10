@@ -603,7 +603,7 @@ export function createInboxSuperThreads(deps: {
   /** A super thread's counts as every read and `super-counts` send them: the ledger's, and the events over the hourly cap. */
   const countsOf = (id: string): InboxSuperCountEntry => ({ ...ledger.counts(id), capped: curatorEngine.capped(id) });
 
-  const parseStringList =(raw: unknown, field: string, maxItems: number, maxLen = 80): string[] | undefined => {
+  const parseStringList = (raw: unknown, field: string, maxItems: number, maxLen = 80): string[] | undefined => {
     if (raw === undefined) return undefined;
     if (!Array.isArray(raw) || !raw.every((item) => typeof item === "string")) {
       throw new InboxError("validation_error", `${field}: list of strings.`, { field: "triggers" });

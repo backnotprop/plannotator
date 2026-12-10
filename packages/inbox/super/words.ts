@@ -156,6 +156,7 @@ export const SUPER_WORDS = {
   today: (n: string) => `${n} today`,
   settings: 'Settings',
   settingsOf: (name: string) => `${name} settings`,
+  nothingYet: (name: string) => `Nothing from ${name} yet`,
   pauseOf: (name: string) => `Pause ${name}`,
   turnOnOf: (name: string) => `Turn on ${name}`,
   groupLabel: 'Super threads',

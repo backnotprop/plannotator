@@ -113,6 +113,8 @@ function CuratedLineOf({ record }: { record: SuperRecord }) {
   const name = useReaderName(record);
   const [failed, setFailed] = useState(false);
   const [asking, setAsking] = useState(false);
+  // A failure is about the events held then: once the held count changes (drained, or held again later), it is gone.
+  useEffect(() => setFailed(false), [counts.capped]);
   const pick = readerPickOf(record);
   if (state.state !== 'ok') {
     const words = state.state === 'ended' ? W.readerEnded : W.readerCantStart(inboxLaunchNotReadyWords({ agent: readerName(record), code: state.code ?? 'unknown', machine: null }).line);

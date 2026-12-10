@@ -9,9 +9,9 @@ import { inboxUrl } from '../inboxUrl';
 
 const enc = encodeURIComponent;
 
-/** The apps, connected first (`q`: "Any app"'s search, by name). */
-export const readComposioApps = async (limit = 6, q = ''): Promise<InboxComposioToolkit[]> => {
-  const query = new URLSearchParams({ limit: String(limit), ...(q.trim() ? { q: q.trim() } : {}) });
+/** The apps, connected first (`q`: "Any app"'s search, by name; `fresh`: past the server's cache, as Composio says now). */
+export const readComposioApps = async (limit = 6, q = '', fresh = false): Promise<InboxComposioToolkit[]> => {
+  const query = new URLSearchParams({ limit: String(limit), ...(q.trim() ? { q: q.trim() } : {}), ...(fresh ? { fresh: '1' } : {}) });
   const answer = await get<{ toolkits?: InboxComposioToolkit[] }>(inboxUrl(`/super/sources/composio/toolkits?${query}`));
   return Array.isArray(answer.toolkits) ? answer.toolkits : [];
 };

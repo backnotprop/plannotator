@@ -21,7 +21,7 @@ const { SuperTopLine } = (hasDom ? await import('./SuperTopLine') : {}) as typeo
 const { openQuietEntry } = (hasDom ? await import('./quietList') : {}) as typeof import('./quietList');
 const { SUPER_WORDS: W } = (hasDom ? await import('./words') : {}) as typeof import('./words');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
-const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
+const { resetSuperStoreForTests, superCountsFrame } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
 const { setCurateServerForTests } = (hasDom ? await import('./curateApi') : {}) as typeof import('./curateApi');
 const { setSessionLabels } = (hasDom ? await import('../sessionLabels') : {}) as typeof import('../sessionLabels');
 const { readRoute } = (hasDom ? await import('../app/route') : {}) as typeof import('../app/route');
@@ -115,6 +115,19 @@ test.skipIf(!hasDom)('a failed Read them now says so, and its button stays to tr
   expect($('[data-super-curated-state="waiting"]')?.textContent).toContain("Couldn't start that. Try again.");
   expect($<HTMLButtonElement>('[data-super-read-now]')?.disabled).toBe(false);
   expect(document.body.textContent).not.toContain('could not read it');
+});
+
+test.skipIf(!hasDom)('a failed Read them now is forgotten once the held events drain: the cap holding events later says only how many wait', async () => {
+  counts = { ...counts, waiting: 2, capped: 2 };
+  readNow = fails;
+  await draw();
+  await click($('[data-super-read-now]'));
+  const frame = (capped: number) => act(() => superCountsFrame(JSON.stringify({ counts: { sch_cur: { ...counts, capped } } })));
+  frame(0);
+  expect($('[data-super-curated-state]')).toBeNull();
+  frame(3);
+  expect($('[data-super-curated-state="waiting"]')?.textContent).toContain('3 events wait for Claude Code');
+  expect(document.body.textContent).not.toContain("Couldn't start that.");
 });
 
 test.skipIf(!hasDom)('a first read of the quiet list that fails says so, and Try again reads it', async () => {
