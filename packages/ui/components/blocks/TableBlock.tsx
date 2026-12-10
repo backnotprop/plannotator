@@ -150,7 +150,8 @@ export const TableBlock: React.FC<TableBlockProps> = ({
         <thead {...look.thead}>
           <tr {...look.headRow}>
             {headers.map((header, i) => (
-              <th key={i} {...look.th(i)}>
+              // Each cell reads in its own direction (Hebrew or Arabic from the right); the columns keep their order.
+              <th key={i} dir="auto" {...look.th(i)}>
                 <InlineMarkdown
                   imageBaseDir={imageBaseDir}
                   onImageClick={onImageClick}
@@ -169,7 +170,7 @@ export const TableBlock: React.FC<TableBlockProps> = ({
           {rows.map((row, rowIdx) => (
             <tr key={rowIdx} {...look.row}>
               {row.map((cell, cellIdx) => (
-                <td key={cellIdx} {...look.td(cellIdx, cell)}>
+                <td key={cellIdx} dir="auto" {...look.td(cellIdx, cell)}>
                   <InlineMarkdown
                     imageBaseDir={imageBaseDir}
                     onImageClick={onImageClick}

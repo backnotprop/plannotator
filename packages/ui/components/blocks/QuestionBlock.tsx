@@ -1003,11 +1003,12 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </span>
       </div>
 
-      <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" data-question-part="prompt">
+      {/* The card's words take their own direction (`dir="auto"`: Hebrew or Arabic from the right); its frame does not. */}
+      <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
         {inline(question.prompt)}
       </p>
       {question.stakes && (
-        <p id={stakesId} className="m-0 mt-1 text-[13px] font-medium leading-[1.45] text-foreground/90" data-question-part="stakes">
+        <p id={stakesId} className="m-0 mt-1 text-[13px] font-medium leading-[1.45] text-foreground/90" dir="auto" data-question-part="stakes">
           {inline(question.stakes)}
         </p>
       )}
@@ -1097,6 +1098,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
               skipped && 'opacity-55',
             )}
             aria-labelledby={promptId}
+            dir="auto"
             placeholder={readOnly ? '' : 'Type your answer…'}
             value={answer?.text ?? ''}
             onChange={(e) => setText(e.target.value)}
@@ -1175,7 +1177,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                       disabled={readOnly}
                       aria-describedby={hasChange ? choiceChangeId(choiceIndex) : undefined}
                     />
-                    <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
+                    <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" dir="auto" data-question-part="choice">
                       <span className="font-[550]">{inline(choice.label)}</span>
                       {choice.image && pictureChoices && pictureHeldTitle(choice.image.src) !== null && <> {heldPlaceholder(choice.image.src, choice.image.alt === choice.label ? '' : choice.image.alt, choice.label)}</>}
                       {choice.description && (
@@ -1218,7 +1220,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   data-question-control=""
                   disabled={readOnly}
                 />
-                <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" data-question-part="choice">
+                <span className="min-w-0 flex-1 select-text text-[13.5px] leading-[1.45] text-foreground" dir="auto" data-question-part="choice">
                   <span className="font-[550]">{inline(question.suggestedText!)}</span>
                   {' '}<Tag tone="rec">Recommended</Tag>
                 </span>
@@ -1257,6 +1259,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   }}
                   onBlur={() => setOtherFocused(false)}
                   disabled={readOnly}
+                  dir="auto"
                   placeholder={readOnly ? '' : 'Other…'}
                   aria-label={number > 0 ? `Other answer to question ${number}` : 'Other answer'}
                   data-question-other=""
@@ -1275,8 +1278,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       )}
 
       {question.why && (
-        <p className="m-0 mt-2 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-part="why">
-          <span className="font-semibold text-foreground/85">
+        // The reason's own words set the direction: the "Why" label has a `dir` of its own, which keeps it out.
+        <p className="m-0 mt-2 text-[12.5px] leading-[1.45] text-muted-foreground" dir="auto" data-question-part="why">
+          <span className="font-semibold text-foreground/85" dir="auto">
             {recommendedLabels.length > 0 ? <>Why {recommendedLabels.map((label, i) => <React.Fragment key={label}>{i > 0 ? ', ' : ''}{inline(label)}</React.Fragment>)}:</> : 'Why:'}
           </span>{' '}
           {inline(question.why)}
@@ -1350,6 +1354,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             ref={noteRef}
             className="annotation-exclude block min-h-[54px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring"
             aria-labelledby={noteLabelId}
+            dir="auto"
             placeholder="Context for the agent…"
             value={answer?.note ?? ''}
             onChange={(e) => setNote(e.target.value)}

@@ -1225,3 +1225,4 @@ packages/inbox/phoneFootOneRow.test.tsx
 packages/ui/hoverInstant.test.tsx
 packages/inbox/hoverInstant.test.tsx
 packages/inbox/phoneMenuSheet.test.tsx
+packages/ui/components/rtlText.test.tsx
