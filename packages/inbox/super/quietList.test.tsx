@@ -267,7 +267,7 @@ test.skipIf(!hasDom)('the top line names who reads each event, and says nothing 
   expect(bare).not.toContain(W.everyEvent);
 });
 
-test.skipIf(!hasDom)('the brought line shows under an event the agent brought, and never on one that came as it is', async () => {
+test.skipIf(!hasDom)('the brought line names who brought an event without repeating its reason, and never shows on one that came as it is', async () => {
   adoptSuperOn(true);
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -285,6 +285,7 @@ test.skipIf(!hasDom)('the brought line shows under an event the agent brought, a
   );
   const line = $('[data-super-brought]')?.textContent ?? '';
   expect(line).toContain('Claude Code');
-  expect(line).toContain('Money is owed.');
+  // The server's message body already ends with the reason (inbox-super-curated-body.ts): the line never repeats it.
+  expect(line).not.toContain('Money is owed.');
   expect($('[data-plain] [data-super-brought]')).toBeNull();
 });

@@ -7,8 +7,9 @@ export const SUPER_WORDS = {
   newTitle: 'New super thread',
   aboutLabel: 'What is a super thread?',
   about: 'A super thread watches an app like GitHub or Slack and brings what happens there into your Inbox as threads.',
-  // The two modes, two cards on the first step and the Mode row's menu. Only Event per thread is built: the server
-  // refuses `reach: needs_me` (422), so An agent curates is shown and can never be picked.
+  // The two modes, two cards on the first step and the Mode row's menu. An agent curates is pickable while the server
+  // lists `needs_me` in `modes` (curateApi.ts); an older server leaves it out, and the card shows, disabled, with
+  // modeAgentWhat.
   modeEvery: 'Event per thread',
   modeEveryWhat: 'Each event lands in your Inbox as it is. No AI, so it can be a lot.',
   modeAgent: 'An agent curates',

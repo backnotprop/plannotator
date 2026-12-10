@@ -1172,6 +1172,7 @@ packages/inbox/super/superWindow.test.tsx
 packages/inbox/super/newSuperThread.test.tsx
 packages/inbox/super/superFilterLoad.test.tsx
 packages/inbox/super/agentCurates.test.tsx
+packages/inbox/super/agentCuratesSave.test.tsx
 packages/inbox/super/quietList.test.tsx
 packages/inbox/super/appLogo.test.tsx
 packages/inbox/compose/threadNameChipHold.test.tsx
