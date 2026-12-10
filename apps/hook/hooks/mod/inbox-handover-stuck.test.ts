@@ -1,0 +1,206 @@
+/**
+ * One reply's hand-over never blocks every later one, and a reply that cannot be claimed is not retried silently
+ * for ever (inbox-handover-watch.ts). Seen live: a person's reply sat "Sending to Claude Code…" for 36 minutes at an
+ * idle session, with nothing in any log. The failures these catch: a `$.prompt.submit` that never settles keeps
+ * every later reply waiting; a claim that fails every tick says nothing to anyone. A memory host, no Inbox.
+ */
+import { describe, expect, test } from 'bun:test'
+import { InboxLink, inboxRegistryPathOf, inboxSessionDirOf } from './inbox'
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_UNDELIVERABLE_POLL_FIELD, type InboxReplyCommand } from './inbox-contract'
+import { INBOX_HANDOVER_LOG } from './inbox-handover-watch'
+import { fakeHost, type FakeHost } from './testing/fake-host'
+
+const DATA = '/data'
+const SESSION = 'sess-1'
+const DIR = inboxSessionDirOf(DATA, SESSION)
+const REGISTRY = JSON.stringify({ v: 1, pid: 1, port: 4100, token: 't'.repeat(40), serverSession: 'srv', url: 'http://127.0.0.1:4100' })
+const reply = (id: string, body: string): InboxReplyCommand =>
+  ({ type: 'reply', id, thread_id: 'msg_thread1', reply_to: 'msg_ask1', subject: 'Runner', body, url: 'http://127.0.0.1:4100/#thread=msg_thread1' }) as InboxReplyCommand
+const FIRST = reply('msg_first', 'Use the ARM runner.')
+const SECOND = reply('msg_second', 'And pin the image.')
+// A reply with an upload and open questions, as the Inbox words it for the agent (`inboxBodyForAgent`).
+const WITH_FILE = reply(
+  'msg_file',
+  'Okay, these may help you I think.\n\nAttached: logs.zip (/data/inbox/attachments/msg_file/logs.zip)\n\nNo new answers in this reply; 2 questions are still open in this thread.',
+)
+
+async function ticks(host: FakeHost, n: number) {
+  for (let i = 0; i < n; i += 1) {
+    host.clock += 1_000
+    await host.tick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+}
+
+/** A session whose Inbox hands out `waiting` until each is acknowledged. */
+function world(waiting: InboxReplyCommand[], options: { busy?: () => boolean; instanceId?: string; host?: FakeHost } = {}) {
+  const host = options.host ?? fakeHost()
+  host.files.set(inboxRegistryPathOf(DATA), REGISTRY)
+  const polls: Record<string, unknown>[] = []
+  const delivered: string[] = []
+  const left = [...waiting]
+  host.onFetch = (url, body) => {
+    const record = body as Record<string, unknown>
+    if (url.endsWith(INBOX_BRIDGE_POLL_PATH)) {
+      polls.push(record)
+      return { status: 200, ok: true, text: JSON.stringify({ commands: left }) }
+    }
+    if (url.endsWith(INBOX_BRIDGE_EVENT_PATH) && record.type === 'delivered') {
+      // Recorded once, as the Inbox does (the tick may send an acknowledgement already on its way again).
+      if (!delivered.includes(record.id as string)) delivered.push(record.id as string)
+      const at = left.findIndex((command) => command.id === record.id)
+      if (at >= 0) left.splice(at, 1)
+    }
+    return { status: 200, ok: true, text: '{}' }
+  }
+  const link = new InboxLink({ host, dataDir: DATA, sessionId: SESSION, tools: [], isBusy: options.busy ?? (() => false), instanceId: options.instanceId ?? 'me' })
+  return { host, link, polls, delivered }
+}
+
+const submitted = (host: FakeHost, command: InboxReplyCommand) => host.submits.filter((text) => text.includes(command.body)).length
+
+describe('a hand-over that never lands', () => {
+  test('the first submit never settles: the second reply still goes in, the Inbox is told once, and the late landing counts once', async () => {
+    const { host, link, delivered } = world([FIRST, SECOND])
+    let land: (() => void) | null = null
+    host.submit = async (text) => {
+      host.submits.push(text)
+      // The first reply's submit hangs (until the test lets it land); every other goes in at once.
+      if (text.includes(FIRST.body) && !land) await new Promise<void>((resolve) => (land = resolve))
+    }
+    link.start()
+    await ticks(host, 5)
+    expect(submitted(host, FIRST)).toBe(1)
+    expect(host.files.has(`${DIR}/claims/${FIRST.id}/reported`)).toBe(false)
+    // Under the bound nothing moves.
+    await ticks(host, 30)
+    expect(submitted(host, SECOND)).toBe(0)
+    // Past a minute of idle: the queue moves on, and the claim says this session did not take it.
+    await ticks(host, 40)
+    expect(host.files.has(`${DIR}/claims/${FIRST.id}/reported`)).toBe(true)
+    expect(submitted(host, SECOND)).toBe(1)
+    expect(delivered).toEqual([SECOND.id])
+    // Once: the claim's `alive` stops, and the first reply is never submitted again.
+    const alive = host.files.get(`${DIR}/claims/${FIRST.id}/alive`)
+    await ticks(host, 90)
+    expect(host.files.get(`${DIR}/claims/${FIRST.id}/alive`)).toBe(alive)
+    expect(submitted(host, FIRST)).toBe(1)
+    expect(host.files.get(`${DIR}/${INBOX_HANDOVER_LOG}`)?.match(/handover_stuck/g)).toHaveLength(1)
+    // It lands after all: recorded delivered and acknowledged once, never submitted again.
+    land!()
+    await ticks(host, 3)
+    expect(host.files.has(`${DIR}/claims/${FIRST.id}/delivered`)).toBe(true)
+    expect(delivered).toEqual([SECOND.id, FIRST.id])
+    await ticks(host, 10)
+    expect(delivered).toEqual([SECOND.id, FIRST.id])
+    expect(submitted(host, FIRST)).toBe(1)
+    expect(host.files.get(`${DIR}/${INBOX_HANDOVER_LOG}`)).not.toContain(FIRST.body)
+    link.dispose()
+  })
+
+  test('busy time never counts: a submit that waits through a long turn is not given up on', async () => {
+    let busy = false
+    const { host, link, delivered } = world([FIRST], { busy: () => busy })
+    let land: (() => void) | null = null
+    host.submit = async (text) => {
+      host.submits.push(text)
+      await new Promise<void>((resolve) => (land = resolve))
+    }
+    link.start()
+    await ticks(host, 5)
+    expect(submitted(host, FIRST)).toBe(1)
+    // The person typed: a turn runs for five minutes, then ends, and the waiting prompt is taken.
+    busy = true
+    await ticks(host, 300)
+    busy = false
+    await ticks(host, 2)
+    land!()
+    await ticks(host, 3)
+    expect(host.files.has(`${DIR}/claims/${FIRST.id}/reported`)).toBe(false)
+    expect(delivered).toEqual([FIRST.id])
+    link.dispose()
+  })
+})
+
+describe('a reply that cannot be claimed', () => {
+  test('a claim refused every tick is said on the poll, with the reason, after about a minute, and logged once', async () => {
+    const { host, link, polls } = world([FIRST])
+    host.onRun = (call) => {
+      if (call.argv.includes('plannotator-inbox-claim')) throw new Error('$.process.run: this repeats a Bash call that is not allowed; serve an allowed call at tool.run')
+    }
+    link.start()
+    await ticks(host, 30)
+    expect(polls.some((poll) => poll[INBOX_UNDELIVERABLE_POLL_FIELD] !== undefined)).toBe(false)
+    await ticks(host, 45)
+    const said = polls.at(-1)?.[INBOX_UNDELIVERABLE_POLL_FIELD] as { id: string; reason: string } | undefined
+    expect(said?.id).toBe(FIRST.id)
+    expect(said?.reason).toBe('claim_failed')
+    await ticks(host, 60)
+    const log = host.files.get(`${DIR}/${INBOX_HANDOVER_LOG}`) ?? ''
+    expect(log.match(/not_claimed/g)).toHaveLength(1)
+    expect(log).toContain('reason=claim_failed')
+    expect(log).toContain('this_repeats_a_Bash_call')
+    expect(host.submits).toEqual([])
+    // The claim works again: it goes in, and the poll stops saying it.
+    host.onRun = () => undefined
+    await ticks(host, 5)
+    expect(submitted(host, FIRST)).toBe(1)
+    await ticks(host, 3)
+    expect(polls.at(-1)?.[INBOX_UNDELIVERABLE_POLL_FIELD]).toBeUndefined()
+    link.dispose()
+  })
+})
+
+describe('the usual path is unchanged', () => {
+  test('an idle session takes a reply (one with an upload too) within a few ticks and reports it delivered; nothing is logged', async () => {
+    const { host, link, delivered, polls } = world([WITH_FILE, FIRST])
+    link.start()
+    await ticks(host, 8)
+    expect(submitted(host, WITH_FILE)).toBe(1)
+    expect(submitted(host, FIRST)).toBe(1)
+    expect(delivered).toEqual([WITH_FILE.id, FIRST.id])
+    expect(host.files.has(`${DIR}/${INBOX_HANDOVER_LOG}`)).toBe(false)
+    for (const poll of polls) expect(poll[INBOX_UNDELIVERABLE_POLL_FIELD]).toBeUndefined()
+    link.dispose()
+  })
+
+  test('a reply that arrives during another plugin\'s turn goes in after that turn', async () => {
+    let busy = false
+    const { host, link, delivered } = world([], { busy: () => busy })
+    link.start()
+    await ticks(host, 3)
+    busy = true
+    link.onForeignPrompt({ originKind: 'plugin', turnId: 'turn-talk' })
+    host.onFetch = ((previous) => (url, body) => {
+      if (url.endsWith(INBOX_BRIDGE_POLL_PATH) && !delivered.includes(FIRST.id)) return { status: 200, ok: true, text: JSON.stringify({ commands: [FIRST] }) }
+      return previous(url, body)
+    })(host.onFetch)
+    await ticks(host, 20)
+    expect(host.submits).toEqual([])
+    busy = false
+    await ticks(host, 5)
+    expect(submitted(host, FIRST)).toBe(1)
+    expect(delivered).toEqual([FIRST.id])
+    link.dispose()
+  })
+})
+
+describe('two processes on one session', () => {
+  test('one delivers, the other stands down and says so', async () => {
+    const host = fakeHost()
+    const a = world([FIRST], { host, instanceId: 'proc-a' })
+    a.link.start()
+    await ticks(host, 1)
+    // The person moved to a second process on the same session: it takes the lease.
+    const b = world([FIRST], { host, instanceId: 'proc-b' })
+    b.link.start()
+    await ticks(host, 10)
+    expect(submitted(host, FIRST)).toBe(1)
+    expect(host.files.get(`${DIR}/claims/${FIRST.id}/by`)).toBe('proc-b')
+    const log = host.files.get(`${DIR}/${INBOX_HANDOVER_LOG}`) ?? ''
+    expect(log.match(/lease_lost/g)).toHaveLength(1)
+    expect(log).toContain('me=proc-a')
+    a.link.dispose()
+    b.link.dispose()
+  })
+})

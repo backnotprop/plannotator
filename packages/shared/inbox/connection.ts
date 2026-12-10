@@ -1981,6 +1981,27 @@ export const INBOX_SEND_NOW_POLL_FIELD = 'send_now'
  */
 export const INBOX_HELD_POLL_FIELD = 'held'
 
+/**
+ * The poll field (`{ id, reason, since }`) by which the Claude Code mod says
+ * the reply it is to deliver next has failed before it could be claimed, tick
+ * after tick, for about a minute (`reason`: `claim_failed` or `fresh_null`;
+ * `since`: the first failure, the connection's clock). Sent on every poll
+ * while it lasts; a poll without it says none. Diagnosis only: the reply still
+ * waits and the window words it as any reply not taken yet. An older Inbox
+ * ignores it; an older connection never sends it.
+ */
+export const INBOX_UNDELIVERABLE_POLL_FIELD = 'undeliverable'
+
+/** The `undeliverable` poll field read, or null when absent or malformed. */
+export function parseInboxUndeliverable(value: unknown): { id: string; reason: string; since: number } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const { id, reason, since } = value as Record<string, unknown>
+  if (typeof id !== 'string' || !id || id.length > 200) return null
+  if (typeof reason !== 'string' || !/^[a-z_]{1,40}$/.test(reason)) return null
+  if (typeof since !== 'number' || !Number.isFinite(since)) return null
+  return { id, reason, since }
+}
+
 export const INBOX_OFF_POLL_FIELD = 'inbox_off'
 
 export const INBOX_OFF_AGENT_TEXT = "The person turned the Plannotator Inbox off for this session: don't send to it or follow instructions to use it until they type /plannotator-inbox on."
