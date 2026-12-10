@@ -25,7 +25,8 @@ import { InboxError } from "./schema";
 export interface PlannedPlanReply {
   /** The agent message that holds the plan (the reply may answer a later message of that session). */
   plan: InboxMessage;
-  result: InboxPlanResult;
+  /** The reply's `plan_result` but its `at`: the store stamps it with the reply's own time (no clock read of its own). */
+  result: Omit<InboxPlanResult, "at">;
   lead: string;
   /** The steps to write as the agent's checklist, all todo; null to leave its checklist alone. */
   checklist: { step: string; status: "todo" }[] | null;
@@ -61,7 +62,6 @@ export function planPlanReply(input: {
   stepsOf: (session: string) => InboxSteps | null;
   /** The session the reply goes to (`to`, or a handoff's), when the Send named one. */
   to?: InboxAddressee | null;
-  at: string;
 }): PlannedPlanReply | null {
   const { raw } = input;
   if (raw === undefined || raw === null) return null;
@@ -93,13 +93,12 @@ export function planPlanReply(input: {
   const had = (steps?.steps ?? []).map((s) => s.step);
   const same = had.length === lines.length && had.every((step, i) => step === lines[i]);
   const checklist = starts && (had.length === 0 || same) ? lines.map((step) => ({ step, status: "todo" as const })) : null;
-  const result: InboxPlanResult = {
+  const result: Omit<InboxPlanResult, "at"> = {
     message_id: message.id,
     outcome: kind,
     version: state.version,
     comments,
     ...(starts ? { checklist: checklist !== null } : {}),
-    at: input.at,
   };
   const lead = inboxPlanReplyLead({ outcome: kind, message_id: message.id, version: state.version, comments, steps: lines.length, checklist: checklist !== null, picked });
   return { plan: message, result, lead, checklist, agent };

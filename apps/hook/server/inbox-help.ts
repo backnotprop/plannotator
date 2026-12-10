@@ -581,10 +581,8 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     "The first line is the action item; every other line that is not `Where:`, `Run:`, `Stopped:`, `Holds up:`, `Watching:` or `Replaces:` is the why. An action item counts like an open question in the person's list (`Stopped:` puts the thread under \"" + SECTION_LABEL("stopped") + "\"), and its key starts with `a-`.",
     "",
-    "### A plan to start",
-    "",
-    INBOX_PLAN_HELP,
-    "",
+    // A plan's Start makes its steps the agent's checklist: not while code review only, which lists no steps.
+    ...(steps ? ["### A plan to start", "", INBOX_PLAN_HELP, ""] : []),
     "### Commands the person runs, and secrets",
     "",
     INBOX_RUN_GUIDE,
