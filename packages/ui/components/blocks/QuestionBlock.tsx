@@ -17,6 +17,7 @@ import { InlineMarkdown } from '../InlineMarkdown';
 import { QuestionContext } from './QuestionContext';
 import { QuestionScenarios } from './QuestionScenarios';
 import { QuestionAssumptions, QuestionGoalLine } from './QuestionGoal';
+import { lookIsPicture, lookKindOf, QuestionLooks } from './QuestionLooks';
 import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
@@ -822,13 +823,17 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     && question.kind !== 'text'
     && pictures.some((url) => url !== null && !failedPictures.has(url));
   const recommendedLabels = question.choices.filter((c) => c.recommended).map((c) => c.label);
-  const showsUrl = question.shows?.kind === 'image' ? pictureSrc(question.shows.src) : null;
+  // A picture by its address too: `![clip](a.mp4)` is a recording, drawn as its link (QuestionLooks `lookIsPicture`).
+  const showsPicture = !!question.shows && lookIsPicture(question.shows);
+  const showsUrl = showsPicture ? pictureSrc(question.shows!.src) : null;
+  // The "Look at" list: several things, or one recording written as a picture (its row plays it, as a list row does).
+  const listLooks = !!question.looks && (question.looks.length > 1 || (question.shows?.kind === 'image' && lookKindOf(question.shows.src) === 'recording'));
   // A `Shows:` picture that failed to load is its label, as a picture tile's is.
   const showsSrc = showsUrl !== null && !failedPictures.has(showsUrl) ? showsUrl : null;
   // A held `Shows:` picture's placeholder, once: '' (a cloud agent's unsent
   // picture with no alt text) means there is nothing to show, so no Shows row.
-  const showsHeld = question.shows?.kind === 'image' && !(showsSrc && onImageClick)
-    ? heldPlaceholder(question.shows.src, question.shows.label)
+  const showsHeld = showsPicture && !(showsSrc && onImageClick)
+    ? heldPlaceholder(question.shows!.src, question.shows!.label)
     : null;
 
   // A `Decision: when answered` question the host may switch off, or (with
@@ -853,8 +858,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     : null;
   // The `Shows:` picture is the place: with a Where it opens from "See it" there (with its `Source:`), not from the chip.
   const firstWhere = change ? change.where ?? change.groups.find((g) => g.where !== undefined)?.where : undefined;
-  const place = firstWhere !== undefined && question.shows?.kind === 'image' && showsSrc && onImageClick
-    ? { url: showsSrc, alt: [question.shows.label || 'The place', change!.source].filter(Boolean).join(' · ') }
+  const place = firstWhere !== undefined && showsPicture && showsSrc && onImageClick
+    ? { url: showsSrc, alt: [question.shows!.label || 'The place', change!.source].filter(Boolean).join(' · ') }
     : null;
 
   // A `Source:` the parser took with the place picture, shown as written when that picture cannot open here.
@@ -1014,10 +1019,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </p>
       )}
       {changeHost && change?.where !== undefined && <QuestionWhere id={whereId} where={change.where} host={changeHost} place={place} source={changeSource} />}
-      {question.shows && !place && showsHeld !== '' && (
+      {listLooks && question.looks && (
+        <QuestionLooks looks={question.looks} pictureSrc={(src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }} onImageClick={onImageClick} />
+      )}
+      {question.shows && !listLooks && !place && showsHeld !== '' && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12.5px]" data-question-shows="">
           <span className="annotation-exclude select-none text-muted-foreground" data-pinpoint-ignore="">Shows</span>
-          {question.shows.kind === 'image' ? (
+          {showsPicture ? (
             showsSrc && onImageClick ? (
               <button
                 type="button"
@@ -1044,7 +1052,12 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           ) : (
             <span className="min-w-0 text-foreground">{inline(`[${question.shows.label}](${question.shows.src})`)}</span>
           )}
+          {question.shows.why && <span className="min-w-0 text-muted-foreground" data-question-shows-why="">{inline(question.shows.why)}</span>}
         </div>
+      )}
+      {/* No Shows row (its picture opens from "See it", or a held picture has nothing to show): its reason still shows. */}
+      {question.shows?.why && !listLooks && (place || showsHeld === '') && (
+        <p className="m-0 mt-1 text-[12.5px] leading-[1.45] text-muted-foreground" data-question-shows-why="">{inline(question.shows.why)}</p>
       )}
       {renderBelowPrompt?.(indexed)}
       {(question.decision || (decisionCapable && recordingOn)) && (

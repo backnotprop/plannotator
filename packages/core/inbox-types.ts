@@ -1860,6 +1860,11 @@ export interface InboxQuestionContract {
   stakes?: string;
   /** `Shows:` — the one picture (`image`) or file (`link`) the decision is about, its src as written. */
   shows?: { kind: "image" | "link"; label: string; src: string };
+  /**
+   * Every `Shows:` line in order, the first being `shows`, each with its reason (`why`) and the moment it names in
+   * seconds (`at`): the things to look at. Present only when it says more than `shows` (two or more, or a reason).
+   */
+  looks?: { kind: "image" | "link"; label: string; src: string; why?: string; at?: number }[];
   /** `Why:` — why the recommendation. */
   why?: string;
   /** `Reversible: no — <why>`: the answer cannot be taken back. Absent means reversible. */

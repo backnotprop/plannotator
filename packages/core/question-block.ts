@@ -281,7 +281,14 @@ export interface QuestionShows {
   label: string;
   /** The target exactly as written. */
   src: string;
+  /** The words after the picture or link on its line: why it matters ("The failing upload, at 0:42"). */
+  why?: string;
+  /** A moment `why` names (`0:42`, `1:05:10`), in seconds: a recording opens there. */
+  at?: number;
 }
+
+/** At most this many `Shows:` lines are read as things to look at; a later one stays text, as written. */
+export const MAX_QUESTION_LOOKS = 6;
 
 /** `Reversible: no — <why>`: the answer cannot be taken back. */
 export interface QuestionIrreversible {
@@ -323,8 +330,10 @@ export interface ParsedQuestion {
   replaces?: string[];
   /** `Stakes:` — what the choice affects, in product terms. */
   stakes?: string;
-  /** `Shows:` — the one picture or file the decision is about. */
+  /** `Shows:` — the picture or file the decision is about: the first of `looks`. */
   shows?: QuestionShows;
+  /** Every `Shows:` line, in order (at most MAX_QUESTION_LOOKS): the things to look at. Absent with none. */
+  looks?: QuestionShows[];
   /** `Why:` — why the recommendation. */
   why?: string;
   /** `Reversible: no — <why>`. Absent means reversible (`yes`, or no line). */
@@ -439,6 +448,42 @@ function splitAssumptions(value: string): string[] {
 }
 const SHOWS_IMAGE_RE = /^!\[([^\]\n]*)\]\(([^)\n]+)\)\.?$/;
 const SHOWS_LINK_RE = /^\[([^\]\n]+)\]\(([^)\n]+)\)\.?$/;
+// A `Shows:` value with words after its picture or link (its reason), after a dash, an en or em dash, a colon or a space.
+// (The em and en dash by code, so the packed window keeps to ASCII outside regular expressions.)
+const SHOWS_WHY_TAIL = String.raw`\.?(?:\s*[${String.fromCharCode(0x2014, 0x2013)}:]\s*|\s+-{1,2}\s+|\s+)(\S.*)$`;
+const SHOWS_IMAGE_WHY_RE = new RegExp(String.raw`^!\[([^\]\n]*)\]\(([^)\n]+)\)` + SHOWS_WHY_TAIL);
+const SHOWS_LINK_WHY_RE = new RegExp(String.raw`^\[([^\]\n]+)\]\(([^)\n]+)\)` + SHOWS_WHY_TAIL);
+// A time in a reason: `0:42`, `12:05`, `1:05:10` (not part of a longer run of digits and colons).
+const LOOK_MOMENT_RE = /(?<![\w:])(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)(?![\w:])/g;
+// A time after "at", "from" or "@" is a moment in the recording.
+const LOOK_MOMENT_LEAD_RE = /(?:\b(?:at|from)|@)\s*$/i;
+// A time of day: "since the 10:30 deploy", "12:05 PM", "the 10:30 deploy". A bare time is a moment ("0:42 upload
+// stalls", "around 1:10"); after "the" it is one only before "mark", "in", "on" ("the 0:42 mark").
+const LOOK_CLOCK_LEAD_RE = /\b(?:since|until|till|before|after|by)\s+(?:the\s+)?$/i;
+const LOOK_THE_LEAD_RE = /\bthe\s+$/i;
+const LOOK_CLOCK_TAIL_RE = /^\s*[ap]\.?m\b\.?/i;
+const LOOK_WORD_TAIL_RE = /^\s+(?!(?:in|into|mark|on|onwards?)\b)\p{L}/u;
+
+/** The moment a reason names in seconds: the last time that reads as a place in a recording, never a time of day. */
+export function lookMoment(why: string): number | undefined {
+  let at: number | undefined;
+  for (const m of why.matchAll(LOOK_MOMENT_RE)) {
+    const before = why.slice(0, m.index);
+    const after = why.slice(m.index! + m[0].length);
+    if (LOOK_CLOCK_TAIL_RE.test(after)) continue;
+    if (!LOOK_MOMENT_LEAD_RE.test(before) && (LOOK_CLOCK_LEAD_RE.test(before) || (LOOK_THE_LEAD_RE.test(before) && LOOK_WORD_TAIL_RE.test(after)))) continue;
+    at = Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+  return at;
+}
+
+/** A `Shows:` value's reason, and the moment it names in seconds, when it has them. */
+const lookWhy = (raw: string | undefined): { why?: string; at?: number } => {
+  const why = raw?.trim();
+  if (!why) return {};
+  const at = lookMoment(why);
+  return at === undefined ? { why } : { why, at };
+};
 /** A picture's or link's address without the title markdown allows after it (`![a](b.png "Title")` → `b.png`). */
 const markdownSrc = (raw: string): string => raw.trim().replace(/\s+(?:"[^"\n]*"|'[^'\n]*')$/, '').replace(/^<(.+)>$/, '$1');
 const REVERSIBLE_NO_RE = /^(?:no|false|never)\b\s*(?:[—–:;,.]|-{1,2}(?=\s))?\s*(.*)$/i;
@@ -1067,7 +1112,7 @@ const readSharedPrototypeLine = (line: string): ContractValue | null => {
 /** A contract line (`Stakes:`, `Shows:`, `Why:`, `Reversible:`, `Goal:`,
  *  `Assumes:`) read, or null when the line is not one or its value does not
  *  fit (prose). */
-const readContractLine = (line: string): ContractValue | null => {
+const readContractLine = (line: string, reasons = true): ContractValue | null => {
   const m = line.match(CONTRACT_LINE_RE);
   if (!m) return null;
   const field = m[1].toLowerCase() as Exclude<ContractField, 'prototype'>;
@@ -1090,6 +1135,12 @@ const readContractLine = (line: string): ContractValue | null => {
     if (image) return { field, value: { kind: 'image', label: image[1].trim(), src: markdownSrc(image[2]) } };
     const link = value.match(SHOWS_LINK_RE);
     if (link) return { field, value: { kind: 'link', label: link[1].trim(), src: link[2] } };
+    // Without contract lines (plan review) a line with words after its picture or link stays the text it always was.
+    if (!reasons) return null;
+    const imageWhy = value.match(SHOWS_IMAGE_WHY_RE);
+    if (imageWhy) return { field, value: { kind: 'image', label: imageWhy[1].trim(), src: markdownSrc(imageWhy[2]), ...lookWhy(imageWhy[3]) } };
+    const linkWhy = value.match(SHOWS_LINK_WHY_RE);
+    if (linkWhy) return { field, value: { kind: 'link', label: linkWhy[1].trim(), src: linkWhy[2], ...lookWhy(linkWhy[3]) } };
     return null;
   }
   if (REVERSIBLE_YES_RE.test(value)) return { field, value: null };
@@ -1389,6 +1440,7 @@ const parseQuestionBlockWith = (
   let decision: QuestionDecisionLink | undefined;
   const replaces: string[] = [];
   const contract: { stakes?: string; shows?: QuestionShows; why?: string; reversible?: QuestionIrreversible | null; goal?: string; assumes?: string[]; prototype?: QuestionPrototype } = {};
+  const looks: QuestionShows[] = [];
   // A code fence open anywhere in the body after the prompt: a contract line
   // inside it is code, never read.
   let bodyFence: string | null = null;
@@ -1542,9 +1594,12 @@ const parseQuestionBlockWith = (
     const contractLine =
       fenceBefore || bodyFence || continuationFence || !atBlockIndent
         ? null
-        : (readContractLine(line) ?? (readOptionLines ? readSharedPrototypeLine(line) : null));
-    if (contractLine && !(contractLine.field in contract)) {
-      (contract as Record<string, unknown>)[contractLine.field] = contractLine.value;
+        : (readContractLine(line, readContractLines) ?? (readOptionLines ? readSharedPrototypeLine(line) : null));
+    // A later `Shows:` line is one more thing to look at (up to MAX_QUESTION_LOOKS; past that it stays text).
+    const moreLooks = contractLine?.field === 'shows' && readContractLines && 'shows' in contract && looks.length < MAX_QUESTION_LOOKS;
+    if (contractLine && (moreLooks || !(contractLine.field in contract))) {
+      if (!moreLooks) (contract as Record<string, unknown>)[contractLine.field] = contractLine.value;
+      if (contractLine.field === 'shows' && readContractLines) looks.push(contractLine.value);
       if (!readContractLines && contractLine.field !== 'prototype') pushContext(line.trim());
       lastChoice = -1;
       recommendationOpen = false;
@@ -1955,7 +2010,7 @@ const parseQuestionBlockWith = (
     ...(!readDecisionLines ? {} : decision ? { decision } : decisionFlag ? { decisionOnAnswer: true as const } : {}),
     ...(replaces.length > 0 ? { replaces } : {}),
     ...(readContractLines && contract.stakes ? { stakes: contract.stakes } : {}),
-    ...(readContractLines && contract.shows ? { shows: contract.shows } : {}),
+    ...(readContractLines && contract.shows ? { shows: contract.shows, looks } : {}),
     ...(readContractLines && contract.why ? { why: contract.why } : {}),
     ...(readContractLines && contract.reversible ? { reversible: contract.reversible } : {}),
     ...(readContractLines && contract.goal ? { goal: contract.goal } : {}),

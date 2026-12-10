@@ -956,7 +956,7 @@ export function DecisionMode(props: DecisionModeProps) {
       if (q?.state === 'picked' && q.picked_at) return `Picked ${whenTime(q.picked_at)} · in your draft`;
       return null;
     };
-    return { message, projectRoot: held.thread.project.root, repo: held.thread.project.repo ?? null, answers, footerFor, youAsked: youAskedOf(held.thread.messages) };
+    return { message, projectRoot: held.thread.project.root, repo: held.thread.project.repo ?? null, answers, footerFor, youAsked: youAskedOf(held.thread.messages), threadMessages: held.thread.messages };
   };
 
   /** A picture choice's zoom: the viewer over that question's choices, each named by its choice, on the one zoomed. */

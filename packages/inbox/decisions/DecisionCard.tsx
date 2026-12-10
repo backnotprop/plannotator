@@ -27,6 +27,7 @@ import { QuestionAskedContext } from '@plannotator/ui/components/blocks/Question
 import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
+import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
  * A line the card draws as a sentence: its first letter capitalised, but only when its first word is plain lower-case
@@ -70,6 +71,8 @@ export interface CardBody {
   footerFor: (key: string) => string | null;
   /** The person's first message of the thread (thread/youAsked.ts): the card's "You asked" on a weighty question. */
   youAsked?: string | null;
+  /** The thread's messages: a thing to look at that an earlier message sent opens in the viewer (DecisionLook.tsx). */
+  threadMessages?: readonly InboxMessageWire[];
 }
 
 export interface DecisionCardProps {
@@ -129,11 +132,33 @@ export function DecisionCard(props: DecisionCardProps) {
     if (hasReason) setField('cant');
   }, [hasReason]);
   const locked = props.sent === true || props.sending === true;
+  // A thing the question lists to look at, open beside it in the dialog (DecisionLook.tsx).
+  const { look, setLook, looksHost, closeLook, rowAt } = useDecisionLook(decision.id, articleRef, props.body);
+  const stacked = useLookStacked();
+  const lookPane = look && props.body && (
+    <DecisionLookPane
+      open={look}
+      place={props.body}
+      onStep={(index) => setLook({ ...look, index })}
+      onClose={closeLook}
+      isUnavailable={(index) => rowAt(index)?.hasAttribute('data-question-look-unavailable') === true}
+      // A thing the viewer cannot show opens as its row always did (beside the thread).
+      onOpenOwn={(index) => {
+        setLook(null);
+        requestAnimationFrame(() => rowAt(index)?.click());
+      }}
+    />
+  );
   /** Pressed with a pointer since the last key: a pick by a click or a tap moves the queue on, one by the keyboard does not. */
   const pointer = useRef(false);
 
   // Escape is one layer at a time: focus in a field lets go of it first (the words stay, saved as the draft).
   props.fieldOpenRef.current = () => {
+    // A thing open in the viewer closes first, focus back on its row; the next Escape is the dialog's.
+    if (look) {
+      closeLook();
+      return true;
+    }
     const active = typeof document === 'undefined' ? null : document.activeElement;
     const inField = (active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && active.type === 'text')) && articleRef.current?.contains(active) === true;
     if (field === 'cant' && !reason.trim()) {
@@ -182,6 +207,8 @@ export function DecisionCard(props: DecisionCardProps) {
       onKeyDownCapture={() => (pointer.current = false)}
     >
       {props.banner}
+      {/* On a phone the viewer is drawn above the card: first in the page too, so Tab goes as the eye does. */}
+      {stacked && lookPane}
       <div className="ib-dm-main">
         {/* Who and where. */}
         <div className="ib-dm-who">
@@ -220,6 +247,7 @@ export function DecisionCard(props: DecisionCardProps) {
                   onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
                   onOpenOptionSet={props.onOptionSet}
                   onTryPrototype={author.kind === 'agent' ? props.onTryPrototype : undefined}
+                  looksHost={looksHost}
                 />
                 </QuestionAskedContext.Provider>
               </div>
@@ -331,6 +359,7 @@ export function DecisionCard(props: DecisionCardProps) {
           </div>
         )}
       </div>
+      {!stacked && lookPane}
       {props.stamp && (
         <div className="ib-dm-stamp" aria-hidden="true">
           <Icon name="check" size={18} />
