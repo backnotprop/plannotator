@@ -40,7 +40,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
   CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SITE_GUARDS, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
-  HEAVY_ONLY_GATES, LIGHT_MAX_LANES, knownKind, lastPassedSha, lightFixed, lightPlan, lightRun, lightSmoke, listsCheckout, ownTests, scannerTests, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
+  HEAVY_ONLY_GATES, LIGHT_MAX_LANES, LIGHT_OWN_LANES, browserNote, knownKind, lastPassedSha, lightFixed, lightPlan, lightRun, lightSmoke, listsCheckout, ownTests, scannerTests, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
   type Change, type Graph, type Node, type PathRead, type RepoApi,
 } from './ci-affected';
 import { HEAVY_LANES, domList, laneNames } from './ci-test-lane';
@@ -748,8 +748,9 @@ describe('a push to main', () => {
     expect(wide.reasons[0]).toContain('over the light limit');
     expect(wide.unit.lanes).toEqual(['unit-1', 'unit-2', 'unit-3']);
     expect(wide.unit.files).toContain('packages/server/x.test.ts');
-    expect(wide.own!.run).toHaveLength(2 * 80);
-    expect(wide.own!.left.map((o) => o.path)).toEqual(own.slice(160).map((o) => o.path));
+    // The changed test runs outside the budget; 2 lanes of the nearest after it.
+    expect(wide.own!.run).toHaveLength(1 + 2 * 80);
+    expect(wide.own!.left.map((o) => o.path)).toEqual(own.slice(161).map((o) => o.path));
     // `all`: the same, and the heavy-only jobs are off on every light run, whatever their gate says.
     const all = lightPlan({ ...base, mode: 'all', reasons: ['bun.lock: the lockfile'] }, fixed, own.slice(0, 3));
     expect(all).toMatchObject({ mode: 'smoke', unit: { lanes: ['unit-1', 'unit-2'], shards: 2 }, dom: { lanes: [] } });
@@ -760,6 +761,59 @@ describe('a push to main', () => {
     const list = lightSmoke();
     expect(list.length).toBeGreaterThan(20);
     expect(list.every((f) => /^tests\/[^/]+\.test\.tsx?$/.test(f) && !CORE_GUARDS.includes(f) && !domList().includes(f))).toBe(true);
+  });
+
+  test("a PR's changed test files always run, outside the extra-lane budget: unit ones in the tree-wide lane, DOM ones in a DOM lane, heavy-lane ones in their lane", () => {
+    const fixed = Array.from({ length: 170 }, (_, i) => `tests/wide-${i}.test.ts`);
+    const base = run([ch('package.json')]);
+    const heavyTest = HEAVY_LANES['heavy-mod']![0]!;
+    const domTest = domList()[0]!;
+    const changed = [heavyTest, domTest, 'packages/server/a.test.ts', 'apps/pi-extension/b.test.ts'].map((path) => ({ path, why: 'changed' as const, via: path }));
+    // Nearer tests than the budget holds come after them; they may be left, the changed ones never are.
+    const near = Array.from({ length: 400 }, (_, i) => ({ path: `packages/server/near-${i}.test.ts`, why: 'same folder' as const, via: 'packages/server/x.ts' }));
+    const p = lightPlan({ ...base, mode: 'all', reasons: ['package.json: the root manifest'] }, fixed, [...changed, ...near]);
+    expect(p.mode).toBe('smoke');
+    expect(p.own!.left.filter((o) => o.why === 'changed')).toEqual([]);
+    expect(p.unit.files).toEqual(expect.arrayContaining([heavyTest, 'packages/server/a.test.ts', 'apps/pi-extension/b.test.ts']));
+    expect(p.unit.lanes).toContain('heavy-mod');
+    expect(p.dom.files).toContain(domTest);
+    expect(p.dom.lanes).toEqual(['dom-1']);
+    // The budget still bounds the rest: the tree-wide lane plus LIGHT_OWN_LANES unit lanes of nearer tests.
+    expect(p.unit.lanes.filter((l) => l.startsWith('unit-'))).toHaveLength(1 + LIGHT_OWN_LANES);
+    expect(p.own!.left.length).toBeGreaterThan(0);
+    // Changed unit tests alone open no lane of their own: they join the tree-wide lane.
+    const alone = lightPlan({ ...base, mode: 'all', reasons: ['package.json: the root manifest'] }, fixed, changed.slice(2));
+    expect(alone.unit.lanes).toEqual(['unit-1']);
+    expect(alone.unit.files).toEqual(expect.arrayContaining(['packages/server/a.test.ts', 'apps/pi-extension/b.test.ts']));
+  });
+
+  test('a light run says plainly when none of the tests that reach the change ran, and when no browser test runs before merge', () => {
+    const fixed = ['tests/wide.test.ts'];
+    const reached = Array.from({ length: 500 }, (_, i) => ({ path: `apps/hook/server/t${i}.test.ts`, why: 'reached' as const, via: 'apps/hook/server/index.ts' }));
+    const base = { ...run([ch('apps/hook/server/index.ts')]), mode: 'subset' as const, reasons: ['the affected tests need 9 lanes'], tests: reached };
+    const none = lightPlan({ ...base, unit: { lanes: Array.from({ length: 9 }, (_, i) => `unit-${i + 1}`), files: reached.map((t) => t.path), shards: 9 } }, fixed, []);
+    expect(none.own!.run).toEqual([]);
+    expect(none.notes.join('\n')).toContain('none of the 500 test files that reach this change ran');
+    expect(none.notes.join('\n')).toContain('bun run ci:affected --print');
+    expect(browserNote(['M\tapps/hook/server/index.ts'])).toContain('no browser test runs before merge');
+    expect(browserNote(['A\ttests/e2e/inbox-board.spec.ts'])).toContain('heavy.yml --ref <branch>');
+    expect(browserNote(['M\tscripts/ci-heavy.ts', 'M\tdocs/x.md'])).toBeNull();
+    expect(none.notes.some((n) => n.startsWith('no browser test'))).toBe(true);
+  });
+
+  test('a light run whose change the picker cannot tell runs every lane of Test, not the smoke lane', () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'ci-unknown-')), 'out');
+    writeFileSync(out, '');
+    const r = Bun.spawnSync(['bun', 'run', join(repoRoot, 'scripts/ci-affected.ts'), 'plan'], {
+      cwd: repoRoot,
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', GITHUB_EVENT_NAME: 'workflow_dispatch', CI_TIER: 'light', CI_AFFECTED_AS_IF: 'a;b', GITHUB_OUTPUT: out },
+    });
+    expect(r.exitCode).toBe(0);
+    const outputs = Object.fromEntries(readFileSync(out, 'utf8').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    expect(outputs.mode).toBe('all');
+    expect(JSON.parse(outputs.unit_lanes!)).toEqual(laneNames().filter((l) => !l.startsWith('dom-')));
+    expect(JSON.parse(outputs.dom_lanes!)).toEqual(laneNames().filter((l) => l.startsWith('dom-')));
+    expect(r.stdout.toString()).toContain('more testing, not less');
   });
 
   test('a PR with the ci:full label, CI_AFFECTED=off or a heavy run is not a light run', () => {
@@ -808,20 +862,32 @@ describe('the real graph', () => {
       ['#4829, attachment approval', parse(`M:apps/hook/hooks/mod/inbox-contract.ts M:apps/hook/hooks/mod/inbox-default-tools.ts M:apps/hook/server/inbox-help.ts M:apps/mobile/contract/schema/wire.schema.json M:docs/agent-guides/inbox-files-and-guides.md M:docs/agent-guides/server-and-storage.md A:packages/core/inbox-attachment-verdict.test.ts M:packages/core/inbox-attachments.ts M:packages/core/inbox-review.ts M:packages/core/inbox-types.ts M:packages/inbox/api.ts A:packages/inbox/attachmentApproval.test.tsx A:packages/inbox/attachmentApprovalSteps.test.tsx A:packages/inbox/components/AttachmentApproval.tsx M:packages/inbox/components/AttachmentPane.tsx M:packages/inbox/components/AttachmentTiles.tsx M:packages/inbox/components/OpenIn.tsx M:packages/inbox/components/RowBadge.tsx M:packages/inbox/components/ViewHead.tsx M:packages/inbox/data/queries/files.ts M:packages/inbox/fileSource.tsx M:packages/inbox/inbox.css M:packages/inbox/markAllRead.ts M:packages/inbox/reaskAll.test.ts A:packages/server/inbox-attachment-approval-route.test.ts A:packages/server/inbox-attachment-approval-wait.test.ts A:packages/server/inbox-attachment-approval.test.ts A:packages/server/inbox-attachment-approval.ts M:packages/server/inbox-attachments.ts M:packages/server/inbox-devices.test.ts A:packages/server/inbox-far-approval.test.ts M:packages/server/inbox-far-read.ts M:packages/server/inbox-far-send.ts M:packages/server/inbox-far-tags.ts M:packages/server/inbox-mcp-far-reply.ts M:packages/server/inbox-mcp.ts M:packages/server/inbox.ts M:packages/shared/inbox/connection.ts M:packages/shared/inbox/store.ts M:packages/ui/components/DecisionControl.tsx M:scripts/inbox-sim.ts M:tests/dom-test-list.txt A:tests/e2e/inbox-attachment-approval.spec.ts M:tests/e2e/shard-times.json M:tests/inbox-size-ceilings.json`)],
       ['a source file and its own test', [ch('packages/inbox/board/bulkMove.ts'), ch('packages/inbox/board/bulkMove.test.ts')]],
       ['the Inbox store alone', [ch('packages/shared/inbox/store.ts')]],
+      // The second review's reproduction: a manifest forces `all`, and four changed tests of four kinds all run.
+      ['a manifest, a mod test, a DOM test and two unit tests', [ch('package.json'), ch('apps/hook/hooks/mod/inbox.test.ts'), ch('packages/inbox/ack.test.tsx'), ch('packages/server/inbox-outbox.test.ts'), ch('apps/pi-extension/inbox.test.ts')]],
+      // Hot files whose tests sit in other folders, or run the CLI: some of them run.
+      ['the server entry alone', [ch('apps/hook/server/index.ts')]],
+      ['the agent faces alone', [ch('packages/shared/inbox/agent-faces.ts')]],
     ];
     for (const [name, changes] of cases) {
       test(name, () => {
-        const p = lightPlan(plan(g, { changes, docsOnly: false }), fixed, ownTests(g, changes, tests));
-        expect(p.unit.lanes.length + p.dom.lanes.length, 'lanes').toBeLessThanOrEqual(LIGHT_MAX_LANES);
+        const planned = plan(g, { changes, docsOnly: false });
+        const p = lightPlan(planned, fixed, ownTests(g, changes, tests, planned.tests));
+        const changedLanes = new Set(changes.map((c) => Object.entries(HEAVY_LANES).find(([, fs]) => fs.includes(c.path))?.[0]).filter(Boolean)).size;
+        expect(p.unit.lanes.length + p.dom.lanes.length, 'lanes').toBeLessThanOrEqual(LIGHT_MAX_LANES + changedLanes);
+        expect(p.own?.left.filter((o) => o.why === 'changed') ?? [], 'a changed test is never left').toEqual([]);
         const own = changes.filter((c) => /\.test\.tsx?$/.test(c.path) && tests.includes(c.path) && !CORE_GUARDS.includes(c.path)).map((c) => c.path);
         for (const t of own) expect(list.has(t) ? p.dom.files : p.unit.files, t).toContain(t);
         if (name === 'a source file and its own test') expect(own).toEqual(['packages/inbox/board/bulkMove.test.ts']);
         if (name === 'the Inbox store alone') {
           // No test file changed: the tests next to it, those in its folder that import it, run.
           expect(p.unit.files).toContain('packages/shared/inbox/store-cards-move.test.ts');
-          expect(p.own?.left ?? []).toEqual([]);
+          // The nearest (next to it, in its folder) all run; importers in farther folders may wait for the heavy run.
+          expect((p.own?.left ?? []).filter((o) => o.why === 'same name' || o.why === 'same folder')).toEqual([]);
         }
         if (name.startsWith('#')) expect(own.length, 'the PR has test files of its own').toBeGreaterThan(5);
+        if (name.startsWith('a manifest')) expect(own).toHaveLength(4);
+        if (name === 'the server entry alone' || name === 'the agent faces alone') expect(p.own!.run.length, 'some of its tests run').toBeGreaterThan(0);
+        if (name === 'the agent faces alone') expect(p.own!.run.map((o) => o.path)).toContain('packages/server/inbox-agent-faces.test.ts');
       });
     }
   });

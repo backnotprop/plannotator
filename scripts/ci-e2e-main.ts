@@ -10,10 +10,11 @@
  * The whole suite runs only in the heavy run: on main every 3 hours, by hand,
  * and before a release.
  *
- * `head` (heavy.yml's head job): a scheduled heavy run goes on only when
- * main's head has had no heavy run yet: no earlier scheduled or manual heavy
- * run on that commit that ran its specs (one that is still going counts).
- * Otherwise its jobs skip quietly. Any failure in the lookup lets it go on.
+ * `head` (heavy.yml's head job): a scheduled heavy run skips only when an
+ * earlier scheduled or manual heavy run on main's head is still going or
+ * passed. After a red one it runs again, so a flaky red verdict is retried
+ * every 3 hours instead of standing until the next merge. Any failure in the
+ * lookup lets it go on.
  *
  * `failed`: the spec files a failed shard did not pass: those with a failed
  * test in its Playwright report, or all of the shard's specs when there is no
@@ -45,7 +46,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { E2E_CONFIG, fileFilter, repoRoot, shardOf } from './ci-e2e-shard';
-import { pagedJobs } from './ci-heavy';
+import { HEAVY_GATE, pagedJobs } from './ci-heavy';
 import type { Report } from './ci-e2e-reuse';
 
 /** The workflow's build job: a run in which it did not run (a scheduled run that skipped) ran no specs. */
@@ -67,18 +68,24 @@ export interface GitHub {
   api(path: string): unknown;
 }
 
-/** A run on main that ran its specs, or is still going. */
-function ranSpecs(run: Run, jobsOf: (id: number) => Job[]): boolean {
+/**
+ * A heavy run on main that settles its commit: one still going, or one that
+ * finished green (its `Heavy CI (all green)` job passed). A red run does not:
+ * the next scheduled run tries the same commit again, so a flaky red verdict
+ * does not stand until the next merge. A cancelled run and a scheduled run
+ * that skipped (its heavy-ci job skipped) do not either.
+ */
+function settled(run: Run, jobsOf: (id: number) => Job[]): boolean {
   if (run.status !== 'completed') return true;
-  if (run.conclusion === 'cancelled' || run.conclusion === 'skipped') return false;
-  return jobsOf(run.id).some((job) => isBuildJob(job.name) && job.conclusion === 'success');
+  if (run.conclusion !== 'success') return false;
+  return jobsOf(run.id).some((job) => job.name === HEAVY_GATE && job.conclusion === 'success');
 }
 
-/** Whether main's head already had a full run: an earlier scheduled or manual run on it that ran its specs, or is going. */
+/** Whether main's head already had a heavy run: an earlier scheduled or manual run on it that is going or passed (settled). */
 export function headCovered(runs: Run[], sha: string, selfId: number, jobsOf: (id: number) => Job[]): Run | null {
   for (const run of runs) {
     if (run.id === selfId || run.head_sha !== sha || run.head_branch !== 'main' || !MAIN_EVENTS.includes(run.event)) continue;
-    if (ranSpecs(run, jobsOf)) return run;
+    if (settled(run, jobsOf)) return run;
   }
   return null;
 }

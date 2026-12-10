@@ -9,6 +9,7 @@
  * blames a merge for a flaky spec, or guesses past a commit it could not build.
  */
 import { describe, expect, test } from 'bun:test';
+import { HEAVY_GATE } from './ci-heavy';
 import { BUILD_JOB, SHARD_JOB, blameOf, failedSpecs, findCulprits, headCovered, lastGreen, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
 import { repoRoot } from './ci-e2e-shard';
 
@@ -20,13 +21,14 @@ const ran: Job[] = [e2e(BUILD_JOB, 'success'), ...shards('success', 'success')];
 const skipped: Job[] = [e2e(BUILD_JOB, 'skipped')];
 
 describe("the head check of a scheduled run", () => {
-  test("goes on when main's head had no run that ran its specs, and skips when it had", () => {
-    const jobs: Record<number, Job[]> = { 10: skipped, 11: ran };
+  test("goes on when main's head had no green or running heavy run, and skips when it had", () => {
+    const gate = (conclusion: string): Job => ({ name: HEAVY_GATE, status: 'completed', conclusion });
+    const jobs: Record<number, Job[]> = { 10: [...skipped, gate('skipped')], 11: [...ran, gate('success')], 15: [...ran, gate('failure')] };
     const jobsOf = (id: number) => jobs[id] ?? [];
-    // A run that skipped its specs, a cancelled one and a PR run do not count.
-    const runs = [run(10, 'A'), run(12, 'A', { conclusion: 'cancelled' }), run(13, 'A', { event: 'pull_request', head_branch: 'feat' })];
+    // A run that skipped, a cancelled one, a PR run and a red one do not count: a red head is tried again.
+    const runs = [run(10, 'A'), run(12, 'A', { conclusion: 'cancelled' }), run(13, 'A', { event: 'pull_request', head_branch: 'feat' }), run(15, 'A', { conclusion: 'failure' })];
     expect(headCovered(runs, 'A', 99, jobsOf)).toBeNull();
-    // A manual run that ran them (a release's) counts; so does one still going.
+    // A manual run that passed (a release's) counts; so does one still going.
     expect(headCovered([...runs, run(11, 'A', { event: 'workflow_dispatch' })], 'A', 99, jobsOf)?.id).toBe(11);
     expect(headCovered([run(14, 'A', { status: 'in_progress', conclusion: null })], 'A', 99, jobsOf)?.id).toBe(14);
     // Not itself, and not another commit's run.

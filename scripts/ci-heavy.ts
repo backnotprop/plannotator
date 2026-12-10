@@ -34,6 +34,8 @@ export const HEAVY_GATE = 'Heavy CI (all green)';
 export const HEAVY_EVENTS = ['schedule', 'workflow_dispatch'];
 /** The most commits the red summary lists. */
 export const RANGE_LIMIT = 200;
+/** How many passed heavy runs on main the red summary reads, newest first, for the last green one (skipped scheduled runs are among them: 8 a day on an idle main). */
+export const GREEN_LOOKBACK = 300;
 
 export type Run = { id: number; event: string; head_branch: string; head_sha: string; status: string; conclusion: string | null; path?: string };
 export type Job = { name: string; status: string; conclusion: string | null; started_at?: string | null };
@@ -71,6 +73,19 @@ export function gateVerdict(runs: Run[], sha: string, jobsOf: (id: number) => Jo
 /** The newest green heavy run on main older than this one, or null. */
 export function lastGreenHeavy(runs: Run[], selfId: number, jobsOf: (id: number) => Job[]): Run | null {
   return runs.find((run) => run.id < selfId && run.head_branch === 'main' && greenHeavy(run, jobsOf)) ?? null;
+}
+
+/** The newest green heavy run on main older than `selfId`, read page by page (100 a page) up to GREEN_LOOKBACK runs, and how many were read. */
+export function findLastGreen(page: (n: number) => Run[], selfId: number, jobsOf: (id: number) => Job[]): { green: Run | null; read: number } {
+  let read = 0;
+  for (let n = 1; read < GREEN_LOOKBACK; n++) {
+    const runs = page(n);
+    read += runs.length;
+    const green = lastGreenHeavy(runs, selfId, jobsOf);
+    if (green) return { green, read };
+    if (runs.length < 100) break;
+  }
+  return { green: null, read };
 }
 
 /**
@@ -201,8 +216,8 @@ function summary(): number {
   }
   if (process.env.GITHUB_REF === 'refs/heads/main') {
     try {
-      const green = lastGreenHeavy(heavyRuns('branch=main&status=success&per_page=50'), selfId, jobsFetcher());
-      lines.push('', ...(green ? rangeLines(green, git) : ['No green heavy run on main in the last 50 to compare with.']));
+      const { green, read } = findLastGreen((page) => heavyRuns(`branch=main&status=success&per_page=100&page=${page}`), selfId, jobsFetcher());
+      lines.push('', ...(green ? rangeLines(green, git) : [`No earlier green heavy run on main among the ${read} passed runs read (scheduled runs that skipped do not count), so the commits that broke it cannot be narrowed: read the first failing job above.`]));
     } catch (e) {
       lines.push('', `(The last green heavy run could not be read: ${(e as Error).message}.)`);
     }

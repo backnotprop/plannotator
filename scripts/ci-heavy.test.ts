@@ -7,7 +7,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { EXPECTED_SKIPS, HEAVY_GATE, RANGE_LIMIT, failedSuites, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
+import { EXPECTED_SKIPS, GREEN_LOOKBACK, HEAVY_GATE, RANGE_LIMIT, failedSuites, findLastGreen, firstFailedJob, gateRun, gateVerdict, lastGreenHeavy, pagedJobs, rangeLines, resultOf, suiteOrder, unexpectedSkips, type Git, type Job, type Run } from './ci-heavy';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const SHA = 'a'.repeat(40);
@@ -91,6 +91,20 @@ describe('the heavy run summary', () => {
     const limit = Number(args.find((a) => /^-n\d+$/.test(a))?.slice(2) ?? Infinity);
     return { ok: true, out: Array.from({ length: Math.min(total, limit) }, (_, i) => `- ${String(i).padStart(9, '0')} Merge #${i}`).join('\n'), err: '' };
   };
+
+  test('the last green run is looked for past the first page of skipped scheduled runs, and the search is bounded', () => {
+    // 250 passed runs whose heavy-ci skipped (an idle main), then a green one.
+    const skippedIds = new Set(Array.from({ length: 250 }, (_, i) => 1000 - i));
+    const all = [...[...skippedIds].map((id) => run(id)), run(500)];
+    const jobs = (id: number): Job[] => [{ name: HEAVY_GATE, status: 'completed', conclusion: skippedIds.has(id) ? 'skipped' : 'success' }];
+    const pages: number[] = [];
+    const found = findLastGreen((n) => (pages.push(n), all.slice((n - 1) * 100, n * 100)), 2000, jobs);
+    expect(found.green?.id).toBe(500);
+    expect(pages).toEqual([1, 2, 3]);
+    const none = findLastGreen((n) => Array.from({ length: 100 }, (_, i) => run(10_000 - n * 100 - i)), 99_999, () => []);
+    expect(none.green).toBeNull();
+    expect(none.read).toBe(GREEN_LOOKBACK);
+  });
 
   test('the commit list is bounded and counted, and a git failure is said, never shown as an empty range', () => {
     const green = run(7, { head_sha: 'c'.repeat(40) });

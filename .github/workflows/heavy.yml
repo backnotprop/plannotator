@@ -7,10 +7,11 @@ name: Heavy
 # A called workflow sees this run's event (`schedule` or `workflow_dispatch`),
 # so Test runs every job and every test and the gated suites every job.
 #
-#  - On main every 3 hours (`schedule`), only when main's head has had no heavy
-#    run yet: the head job (scripts/ci-e2e-main.ts head) finds an earlier
-#    scheduled or manual run on that commit that ran (or is still running) and
-#    then every other job skips; a notice on the run says so. A failed lookup
+#  - On main every 3 hours (`schedule`), unless main's head already has a
+#    heavy run that passed or is still going: the head job
+#    (scripts/ci-e2e-main.ts head) finds one, and then every other job skips;
+#    a notice on the run says so. After a red run the next tick runs again, so
+#    a flaky red verdict does not stand until the next merge. A failed lookup
 #    lets the run go on.
 #  - By hand on any branch: `gh workflow run heavy.yml --ref <branch>`, e.g. a
 #    PR someone chooses to check in full, main before a release, or a release

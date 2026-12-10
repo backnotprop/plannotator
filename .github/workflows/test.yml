@@ -38,13 +38,13 @@ permissions:
 # one lane), and the unit and DOM tests the plan says the change affects, in
 # at most LIGHT_MAX_LANES lanes. When the plan's answer is "all" (or needs
 # more lanes than that) a light run is Checks, the tree-wide lane and the
-# PR's own tests: the test files it changes or adds and the tests next to the
-# source files it changes, in at most LIGHT_OWN_LANES more lanes (lightPlan
-# in scripts/ci-affected.ts). A push to main plans every commit since the last
+# PR's own tests: every test file it changes or adds (always), then the tests
+# nearest the source files it changes, in at most LIGHT_OWN_LANES more lanes
+# (ownTests and lightPlan in scripts/ci-affected.ts). A push to main plans every commit since the last
 # main commit whose Test run passed (the commit deploy.yml diffs from) as a PR
 # would; the range is never just the parent (a newer push replaces a waiting
-# run and a failed run's commits are tested again). No earlier passed run or
-# an API error gives Checks and the tree-wide lane. A PR with the `ci:full`
+# run and a failed run's commits are tested again). No earlier passed run, an
+# API error or any planner error runs every lane (more testing, not less). A PR with the `ci:full`
 # label, or the repo variable CI_AFFECTED=off, runs every lane instead.
 #
 # HEAVY, never on a PR or a push: the full unit and DOM lanes, the Website

@@ -16,7 +16,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { E2E_SHARDS, SHARD_1_EXTRA_S, repoRoot, shardOf, shards, specFiles, specTimes } from './ci-e2e-shard';
 import {
-  FULL_LABEL,
   LOOKBACK_RUNS,
   MAX_PASS_AGE_MS,
   decidePlan,
@@ -364,7 +363,7 @@ describe('deciding the plan', () => {
   const files = specFiles();
   const times = specTimes();
   const current: Current = { blobs: Object.fromEntries(files.map((f) => [f, 'B'])), quarantine: Object.fromEntries(files.map((f) => [f, 'q'])), now: NOW };
-  const pr = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'o/r', HEAD_REPO: 'o/r', GITHUB_HEAD_REF: 'feat/x', GITHUB_RUN_ID: '100', PR_LABELS: '["ci:e2e"]' };
+  const pr = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'o/r', HEAD_REPO: 'o/r', GITHUB_HEAD_REF: 'feat/x', GITHUB_RUN_ID: '100' };
   const deps = (github: GitHub, key = () => 'K'): PlanDeps => ({ files, times, current, key, github: () => github, scratch: scratch('plan') });
   const [a, b] = files;
 
@@ -408,12 +407,11 @@ describe('deciding the plan', () => {
     expect(noKey.reuse.key).toBe('');
   });
 
-  test('a scheduled run, a fork and the label never look at earlier runs', () => {
+  test('a scheduled run and a fork never look at earlier runs', () => {
     const reusable: FakeRun[] = [{ id: 99, artifacts: { 'e2e-reuse-1': { key: 'K', passed: Object.fromEntries(files.map((f) => [f, rec('B')])) } } }];
     for (const env of [
       { GITHUB_EVENT_NAME: 'schedule' },
       { ...pr, HEAD_REPO: 'someone/r' },
-      { ...pr, PR_LABELS: JSON.stringify(['ci:e2e', FULL_LABEL]) },
     ]) {
       const calls: string[] = [];
       const { plan } = decidePlan(env, deps(fakeGitHub(reusable, 'o/r', calls)));
@@ -424,18 +422,17 @@ describe('deciding the plan', () => {
 });
 
 describe('a full run, always', () => {
-  const pr = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'o/r', HEAD_REPO: 'o/r', PR_LABELS: '["ci:e2e"]' };
-  test('for the scheduled and manual runs, a fork and the label; not for an ordinary PR', () => {
+  const pr = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'o/r', HEAD_REPO: 'o/r' };
+  test('for the scheduled and manual runs and a fork; not for an ordinary PR', () => {
     expect(fullRunReason(pr)).toBe('');
-    expect(fullRunReason({ ...pr, GITHUB_EVENT_NAME: 'schedule', PR_LABELS: 'null' })).not.toBe('');
-    expect(fullRunReason({ ...pr, GITHUB_EVENT_NAME: 'workflow_dispatch', PR_LABELS: 'null' })).not.toBe('');
+    expect(fullRunReason({ ...pr, GITHUB_EVENT_NAME: 'schedule' })).not.toBe('');
+    expect(fullRunReason({ ...pr, GITHUB_EVENT_NAME: 'workflow_dispatch' })).not.toBe('');
     expect(fullRunReason({ ...pr, HEAD_REPO: 'someone/fork' })).not.toBe('');
-    expect(fullRunReason({ ...pr, PR_LABELS: JSON.stringify(['ci:e2e', FULL_LABEL]) })).not.toBe('');
   });
 
   test('the workflow never runs on a PR: every run (the heavy run\'s call, or by hand) runs every spec', () => {
     const wf = Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows/inbox-e2e.yml'), 'utf8')) as { on: Record<string, unknown> };
     expect(Object.keys(wf.on).sort()).toEqual(['workflow_call', 'workflow_dispatch']);
-    for (const GITHUB_EVENT_NAME of ['schedule', 'workflow_dispatch']) expect(fullRunReason({ ...pr, GITHUB_EVENT_NAME, PR_LABELS: 'null' })).not.toBe('');
+    for (const GITHUB_EVENT_NAME of ['schedule', 'workflow_dispatch']) expect(fullRunReason({ ...pr, GITHUB_EVENT_NAME })).not.toBe('');
   });
 });

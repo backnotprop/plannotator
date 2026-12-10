@@ -220,29 +220,31 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    ```
    Stage only the 12 version-bumped files and `packages/inbox/feedbackSearch.data.json`. Do not stage the release notes file (it's untracked by design).
 
-2. **Push the bump, then run the heavy run on main and wait for it.** A push to main runs only the light tier (Test's plan, Checks, the tree-wide lane and the tests the change affects; Security). Every heavy suite (Test in full, Inbox window e2e, Browser smoke, Windows, Inbox Pi, Inbox Claude Code, relay, Inbox login session, DAST) runs in one workflow, `heavy.yml`, on main every 3 hours, so start it on the bump commit by hand. Find the run by its commit and event, never with `--limit 1`: a new run takes a few seconds to appear, and the newest one listed may be an older run.
+2. **Push the bump, then run the heavy run on main and wait for it.** A push to main runs only the light tier (Test's plan, Checks, the tree-wide lane and the tests the change affects; Security). Every heavy suite (Test in full, Inbox window e2e, Browser smoke, Windows, Inbox Pi, Inbox Claude Code, relay, Inbox login session, DAST) runs in one workflow, `heavy.yml`, on main every 3 hours, so start it on the bump commit by hand. Find the run by its commit and event, never with `--limit 1`: a new run takes a few seconds to appear, and the newest one listed may be an older run. Run this block as ONE shell command: shell variables do not carry over between separate shell calls. It prints `TAG_SHA=<sha>` only when the run passed; write that SHA down for step 3.
    ```bash
    git push origin main
    BUMP=$(git rev-parse HEAD)   # the bump commit you just pushed
    gh workflow run heavy.yml --ref main
+   RUN=
    for i in $(seq 1 18); do
-     RUN=$(gh run list --workflow heavy.yml --event workflow_dispatch --commit "$BUMP" --json databaseId --jq '.[0].databaseId // empty')
-     [ -n "$RUN" ] && break
      sleep 10
+     # a run of this dispatch is not finished yet; an older finished run on the same commit is not it
+     RUN=$(gh run list --workflow heavy.yml --event workflow_dispatch --commit "$BUMP" --json databaseId,status --jq '[.[] | select(.status != "completed")][0].databaseId // empty')
+     [ -n "$RUN" ] && break
    done
-   echo "heavy run on $BUMP: ${RUN:-none yet}"
-   gh run watch "$RUN" --exit-status
-   TAG_SHA=$BUMP   # the commit the green heavy run ran on: the one you tag in step 3
+   if [ -z "$RUN" ]; then echo "no heavy run on $BUMP after 3 minutes: see the next point"; exit 1; fi
+   echo "heavy run $RUN on $BUMP"
+   gh run watch "$RUN" --exit-status && echo "GREEN: TAG_SHA=$BUMP" || echo "RED: heavy run $RUN failed; do not tag"
    ```
-   - **No run on `$BUMP` after 3 minutes:** someone merged to main between your push and the dispatch, so the run is on a newer commit. List the latest ones with `gh run list --workflow heavy.yml --event workflow_dispatch --limit 5 --json databaseId,headSha,createdAt`, take the one created after your dispatch, and watch it. That commit contains the bump, so set `TAG_SHA` to its `headSha` and tag that commit.
+   - **No run on `$BUMP` after 3 minutes:** someone merged to main between your push and the dispatch, so the run is on a newer commit. List the latest ones with `gh run list --workflow heavy.yml --event workflow_dispatch --limit 5 --json databaseId,headSha,createdAt`, take the one created after your dispatch, and watch it (`gh run watch <id> --exit-status`). That commit contains the bump: when the run has passed, its `headSha` is `TAG_SHA`.
    - **Do not tag** until the run's `Heavy CI (all green)` check has passed. Tag exactly `TAG_SHA`, the commit that run passed on, even if main has moved on since.
-   - **It failed, and the failure is flaky** (the job's log shows a known flaky spec, a runner or network error): rerun only the failed jobs with `gh run rerun "$RUN" --failed`, then `gh run watch "$RUN" --exit-status` again. A rerun that passes makes the run green on the same commit.
-   - **It failed for real:** its summary names the first failing job. Merge the fix to main, dispatch `heavy.yml` on main again, find that run by the new head commit (the loop above, with `BUMP=$(git rev-parse origin/main)` after `git fetch origin main`), and set `TAG_SHA` to the commit that run passed on. It contains the bump, so the release's version checks still pass.
+   - **It failed, and the failure is flaky** (the job's log shows a known flaky spec, a runner or network error): rerun only the failed jobs with `gh run rerun <id> --failed`, then `gh run watch <id> --exit-status` again. A rerun that passes makes the run green on the same commit: `gh run view <id> --json headSha --jq .headSha` is `TAG_SHA`.
+   - **It failed for real:** its summary names the first failing job. Merge the fix to main, dispatch `heavy.yml` on main again, find that run by the new head commit (the loop above, with `BUMP=$(git rev-parse origin/main)` after `git fetch origin main`), and when it has passed, the commit it ran on is `TAG_SHA`. It contains the bump, so the release's version checks still pass.
    - The release workflow enforces this: its `heavy-gate` job refuses to attest, release or publish unless a heavy run passed on the tagged commit. It waits up to an hour for a heavy run on that commit that is still going. If the tag is on a commit with no green heavy run and main has moved on, run the heavy run on the tag itself: `gh workflow run heavy.yml --ref vX.Y.Z`. When its `Heavy CI (all green)` check has passed, choose "Re-run failed jobs" on the release run.
 
 3. **Create and push the tag** on the commit the green heavy run ran on:
    ```bash
-   git tag vX.Y.Z "$TAG_SHA"
+   git tag vX.Y.Z <TAG_SHA>   # the SHA step 2 printed after GREEN
    git push origin vX.Y.Z
    ```
    The `v*` tag push triggers the release pipeline (`.github/workflows/release.yml`).
