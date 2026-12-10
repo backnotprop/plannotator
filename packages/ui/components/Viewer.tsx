@@ -526,6 +526,10 @@ export interface ViewerProps {
    *  block's `data-block-id`; `undefined` keeps the callout. Absent: every
    *  such block draws as today. */
   renderDirectiveBlock?: (block: Block) => React.ReactNode | undefined;
+  /** With `textComments`: a host's directive card whose words take comments like any other words (the Inbox's plan
+   *  card, whose steps the person comments on). True keeps its wrapper out of `annotation-exclude`; the card marks its
+   *  own chrome `annotation-exclude`. Absent: every host card is excluded, as before. */
+  directiveBlockTextComments?: (block: Block) => boolean;
   onAskAI?: CommentAskAIHandler;
   /** Whether comment popovers offer image attachments. Hosts without an
    *  uploadTransport pass false so the attach affordance never dead-ends.
@@ -1094,6 +1098,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionStatusLabel,
   renderQuestionCard,
   renderDirectiveBlock,
+  directiveBlockTextComments,
   renderQuestionBelowPrompt,
   onAskAI,
   allowImages = true,
@@ -2476,7 +2481,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   : undefined;
               if (hostCard !== undefined) {
                 return (
-                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly ? 'relative annotation-exclude' : 'relative'} {...sourceLineAttrs(group.block)}>
+                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly && !directiveBlockTextComments?.(group.block) ? 'relative annotation-exclude' : 'relative'} {...sourceLineAttrs(group.block)}>
                     {hostCard}
                   </div>
                 );

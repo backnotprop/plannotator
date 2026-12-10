@@ -172,6 +172,7 @@ import { assertTestHome } from "./test-home-guard";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { answerSemDiffRequest, createSemDiffAssets, isSemDiffRequest, type SemDiffSource } from "@plannotator/shared/sem-diff-assets";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import { inboxPlanWindowRefusal } from "@plannotator/core/inbox-actions";
 import { inboxLaunchedWakeOf } from "@plannotator/core/inbox-run-line";
 import { createInboxReplyLaunch, replyStartsSession } from "./inbox-reply-launch";
 import { foldCheckoutFolderProjects } from "./inbox-checkout-folders";
@@ -1010,6 +1011,9 @@ const ERROR_STATUS: Record<string, number> = {
   question_not_found: 404,
   question_revision_conflict: 409,
   question_already_sent: 409,
+  // A plan card's Start or Send back on a plan already answered, or one a newer version replaced (shared/inbox/plan-reply.ts).
+  plan_settled: 409,
+  plan_superseded: 409,
   // Replaced questions: answering one the agent superseded, or superseding
   // an id that names no question of the thread.
   question_superseded: 422,
@@ -9987,7 +9991,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
        * run's serverSession) or a paired device's through the device door (its token already checked).
        */
       const answeredFromWindow = (request: Request, body: Record<string, unknown>, target: InboxMessage | null | undefined): boolean => {
-        if (target?.author.kind !== "agent" || !isInboxPermissionSession(target.author.session)) return true;
+        // A plan card's Start or Send back (`plan`) is the person's too: a window's or a paired device's press, never an agent's call.
+        if ((target?.author.kind !== "agent" || !isInboxPermissionSession(target.author.session)) && body.plan === undefined) return true;
         // A linked machine answers for a press in a window there only (its Inbox checked it), never for an agent's call.
         const door = fromDeviceDoor.get(request);
         if (door) return door.platform !== MACHINE_PLATFORM || door.window;
@@ -10008,7 +10013,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const door = fromDeviceDoor.get(req);
           const from = door?.platform === MACHINE_PLATFORM ? machines.machineOfDevice(door.device_id) : null;
           if (from) return json({ error: `Update Plannotator on ${from.name} to answer from there.`, code: "window_only" }, 403);
-          return json({ error: "A permission prompt is answered in the Inbox window.", code: "window_only" }, 403);
+          // A plan's Start or Send back says so; a permission prompt's answer says that.
+          return json({ error: inboxPlanWindowRefusal(body) ?? "A permission prompt is answered in the Inbox window.", code: "window_only" }, 403);
         }
         switch (messageMatch[2]) {
           case "reopen": {
@@ -10117,6 +10123,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 // `skip_unanswered` flag is ignored (approval "inbox-explicit-skip", 2026-10-21).
                 skip: body.skip,
                 actions: body.actions,
+                // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts); person-only (answeredFromWindow).
+                ...(body.plan !== undefined ? { plan: body.plan } : {}),
                 // The message the reply quotes (approval "inbox-reply-quote"); absent from an older window.
                 ...(body.quote !== undefined ? { quote: body.quote } : {}),
                 // New thread from this message: no #tag read from the words, and no "still open" line under them.

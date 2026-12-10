@@ -92,6 +92,7 @@
 @import "../../packages/inbox/swarm/swarm.css";
 @import "../../packages/inbox/swarm/swarmBadge.css";
 @import "../../packages/inbox/swarm/swarmPlan.css";
+@import "../../packages/inbox/plan/planCard.css";
 /* The thread pane, "Work and decisions" (packages/inbox/threadPane/). */
 @import "../../packages/inbox/threadPane/threadPane.css";
 /* The one-time offer of Work and decisions (threadPane/WorkDecisionsIntro.tsx). */

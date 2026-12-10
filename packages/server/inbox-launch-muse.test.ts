@@ -112,7 +112,7 @@ describe("Muse Code through the launch engine, against the fake muse", () => {
     const t = setup();
     expect((await t.launch.composeBlock())!.agents.map((a) => a.agent)).toContain("muse");
     expect(t.launch.offers("muse")).toBe(true);
-    expect(() => t.launch.target({ launch: { agent: "nobody", project_id: t.project.id } })).toThrow('"mistral-vibe" | "muse", project_id }');
+    expect(() => t.launch.target({ launch: { agent: "nobody", project_id: t.project.id } })).toThrow('"mistral-vibe" | "antigravity" | "muse", project_id }');
     // Listing it never runs muse (no --version, no probe): its version and ACP are read at start.
     expect(t.fake.execs()).toHaveLength(0);
   });

@@ -9,6 +9,7 @@
  */
 import { get, post } from './api';
 import { inboxUrl } from './inboxUrl';
+import { usageBatchesSent } from './usageBatches';
 
 export type UsageWindowFact =
   | 'inbox.grid.opened'
@@ -66,7 +67,8 @@ function send(): void {
   timer = null;
   const counts = batch;
   batch = {};
-  if (Object.keys(counts).length === 0) return;
+  // Off only in tests (usageBatches.ts): the DOM tests' own requests never include it.
+  if (Object.keys(counts).length === 0 || !usageBatchesSent()) return;
   try {
     // keepalive: still sent if the page is closing. The answer (204) is never read.
     void post(inboxUrl('/usage/count'), { counts }, { keepalive: true }).catch(() => {});
