@@ -1161,6 +1161,7 @@ packages/inbox/titleFilter.test.tsx
 packages/inbox/swarm/swarmCompose.test.tsx
 packages/inbox/swarm/swarmPhoneList.test.tsx
 packages/inbox/swarm/swarmThread.test.tsx
+packages/inbox/swarm/ghostAnyThread.test.tsx
 packages/inbox/swarm/swarmPlanCard.test.tsx
 packages/inbox/swarm/swarmSettings.test.tsx
 packages/inbox/swarm/swarmAddRemove.test.tsx
