@@ -47,29 +47,67 @@ function measurer(el: HTMLElement): ((text: string) => number) | null {
 }
 
 /**
- * The cut to draw over `ref`'s name, measured before the first paint and again whenever its box changes size; null
- * while off, or where it cannot be measured (the CSS cut shows).
+ * When to fit again after a resize: never inside the ResizeObserver's delivery (a write there that changes a size
+ * the observer watches is WebKit's "ResizeObserver loop completed with undelivered notifications" page error), only
+ * on the next frame, and only when the name's width, rounded to a whole pixel, is not the one last fitted. `first()`
+ * fits at once (the layout effect: no flash on the first paint); `resized()` is the observer's callback.
+ */
+export function fitOnWidthChange(
+  width: () => number,
+  fit: () => void,
+  frame: (run: () => void) => number = requestAnimationFrame,
+  cancel: (id: number) => void = cancelAnimationFrame,
+): { first: () => void; resized: () => void; stop: () => void } {
+  let fitted: number | null = null;
+  let pending: number | null = null;
+  const now = () => {
+    fitted = Math.round(width());
+    fit();
+  };
+  return {
+    first: now,
+    resized: () => {
+      if (pending !== null) return;
+      pending = frame(() => {
+        pending = null;
+        if (Math.round(width()) !== fitted) now();
+      });
+    },
+    stop: () => {
+      if (pending !== null) cancel(pending);
+      pending = null;
+    },
+  };
+}
+
+/**
+ * The cut to draw over `ref`'s name, measured before the first paint and again on the frame after its width
+ * changes; null while off, or where it cannot be measured (the CSS cut shows). The observer watches the box the name
+ * sits in (its width comes from the tile's layout, not from the name), never the name it rewrites.
  */
 export function useFittedName(ref: RefObject<HTMLElement | null>, on: boolean, stem: string, ext: string): string | null {
   const [fitted, setFitted] = useState<string | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!on || !el) return void setFitted(null);
+    const width = () => el.getBoundingClientRect().width;
     const fit = () => {
       // The start part keeps its layout under the overlay (visibility only), so this reads the CSS cut either way.
       const start = el.querySelector<HTMLElement>('.ib-fname-h');
       const cut = !!start && start.scrollWidth > start.clientWidth;
-      setFitted(fittedNameOf(stem, ext, { cut, width: el.getBoundingClientRect().width }, cut ? measurer(el) : null));
+      setFitted(fittedNameOf(stem, ext, { cut, width: width() }, cut ? measurer(el) : null));
     };
-    fit();
+    const when = fitOnWidthChange(width, fit);
+    when.first();
     let live = true;
     // A web font that loads later draws other widths: measured again then.
     void document.fonts?.ready.then(() => live && fit());
-    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit);
-    watch?.observe(el);
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(when.resized);
+    watch?.observe(el.parentElement ?? el);
     return () => {
       live = false;
       watch?.disconnect();
+      when.stop();
     };
   }, [ref, on, stem, ext]);
   return fitted;

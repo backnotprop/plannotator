@@ -4,7 +4,7 @@
  * tile): the end tells two files apart, so it is what stays.
  */
 import { describe, expect, test } from 'bun:test';
-import { cutNameToFit, fittedNameOf } from '@plannotator/ui/components/inbox-thread/fileNameFit';
+import { cutNameToFit, fitOnWidthChange, fittedNameOf } from '@plannotator/ui/components/inbox-thread/fileNameFit';
 import { splitFileExt, splitFileName } from './components/FileName';
 
 describe('splitFileExt (a narrow tile: the start reads as far as it fits, then the extension)', () => {
@@ -44,6 +44,69 @@ describe('cutNameToFit (a plan tile: the cut drawn as one run, no blank before t
     // Cut, but nothing to measure with: the CSS cut shows.
     expect(fittedNameOf('passkeys-plan', '.md', { cut: true, width: 84 }, null)).toBeNull();
     expect(fittedNameOf('passkeys-plan', '.md', { cut: true, width: 0 }, measure)).toBeNull();
+  });
+});
+
+describe('fitOnWidthChange (a plan tile refits after a resize without a ResizeObserver loop)', () => {
+  function rig(start: number) {
+    let width = start;
+    let fits = 0;
+    const frames: Array<() => void> = [];
+    const when = fitOnWidthChange(
+      () => width,
+      () => void (fits += 1),
+      (run) => frames.push(run),
+      () => void frames.splice(0),
+    );
+    const flush = () => frames.splice(0).forEach((run) => run());
+    return { when, flush, fits: () => fits, frames: () => frames.length, setWidth: (w: number) => void (width = w) };
+  }
+
+  test('the first fit is at once; a resize writes nothing inside the observer, only on the next frame', () => {
+    const r = rig(120);
+    r.when.first();
+    expect(r.fits()).toBe(1);
+    r.setWidth(90);
+    r.when.resized();
+    expect(r.fits()).toBe(1);
+    r.flush();
+    expect(r.fits()).toBe(2);
+  });
+
+  test('no write while the rounded width is unchanged', () => {
+    const r = rig(120);
+    r.when.first();
+    r.when.resized();
+    r.flush();
+    r.setWidth(120.3);
+    r.when.resized();
+    r.flush();
+    expect(r.fits()).toBe(1);
+  });
+
+  test('one write per width change, however many resizes land in a frame', () => {
+    const r = rig(120);
+    r.when.first();
+    r.setWidth(100);
+    r.when.resized();
+    r.when.resized();
+    r.when.resized();
+    expect(r.frames()).toBe(1);
+    r.flush();
+    r.setWidth(80);
+    r.when.resized();
+    r.flush();
+    expect(r.fits()).toBe(3);
+  });
+
+  test('a frame still pending when the name goes away writes nothing', () => {
+    const r = rig(120);
+    r.when.first();
+    r.setWidth(60);
+    r.when.resized();
+    r.when.stop();
+    r.flush();
+    expect(r.fits()).toBe(1);
   });
 });
 
