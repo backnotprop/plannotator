@@ -726,8 +726,8 @@ export const INBOX_SHOWS_CLAUSE =
   '`Shows: ![alt](path) <why it matters>` or `Shows: [name](file) <why it matters>`, one line each, for the pictures or files it is about'
 
 /**
- * `Goal:` and `Assumes:` (words approved by the owner 2026-12-09, PR #4835): the card shows the Goal under the prompt
- * and each assumption with a "Not true?" the person can press. Optional: no send is refused or nudged for lacking
+ * `Goal:` and `Assumes:` (words approved by the owner 2026-12-09, PR #4835): the card shows the Goal as the first badge
+ * row under the prompt and its context, and each assumption under Why with a "Not true?" the person can press. Optional: no send is refused or nudged for lacking
  * them. On every copy of send_message's body and in `plannotator inbox --help`, right after the other optional lines.
  */
 export const INBOX_GOAL_ASSUMES_RULE =

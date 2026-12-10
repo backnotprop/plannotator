@@ -860,8 +860,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
   // The grouped layout (QuestionGroups.tsx). The things to look at sit under "Based on" as previews, unless the one
   // `Shows:` picture opens from the Where's "See it", or it is held (today's chip, with the host's placeholder).
+  // With a place, only the first `Shows:` moves to "See it": the rest stay under "Based on".
   const singleHeld = question.looks?.length === 1 && showsHeld !== null;
-  const basedOnLooks = !place && question.looks && !singleHeld ? question.looks : null;
+  const restLooks = place ? question.looks?.slice(1) : question.looks;
+  const basedOnLooks = restLooks?.length && !singleHeld ? restLooks : null;
   const heldChip = !place && singleHeld && showsHeld !== '';
   // A held picture with nothing to show ('' placeholder): its reason still shows.
   const heldWhyOnly = !place && singleHeld && showsHeld === '' && !!question.shows?.why;

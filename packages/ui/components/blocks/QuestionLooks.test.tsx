@@ -243,4 +243,20 @@ describe.skipIf(!hasDom)('things to look at on a question card', () => {
     // …and the reason the agent wrote is still on the card.
     expect(el.querySelector('[data-question-shows-why]')?.textContent).toBe('the line that says never');
   });
+
+  test('a Where with several `Shows:` lines: the first opens from See it, the rest stay under Based on', () => {
+    const doc = [':::question', 'Flag missing tests?', '', 'Where: The rules Claude follows.', 'Shows: ![The rules](review.png) — the line that says never', 'Shows: [review.log](logs/review.log) — 40 reviews that skipped it', 'Shows: [PR #12](https://github.com/acme/harbor/pull/12) — where it was added', 'Before:', '> Never flag missing tests', '', '- [ ] Narrow it', '    After:', '    > Flag missing tests when behaviour changes', '- [ ] Leave it', ':::'].join('\n');
+    const indexed = indexQuestionBlocks(parseMarkdownToBlocks(doc), { contractLines: true, optionLines: true, changeLines: true })[0]!;
+    const el = mount(
+      <ImageResolverContext.Provider value={LOADS}>
+        <QuestionBlock blockId="b1" indexed={indexed} total={1} onAnswer={() => {}} onImageClick={() => {}} />
+      </ImageResolverContext.Provider>,
+    );
+    const basedOn = el.querySelector<HTMLElement>('[data-question-group="based-on"]');
+    expect(basedOn).not.toBeNull();
+    expect(rows(basedOn!).map((row) => row.textContent)).toEqual([
+      expect.stringContaining('review.log'),
+      expect.stringContaining('PR #12'),
+    ]);
+  });
 });

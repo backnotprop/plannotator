@@ -37,9 +37,9 @@ Recommended: Local only, purged after 30 days
 
 A question can carry a few more lines, each on its own line after the question. They are all optional, and most questions need none of them. The [Plannotator Inbox](/docs/reference/inbox/) draws them on the card as described below; in plan review and annotate they show as plain text under the question:
 
-- `Stakes: <one sentence>`: what the choice affects. The card shows it in bold under the question.
+- `Stakes: <one sentence>`: what the choice affects. The card shows it on its own row under the question and its context, after a **Stakes** badge.
 - `Shows: ![alt](path) <why it matters>` or `Shows: [name](file) <why it matters>`: a picture or file the decision is about, one line each. The card shows each one, with why it matters, so you can open it.
-- `Why: <one line>`: why the agent recommends its answer. The card shows it under the choices, as "Why <the recommended choice>: …".
+- `Why: <one line>`: why the agent recommends its answer. When one text choice is recommended, the card shows it under that choice, after a light bulb. Otherwise (picture choices, or several or no recommended choices) it shows under the choices, as "Why <the recommended choice>: …".
 - `Reversible: no — <why>`: the answer cannot be taken back. The card shows a **Can't be undone** tag.
 - `Goal: <one line>`: what you want from this decision, in your words. The card shows it under the question.
 - `Assumes: <thing>; <thing>`: up to three things the agent takes for granted. The card lists each with a **Not true?** button that adds it to your note.

@@ -175,8 +175,14 @@ test('badges beside their text on a wide card, above it on a phone; no "Based on
   expect(stakes.badge.x + stakes.badge.width).toBeLessThan(stakes.words.x);
   expect(Math.abs(stakes.badge.width - holds.badge.width)).toBeLessThan(1);
   // A phone: each badge on its own line above its words, which start at the badge's left edge.
+  // As the other phone checks do (inbox-attachment-stepping, inbox-ask-window): resize, load the thread at that width,
+  // and wait for the card to be drawn there before measuring, so a pane laid out for the wide window is never read.
   await world.page.setViewportSize({ width: 390, height: 900 });
   try {
+    await world.page.reload();
+    await expect(card).toBeVisible();
+    await expect(card.locator('[data-question-row="stakes"] [data-question-badge]')).toBeVisible();
+    await expect(card.locator('[data-question-part="stakes"]')).toBeVisible();
     const narrow = await boxes('stakes');
     expect(narrow.badge.y + narrow.badge.height).toBeLessThanOrEqual(narrow.words.y);
     expect(Math.abs(narrow.badge.x - narrow.words.x)).toBeLessThan(2);
