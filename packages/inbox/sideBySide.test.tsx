@@ -13,7 +13,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,6 +24,11 @@ import { NO_BROWSER } from '../../tests/helpers/no-browser';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
+
+// Each test renders the whole window over the real server and takes 1-5 s; on
+// a slow runner one went past Bun's 5 s default, Bun killed this file's Inbox
+// as a dangling process, and every later test failed with ECONNREFUSED.
+setDefaultTimeout(30_000);
 
 const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const CHROME_COOKIE = 'plannotator-html-chrome';
@@ -41,6 +46,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
+let savedIframePageLoading = false;
 
 function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
@@ -61,6 +67,12 @@ beforeAll(async () => {
   if (!hasDom) return;
   // A page on localhost, as the Inbox is served: about:blank keeps no readable cookies.
   (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://localhost:4000/');
+  // The HTML file's frame is host-served (`frameUrl`): left on, happy-dom fetches its src from localhost:4000 over
+  // the real network (ECONNREFUSED in CI, or whatever listens there on a dev machine). The frame's page is not
+  // under test here, and a refused load already ended in the frame's error event: keep that, with no network.
+  const settings = (window as unknown as { happyDOM: { settings: { disableIframePageLoading: boolean } } }).happyDOM.settings;
+  savedIframePageLoading = settings.disableIframePageLoading;
+  settings.disableIframePageLoading = true;
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-inbox-side-by-side-dom-')));
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'bin', 'tailscale'), '#!/bin/sh\nexit 1\n');
@@ -95,6 +107,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!hasDom) return;
+  (window as unknown as { happyDOM: { settings: { disableIframePageLoading: boolean } } }).happyDOM.settings.disableIframePageLoading = savedIframePageLoading;
   child?.kill();
   await child?.exited;
   child = null;
@@ -443,7 +456,9 @@ test.skipIf(!hasDom)('the address wins: a link with view=full opens a document f
     root = createRoot(host!);
     root.render(<InboxApp />);
   });
-  await until(() => view() !== null, 'the file');
+  // The file itself, not the pane held while the thread's files are read (filePending.tsx): that one also says
+  // full screen, but only its way out answers, so a step pressed there is not a step.
+  await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids['plan.md'], 'plan.md open');
   await until(inFullScreen, 'plan.md full screen from the address');
   expect(choice()).toBe('side');
   // A step keeps the view the address carries, whatever the next file's kind.

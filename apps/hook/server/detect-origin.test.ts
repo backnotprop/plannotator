@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { detectOrigin } from "./detect-origin";
+import { detectOrigin, takeOriginFlag } from "./detect-origin";
 
 describe("detectOrigin", () => {
   // Catches: DSH shells (DSH_SHELL=1, set by DSH for every shell child) falling
@@ -73,5 +73,95 @@ describe("detectOrigin", () => {
 
   test("no fingerprint is claude-code", () => {
     expect(detectOrigin({})).toBe("claude-code");
+  });
+
+  // ZCode sets its own variables for hook processes and the Claude aliases
+  // beside them; the aliases alone must not make a ZCode hook look like
+  // Claude Code, and an explicit --origin must not be shadowed.
+  test.each([
+    ["the session id", { ZCODE_SESSION_ID: "z1" }],
+    ["the project dir", { ZCODE_PROJECT_DIR: "/work/app" }],
+    ["the plugin root", { ZCODE_PLUGIN_ROOT: "/cache/plugins/plannotator" }],
+    ["a ZCode hook's Claude aliases", {
+      ZCODE_SESSION_ID: "z1",
+      CLAUDE_PROJECT_DIR: "/work/app",
+      CLAUDE_SESSION_ID: "z1",
+      CLAUDE_CODE_SESSION_ID: "z1",
+    }],
+  ] as const)("%s is zcode", (_name, marker) => {
+    expect(detectOrigin(marker)).toBe("zcode");
+  });
+
+  test("--origin wins over PLANNOTATOR_ORIGIN and the environment", () => {
+    expect(detectOrigin({ ZCODE_SESSION_ID: "z1", PLANNOTATOR_ORIGIN: "codex" }, "zcode")).toBe("zcode");
+    expect(detectOrigin({ CODEX_THREAD_ID: "t" }, "zcode")).toBe("zcode");
+  });
+
+  test("an invalid --origin falls through to the environment", () => {
+    expect(detectOrigin({ ZCODE_SESSION_ID: "z1" }, "nope")).toBe("zcode");
+  });
+
+  test("inherited object names are not origins", () => {
+    expect(detectOrigin({ PLANNOTATOR_ORIGIN: "toString" })).toBe("claude-code");
+    expect(detectOrigin({}, "toString")).toBe("claude-code");
+  });
+
+  test("PLANNOTATOR_ORIGIN still wins over a ZCode marker", () => {
+    expect(detectOrigin({ ZCODE_SESSION_ID: "z1", PLANNOTATOR_ORIGIN: "codex" })).toBe("codex");
+  });
+
+  // A Claude Code, Pi or Cursor process started from a ZCode shell inherits
+  // ZCODE_SESSION_ID/ZCODE_PROJECT_DIR; its own marker must win.
+  test.each([
+    ["Claude Code", { CLAUDECODE: "1" }],
+    ["Claude Code's Agent SDK", { CLAUDE_CODE_ENTRYPOINT: "sdk-ts" }],
+    ["Pi", { PI_SESSION_ID: "pi-1" }],
+    ["Cursor's agent CLI", { CURSOR_AGENT: "1" }],
+  ] as const)("%s started from a ZCode shell is not zcode", (_name, marker) => {
+    expect(detectOrigin({ ZCODE_SESSION_ID: "z1", ZCODE_PROJECT_DIR: "/work/app", ...marker })).toBe("claude-code");
+  });
+
+  // The aliases ZCode sets are also what a Claude Code hook has; without a
+  // ZCODE_* marker they must stay Claude Code.
+  test("the Claude aliases alone are claude-code", () => {
+    expect(detectOrigin({ CLAUDE_PROJECT_DIR: "/work/app", CLAUDE_SESSION_ID: "z1" })).toBe("claude-code");
+  });
+});
+
+describe("takeOriginFlag", () => {
+  test("takes the value and leaves the rest of the command line", () => {
+    expect(takeOriginFlag(["--origin", "zcode", "review", "--json"])).toEqual({
+      args: ["review", "--json"],
+      origin: "zcode",
+    });
+  });
+
+  test("keeps a following flag instead of eating it", () => {
+    expect(takeOriginFlag(["--origin", "--help"])).toEqual({ args: ["--help"] });
+  });
+
+  test("a bare --origin is removed and names no agent", () => {
+    expect(takeOriginFlag(["--origin"])).toEqual({ args: [] });
+  });
+
+  test("an --origin after the subcommand is that subcommand's argument, kept as it is", () => {
+    expect(takeOriginFlag(["review", "--origin"])).toEqual({ args: ["review", "--origin"] });
+    expect(takeOriginFlag(["annotate", "notes.md", "--origin", "zcode"])).toEqual({
+      args: ["annotate", "notes.md", "--origin", "zcode"],
+    });
+  });
+
+  test("no flag leaves the arguments as they are", () => {
+    expect(takeOriginFlag(["review", "docs"])).toEqual({ args: ["review", "docs"] });
+  });
+
+  test("accepts the --origin=<agent> form", () => {
+    expect(takeOriginFlag(["--origin=zcode", "review"])).toEqual({ args: ["review"], origin: "zcode" });
+  });
+
+  test("an unknown value stays where it was, so it cannot be swallowed", () => {
+    expect(takeOriginFlag(["--origin", "review"])).toEqual({ args: ["review"] });
+    expect(takeOriginFlag(["--origin", "typo", "review"])).toEqual({ args: ["typo", "review"] });
+    expect(takeOriginFlag(["--origin=nope", "review"])).toEqual({ args: ["review"] });
   });
 });

@@ -37,6 +37,7 @@ export interface InboxPull {
   author: string | null;
   /** The person (the CLI's signed-in account) wrote it. */
   mine: boolean;
+  author_member?: true;
   /** Review was requested from the person (or one of their teams). */
   requested: boolean;
   /** The person is one of its assignees (GitHub `assignee:@me`, GitLab `assignedMergeRequests`); absent from an older Inbox. */
@@ -118,11 +119,13 @@ export interface InboxPullLink {
    * `session`: the session that sent it (absent from an older Inbox).
    */
   guide: { message_id: string; title: string; steps: number; review: boolean; session?: string | null } | null;
+  picture_it_asked_at?: string;
+  picture_it_page?: { message_id: string; title: string; at: string; seen?: true };
   /**
    * `owner` only: what the hand-off asked for first (a guided review, or the person's own curation), or `thread`: nothing
    * (a PR page's Start a thread; the thread is the PR's page from then on). Absent for an older choice.
    */
-  ask?: "guide" | "custom" | "thread";
+  ask?: InboxPullAsk;
   /**
    * `owner` only: the thread was started from the PR's page (Start a thread), so it is the PR's page; kept when that
    * thread later asks for a guided review (`ask` then `guide`). Absent otherwise.
@@ -152,8 +155,11 @@ export interface InboxPullHost {
    * The reads found more open PRs than they take: `shown`, the host's open PRs in this list; `total`, how many there
    * are. Null `total`: not known (the person's own searches were not limited to the projects' repositories, or Others
    * searched only the most active ones). `of: "others"`: only Others left PRs out; the person's own lists are whole.
+   * `url`: the forge's own page of the search (or repository) that stopped at its ceiling; absent from an older Inbox.
+   * `partly`: the forge refused one of the person's own searches (a renamed or deleted repository): its rows are the
+   * last read, so not every PR was read (`total` null); with `of: "others"` instead, only Others' search was refused.
    */
-  capped?: { shown: number; total: number | null; of?: "others" };
+  capped?: { shown: number; total: number | null; of?: "others"; url?: string; partly?: true };
 }
 
 /** A CLI as the Inbox found it: not installed, installed and signed in to no host, or signed in to at least one. */
@@ -191,6 +197,30 @@ export interface InboxPullsAnswer {
   hidden?: InboxPullHidden[];
   /** The repositories hidden (every PR in them left out): Hidden lists them too. Absent from an older Inbox. */
   hidden_repos?: InboxRepoHidden[];
+  /**
+   * The PRs the person marked reviewed on this machine (server's inbox-pull-reviewed.ts), by key: the window's only.
+   * Absent from an older Inbox and from a linked machine's read.
+   */
+  marked_reviewed?: Record<string, InboxPullReviewedMark>;
+  /**
+   * The person's docket on this machine (server's inbox-pull-docket.ts): the PRs they put in it, by key, with when.
+   * The window's only; absent from an older Inbox and from a linked machine's read.
+   */
+  docket?: Record<string, InboxPullDocketEntry>;
+}
+
+/** A PR in the person's docket: when it was put in, ISO. */
+export interface InboxPullDocketEntry {
+  at: string;
+}
+
+/**
+ * The person's Reviewed mark on a PR (not a review on the forge, not a review thread): when, ISO, and the head commit
+ * it was made at (null when unknown). A PR whose head is another now has new commits since.
+ */
+export interface InboxPullReviewedMark {
+  at: string;
+  sha: string | null;
 }
 
 /** A PR the person hid from their lists: nothing is done on the forge. `at`: when, ISO. */
@@ -307,6 +337,9 @@ export interface InboxPullDiffAnswer {
   head_sha?: string | null;
   /** The PR's own description as Markdown (a stack's whole diff too: this layer's): null when it has none or the forge did not say. */
   description?: string | null;
+  /** The PR's state as the forge said at this read: one merged or closed elsewhere shows so on its open page. Absent: not read. */
+  state?: InboxPullState;
+  merged_at?: string | null;
 }
 
 /**
@@ -331,6 +364,12 @@ export interface InboxFileContents {
 export const INBOX_PULLS_SEARCH_MAX = 50;
 /** Merged PRs are asked back this many days (to put a stack's merged layers under it). */
 export const INBOX_PULLS_MERGED_DAYS = 14;
+
+/**
+ * A reopen (the board's Close, then Undo) is taken only for a PR this Inbox closed this recently. The server refuses
+ * one past it; the board's Undo line goes when it ends.
+ */
+export const INBOX_PULL_REOPEN_WINDOW_MS = 5 * 60_000;
 
 /** `#412` on GitHub, `!61` on GitLab. */
 export function inboxPullLabel(pull: Pick<InboxPull, "platform" | "number">): string {
@@ -694,7 +733,13 @@ export function inboxPullUrlsIn(text: string): string[] {
 }
 
 /** How a PR hand-off's details begin (the window's `pullHandoffMessage` opening): what tells them apart from the words. */
+export type InboxPullAsk = "guide" | "custom" | "thread" | "picture_it";
+export const INBOX_PULL_ASKS: readonly InboxPullAsk[] = ["guide", "custom", "thread", "picture_it"];
+export const isInboxPullAsk = (value: unknown): value is InboxPullAsk => INBOX_PULL_ASKS.includes(value as InboxPullAsk);
+
 export const PULL_DETAILS_START = "You're being asked to help me review and understand a ";
+/** How the opening message of one review thread for several PRs begins (the window's `pullsHandoffMessage`). */
+export const PULLS_DETAILS_START = "You're being asked to help me review and discuss ";
 /** Only a Start a thread's details have this step (`pullHandoffMessage`'s `thread` kind). */
 export const PULL_THREAD_STEP = "We discuss it in this thread.";
 

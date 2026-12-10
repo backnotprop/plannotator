@@ -120,6 +120,13 @@ export interface SrcdocInjectionOptions {
    * relative URL onto an attacker-chosen origin.
    */
   bridgeScriptUrl?: string;
+  /**
+   * The page starts in Interact (clicks reach the page) instead of armed
+   * Annotate. The bridge reads it from its tag (`data-plannotator-start`)
+   * before the page paints, so it never waits on the parent's first
+   * `set-annotate-mode` to be in the right mode. Absent: armed, as always.
+   */
+  startInteract?: boolean;
 }
 
 /**
@@ -154,10 +161,11 @@ function escapeAttribute(value: string): string {
  * paths. Inline is the default and Plannotator's only path; the URL form is
  * the opt-in for hosts that serve the generated `bridge-script.asset.js`.
  */
-export function buildBridgeScriptTag(bridgeScriptUrl?: string, linkKey?: string): string {
+export function buildBridgeScriptTag(bridgeScriptUrl?: string, linkKey?: string, startInteract?: boolean): string {
+  const start = startInteract ? ` data-plannotator-start="interact"` : "";
   if (bridgeScriptUrl) {
     const key = linkKey && LINK_KEY_RE.test(linkKey) ? ` data-plannotator-link-key="${linkKey}"` : "";
-    return `<script src="${escapeAttribute(bridgeScriptUrl)}"${key}></script>`;
+    return `<script src="${escapeAttribute(bridgeScriptUrl)}"${key}${start}></script>`;
   }
   if (!BRIDGE_SCRIPT) {
     // Only reachable when a host aliased `./bridge-script` to the generated
@@ -169,7 +177,7 @@ export function buildBridgeScriptTag(bridgeScriptUrl?: string, linkKey?: string)
         + "(bridge-script.lite alias) but no bridgeScriptUrl was passed.",
     );
   }
-  return `<script>${BRIDGE_SCRIPT}</script>`;
+  return `<script${start}>${BRIDGE_SCRIPT}</script>`;
 }
 
 // These defaults live inside the sandbox: host print.css cannot style a
@@ -277,6 +285,7 @@ export function buildSrcdocInjection({
   diffActive,
   bridgeScriptUrl,
   linkKey,
+  startInteract,
 }: SrcdocInjectionOptions): string {
   const payload = buildThemeTokenPayload(tokens, hostTheme);
   let themeCSS = ":root {\n";
@@ -290,7 +299,7 @@ export function buildSrcdocInjection({
     themeCSS += `:root { color-scheme: ${isLight ? "light" : "dark"}; }\n`;
   }
   const diffCSS = diffActive ? DIFF_HIGHLIGHT_CSS : "";
-  return `<style>${themeCSS}${ANNOTATION_HIGHLIGHT_CSS}${diffCSS}</style>${buildBridgeScriptTag(bridgeScriptUrl, linkKey)}`;
+  return `<style>${themeCSS}${ANNOTATION_HIGHLIGHT_CSS}${diffCSS}</style>${buildBridgeScriptTag(bridgeScriptUrl, linkKey, startInteract)}`;
 }
 
 /**
@@ -300,11 +309,10 @@ export function buildSrcdocInjection({
  * the security boundary for the annotate surface; the page's CSP was written
  * for its standalone context, so it is removed before injection.
  *
- * The package adds a CSP `<meta>` to the srcdoc document only for a page its
- * server marked (`connect-src 'none'`, {@link injectNoNetworkCsp}); that
- * policy names no `script-src`, so nothing here blocks a `<script src>` on
- * the URL path. A CSP delivered as an HTTP header on the
- * HOST page is inherited by the srcdoc document, and the host must allow
+ * The opt-in `resourcePolicy` is applied after this removal. Without it,
+ * only server-marked pages get a CSP (`connect-src 'none'`, {@link injectNoNetworkCsp}).
+ * That policy does not block a `<script src>` on the URL path. A CSP header
+ * on the host page is inherited by the srcdoc document. The host must allow
  * `script-src` for the origin the asset is served from.
  */
 const META_CSP_RE =
@@ -408,4 +416,14 @@ export function injectIntoHead(rawHtml: string, injection: string): string {
     return html.slice(0, headClose) + injection + html.slice(headClose);
   }
   return injection + html;
+}
+
+/** Host resource restrictions for a single-file, inline-interactive document. */
+export const SELF_CONTAINED_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
+
+/** Apply last: the parser must see the host policy and lock before author markup. */
+export function applySelfContainedPolicy(document: string): string {
+  const position = documentStart(document);
+  const policy = `<meta http-equiv="Content-Security-Policy" content="${SELF_CONTAINED_CSP}"><script>Object.defineProperty(window, "__plannotatorLiveConfig", { value: null, writable: false, configurable: false, enumerable: false });</script>`;
+  return document.slice(0, position) + policy + document.slice(position);
 }

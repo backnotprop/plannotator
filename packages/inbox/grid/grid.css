@@ -1,0 +1,173 @@
+/* Grid (approval "inbox-agent-grid", round 3; the bars taken out 2026-11-29; packages/inbox/grid/). The Inbox's own
+   tokens. One grid template for every line: the name, the PR's mark and number, the agent, how long. */
+
+.ib-grid {
+  --ib-grid-p: 72px;
+  --ib-grid-w: 166px;
+  --ib-grid-s: 260px;
+  --ib-grid-gap: 14px;
+  --ib-grid-mut: color-mix(in oklch, var(--muted-foreground) 88%, var(--card));
+  --ib-grid-amber: color-mix(in oklab, var(--warning) 80%, var(--foreground));
+  /* Stale (round 4): its words in sand; Needs you keeps the stronger amber. */
+  --ib-grid-sand: color-mix(in oklab, color-mix(in oklab, var(--warning) 38%, var(--foreground)) 82%, var(--card));
+  padding-top: 16px;
+  font-size: var(--ib-fs-13-5, 13.5px);
+  container-type: inline-size;
+}
+/* A narrower page (a 1280 window beside the sidebar) gives the names the room: the agent's column gives way. */
+@container (max-width: 1080px) {
+  .ib-grid-ln { --ib-grid-w: 120px; --ib-grid-s: 220px; }
+}
+/* A narrow page (a 900 window beside the sidebar): the agent and the length give more way, so a name keeps about 30
+   characters; the length keeps room for its words and number ("Needs you 21.5 h"), Hide over its tail. */
+@container (max-width: 760px) {
+  .ib-grid-ln { --ib-grid-w: 100px; --ib-grid-s: 184px; --ib-grid-gap: 12px; }
+}
+.ib-grid-h { gap: 16px; align-items: baseline; }
+.ib-grid-h .ib-lflt { align-self: center; margin-left: -6px; }
+.ib-grid-h h1 { font-size: var(--ib-fs-17, 17px); }
+.ib-grid-clock { margin-left: auto; font-size: var(--ib-fs-12-5, 12.5px); color: var(--ib-grid-mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Each count brings its dot before it; the first dot of each row sits in a strip that is cut off, so a count that
+   wraps onto the next row starts with its words, not a dot. */
+.ib-grid-ans { margin: 0 0 0 -22px; display: inline-flex; flex-wrap: wrap; align-items: baseline; font-weight: 500; clip-path: inset(0 0 0 22px); min-width: 0; }
+.ib-grid-a { white-space: nowrap; }
+.ib-grid-a[data-you] { color: var(--ib-grid-amber); font-weight: 650; }
+.ib-grid-a[data-stale] { color: var(--ib-grid-sand); font-weight: 600; }
+.ib-grid-dot { font-style: normal; margin: 0 9px; color: var(--ib-grid-mut); font-weight: 400; }
+.ib-grid-a > .ib-grid-dot { display: inline-block; width: 22px; margin: 0; text-align: center; }
+
+/* The Since line. */
+.ib-grid-ln { display: grid; grid-template-columns: minmax(0, 1fr) var(--ib-grid-p) var(--ib-grid-w) var(--ib-grid-s); column-gap: var(--ib-grid-gap); align-items: center; }
+.ib-grid-ax { display: flex; align-items: center; height: 30px; margin-top: 8px; }
+.ib-grid-since { display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--primary); font-weight: 600; white-space: nowrap; min-width: 0; }
+.ib-grid-since-w { color: var(--foreground); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.ib-grid-new { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); flex: none; }
+
+/* The list. */
+.ib-grid-list { position: relative; }
+.ib-grid-gh { position: relative; display: flex; align-items: flex-end; height: 34px; margin: 0; padding-bottom: 5px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; color: var(--ib-grid-mut); }
+.ib-grid-gh[data-you] { color: var(--ib-grid-amber); font-weight: 600; }
+.ib-grid-gh[data-stale] { color: var(--ib-grid-sand); font-weight: 600; }
+.ib-grid-n { margin-left: 7px; font-variant-numeric: tabular-nums; opacity: 0.75; font-weight: 400; }
+
+/* A line: the name, the PR, the agent, how long; what it asks under the name. */
+.ib-grid-ln { position: relative; min-height: 28px; margin: 0 -8px; padding: 0 8px; border-radius: 7px; }
+.ib-grid-ln:hover, .ib-grid-ln:focus-within { background: var(--ib-hover); z-index: 2; }
+.ib-grid-name { grid-column: 1; grid-row: 1; display: flex; align-items: baseline; gap: 7px; min-width: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.ib-grid-name::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.ib-grid-name:focus-visible { outline: none; }
+.ib-grid-name:focus-visible .ib-grid-t { text-decoration: underline; text-underline-offset: 3px; }
+.ib-grid-t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ib-grid-ln[data-fresh] .ib-grid-t { font-weight: 680; }
+.ib-grid-ln[data-group="plan"] .ib-grid-t, .ib-grid-ln[data-group="drop"] .ib-grid-t { color: var(--ib-grid-mut); font-weight: 450; }
+.ib-grid-pr { display: inline-flex; align-items: center; gap: 6px; min-width: 0; line-height: 0; }
+/* Several PRs: the count sits over the mark's corner, so the number steps clear of it. */
+.ib-grid-pr[data-several] { gap: 11px; }
+.ib-grid-pn { flex: none; line-height: normal; font-size: var(--ib-fs-12, 12px); color: var(--ib-grid-mut); font-variant-numeric: tabular-nums; }
+.ib-grid-who { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--ib-grid-mut); }
+.ib-grid-mk { display: inline-flex; flex: none; width: 16px; height: 16px; border-radius: 5px; background: var(--muted); align-items: center; justify-content: center; overflow: hidden; }
+.ib-grid-mk > * { transform: scale(0.62); }
+.ib-grid-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What it asks: under the name and the PR's column (empty on its row), never under the agent or the length; two lines
+   at most; a link or a branch name breaks after its slashes (gridBreak.tsx), else where it must. Its words set their
+   own direction (an Arabic question reads right to left, its "؟" at its end) while it starts at the page's edge, like
+   its name and every other line. The whole question is in the line's tooltip, and shows when a tap opens the line. */
+.ib-grid-q { grid-column: 1 / 3; margin: -3px 0 5px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 600; color: var(--ib-grid-amber); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; min-width: 0; unicode-bidi: plaintext; text-align: left; }
+/* (`start` and `match-parent` follow each paragraph's own direction under plaintext, so the edge is named.) */
+.ib-grid-ln:dir(rtl) .ib-grid-q { text-align: right; }
+.ib-grid-ln[data-open] .ib-grid-q { display: block; -webkit-line-clamp: unset; line-clamp: none; }
+.ib-grid-wc { min-width: 0; }
+
+/* How long it has been where it is: amber when it needs the person, muted once it ended. */
+.ib-grid-w { display: block; font-size: var(--ib-fs-12-5, 12.5px); color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ib-grid-w b { font-weight: 600; }
+.ib-grid-w[data-group="you"] { color: var(--ib-grid-amber); }
+.ib-grid-w:is([data-group="land"], [data-group="plan"], [data-group="drop"]) { color: var(--ib-grid-mut); }
+.ib-grid-w:is([data-group="land"], [data-group="plan"], [data-group="drop"]) b { font-weight: 500; }
+.ib-grid-w [data-bad] { color: var(--ib-ref-closed); }
+
+/* Hide: the list rows' hover action (`.ib-ract`), over the line's right end, on pointing or keyboard focus. */
+.pn-inbox .ib-grid-ln > .ib-grid-hide { top: 1px; transform: none; right: 8px; height: 26px; z-index: 3; }
+.ib-grid-ln:has(:focus-visible) > .ib-grid-hide { display: inline-flex; }
+@media (hover: hover) {
+  .ib-grid-ln:hover > .ib-grid-hide { display: inline-flex; }
+}
+.ib-grid-w[data-group="stale"] { color: var(--ib-grid-sand); }
+
+/* A thread's message sent by Grid's Nudge: "to tide-ios · Nudge from Grid" (parts/MessageHead.tsx). */
+.ib-m-nudge { margin-left: 4px; color: var(--muted-foreground); }
+/* Nudged (round 4): under the name, in grey; a nudge that did not go says why in the same grey (news, not an error). */
+.ib-grid-ng { grid-column: 1 / -1; margin: -3px 0 5px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--ib-grid-mut); }
+/* The name and Nudge right after it. Nudge keeps its room while hidden, so pointing never moves where a long name is
+   cut; it shows while the line is pointed at or holds focus, white with an outline, above the name's whole-line hit. */
+.ib-grid-nw { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ib-grid-nw > .ib-grid-name { min-width: 0; }
+.pn-inbox .ib-grid-nudge { visibility: hidden; flex: none; position: relative; z-index: 1; display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--card); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--foreground); box-shadow: 0 1px 2px color-mix(in oklch, var(--foreground) 8%, transparent); cursor: pointer; }
+.pn-inbox .ib-grid-nudge:hover { background: color-mix(in oklch, var(--card) 96%, var(--foreground)); }
+.pn-inbox .ib-grid-nudge:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 1px; }
+.ib-grid-ln:is(:hover, :focus-within) .ib-grid-nudge { visibility: visible; }
+
+/* The readout, opened by a tap under the line (a phone, a touch screen); on a computer it is the length's tooltip.
+   Its rows share one set of columns (subgrid), each as wide as its widest words: the time ("10:09 AM", "Tue 10:09 AM"
+   or a longer locale's), the state, then the length and what it is about. Nothing overlaps. */
+.ib-grid-exp { grid-column: 1 / -1; display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); column-gap: 10px; margin: 4px 0 2px; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-grid-ro { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 24px; white-space: nowrap; }
+.ib-grid-ro-at { color: var(--ib-grid-mut); font-variant-numeric: tabular-nums; }
+.ib-grid-ro-w { display: inline-flex; align-items: center; font-weight: 550; }
+.ib-grid-ro-w .ib-refmark, .ib-grid-ro-w .ib-ic { width: 12px; height: 12px; margin-right: 5px; }
+.ib-grid-ro-d { color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; }
+.ib-grid-ro-by { display: flex; margin-top: 2px; color: var(--ib-grid-mut); }
+
+.ib-grid-door { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); color: var(--ib-grid-mut); cursor: pointer; }
+.ib-grid-door .ib-ic { width: 12px; height: 12px; }
+.ib-grid-door:hover { color: var(--foreground); }
+.ib-grid-earlier { padding: 14px 0 6px; }
+.ib-grid-empty { margin: 24px 0; color: var(--muted-foreground); }
+
+/* Phone: the same groups; a line in rows: name and PR, agent and how long, what it asks; the readout under it. */
+.ib-grid[data-phone] { padding: 0 16px calc(24px + env(safe-area-inset-bottom)); }
+.ib-grid[data-phone] .ib-grid-h { margin: 0 -16px 0 -16px; padding-right: 16px; }
+.ib-grid[data-phone] .ib-grid-h h1 { font-size: var(--ib-fs-20, 20px); }
+.ib-grid[data-phone] .ib-grid-ans { display: flex; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.6; }
+.ib-grid[data-phone] .ib-grid-ans .ib-grid-dot { display: none; }
+.ib-grid[data-phone] .ib-grid-a { margin-right: 14px; }
+.ib-grid[data-phone] .ib-grid-ax { display: flex; height: auto; min-height: 30px; }
+.ib-grid[data-phone] .ib-grid-since { font-size: var(--ib-fs-13, 13px); }
+.ib-grid[data-phone] .ib-grid-gh { font-size: var(--ib-fs-13, 13px); }
+.ib-grid[data-phone] .ib-grid-ln { grid-template-columns: minmax(0, 1fr) auto; padding: 7px 8px; row-gap: 3px; column-gap: 12px; font-size: var(--ib-fs-15, 15px); }
+/* A tapped line keeps the page's ground, as the list's rows do: no grey panel behind it and its readout. */
+.ib-grid[data-phone] .ib-grid-ln:hover, .ib-grid[data-phone] .ib-grid-ln:focus-within { background: none; }
+.ib-grid[data-phone] .ib-grid-name { grid-column: 1 / 3; grid-row: 1; }
+/* The agent's row: agent · PR mark and number · how long. The number never gives way; a long agent name gives way
+   first, then the length's words. */
+.ib-grid[data-phone] .ib-grid-sub { grid-column: 1 / 3; grid-row: 2; display: flex; align-items: center; min-width: 0; font-size: var(--ib-fs-13, 13px); line-height: 1.55; color: var(--ib-grid-mut); }
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-who { flex: 0 1 auto; min-width: 24px; font-size: inherit; }
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-pr { flex: none; }
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-pn { font-size: inherit; }
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-dot { flex: none; margin: 0 6px; }
+/* The length keeps its words (it gives way only past 60% of the row: a long check or drop reason). */
+.ib-grid[data-phone] .ib-grid-sub .ib-grid-w { flex: none; max-width: 60%; font-size: inherit; }
+.ib-grid[data-phone] .ib-grid-q { grid-column: 1 / 3; grid-row: 3; margin: 1px 0 2px; font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-grid[data-phone] .ib-grid-ans { margin-left: 0; clip-path: none; }
+/* The readout opens in the line itself, on the page's own ground: no panel. */
+.ib-grid[data-tap] .ib-grid-ro { min-height: 26px; }
+/* Open thread and Hide side by side on the readout's last row. */
+.ib-grid[data-tap] .ib-grid-ro-acts { display: flex; gap: 20px; }
+.ib-grid[data-tap] .ib-grid-ro-open { display: flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: var(--primary); font-weight: 550; cursor: pointer; position: relative; z-index: 1; }
+.ib-grid[data-tap] .ib-grid-ro-hide { color: var(--muted-foreground); gap: 6px; }
+.ib-grid[data-tap] .ib-grid-ro-open .ib-ic { width: 12px; height: 12px; }
+.ib-grid[data-tap] .ib-grid-ro-hide .ib-ic { width: 14px; height: 14px; }
+
+/* Picking (gridPicks.tsx; the list's picks, picks.css). A line's box hangs in the page's margin at its left, so showing
+   it moves nothing: on pointing or focus, and on every line while picking. A picked line has the list's picked fill,
+   never an outline. A phone draws the list's mark in room the lines leave at their left while picking. */
+.ib-grid:not([data-phone]) .ib-grid-ln::before { content: ''; position: absolute; top: 0; bottom: 0; left: -30px; width: 30px; }
+.ib-grid-ln > .ib-pick-box { position: absolute; left: -26px; top: 6px; z-index: 3; visibility: hidden; }
+.ib-grid-ln:is(:hover, :focus-within) > .ib-pick-box, .ib-grid[data-picking] .ib-grid-ln > .ib-pick-box { visibility: visible; }
+.ib-grid-ln[data-picked], .ib-grid[data-phone] .ib-grid-ln[data-picked] { background: var(--ib-sel); }
+.ib-grid-ln[data-picked]:hover { background: var(--ib-sel-hover); }
+.ib-grid[data-picking] .ib-grid-ln { user-select: none; }
+.ib-grid[data-tap] .ib-grid-ln { -webkit-touch-callout: none; }
+.ib-grid[data-phone][data-picking] .ib-grid-ln { padding-left: 40px; }
+.ib-grid-ln > .ib-pick-mark { position: absolute; left: 12px; top: 10px; }
+.ib-grid .ib-grid-h.ib-pickbar { align-items: center; gap: 8px; min-height: 30px; }

@@ -20,7 +20,7 @@ const SCRIPT = resolve(__dirname, "fake-claude.cjs");
 export const FAKE_LOGIN_CLAUDE_VALUE = { name: "CLAUDE_CODE_FAKE_LOGIN_ONLY", value: "from-the-login-shell" } as const;
 
 export interface FakeClaudeConfig {
-  /** `claude --version` (default 2.1.314). */
+  /** `claude --version` (default 2.1.326: past the mod's floor `CLAUDE_CODE_MOD_MIN_VERSION`, 2.1.287, and launch's own, 2.1.314). */
   version?: string;
   /** `untrusted`: `--bg` fails with Claude's untrusted-folder error. `slow`: it never answers in time. */
   fault?: "untrusted" | "slow" | null;
@@ -189,6 +189,8 @@ export function installFakeClaude(input: { bin: string; state: string; config?: 
     existsSync(file)
       ? readFileSync(file, "utf8")
           .split("\n")
+          // A line is whole only once its newline is written: the last piece is "" or a line still being appended.
+          .slice(0, -1)
           .filter(Boolean)
           .map((line) => JSON.parse(line) as T)
       : [];

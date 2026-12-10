@@ -7,6 +7,8 @@ import {
 const INTERNAL_SUBCOMMANDS = [
   "install-runtime",
   "update-prepare",
+  "update-host",
+  "claude-run-companion",
   "opencode-plan",
   "opencode-review",
   "opencode-review-directory",
@@ -14,6 +16,9 @@ const INTERNAL_SUBCOMMANDS = [
   "dsh-plan",
   "copilot-plan",
   "claude-mod-plan",
+  "zcode-install",
+  "zcode-stop-cache",
+  "zcode-session-start",
 ] as const;
 
 const PUBLISHED_SUBCOMMANDS = [

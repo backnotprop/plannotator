@@ -18,6 +18,7 @@ import { decisionDataSummary, decisionRowOf } from "./decision-data";
 import { buildDecisionExport, decisionExportFileName, scrubDecisionText, type DecisionExportV1 } from "./decision-export";
 import { DECISION_EXPORT_HTML_CSP, renderDecisionExportHtml } from "./decision-export-html";
 import { renderDecisionExportMarkdown } from "./decision-export-md";
+import { decisionExportForPost, renderDecisionComment } from "./decision-post";
 import { InboxStore } from "./store";
 
 const dirs: string[] = [];
@@ -182,6 +183,36 @@ describe("privacy", () => {
     }
     expect(doc.decisions[0]!.context).toContain("~/work/plan.md");
     expect(doc.decisions[0]!.asked.by).toBe("Claude Code");
+  });
+
+  test("things to look at: every `Shows:` line, its address and its reason reach the item, the Markdown, the HTML and the post", () => {
+    const w = world();
+    const looks = [
+      "Shows: ![Failed upload](shots/failed-upload.png) — Today: gives up after 6 s",
+      "Shows: [Screen recording](shots/hotel-wifi.mp4) — The failing upload, at 0:42",
+      "Shows: [upload-errors.log](/Users/alice/harbor/logs/upload-errors.log) — 212 timeouts last week",
+      "Shows: [PR #418](https://github.com/acme/harbor/pull/418) — The resume code this builds on",
+    ].join("\n");
+    const root = w.send(w.block("Which retry policy for the uploader?", looks));
+    w.pick(root.id, 0, { selected: ["B"] });
+    w.sendPicks(root.id, [0]);
+    const { doc } = w.exported(root.thread_id);
+    const item = doc.decisions[0]!;
+    expect(item.looks).toEqual([
+      { label: "Failed upload", src: "shots/failed-upload.png", why: "Today: gives up after 6 s" },
+      { label: "Screen recording", src: "shots/hotel-wifi.mp4", why: "The failing upload, at 0:42" },
+      { label: "upload-errors.log", src: "~/harbor/logs/upload-errors.log", why: "212 timeouts last week" },
+      { label: "PR #418", src: "https://github.com/acme/harbor/pull/418", why: "The resume code this builds on" },
+    ]);
+    const md = renderDecisionExportMarkdown(doc);
+    const html = renderDecisionExportHtml(doc);
+    const post = renderDecisionComment(decisionExportForPost(doc), { platform: "github" });
+    for (const out of [md, html, post]) {
+      for (const words of ["Screen recording", "hotel-wifi.mp4", "The failing upload, at 0:42", "upload-errors.log", "212 timeouts last week", "github.com/acme/harbor/pull/418", "The resume code this builds on", "gives up after 6 s"]) {
+        expect(out).toContain(words);
+      }
+      expect(out).not.toContain("/Users/");
+    }
   });
 
   test("scrub: a home folder becomes ~, a local address its placeholder, a public one stays", () => {

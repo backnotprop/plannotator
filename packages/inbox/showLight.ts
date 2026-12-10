@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { prefersReducedMotion, SHOW_LIT_MS } from './settle';
+import { revealListRows } from './components/phoneRowMount';
 
 export type ListEdge = 'top' | 'bottom';
 /** A row Show brought in that the reader has not had in view yet, and the edge of the list it is past. */
@@ -61,8 +62,6 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
   /** `go` is scrolling the list: the count is held back until the scroll ends, so the pill does not flash on the way. */
   let going = false;
   let started = false;
-  /** `go` asked before the rows had slid into place (the pill's press that is also Show): it goes once they are measured. */
-  let goFirst: ListEdge | null = null;
   const publish = () => {
     if (!going) setUnseen([...waiting].map(([id, row]) => ({ id, edge: row.edge })));
   };
@@ -101,8 +100,7 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     resize?.disconnect();
     redraw?.disconnect();
   };
-  // Once the rows have slid into place.
-  later(() => {
+  const begin = () => {
     for (const id of ids) {
       const el = find(id);
       if (el) waiting.set(id, { el, edge: 'bottom' });
@@ -112,14 +110,16 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
     resize?.observe(body);
     redraw?.observe(body, { childList: true, subtree: true });
     measure();
-    if (goFirst) go(goFirst);
+  };
+  // Once the rows have slid into place. A phone's list grows as it is scrolled (components/phoneRowMount.tsx): these
+  // rows are drawn first, in steps, so the pill counts the ones far down too and its press can go to them.
+  let stopped = false;
+  later(() => {
+    if (revealListRows(body, ids, () => !stopped && begin())) begin();
   }, after);
   const go = (edge: ListEdge) => {
-    if (!started) {
-      goFirst = edge;
-      going = true;
-      return;
-    }
+    // The pill shows only once the rows are measured (`unseen` is published from then), so there is nothing to go to before.
+    if (!started) return;
     // The nearest of the rows past that edge; focus follows the reader there.
     const rows = [...waiting.values()].filter((row) => row.edge === edge).map((row) => ({ el: row.el, top: row.el.getBoundingClientRect().top }));
     rows.sort((a, b) => (edge === 'bottom' ? a.top - b.top : b.top - a.top));
@@ -141,6 +141,7 @@ function startRun(ids: ReadonlySet<string>, after: number, body: HTMLElement | n
 
   return {
     stop: () => {
+      stopped = true;
       timers.forEach(clearTimeout);
       unwatch();
     },

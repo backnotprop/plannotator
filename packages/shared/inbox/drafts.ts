@@ -18,16 +18,22 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
+import { startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
 import {
+  type InboxDraftStartPlace,
+  type InboxStartIn,
   INBOX_CARD_TITLE_MAX,
   INBOX_DRAFT_BODY_MAX,
   INBOX_DRAFT_PASTED_LEAD_MAX,
   INBOX_DRAFT_PASTED_PREVIEW_MAX,
+  INBOX_START_IN_PLACES,
   isInboxId,
+  isInboxStartIn,
   type InboxDraft,
   type InboxDraftFile,
   type InboxDraftPasted,
   type InboxDraftTo,
+  type InboxUpload,
 } from "@plannotator/core/inbox-types";
 import { InboxError } from "./schema";
 import { readInboxUpload } from "./uploads";
@@ -229,7 +235,8 @@ function checkPasted(value: unknown, index: number, bodyLength: number, list = "
  * New message's drafts and reply drafts check their files alike.
  */
 export function checkInboxDraftFiles(
-  inboxDirPath: string,
+  /** This Inbox's folder (its pending uploads), or where another's are known (a linked machine's held draft). */
+  inboxDirPath: string | InboxUploadLookup,
   input: unknown,
   bodyLength: number,
   how: { list?: string; skipGone?: boolean } = {},
@@ -246,7 +253,7 @@ export function checkInboxDraftFiles(
       throw new InboxError("validation_error", `${list}[${index}]: an upload id, or { upload_id, pasted }.`, { field: `${list}[${index}]` });
     }
     const pasted = checkPasted(object?.pasted, index, bodyLength, list);
-    const upload = readInboxUpload(inboxDirPath, uploadId);
+    const upload = typeof inboxDirPath === "string" ? readInboxUpload(inboxDirPath, uploadId) : inboxDirPath(uploadId);
     if (!upload) {
       // `skipGone`: a file sent or swept since is simply not added (a reply draft's added files).
       if (how.skipGone) return;
@@ -256,6 +263,9 @@ export function checkInboxDraftFiles(
   });
   return files;
 }
+
+/** An upload by id, where the draft's uploads are known; null: not known there. */
+export type InboxUploadLookup = (uploadId: string) => InboxUpload | null;
 
 /** Long pastes' places in the words: `{ upload_id, pasted }` each (a place for a file the draft does not hold is ignored). */
 export function checkInboxDraftPlaces(input: unknown, bodyLength: number, list: string): { upload_id: string; pasted: InboxDraftPasted }[] {
@@ -288,7 +298,7 @@ export function checkInboxDraftIds(input: unknown, list: string): string[] {
 export function saveInboxDraft(
   inboxDirPath: string,
   id: unknown,
-  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; start?: unknown },
+  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; coordinator?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown },
   at: string,
 ): InboxDraft {
   if (!isInboxId("drf", id)) throw new InboxError("validation_error", "id: a draft id (drf_…).", { field: "id" });
@@ -307,6 +317,10 @@ export function saveInboxDraft(
   const card = checkCard(input.card);
   const pulls = checkPulls(input.pulls);
   const start = checkStart(input.start);
+  // New message's "Starts in" for this message: one of the places, or none (Settings decides).
+  const startIn = input.start_in === undefined || input.start_in === null ? null : input.start_in;
+  if (startIn !== null && !isInboxStartIn(startIn)) throw new InboxError("validation_error", `start_in: ${["inbox", ...INBOX_START_IN_PLACES].map((p) => `"${p}"`).join(", ")}, or null.`, { field: "start_in" });
+  const startPlace = checkStartPlace(input.start_place, startIn);
   const base = input.base === undefined ? null : input.base;
   if (base !== null && typeof base !== "string") throw new InboxError("validation_error", "base: the updated_at you read, or null to create.", { field: "base" });
   const existing = readInboxDraft(inboxDirPath, id);
@@ -334,7 +348,11 @@ export function saveInboxDraft(
     ...(pulls ? { pulls } : {}),
     // Compose's Board chip, kept as it was left (approval "inbox-compose-board-chip").
     ...(input.board_request === true ? { board_request: true as const } : {}),
+    // New coordinator's chip, kept as it was left (anything but `true` is no chip).
+    ...(input.coordinator === true ? { coordinator: true as const } : {}),
     ...(start ? { start } : {}),
+    ...(startIn ? { start_in: startIn } : {}),
+    ...(startPlace ? { start_place: startPlace } : {}),
   };
   const dir = draftsDir(inboxDirPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -343,6 +361,17 @@ export function saveInboxDraft(
   writeFileSync(temp, `${JSON.stringify(draft)}\n`, { mode: 0o600 });
   renameSync(temp, file);
   return draft;
+}
+
+/** A draft's "Starts in" place (approval "starts-in-places"): a place of the draft's own runtime and its words, or none. */
+function checkStartPlace(value: unknown, startIn: InboxStartIn | null): InboxDraftStartPlace | null {
+  if (value === undefined || value === null) return null;
+  const v = value as { place?: unknown; name?: unknown };
+  const place = startPlaceOf(v?.place);
+  if (!place || typeof v.name !== "string" || !v.name.trim() || v.name.length > 200 || startPlaceRuntime(place) !== startIn) {
+    throw new InboxError("validation_error", "start_place: { place, name } of the draft's start_in, or null.", { field: "start_place" });
+  }
+  return { place, name: v.name };
 }
 
 /** Delete a draft; true when there was one. */

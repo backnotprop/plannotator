@@ -7,19 +7,24 @@
  * - else its first words (markdown, fences, tables and question blocks dropped);
  * - else an open action item ("Action item: …"), its files ("2 files: a.zip, b.png"), its guided review's title;
  * - the person's reply: "You: <their words>"; with no words, "You answered: <the picks>" (or "You skipped 2
- *   questions"), else "You: <its files>".
+ *   questions"), else "You: <the comments it carried>", else "You: <its files>", else (comments the caller
+ *   cannot read) "You sent comments". Never the Inbox's own feedback text after the words.
  *
  * Pure, and bounded: the text is cut at a word near `INBOX_ROW_PREVIEW_MAX` characters, whatever the body's size.
  */
 
-import { answerWords, cleanInline, cutAtWord, firstWords, replyWords } from './inbox-folding';
+import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, replyWords, SENT_COMMENTS } from './inbox-folding';
 import type { InboxMessage, InboxQuestion } from './inbox-types';
+import { skillReactionText } from './inbox-skill-reaction';
 
 /** The longest the row's line is (characters, before its "…"): two lines of a three-line row, one wide row. */
 export const INBOX_ROW_PREVIEW_MAX = 160;
 
 /** A message's words for its row (`firstWords`, of the person's own words on a reply). The store keeps these per record. */
-export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'body'>): string {
+export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'body' | 'skill_reaction'>): string {
+  // A skill emoji's reply: its words "🦃 /bro" (inbox-skill-reaction.ts).
+  const reaction = skillReactionText(message);
+  if (reaction) return reaction;
   // Twice the cut of kept text is plenty: the rest of a long body is never read.
   return firstWords(message.author.kind === 'person' ? replyWords(message.body) : message.body, INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
 }
@@ -38,13 +43,15 @@ function filesLine(names: readonly string[]): string {
 }
 
 export interface InboxRowPreviewInput {
-  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask'>;
+  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask' | 'skill_reaction'>;
   /** `inboxRowPreviewWords(message)`, when the caller keeps it. */
   words?: string;
   /** An agent message's own questions and action items. */
   questions?: readonly InboxRowPreviewQuestion[];
   /** A person's reply: the thread's questions whose answer it carried (`sent_reply_id`). */
   answered?: readonly InboxRowPreviewQuestion[];
+  /** A person's reply: the words of the comments it carried, oldest first; read only when it has no words or answers. */
+  comments?: () => readonly string[];
 }
 
 /** The row's line for one message, or null when it has nothing to say. */
@@ -65,7 +72,12 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
     const picked = answers.filter((q) => q.answer!.skipped !== true);
     if (picked.length > 0) return cut(`You answered: ${picked.map((q) => answerWords(q.answer!)).join('; ')}`);
     if (answers.length > 0) return `You skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
+    // Only comments: they are the person's words (the Last sent view reads them the same way, inbox-last-sent.ts).
+    const commented = firstWords((input.comments?.() ?? []).join('\n\n'), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
+    if (commented) return cut(`You: ${commented}`);
     if (files.length > 0) return cut(`You: ${filesLine(files)}`);
+    // Comments the caller cannot read (the feedback text after the words is the Inbox's, never shown as theirs).
+    if (carriesSendSections(message.body)) return `You ${SENT_COMMENTS.toLowerCase()}`;
     return null;
   }
   const questions = (input.questions ?? []).filter(live);

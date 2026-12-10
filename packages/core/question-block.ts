@@ -59,6 +59,15 @@
  *   unindented lines, an indented paragraph after a blank line), and a bold
  *   name set off by punctuation (`- **Name:** prose`, `**` only) is its
  *   label, unless two bullets would then share a label.
+ * - Numbered choices (#4132): with no task-list items, when the
+ *   `Recommended:` line names by its label an item of exactly one numbered
+ *   list at the block's indent (two items or more, `1.` or `1)`, only blank
+ *   lines between items), that list's items are the choices, read as plain
+ *   bullets are (`1. **Name**: prose`); each item's indented lines are its
+ *   text, and the plain bullets stay context. When a bullet also has that
+ *   label, the list wins only if every bullet's label is one of the list's
+ *   labels (a glossary of the choices); otherwise the bullets are the
+ *   choices. Every other block parses as if this rule did not exist.
  * - Recommendation: `Recommended: <text>` (aliases `Recommendation:`,
  *   `➡️`, `->`, `=>`, `→`). Text that names a choice label (normalized,
  *   case-insensitive; a `label — reason` tail is allowed) marks that choice
@@ -105,8 +114,13 @@
  *   choice affects), `Shows: ![alt](path)` or `Shows: [name](file)` (the one
  *   picture or file the decision is about), `Why: <one line>` (why the
  *   recommendation), `Reversible: no — <why>` (the answer cannot be taken
- *   back; `yes`, or no line, means it can). Each is read into its own field
- *   (`stakes`, `shows`, `why`, `reversible`) and is never the prompt, never
+ *   back; `yes`, or no line, means it can), `Goal: <one line>` (what the
+ *   person wants from this; cut at MAX_QUESTION_GOAL_CHARS), `Assumes: <a>;
+ *   <b>; <c>` (what the recommendation takes for granted: split on `;` outside
+ *   inline code and web addresses, trimmed, empties and repeats dropped, the
+ *   first MAX_QUESTION_ASSUMPTIONS kept, each
+ *   cut at MAX_QUESTION_ASSUMPTION_CHARS). Each is read into its own field
+ *   (`stakes`, `shows`, `why`, `reversible`, `goal`, `assumes`) and is never the prompt, never
  *   context, and never changes the key. Only a line at the block's own
  *   indent (the prompt's) is read: an indented `Why:` under a choice or a
  *   plain bullet is that choice's text. Like `Context:`, a line that is read
@@ -121,9 +135,28 @@
  *   so an answer stored against it still matches), the answer is the label,
  *   and the rest is the choice's description. A choice with no words but the
  *   image takes its alt text as its label.
+ * - Scenario table (`question-scenarios.ts`): one markdown table at the
+ *   block's own indent whose first column names a situation and whose every
+ *   other header names a different choice (matched as `Recommended:` matches
+ *   one, or by the label's first words), each cell `<verdict> — <detail>`,
+ *   becomes `scenarios`; its lines stay in `context` too (the card leaves
+ *   them out when it draws the section). Any other table is only context.
  */
 
 import { sliceText } from "./text-cut";
+import { readQuestionScenarioTable, type QuestionScenarioTable } from './question-scenarios';
+import { readQuestionDetails, readQuestionWaits, type QuestionDetails, type QuestionWaits } from './question-details';
+export {
+  contextWithoutScenarioTable,
+  MAX_QUESTION_SCENARIO_CELL_CHARS,
+  MAX_QUESTION_SCENARIO_COLUMNS,
+  MAX_QUESTION_SCENARIO_ROWS,
+  type QuestionScenarioCell,
+  type QuestionScenarioColumn,
+  type QuestionScenarioRow,
+  type QuestionScenarioTable,
+} from './question-scenarios';
+export { contextTheCardDraws, contextWithoutDetails, contextWithoutWaits, type QuestionDetails, type QuestionWaits } from './question-details';
 import { stripInlineMarkup } from "./inline-markdown";
 import {
   DIRECTIVE_OPEN_RE,
@@ -172,6 +205,53 @@ export interface QuestionChoice {
   /** `Prototype:` (or `Try:`) under a `- [ ]` choice: the page that shows
    *  this option, as `QuestionPrototype`. Option lines only. */
   prototype?: QuestionPrototype;
+  /** `Before:` indented under a `- [ ]` choice: what this choice's own change
+   *  replaces (change lines only, `ParseQuestionBlockOptions.changeLines`). */
+  before?: QuestionChangeValue;
+  /** `After:` indented under a `- [ ]` choice: this choice is its own version
+   *  or change, and this is how it reads (change lines only). With several
+   *  places, its first place's. */
+  after?: QuestionChangeValue;
+  /** Every place of a choice that names one (`Where:` under it) or has more
+   *  than one (a second `Before:` / `After:` starts the next, as at the
+   *  block's indent). A place without its own Where or Before is the
+   *  question's place in the same position. Absent otherwise. */
+  places?: QuestionChangeGroup[];
+}
+
+/**
+ * One side of a before and after (change lines): the text as written (inline
+ * markdown; a `> ` quoted value keeps its lines), one picture (`![alt](src)`,
+ * a GIF too), or nothing there (`none`).
+ */
+export type QuestionChangeValue =
+  | { kind: 'text'; text: string }
+  /** `caption`: words written after the picture on its line (what it shows, in text). */
+  | { kind: 'image'; alt: string; src: string; caption?: string }
+  | { kind: 'none' };
+
+/** One place a question changes: its own `Where:` (when the question has
+ *  several places) and its `Before:` / `After:`. */
+export interface QuestionChangeGroup {
+  where?: string;
+  before?: QuestionChangeValue;
+  after?: QuestionChangeValue;
+}
+
+/**
+ * A question that proposes a change (change lines, read only with
+ * `ParseQuestionBlockOptions.changeLines`): `Where:` what it is and where the
+ * person sees it, then `Before:` and `After:`; a second `Where:` starts another
+ * place. `Source:` is where it lives (a path or URL), for the opened picture
+ * only. Never the prompt, never context, never in the key.
+ */
+export interface QuestionChange {
+  /** The question's own `Where:` (the first, when the places below have their own). */
+  where?: string;
+  /** `Source:` — a file:line or URL, shown only with the opened place picture. */
+  source?: string;
+  /** The places, in order; empty when only choices carry a change. */
+  groups: QuestionChangeGroup[];
 }
 
 /**
@@ -203,7 +283,12 @@ export interface QuestionShows {
   label: string;
   /** The target exactly as written. */
   src: string;
+  /** The words after the picture or link on its line: why it matters ("The failing upload, at 0:42"). */
+  why?: string;
+  /** A moment `why` names (`0:42`, `1:05:10`), in seconds: a recording opens there. */
+  at?: number;
 }
+
 
 /** `Reversible: no — <why>`: the answer cannot be taken back. */
 export interface QuestionIrreversible {
@@ -241,19 +326,41 @@ export interface ParsedQuestion {
   /** `Replaces: <message id>/<key>` (the Plannotator Inbox): the earlier
    *  questions this one replaces, each token as written. Absent when the
    *  block has no such line. The host checks them (the Inbox refuses an id
-   *  that names no open question of the thread). */
+   *  that names no question of the thread). */
   replaces?: string[];
   /** `Stakes:` — what the choice affects, in product terms. */
   stakes?: string;
-  /** `Shows:` — the one picture or file the decision is about. */
+  /** `Shows:` — the picture or file the decision is about: the first of `looks`. */
   shows?: QuestionShows;
+  /** Every `Shows:` line, in order: the things to look at. Absent with none. */
+  looks?: QuestionShows[];
   /** `Why:` — why the recommendation. */
   why?: string;
   /** `Reversible: no — <why>`. Absent means reversible (`yes`, or no line). */
   reversible?: QuestionIrreversible;
+  /** `Goal:` — what the person wants from this, one line (at most MAX_QUESTION_GOAL_CHARS). */
+  goal?: string;
+  /** `Assumes: <thing>; <thing>` — what the recommendation takes for granted:
+   *  1 to MAX_QUESTION_ASSUMPTIONS items, each at most MAX_QUESTION_ASSUMPTION_CHARS. */
+  assumes?: string[];
   /** `Prototype:` at the block's own indent: one page every option shows
    *  (option lines only, `ParseQuestionBlockOptions.optionLines`). */
   prototype?: QuestionPrototype;
+  /** `Where:` / `Before:` / `After:` / `Source:` at the block's own indent
+   *  (change lines only, `ParseQuestionBlockOptions.changeLines`). Absent when
+   *  the block has none of them and no choice carries a change. */
+  change?: QuestionChange;
+  /** The scenario table (`question-scenarios.ts`): scenarios as rows, the
+   *  choices it names as columns. Absent when the block has none. Additive:
+   *  the table's lines stay in `context` either way. */
+  scenarios?: QuestionScenarioTable;
+  /** `Details: <summary>` and the context lines after it up to the choices
+   *  (`question-details.ts`), read with contract lines. Additive: the lines
+   *  stay in `context` either way. */
+  details?: QuestionDetails;
+  /** `Stopped:` / `Holds up:` as the card draws them (`question-details.ts`),
+   *  read with contract lines. Additive: the lines stay in `context`. */
+  waits?: QuestionWaits;
 }
 
 /** A recorded decision a question links to (`Decision: [statement](url)`). */
@@ -289,6 +396,13 @@ export const MAX_QUESTION_TEXT_CHARS = 4000;
 /** @deprecated No longer applied; see MAX_QUESTION_OTHER_CHARS. */
 export const MAX_QUESTION_NOTE_CHARS = 2000;
 
+/**
+ * U+2028 and U+2029, read as a space before any line is matched: `.` stops at
+ * them, so a choice, bullet or recommendation line holding one failed its
+ * `(.*)$` pattern and was lost to the context. Nobody means a line break
+ * inside a line of a question; real `\n` lines are unchanged.
+ */
+const UNICODE_LINE_SEPARATORS_RE = new RegExp(`[${String.fromCharCode(0x2028, 0x2029)}]`, 'g');
 const CHOICE_RE = /^\s*(?:[-*+]|\d{1,3}[.)])\s+\[([ xX])\]\s+(.*)$/;
 const PLAIN_BULLET_RE = /^\s*[-*+]\s+(.*)$/;
 const RECOMMENDED_RE = /^\s*(?:[*_]{1,2})?(?:recommended|recommendation)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*(.*)$/i;
@@ -297,12 +411,88 @@ const LABEL_DESC_SEP_RE = /\s+(?:—|–|-)\s+/;
 // A `Context:` line (optionally in emphasis): context, never the continuation
 // of the choice, bullet or recommendation above it.
 const CONTEXT_LINE_RE = /^\s*(?:[*_]{1,2})?context(?:[*_]{1,2})?\s*:/i;
-// The contract lines (`Stakes:`, `Shows:`, `Why:`, `Reversible:`), with the
-// leniency of `Context:` and `Recommended:` (emphasis around the label, any
-// case, leading whitespace).
-const CONTRACT_LINE_RE = /^\s*(?:[*_]{1,2})?(stakes|shows|why|reversible)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*(.*?)\s*$/i;
+// The contract lines (`Stakes:`, `Shows:`, `Why:`, `Reversible:`, `Goal:`,
+// `Assumes:`), with the leniency of `Context:` and `Recommended:` (emphasis
+// around the label, any case, leading whitespace).
+const CONTRACT_LINE_RE = /^\s*(?:[*_]{1,2})?(stakes|shows|why|reversible|goal|assumes)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*(.*?)\s*$/i;
+/** The longest `Goal:` kept; a longer one is cut with an ellipsis. */
+export const MAX_QUESTION_GOAL_CHARS = 300;
+/** At most this many `Assumes:` items are kept (the first ones). */
+export const MAX_QUESTION_ASSUMPTIONS = 3;
+/** The longest `Assumes:` item kept; a longer one is cut with an ellipsis. */
+export const MAX_QUESTION_ASSUMPTION_CHARS = 200;
+// Cut between characters a person sees (sliceText), never inside an emoji.
+const capContractText = (text: string, max: number): string => (text.length <= max ? text : `${sliceText(text, max - 1).trimEnd()}…`);
+// A web address (`https://a.b/x;y`) up to the next space: its `;` is the address's own.
+const URL_START_RE = /(?:^|[\s(<])[a-z][a-z0-9+.-]*:\/\/\S*$/i;
+
+/**
+ * An `Assumes:` value's items: split on `;`, except a `;` inside inline code
+ * (backticks) or inside a web address, which is the item's own text.
+ */
+function splitAssumptions(value: string): string[] {
+  const items: string[] = [];
+  let start = 0;
+  let tick = 0; // the backtick run that opened the code span, 0 outside one
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '`') {
+      let run = 1;
+      while (value[i + run] === '`') run++;
+      // A run opens a span only when the same run closes it later (an unclosed backtick is a backtick).
+      if (tick === 0) tick = new RegExp(`(?<!\`)\`{${run}}(?!\`)`).test(value.slice(i + run)) ? run : 0;
+      else if (tick === run) tick = 0;
+      i += run - 1;
+      continue;
+    }
+    if (value[i] !== ';' || tick !== 0) continue;
+    const before = value.slice(start, i);
+    if (URL_START_RE.test(before) && /\S/.test(value[i + 1] ?? '')) continue;
+    items.push(before);
+    start = i + 1;
+  }
+  items.push(value.slice(start));
+  return items;
+}
 const SHOWS_IMAGE_RE = /^!\[([^\]\n]*)\]\(([^)\n]+)\)\.?$/;
 const SHOWS_LINK_RE = /^\[([^\]\n]+)\]\(([^)\n]+)\)\.?$/;
+// A `Shows:` value with words after its picture or link (its reason), after a dash, an en or em dash, a colon or a space.
+// (The em and en dash by code, so the packed window keeps to ASCII outside regular expressions.)
+const SHOWS_WHY_TAIL = String.raw`\.?(?:\s*[${String.fromCharCode(0x2014, 0x2013)}:]\s*|\s+-{1,2}\s+|\s+)(\S.*)$`;
+const SHOWS_IMAGE_WHY_RE = new RegExp(String.raw`^!\[([^\]\n]*)\]\(([^)\n]+)\)` + SHOWS_WHY_TAIL);
+const SHOWS_LINK_WHY_RE = new RegExp(String.raw`^\[([^\]\n]+)\]\(([^)\n]+)\)` + SHOWS_WHY_TAIL);
+// A time in a reason: `0:42`, `12:05`, `1:05:10` (not part of a longer run of digits and colons).
+const LOOK_MOMENT_RE = /(?<![\w:])(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)(?![\w:])/g;
+// A time after "at", "from" or "@" is a moment in the recording.
+const LOOK_MOMENT_LEAD_RE = /(?:\b(?:at|from)|@)\s*$/i;
+// A time of day: "since the 10:30 deploy", "12:05 PM", "the 10:30 deploy". A bare time is a moment ("0:42 upload
+// stalls", "around 1:10"); after "the" it is one only before "mark", "in", "on" ("the 0:42 mark").
+const LOOK_CLOCK_LEAD_RE = /\b(?:since|until|till|before|after|by)\s+(?:the\s+)?$/i;
+const LOOK_THE_LEAD_RE = /\bthe\s+$/i;
+const LOOK_CLOCK_TAIL_RE = /^\s*[ap]\.?m\b\.?/i;
+const LOOK_WORD_TAIL_RE = /^\s+(?!(?:in|into|mark|on|onwards?)\b)\p{L}/u;
+
+/** The moment a reason names in seconds: the last time that reads as a place in a recording, never a time of day. */
+export function lookMoment(why: string): number | undefined {
+  let at: number | undefined;
+  for (const m of why.matchAll(LOOK_MOMENT_RE)) {
+    const before = why.slice(0, m.index);
+    const after = why.slice(m.index! + m[0].length);
+    if (LOOK_CLOCK_TAIL_RE.test(after)) continue;
+    if (!LOOK_MOMENT_LEAD_RE.test(before) && (LOOK_CLOCK_LEAD_RE.test(before) || (LOOK_THE_LEAD_RE.test(before) && LOOK_WORD_TAIL_RE.test(after)))) continue;
+    at = Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+  return at;
+}
+
+/** A `Shows:` value's reason, and the moment it names in seconds, when it has them. */
+const lookWhy = (raw: string | undefined): { why?: string; at?: number } => {
+  const why = raw?.trim();
+  if (!why) return {};
+  const at = lookMoment(why);
+  return at === undefined ? { why } : { why, at };
+};
+/** A picture's or link's address without the title markdown allows after it (`![a](b.png "Title")` → `b.png`). */
+const markdownSrc = (raw: string): string => raw.trim().replace(/\s+(?:"[^"\n]*"|'[^'\n]*')$/, '').replace(/^<(.+)>$/, '$1');
 const REVERSIBLE_NO_RE = /^(?:no|false|never)\b\s*(?:[—–:;,.]|-{1,2}(?=\s))?\s*(.*)$/i;
 const REVERSIBLE_YES_RE = /^(?:yes|true)\b/i;
 // A markdown image as the window renders it (InlineMarkdown, and the Inbox's
@@ -577,6 +767,21 @@ const plainWordsChoice = (candidates: string[], texts: string[][]): number => {
   return hits.length === 1 ? hits[0] : -1;
 };
 
+/** The one choice whose label (plain words) is `text` or begins with it and
+ *  then a word break (`Local only` names `Local only, purged after 30 days`),
+ *  or -1 when none or several do. */
+const firstWordsChoice = (text: string, choices: ReadonlyArray<QuestionChoice>): number => {
+  const target = plainWords(text);
+  if (!target) return -1;
+  const hits = choices.flatMap((c, i) => {
+    const label = plainWords(c.label);
+    if (!label.startsWith(target)) return [];
+    const next = label.charAt(target.length);
+    return next === '' || !/[\p{L}\p{N}]/u.test(next) ? [i] : [];
+  });
+  return hits.length === 1 ? hits[0]! : -1;
+};
+
 /** Resolve a recommendation's text against the choices. Returns the matched
  *  choice indices (empty when it names none). */
 const matchRecommendation = (
@@ -709,9 +914,10 @@ const matchRecommendation = (
   return fallback !== -1 ? [fallback] : [];
 };
 
-type ContractField = 'stakes' | 'shows' | 'why' | 'reversible' | 'prototype';
+type ContractField = 'stakes' | 'shows' | 'why' | 'reversible' | 'goal' | 'assumes' | 'prototype';
 type ContractValue =
-  | { field: 'stakes' | 'why'; value: string }
+  | { field: 'stakes' | 'why' | 'goal'; value: string }
+  | { field: 'assumes'; value: string[] }
   | { field: 'shows'; value: QuestionShows }
   | { field: 'reversible'; value: QuestionIrreversible | null }
   | { field: 'prototype'; value: QuestionPrototype };
@@ -755,6 +961,154 @@ export const readOptionLine = (
   return { field: name.startsWith('pro') ? 'pros' : 'cons', value: items };
 };
 
+// Change lines (`ParseQuestionBlockOptions.changeLines`): `Where:`, `Before:`,
+// `After:` and `Source:` at the block's indent, `Before:` and `After:` under a
+// `- [ ]` choice. Any case, emphasis around the label allowed.
+const CHANGE_LINE_RE = /^\s*(?:[*_]{1,2})?(where|before|after|source)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2}(?=\s|$))?\s*(.*?)\s*$/i;
+const CHANGE_NONE_RE = /^(?:none|nothing)\.?$/i;
+// A quoted line (`> text`), the multi-line form of a value: `Before:` alone, then the lines.
+const QUOTE_LINE_RE = /^\s*>/;
+
+type ChangeField = 'where' | 'before' | 'after' | 'source';
+
+/** A change line read: its field and the value as written (empty when the
+ *  value follows as quoted lines), or null when the line is not one. */
+const readChangeLine = (line: string): { field: ChangeField; value: string } | null => {
+  const m = line.match(CHANGE_LINE_RE);
+  return m ? { field: m[1].toLowerCase() as ChangeField, value: m[2] } : null;
+};
+
+/** A `Before:` / `After:` value: `none`, one picture, or text. Null when empty. */
+const CHANGE_CAPTIONED_IMAGE_RE = /^!\[([^\]\n]*)\]\(([^)\n]+)\)\s+(\S.*)$/;
+
+const readChangeValue = (raw: string): QuestionChangeValue | null => {
+  const value = raw.trim();
+  if (!value) return null;
+  if (CHANGE_NONE_RE.test(value)) return { kind: 'none' };
+  const image = value.match(SHOWS_IMAGE_RE);
+  if (image) return { kind: 'image', alt: image[1].trim(), src: markdownSrc(image[2]) };
+  // A picture with words after it: the picture, those words its caption.
+  const captioned = value.match(CHANGE_CAPTIONED_IMAGE_RE);
+  if (captioned) return { kind: 'image', alt: captioned[1].trim(), src: markdownSrc(captioned[2]), caption: captioned[3] };
+  return { kind: 'text', text: value };
+};
+
+/** A quoted line's text: the `>` and one space after it taken off. */
+const unquote = (line: string): string => line.replace(/^\s*>\s?/, '').trimEnd();
+
+/**
+ * A change line as read, with where the default parse put its text: the
+ * context lines (`ctx`, by index) or the pieces of its choice's description
+ * (`parts`). A Before / After keeps its lines: the text after the colon and
+ * the lines that continue it (`quoted`: `> ` lines under a bare label).
+ */
+type TrackedChangeLine =
+  | { field: 'where'; value: string; ctx: number[]; parts: number[] }
+  | { field: 'before' | 'after'; lines: string[]; quoted: boolean; ctx: number[]; parts: number[] };
+
+/** A Before / After line's value, or null when it has none (a bare label with no `> ` line under it). */
+const trackedValue = (event: TrackedChangeLine & { field: 'before' | 'after' }): QuestionChangeValue | null => {
+  const joined = event.lines.join('\n').replace(/^\n+|\n+$/g, '');
+  if (!joined.trim()) return null;
+  return event.lines.length === 1 ? readChangeValue(joined) : { kind: 'text', text: joined };
+};
+
+type TrackedGroup = { group: QuestionChangeGroup; events: TrackedChangeLine[] };
+
+/**
+ * The places of change lines, in the order written: a `Where:` after anything
+ * starts a new place, as does a `Before:` after a Before or an After, and an
+ * `After:` after an After. A Before / After with no value is no line of a place.
+ */
+const trackedGroupsOf = (events: ReadonlyArray<TrackedChangeLine>): TrackedGroup[] => {
+  const groups: TrackedGroup[] = [];
+  for (const event of events) {
+    const current = groups[groups.length - 1];
+    if (event.field === 'where') {
+      if (!current || current.group.where !== undefined || current.group.before || current.group.after) groups.push({ group: { where: event.value }, events: [event] });
+      else {
+        current.group.where = event.value;
+        current.events.push(event);
+      }
+      continue;
+    }
+    const value = trackedValue(event);
+    if (!value) continue;
+    const startsNew = !current || current.group.after !== undefined || (event.field === 'before' && current.group.before !== undefined);
+    if (startsNew) groups.push({ group: { [event.field]: value }, events: [event] });
+    else {
+      current.group[event.field] = value;
+      current.events.push(event);
+    }
+  }
+  return groups;
+};
+
+/** What the card draws of a question's change lines, and where those lines were. */
+interface AcceptedChange {
+  where?: string;
+  groups: QuestionChangeGroup[];
+  /** Context lines the drawn places took (the block's, and a choice's written unindented). */
+  context: number[];
+  choices: Array<{ places: QuestionChangeGroup[]; parts: Set<number> }>;
+}
+
+/**
+ * The change lines the card draws whole; every other one stays as the
+ * default parse has it (context text, or its choice's description).
+ *
+ * - Under a choice, a place needs an `After:`; its Where and Before are optional.
+ * - At the block's indent, a place needs a `Before:` and an `After:`. A
+ *   `Before:` alone is the version every choice is compared with when a
+ *   choice has a drawn After (one version per choice). A first `Where:` with
+ *   nothing under it is the question's own when anything is drawn; a Where in
+ *   a place that is drawn shows as its pin line.
+ */
+const acceptChangeLines = (
+  blockEvents: ReadonlyArray<TrackedChangeLine>,
+  choiceEvents: ReadonlyArray<ReadonlyArray<TrackedChangeLine>>,
+): AcceptedChange => {
+  const context: number[] = [];
+  const take = (events: TrackedChangeLine[], parts?: Set<number>) => {
+    for (const event of events) {
+      context.push(...event.ctx);
+      if (parts) for (const part of event.parts) parts.add(part);
+    }
+  };
+  const choices = choiceEvents.map((events) => {
+    const parts = new Set<number>();
+    const places: QuestionChangeGroup[] = [];
+    for (const { group, events: lines } of trackedGroupsOf(events)) {
+      if (group.after === undefined) continue;
+      places.push(group);
+      take(lines, parts);
+    }
+    return { places, parts };
+  });
+  const choiceAfter = choices.some((c) => c.places.length > 0);
+  const tracked = trackedGroupsOf(blockEvents);
+  const drawn = tracked.map(({ group }) => group.before !== undefined && (group.after !== undefined || choiceAfter));
+  const anyDrawn = choiceAfter || drawn.some(Boolean);
+  const ownWhere = tracked.length > 0 && anyDrawn && tracked[0]!.group.where !== undefined
+    && tracked[0]!.group.before === undefined && tracked[0]!.group.after === undefined;
+  let where: string | undefined;
+  if (ownWhere) {
+    where = tracked[0]!.group.where;
+    take(tracked[0]!.events);
+  }
+  const groups: QuestionChangeGroup[] = [];
+  tracked.forEach(({ group, events }, index) => {
+    if (!drawn[index]) return;
+    groups.push(group);
+    take(events);
+  });
+  if (where === undefined && groups.length === 1 && groups[0]!.where !== undefined) {
+    where = groups[0]!.where;
+    delete groups[0]!.where;
+  }
+  return { ...(where !== undefined ? { where } : {}), groups, context, choices };
+};
+
 /** A question's own `Prototype:` (or `Try:`) line at the block's indent:
  *  one page for every option (option lines only). */
 const readSharedPrototypeLine = (line: string): ContractValue | null => {
@@ -762,20 +1116,38 @@ const readSharedPrototypeLine = (line: string): ContractValue | null => {
   return read && read.field === 'prototype' ? read : null;
 };
 
-/** A contract line (`Stakes:`, `Shows:`, `Why:`, `Reversible:`) read, or
- *  null when the line is not one or its value does not fit (prose). */
-const readContractLine = (line: string): ContractValue | null => {
+/** A contract line (`Stakes:`, `Shows:`, `Why:`, `Reversible:`, `Goal:`,
+ *  `Assumes:`) read, or null when the line is not one or its value does not
+ *  fit (prose). */
+const readContractLine = (line: string, reasons = true): ContractValue | null => {
   const m = line.match(CONTRACT_LINE_RE);
   if (!m) return null;
   const field = m[1].toLowerCase() as Exclude<ContractField, 'prototype'>;
   const value = m[2].replace(/[*_]{1,2}$/, '').trim();
   if (!value) return null;
   if (field === 'stakes' || field === 'why') return { field, value };
+  if (field === 'goal') return { field, value: capContractText(value, MAX_QUESTION_GOAL_CHARS) };
+  if (field === 'assumes') {
+    // `a; b; c`: each trimmed, empties and repeats dropped (one "Not true?" per
+    // assumption), the first three kept. None left: prose.
+    const capped = splitAssumptions(value)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((item) => capContractText(item, MAX_QUESTION_ASSUMPTION_CHARS));
+    const items = [...new Set(capped)].slice(0, MAX_QUESTION_ASSUMPTIONS);
+    return items.length > 0 ? { field, value: items } : null;
+  }
   if (field === 'shows') {
     const image = value.match(SHOWS_IMAGE_RE);
-    if (image) return { field, value: { kind: 'image', label: image[1].trim(), src: image[2] } };
+    if (image) return { field, value: { kind: 'image', label: image[1].trim(), src: markdownSrc(image[2]) } };
     const link = value.match(SHOWS_LINK_RE);
     if (link) return { field, value: { kind: 'link', label: link[1].trim(), src: link[2] } };
+    // Without contract lines (plan review) a line with words after its picture or link stays the text it always was.
+    if (!reasons) return null;
+    const imageWhy = value.match(SHOWS_IMAGE_WHY_RE);
+    if (imageWhy) return { field, value: { kind: 'image', label: imageWhy[1].trim(), src: markdownSrc(imageWhy[2]), ...lookWhy(imageWhy[3]) } };
+    const linkWhy = value.match(SHOWS_LINK_WHY_RE);
+    if (linkWhy) return { field, value: { kind: 'link', label: linkWhy[1].trim(), src: linkWhy[2], ...lookWhy(linkWhy[3]) } };
     return null;
   }
   if (REVERSIBLE_YES_RE.test(value)) return { field, value: null };
@@ -942,6 +1314,20 @@ export interface ParseQuestionBlockOptions {
    *  labels and answers of `- [ ]` choices are the same either way. Only the
    *  Plannotator Inbox passes true. */
   optionLines?: boolean;
+  /** Read change lines (a question that proposes a change): `Where:`,
+   *  `Before:`, `After:` and `Source:` at the block's own indent into
+   *  `change`, and `Where:` / `Before:` / `After:` indented under a `- [ ]`
+   *  choice into that choice's `before` / `after` (and `places`). A value is the rest of the line (text,
+   *  one `![alt](src)` picture, or `none`), or, with nothing after the colon,
+   *  the `> ` quoted lines right under it. Default false: every such line
+   *  stays where it always went (context, or the choice's description), as
+   *  it does in every older reader. A line is read only where the default
+   *  parse would have kept it as a context line of its own (never the
+   *  continuation of a plain bullet or a recommendation), so the prompt, the
+   *  key, the labels and the recommendation are the default parse's. Only the
+   *  Plannotator Inbox's cards pass true; its server stores the default
+   *  parse. */
+  changeLines?: boolean;
 }
 
 export const parseQuestionBlock = (
@@ -949,12 +1335,73 @@ export const parseQuestionBlock = (
   body: string,
   options?: ParseQuestionBlockOptions,
 ): ParsedQuestion | null => {
+  const found = { numberedLists: 0, taskChoices: 0 };
+  const parsed = parseQuestionBlockWith(directiveKind, body, options, -1, found);
+  // Numbered choices (issue #4132): a pick block with no task-list choices
+  // whose `Recommended:` line names by its label an item of exactly one
+  // numbered list (`1. **Jobs queue**: …`) takes that list's items as its
+  // choices. When a plain bullet also holds that label, the list wins only
+  // if every bullet's label is one of the list's labels (the bullets are a
+  // glossary of the choices); otherwise the bullets are the choices (a list
+  // of steps that repeats one of them). Every other block is the parse
+  // above, unchanged.
+  if (!parsed || directiveKind === 'question-text' || found.taskChoices > 0 || found.numberedLists === 0) return parsed;
+  if (!parsed.recommendation) return parsed;
+  let numbered: ParsedQuestion | null = null;
+  for (let list = 0; list < found.numberedLists; list++) {
+    const candidate = parseQuestionBlockWith(directiveKind, body, options, list);
+    if (!candidate || !recommendationNamesByLabel(candidate)) continue;
+    if (numbered) return parsed;
+    numbered = candidate;
+  }
+  if (!numbered) return parsed;
+  if (recommendationNamesByLabel(parsed) && !bulletsAreGlossaryOf(parsed, numbered)) return parsed;
+  return numbered;
+};
+
+/** Whether every plain-bullet choice of `bullets` has the label (normalized)
+ *  of one of `numbered`'s choices: the bullets then define the choices. */
+const bulletsAreGlossaryOf = (bullets: ParsedQuestion, numbered: ParsedQuestion): boolean => {
+  const labels = new Set(numbered.choices.map((c) => normalizeQuestionText(c.label)));
+  return bullets.choices.every((c) => labels.has(normalizeQuestionText(c.label)));
+};
+
+/** Whether a question's recommendation names its recommended choices by a
+ *  whole label or name (normalized): the line, its part before a dash, its
+ *  bold lead, or on pick any one of its `,` / `;` / `and` parts. Not when it
+ *  names a choice only by the start of its label, or names none. */
+const recommendationNamesByLabel = (q: ParsedQuestion): boolean => {
+  const text = q.recommendation;
+  const recommended = q.choices.filter((c) => c.recommended);
+  if (!text || q.suggestedText !== undefined || recommended.length === 0) return false;
+  const parts = [text, ...(q.kind === 'multi' ? text.split(/\s*[;,]\s*|\s+(?:and|&|\+)\s+/i) : [])];
+  const names = new Set(
+    parts.flatMap((p) => [p, splitLabel(p).label, splitBoldLead(p)?.label ?? '']).map(normalizeQuestionText).filter(Boolean),
+  );
+  return recommended.every((c) => [c.label, ...(c.aliases ?? [])].some((name) => names.has(normalizeQuestionText(name))));
+};
+
+/** A numbered list item at the block's own indent (`1. text`, `2) text`). */
+const NUMBERED_ITEM_RE = /^\s*\d{1,9}([.)])\s+(.*)$/;
+
+/** `parseQuestionBlock`, with the numbered list (by its index in the block)
+ *  that stands in for the plain bullets as the choices (-1: none, the
+ *  default parse). `found` gets how many numbered lists the block has and
+ *  how many task-list choices. */
+const parseQuestionBlockWith = (
+  directiveKind: string | undefined,
+  body: string,
+  options: ParseQuestionBlockOptions | undefined,
+  numberedList: number,
+  found?: { numberedLists: number; taskChoices: number },
+): ParsedQuestion | null => {
   if (!isQuestionDirectiveKind(directiveKind)) return null;
   const readDecisionLines = options?.decisionLines !== false;
   const readContractLines = options?.contractLines !== false;
   const readOptionLines = options?.optionLines === true;
+  const readChangeLines = options?.changeLines === true;
   if (typeof body !== 'string') return null;
-  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  const lines = body.replace(/\r\n?/g, '\n').replace(UNICODE_LINE_SEPARATORS_RE, ' ').split('\n');
 
   let prompt = '';
   let promptLine = -1;
@@ -999,7 +1446,10 @@ export const parseQuestionBlock = (
   let decisionFlag = false;
   let decision: QuestionDecisionLink | undefined;
   const replaces: string[] = [];
-  const contract: { stakes?: string; shows?: QuestionShows; why?: string; reversible?: QuestionIrreversible | null; prototype?: QuestionPrototype } = {};
+  const contract: { stakes?: string; shows?: QuestionShows; why?: string; reversible?: QuestionIrreversible | null; goal?: string; assumes?: string[]; prototype?: QuestionPrototype } = {};
+  const looks: QuestionShows[] = [];
+  // How much context came before the first choice (`Details:` reads only that far).
+  let contextBeforeChoices = -1;
   // A code fence open anywhere in the body after the prompt: a contract line
   // inside it is code, never read.
   let bodyFence: string | null = null;
@@ -1010,7 +1460,14 @@ export const parseQuestionBlock = (
     else if (marker[0] === bodyFence[0] && marker.length >= bodyFence.length && line.trim() === marker) bodyFence = null;
   };
 
+  // Each body line's index in the context, when it went there, and the
+  // numbered items written at the block's indent: read only after the loop
+  // (`numberedLists`), they change nothing the loop does.
+  const lineContext = new Map<number, number>();
+  let currentLine = -1;
+  const numberedStarts: { line: number; delimiter: string; column: number; text: string }[] = [];
   const pushContext = (line: string) => {
+    lineContext.set(currentLine, contextLines.length);
     contextLines.push(line);
   };
   // The code fence open in the current choice's or bullet's continuation
@@ -1023,8 +1480,38 @@ export const parseQuestionBlock = (
     else if (marker[0] === continuationFence[0] && marker.length >= continuationFence.length && line.trim() === marker) continuationFence = null;
   };
 
+  // Change lines (`changeLines`). Every line of one is first put exactly
+  // where the default parse puts it (a context line, or a piece of its
+  // choice's description), and where it went is recorded. Only a shape the
+  // card draws whole leaves those places at the end (`acceptChangeLines`);
+  // anything else stays as written, so nothing an agent wrote is lost.
+  const changeEvents: TrackedChangeLine[] = [];
+  // A choice's own lines (indented under it, or right under its line), by choice.
+  const choiceChangeEvents = new Map<number, TrackedChangeLine[]>();
+  const trackChange = (choice: number, event: TrackedChangeLine) => {
+    if (choice === -1) {
+      changeEvents.push(event);
+      return;
+    }
+    const list = choiceChangeEvents.get(choice) ?? [];
+    list.push(event);
+    choiceChangeEvents.set(choice, list);
+  };
+  // Each choice's description as the default parse builds it, piece by piece.
+  const descParts: string[][] = [];
+  let changeSource: { value: string; contextIndex: number } | undefined;
+  // A bare `Before:` / `After:` still taking its `> ` quoted lines. A value
+  // written after the colon is that one line: the plain line under it is
+  // the agent's own words (commentary), never part of the value.
+  let openValue: { event: TrackedChangeLine & { field: 'before' | 'after' }; owner: number; inDescription: boolean; lastLine: number } | null = null;
+  const continuesValue = (i: number, text: string, inDescription: boolean, owner: number): boolean => {
+    if (!openValue || openValue.lastLine !== i - 1 || openValue.inDescription !== inDescription || openValue.owner !== owner) return false;
+    return openValue.event.quoted && QUOTE_LINE_RE.test(text);
+  };
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    currentLine = i;
     if (line.trim() === '') {
       lastChoice = -1;
       if (openBullet) openBullet.afterBlank = true;
@@ -1038,6 +1525,7 @@ export const parseQuestionBlock = (
       const { label, description } = splitLabel(raw);
       if (!label) continue;
       const legacyLabel = legacyImageSplitLabel(raw);
+      if (contextBeforeChoices === -1) contextBeforeChoices = contextLines.length;
       choices.push({
         label,
         ...(description ? { description } : {}),
@@ -1046,6 +1534,7 @@ export const parseQuestionBlock = (
         recommended: false,
       });
       raws.push(raw);
+      descParts.push(description ? [description] : []);
       lastChoice = choices.length - 1;
       openBullet = null;
       continuationFence = null;
@@ -1103,12 +1592,25 @@ export const parseQuestionBlock = (
     const fenceBefore = bodyFence;
     trackBodyFence(line);
     const atBlockIndent = indentWidth(line) <= indentWidth(lines[promptLine] ?? '');
+    const numberedItem = fenceBefore || bodyFence || !atBlockIndent ? null : line.match(NUMBERED_ITEM_RE);
+    if (numberedItem && numberedItem[2].trim()) {
+      numberedStarts.push({
+        line: i,
+        delimiter: numberedItem[1],
+        column: indentWidth(line) + (line.trimStart().length - numberedItem[2].length),
+        text: numberedItem[2].trim(),
+      });
+    }
     const contractLine =
       fenceBefore || bodyFence || continuationFence || !atBlockIndent
         ? null
-        : (readContractLine(line) ?? (readOptionLines ? readSharedPrototypeLine(line) : null));
-    if (contractLine && !(contractLine.field in contract)) {
-      (contract as Record<string, unknown>)[contractLine.field] = contractLine.value;
+        : (readContractLine(line, readContractLines) ?? (readOptionLines ? readSharedPrototypeLine(line) : null));
+    // A later `Shows:` line is one more thing to look at: every one is read (the card draws them all, never a few
+    // previews and then the rest as raw lines).
+    const moreLooks = contractLine?.field === 'shows' && readContractLines && 'shows' in contract;
+    if (contractLine && (moreLooks || !(contractLine.field in contract))) {
+      if (!moreLooks) (contract as Record<string, unknown>)[contractLine.field] = contractLine.value;
+      if (contractLine.field === 'shows' && readContractLines) looks.push(contractLine.value);
       if (!readContractLines && contractLine.field !== 'prototype') pushContext(line.trim());
       lastChoice = -1;
       recommendationOpen = false;
@@ -1177,6 +1679,28 @@ export const parseQuestionBlock = (
         else c[optionLine.field] = optionLine.value;
         continue;
       }
+      // A choice's own `Where:` / `Before:` / `After:` (or a line of its
+      // value): recorded, and still put in the description as the default
+      // parse does; it leaves it only if the choice's place is drawn.
+      if (readChangeLines && !continuationFence) {
+        const part = descParts[lastChoice]!.length;
+        if (continuesValue(i, extra, true, lastChoice)) {
+          openValue!.event.lines.push(unquote(extra));
+          openValue!.event.parts.push(part);
+          openValue!.lastLine = i;
+        } else {
+          const changeLine = readChangeLine(extra);
+          const text = changeLine?.value.trim() ?? '';
+          if (changeLine && changeLine.field === 'where' && text) {
+            trackChange(lastChoice, { field: 'where', value: text, ctx: [], parts: [part] });
+          } else if (changeLine && (changeLine.field === 'before' || changeLine.field === 'after')) {
+            const event = { field: changeLine.field, lines: text ? [text] : [], quoted: !text, ctx: [], parts: [part] };
+            trackChange(lastChoice, event);
+            openValue = { event, owner: lastChoice, inDescription: true, lastLine: i };
+          }
+        }
+      }
+      descParts[lastChoice]!.push(extra);
       if (c.description) c.description = `${c.description} ${extra}`;
       else c.description = extra;
       raws[lastChoice] = `${raws[lastChoice]} ${extra}`;
@@ -1211,6 +1735,36 @@ export const parseQuestionBlock = (
     }
     openBullet = null;
     continuationFence = null;
+    // Change lines at the block's indent: only where the default parse keeps
+    // the line as a context line of its own (outside a code fence, not a
+    // bullet). The line goes to the context as always; where it went is
+    // recorded. A choice's own lines are indented under it: one written at
+    // the block's indent, even right after a choice, is the question's.
+    if (readChangeLines && !bullet && !fenceBefore && !bodyFence && atBlockIndent) {
+      const at = contextLines.length;
+      if (continuesValue(i, line.trim(), false, -1)) {
+        openValue!.event.lines.push(unquote(line));
+        openValue!.event.ctx.push(at);
+        openValue!.lastLine = i;
+        pushContext(line.trimEnd());
+        continue;
+      }
+      const changeLine = readChangeLine(line);
+      if (changeLine) {
+        const text = changeLine.value.trim();
+        if (changeLine.field === 'where' && text) {
+          trackChange(-1, { field: 'where', value: text, ctx: [at], parts: [] });
+        } else if (changeLine.field === 'source' && text && !changeSource) {
+          changeSource = { value: text, contextIndex: at };
+        } else if (changeLine.field === 'before' || changeLine.field === 'after') {
+          const event = { field: changeLine.field, lines: text ? [text] : [], quoted: !text, ctx: [at], parts: [] };
+          trackChange(-1, event);
+          openValue = { event, owner: -1, inDescription: false, lastLine: i };
+        }
+        pushContext(line.trimEnd());
+        continue;
+      }
+    }
     if (bullet && bullet[1].trim()) {
       plainBullets.push({ text: bullet[1].trim(), first: bullet[1].trim(), contextIndices: [contextLines.length] });
       openBullet = {
@@ -1220,6 +1774,31 @@ export const parseQuestionBlock = (
       };
     }
     pushContext(line.trimEnd());
+  }
+  // The change lines the card draws whole (`acceptChangeLines`): their
+  // places and values; the context lines and description pieces they leave.
+  const accepted = readChangeLines
+    ? acceptChangeLines(changeEvents, choices.map((_, index) => choiceChangeEvents.get(index) ?? []))
+    : null;
+  // Each choice's description as the default parse has it, and without the
+  // pieces its drawn places took: its recommended marker is read as the
+  // default parse reads it, so the card and the stored record agree.
+  const defaultDescriptions = choices.map((c) => c.description);
+  const keptDescriptions: Array<string | undefined> = choices.map((c) => c.description);
+  if (accepted) {
+    accepted.choices.forEach((placesOfChoice, index) => {
+      const c = choices[index]!;
+      if (placesOfChoice.places.length === 0) return;
+      const kept = descParts[index]!.filter((_, part) => !placesOfChoice.parts.has(part));
+      const description = kept.join(' ').trim();
+      if (description) c.description = description;
+      else delete c.description;
+      keptDescriptions[index] = c.description;
+      const first = placesOfChoice.places[0]!;
+      if (first.before) c.before = first.before;
+      if (first.after) c.after = first.after;
+      if (placesOfChoice.places.length > 1 || placesOfChoice.places.some((g) => g.where !== undefined)) c.places = placesOfChoice.places;
+    });
   }
 
   // A label and nothing to ask: the label is the prompt, as before it was
@@ -1231,10 +1810,56 @@ export const parseQuestionBlock = (
   }
   if (!prompt) return null;
 
-  // A pick question written with plain bullets: the bullets are the choices.
-  const choicesArePlainBullets = choices.length === 0 && directiveKind !== 'question-text' && plainBullets.length > 0;
+  // The numbered lists at the block's indent, two items or more: an item is
+  // its line and the lines indented to its text under it (blank lines
+  // between allowed); items one after another, only blank lines between and
+  // the same `.` or `)`, are one list. A line the loop did not put in the
+  // context (a recommendation, a contract line) ends the item.
+  const numberedLists: { text: string; first: string; contextIndices: number[] }[][] = [];
+  {
+    const starts = new Set(numberedStarts.map((s) => s.line));
+    let list: { text: string; first: string; contextIndices: number[] }[] = [];
+    let delimiter = '';
+    let lastLine = -1;
+    const close = () => {
+      if (list.length >= 2) numberedLists.push(list);
+      list = [];
+    };
+    for (const start of numberedStarts) {
+      const at = lineContext.get(start.line);
+      if (at === undefined) {
+        close();
+        continue;
+      }
+      const item = { text: start.text, first: start.text, contextIndices: [at] };
+      let end = start.line;
+      for (let j = start.line + 1; j < lines.length && !starts.has(j); j++) {
+        if (lines[j].trim() === '') continue;
+        const ctx = lineContext.get(j);
+        if (ctx === undefined || indentWidth(lines[j]) < start.column) break;
+        item.text = `${item.text} ${lines[j].trim()}`;
+        item.contextIndices.push(ctx);
+        end = j;
+      }
+      const sameList = list.length > 0 && start.delimiter === delimiter && lines.slice(lastLine + 1, start.line).every((l) => l.trim() === '');
+      if (!sameList) close();
+      list.push(item);
+      delimiter = start.delimiter;
+      lastLine = end;
+    }
+    close();
+  }
+  if (found) {
+    found.numberedLists = numberedLists.length;
+    found.taskChoices = choices.length;
+  }
+
+  // A pick question written with plain bullets: the bullets are the choices
+  // (or the numbered list `parseQuestionBlock` picked, see there).
+  const bulletChoices = numberedLists[numberedList] ?? plainBullets;
+  const choicesArePlainBullets = choices.length === 0 && directiveKind !== 'question-text' && bulletChoices.length > 0;
   if (choicesArePlainBullets) {
-    const bullets = plainBullets;
+    const bullets: { text: string; first: string; contextIndices: number[]; legacyText?: string }[] = bulletChoices;
     const { splits, names } = plainBulletSplits(bullets);
     bullets.forEach((bullet, i) => {
       const { label, description } = splits[i];
@@ -1261,6 +1886,8 @@ export const parseQuestionBlock = (
       raws.push(bullet.text);
       choiceNames.push(names[i]);
       for (const index of bullet.contextIndices) dropContext.add(index);
+      const first = Math.min(...bullet.contextIndices);
+      if (Number.isFinite(first) && (contextBeforeChoices === -1 || first < contextBeforeChoices)) contextBeforeChoices = first;
     });
   }
   // Two choices whose text before the dash is the same ("Yes — keep it", "Yes — drop it") would be one answer: each
@@ -1268,7 +1895,8 @@ export const parseQuestionBlock = (
   const labelCount = new Map<string, number>();
   for (const c of choices) labelCount.set(normalizeQuestionText(c.label), (labelCount.get(normalizeQuestionText(c.label)) ?? 0) + 1);
   choices.forEach((c, i) => {
-    if (!c.description || (labelCount.get(normalizeQuestionText(c.label)) ?? 0) < 2) return;
+    // A choice's own Before / After was description text to the default parse: it counts here too, so both read one label.
+    if (!(c.description || c.before || c.after) || (labelCount.get(normalizeQuestionText(c.label)) ?? 0) < 2) return;
     const { description: _d, ...rest } = c;
     choices[i] = { ...rest, label: raws[i]!.trim() };
   });
@@ -1276,6 +1904,22 @@ export const parseQuestionBlock = (
     choices.splice(0, choices.length, ...withPictureChoices(choices));
   }
   for (const index of recommendationWrapIndices) dropContext.add(index);
+  // The change: present when the card draws a place (the block's or a
+  // choice's). `Source:` leaves the context only when it shows with the place
+  // picture (a Where and a `Shows:` picture); otherwise it stays as written.
+  let change: QuestionChange | undefined;
+  if (accepted && (accepted.groups.length > 0 || accepted.choices.some((c) => c.places.length > 0))) {
+    const shownWithPicture = !!changeSource && accepted.where !== undefined && readContractLines && contract.shows?.kind === 'image';
+    change = {
+      ...(accepted.where !== undefined ? { where: accepted.where } : {}),
+      ...(shownWithPicture ? { source: changeSource!.value } : {}),
+      groups: accepted.groups,
+    };
+    for (const index of accepted.context) dropContext.add(index);
+    if (shownWithPicture) dropContext.add(changeSource!.contextIndex);
+  }
+  // The first choice's place once the dropped lines are gone.
+  if (contextBeforeChoices !== -1) contextBeforeChoices -= [...dropContext].filter((i) => i < contextBeforeChoices).length;
   for (let i = contextLines.length - 1; i >= 0; i--) if (dropContext.has(i)) contextLines.splice(i, 1);
 
   const kind: QuestionKind = choices.length === 0 || directiveKind === 'question-text'
@@ -1289,7 +1933,15 @@ export const parseQuestionBlock = (
   // stay as written), any number on pick any. The marker leaves the label;
   // the raw label stays an alias, so an answer that quotes it still matches.
   // A label that would then twin another choice's keeps its marker.
-  const marked = kind === 'text' ? [] : choices.map((c) => questionChoiceWithoutRecommendedMarker(c));
+  // Decided on the description as the default parse has it (a choice's own
+  // change lines included), so the card and the stored record agree.
+  const marked = kind === 'text' ? [] : choices.map((c, i) => {
+    const trimmed = !choicesArePlainBullets && keptDescriptions[i] !== defaultDescriptions[i] && c.description === keptDescriptions[i];
+    if (!trimmed) return questionChoiceWithoutRecommendedMarker(c);
+    const asDefault = questionChoiceWithoutRecommendedMarker({ label: c.label, description: defaultDescriptions[i] });
+    if (!asDefault) return null;
+    return questionChoiceWithoutRecommendedMarker(c) ?? { label: asDefault.label, ...(c.description ? { description: c.description } : {}) };
+  });
   const markedAt = marked.flatMap((m, i) => (m ? [i] : []));
   const withoutMarker = (i: number) => {
     const c = choices[i];
@@ -1336,16 +1988,42 @@ export const parseQuestionBlock = (
     for (const i of markedAt) withoutMarker(i);
   }
 
+  // The scenario table: its header names choices by their final labels, so it
+  // is read last. Its lines stay in the context (every reader that does not
+  // draw `scenarios` shows the table as before); the card that draws the
+  // section leaves them out when it renders (`contextWithoutScenarioTable`).
+  let scenarios: QuestionScenarioTable | undefined;
+  // The table's first line, trimmed: a `Details:` body ends there (the card draws the table as its own section).
+  let scenarioFirstLine: string | undefined;
+  if (kind !== 'text') {
+    const names = choices.map((c, i) => [...(choiceNames[i] ?? []), ...(c.aliases ?? []), ...(marked[i] ? [marked[i]!.label] : [])]);
+    const matchHeader = (header: string): number =>
+      matchRecommendation(header, raws, choices, false, names, choicesArePlainBullets)[0] ?? firstWordsChoice(header, choices);
+    const read = readQuestionScenarioTable(contextLines, indentWidth(lines[promptLine] ?? ''), choices.map((c) => c.label), matchHeader);
+    scenarios = read?.table;
+    scenarioFirstLine = read ? contextLines[read.indices[0]!]?.trim() : undefined;
+  }
+
   // Context keeps each line's indentation (a nested list, a wrapped list item,
   // a code fence), less the indentation every line shares, so it renders as
   // the markdown it was written as.
   const shared = Math.min(...contextLines.filter((l) => l.trim() !== '').map(indentWidth));
-  const context = contextLines
+  const contextOf = (part: readonly string[]) => part
     .map((l) => (Number.isFinite(shared) && shared > 0 ? dedent(l, shared) : l))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/^\n+/, '')
     .trimEnd();
+  const context = contextOf(contextLines);
+  // `Details:` (question-details.ts): read on the context before the first choice, at the block's own indent.
+  const details = readContractLines && /details/i.test(context)
+    ? readQuestionDetails(
+      contextOf(contextBeforeChoices === -1 ? contextLines : contextLines.slice(0, contextBeforeChoices)),
+      Math.max(0, indentWidth(lines[promptLine] ?? '') - (Number.isFinite(shared) ? shared : 0)),
+      scenarioFirstLine ? (line) => line.trim() === scenarioFirstLine : undefined,
+    )
+    : undefined;
+  const waits = readContractLines ? readQuestionWaits(context) : undefined;
 
   return {
     kind,
@@ -1361,10 +2039,16 @@ export const parseQuestionBlock = (
     ...(!readDecisionLines ? {} : decision ? { decision } : decisionFlag ? { decisionOnAnswer: true as const } : {}),
     ...(replaces.length > 0 ? { replaces } : {}),
     ...(readContractLines && contract.stakes ? { stakes: contract.stakes } : {}),
-    ...(readContractLines && contract.shows ? { shows: contract.shows } : {}),
+    ...(readContractLines && contract.shows ? { shows: contract.shows, looks } : {}),
     ...(readContractLines && contract.why ? { why: contract.why } : {}),
     ...(readContractLines && contract.reversible ? { reversible: contract.reversible } : {}),
+    ...(readContractLines && contract.goal ? { goal: contract.goal } : {}),
+    ...(readContractLines && contract.assumes ? { assumes: contract.assumes } : {}),
     ...(readOptionLines && contract.prototype ? { prototype: contract.prototype } : {}),
+    ...(change ? { change } : {}),
+    ...(scenarios ? { scenarios } : {}),
+    ...(details ? { details } : {}),
+    ...(waits ? { waits } : {}),
   };
 };
 
@@ -2109,5 +2793,5 @@ Recommended: Local only, purged after 30 days
 - \`- [x]\` marks a settled choice. On resubmit, check the chosen answer, or drop the block and state the decision in prose.
 - Leave blank lines between the parts so the block reads well on GitHub.
 - Each answer comes back under its question (\`### Q2. <question> (line N)\`) as \`Answer: <choice>\`, marked \`(your recommendation)\` when the reviewer took yours, or as \`Other: …\`, free text in a quote, or \`Skipped\`, plus any \`Note:\`. A question you marked \`- [x]\` is settled and only comes back if the reviewer changed it or added a note.
-- In the Inbox, withdraw your own questions that are still open (read_thread state \`open\` or \`picked\`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, or the person's reply settled them in words, name them in \`supersedes\` (or a \`Replaces:\` line) so they stop keeping the thread at the top of the person's list.
+- In the Inbox, withdraw your own questions that are still open (read_thread state \`open\` or \`picked\`) as the thread moves on: when a newer message replaces them, makes them moot or follows up on them, name them in \`supersedes\` (or a \`Replaces:\` line) so they stop keeping the thread at the top of the person's list.
 `;

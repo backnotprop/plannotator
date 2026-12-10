@@ -14,6 +14,7 @@ import { modKey } from '@plannotator/ui/utils/platform';
 import { Icon } from '../icons';
 import { CommentCount, commentsLabel } from './EarlierSection';
 import { Tip as HoverTip } from './Tip';
+import { openedFromWall } from '../app/wallReturn';
 
 /**
  * The toolbar of full screen (approval "inbox-one-fullscreen", Drawer): the
@@ -96,7 +97,7 @@ export interface FullViewBarProps {
   moreOpen: boolean;
   /**
    * The way out: Side by side (the file goes back beside the thread; a pick, remembered), or
-   * Back to the thread where the file can only be full screen (a phone, a
+   * Back where the file can only be full screen (a phone, a
    * stacked window), which leads the bar instead.
    */
   leave: { kind: 'exit' | 'back'; onLeave: () => void };
@@ -107,10 +108,15 @@ export interface FullViewBarProps {
    * (`leave.kind` `exit`, not a phone).
    */
   onExitFull?: () => void;
-  /** × closes the file (a full screen opened from the thread alone): it is named Back to the thread, as a phone's way out is. */
+  /** × closes the file (a full screen opened from the thread alone): it is named as a phone's way out is. */
   exitCloses?: boolean;
   /** The Hide / Show tools chord (`Mod+Shift+X`, HTML only), shown in the tooltips. */
   chord: string | null;
+  /**
+   * The file is still being read (thread/filePending.tsx): the bar is drawn where and as it will be, and only the way
+   * out answers; the file's own controls wait, inert, until the file comes.
+   */
+  pending?: boolean;
 }
 
 export interface FullViewBarHandle {
@@ -246,17 +252,18 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
   const handleLabel = `Show tools${props.commentDraft ? ', comment not sent' : ''}${props.draft ? ', reply draft' : ''}${count ? `, ${plural(count, 'comment')}` : ''}${props.changed ? ', file changed since sent' : ''}`;
   const iconSize = phone ? 18 : 15;
 
-  // The way out of full screen names where it goes, "Side by side" (a pick: remembered); on a phone or a stacked window it is Back to the thread.
+  // The way out of full screen names where it goes, "Side by side" (a pick: remembered); on a phone or a stacked window it is Back.
   const exit = props.leave.kind === 'exit';
+  const backWords = openedFromWall() ? 'Back to Artifacts' : 'Back to the thread';
   const leaveButton = (
     // F is named once, on the control that does what it does (approved hint placement): here where full screen came
     // from beside the thread (F goes back there, saving nothing); on × where × closes the file.
-    <Tip text={exit ? 'Side by side' : 'Back to the thread'} note={exit ? 'The file beside the thread; files open this way until you choose again' : undefined} keys={exit && !props.exitCloses ? FULL_KEYS : null} phone={phone}>
+    <Tip text={exit ? 'Side by side' : backWords} note={exit ? 'The file beside the thread; files open this way until you choose again' : undefined} keys={exit && !props.exitCloses ? FULL_KEYS : null} phone={phone}>
       <button
         type="button"
         className={`ib-fvb ib-fvexit${exit ? ' ib-fvside' : ''}`}
         onClick={props.leave.onLeave}
-        aria-label={exit ? 'Side by side' : 'Back to the thread'}
+        aria-label={exit ? 'Side by side' : backWords}
         data-full-view-exit={props.leave.kind}
       >
         <Icon name={exit ? 'sideBySide' : 'chevL'} size={exit ? iconSize : phone ? 20 : 16} />
@@ -313,6 +320,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
               onClick={props.onToggleArmed}
               aria-pressed={props.armed}
               aria-label={props.armed ? 'Annotate mode' : 'Interact mode'}
+              inert={props.pending || undefined}
               data-full-view-pen=""
             >
               <Icon name="pen" size={phone ? 18 : 16} />
@@ -338,6 +346,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
               aria-expanded={comments.open}
               aria-controls={comments.controls}
               aria-label={commentsLabel(comments.count, comments.earlier ?? 0)}
+              inert={props.pending || undefined}
               data-full-view-comments=""
             >
               <Icon name="comment" size={iconSize} />
@@ -346,7 +355,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
           </Tip>
         )}
         {position && (
-          <span className="ib-fvpos">
+          <span className="ib-fvpos" inert={props.pending || undefined}>
             <button
               type="button"
               ref={posRef}
@@ -388,12 +397,12 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
         {props.leave.kind === 'exit' && leaveButton}
         {props.onExitFull && props.leave.kind === 'exit' && !phone && (
           // Its tooltip says Esc, so one Esc on it leaves (the tooltip does not keep that press).
-          <Tip text={props.exitCloses ? 'Back to the thread' : 'Exit full screen'} keys={props.exitCloses ? [EXIT_KEYS, FULL_KEYS] : EXIT_KEYS} phone={phone} passEscape>
+          <Tip text={props.exitCloses ? backWords : 'Exit full screen'} keys={props.exitCloses ? [EXIT_KEYS, FULL_KEYS] : EXIT_KEYS} phone={phone} passEscape>
             <button
               type="button"
               className="ib-fvb"
               onClick={props.onExitFull}
-              aria-label={props.exitCloses ? 'Back to the thread' : 'Exit full screen'}
+              aria-label={props.exitCloses ? backWords : 'Exit full screen'}
               aria-keyshortcuts={exitKeys}
               data-full-view-close=""
             >
@@ -408,6 +417,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
             className="ib-fvb ib-fvhide"
             onClick={() => set('tucked', 'handle', HIDDEN_SAYING)}
             aria-label="Hide tools"
+            inert={props.pending || undefined}
             aria-description={props.chord ? `Shortcut: ${formatShortcutBindingText(props.chord)}` : undefined}
             data-full-view-hide="hide"
           >

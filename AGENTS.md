@@ -36,6 +36,7 @@ This file is a map. The full guidance lives in focused guides under [`docs/agent
 - [`inbox.md`](docs/agent-guides/inbox.md): index to the Plannotator Inbox guides (`inbox-*.md`).
 - [`server-and-storage.md`](docs/agent-guides/server-and-storage.md): archive, Server API tables and guards, plan history, feedback archive, plan diff.
 - [`guides-and-shared-ui.md`](docs/agent-guides/guides-and-shared-ui.md): portable Guided Reviews, data types, parser, annotation system, question blocks, WebMCP, shortcuts, sharing, settings, syntax highlighting.
+- [`mobile.md`](docs/agent-guides/mobile.md): the phone contract (`apps/mobile/contract`, `scripts/mobile`): the reference a phone client is built from, its generators and its check.
 
 ## Where new docs go
 

@@ -18,8 +18,8 @@
  *    Stopped on you, a reload keeps it, and nothing reaches the agent until
  *    Send; then read_thread returns ONE reply whose first line joins the
  *    answers' ("Answered 1 question, did 1 action item."), with "Action items
- *    you asked for" and the note, and the sent message reads "You did 1
- *    action item";
+ *    you asked for" and the note, and the sent message lists the item as a
+ *    row ("Done · Note: …");
  *  - the tick takes a Done back out of the draft;
  *  - Can't do it asks for the reason, which goes with the Send word for word;
  *  - the agent marks its own action item done (`done`): the card reads "Claude
@@ -259,10 +259,12 @@ test('adjacent action items are one checklist, one row open at a time; prose bet
   await expect(first.locator('[data-action-badge]')).toHaveText('Holds up 2');
   const rows = first.locator('[data-action-card]');
   const toggle = (i: number) => rows.nth(i).locator('[data-action-toggle]');
+  // A click on the task's words opens its row (the words sit over the toggle so they can be selected).
+  const task = (i: number) => rows.nth(i).locator('[data-action-task]');
   await expect(toggle(0)).toHaveAttribute('aria-expanded', 'true');
   await expect(toggle(1)).toHaveAttribute('aria-expanded', 'false');
   // One open at a time.
-  await toggle(1).click();
+  await task(1).click();
   await expect(toggle(1)).toHaveAttribute('aria-expanded', 'true');
   await expect(toggle(0)).toHaveAttribute('aria-expanded', 'false');
   const open = rows.nth(1);
@@ -275,7 +277,7 @@ test('adjacent action items are one checklist, one row open at a time; prose bet
   const fit = await cmd.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth, lines: Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)) }));
   expect(fit.scroll).toBeLessThanOrEqual(fit.client);
   expect(fit.lines).toBeGreaterThan(1);
-  await toggle(0).click();
+  await task(0).click();
   await shot(page, '03b-checklist');
 });
 
@@ -314,7 +316,7 @@ test('Done goes into the reply draft: struck, its note, "in your draft", no toas
   expect(await personMessages(threads.npm)).toBe(0);
 });
 
-test('Send carries the Done and its note with the answer: one first line, the section last; the sent message reads "You did 1 action item"', async () => {
+test('Send carries the Done and its note with the answer: one first line, the section last; the sent message lists the item as an "Action items" row', async () => {
   const { page, threads, claude } = world;
   const pane = page.locator('section.ib-pane');
   await pane.locator('[data-question-option]').filter({ hasText: 'next first' }).first().click();
@@ -339,11 +341,14 @@ test('Send carries the Done and its note with the answer: one first line, the se
   expect(body.indexOf('## Answers to your questions')).toBeLessThan(body.indexOf('## Action items you asked for'));
   const card = pane.locator('[data-action-card]');
   await expect(card).toHaveAttribute('data-action-state', 'done', { timeout: 20_000 });
-  await card.locator('[data-action-toggle]').click();
+  await card.locator('[data-action-task]').click();
   await expect(card.locator('[data-action-settled]')).toContainText('Sent to Claude Code with your reply.');
-  const sent = pane.locator('[data-reply-actions="sent"]');
-  await expect(sent).toContainText('You did 1 action item');
-  await expect(sent).toContainText('Done · Note: Signed in with the YubiKey');
+  // The sent reply's quiet list (parts/SentFeedback): the action item's row, its outcome and note.
+  const sent = pane.locator('[data-sent-group="actions"]');
+  // One item: the heading alone, with no count of one.
+  await expect(sent.locator('.ib-sf-title')).toHaveText('Action items');
+  await expect(sent.locator('.ib-sf-count')).toHaveCount(0);
+  await expect(sent.locator('[data-sent-row]')).toContainText('Done · Note: Signed in with the YubiKey; the token is good for 30 days.');
   // The person's message shows their words and answers, not the agent-facing section.
   const mine = pane.locator('[data-message-id]').last();
   await expect(mine).not.toContainText('Action items you asked for');

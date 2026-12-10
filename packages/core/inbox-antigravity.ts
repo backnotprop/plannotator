@@ -34,8 +34,36 @@ export const INBOX_ANTIGRAVITY_CONVERSATION_META_KEY = "antigravity.google/conve
 export const INBOX_ANTIGRAVITY_ROOT_META_KEY = "antigravity.google/root_conversation_id";
 export const INBOX_ANTIGRAVITY_ARTIFACTS_META_KEY = "antigravity.google/artifacts_dir";
 
+/**
+ * New message's Antigravity (packages/server/inbox-launch-antigravity.ts): the Inbox runs `agy acp` with this variable
+ * set to the Inbox's id for the session in the process's own env (which the MCP servers agy starts from the person's
+ * config inherit; the real agy ignores the server passed in `session/new`, which carries it too), so a call from a
+ * session the Inbox started is filed under that id whatever conversation id its `_meta` names (the shim drops those keys).
+ */
+export const INBOX_ANTIGRAVITY_SESSION_ENV = "PLANNOTATOR_ANTIGRAVITY_SESSION";
+
+/**
+ * The oldest agy New message starts, when `initialize` names its version (`agentInfo.version`). ASSUMPTION (not
+ * checked on a real install): 1.5.9 is the agy whose MCP `_meta` this file was written against; no page names the
+ * first release with `agy acp`. An agy that names no version is taken; one with no `acp` fails its start with agy's own words.
+ */
+export const INBOX_ANTIGRAVITY_LAUNCH_MIN_VERSION = "1.5.9";
+
 /** The command the agent runs in its own shell to hand its conversation's agent API to the Inbox. */
 export const INBOX_ANTIGRAVITY_LINK_COMMAND = "plannotator inbox antigravity";
+
+/**
+ * The stdio shim's own `_meta` key on a `tools/call` it forwards from an agy
+ * print run (`agy -p`, found above the shim as the hand-over command finds it):
+ * that run ends after its turn, so nothing can wake it and it is never told to
+ * hand over.
+ */
+export const INBOX_ANTIGRAVITY_PRINT_META_KEY = "ai.plannotator/agy-print";
+
+/** Whether a call's `_meta` says it comes from an agy print run (INBOX_ANTIGRAVITY_PRINT_META_KEY). */
+export function antigravityPrintRun(meta: unknown): boolean {
+  return !!meta && typeof meta === "object" && (meta as Record<string, unknown>)[INBOX_ANTIGRAVITY_PRINT_META_KEY] === true;
+}
 
 /** Antigravity's products, by their data folder under `~/.gemini`. */
 export type InboxAntigravityProduct = "cli" | "app" | "ide";
@@ -107,4 +135,8 @@ export interface InboxAntigravityLink {
   at: string;
   /** The agy process the conversation runs in, when it was found: the hand-over ends with it. */
   pid?: number;
+  /** The folder the command ran in (the agent's shell): the session's project. Absent from an older command. */
+  cwd?: string;
+  /** Where it lives (a Rex pane's ids, as a poll's `place` says them). Absent: none, or an older command. */
+  place?: { kind: "rex"; session: string; block: string };
 }

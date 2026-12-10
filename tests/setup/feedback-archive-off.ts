@@ -59,6 +59,15 @@ delete process.env.PLANNOTATOR_AGENT_TOOL;
 // (apps/relay/test) sets its `wrangler dev` URL in the env it spawns.
 process.env.PLANNOTATOR_RELAY_URL = "http://127.0.0.1:9";
 
+// "Share this space" sends a plan to a Spaces host (packages/shared/spaces/). Tests never reach one: a closed
+// loopback port refuses at once. A test of the share hands its client a stand-in (tests/helpers/fake-spaces.ts).
+// tests/spaces-host-pin.test.ts guards this.
+process.env.PLANNOTATOR_SPACES_URL = "http://127.0.0.1:9";
+
+// Computer sign-in (packages/server/plannotator-account.ts): tests never reach a sign-in service. A test of it starts
+// a stand-in (tests/helpers/stand-in-sign-in.ts) and names its address; plannotator-account.test.ts guards this pin.
+process.env.PLANNOTATOR_ACCOUNT_URL = "http://127.0.0.1:9";
+
 // The Inbox publishes itself over the tailnet when this is on: a contributor
 // who set it in their shell must not make every Inbox test run the real
 // `tailscale` CLI. Tests that need it inject a scripted runner.
@@ -99,6 +108,15 @@ process.env.NO_ANON_PING = "1";
 process.env.PLANNOTATOR_INSTALL_SCRIPT_URL = "http://127.0.0.1:9/install.sh";
 // The .sha256 files `update-prepare` downloads next to it: never GitHub's.
 process.env.PLANNOTATOR_RELEASE_DOWNLOAD_URL = "http://127.0.0.1:9/download";
+
+// An external presenter (packages/shared/presenter.ts) opens real panes in a
+// terminal host such as Herdr. Tests never run one a contributor configured:
+// the empty value also disables a presenter in config.json, and without
+// HERDR_ENV a Herdr-only one does not apply, in this process and every child
+// that inherits it. Presenter tests pass their own env per call, or set and
+// restore PLANNOTATOR_PRESENTER inside their bodies.
+process.env.PLANNOTATOR_PRESENTER = "";
+delete process.env.HERDR_ENV;
 
 // Every session a test starts, in this process or in a child that inherits
 // this environment, runs a program that exits at once instead of a browser.

@@ -11,8 +11,10 @@ export { DiagramPopout } from './DiagramPopout';
 export { DiagramPending, DiagramInlineSource, DiagramBlockPending } from './DiagramPending';
 export { isDiagramControlEvent, DIAGRAM_CONTROL_SELECTOR } from './diagramControls';
 export { svgContentSize } from './svgContentSize';
-export { DiagramCanvas, KEY_PAN_PX, type DiagramCanvasHandle, type DiagramEscapeOutcome } from './DiagramCanvas';
+export { DiagramCanvas, KEY_PAN_PX, type DiagramCanvasHandle, type DiagramEscapeOutcome, type DiagramWheelZoom } from './DiagramCanvas';
 export { DiagramOverlay } from './DiagramOverlay';
+export { diagramMarksInContainer, nativeDiagramPinInContainer } from './diagramMarks';
+export { nativeDiagramSpecId, type NativeDiagramFence } from './nativeDiagramSpecId';
 export { DiagramComposer } from './DiagramComposer';
 export { DiagramSourcePane } from './DiagramSourcePane';
 export {

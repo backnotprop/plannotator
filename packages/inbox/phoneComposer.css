@@ -117,11 +117,31 @@
 .ib-sheet-tick[aria-checked="true"] { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }
 .ib-sheet-tick:disabled { opacity: 0.4; cursor: default; }
 .ib-sheet-tick .ib-ic { stroke-width: 2.6; }
+/* An agent row's ⋯ before the circle (Rename…, RecipientRowMenu.tsx): always shown, as a sidebar row's on a phone, 44 px
+   to the touch, its target clear of the circle's. Rename… puts the agent name field in the title's place. */
+.pn-inbox .ib-sheet-dots { position: relative; display: grid; place-items: center; width: 32px; height: 32px; margin-inline-end: 16px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer; }
+.ib-sheet-dots::after { content: ''; position: absolute; inset: -6px; }
+.ib-sheet-dots .ib-ic { width: 20px; height: 20px; stroke-width: 2.2; }
+.pn-inbox .ib-sheet-dots:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-sheet-row[data-recipient-rename] { cursor: default; }
+.ib-sheet-row[data-recipient-rename] > div { grid-column: 2 / 4; min-width: 0; }
 
 /* ---------- New message's own parts (drawn only on a phone) ---------- */
 /* Where a new session starts, on a line over the row: "New Claude Code session in [acme-web ⌄]". */
 .ib-cp-startline { display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; min-height: 30px; padding: 0 18px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); white-space: nowrap; }
 .ib-cp-startline > span { flex: none; }
+/* Its first words are the field that names the session (compose/StartName.tsx). Focused or named, a pill as the folder
+   is. Empty and not focused, the line reads as it always did: the plain muted words are the box's ::before, under the
+   field, which still takes the tap. The field's own text is 16px either way, so iOS does not zoom. */
+.ib-cp-startline > .ib-cp-namebox { flex: 0 1 auto; max-width: 68%; }
+.ib-cp-startline > .ib-cp-namebox::after { padding: 0 9px; font-size: var(--ib-fs-16-in, 16px); font-weight: 500; }
+.pn-inbox .ib-cp-startline .ib-cp-namein { height: 30px; padding: 0 9px; border-radius: 999px; background: var(--ib-fill); font-size: var(--ib-fs-16-in, 16px); font-weight: 500; }
+.ib-cp-startline > .ib-cp-namebox[data-empty]:not(:focus-within) { position: relative; margin-right: -2px; }
+.ib-cp-startline > .ib-cp-namebox[data-empty]:not(:focus-within)::before { content: attr(data-value); grid-area: 1 / 1; align-self: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.ib-cp-startline > .ib-cp-namebox[data-empty]:not(:focus-within)::after { padding: 0; font-size: inherit; font-weight: inherit; }
+/* Over the words, out of the line's flow: the words are as tall as today's, the tap still 30px. */
+.pn-inbox .ib-cp-startline .ib-cp-namebox[data-empty]:not(:focus-within) .ib-cp-namein { position: absolute; top: 50%; left: 0; margin-top: -15px; padding: 0; background: transparent; }
+.pn-inbox .ib-cp-startline .ib-cp-namebox[data-empty]:not(:focus-within) .ib-cp-namein::placeholder { color: transparent; }
 .ib-cp-startlineb { position: relative; display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--ib-fill); color: var(--foreground); font: inherit; font-weight: 500; cursor: pointer; }
 .ib-cp-startlineb::after { content: ''; position: absolute; inset: -7px 0; }
 .ib-cp-startlineb > :is(bdi, s, .ib-cp-on) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -129,7 +149,7 @@
 .ib-cp-startlineb:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 /* Wraps whole onto the next line rather than shrink to its chevron. */
 .ib-cp-startline:has(> .ib-cp-lchbtn) { flex-wrap: wrap; row-gap: 0; }
-.ib-cp-startlineb.ib-cp-lchbtn { flex: none; background: transparent; color: var(--muted-foreground); font-weight: 400; }
+.ib-cp-startlineb.ib-cp-lchbtn { flex: none; max-width: 100%; background: transparent; color: var(--muted-foreground); font-weight: 400; }
 .ib-cp-picker[data-phone].ib-cp-lch { right: 0; }
 .ib-cp-picker[data-phone] .ib-cp-lchcols { grid-auto-flow: row; overflow-y: auto; }
 .ib-cp-picker[data-phone] .ib-cp-lchcols > .ib-cp-lchcol + .ib-cp-lchcol { border-left: 0; border-top: 1px solid var(--ib-line); }

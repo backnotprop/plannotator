@@ -5,12 +5,14 @@ import { capQuestionPrompt, emptyQuestionAnswer, indexQuestionBlocks, type Quest
 import { inboxAskingMessage, type InboxAnnotationRecord, type InboxQuestionState } from '@plannotator/core/inbox-types';
 import { InboxApiError, type OutboxView } from '../api';
 import { annotationOf } from '../attachments';
-import { agentName, clockTime, dayWords } from '../format';
+import { agentName, clockTime, dateTime, dayWords } from '../format';
 import { PILL_BAND_PX, atEnd } from '../seenOnSight';
 import type { AskingSession } from '../components/ReplyRoute';
 import type { ReviewOutcome } from '../components/ReviewCard';
 import type { SentAnswerGroup } from '../sentReply';
-import { routeSendAnnotations, sendTargetsOf } from '../sendTargets';
+import { answersItself, routeSendAnnotations, sendTargetsOf } from '../sendTargets';
+/** A script's post in the thread: its name and how it is told apart (Thread.tsx imports them here). */
+export { isScriptPost, messageAuthorName, SCRIPT_AUTHOR_NAME, threadAskerName } from '../scriptAuthor';
 
 export const noop = () => {};
 export const NO_ANNOTATIONS: never[] = [];
@@ -40,16 +42,55 @@ export const FOLD_STEP = 20;
 /** The part of a run still behind its fold: its oldest messages, all but the `shown` newest. */
 export const stillHidden = (ids: readonly string[], shown = 0): readonly string[] => (shown >= ids.length ? [] : ids.slice(0, ids.length - shown));
 
-/** "Today, 9:12 AM": a moment in the thread's meta line. */
-export function momentWords(iso: string): string {
-  const day = dayWords(iso);
-  return day ? `${day.charAt(0).toUpperCase()}${day.slice(1)}, ${clockTime(iso)}` : '';
+/** The first message whose top is in the thread's view (`body`): what is above it may grow, it stays put. */
+export function topVisibleMessage(body: HTMLElement | null): string | null {
+  if (!body) return null;
+  const top = body.getBoundingClientRect().top;
+  const articles = [...body.querySelectorAll<HTMLElement>('[data-message-article]')];
+  const found = articles.find((a) => a.getBoundingClientRect().top >= top - 1) ?? articles[articles.length - 1];
+  return found?.getAttribute('data-message-article') ?? null;
+}
+
+/**
+ * Shift+J / Shift+K (Thread.tsx): focus the next or previous message head (or the middle fold) in the thread's view
+ * (`body`), from the one holding focus, else from the first whose top is in view.
+ */
+export function moveMessageFocus(body: HTMLElement | null, step: 1 | -1): void {
+  if (!body) return;
+  const heads = [...body.querySelectorAll<HTMLElement>('[data-fold-head]')];
+  if (heads.length === 0) return;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const home = active?.closest('[data-message-article], [data-middle-fold]') ?? null;
+  let index = body.contains(active) ? heads.findIndex((h) => h === active || (home !== null && h.closest('[data-message-article], [data-middle-fold]') === home)) : -1;
+  if (index < 0) {
+    const top = body.getBoundingClientRect().top;
+    index = heads.findIndex((h) => h.getBoundingClientRect().top >= top) - (step === 1 ? 1 : 0);
+  }
+  const next = heads[Math.max(0, Math.min(heads.length - 1, index + step))];
+  if (next) {
+    next.focus({ preventScroll: true });
+    next.scrollIntoView?.({ block: 'nearest' });
+  }
+}
+
+/**
+ * "Today, 9:12 AM" or "Oct 3, 9:12 AM": a moment in the thread's meta line. A dated day goes through `dateTime`, so
+ * the locale joins its day and time its own way ("12月1日 11:03", never "12月1日, 11:03"); English reads as before.
+ * `now` and `locale`: tests pin them; absent, the clock and the runtime's locale.
+ */
+export function momentWords(iso: string, now: Date = new Date(), locale?: string): string {
+  const day = dayWords(iso, now, locale);
+  if (!day) return '';
+  if (day !== 'today' && day !== 'yesterday') return dateTime(iso, now, locale);
+  return `${day.charAt(0).toUpperCase()}${day.slice(1)}, ${clockTime(iso, locale)}`;
 }
 
 /** "Today, 9:12 AM to 5:48 PM", both days when they differ, one moment when the times are the same. */
-export function spanWords(from: string, to: string): string {
-  if (dayWords(from) === dayWords(to)) return clockTime(from) === clockTime(to) ? momentWords(from) : `${momentWords(from)} to ${clockTime(to)}`;
-  return `${momentWords(from)} to ${momentWords(to)}`;
+export function spanWords(from: string, to: string, now: Date = new Date(), locale?: string): string {
+  const moment = (iso: string) => momentWords(iso, now, locale);
+  const clock = (iso: string) => clockTime(iso, locale);
+  if (dayWords(from, now, locale) === dayWords(to, now, locale)) return clock(from) === clock(to) ? moment(from) : `${moment(from)} to ${clock(to)}`;
+  return `${moment(from)} to ${moment(to)}`;
 }
 
 export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -67,11 +108,15 @@ export const reducedMotion = () => typeof matchMedia === 'function' && matchMedi
  * back. `mark` (the tab visible and nothing over the thread) adds what is on
  * screen now to `passed`; scrolled to the end, everything is on screen.
  */
-export function newBelow(body: HTMLElement, passed: Set<string>, mark: boolean): HTMLElement[] {
+export function newBelow(body: HTMLElement, passed: Set<string>, mark: boolean, watch: PillWatch | null = null): HTMLElement[] {
+  // The pane says which messages can count (`watch`): with none left that the person has not passed, nothing is
+  // read (most scrolls); else only those articles, never the whole thread.
+  const lookUp = watch ? watchedArticles(body, passed, watch) : null;
+  if (lookUp && lookUp.arrivals.length === 0 && lookUp.atOpen.length === 0) return [];
   const bottom = body.getBoundingClientRect().bottom - PILL_BAND_PX;
   const end = mark && body.scrollHeight > 0 && atEnd(body);
-  const below = (selector: string) =>
-    [...body.querySelectorAll<HTMLElement>(selector)].filter((a) => {
+  const below = (selector: string, watched?: HTMLElement[]) =>
+    (watched ?? [...body.querySelectorAll<HTMLElement>(selector)]).filter((a) => {
       const id = a.getAttribute('data-message-article') ?? '';
       if (passed.has(id)) return false;
       if (end || a.getBoundingClientRect().top <= bottom) {
@@ -80,9 +125,40 @@ export function newBelow(body: HTMLElement, passed: Set<string>, mark: boolean):
       }
       return true;
     });
-  const arrivals = below('[data-message-article][data-arrival]:not([data-sighted])');
-  const atOpen = below('[data-message-article][data-new]:not([data-arrival]):not([data-sighted])');
+  const arrivals = below('[data-message-article][data-arrival]:not([data-sighted])', lookUp?.arrivals);
+  const atOpen = below('[data-message-article][data-new]:not([data-arrival]):not([data-sighted])', lookUp?.atOpen);
   return arrivals.length > 0 ? arrivals : atOpen;
+}
+
+/**
+ * What the pill can count, as the pane last drew it (thread/pillWatch.ts): the arrivals (`data-arrival`), the messages
+ * new at the open (`data-new`), and each message's drawn article.
+ */
+export interface PillWatch {
+  arrivals: ReadonlySet<string>;
+  atOpen: ReadonlySet<string>;
+  article: (id: string) => HTMLElement | null;
+}
+
+/**
+ * The articles the two selectors of `newBelow` would find, by id: drawn in this body, not passed, carrying the same
+ * marks (the marks decide, as the selectors did), in the page's order.
+ */
+function watchedArticles(body: HTMLElement, passed: Set<string>, watch: PillWatch): { arrivals: HTMLElement[]; atOpen: HTMLElement[] } {
+  const drawn = (ids: ReadonlySet<string>, fits: (a: HTMLElement) => boolean): HTMLElement[] => {
+    const found: HTMLElement[] = [];
+    for (const id of ids) {
+      if (passed.has(id)) continue;
+      const a = watch.article(id);
+      if (a && fits(a) && body.contains(a)) found.push(a);
+    }
+    return found.length > 1 ? found.sort((x, y) => (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)) : found;
+  };
+  const unsighted = (a: HTMLElement) => a.hasAttribute('data-message-article') && !a.hasAttribute('data-sighted');
+  return {
+    arrivals: drawn(watch.arrivals, (a) => unsighted(a) && a.hasAttribute('data-arrival')),
+    atOpen: drawn(watch.atOpen, (a) => unsighted(a) && a.hasAttribute('data-new') && !a.hasAttribute('data-arrival')),
+  };
 }
 
 /** A wire message's question states, for the shared asking rule. */
@@ -115,7 +191,7 @@ export function askingSessionOf(thread: InboxThread, options: { skip: ReadonlySe
   // inbox-delivery), plus the questions the person chose to skip, when any.
   const message = options.carries
     ? sendTargetsOf(thread, options.skip).at(-1)!.message
-    : (lastSkipOrPick(thread, options.skip) ?? inboxAskingMessage(thread.messages, questionStatesOf, false));
+    : (lastSkipOrPick(thread, options.skip) ?? inboxAskingMessage(thread.messages, questionStatesOf, false, answersItself));
   if (!message) return null;
   if (message.author.kind !== 'agent' || !message.author.session) return null;
   return { message, session: message.author.session, host: message.author.host ?? '', name: agentName(message.author) };

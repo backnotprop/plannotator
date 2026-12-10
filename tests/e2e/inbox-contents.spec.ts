@@ -1,13 +1,17 @@
 /**
  * An open plan in the real Inbox shows its Contents. On a desktop it is ui's
- * contents rail (Workspaces' rail, moved into @plannotator/ui): ticks in the
- * page's right gutter, 24 px right of the reading column, never in the
+ * contents rail (Workspaces' rail, moved into @plannotator/ui): short ticks
+ * in the page's right 30 px, the thread rail's band (the Inbox's `fit`),
+ * each ending 18 px into it (12 px from the text and from the page's edge;
+ * full screen the band sits 12 px further in), the keyboard's grown ones and
+ * the open panel's lines growing toward the text from there, never in the
  * comments column and clear of the Select / Markup toolstrip and the
  * full-screen comments drawer. A tick opens the Contents panel to the left; a
  * heading picked there scrolls the document to it and is the one marked.
  * Side by side on a laptop (1440, 1512) the page's column keeps its left edge
- * and narrows on its right so the rail fits beside it (the owner's pick); a
- * file without a rail keeps today's column. Hide leaves Show (focused) and
+ * and narrows on its right where it must so the rail fits beside it (the
+ * owner's pick; at 1512 today's 640 px already leaves the room); a file
+ * without a rail keeps today's column. Hide leaves Show (focused) and
  * Show brings the rail back (its current tick focused), across a reload too.
  * Where the gutter is too short even
  * so, the rail yields and the Contents button opens the rail's headings as a
@@ -115,18 +119,29 @@ async function railParts(pane: Locator) {
   const column = (await pane.locator('.ib-docscroll [data-doc-text-root]').boundingBox())!;
   const scroller = pane.locator('.ib-docscroll');
   const page = (await scroller.boundingBox())!;
-  return { rail, ticks, lane, column, scroller, page };
+  // The page's right edge as the rail measures it: left of a scrollbar that takes room.
+  const edge = await scroller.evaluate((el) => el.getBoundingClientRect().right - (el.offsetWidth - el.clientWidth - el.clientLeft));
+  return { rail, ticks, lane, column, scroller, page, edge };
+}
+
+/** A distance on the page, within the pixel the rail floors its dock to (a page edge or column at x.5 included). */
+function expectPx(actual: number, want: number) {
+  expect(Math.abs(actual - want)).toBeLessThan(1);
 }
 
 for (const layout of ['side', 'full'] as const) {
   const viewport = layout === 'side' ? { width: 1680, height: 1000 } : { width: 1440, height: 900 };
   test(`${layout}: the rail sits in the page's right gutter; a tick opens Contents; a pick scrolls there and is marked`, async ({ browser }) => {
     await withPlan(browser, viewport, layout, async (page, pane) => {
-      const { rail, ticks, lane, column, scroller, page: pageBox } = await railParts(pane);
+      const { rail, ticks, lane, column, scroller, page: pageBox, edge } = await railParts(pane);
       expect(await ticks.count()).toBe(HEADINGS.length);
-      // The dock 24 px right of the reading column, inside the page's own box (the comments column is outside it).
-      expect(Math.round(lane.x - (column.x + column.width))).toBe(24);
-      expect(lane.x + lane.width).toBeLessThanOrEqual(pageBox.x + pageBox.width);
+      // In the thread rail's 30 px band, inside the page's own box (the comments column is outside it): side by side
+      // at the page's edge however far the text is (the owner, 2026-11-30, "Same band as the thread rail"); full
+      // screen 12 px further in ("it's too close to the edge"). The dock is the band's first 22 px.
+      const room = layout === 'full' ? 12 : 0;
+      expectPx(edge - lane.x, 30 + room);
+      expectPx(edge - (lane.x + lane.width), 8 + room);
+      expect(lane.x).toBeGreaterThan(column.x + column.width);
       await expect(pane.locator('.ib-apanel nav[aria-label="Document contents"], .ib-apanel [data-contents]')).toHaveCount(0);
       await expect(pane.locator('[data-contents-open], [data-contents-show]')).toHaveCount(0);
       // Vertically centred on the page.
@@ -136,6 +151,31 @@ for (const layout of ['side', 'full'] as const) {
       const strip = (await pane.locator('.ib-toolstrip').boundingBox())!;
       expect(strip.x + strip.width).toBeLessThan(lane.x);
       await expect(ticks.first()).toHaveAttribute('aria-current', 'location');
+      // Closed, the ticks are the Inbox thread rail's short ones: 6 px for the top heading, a pixel less per level
+      // below it (H1, H2, H2, H3, H2, H2). Opened, the panel's lines keep their longer lengths.
+      const lineWidths = () => rail.locator('.pn-contents-rail-line').evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().width)));
+      const lineLefts = () => rail.locator('.pn-contents-rail-line').evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().left)));
+      const lineRights = () => rail.locator('.pn-contents-rail-line').evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().right)));
+      expect(await lineWidths()).toEqual([6, 5, 5, 4, 5, 5]);
+      // Every tick ends where a thread's does, 18 px into the band: 12 px from the page's edge (24 full screen).
+      const dock = (await rail.locator('.pn-contents-rail-dock').boundingBox())!;
+      expect(new Set((await lineRights()).map((right) => Math.round(right - dock.x)))).toEqual(new Set([18]));
+      for (const right of await lineRights()) expectPx(edge - right, 12 + room);
+      // The closed rail takes the pointer from 6 px into the dock: resting just past a line's end opens nothing.
+      const hitAt = (dx: number) => page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.pn-contents-rail-marker'), { x: dock.x + dx, y: lane.y + lane.height / 2 });
+      expect(await hitAt(3)).toBe(false);
+      expect(await hitAt(8)).toBe(true);
+      expect(await hitAt(dock.width - 1)).toBe(true);
+      // Keyboard focus on a closed tick grows it to 16 px and its neighbours to 12, 9 and 7 (never under their
+      // rest), toward the text from that same end, the longest 2 px into the band. The panel stays closed.
+      await page.keyboard.press('Shift');
+      await ticks.nth(2).focus();
+      await expect.poll(lineWidths).toEqual([9, 12, 16, 12, 9, 7]);
+      expect(new Set((await lineRights()).map((right) => Math.round(right - dock.x)))).toEqual(new Set([18]));
+      expect(Math.min(...(await lineLefts())) - dock.x).toBeGreaterThanOrEqual(2 - 0.5);
+      await expect(rail).not.toHaveAttribute('data-revealed', '');
+      await ticks.nth(2).evaluate((el) => (el as HTMLElement).blur());
+      await expect.poll(lineWidths).toEqual([6, 5, 5, 4, 5, 5]);
       if (layout === 'side') {
         await shot(page, 'final-side-1680-light');
       } else {
@@ -145,6 +185,14 @@ for (const layout of ['side', 'full'] as const) {
       await ticks.nth(4).click();
       await expect(rail).toHaveAttribute('data-revealed', '');
       await expect(rail.locator('.pn-contents-rail-label')).toHaveText(HEADINGS);
+      // The open panel's lines end where the closed ticks do and grow toward the text from there (the owner: "They
+      // should be growing inward to the left"), the usual lengths scaled so the longest is a grown tick's 16 px (the
+      // top heading's at rest 10 px, the picked H2 at its full 14 px), clear of the panel.
+      await expect.poll(async () => { const open = await lineWidths(); return [open[0], open[4]]; }).toEqual([10, 14]);
+      expect(new Set((await lineRights()).map((right) => Math.round(right - dock.x)))).toEqual(new Set([18]));
+      expect(Math.min(...(await lineLefts())) - dock.x).toBeGreaterThanOrEqual(2 - 0.5);
+      const surface = (await rail.locator('.pn-contents-rail-surface').boundingBox())!;
+      expect(surface.x + surface.width).toBeLessThan(Math.min(...(await lineLefts())));
       // Every heading's breadcrumb names it.
       await expect(rail.getByRole('button', { name: 'Go to Refund worker plan / Design / Idempotency keys' })).toBeVisible();
       if (layout === 'side') await shot(page, 'final-side-1680-open-light');
@@ -204,13 +252,33 @@ for (const [width, height, scheme] of [[1440, 900, 'light'], [1440, 900, 'dark']
       await expect(pane.locator('[data-contents-open], [data-contents-show]')).toHaveCount(0);
       const { column, content } = await columnOf(pane);
       const today = todaysColumn(content);
-      // The left edge where it is today; the column narrower than today's, never wider.
+      // The left edge where it is today, 640 px at most and never wider than today's. The column stops at least 30 px
+      // short of the page's right edge (the 24 px padding + 6 px), the thread rail's band: where the pane is too
+      // narrow to centre 640 px with that room (1440: a 640 px content box) it narrows to stop exactly 6 px short
+      // of the content box (634 px of text instead of 595); a wider pane (1512: a 712 px content box) keeps today's
+      // centred 640 px, which already stops (712 - 640) / 2 = 36 px short.
+      const textRight = column.x + column.width;
+      const shortOfContent = Math.max(6, (content.width - 640) / 2);
+      const narrowed = shortOfContent === 6;
       expect(Math.abs(column.x - today.left)).toBeLessThan(1);
-      expect(column.width).toBeLessThan(today.width);
-      // The dock clear of the text: 24 px right of the column, inside the page.
-      expect(lane.x).toBeGreaterThanOrEqual(column.x + column.width + 23);
-      const pageBox = (await pane.locator('.ib-docscroll').boundingBox())!;
-      expect(lane.x + lane.width).toBeLessThanOrEqual(pageBox.x + pageBox.width);
+      expect(column.width).toBeLessThanOrEqual(640 + 0.5);
+      if (narrowed) expect(column.width).toBeLessThan(today.width);
+      else expect(Math.abs(column.width - today.width)).toBeLessThan(1);
+      expect(Math.abs(content.left + content.width - textRight - shortOfContent)).toBeLessThan(0.5);
+      // The band is at the page's edge at every width: the dock its first 22 px, the closed ticks ending 12 px from
+      // the page's edge, as a thread's ticks sit; never left of the text. Where the column narrowed, the band starts
+      // at the text: the dock there (within the pixel the rail floors it to) and the ticks 12 px from the text.
+      const tick = await ticks.first().locator('.pn-contents-rail-line').evaluate((line) => { const r = line.getBoundingClientRect(); return { left: r.left, right: r.right }; });
+      const { edge } = await railParts(pane);
+      expectPx(edge - lane.x, 30);
+      expectPx(edge - tick.right, 12);
+      expect(lane.x + lane.width).toBeLessThanOrEqual(edge - 8 + 0.5);
+      expect(lane.x).toBeGreaterThanOrEqual(textRight - 0.5);
+      expect(tick.left - textRight).toBeGreaterThanOrEqual(12 - 0.5);
+      if (narrowed) {
+        expect(Math.abs(lane.x - textRight)).toBeLessThan(1);
+        expectPx(tick.left - textRight, 12);
+      }
       // Every tick is on top where it sits (nothing covers it; it is clickable).
       const covered = await page.evaluate(() => [...document.querySelectorAll('.pn-contents-rail [data-contents-index]')].some((tick) => {
         const box = tick.getBoundingClientRect();
@@ -218,7 +286,7 @@ for (const [width, height, scheme] of [[1440, 900, 'light'], [1440, 900, 'dark']
         return !el?.closest('.pn-contents-rail');
       }));
       expect(covered).toBe(false);
-      console.log(`side ${width}: text column ${Math.round(column.width)} px (today ${Math.round(today.width)} px), left ${Math.round(column.x)}`);
+      console.log(`side ${width}: text column ${Math.round(column.width)} px (today ${Math.round(today.width)} px), left ${Math.round(column.x)}; ticks ${Math.round(tick.left - (column.x + column.width))} px right of it`);
       await shot(page, `final-side-${width}-${scheme}`);
     }, scheme);
   });
@@ -259,6 +327,82 @@ test('side by side at 1440: Hide then Show, focus following each; reloaded with 
   });
 });
 
+test('side by side at 1440: the closed rail draws no dot; the open panel\'s rows end with their sections\' comments; a hover shows one, a click jumps to it', async ({ browser }) => {
+  await withPlan(browser, { width: 1440, height: 900 }, 'side', async (page, pane) => {
+    // Comments saved on the file (a global one, a comment in Design, a deletion and a comment in Rollout), then the page again.
+    const attachment = decodeURIComponent(/[#&]file=([^&]+)/.exec(page.url())![1]!);
+    const note = (id: string, type: string, originalText: string, text: string) => ({
+      id, type, originalText, text, blockId: '', startOffset: 0, endOffset: 0, createdA: Date.now() - 120_000,
+    });
+    const notes = [
+      note('g1', 'GLOBAL_COMMENT', '', 'Good direction overall.'),
+      note('c1', 'COMMENT', 'Design paragraph 2: a worker claims each job', 'Say how many workers. Four is a guess.'),
+      note('d1', 'DELETION', 'Rollout paragraph 4: a shadow week', ''),
+      note('c2', 'COMMENT', 'Rollout paragraph 6: a shadow week', 'Who is on call that week?'),
+    ];
+    await page.evaluate(async ({ attachment, notes }) => {
+      for (const annotation of notes) {
+        const res = await fetch('/api/inbox/annotations', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ attachment_id: attachment, version: 'current', annotation }),
+        });
+        if (!res.ok) throw new Error(`save ${annotation.id}: ${res.status}`);
+      }
+    }, { attachment, notes });
+    await page.reload();
+    await expect(pane.locator('[data-doc-text-root] [data-highlight-id="c2"], [data-doc-text-root] [data-bind-id="c2"]').first()).toBeVisible();
+    const { rail, ticks } = await railParts(pane);
+    const dots = (row: number) => rail.locator(`.pn-contents-rail-mark[data-row="${row}"]`);
+
+    // Closed (owner, 2026-11-29): no dot, no "more"; a tick whose section has comments says how many in its name.
+    await expect(ticks.nth(4)).toHaveAccessibleName(/, 2 annotations$/);
+    await expect(ticks.nth(0)).toHaveAccessibleName(/, 1 annotation$/);
+    await expect(ticks.nth(2)).toHaveAccessibleName(/, 1 annotation$/);
+    await expect(ticks.nth(1)).toHaveAccessibleName(/^Open document contents at [^,]+$/);
+    await expect(rail.locator('.pn-contents-rail-mark, .pn-contents-rail-more')).toHaveCount(0);
+
+    // Open: each section's dots at the end of its row, left of the dock: the global one on the title's row.
+    await ticks.nth(0).click();
+    await expect(rail).toHaveAttribute('data-revealed', '');
+    await expect.poll(() => rail.locator('.pn-contents-rail-mark').evaluateAll((marks) =>
+      marks.map((mark) => `${(mark as HTMLElement).dataset.row}:${(mark as HTMLElement).dataset.markId}:${(mark as HTMLElement).dataset.kind}`))).toEqual([
+      '0:g1:global', '2:c1:comment', '4:d1:deletion', '4:c2:comment',
+    ]);
+    for (const [row, count] of [[0, 1], [2, 1], [4, 2]] as const) {
+      const tick = (await ticks.nth(row).boundingBox())!;
+      for (let i = 0; i < count; i++) {
+        const dot = (await dots(row).nth(i).boundingBox())!;
+        expect(Math.abs(dot.y + dot.height / 2 - (tick.y + tick.height / 2))).toBeLessThan(1);
+        expect(dot.x).toBeGreaterThan(tick.x + tick.width / 2);
+        expect(dot.x + dot.width).toBeLessThanOrEqual(tick.x + tick.width - 36 + 0.5);
+      }
+    }
+    await expect(dots(2).first()).toHaveAccessibleName('Comment, "Design paragraph 2: a worker claims each job": Say how many workers…');
+
+    // A hover shows the comment's card.
+    await dots(2).first().hover();
+    const card = rail.locator('.pn-contents-rail-card');
+    await expect(card).toBeVisible();
+    await expect(card).toContainText('Comment');
+    await expect(card).toContainText('"Design paragraph 2: a worker claims each job"');
+    await expect(card).toContainText('Say how many workers. Four is a guess.');
+    await shot(page, 'final-side-1440-marks-hover-light');
+
+    // A click selects it: the highlight scrolls to the middle of the page, focused, and the dot is the selected one.
+    await dots(4).nth(1).click();
+    const highlight = pane.locator('[data-doc-text-root] [data-highlight-id="c2"], [data-doc-text-root] [data-bind-id="c2"]').first();
+    await expect(highlight).toHaveClass(/\bfocused\b/);
+    const scroller = (await pane.locator('.ib-docscroll').boundingBox())!;
+    await expect.poll(async () => {
+      const box = (await highlight.boundingBox())!;
+      return Math.abs(box.y + box.height / 2 - (scroller.y + scroller.height / 2)) < 40;
+    }).toBe(true);
+    await expect(rail.locator('.pn-contents-rail-mark[data-mark-id="c2"]')).toHaveAttribute('data-selected', '');
+    await expect(pane.locator('.ib-apanel [data-annotation-id="c2"]')).toBeVisible();
+    await shot(page, 'final-side-1440-marks-jump-light');
+  });
+});
+
 test('side by side at 1440: a file without a rail keeps today\'s column', async ({ browser }) => {
   // One heading: no Contents (the Inbox shows them from 2).
   const short = '# Refund worker plan\n\nMove refunds to a background worker.\n\nInline today; a worker next.\n';
@@ -273,9 +417,10 @@ test('side by side at 1440: a file without a rail keeps today\'s column', async 
 });
 
 // Side by side always has room once the column narrows (the page is 496 px or more from 960 px up, the folded
-// layout included); a window under 960 px is full screen, whose 760 px column is not narrowed.
-test('full screen at 880 (a gutter under 68 px): the rail yields and the Contents button opens the sheet', async ({ browser }) => {
-  await withPlan(browser, { width: 880, height: 900 }, 'full', async (page, pane) => {
+// layout included); a window under 960 px is full screen, whose column (760 px at most) is not narrowed. At 820 its
+// gutter is 30 px, the rail's band (it shows); at 800 the column fills the page and the gutter is its 24 px padding.
+test('full screen at 800 (a gutter under the 30 px band): the rail yields and the Contents button opens the sheet', async ({ browser }) => {
+  await withPlan(browser, { width: 800, height: 900 }, 'full', async (page, pane) => {
     const open = pane.locator('[data-contents-open]');
     await expect(open).toBeVisible();
     await expect(pane.locator('nav[aria-label="Document contents"]')).toHaveCount(0);

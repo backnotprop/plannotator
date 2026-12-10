@@ -1,14 +1,23 @@
-import { useState } from 'react';
+import { useCallback, useState, type SetStateAction } from 'react';
 import { InboxApiError, inboxApi } from './api';
+import { useHeldWrite, type HeldScope } from './components/heldWrite';
 
 const NOT_SENT = 'It was not sent now. Try again.';
 
 /** The session already took it (an older Inbox still refuses such a press): done, not a failure. */
 const alreadyTaken = (cause: unknown) => cause instanceof InboxApiError && cause.code === 'already_delivered';
 
-export function useSendNow(lastId: string, changed: () => Promise<void>, reloadLive: () => unknown, reloadTags: () => unknown) {
+/**
+ * Send now, for the thread's last reply and for one tagged session. A press held for the thread's linked computer
+ * (`scope`) is on its way, not failed: its line is a status (`held.now` / `held.tag`) until that computer confirms.
+ */
+export function useSendNow(lastId: string, changed: () => Promise<void>, reloadLive: () => unknown, reloadTags: () => unknown, scope?: HeldScope) {
   const [sendNowState, setSendNowState] = useState<{ id: string; busy: boolean; error: string | null } | null>(null);
   const [tagSendNow, setTagSendNow] = useState<{ id: string; session: string; busy: boolean; error: string | null } | null>(null);
+  const setNowError = useCallback((next: SetStateAction<string | null>) => setSendNowState((s) => s && { ...s, error: typeof next === 'function' ? next(s.error) : next }), []);
+  const setTagError = useCallback((next: SetStateAction<string | null>) => setTagSendNow((s) => s && { ...s, error: typeof next === 'function' ? next(s.error) : next }), []);
+  const heldNow = useHeldWrite(setNowError, scope);
+  const heldTag = useHeldWrite(setTagError, scope);
   const sendNow = async () => {
     setSendNowState({ id: lastId, busy: true, error: null });
     try {
@@ -16,9 +25,9 @@ export function useSendNow(lastId: string, changed: () => Promise<void>, reloadL
       setSendNowState({ id: lastId, busy: false, error: null });
       await changed();
     } catch (cause) {
-      const taken = alreadyTaken(cause);
-      setSendNowState({ id: lastId, busy: false, error: taken ? null : cause instanceof InboxApiError ? cause.message : NOT_SENT });
-      if (taken) await changed();
+      setSendNowState({ id: lastId, busy: false, error: null });
+      if (alreadyTaken(cause)) await changed();
+      else heldNow.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadLive) });
     }
     void reloadLive();
   };
@@ -29,12 +38,12 @@ export function useSendNow(lastId: string, changed: () => Promise<void>, reloadL
       setTagSendNow({ id: lastId, session, busy: false, error: null });
       await changed();
     } catch (cause) {
-      const taken = alreadyTaken(cause);
-      setTagSendNow({ id: lastId, session, busy: false, error: taken ? null : cause instanceof InboxApiError ? cause.message : NOT_SENT });
-      if (taken) await changed();
+      setTagSendNow({ id: lastId, session, busy: false, error: null });
+      if (alreadyTaken(cause)) await changed();
+      else heldTag.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadTags) });
     }
     void reloadTags();
   };
   const sendNowError = sendNowState?.id === lastId ? sendNowState.error : null;
-  return { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow };
+  return { sendNowState, sendNow, sendNowError, tagSendNow, sendTagNow, held: { now: heldNow, tag: heldTag } };
 }

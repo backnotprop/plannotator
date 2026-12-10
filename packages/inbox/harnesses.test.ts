@@ -22,6 +22,13 @@ describe('connect snippets', () => {
     );
   });
 
+  test.skipIf(process.platform === 'win32')('a word a shell would expand to a home folder reads back as itself', () => {
+    for (const word of ['~', '~/bin/plannotator', '~root', 'a=~/x']) {
+      const out = spawnSync('/bin/sh', ['-c', `printf '%s' ${shellWord(word)}`], { encoding: 'utf8' });
+      expect(out.stdout).toBe(word);
+    }
+  });
+
   test('a path with spaces stays one word in every command line', () => {
     expect(shellLine(['/Users/a b/.local/bin/plannotator', 'inbox', 'mcp'])).toBe("'/Users/a b/.local/bin/plannotator' inbox mcp");
   });
@@ -47,6 +54,13 @@ describe('connect snippets', () => {
       expect(JSON.parse(entry.text)).toEqual({ mcpServers: { 'plannotator-inbox': { command: '/Users/a b/.local/bin/plannotator', args: ['inbox', 'mcp'] } } });
     }
     expect(JSON.stringify(panel)).not.toContain('qwen mcp add');
+  });
+
+  // Devin CLI 3000.3 and later (and Devin Desktop's Devin Local) read MCP servers from mcp_config.json, not config.json.
+  test("the Devin panel's by-hand entry names the file Devin reads MCP servers from, on each platform", () => {
+    const by = (platform: ConnectContext['platform']) => harnessPanel('windsurf', { ...ctx('/opt/plannotator'), platform }).another;
+    expect(by('mac')?.body).toMatchObject({ kind: 'code', label: '~/.config/devin/mcp_config.json' });
+    expect(by('windows')?.body).toMatchObject({ kind: 'code', label: '%APPDATA%\\devin\\mcp_config.json' });
   });
 
   // Over MCP the Inbox cannot tell DSH sessions apart (DSH strips DSH_* from MCP servers), and a reply never wakes one.

@@ -1,0 +1,6 @@
+# The phone contract (docs/agent-guides/mobile.md): LF on every checkout, so the stale check
+# compares the same bytes on Windows; generated files collapsed in pull request diffs.
+apps/mobile/contract/** text eol=lf
+packages/core/contract/** text eol=lf linguist-generated=true
+apps/mobile/contract/schema/** linguist-generated=true
+apps/mobile/contract/vectors/** linguist-generated=true

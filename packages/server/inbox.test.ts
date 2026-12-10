@@ -16,7 +16,7 @@ import { packApp } from "@plannotator/shared/packed-app";
 import { SEM_DIFF_FILES, type SemDiffSources } from "@plannotator/shared/sem-diff-assets";
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR } from "@plannotator/core/server-session";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
-import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, inboxToolsWithoutStyle, parseInboxToolList } from "@plannotator/shared/inbox/connection";
 import { INBOX_DEFAULT_SERVED_TOOLS, INBOX_MCP_INSTRUCTIONS, INBOX_SERVED_TOOLS, INBOX_STOP_EXAMPLE, SEND_BODY_DESCRIPTION } from "./inbox-mcp";
 import { INBOX_FORBIDDEN_PORT, startInboxServer, type InboxServer } from "./inbox";
 import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
@@ -464,7 +464,8 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
   test("send_message with question blocks, pick, Send, read_thread returns the answer", async () => {
     const root = tempRoot();
     const project = gitProject(root);
-    const server = await start(join(root, "data"));
+    // The default tool list: the switches decided here, never by a config.json an earlier file in this process left on.
+    const server = await start(join(root, "data"), { board: false, steps: false, scheduled: false });
     const client = await mcpClient(server);
 
     expect(client.getInstructions()).toBe(INBOX_MCP_INSTRUCTIONS);
@@ -494,11 +495,12 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     }
     // The Inbox-only `Stopped:` / `Holds up:` lines ride send_message's `body`
     // field (a field description reaches the model whole).
-    const bodySchema = (tools.tools.find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
+    // (The person's writing style, on by default, rides there too: taken out, the field is the off words.)
+    const bodySchema = (inboxToolsWithoutStyle(parseInboxToolList(tools)).find((t) => t.name === "send_message")!.inputSchema.properties as Record<string, { description?: string }>).body!;
     expect(bodySchema.description).toBe(SEND_BODY_DESCRIPTION);
     // The `plannotator_inbox` tool words `body` shortly (Pi and OpenCode send it with every request): a
     // question block the store reads, the Inbox-only lines, and `plannotator inbox --help` for the rest.
-    const agentTool = inboxAgentTool(parseInboxToolList({ tools: tools.tools }))!;
+    const agentTool = inboxAgentTool(inboxToolsWithoutStyle(parseInboxToolList({ tools: tools.tools })))!;
     const agentBody = (agentTool.inputSchema.properties as Record<string, { description: string }>).body!.description;
     expect(agentBody).toContain(INBOX_AGENT_FIELD_DESCRIPTIONS.send_message!.body!);
     for (const part of [":::question-multi", ":::question-text", "never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work>`", "Recommended:"]) expect(agentBody).toContain(part);
@@ -633,6 +635,48 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     expect((missing.content as { text: string }[])[0]!.text).toMatch(/^thread_not_found: /);
   });
 
+  test("the person's Inbox rules and reminder reach an MCP session (#3555), read fresh on every connection", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true });
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      writeFileSync(
+        join(dataDir, "config.json"),
+        JSON.stringify({ prompts: { inbox: { rules: "Always ask before deleting.", reminder: "Ping me when done." } } }),
+      );
+      const server = await start(dataDir);
+      const guided = "A guided review of a code change: get_guide_brief, write the guide, then submit_guide with the exact patch.";
+      // A client that is not Claude Code (no known cut): the person's text beside all five built-in summary lines.
+      const first = await mcpClient(server);
+      const firstInstructions = first.getInstructions()!;
+      expect(firstInstructions).toContain("Always ask before deleting.");
+      expect(firstInstructions).toContain("Ping me when done.");
+      expect(firstInstructions).toContain(guided);
+      // Claude Code before 2.1.296 keeps 2,048 characters: the three lines the tools repeat step aside, the two no tool repeats stay.
+      const old = new Client({ name: "claude-code", version: "2.1.295" });
+      await old.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
+      clients.push(old);
+      const oldInstructions = old.getInstructions()!;
+      expect(oldInstructions.length).toBeLessThan(2048);
+      expect(oldInstructions).toContain("Always ask before deleting.");
+      expect(oldInstructions).not.toContain(guided);
+      expect(oldInstructions).toContain("(an id from the Inbox, never from memory)");
+      expect(oldInstructions).toContain("pictures go in the body, `![alt](path)`.");
+      // A change applies at the next session, with no restart.
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ prompts: { inbox: { rules: "Never delete anything." } } }));
+      const second = await mcpClient(server);
+      const secondInstructions = second.getInstructions()!;
+      expect(secondInstructions).toContain("Never delete anything.");
+      expect(secondInstructions).not.toContain("Always ask before deleting.");
+      expect(secondInstructions).not.toContain("Ping me when done.");
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
   test("the event stream replays from a cursor, then streams live", async () => {
     const root = tempRoot();
     const server = await start(join(root, "data"));
@@ -737,6 +781,24 @@ describe("the window's routes: settings, restart, favicon", () => {
     }
   });
 
+  test("an MCP command override (inboxMcpCommand) is its own field: mcp_command, which the window shows people, stays this CLI", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true });
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxMcpCommand: ["/opt/wrap/bin/inbox", "--sandbox"] }));
+      const server = await start(dataDir, { selfCommand: ["/opt/tools dir/plannotator"] });
+      const settings = await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings?store=0`)).json();
+      expect(settings.mcp_command).toEqual(["/opt/tools dir/plannotator", "inbox", "mcp"]);
+      expect(settings.mcp_entry).toEqual({ command: ["/opt/wrap/bin/inbox", "--sandbox"], source: "config" });
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
   test("the knob saves per host into config.json, behind the same-origin and serverSession guards", async () => {
     const root = tempRoot();
     const dataDir = join(root, "data");
@@ -788,8 +850,31 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxNotifications).toEqual({
         dismissed: true,
         enabled: false,
+      });
+      expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8")).inboxNotifications).toEqual({
         allowedOrigin: origin,
       });
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
+  test("turning notifications off saves when the origin is already in state.json and config.json has no record yet", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      // The record loads as the settings first, then the origin: a save that adds `enabled` must still be confirmed.
+      const origin = "http://localhost:51234";
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(join(dataDir, "state.json"), JSON.stringify({ inboxNotifications: { allowedOrigin: origin } }));
+      const server = await start(dataDir);
+      const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, notifications: { enabled: false } });
+      expect(saved.status).toBe(200);
+      expect((await saved.json()).notifications).toEqual({ enabled: false, dismissed: false, allowed_origin: origin });
+      expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxNotifications).toEqual({ enabled: false });
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;
@@ -865,6 +950,49 @@ describe("the window's routes: settings, restart, favicon", () => {
       const other = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, theme: { mode: "light" } });
       expect((await other.json()).text_size).toBe(13);
       expect(onDisk().inboxTextSize).toBe(13);
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
+  test("the window's font saves into config.json `inboxFont`: '' (the theme's) unless chosen, a name kept clean, a non-string refused", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      // A value no build ever wrote reads as the default.
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxFont: 7, theme: { mode: "dark" } }));
+      const server = await start(dataDir);
+      const read = async () => (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings`)).json()).font;
+      const onDisk = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { inboxFont?: unknown; theme?: unknown };
+      expect(await read()).toBe("");
+      for (const bad of [13, null, true, { name: "serif" }, ["serif"]]) {
+        const refused = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, font: bad });
+        expect(refused.status).toBe(422);
+        expect((await refused.json()).code).toBe("validation_error");
+      }
+      const mixed = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, theme: { mode: "light" }, font: 3 });
+      expect(mixed.status).toBe(422);
+      expect(onDisk().theme).toEqual({ mode: "dark" });
+      const cross = await post(server, "/api/inbox/settings", { font: "serif" }, { Origin: "https://evil.example" });
+      expect(cross.status).toBe(403);
+      expect(onDisk().inboxFont).toBe(7);
+
+      for (const [sent, kept] of [["serif", "serif"], ["  Iowan Old Style\n", "Iowan Old Style"], ["x".repeat(300), "x".repeat(200)], ["", ""]] as const) {
+        const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, font: sent });
+        expect(saved.status).toBe(200);
+        expect((await saved.json()).font).toBe(kept);
+        expect(onDisk().inboxFont).toBe(kept);
+        expect(await read()).toBe(kept);
+      }
+      await post(server, "/api/inbox/settings", { serverSession: server.serverSession, font: "monospace" });
+      // Another setting's save keeps the font and answers it.
+      const other = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, text_size: 13 });
+      expect((await other.json()).font).toBe("monospace");
+      expect(onDisk().inboxFont).toBe("monospace");
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;
@@ -1117,6 +1245,16 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(full.status).toBe(422);
       expect(await settings()).toMatchObject({ reactions_rev: 7 });
       expect((await (await change({ op: "remove", emoji: "🚀" })).json()).reactions).toEqual([{ emoji: "🎉" }, { emoji: "🧪" }, { emoji: "👀" }, { emoji: "❤️" }]);
+
+      // A skill on a saved emoji (approval "inbox-reactions-every-message"): saved, read back, kept by a rename, '' takes it away.
+      expect((await (await change({ op: "skill", emoji: "🧪", skill: "review-recheck" })).json()).reactions[1]).toEqual({ emoji: "🧪", skill: "review-recheck" });
+      expect((await change({ op: "name", emoji: "🧪", label: "Test it" })).status).toBe(200);
+      expect(((await settings()).reactions as unknown[])[1]).toEqual({ emoji: "🧪", label: "Test it", skill: "review-recheck" });
+      expect((onDisk().inboxReactions as unknown[])[1]).toEqual({ emoji: "🧪", label: "Test it", skill: "review-recheck" });
+      expect((await change({ op: "skill", emoji: "🧪", skill: "not a skill" })).status).toBe(422);
+      const whole = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, reactions: [{ emoji: "🧪", skill: "../ledger" }] });
+      expect(whole.status).toBe(422);
+      expect((await (await change({ op: "skill", emoji: "🧪", skill: "" })).json()).reactions[1]).toEqual({ emoji: "🧪", label: "Test it" });
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;
@@ -1179,14 +1317,14 @@ describe("the window's routes: settings, restart, favicon", () => {
     process.env.PLANNOTATOR_DATA_DIR = dataDir;
     try {
       mkdirSync(dataDir, { recursive: true });
-      // What code review saved: these read back under the wire's names; Whole file and the font are code review's own.
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ diffOptions: { lineDiffType: "char", tabSize: 4, expandUnchanged: true, fontSize: "13", diffIndicators: "sideways" } }));
+      // What code review saved: these read back under the wire's names, Whole file among them; Hide whitespace is code review's own, and a font size no build writes reads as never chosen.
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ diffOptions: { lineDiffType: "char", tabSize: 4, expandUnchanged: true, hideWhitespace: true, fontSize: "13", diffIndicators: "sideways" } }));
       const server = await start(dataDir);
       const read = async () => (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings`)).json()) as { diff_options: Record<string, unknown>; diff_style: unknown };
       const onDisk = () => (JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { diffOptions?: Record<string, unknown> }).diffOptions;
       const save = (body: Record<string, unknown>) => post(server, "/api/inbox/settings", { serverSession: server.serverSession, ...body });
       // A value no build writes reads as never chosen.
-      expect((await read()).diff_options).toEqual({ diff_style: null, overflow: null, indicators: null, line_diff_type: "char", line_numbers: null, background: null, background_intensity: null, tab_size: 4, semantic: null });
+      expect((await read()).diff_options).toEqual({ diff_style: null, overflow: null, indicators: null, line_diff_type: "char", line_numbers: null, background: null, background_intensity: null, tab_size: 4, semantic: null, expand_unchanged: true, font_family: null, font_size: null, power_up: null, power_up_motion: null });
 
       // Every field is checked, and the refusal names it; nothing is written.
       const refusals: [unknown, string][] = [
@@ -1194,7 +1332,8 @@ describe("the window's routes: settings, restart, favicon", () => {
         ["wrap", "diff_options"],
         [{}, "diff_options"],
         [{ font_size: "14" }, "diff_options.font_size"],
-        [{ expand_unchanged: true }, "diff_options.expand_unchanged"],
+        [{ hide_whitespace: true }, "diff_options.hide_whitespace"],
+        [{ expand_unchanged: "yes" }, "diff_options.expand_unchanged"],
         // Names Object.prototype has are not diff options either (a computed key, so `__proto__` is an own key on the wire).
         [{ toString: "x" }, "diff_options.toString"],
         [{ ["__proto__"]: "x" }, "diff_options.__proto__"],
@@ -1210,6 +1349,7 @@ describe("the window's routes: settings, restart, favicon", () => {
         [{ tab_size: 2.5 }, "diff_options.tab_size"],
         [{ overflow: "wrap", tab_size: "4" }, "diff_options.tab_size"],
         [{ semantic: "off" }, "diff_options.semantic"],
+        [{ power_up: "on" }, "diff_options.power_up"],
       ];
       for (const [bad, field] of refusals) {
         const refused = await save({ diff_options: bad });
@@ -1220,15 +1360,21 @@ describe("the window's routes: settings, restart, favicon", () => {
       const clash = await save({ diff_style: "split", diff_options: { diff_style: "unified" } });
       expect(clash.status).toBe(422);
       expect((await clash.json()).field).toBe("diff_style");
-      expect(onDisk()).toEqual({ lineDiffType: "char", tabSize: 4, expandUnchanged: true, fontSize: "13", diffIndicators: "sideways" });
+      expect(onDisk()).toEqual({ lineDiffType: "char", tabSize: 4, expandUnchanged: true, hideWhitespace: true, fontSize: "13", diffIndicators: "sideways" });
 
       // A change saves only its fields; the others, code review's included, stay.
-      const saved = await save({ diff_options: { overflow: "wrap", indicators: "classic", line_numbers: false, background_intensity: "strong", tab_size: 8, semantic: false } });
+      const saved = await save({ diff_options: { overflow: "wrap", indicators: "classic", line_numbers: false, background_intensity: "strong", tab_size: 8, semantic: false, expand_unchanged: false, power_up: false } });
       expect(saved.status).toBe(200);
       const answer = (await saved.json()) as { diff_options: Record<string, unknown> };
-      expect(answer.diff_options).toEqual({ diff_style: null, overflow: "wrap", indicators: "classic", line_diff_type: "char", line_numbers: false, background: null, background_intensity: "strong", tab_size: 8, semantic: false });
-      expect(onDisk()).toEqual({ lineDiffType: "char", tabSize: 8, expandUnchanged: true, fontSize: "13", diffIndicators: "classic", overflow: "wrap", showLineNumbers: false, lineBgIntensity: "strong", semantic: false });
+      expect(answer.diff_options).toEqual({ diff_style: null, overflow: "wrap", indicators: "classic", line_diff_type: "char", line_numbers: false, background: null, background_intensity: "strong", tab_size: 8, semantic: false, expand_unchanged: false, font_family: null, font_size: null, power_up: false, power_up_motion: null });
+      expect(onDisk()).toEqual({ lineDiffType: "char", tabSize: 8, expandUnchanged: false, hideWhitespace: true, fontSize: "13", diffIndicators: "classic", overflow: "wrap", showLineNumbers: false, lineBgIntensity: "strong", semantic: false, powerUp: false });
       expect((await read()).diff_options).toEqual(answer.diff_options);
+
+      // Settings → Reviews' code font, its size, Power Up and its motion save under code review's names.
+      const reviews = await save({ diff_options: { font_family: "Hack", font_size: "15px", power_up: false, power_up_motion: "stream" } });
+      expect(reviews.status).toBe(200);
+      expect(((await reviews.json()) as { diff_options: Record<string, unknown> }).diff_options).toMatchObject({ font_family: "Hack", font_size: "15px", power_up: false, power_up_motion: "stream" });
+      expect(onDisk()).toMatchObject({ fontFamily: "Hack", fontSize: "15px", powerUp: false, powerUpMotion: "stream" });
 
       // `diff_style` alone (pages from before) sets the same field and is answered both ways.
       const alias = await save({ diff_style: "unified" });
@@ -1250,6 +1396,100 @@ describe("the window's routes: settings, restart, favicon", () => {
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
+  test("code review's \"Semantic changes\" switch (`review_analysis`) reads and writes config.json `reviewAnalysis.semanticDiff`, keeping Call flow", async () => {
+    const root = tempRoot();
+    const dataDir = join(root, "data");
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      // What code review saved: the switch off, Call flow on.
+      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ reviewAnalysis: { semanticDiff: false, callFlow: true } }));
+      const server = await start(dataDir);
+      const read = async () => ((await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings`)).json()) as { review_analysis: unknown }).review_analysis;
+      const onDisk = () => (JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")) as { reviewAnalysis?: Record<string, unknown> }).reviewAnalysis;
+      const save = (body: Record<string, unknown>) => post(server, "/api/inbox/settings", { serverSession: server.serverSession, ...body });
+      // The window reads code review's choice, so off there is off here on any address.
+      expect(await read()).toEqual({ semantic_diff: false });
+
+      // Only the switch, as a boolean; Call flow is code review's to turn on. Nothing is written.
+      for (const [bad, field] of [[true, "review_analysis"], [{}, "review_analysis.semantic_diff"], [{ semantic_diff: "on" }, "review_analysis.semantic_diff"], [{ call_flow: false }, "review_analysis.call_flow"]] as const) {
+        const refused = await save({ review_analysis: bad });
+        expect(refused.status).toBe(422);
+        expect((await refused.json()).field).toBe(field);
+      }
+      expect(onDisk()).toEqual({ semanticDiff: false, callFlow: true });
+
+      // Turned on in the Inbox: config.json says so, and Call flow stays.
+      const saved = await save({ review_analysis: { semantic_diff: true } });
+      expect(saved.status).toBe(200);
+      expect(((await saved.json()) as { review_analysis: unknown }).review_analysis).toEqual({ semantic_diff: true });
+      expect(onDisk()).toEqual({ semanticDiff: true, callFlow: true });
+      expect(await read()).toEqual({ semantic_diff: true });
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
+  test("Power Up: the window's worker gets a second opinion from this computer's key, and only the window changes the key", async () => {
+    // A stand-in provider on loopback (the systemone contract a Custom provider speaks): every unsure call is "moved".
+    let asked = 0;
+    let refuse = false;
+    const provider = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (req) => {
+        asked++;
+        if (refuse) return new Response("no", { status: 401 });
+        expect(req.headers.get("authorization")).toBe("Bearer fake-key-not-real");
+        return Response.json({ answers: { q: { probabilities: { moved: 0.95, new: 0.05 } } } });
+      },
+    });
+    try {
+      const root = tempRoot();
+      const dataDir = join(root, "data");
+      mkdirSync(join(dataDir, "secrets"), { recursive: true });
+      const keyFile = join(dataDir, "secrets", "sem-diff-opinion.json");
+      // The key code review's Settings › Semantic diffs saved (an obviously fake one).
+      writeFileSync(keyFile, JSON.stringify({ provider: "custom", url: `http://127.0.0.1:${provider.port}/`, auth: "bearer", apiKey: "fake-key-not-real" }));
+      const server = await start(dataDir);
+      const base = `http://127.0.0.1:${server.port}`;
+      const settings = (await (await fetch(`${base}/api/sem-diff/opinion/settings`)).json()) as { configured: boolean; provider: string; endpoint?: string };
+      expect([settings.configured, settings.provider, settings.endpoint]).toEqual([true, "custom", `127.0.0.1:${provider.port}`]);
+
+      const question = { candidates: [{ kind: "extract", helper: "applyDiscount", caller: "checkout", file: "src/cart.ts", code: { helper: "function applyDiscount(t) { return t * 0.9; }", caller: "function checkout(t) { return t * 0.9; }", callerNew: "function checkout(t) { return applyDiscount(t); }" } }] };
+      const fromWindow = { Origin: base, "Sec-Fetch-Site": "same-origin" };
+      const answered = await post(server, "/api/sem-diff/opinion", question, fromWindow);
+      expect(answered.status).toBe(200);
+      const reply = (await answered.json()) as { ok: boolean; answers?: { accept: boolean }[] };
+      expect([reply.ok, reply.answers?.map((answer) => answer.accept)]).toEqual([true, [true]]);
+      expect(asked).toBe(1);
+
+      // Another site's page asks nothing and learns nothing.
+      const cross = await post(server, "/api/sem-diff/opinion", question, { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" });
+      expect(cross.status).toBe(403);
+      expect((await fetch(`${base}/api/sem-diff/opinion/settings`, { headers: { Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" } })).status).toBe(403);
+      expect(asked).toBe(1);
+
+      // A refused key reads as refused, so the window's mark says why and offers Retry.
+      refuse = true;
+      const refused = (await (await post(server, "/api/sem-diff/opinion", { candidates: [{ ...question.candidates[0], helper: "applyTax" }] }, fromWindow)).json()) as { ok: boolean; state?: string };
+      expect([refused.ok, refused.state]).toEqual([false, "refusedKey"]);
+
+      // The key is changed only by a request that looks like the window's (its Origin and this run's serverSession).
+      const bare = await fetch(`${base}/api/sem-diff/opinion/settings`, { method: "DELETE" });
+      expect(bare.status).toBe(403);
+      expect(existsSync(keyFile)).toBe(true);
+      const cleared = await fetch(`${base}/api/sem-diff/opinion/settings`, { method: "DELETE", headers: { ...fromWindow, "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession }) });
+      expect(cleared.status).toBe(200);
+      expect(existsSync(keyFile)).toBe(false);
+      expect(((await (await fetch(`${base}/api/sem-diff/opinion/settings`)).json()) as { configured: boolean }).configured).toBe(false);
+    } finally {
+      provider.stop(true);
     }
   });
 

@@ -24,6 +24,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListGroupId, InboxListRow, InboxListSection, InboxSectionId } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -84,7 +85,8 @@ function row(id: string, section: InboxSectionId, extra: Partial<InboxListRow> =
   } as InboxListRow;
 }
 
-const LABELS: Record<Exclude<InboxListGroupId, 'priority' | 'archived'>, string> = {
+// This Inbox's own groups: Tagged you comes only from a Spaces server (listTaggedSection.test.tsx).
+const LABELS: Record<Exclude<InboxListGroupId, 'priority' | 'archived' | 'tagged'>, string> = {
   stopped: 'Stopped on you',
   holding: 'Holding up work',
   waiting: 'Waiting on you',
@@ -136,20 +138,11 @@ function remount(list: InboxListSection[], opts: { remember?: boolean } = {}): v
 }
 
 const group = (id: InboxListGroupId) => host!.querySelector<HTMLElement>(`[data-section-id="${id}"]`)!;
-const header = (id: InboxListGroupId) => group(id).querySelector<HTMLButtonElement>(':scope > .ib-band')!;
+const header = (id: InboxListGroupId) => group(id).querySelector<HTMLButtonElement>('button.ib-band')!;
 const isOpen = (id: InboxListGroupId) => header(id).getAttribute('aria-expanded') === 'true';
 const rowsIn = (id: InboxListGroupId) => group(id).querySelectorAll('[data-thread-id]').length;
 const count = (id: InboxListGroupId) => header(id).querySelector<HTMLElement>('.ib-n')!;
 const click = (el: HTMLElement) => act(() => el.click());
-/** What has focus, in words (a failed match on an element itself prints the whole DOM). */
-function focused(): string {
-  const el = document.activeElement;
-  if (!el || el === document.body) return 'the page';
-  const row = el.getAttribute('data-thread-id');
-  if (row) return `row ${row}`;
-  if (el.classList.contains('ib-band')) return `header ${el.closest('[data-section-id]')?.getAttribute('data-section-id')}`;
-  return el.tagName;
-}
 /** The header's icons but the closed group's warning triangle and its decorative chevron. */
 const otherIcons = (id: InboxListGroupId) => [...header(id).querySelectorAll('svg')].filter((svg) => !svg.closest('.ib-zband-tri') && !svg.classList.contains('ib-band-chev'));
 
@@ -313,16 +306,15 @@ test.skipIf(!hasDom)('focus in a row of the group that closes moves to its heade
   draw(sections());
   const focusable = group('waiting').querySelector<HTMLElement>('[data-thread-id]')!;
   act(() => focusable.focus());
-  expect(focused()).toBe('row t_waiting');
   // A click that does not move focus itself (Safari does not focus a clicked button).
   click(header('waiting'));
   expect(isOpen('waiting')).toBe(false);
-  expect(focused()).toBe('header waiting');
+  expectFocusOn(header('waiting'), 'the Waiting header');
   // Focus elsewhere stays where it is.
   const other = group('stopped').querySelector<HTMLElement>('[data-thread-id]')!;
   act(() => other.focus());
   click(header('new'));
-  expect(focused()).toBe('row t_stopped');
+  expectFocusOn(other, 'the Stopped row');
 });
 
 test.skipIf(!hasDom)('with storage that keeps nothing (cookies blocked), a header still closes and opens its group', () => {
@@ -365,15 +357,15 @@ test.skipIf(!hasDom)('↓ ↑ stop on the headers; Home and End go to the first 
     act(() => rowEl('t_waiting').focus());
     press('End');
     // Quiet and the Snoozed band are closed below Sent: their headers are not threads.
-    expect(focused()).toBe('row t_sent');
+    expectFocusOn(rowEl('t_sent'));
     press('Home');
-    expect(focused()).toBe('row t_stopped');
+    expectFocusOn(rowEl('t_stopped'));
     press('ArrowDown');
-    expect(focused()).toBe('header holding');
+    expectFocusOn(header('holding'), 'the Holding header');
     press('ArrowUp');
-    expect(focused()).toBe('row t_stopped');
+    expectFocusOn(rowEl('t_stopped'));
     press('ArrowUp');
-    expect(focused()).toBe('header stopped');
+    expectFocusOn(header('stopped'), 'the Stopped header');
   } finally {
     restore();
   }

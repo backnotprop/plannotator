@@ -1,5 +1,5 @@
 /**
- * "Open to the side" (config.json `inboxSplitView`, a preview with no Settings row), in a real browser against the compiled
+ * "Open to the side" (config.json `inboxSplitView`, Settings → General → Appearance, off by default), in a real browser against the compiled
  * binary, with an agent writing through `plannotator inbox mcp` (scripts/inbox-sim.ts):
  *
  * - On, at 1600 by 900 (the list and two 400 px threads fit beside the docked sidebar): a row's menu offers "Open
@@ -12,7 +12,7 @@
  *   the new pane shows, a toast names the pane that stepped aside, and its Undo brings that pane back.
  * - On, at 1920: a row dragged onto a pane's edge opens beside it; a pane dragged by its header goes to another's
  *   half; the ⋯ menu's Move pane up and Close pane do the same without a drag; the layout comes back after a reload.
- * - Off (another Inbox, no key): the item does not exist.
+ * - Off (another Inbox, no key): the item does not exist; Settings' "Threads side by side" turns it on, no reload.
  *
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-open-beside.spec.ts`.
@@ -161,9 +161,9 @@ const sidebar = (page: Page) => page.locator('.pn-inbox .ib-sb');
 
 /**
  * A window where the list and two panes fit only with the docked sidebar folded, with a wide margin both ways
- * (sidebarHold.ts `listAndThreads`: the list's 380 px, two 400 px panes and the gutters, 1180 to 1212 px): 1330 less the
- * 232 px sidebar is 1098, about 100 px short; 1330 is about 120 px more. (1440 folds too, but by 4 px, and only with
- * the Soft panes' 8 px gutters.)
+ * (sidebarHold.ts `listAndThreads`: the list's 380 px, two 400 px panes and the gutters, 1180 to 1196 px): 1330 less the
+ * 232 px sidebar is 1098, about 100 px short; 1330 is about 130 px more. (With the Soft panes' 4 px left gutter and two
+ * 6 px gaps 1440 does not fold: 1208 px beside the sidebar is 12 px more than the two panes need.)
  */
 const FOLDS_FOR_TWO = 1330;
 
@@ -258,11 +258,48 @@ test('a row dragged onto a pane opens there; a pane dragged by its header moves;
   await expect(page.locator('.ib-layout > .pierre-layout-separator')).toHaveCount(0);
 });
 
-test('with the switch off there is no Open to the side', async ({ page }) => {
+test('with the switch on and no thread open, the list alone runs to the window edge with square right corners; beside a thread it keeps its own', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const corners = (selector: string) =>
+    page.locator(selector).first().evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { tl: style.borderTopLeftRadius, tr: style.borderTopRightRadius, br: style.borderBottomRightRadius, right: Math.round(el.getBoundingClientRect().right) };
+    });
+  // Sent before the page loads: a thread that arrives later waits behind the list's "N new" (held.ts), and the
+  // `#thread=` below is a same-page hash change, not a reload, so its row would not be drawn.
+  const [a] = await freshPair('edge');
+  // The thread's place stays last in `.ib-main` with nothing in it (panes/paneKeeper.tsx PaneDock): the list is still the pane at the edge.
+  await page.goto(on.url);
+  await expect(page.locator('.ib-listcol .ib-lbody [data-thread-id]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.ib-main > .ib-panehost:last-child > .ib-panedock:empty')).toHaveCount(1);
+  const alone = await corners('.ib-listcol');
+  expect(alone.tl).not.toBe('0px');
+  expect(alone).toMatchObject({ tr: '0px', br: '0px', right: 1440 });
+  expect((await corners('.ib-listcol > .ib-lbody')).br).toBe('0px');
+  // A thread open: it is the pane at the edge, and the list's right corners are round again.
+  await openThread(page, on, a);
+  expect((await corners('.ib-listcol')).tr).toBe(alone.tl);
+  expect(await corners('.ib-layout > [data-layout-pane]')).toMatchObject({ tr: '0px', br: '0px', right: 1440 });
+});
+
+test('with the switch off there is no Open to the side; the Settings switch turns it on without a reload', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   const [a, b] = off.threads as [string, string];
   await openThread(page, off, a);
   await row(page, b).click({ button: 'right' });
   await expect(page.locator('[data-row-menu]')).toBeVisible();
   await expect(besideItem(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  // Settings → Appearance: the switch, off by default. On, and back to the thread in the same page.
+  // This writes `inboxSplitView: true` into the "off" Inbox's config.json: a test added after this one on `off` finds
+  // the switch on (give it its own Inbox, or turn the switch off first).
+  await page.goto(`${off.url}#settings/appearance`);
+  const toggle = page.locator('[data-settings-split-view] button[role="switch"]');
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await toggle.click();
+  await expect(page.locator('[data-settings-split-view="on"]')).toHaveCount(1);
+  await page.goto(`${off.url}#thread=${a}`);
+  await expect(pane(page, a).locator('h2.ib-subject')).toBeVisible({ timeout: 30_000 });
+  await row(page, b).click({ button: 'right' });
+  await expect(besideItem(page)).toHaveText('Open to the side');
 });

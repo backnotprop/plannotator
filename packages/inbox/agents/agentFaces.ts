@@ -37,6 +37,7 @@ import { hearOwnIcons, ownFaceShows, ownIconsNow } from './ownIcons';
 import { pictureFromFile } from '../projectPictures';
 import { errorText } from '../toastError';
 import { setAgentNames } from './agentNames';
+import { usePictureWorld } from '../pictureWorld';
 
 /** This browser's faces from before the Inbox kept them: `{ [agent id]: face }`. */
 export const AGENT_FACES_KEY = 'plannotator-inbox-agent-faces';
@@ -59,12 +60,15 @@ const pending = new Map<string, { face: AgentFace; sessions: string[] }>();
 const pendingNames = new Map<string, { name: string | null; sessions: string[] }>();
 /** A linked machine's faces from its answer to a save here, until its list brings a newer copy. */
 const linkedAnswers = new Map<string, { faces: Entries; rev: number }>();
-/** Hears a linked machine's refusal of a save, or that the save waits for it (App's toast). */
-let refused: ((cause: unknown) => void) | null = null;
+/** Hears a linked machine's refusal of a save, or that the save waits for it, and a started session's name refused (App's toast). */
+let refused: ((cause: unknown, fallback?: string) => void) | null = null;
 let resolved = new Map<string, Shown>();
 let ready = false;
 let watching = false;
 const listeners = new Map<string, Set<() => void>>();
+/** Moves whenever any agent's face or tile choice does (`agentFaceOf`, `agentTakesTiles`): a list's icons hear it once. */
+let facesRev = 0;
+const anyListeners = new Set<() => void>();
 
 function storageGet(key: string): unknown {
   try {
@@ -153,6 +157,10 @@ function machineOfAgent(id: string): string | null {
 /** Every id of an agent on a linked machine from before tiles (its group has no `face_tiles`): no tile is kept there. */
 let noTiles = new Set<string>();
 
+// `agentFaceChains` changes (the list's Agents view joins an unlisted agent's sessions by them).
+let chainsSeen = '';
+let chainsRev = 0;
+const chainsListeners = new Set<() => void>();
 function rebuild(): void {
   const next = new Map<string, Shown>();
   const wasNoTiles = noTiles;
@@ -191,14 +199,31 @@ function rebuild(): void {
   setAgentNames(names);
   const was = resolved;
   resolved = next;
-  // Our faces' pictures load only when one is shown (an uploaded picture, a set icon or a project's tile needs none of them).
-  if ([...next.values()].some((face) => !face.startsWith('own:') && !face.startsWith('set:') && face !== 'mark' && face !== 'project')) void loadAgentFaceArt().catch(() => {});
+  // Our faces' pictures load only when one is shown (an uploaded picture, a set icon, another host's mark or a project's tile needs none of them).
+  if ([...next.values()].some((face) => !face.startsWith('own:') && !face.startsWith('set:') && !face.startsWith('mark:') && face !== 'mark' && face !== 'project')) void loadAgentFaceArt().catch(() => {});
   const changed = new Set<string>();
   for (const [id, face] of next) if (was.get(id) !== face) changed.add(id);
   for (const id of was.keys()) if (!next.has(id)) changed.add(id);
   for (const id of noTiles) if (!wasNoTiles.has(id)) changed.add(id);
   for (const id of wasNoTiles) if (!noTiles.has(id)) changed.add(id);
   for (const id of changed) for (const listener of [...(listeners.get(id) ?? [])]) listener();
+  if (changed.size > 0) facesChanged();
+  const chains = JSON.stringify([entries(), ...linkedGroups().map(linkedFaces)].map((kept) => Object.entries(kept).map(([key, entry]) => [key, entry.sessions])));
+  if (chains !== chainsSeen) {
+    chainsSeen = chains;
+    chainsRev += 1;
+    for (const listener of [...chainsListeners]) listener();
+  }
+}
+
+/** A number that moves whenever `agentFaceChains` would answer differently. */
+export function useAgentFaceChainsRev(): number {
+  const subscribe = useCallback((listener: () => void) => {
+    boot();
+    chainsListeners.add(listener);
+    return () => void chainsListeners.delete(listener);
+  }, []);
+  return useSyncExternalStore(subscribe, () => chainsRev, () => 0);
 }
 
 /** The paint copy: the server's faces with this page's changes on them, so a reload shows a choice even before it is saved. */
@@ -230,6 +255,23 @@ function hear(wire: unknown, force: boolean): boolean {
 export function agentFaceOf(id: string | null | undefined): AgentFace {
   boot();
   return (id && resolved.get(id)) || 'agent';
+}
+
+/**
+ * Every kept entry's chain by each of its ids: the entry's key and every session it was or is (this Inbox's entries,
+ * then each linked machine's). The list's Agents view (agentsView/model.ts) finds an agent the list no longer names,
+ * an ended one, through it, so its sessions stay one agent.
+ */
+export function agentFaceChains(): ReadonlyMap<string, { id: string; sessions: readonly string[] }> {
+  boot();
+  const out = new Map<string, { id: string; sessions: readonly string[] }>();
+  for (const kept of [entries(), ...linkedGroups().map(linkedFaces)]) {
+    for (const [key, entry] of Object.entries(kept)) {
+      const chain = { id: key, sessions: [key, ...entry.sessions] };
+      for (const id of chain.sessions) if (!out.has(id)) out.set(id, chain);
+    }
+  }
+  return out;
 }
 
 let sending: Promise<void> | null = null;
@@ -288,14 +330,15 @@ export function keepAgentFace(agent: AgentFaceRef, face: AgentFace): void {
 /**
  * Rename… and Reset name (null or blank). Shown on this page at once; throws when the Inbox did not keep it, and the
  * page goes back to the Inbox's name. A linked machine's agent's name shows once that machine has it; throws while
- * the save waits for it (`InboxHeldError`) or when it refused.
+ * the save waits for it (`InboxHeldError`) or when it refused. `on`: the machine the agent is on, when the list does
+ * not have it yet (a session New message just started there); else the list says.
  */
-export async function keepAgentName(agent: AgentFaceRef, name: string | null): Promise<void> {
+export async function keepAgentName(agent: AgentFaceRef, name: string | null, on?: string | null): Promise<void> {
   boot();
   const ref = typeof agent === 'string' ? { id: agent, session: agent } : agent;
   const sessions = [...new Set(chainOf(ref).filter((id) => id !== ref.id))];
   const clean = name?.replace(/\s+/g, ' ').trim() || null;
-  const machine = machineOfAgent(ref.id);
+  const machine = on ?? machineOfAgent(ref.id);
   if (machine) return saveLinked(machine, { agent: ref.id, sessions, name: clean });
   const change = { name: clean, sessions };
   pendingNames.delete(ref.id);
@@ -312,6 +355,14 @@ export async function keepAgentName(agent: AgentFaceRef, name: string | null): P
     rebuild();
     throw cause;
   }
+}
+
+/**
+ * The name typed over To's "New <agent> session" (compose/StartName.tsx), for the session that Send started: kept by
+ * its launch's id as Rename… keeps one, on `machine` (null: this Inbox). A refusal is said as Rename…'s is.
+ */
+export function keepStartedAgentName(launchId: string, name: string, machine: string | null): void {
+  keepAgentName(launchId, name, machine).catch((cause) => refused?.(cause, 'Started, but the name was not saved.'));
 }
 
 /**
@@ -382,8 +433,8 @@ export function hearAgentFacesEvent(data: unknown): boolean {
   return true;
 }
 
-/** Who hears a linked machine's refusal of a face, or that it waits for that machine. */
-export function onAgentFaceRefused(listener: ((cause: unknown) => void) | null): void {
+/** Who hears a linked machine's refusal of a face, or that it waits for that machine; `fallback`: words for a cause that has none (a picture's when absent). */
+export function onAgentFaceRefused(listener: ((cause: unknown, fallback?: string) => void) | null): void {
   refused = listener;
 }
 
@@ -398,6 +449,26 @@ function subscribeTo(id: string, listener: () => void): () => void {
 }
 const nothing = () => () => {};
 const plain = (): AgentFace => 'agent';
+
+function facesChanged(): void {
+  facesRev += 1;
+  for (const listener of [...anyListeners]) listener();
+}
+
+/** Hear any agent's face change, for a list's icons at once (agents/listFaces.tsx); `agentFacesRev` says which. */
+export function subscribeAgentFaces(listener: () => void): () => void {
+  anyListeners.add(listener);
+  return () => void anyListeners.delete(listener);
+}
+
+export const agentFacesRev = (): number => facesRev;
+
+/** How many draws watch one agent's face (an icon outside a list; a list's icons watch all faces once). */
+export function agentFaceWatchersForTests(): number {
+  let n = 0;
+  for (const set of listeners.values()) n += set.size;
+  return n;
+}
 
 /**
  * Whether the machine an agent is on keeps a tile choice: this Inbox does, and a linked one that says so (its agents
@@ -416,8 +487,11 @@ export function useAgentTakesTiles(id: string | null | undefined): boolean {
 
 /** The face kept for an agent, redrawn only when its own face changes; its own mark for no id. */
 export function useAgentFace(id: string | null | undefined): AgentFace {
-  const subscribe = useCallback((listener: () => void) => (id ? subscribeTo(id, listener) : nothing()), [id]);
-  return useSyncExternalStore(subscribe, () => agentFaceOf(id), plain);
+  // In a picture (pictureWorld.ts): the face it gives, never one the person kept.
+  const world = usePictureWorld();
+  const subscribe = useCallback((listener: () => void) => (id && !world ? subscribeTo(id, listener) : nothing()), [id, world]);
+  const kept = useSyncExternalStore(subscribe, () => (world ? 'agent' : agentFaceOf(id)), plain);
+  return world ? ((id ? world.faces.get(id) : undefined) ?? 'agent') : kept;
 }
 
 /**
@@ -451,5 +525,6 @@ export function resetAgentFaces(): void {
   resolved = new Map();
   noTiles = new Set();
   for (const id of was.keys()) for (const listener of [...(listeners.get(id) ?? [])]) listener();
+  facesChanged();
   setAgentNames(new Map());
 }

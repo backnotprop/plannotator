@@ -4,7 +4,11 @@ import { MessageMenu, type CopyMenuHost } from '../components/CopyMenus';
 import { SessionEndedMark } from '../components/ReplyRoute';
 import { Tip } from '../components/Tip';
 import { AuthorMark, Icon } from '../icons';
+import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
+import { useStatusOnTop } from '../coordinator/statusOnTop';
 import { labelledAuthorName } from './AuthorName';
+import { OwnStartTile, useOwnStartName } from './ownStartMark';
+import { SuperMessageMark } from '../super/rowLook';
 import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
@@ -33,6 +37,30 @@ export type MessageHeadData = {
   copy: { readonly current: CopyMenuHost };
 };
 
+/**
+ * A message's mark, open or folded: an agent's its face; a coordinator's (its stored `coordinator_note`, never its
+ * words) the coordinator's face; the person's the reply arrow. In a coordinator's chat its agent's status mark is on
+ * the chat's top face instead (coordinator/statusOnTop.ts).
+ */
+export function HeadMark({ message }: { message: InboxMessageWire }) {
+  const onTop = useStatusOnTop(message.author.kind === 'agent' ? message.author.session : null);
+  const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
+  if (own) return <OwnStartTile name={own} />;
+  if (message.author.kind === 'agent') {
+    const mark = <AuthorMark author={message.author} big noStatus={onTop} />;
+    // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.
+    return message.super_event ? <SuperMessageMark event={message.super_event} otherwise={mark} /> : mark;
+  }
+  // The person's assistant passing their words on: its own mark, as its own messages show it.
+  if (message.coordinator_note?.kind === 'assistant') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big noStatus />;
+  if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
+  return (
+    <span className="ib-mk ib-big">
+      <Icon name="reply" />
+    </span>
+  );
+}
+
 export function drawMessageHead(d: MessageHeadData) {
   const { message, one, isNew, revealed, time, name, named, kind, authorLabel, acts } = d;
   const isAgent = message.author.kind === 'agent';
@@ -56,19 +84,14 @@ export function drawMessageHead(d: MessageHeadData) {
       newest={d.copy}
       message={message}
       takeBackOf={() => acts.current.takeBackOf(message)}
+      live={d.live}
       head={(more) => (
         <div className="ib-fline ib-is-open" data-open-head="" data-revealed={revealed ? '' : undefined}>
           {!one && (
             <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
           )}
           <span className="ib-a11y-skip" aria-hidden={hide}>
-            {isAgent ? (
-              <AuthorMark author={message.author} big />
-            ) : (
-              <span className="ib-mk ib-big">
-                <Icon name="reply" />
-              </span>
-            )}
+            <HeadMark message={message} />
           </span>
           <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
             {authorLabel ? (
@@ -93,6 +116,12 @@ export function drawMessageHead(d: MessageHeadData) {
                   <span data-tagged-names="">
                     {' · tagged '}
                     {d.tagNames}
+                  </span>
+                )}
+                {!isAgent && message.nudge && (
+                  // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
+                  <span className="ib-m-nudge" data-grid-nudge-mark="">
+                    <span className="ib-to-sep">·</span> {message.nudge.from === 'list' ? 'Nudge' : 'Nudge from Grid'}
                   </span>
                 )}
                 {!isAgent && message.board_request === true && (

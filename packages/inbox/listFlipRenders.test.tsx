@@ -1,0 +1,145 @@
+/**
+ * What opening a thread costs the list today: the list goes from the wide rows to the three-line rows
+ * (InboxList.tsx `twoLine`, beside an open thread), and every row is drawn again in the other shape (ListRow renders
+ * WideRow or NarrowRow, so the memo on the row's content cannot keep a single one). This pins that number (N rows
+ * drawn, N + 1 draws: the opened row is drawn once more as it becomes selected), so a change that stages the swap (only the rows in view first, the rest later) has to change it on purpose,
+ * and a change that makes the flip draw MORE than every row once fails here.
+ *
+ * The rows drawn are named by React's own commit hook (the one React DevTools uses, as messageRedraws.test.tsx):
+ * a component counts when it performed work in a commit, and a subtree React reused whole is skipped. A Profiler
+ * around the list counts the commits the flip takes.
+ *
+ * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
+ */
+import { afterEach, describe, expect, test } from 'bun:test';
+import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+
+const hasDom = typeof document !== 'undefined';
+
+/** The thread id of each ListRow drawn while `counting`: one entry per draw. */
+let drawn: string[] = [];
+let counting = false;
+type Fiber = { tag: number; flags: number; type: unknown; memoizedProps: unknown; child: Fiber | null; sibling: Fiber | null; alternate: Fiber | null };
+const nameOf = (type: unknown): string | null => {
+  if (typeof type === 'function') return (type as { displayName?: string; name?: string }).displayName || type.name || null;
+  if (type && typeof type === 'object' && 'type' in type) return nameOf((type as { type: unknown }).type);
+  return null;
+};
+/** Function and simple memo components; flag 1 is React's PerformedWork. ListRow is a memo with its own compare, so its body is a function fiber. */
+function walk(fiber: Fiber | null) {
+  for (let f = fiber; f; f = f.sibling) {
+    if ((f.tag === 0 || f.tag === 15) && (f.flags & 1) === 1 && nameOf(f.type) === 'ListRow') drawn.push((f.memoizedProps as { row: InboxListRow }).row.thread_id);
+    if (f.child && !(f.alternate && f.alternate.child === f.child)) walk(f.child);
+  }
+}
+if (hasDom) {
+  (globalThis as Record<string, unknown>).__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    supportsFiber: true,
+    isDisabled: false,
+    renderers: new Map(),
+    inject: () => 1,
+    onScheduleFiberRoot() {},
+    onCommitFiberRoot(_id: number, root: { current: Fiber }) {
+      if (counting) walk(root.current.child);
+    },
+    onCommitFiberUnmount() {},
+    onPostCommitFiberRoot() {},
+  };
+}
+const React = (hasDom ? await import('react') : {}) as typeof import('react');
+const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeof import('react-dom/client');
+const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
+const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
+
+/** Rows in the list. */
+const N = 300;
+
+function row(i: number): InboxListRow {
+  const id = `msg_${String(i).padStart(4, '0')}`;
+  return {
+    thread_id: id,
+    project_id: `prj_${i % 4}`,
+    subject: `Row ${i}: scale check`,
+    author: { kind: 'agent', host: 'claude-code', session: `ses_${i}`, name: null },
+    created_at: '2026-10-10T10:00:00.000Z',
+    last_at: new Date(Date.parse('2026-10-10T10:00:00.000Z') - i * 60_000).toISOString(),
+    last_author: 'agent',
+    message_count: 1,
+    resolved_at: null,
+    questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: null },
+    waiting_on_person: true,
+    project: { id: `prj_${i % 4}`, name: ['harbor', 'fern-api', 'quill-docs', 'ledger'][i % 4]! },
+    thread_name: null,
+    section: 'waiting',
+    unread: true,
+    answered_not_sent: false,
+    waiting_since: null,
+    unseen: 0,
+    sent: null,
+    guide: false,
+  };
+}
+
+const SECTIONS: InboxListSection[] = [{ id: 'waiting', label: 'Waiting on you', threads: Array.from({ length: N }, (_, i) => row(i)) }];
+
+let root: ReturnType<typeof createRoot> | null = null;
+let host: HTMLElement | null = null;
+const stored = new Map<string, string>();
+
+afterEach(() => {
+  counting = false;
+  drawn = [];
+  if (!hasDom) return;
+  React.act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  resetStorageBackend();
+});
+
+describe.if(hasDom)('the list beside an opened thread', () => {
+  test(`flipping from the wide rows to the three-line rows draws every one of the ${N} rows again (the opened row twice)`, () => {
+    stored.clear();
+    setStorageBackend({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value), removeItem: (key) => void stored.delete(key) });
+    host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.append(host);
+    root = createRoot(host);
+    let commits = 0;
+    // As App draws it: `narrow` and the selected thread change together when a thread opens.
+    const draw = (open: string | null) =>
+      root!.render(
+        <SidebarProvider>
+          <main className="ib-main">
+            <React.Profiler id="list" onRender={() => void (commits += counting ? 1 : 0)}>
+              <InboxList title="Inbox" path={null} sections={SECTIONS} filtered={false} narrow={open !== null} selectedThreadId={open} notice={null} onShowNew={() => {}} onOpen={() => {}} />
+            </React.Profiler>
+          </main>
+        </SidebarProvider>,
+      );
+    React.act(() => draw(null));
+    expect(host.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(N);
+    expect(host.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(0);
+
+    // A redraw with nothing changed draws no row: the memo holds, so the count below is the flip's alone.
+    counting = true;
+    React.act(() => draw(null));
+    expect(drawn).toEqual([]);
+
+    const opened = SECTIONS[0]!.threads[200]!.thread_id;
+    commits = 0;
+    React.act(() => draw(opened));
+    counting = false;
+    expect(host.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(N);
+    expect(host.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(0);
+    // Today, in two commits: the first draws the opened row alone (it is now `selected`; the column has not been
+    // measured narrow yet), the second draws every row in the three-line shape. A later change that stages the swap
+    // changes these numbers on purpose.
+    expect(commits).toBe(2);
+    expect(new Set(drawn).size).toBe(N);
+    expect(drawn.filter((id) => id !== opened).length).toBe(N - 1);
+    expect(drawn.filter((id) => id === opened).length).toBe(2);
+    expect(drawn.length).toBe(N + 1);
+  });
+});

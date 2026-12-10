@@ -104,9 +104,9 @@ export const CLINE_APPLIES = 'It applies to Cline sessions started from now on.'
 
 export const OPENCLAW_APPLIES = 'It applies from the next message in each OpenClaw chat.';
 
-/** POSIX single-quoting where a word needs it; plain words stay bare. */
+/** POSIX single-quoting where a word needs it; plain words stay bare. A `~` is quoted: bare, a shell expands it to a home folder. */
 export function shellWord(word: string): string {
-  return /^[A-Za-z0-9_\-./:=@%+,~]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+  return /^[A-Za-z0-9_\-./:=@%+,]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
 export function shellLine(words: readonly string[]): string {
@@ -124,6 +124,11 @@ function json(value: unknown): string {
 
 function mcpServersSnippet(ctx: ConnectContext): string {
   return json({ mcpServers: { [SERVER]: stdio(ctx) } });
+}
+
+/** The file the Devin CLI and Devin Desktop read MCP servers from (Devin CLI 3000.3 and later). */
+function devinMcpConfig(ctx: ConnectContext): string {
+  return ctx.platform === 'windows' ? '%APPDATA%\\devin\\mcp_config.json' : '~/.config/devin/mcp_config.json';
 }
 
 /** base64 of UTF-8 text, browser and Bun alike. */
@@ -212,8 +217,8 @@ export function harnessPanel(id: HarnessId, ctx: ConnectContext): HarnessPanel {
         artefacts: [{ kind: 'code', text: `devin mcp add -s user ${SERVER} -- ${cmd}` }],
         note: 'Adds it to Devin Desktop (formerly Windsurf) in every project.',
         another: {
-          summary: 'add it to ~/.config/devin/config.json yourself',
-          body: { kind: 'code', label: '~/.config/devin/config.json', text: mcpServersSnippet(ctx) },
+          summary: `add it to ${devinMcpConfig(ctx)} yourself`,
+          body: { kind: 'code', label: devinMcpConfig(ctx), text: mcpServersSnippet(ctx) },
         },
       };
     case 'gemini':

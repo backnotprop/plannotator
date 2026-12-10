@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { CodeAnnotation, SelectedLineRange, CodeAnnotationType, TokenAnnotationMeta, ConventionalLabel, ConventionalDecoration } from '@plannotator/ui/types';
 import { useDismissOnOutsideAndEscape } from '@plannotator/ui/hooks/useDismissOnOutsideAndEscape';
+import { countToolbarAction } from '@plannotator/ui/utils/usageCount';
 import {
   hasPrimaryCoarsePointer,
   shouldUseExpandedComposer,
@@ -43,7 +44,7 @@ interface UseAnnotationToolbarArgs {
   askOnly?: boolean;
   /**
    * A host's choices come first (`DiffSelectionActions`): a new selection
-   * opens on a small chooser (Comment · Ask · Show me), and the comment box
+   * opens on a small chooser (Comment · Ask), and the comment box
    * (or a touch screen's expanded composer) opens only after Comment.
    */
   chooser?: boolean;
@@ -94,6 +95,9 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
   const [decorations, setDecorations] = useState<ConventionalDecoration[]>([]);
   /** The chooser is showing (only with `chooser`): nothing of the comment box yet. */
   const [choosing, setChoosing] = useState(false);
+  /** The open suggestion box was emptied over selected lines: suggest removing them (#4797). */
+  const removingLines = showSuggestedCode && selectedOriginalCode.length > 0 && suggestedCode.trim().length === 0 && suggestedCode !== selectedOriginalCode;
+  const canSubmit = commentText.trim().length > 0 || suggestedCode.trim().length > 0 || removingLines;
 
   // Refs to avoid stale closures in saveDraft
   const formRef = useRef({ commentText, suggestedCode, showSuggestedCode, conventionalLabel, decorations });
@@ -110,7 +114,8 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
     if (!range || editingRef.current) return;
     const form = formRef.current;
     const key = draftKey(filePath, range);
-    if (form.commentText.trim() || form.suggestedCode.trim() || form.conventionalLabel) {
+    // An open suggestion box is kept even emptied: that is a removal (#4797).
+    if (form.commentText.trim() || form.suggestedCode.trim() || form.showSuggestedCode || form.conventionalLabel) {
       draftStore.set(key, {
         ...form,
         range,
@@ -242,17 +247,24 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
   // Handle annotation submission (create or update)
   const handleSubmitAnnotation = useCallback(() => {
     const hasComment = commentText.trim().length > 0;
-    const hasCode = suggestedCode.trim().length > 0;
+    // An open suggestion box emptied over selected lines means "remove these
+    // lines" (#4797): saved as suggestedCode '' with originalCode set.
+    const isRemoval = removingLines;
+    const hasCode = suggestedCode.trim().length > 0 || isRemoval;
     if (!toolbarState || (!hasComment && !hasCode)) return;
 
     const text = hasComment ? commentText.trim() : undefined;
-    const code = hasCode ? suggestedCode : undefined;
+    const code = hasCode ? (isRemoval ? '' : suggestedCode) : undefined;
     const original = hasCode && selectedOriginalCode ? selectedOriginalCode : undefined;
 
     if (editingAnnotationId) {
       // Edit path: pass null explicitly so a cleared label is removed from the annotation
       onEditAnnotation(editingAnnotationId, text, code, original, conventionalLabel, decorations);
     } else {
+      // The anonymous usage totals (packages/ui/utils/usageCount.ts): a new comment, and what it carries.
+      countToolbarAction('comment');
+      if (hasCode) countToolbarAction('suggestion');
+      if (conventionalLabel) countToolbarAction('conventional_label');
       const tokenSel = toolbarState.tokenSelection;
       const tokenMeta = tokenSel ? {
         charStart: tokenSel.anchor.charStart,
@@ -272,7 +284,7 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
 
     clearDraft();
     resetForm();
-  }, [toolbarState, commentText, suggestedCode, selectedOriginalCode, editingAnnotationId, conventionalLabel, decorations, onAddAnnotation, onEditAnnotation, clearDraft, resetForm]);
+  }, [toolbarState, commentText, suggestedCode, removingLines, selectedOriginalCode, editingAnnotationId, conventionalLabel, decorations, onAddAnnotation, onEditAnnotation, clearDraft, resetForm]);
 
   // Start editing an existing annotation
   const startEdit = useCallback((annotation: CodeAnnotation) => {
@@ -280,7 +292,8 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
     setCommentText(annotation.text || '');
     setSuggestedCode(annotation.suggestedCode || '');
     setSelectedOriginalCode(annotation.originalCode || '');
-    setShowSuggestedCode(!!annotation.suggestedCode);
+    // A removal ('') reopens its emptied box; undefined is no suggestion.
+    setShowSuggestedCode(annotation.suggestedCode !== undefined);
     setChoosing(false);
     setAskAIMode(false);
     setShowCodeModal(false);
@@ -313,7 +326,7 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
     onLineSelection(null);
   }, [onLineSelection, saveDraft]);
 
-  // Hide: the toolbar goes and the selection stays painted (a host took the lines elsewhere: Ask, Show me).
+  // Hide: the toolbar goes and the selection stays painted (a host took the lines elsewhere: Ask).
   const handleHide = useCallback(() => {
     saveDraft();
     setChoosing(false);
@@ -423,6 +436,8 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
     showSuggestedCode,
     setShowSuggestedCode,
     selectedOriginalCode,
+    removingLines,
+    canSubmit,
     askAIMode,
     setAskAIMode,
     showCodeModal,

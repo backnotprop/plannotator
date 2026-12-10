@@ -16,6 +16,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxRunState } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -165,6 +166,19 @@ test.skipIf(!hasDom)('this Inbox: a running launch has Rename…, a separator, S
   expect(await itemsOf('ses_own')).toEqual(['Rename…']);
 });
 
+test.skipIf(!hasDom)('a launch that runs in Rex: no Stop (Rex owns it; the Inbox never stops it), Delete still', async () => {
+  mount([group([launched('lch_rex', 'working', true, { launch: { id: 'lch_rex', thread_id: 'msg_lch_rex', started: true, run: 'working', rex: true } }), launched('lch_bg', 'working')])]);
+  await settle();
+  expect(await itemsOf('lch_rex')).toEqual(['Rename…', '—', 'Delete Claude Code session…']);
+  expect(await itemsOf('lch_bg')).toEqual(['Rename…', '—', 'Stop Claude Code', 'Delete Claude Code session…']);
+});
+
+test.skipIf(!hasDom)("a session the Inbox only resumed (the saved line's Resume, `adopted`): Stop, no Delete, as for a session it did not start", async () => {
+  mount([group([launched('lch_resumed', null, true, { host: 'opencode', launch: { id: 'lch_resumed', thread_id: 'msg_lch_resumed', started: true, run: null, adopted: true } })])]);
+  await settle();
+  expect(await itemsOf('lch_resumed')).toEqual(['Rename…', '—', 'Stop OpenCode']);
+});
+
 test.skipIf(!hasDom)('a named launch: Rename…, Reset name, then Stop and Delete; each calls its action for this Inbox (no machine)', async () => {
   // The Inbox keeps the name with the agent's face (agents/agentFaces.ts).
   globalThis.fetch = (async () => Response.json({ faces: { lch_a: { face: 'agent', sessions: ['ses_lch_a'], name: 'Retry worker' } }, rev: 1 })) as unknown as typeof fetch;
@@ -240,7 +254,7 @@ test.skipIf(!hasDom)("Delete's dialog: the thread's words, its threads stay unle
   const { said, el, words } = dialog({ threads: 3 });
   await settle();
   expect(words()).toBe('Delete the Claude Code session? | It stops, and its session files are removed. Its threads stay.');
-  expect(document.activeElement?.hasAttribute('data-agent-delete-cancel')).toBe(true);
+  expectFocusOn(el().querySelector('[data-agent-delete-cancel]'), 'Cancel');
   const box = el().querySelector<HTMLInputElement>('[data-agent-delete-archive] input')!;
   expect(el().querySelector('[data-agent-delete-archive]')!.textContent).toBe('Also archive its 3 threads');
   expect(box.checked).toBe(false);

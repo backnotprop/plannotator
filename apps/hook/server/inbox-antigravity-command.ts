@@ -9,17 +9,23 @@
  * launch, in its own shell. It writes `inbox/antigravity/links/<conversation
  * id>.json` in the Plannotator data folder (folder 0700, file 0600) and exits:
  * nothing keeps running in the conversation (packages/server/
- * inbox-antigravity-wake.ts reads the file).
+ * inbox-antigravity-wake.ts reads the file). The file also names the folder it
+ * ran in and, in a Rex pane, the pane (optional fields an older Inbox ignores),
+ * and the running Inbox is told to look at it, so the conversation is listed
+ * at once (packages/server/inbox-antigravity-handovers.ts).
  *
  * The token is a secret: it is written to that one file only, never printed.
  */
 
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { antigravityLoopbackAddress, INBOX_ANTIGRAVITY_DATA_DIRS, INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId, isAntigravityToken, type InboxAntigravityLink } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
 import { pruneAntigravityLinks } from "@plannotator/shared/inbox/antigravity-links";
+import { inboxPlaceFromEnv } from "@plannotator/shared/inbox/connection";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
+import { notifyInboxOfAntigravityLink } from "./inbox-antigravity-notify";
 
 export const INBOX_ANTIGRAVITY_USAGE = [
   "Usage: plannotator inbox antigravity",
@@ -61,19 +67,55 @@ export function agyPidOf(ancestors: readonly AgyAncestor[]): number | null {
   return ancestors.find((one) => one.args.length > 0 && basename(one.args[0]!) === "agy")?.pid ?? null;
 }
 
-/** The process tree above this one, nearest first. */
-function ancestorsArgv(startPid: number, maxDepth = 12): AgyAncestor[] {
-  const out: AgyAncestor[] = [];
+/** One `ps` read of a process within `timeoutMs`: "<ppid> <command>", or null when `ps` failed or ran out of time. */
+export type AgyPsRead = (pid: number, timeoutMs: number) => string | null;
+
+/** Each `ps` call's time, and the whole walk's: the long-lived stdio shim asks while a tool call waits. */
+export const AGY_PS_CALL_TIMEOUT_MS = 1000;
+export const AGY_PS_WALK_MS = 2500;
+
+const psRead: AgyPsRead = (pid, timeoutMs) => {
+  // `-ww`: never cut the command to a width (procps cuts it to $COLUMNS when that is set and stdout is no tty).
+  const run = spawnSync("ps", ["-ww", "-o", "ppid=,command=", "-p", String(pid)], { encoding: "utf8", timeout: timeoutMs, env: childEnv(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  return run.error || run.status !== 0 ? null : run.stdout;
+};
+
+/**
+ * The process tree above `startPid`, nearest first, up to 12 levels, each `ps` call and the whole walk bounded;
+ * it stops early at the first one `stop` names. `failed`: a `ps` failed or ran out of time, or the walk did,
+ * before it stopped.
+ */
+export function walkAgyAncestors(
+  startPid: number,
+  options: { read?: AgyPsRead; now?: () => number; stop?: (one: AgyAncestor) => boolean } = {},
+): { ancestors: AgyAncestor[]; failed: boolean } {
+  const read = options.read ?? psRead;
+  const now = options.now ?? Date.now;
+  const until = now() + AGY_PS_WALK_MS;
+  const ancestors: AgyAncestor[] = [];
   let pid = startPid;
-  for (let depth = 0; depth < maxDepth && pid > 1; depth++) {
-    const run = Bun.spawnSync(["ps", "-o", "ppid=,command=", "-p", String(pid)], { env: childEnv(), stdout: "pipe", stderr: "ignore", windowsHide: true });
-    const line = run.stdout.toString().trim();
-    const match = /^(\d+)\s+(.*)$/.exec(line);
-    if (!match) break;
-    out.push({ pid, args: match[2]!.split(/\s+/) });
+  for (let depth = 0; depth < 12 && pid > 1; depth++) {
+    const left = until - now();
+    if (left <= 0) return { ancestors, failed: true };
+    const match = /^(\d+)\s+(.*)$/.exec(read(pid, Math.min(AGY_PS_CALL_TIMEOUT_MS, left))?.trim() ?? "");
+    if (!match) return { ancestors, failed: true };
+    const one = { pid, args: match[2]!.split(/\s+/) };
+    ancestors.push(one);
+    if (options.stop?.(one)) break;
     pid = Number(match[1]);
   }
-  return out;
+  return { ancestors, failed: false };
+}
+
+/**
+ * Whether an agy print run (`agy -p`) is above process `pid`, as this command refuses one: the stdio shim asks it
+ * once (its MCP client is that agy) so a print run is never told to hand over. On any failure, and on Windows
+ * (no `ps`): not a print run, so a print run may be told (harmless), never a normal agy left untold.
+ */
+export function agyPrintRunAbove(pid: number, options: { read?: AgyPsRead; now?: () => number } = {}): boolean {
+  if (process.platform === "win32") return false;
+  const walk = walkAgyAncestors(pid, { ...options, stop: (one) => agyArgsPrint(one.args) });
+  return !walk.failed && walk.ancestors.some((one) => agyArgsPrint(one.args));
 }
 
 export async function runInboxAntigravityCommand(
@@ -85,6 +127,10 @@ export async function runInboxAntigravityCommand(
     writeError?: (line: string) => void;
     /** The processes above this one, nearest first (tests pass them). */
     ancestors?: () => AgyAncestor[];
+    /** The folder the agent's shell runs in (default: this process's). */
+    cwd?: string;
+    /** Tells the running Inbox to look at the hand-over now (inbox-antigravity-notify.ts; tests pass a stand-in). */
+    notify?: (conversation: string) => Promise<unknown>;
   },
 ): Promise<number> {
   const write = options.write ?? ((line: string) => void process.stdout.write(`${line}\n`));
@@ -111,7 +157,7 @@ export async function runInboxAntigravityCommand(
     write(INBOX_ANTIGRAVITY_APP_TEXT);
     return 0;
   }
-  const ancestors = options.ancestors ?? (() => (process.platform === "win32" ? [] : ancestorsArgv(process.ppid)));
+  const ancestors = options.ancestors ?? (() => (process.platform === "win32" ? [] : walkAgyAncestors(process.ppid).ancestors));
   const above = ancestors();
   if (above.some((one) => agyArgsPrint(one.args))) {
     write(INBOX_ANTIGRAVITY_PRINT_TEXT);
@@ -123,12 +169,25 @@ export async function runInboxAntigravityCommand(
   // Hand-overs from agy launches that have ended hold tokens for servers that are gone: removed now.
   await pruneAntigravityLinks(dir, conversation);
   const pid = agyPidOf(above);
-  const link: InboxAntigravityLink = { conversation: conversation.toLowerCase(), address, token, at: new Date().toISOString(), ...(pid ? { pid } : {}) };
+  // Where it works and, in a Rex pane, where it lives: the Inbox lists the conversation there from this file alone.
+  const cwd = options.cwd ?? process.cwd();
+  const place = inboxPlaceFromEnv(env);
+  const link: InboxAntigravityLink = {
+    conversation: conversation.toLowerCase(),
+    address,
+    token,
+    at: new Date().toISOString(),
+    ...(pid ? { pid } : {}),
+    ...(isAbsolute(cwd) ? { cwd } : {}),
+    ...(place ? { place } : {}),
+  };
   const path = join(dir, `${conversation.toLowerCase()}.json`);
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify(link)}\n`, { mode: 0o600 });
   chmodSync(temp, 0o600);
   renameSync(temp, path);
+  // The Inbox lists the conversation now; if it cannot be told, its own look at the folder finds the file.
+  await (options.notify ?? ((id: string) => notifyInboxOfAntigravityLink(options.dataDir, id)))(conversation.toLowerCase()).catch(() => {});
   write(INBOX_ANTIGRAVITY_LINKED_TEXT);
   return 0;
 }

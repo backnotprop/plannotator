@@ -9,8 +9,9 @@
  *  - desktop beside the list: the read button (Mark read) and the Snooze
  *    clock lead (no full-screen button: the list column's edge hides the
  *    list), then the subject; at the right, icons only (approval
- *    "inbox-thread-artifacts"): Artifacts, Expand all (chevrons), ⋯ More
- *    (Archive is in its menu), a hairline, the ×;
+ *    "inbox-thread-artifacts"): Work and decisions (on a thread that offers
+ *    it, threadPane/), Artifacts, Expand all (chevrons), ⋯ More (Archive is
+ *    in its menu), a hairline, the ×;
  *  - the thread in full screen (approval "inbox-files-tabs", amendment
  *    2026-10-30, B; a click on the list's edge, or Enter on it, since the
  *    owner's 2026-11-09 call): the sidebar and the list hide, the thread keeps
@@ -27,7 +28,7 @@
  *  - a file beside the thread: the same, with ‹ Inbox closing the file;
  *  - full screen: the file covers the thread;
  *  - a phone: ‹ Inbox, the subject, Artifacts, Expand, ⋯ More at the right edge, 44 px targets;
- *    Mark read and Snooze lead the ⋯ sheet;
+ *    the read actions (an opened thread whose question waits: Mark read, Mark unread) and Snooze lead the ⋯ sheet;
  *  - a thread that came back from the archive, and an archived thread
  *    (Unarchive in its foot, the header's Archive button reading Unarchive).
  *
@@ -84,6 +85,10 @@ async function headerOrder(pane: Locator): Promise<string[]> {
       .map((b) =>
         b.hasAttribute('data-artifacts-button')
             ? 'artifacts'
+          : b.hasAttribute('data-questions-only-switch')
+            ? 'questions'
+          : b.hasAttribute('data-thread-pane-button')
+            ? 'pane'
           : b.hasAttribute('data-archive')
             ? 'archive'
           : b.hasAttribute('data-thread-more')
@@ -112,7 +117,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-header-e2e-');
   const dataDir = join(root, 'data');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
+  // Work and decisions (experimental, off by default) on: its button is one of the header's.
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_EXPERIMENTAL: 'thread-pane' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
@@ -165,7 +171,9 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(page.locator('.ib-listcol')).toBeVisible();
   await shot(page, '1-desktop', ['light', 'dark']);
-  expect(await headerOrder(pane)).toEqual(['artifacts', 'expand', 'more', 'close']);
+  // Work and decisions (threadPane/; its question waits, so the thread offers it), then the questions view's switch
+  // (its question waits; thread/QuestionsOnly.tsx), left of Artifacts.
+  expect(await headerOrder(pane)).toEqual(['pane', 'questions', 'artifacts', 'expand', 'more', 'close']);
   // The title leads the bar, up to Artifacts. A named thread shows its name (the list's rule, the owner's 2026-11-02
   // call) with its subject after it, the thread's only heading (2026-11-15: none in the body); the meta line has no
   // pill repeating the name.
@@ -216,7 +224,11 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   // The keyboard walks the header left to right.
-  await pane.locator('[data-artifacts-button]').focus();
+  await pane.locator('[data-thread-pane-button]').focus();
+  await page.keyboard.press('Tab');
+  await expect(pane.locator('[data-questions-only-switch]')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(pane.locator('[data-artifacts-button]')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(pane.locator('[data-expand-all]')).toBeFocused();
   await page.keyboard.press('Tab');
@@ -225,10 +237,11 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await expect(pane.getByRole('button', { name: 'Close the thread' })).toBeFocused();
 });
 
-test('Archive is in the ⋯ menu, not the header: it archives with Undo, and a phone sheet has it too', async ({ browser }) => {
+test('Archive is in the ⋯ menu, not the header: it archives (the thread closes, its row leaves) with Undo, and a phone sheet has it too', async ({ browser }) => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.invoices}`);
   const pane = page.locator(`section.ib-pane[data-thread-id="${threads.invoices}"]`);
+  const listRow = page.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`);
   await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(pane.locator('.ib-phead [data-archive]')).toHaveCount(0);
   await expect(pane.locator('.ib-phead').getByRole('button', { name: 'Archive the thread' })).toHaveCount(0);
@@ -237,10 +250,18 @@ test('Archive is in the ⋯ menu, not the header: it archives with Undo, and a p
   await expect(item).toBeVisible();
   await shot(page, '8-menu-open');
   await item.click();
-  await expect(page.locator('.ib-pfoot')).toContainText('Archived. The next message from');
+  // The owner, 2026-11-29: the thread closes and its row leaves the list right away.
+  await expect(pane).toHaveCount(0);
+  await expect(listRow).toHaveCount(0);
+  await expect.poll(() => page.url()).not.toContain('thread=');
+  // Undo: the row comes back; the thread stays closed.
   await page.locator('[data-toast-undo]').click();
+  await expect(listRow).toBeVisible();
+  expect(page.url()).not.toContain('thread=');
+  await page.goto(`${world.url}#thread=${threads.invoices}`);
+  await expect(pane.locator('[data-thread-more]')).toBeVisible();
   await expect(page.locator('.ib-pfoot')).not.toContainText('Archived. The next message from');
-  expect(await headerOrder(pane)).toEqual(['artifacts', 'expand', 'more', 'close']);
+  expect(await headerOrder(pane)).toEqual(['pane', 'questions', 'artifacts', 'expand', 'more', 'close']);
 
   const { defaultBrowserType: _ignored, ...options } = devices['Pixel 7'] as (typeof devices)['Pixel 7'] & { defaultBrowserType?: string };
   const context = await browser.newContext({ ...options, colorScheme: 'light' });
@@ -253,6 +274,14 @@ test('Archive is in the ⋯ menu, not the header: it archives with Undo, and a p
     await phonePane.locator('[data-thread-more]').click();
     await expect(phone.getByRole('menuitem', { name: 'Archive thread' })).toBeVisible();
     await shot(phone, '9-phone-menu-open');
+    // Archive on the phone: back on the list, with no faded row left for it (the narrow-window Back bug).
+    await phone.getByRole('menuitem', { name: 'Archive thread' }).click();
+    await expect(phonePane).toHaveCount(0);
+    await expect(phone.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`)).toHaveCount(0);
+    await expect(phone.locator(`.ib-lbody [data-row="${threads.invoices}"]`)).toHaveCount(0);
+    // Undo puts it back, for the tests after this one.
+    await phone.locator('[data-toast-undo]').click();
+    await expect(phone.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`).first()).toBeVisible();
   } finally {
     await context.close();
   }
@@ -282,7 +311,7 @@ test('the thread in full screen: the sidebar and the list hide; ‹ Inbox, Escap
   await expect(sidebar).toBeHidden();
   await expect(leave).toBeFocused();
   await expect(leave).toHaveAccessibleName('Back to Inbox');
-  expect(await headerOrder(pane)).toEqual(['back', 'artifacts', 'expand', 'more']);
+  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
   await expect(pane.getByRole('button', { name: 'Close the thread' })).toHaveCount(0);
   const measure = await pane.locator('.ib-pbody').evaluate((b) => {
     const s = getComputedStyle(b);
@@ -359,7 +388,7 @@ test('the thread in full screen with a file: the file opens beside it; closing t
   await expect(pane).not.toHaveAttribute('data-full', '');
   await expect(pane.locator('[data-file-back]')).toBeVisible();
   await expect(pane.locator('[data-full-back]')).toHaveCount(0);
-  expect(await headerOrder(pane)).toEqual(['back', 'artifacts', 'expand', 'more']);
+  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
   await shot(page, '1c-thread-full-screen-with-file', ['light', 'dark']);
   // The file's ×: back to the thread in full screen, not to the list.
   await view.getByRole('button', { name: 'Close invoice-plan.md' }).click();
@@ -513,7 +542,7 @@ test('a stacked window: ‹ Inbox, then Mark read and Snooze; ⋯ More ends the 
     const pane = page.locator(`section.ib-pane[data-thread-id="${threads.invoices}"]`);
     await expect(pane.locator('[data-stack-back]')).toBeVisible();
     await shot(page, '2-stacked-1000');
-    expect(await headerOrder(pane)).toEqual(['back', 'artifacts', 'expand', 'more']);
+    expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
     await expect(pane.getByRole('button', { name: 'Close the thread' })).toHaveCount(0);
   } finally {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -528,13 +557,13 @@ test('a file beside the thread: ‹ Inbox, then Mark read and Snooze; ⋯ More e
   await expect(view).toBeVisible();
   await expect(pane.locator('[data-file-back]')).toBeVisible();
   await shot(page, '3-file-beside', ['light', 'dark']);
-  expect(await headerOrder(pane)).toEqual(['back', 'artifacts', 'expand', 'more']);
+  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
   await view.getByRole('button', { name: 'Full screen' }).click();
   await expect(view).toHaveClass(/ib-full/);
   await shot(page, '4-file-full-screen');
   await view.getByRole('button', { name: 'Side by side' }).click();
   await expect(view).not.toHaveClass(/ib-full/);
-  expect(await headerOrder(pane)).toEqual(['back', 'artifacts', 'expand', 'more']);
+  expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
 });
 
 test('a thread that came back from the archive, and an archived one: the same order, Unarchive in the foot', async () => {
@@ -544,7 +573,7 @@ test('a thread that came back from the archive, and an archived one: the same or
   await expect(backPane.locator('[data-came-back]')).toBeVisible();
   await shot(page, '5-came-back');
   // A thread that came back is not resolved for the window, so Mark read is offered: it leads the ⋯ menu.
-  expect(await headerOrder(backPane)).toEqual(['expand', 'more', 'close']);
+  expect(await headerOrder(backPane)).toEqual(['pane', 'questions', 'expand', 'more', 'close']);
   await backPane.locator('[data-thread-more]').click();
   await expect(page.locator('[data-thread-menu] [role="menuitem"]').first()).toHaveAttribute('data-thread-read-item', '');
   await page.keyboard.press('Escape');
@@ -565,7 +594,7 @@ for (const phone of [
   { name: 'Pixel 7', options: devices['Pixel 7'] },
   { name: '320 px', options: { ...devices['Pixel 7'], viewport: { width: 320, height: 640 } } },
 ]) {
-  test(`a phone (${phone.name}): ‹ Inbox, the subject, Artifacts, Expand and ⋯ More at the right edge, 44 px targets; Mark read and Snooze lead ⋯`, async ({ browser }) => {
+  test(`a phone (${phone.name}): ‹ Inbox, the subject, Artifacts, Expand and ⋯ More at the right edge, 44 px targets; Mark read, Mark unread and Snooze lead ⋯`, async ({ browser }) => {
     const { threads } = world;
     const { defaultBrowserType: _ignored, ...options } = phone.options as typeof phone.options & { defaultBrowserType?: string };
     const context = await browser.newContext({ ...options, colorScheme: 'light' });
@@ -575,26 +604,35 @@ for (const phone of [
       const pane = page.locator(`section.ib-pane[data-thread-id="${threads.invoices}"]`);
       await expect(pane.locator('[data-phone-back]')).toBeVisible();
       await shot(page, `7-phone-${phone.name.replace(/\W+/g, '-').toLowerCase()}`, ['light', 'dark']);
-      expect(await headerOrder(pane)).toEqual(['back', 'artifacts', 'expand', 'more']);
+      // Work and decisions left of Artifacts; short of room (320 px) the bar gives it to the ⋯ sheet, before "Inbox"
+      // (headFit.ts `pane`), and the sheet leads with it; then the questions switch (`questions`), after it in the sheet.
+      const fit = ((await pane.locator('.ib-phead').getAttribute('data-fit')) ?? '').split(' ');
+      const given = fit.includes('pane');
+      const questionsGiven = fit.includes('questions');
+      if (phone.name === '320 px') expect(given, 'at 320 px the bar gives Work and decisions to the ⋯ sheet').toBe(true);
+      expect(await headerOrder(pane)).toEqual(['back', ...(given ? [] : ['pane']), ...(questionsGiven ? [] : ['questions']), 'artifacts', 'expand', 'more']);
       // The title (this named thread's name, its subject after it) is drawn with room to read (approval "inbox-thread-header").
       const title = pane.locator('.ib-phead [data-header-subject]');
       await expect(title.locator('[data-header-name-words]')).toHaveText('invoices');
       await expect(title.locator('[data-header-after]')).toHaveText('Invoice list: cards or a table?');
       expect(await title.evaluate((h) => h.getBoundingClientRect().width)).toBeGreaterThanOrEqual(88);
-      // The read button and Snooze moved into the ⋯ sheet, where they lead.
+      // The read actions and Snooze moved into the ⋯ sheet, where they lead. This thread's question still waits and the
+      // person has opened it, so both read actions are there (markRead.ts `canMarkUnread`, the owner, 2026-11-25).
       await pane.locator('[data-thread-more]').click();
       const sheet = page.locator('[data-thread-menu]');
-      await expect(sheet.getByRole('menuitem').first()).toHaveText('Mark read');
-      await expect(sheet.getByRole('menuitem').nth(1)).toHaveText('Snooze');
+      const lead = [...(given ? ['Work and decisions'] : []), 'Mark read', 'Mark unread', 'Snooze'];
+      for (const [i, words] of lead.entries()) await expect(sheet.getByRole('menuitem').nth(i)).toHaveText(words);
+      // The questions switch's item is a checkbox item (role menuitemcheckbox, not in the menuitem list above).
+      await expect(sheet.locator('[data-questions-only-menu-item]')).toHaveCount(questionsGiven ? 1 : 0);
       await page.keyboard.press('Escape');
       await expect(sheet).toHaveCount(0);
       // The pin lives in ⋯ More's menu (a phone's way to pin), not the header.
       await expect(pane.locator('[data-pin-toggle]')).toHaveCount(0);
       // Every header control is a 44 px target and none overlaps another (the title too, a button when cut).
-      // Measured against the header itself (the thread may still be sliding in).
+      // Measured against the header itself (the thread may still be sliding in). A button the bar gave away is not drawn.
       const boxes = await pane.locator('.ib-phead').evaluate((head) => {
         const h = head.getBoundingClientRect();
-        return [...head.querySelectorAll('button')].map((b) => {
+        return [...head.querySelectorAll('button')].filter((b) => getComputedStyle(b).display !== 'none').map((b) => {
           const r = b.getBoundingClientRect();
           return { name: b.getAttribute('aria-label') ?? b.textContent?.trim() ?? '', x: r.x - h.x, w: r.width, h: r.height, right: r.right - h.x, head: h.width };
         });

@@ -5,6 +5,8 @@
 
 import { spawn } from "node:child_process";
 import { refRunnerKill } from "../generated/ref-cards.ts";
+import { forgeCliSpawn } from "../generated/cli-lookup.ts";
+import { loadConfig, resolveForgejoToken } from "../generated/config.ts";
 
 import {
 	type PRMetadata,
@@ -41,11 +43,13 @@ const nodeCommandRuntime: PRRuntime = {
 		// With a signal, its own process group (POSIX), so an abort also ends what the command started.
 		const group = !!signal && process.platform !== "win32";
 		return new Promise((resolve, reject) => {
-			// options.env is added to (never replacing) the environment: another gh account's token (#2157).
-			const proc = spawn(cmd, args, {
+			// options.env is added to (never replacing) the environment: another gh account's token (#2157). gh / glab
+			// by absolute path, also from a folder this process's PATH lacks (packages/shared/cli-lookup.ts).
+			const spawnAs = forgeCliSpawn(cmd, { ...process.env, ...options?.env });
+			const proc = spawn(spawnAs.command, args, {
 				stdio: ["ignore", "pipe", "pipe"],
 				windowsHide: true,
-				...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
+				env: spawnAs.env,
 				...(group ? { detached: true } : {}),
 			});
 			const stop = () =>
@@ -76,10 +80,11 @@ const nodeCommandRuntime: PRRuntime = {
 	},
 	async runCommandWithInput(cmd, args, input, options) {
 		return new Promise((resolve, reject) => {
-			const proc = spawn(cmd, args, {
+			const spawnAs = forgeCliSpawn(cmd, { ...process.env, ...options?.env });
+			const proc = spawn(spawnAs.command, args, {
 				stdio: ["pipe", "pipe", "pipe"],
 				windowsHide: true,
-				...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
+				env: spawnAs.env,
 			});
 			let stdout = "";
 			let stderr = "";
@@ -93,6 +98,9 @@ const nodeCommandRuntime: PRRuntime = {
 			proc.on("close", (exitCode) => {
 				resolve({ stdout, stderr, exitCode: exitCode ?? 1 });
 			});
+			// A gh that exits before reading its input (signed out, a bad flag) closes the pipe: the write then fails
+			// with EPIPE. Unhandled, that error ends the process; its exit code and stderr are the real answer.
+			proc.stdin?.on("error", () => {});
 			proc.stdin?.write(input);
 			proc.stdin?.end();
 		});
@@ -111,6 +119,8 @@ const prRuntime: PRRuntime = {
 		if (!active.runCommandWithInput) return Promise.reject(new Error(`${cmd}: this runtime takes no input`));
 		return active.runCommandWithInput(cmd, args, input, options);
 	},
+	// The Forgejo token configured for exactly this origin; artifact fetches send it to that origin only.
+	forgejoToken: (origin) => resolveForgejoToken(loadConfig(), origin),
 };
 
 /**
@@ -179,7 +189,7 @@ export function markPRFilesViewed(
 	prNodeId: string,
 	filePaths: string[],
 	viewed: boolean,
-): Promise<void> {
+): Promise<{ failed: string[] }> {
 	return markPRFilesViewedCore(prRuntime, ref, prNodeId, filePaths, viewed);
 }
 

@@ -9,7 +9,7 @@
  * rows name those. A thread's tag lives on the thread's own machine, like its Priority.
  */
 import { createContext, useContext } from 'react';
-import { inboxInitiativeNameKey, type InboxInitiative, type InboxListRow, type InboxListSection, type InboxTagLook } from '@plannotator/core/inbox-types';
+import { inboxGroupWaitsOnPerson, inboxInitiativeNameKey, type InboxInitiative, type InboxListRow, type InboxListSection, type InboxTagLook } from '@plannotator/core/inbox-types';
 import { plural } from '@plannotator/core/inbox-format';
 import type { MachinesModel } from './machines';
 
@@ -35,8 +35,34 @@ export interface ThreadTagsHost {
   rows?: readonly InboxListRow[];
   /** A row's tags by the window's rule (`rowTagsHere`). */
   rowTags?: RowTags;
-  /** The tags this Inbox's own listed threads carry: Search's Tag chip offers these (search reads this Inbox's threads). */
+  /** The tags the listed threads search can filter carry (`tagsOnOwnRows`): Search's Tag chip offers these. */
   here?: readonly InboxInitiative[];
+  /** A row's tags for the filters: its own and its project's (projectTags.ts). */
+  filterTags?: (row: InboxListRow) => readonly string[];
+  /** A project's tags (its ⋯ → Add tag, projectTags.ts); absent on an Inbox that keeps none. */
+  projects?: ProjectTagsHost;
+  /**
+   * True while the person has never used tags (`tagsUsed`): only the thread's ⋯ offers Add tag; the row menu, the
+   * picks' bar, the project ⋯ and "Show tag colors" wait for the first tag. Absent: everything shows.
+   */
+  unused?: boolean;
+}
+
+/** What Add tag's list does to the thread or project it was opened on. */
+export interface TagTarget {
+  /** The tags it is in. */
+  on: readonly string[];
+  set: (tag: InboxInitiative, on: boolean) => void;
+  /** Make a tag of the typed name and put it in it. */
+  create: (name: string) => void;
+}
+
+/** The projects' tags in the window (useProjectTags.ts). */
+export interface ProjectTagsHost {
+  /** Add tag is offered on the project: this Inbox's, or a linked machine's that takes project tags. */
+  can: (projectId: string) => boolean;
+  /** The project's tags as a target for Add tag's list. */
+  target: (projectId: string) => TagTarget;
 }
 
 export const ThreadTagsContext = createContext<ThreadTagsHost | null>(null);
@@ -102,9 +128,12 @@ export function tagWrite(tag: ListTag, machine: string | null, self: string | nu
   return id ? { tag: id } : { name: tag.name };
 }
 
-/** The tags this Inbox's own rows carry (`here` on the host): a linked machine's rows and tags left out. */
-export function tagsOnOwnRows<T extends ListTag>(tags: readonly T[], rows: readonly InboxListRow[], self: string | null, tagsOf: RowTags = ownTags): T[] {
-  const carried = new Set(rows.filter((row) => !row.machine || row.machine === self).flatMap((row) => tagsOf(row)));
+/**
+ * The tags this Inbox's own rows carry (`here` on the host), and a linked machine's rows where `searched` says its
+ * search takes a Tag filter (`linked-reads`); any other machine's rows and tags left out.
+ */
+export function tagsOnOwnRows<T extends ListTag>(tags: readonly T[], rows: readonly InboxListRow[], self: string | null, tagsOf: RowTags = ownTags, searched: (machine: string) => boolean = () => false): T[] {
+  const carried = new Set(rows.filter((row) => !row.machine || row.machine === self || searched(row.machine)).flatMap((row) => tagsOf(row)));
   return tags.filter((tag) => carried.has(tag.id));
 }
 
@@ -123,7 +152,7 @@ export function filterTagRows(sections: readonly InboxListSection[], tag: string
 export function tagWaitingCounts(sections: readonly InboxListSection[], tagsOf: RowTags = ownTags): Map<string, number> {
   const counts = new Map<string, number>();
   for (const section of sections) {
-    if (section.id !== 'stopped' && section.id !== 'holding' && section.id !== 'waiting') continue;
+    if (!inboxGroupWaitsOnPerson(section.id)) continue;
     for (const row of section.threads) for (const tag of tagsOf(row)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
   }
   return counts;
@@ -150,6 +179,21 @@ export function tagsSectionShown(tags: readonly InboxInitiative[], rows: readonl
   if (tags.some((tag) => tag.created_by?.kind === 'person')) return true;
   const live = new Set(tags.map((tag) => tag.id));
   return rows.some((row) => tagsOf(row).some((id) => live.has(id)));
+}
+
+/**
+ * Whether the person has used tags on purpose (the owner, 2026-12-08: "hide tags until one person purposely uses
+ * them"): a tag they made, a listed thread in a tag (only the person puts a thread in one), the open thread in one, or
+ * a project they tagged. A tag an agent made for a Board card does not count: it is on no thread. Until then the
+ * thread's ⋯ is the one place that offers Add tag (`ThreadTagsHost.unused`). This is what the window sees now; the
+ * Inbox's own mark (the list's `tags_used`) keeps it true after the tags go. `shown`: `tagsSectionShown`, when the
+ * caller has it already.
+ */
+export function tagsUsed(tags: readonly InboxInitiative[], rows: readonly InboxListRow[], tagsOf: RowTags = ownTags, also: { open?: readonly string[]; projects?: readonly (readonly string[] | undefined)[]; shown?: boolean } = {}): boolean {
+  if (also.shown ?? tagsSectionShown(tags, rows, tagsOf)) return true;
+  const live = new Set(tags.map((tag) => tag.id));
+  const holds = (ids: readonly string[] | undefined) => !!ids?.some((id) => live.has(id));
+  return holds(also.open) || (also.projects ?? []).some(holds);
 }
 
 /** "5 threads · 1 project": the tag's list header, from the rows it shows. */

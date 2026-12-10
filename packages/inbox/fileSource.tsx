@@ -57,7 +57,8 @@ export interface InboxFileSource {
   downloadUrl(attachment: InboxAttachmentState, version: Version): string;
   /** A film's still before it plays (`<video poster>`); absent: the film's first frame. */
   posterUrl?(attachment: InboxAttachmentState): string | null;
-  view(attachment: InboxAttachmentState, version: Version): Promise<AttachmentView>;
+  /** `signal`: a read ahead the pane no longer needs (fileStage.ts) stops. */
+  view(attachment: InboxAttachmentState, version: Version, signal?: AbortSignal): Promise<AttachmentView>;
   linkedPage(attachment: InboxAttachmentState, path: string): Promise<LinkedPageView>;
   /**
    * Where an HTML page's frame document loads from ("Pages only", inbox-pages.ts): the Inbox keeps it and
@@ -67,7 +68,11 @@ export interface InboxFileSource {
   pageFrameUrl?(html: string): Promise<string | null>;
   /** Keep a drawing (a marked-up image, a film's frame): its path rides the comment's `images`. */
   keepMarkup(blob: Blob): Promise<{ path: string; name: string }>;
-  saveAnnotation(attachment: InboxAttachmentState, version: string, annotation: object): Promise<InboxAnnotationRecord>;
+  /**
+   * `key`: the write's idempotency key, when a press again must be the same write (a comment held for another
+   * computer). `thread`: it names its thread too (a row's; a text file's refusal stays beside its box, in the pane).
+   */
+  saveAnnotation(attachment: InboxAttachmentState, version: string, annotation: object, key?: string, thread?: boolean): Promise<InboxAnnotationRecord>;
   removeAnnotation(id: string): Promise<void>;
   /** A comment box's suggestion for this file, if any. */
   suggestion?(attachment: InboxAttachmentState): FileSuggestion | null;
@@ -89,7 +94,7 @@ export const INBOX_FILE_SOURCE: InboxFileSource = {
   imageUrl: (attachment, version) => attachmentImageUrl(attachment, version),
   videoUrl: (attachment, version) => attachmentVideoUrl(attachment, version),
   downloadUrl: (attachment, version) => attachmentDownloadUrl(attachment, version),
-  view: (attachment, version) => inboxApi.view(attachment.id, version),
+  view: (attachment, version, signal) => inboxApi.view(attachment.id, version, signal),
   linkedPage: (attachment, path) => inboxApi.linkedPage(attachment.id, path),
   pageFrameUrl: async (html) => {
     const answer = await inboxApi.page(html);
@@ -99,12 +104,16 @@ export const INBOX_FILE_SOURCE: InboxFileSource = {
     const kept = await inboxApi.uploadMarkup(blob);
     return { path: kept.path, name: kept.name };
   },
-  saveAnnotation: async (attachment, version, annotation) => (await inboxApi.saveAnnotation(attachment.id, version, annotation)).annotation,
+  // A row's comment names its thread to this Inbox, so a refusal there shows in that thread ("Not delivered … · Dismiss").
+  saveAnnotation: async (attachment, version, annotation, key, thread = true) =>
+    (await inboxApi.saveAnnotation(attachment.id, version, annotation, key ? { key, message: thread ? attachment.message_id : undefined } : undefined)).annotation,
   removeAnnotation: async (id) => {
     await inboxApi.removeAnnotation(id);
   },
   writes: true,
 };
+
+export { pageFrameTooLarge } from './pageFrameTooLarge';
 
 const FileSourceContext = createContext<InboxFileSource>(INBOX_FILE_SOURCE);
 

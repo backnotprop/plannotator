@@ -17,7 +17,16 @@ import {
   DEFAULT_HTML_ANCHOR_MAX_BYTES,
   MAX_ELEMENT_CONTEXT_BYTES,
   MAX_HTML_ADDITIONAL_TARGETS,
+  MAX_HTML_STRUCTURE_ATTR_NAME_LENGTH,
+  MAX_HTML_STRUCTURE_ATTR_VALUE_LENGTH,
+  MAX_HTML_STRUCTURE_ATTRS,
+  MAX_HTML_STRUCTURE_PATH_DEPTH,
+  parseHtmlAnchorStructure,
+  parseHtmlElementAnchor,
   parseHtmlElementContext,
+  parseHtmlAdditionalTargets,
+  parseHtmlDisplayedContext,
+  parseHtmlDisplayedContextAttributes,
   projectHostThreads,
   type HostThread,
 } from "./html-anchor";
@@ -63,6 +72,8 @@ describe("buildPersistedHtmlAnchor", () => {
     expect(JSON.stringify(result.anchor)).toBe(JSON.stringify(withoutContext));
     expect(Object.keys(result.anchor)).toEqual(["originalText", "htmlAnchor", "htmlAdditionalTargets"]);
     expect("elementContext" in result.anchor).toBe(false);
+    expect("displayedContext" in result.anchor).toBe(false);
+    expect("displayedContext" in result.anchor.htmlAdditionalTargets![0]!).toBe(false);
 
     // When elementContext IS present, it serializes strictly after htmlAdditionalTargets
     const withContext = {
@@ -70,6 +81,7 @@ describe("buildPersistedHtmlAnchor", () => {
       elementContext: { tag: "p", id: "lead-para" },
     };
     const resultWithContext = buildPersistedHtmlAnchor(withContext);
+    expect(JSON.stringify(resultWithContext.anchor)).toBe(JSON.stringify(withContext));
     expect(Object.keys(resultWithContext.anchor)).toEqual([
       "originalText",
       "htmlAnchor",
@@ -472,5 +484,172 @@ describe("parseHtmlElementContext", () => {
 
     // With room to spare it is kept.
     expect(parseHtmlElementContext({ ...base, sourceName, page: { url: "/home" } })?.sourceName).toBe(sourceName);
+  });
+});
+
+// A structural anchor comes from a page (the bridge runs in it): the window
+// takes only one that is whole and inside the caps, and never cuts one to fit.
+describe("parseHtmlElementAnchor: structural anchors", () => {
+  const structure = {
+    path: [1, 0, 14],
+    ns: "http://www.w3.org/2000/svg",
+    attrs: [["aria-label", "Pro, W3"], ["d", "9c1f0a2b", 5000], ["fill", "var(--chart-2)"]],
+  };
+  const anchor = (over: Record<string, unknown> = {}) => parseHtmlElementAnchor({ selector: "svg > rect:nth-of-type(9)", tagName: "rect", structure: { ...structure, ...over } });
+
+  test("a whole one is kept as it is, unknown keys dropped", () => {
+    expect(anchor({ extra: "x" })).toEqual({ selector: "svg > rect:nth-of-type(9)", tagName: "rect", structure });
+    expect(parseHtmlAnchorStructure(structure)).toEqual(structure);
+  });
+
+  test("oversized: the whole anchor is rejected, nothing is cut to fit", () => {
+    expect(anchor({ path: Array(MAX_HTML_STRUCTURE_PATH_DEPTH + 1).fill(0) })).toBeNull();
+    expect(anchor({ path: [] })).toBeNull();
+    expect(anchor({ attrs: Array.from({ length: MAX_HTML_STRUCTURE_ATTRS + 1 }, (_, i) => [`a${String(i).padStart(2, "0")}`, "v"]) })).toBeNull();
+    expect(anchor({ attrs: [["a".repeat(MAX_HTML_STRUCTURE_ATTR_NAME_LENGTH + 1), "v"]] })).toBeNull();
+    expect(anchor({ attrs: [["fill", "v".repeat(MAX_HTML_STRUCTURE_ATTR_VALUE_LENGTH + 1)]] })).toBeNull();
+    expect(anchor({ ns: "n".repeat(65) })).toBeNull();
+    // At the caps it is still one.
+    expect(anchor({ path: Array(MAX_HTML_STRUCTURE_PATH_DEPTH).fill(0), attrs: [["fill", "v".repeat(MAX_HTML_STRUCTURE_ATTR_VALUE_LENGTH)]] })).not.toBeNull();
+  });
+
+  test("forged: wrong shapes are rejected", () => {
+    for (const over of [
+      { path: [1, -1] },
+      { path: [1.5] },
+      { path: ["1"] },
+      { path: "1,0" },
+      { ns: 7 },
+      { attrs: "fill" },
+      { attrs: [["fill"]] },
+      { attrs: [["fill", 3]] },
+      { attrs: [["", "v"]] },
+      // One spelling per signature: sorted, each name once.
+      { attrs: [["fill", "a"], ["aria-label", "b"]] },
+      { attrs: [["fill", "a"], ["fill", "b"]] },
+      // A digest stands only for a value too long to keep, and is hex.
+      { attrs: [["d", "9c1f0a2b", 12]] },
+      { attrs: [["d", "not hex!", 5000]] },
+      { attrs: [["d", "9c1f0a2b", 1e12]] },
+    ]) {
+      expect(anchor(over)).toBeNull();
+    }
+    expect(parseHtmlElementAnchor({ selector: "rect", tagName: "rect", structure: [] })).toBeNull();
+    expect(parseHtmlElementAnchor({ selector: "rect", tagName: "rect", structure: null })).toBeNull();
+  });
+
+  test("an anchor without one is unchanged", () => {
+    expect(parseHtmlElementAnchor({ selector: "#a", tagName: "p", text: "t" })).toEqual({ selector: "#a", tagName: "p", text: "t" });
+  });
+});
+
+const displayedState = (value: string) => ({ entries: [{ key: "state", value }] });
+
+describe("displayed context host contract", () => {
+  test("the allowlist is all-or-nothing, with unique keys and lowercase data attributes", () => {
+    const state = { key: "State.1_foo-bar", attribute: "data-demo-state" };
+    expect(parseHtmlDisplayedContextAttributes([state])).toEqual([state]);
+    for (const rejected of [
+      null, { entries: [state] }, [state, { ...state, attribute: "data-other" }],
+      [state, { ...state, key: "other" }],
+      ...["value", "data-Caps", "data-", "data-invalid name", "data-x\n", "data-" + "x".repeat(60)]
+        .map((attribute) => [{ ...state, attribute }]),
+      [{ ...state, unknown: true }],
+      Array.from({ length: 9 }, (_, i) => ({ key: `state${i}`, attribute: `data-state${i}` })),
+    ]) {
+      expect(parseHtmlDisplayedContextAttributes(rejected)).toBeUndefined();
+    }
+  });
+
+  test("a valid snapshot is neither normalized nor clipped; one bad entry drops the whole snapshot", () => {
+    const valid = { entries: [{ key: "s".repeat(40), value: ` ${"a".repeat(158)} ` }] };
+    expect(parseHtmlDisplayedContext(valid)).toEqual(valid);
+    const state = { key: "state", value: "empty" };
+    for (const rejected of [
+      null, [], {}, { entries: [] }, { ...valid, extra: true },
+      { entries: [state, { ...state, value: "full" }] },
+      ...["", "0state", "bad/key", "state\n", "k".repeat(41)].map((key) => ({ entries: [{ ...state, key }] })),
+      ...[null, 42, "", "x".repeat(161)].map((value) => ({ entries: [{ ...state, value }] })),
+      { entries: [{ ...state, extra: true }] },
+      { entries: Array.from({ length: 9 }, (_, i) => ({ ...state, key: `s${i}` })) },
+      { entries: Array.from({ length: 5 }, (_, i) => ({ key: `s${i}`, value: "界".repeat(160) })) },
+    ]) {
+      expect(parseHtmlDisplayedContext(rejected)).toBeUndefined();
+    }
+  });
+
+  const anchor = { selector: "#cart", tagName: "main" };
+  const displayRow = {
+    originalText: "Cart",
+    htmlAnchor: anchor,
+    htmlAdditionalTargets: [
+      { text: "Cart title", label: "Heading", anchor, context: { tag: "main" }, displayedContext: displayedState("full") },
+      { text: "Cart total", label: "Text", anchor, context: { tag: "span" }, displayedContext: displayedState("loading") },
+    ],
+    elementContext: { tag: "main" },
+    displayedContext: displayedState("empty"),
+  };
+
+  test("persist and project both context kinds without changing the existing serialized key order", () => {
+    const optIn = { displayedContext: true };
+    const { anchor: stored } = buildPersistedHtmlAnchor(displayRow, optIn);
+    expect(JSON.stringify(stored)).toBe(JSON.stringify(displayRow));
+    const [projected] = projectHostThreads([{ id: "cart", ...stored }], optIn);
+    expect(projected).toMatchObject(displayRow);
+    expect(JSON.stringify(buildPersistedHtmlAnchor(projected!, optIn).anchor)).toBe(JSON.stringify(stored));
+    expect(projectHostThreads([{ id: "global", originalText: "", displayedContext: displayedState("empty") }], optIn)[0])
+      .toMatchObject({ type: "GLOBAL_COMMENT", displayedContext: displayedState("empty") });
+    expect(parseHtmlAdditionalTargets(displayRow.htmlAdditionalTargets, undefined, optIn))
+      .toEqual(displayRow.htmlAdditionalTargets);
+  });
+
+  test("without the opt-in, a displayedContext field changes nothing: persist, project and parse return what they did before", () => {
+    const { displayedContext: _primary, ...withoutPrimary } = displayRow;
+    const plainRow = {
+      ...withoutPrimary,
+      htmlAdditionalTargets: displayRow.htmlAdditionalTargets.map(({ displayedContext: _, ...target }) => target),
+    };
+    // Persist: the same bytes as a row that never had the field.
+    expect(JSON.stringify(buildPersistedHtmlAnchor(displayRow).anchor))
+      .toBe(JSON.stringify(buildPersistedHtmlAnchor(plainRow).anchor));
+    // Over budget too: no extra shedding stage runs, the same targets drop.
+    const tight = { maxBytes: bytes(plainRow) - 200 };
+    expect(buildPersistedHtmlAnchor(displayRow, tight)).toEqual(buildPersistedHtmlAnchor(plainRow, tight));
+    // Project: the field never reaches the viewer's annotations.
+    expect(projectHostThreads([{ id: "cart", ...displayRow }]))
+      .toEqual(projectHostThreads([{ id: "cart", ...plainRow }]));
+    expect(projectHostThreads([{ id: "global", originalText: "", displayedContext: displayedState("empty") }])[0])
+      .not.toHaveProperty("displayedContext");
+    // Parse (the external annotations route's parser): extra targets drop it.
+    expect(parseHtmlAdditionalTargets(displayRow.htmlAdditionalTargets)).toEqual(plainRow.htmlAdditionalTargets);
+  });
+
+  test("byte budget sheds element context, then displayed context, before it sheds a target", () => {
+    const source = { ...displayRow, originalText: "q".repeat(450) };
+    const afterQuote = { ...source, originalText: "q".repeat(400) };
+    const [first, last] = afterQuote.htmlAdditionalTargets;
+    const { context: _firstElement, ...firstNoElement } = first!;
+    const { context: _lastElement, ...lastNoElement } = last!;
+    const { elementContext: _primaryElement, ...noPrimaryElement } = afterQuote;
+    const { displayedContext: _firstState, ...firstNoState } = firstNoElement;
+    const { displayedContext: _lastState, ...lastNoState } = lastNoElement;
+    const { displayedContext: _primaryState, ...noPrimaryState } = noPrimaryElement;
+    const ordered = [
+      afterQuote,
+      { ...afterQuote, htmlAdditionalTargets: [first!, lastNoElement] },
+      { ...afterQuote, htmlAdditionalTargets: [firstNoElement, lastNoElement] },
+      { ...noPrimaryElement, htmlAdditionalTargets: [firstNoElement, lastNoElement] },
+      { ...noPrimaryElement, htmlAdditionalTargets: [firstNoElement, lastNoState] },
+      { ...noPrimaryElement, htmlAdditionalTargets: [firstNoState, lastNoState] },
+      { ...noPrimaryState, htmlAdditionalTargets: [firstNoState, lastNoState] },
+      { ...noPrimaryState, htmlAdditionalTargets: [firstNoState] },
+    ];
+    for (const expected of ordered) {
+      const result = buildPersistedHtmlAnchor(source, { maxBytes: bytes(expected), displayedContext: true });
+      expect(result.anchor).toEqual(expected);
+      expect(result.droppedTargets).toBe(2 - expected.htmlAdditionalTargets.length);
+      expect(result.sizeDroppedTargets).toBe(result.droppedTargets);
+      expect(result.capDroppedTargets).toBe(0);
+    }
   });
 });

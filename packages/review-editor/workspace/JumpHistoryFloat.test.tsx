@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -97,10 +98,9 @@ describe.skipIf(!hasDom)('the jump history float', () => {
     await mount();
     await render({ path: 'src/a.ts', line: 3 });
     backButton().focus();
-    expect(document.activeElement).toBe(backButton());
     await render(null);
     expect(float().length).toBe(0);
-    expect(document.activeElement).toBe(host!.querySelector('[data-pane="0"] [data-pane-frame]'));
+    expectFocusOn(host!.querySelector('[data-pane="0"] [data-pane-frame]'), 'the pane');
   });
 
   test('a focused float does not pull the active pane back when another pane takes over', async () => {

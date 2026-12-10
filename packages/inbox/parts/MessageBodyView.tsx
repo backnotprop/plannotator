@@ -1,15 +1,35 @@
 import type { Annotation } from '@plannotator/ui/types';
-import type { InboxAttachmentState, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxAttachmentState, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { actionForBlock } from '../actions';
 import { ActionChecklist } from '../components/ActionChecklist';
+import { hasRunBlocks, runBlockFor } from './RunBlocks/RunBlock';
 import { ReplacedQuestionCard, ReplacesLine, type Replacement } from '../components/ReplacedQuestion';
+import { AnsweredInReplyCard } from '../components/AnsweredInReplyCard';
+import { reopenAnswered, reopensAnswered } from '../data/answeredApi';
 import type { ActionRow } from '../components/ReplyAnswers';
 import type { SentAnswerGroup } from '../sentReply';
 import { MessageBody } from './MessageBody/MessageBody';
 import { ReviewAnchorLine } from '../components/ReviewAnchorLine';
 import type { MessageActsRef } from './messageActs';
 import { farChangeMessage } from '../scheduled/farLinks';
+import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
+import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
+import type { SentComments } from '../thread/useSentReplies';
+import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
+
+/**
+ * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
+ * when they are not found as shown), or the file beside the thread; a file the thread no longer has opens nothing.
+ * A file opens at the version `sentRowFileVersion` names.
+ */
+function openSentRow(jump: SentRowJump, files: readonly InboxAttachmentState[] | null, acts: MessageActsRef) {
+  if (jump.kind === 'quote') acts.current.jumpToQuote({ of: jump.messageId, words: jump.words });
+  else if (jump.kind === 'file') {
+    const file = files?.find((f) => f.id === jump.attachmentId);
+    if (file) acts.current.openFromReply(file, sentRowFileVersion(jump, file));
+  } else acts.current.jumpTo(jump);
+}
 
 export type MessageBodyData = {
   message: InboxMessageWire;
@@ -17,12 +37,18 @@ export type MessageBodyData = {
   footers: readonly (string | null)[];
   replaced: readonly (readonly [Replacement | null, QuestionAnswer | null | undefined, InboxQuestion[]])[];
   readOnly: boolean;
+  /** The thread's questions moved to another thread (its root's `moved_to`). */
+  movedThread?: boolean;
   live: boolean;
   sentAnswers: readonly SentAnswerGroup[] | undefined;
   sentActions: readonly ActionRow[] | undefined;
+  /** The comments the person's reply carried, as rows, and the agent it went to (thread/useSentReplies.ts). */
+  sentComments?: SentComments;
   files: readonly InboxAttachmentState[] | null;
   personMessageIds: ReadonlySet<string> | null;
   root: string;
+  /** The files the thread's messages attached, newest send each, what the message's links may open (links.ts `threadLinkAttachments`). */
+  threadAttachments: readonly InboxAttachment[];
   repo: InboxProjectRepo | null;
   codeReview: boolean;
   notes: boolean | null;
@@ -32,39 +58,65 @@ export type MessageBodyData = {
   openComment: string | null;
   revealedComment: string | null;
   side: boolean;
+  /** The file open beside the thread, for a message whose questions list things to look at (else null: no redraw). */
+  openFile?: string | null;
   /** A thread from another linked machine: its name, so a routine's editor link reads as plain words. */
   farMachine?: string | null;
   /** A file the message names opens beside the thread (approval "inbox-file-refs-open-viewer"). */
   fileRefs: boolean;
   acts: MessageActsRef;
+  /** Only this question's card (the thread's questions view, thread/QuestionsOnly.tsx): nothing else of the message. */
+  only?: string;
 };
 
+/** A message's action items as its checklist card (the body's, and the questions view's). */
+export function drawActionItems(d: MessageBodyData, records: readonly InboxQuestion[]) {
+  const id = d.message.id;
+  return <ActionChecklist actions={[...records]} agent={d.name} refRepo={d.refRepo} author={d.message.author} readOnly={!d.live} onMark={(action, mark) => d.acts.current.markAction(id, action.key, mark)} />;
+}
+
 export function drawMessageBody(d: MessageBodyData) {
+  // A skill emoji's reply is a reply like any other whose words read "🦃 /bro" (core inbox-skill-reaction.ts).
+  const far = farChangeMessage(d.message, d.farMachine);
+  const message = far.skill_reaction ? { ...far, body: skillReactionShownBody(far) } : far;
+  // A swarm's plan card (`swarm propose`): the card while Swarm is on and the thread's read has its plan, else its words.
+  if (message.swarm_plan && !d.only) return <SwarmPlanSlot message={message} fallback={wordsOf(d, message)} />;
+  return wordsOf(d, message);
+}
+
+function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   const { acts } = d;
-  const message = farChangeMessage(d.message, d.farMachine);
   const id = message.id;
   const isAgent = message.author.kind === 'agent';
   const questions = message.questions ?? [];
   const at = (key: string) => questions.findIndex((q) => q.key === key);
   return (
     <>
-      {message.review_anchor && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
+      {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
       <MessageBody
         message={message}
         sentAnswers={d.sentAnswers}
         sentActions={d.sentActions}
         replyFiles={d.files && d.personMessageIds ? { files: d.files, personMessageIds: d.personMessageIds, onOpen: (file, version) => acts.current.openFromReply(file, version) } : undefined}
         onJumpQuestion={(target) => acts.current.jumpTo(target)}
+        sentComments={d.sentComments}
+        onOpenSentRow={(jump) => openSentRow(jump, d.files, acts)}
         projectRoot={d.root}
+        threadAttachments={d.threadAttachments}
         openInFiles={d.codeReview}
         {...(d.notes === null ? {} : { contextNotes: d.notes ? { onOpen: (note) => acts.current.noteChips(id).onOpen?.(note) } : {} })}
         repo={d.repo}
         onOpenAttachment={(attachment, start) => acts.current.openFromMessage(attachment, null, start ? () => acts.current.setPageStart({ id: attachment.id, start }) : undefined)}
         onOpenFileRef={d.fileRefs ? (ref) => acts.current.openFileRef(id, ref) : undefined}
+        // A skill the person's message used: read where it was typed when the message says, else here, else on a linked computer.
+        onOpenSkill={isAgent ? undefined : (name) => acts.current.openFileRef(id, { path: name, skill: true })}
         onOpenInlineImage={(image) => acts.current.openFromMessage(image)}
         onOpenOptionSet={(key, image, choice) => acts.current.openOptionSet(id, key, image, choice)}
         onTryPrototype={isAgent ? (key) => acts.current.tryPrototype(id, key) : undefined}
         readOnly={d.readOnly}
+        onlyQuestion={d.only}
+        openFile={d.openFile}
+        movedThread={d.movedThread}
         answers={d.answers}
         onPick={(key, answer) => acts.current.pick(id, key, answer)}
         footerFor={(key) => d.footers[at(key)] ?? null}
@@ -72,6 +124,9 @@ export function drawMessageBody(d: MessageBodyData) {
           const i = at(key);
           const q = questions[i];
           const shown = d.replaced[i];
+          if (q?.state === 'answered_in_reply' && q.answered_in_reply) {
+            return <AnsweredInReplyCard question={q} number={number} total={questions.length} by={message.author} readOnly={!d.live || !reopensAnswered(id)} onJump={(target) => acts.current.jumpTo(target)} onReopen={() => reopenAnswered(id, q.key)} refRepo={d.refRepo} />;
+          }
           if (!q || !shown?.[0]) return undefined;
           return <ReplacedQuestionCard question={q} number={number} total={questions.length} replacement={shown[0]} answer={shown[1] === undefined ? q.answer : shown[1]} onJump={(target) => acts.current.jumpTo(target)} refRepo={d.refRepo} />;
         }}
@@ -79,11 +134,12 @@ export function drawMessageBody(d: MessageBodyData) {
           const old = d.replaced[at(key)]?.[2] ?? [];
           return old.length > 0 ? <ReplacesLine old={old} onJump={(target) => acts.current.jumpTo(target)} /> : null;
         }}
+        renderRunBlock={isAgent && hasRunBlocks(message.body) ? (block) => runBlockFor(message, block, d.name) : undefined}
         renderActions={
           isAgent && (message.actions?.length ?? 0) > 0
             ? {
                 recordFor: (block) => actionForBlock(message.body, message.actions, block),
-                render: (records) => <ActionChecklist actions={records} agent={d.name} refRepo={d.refRepo} readOnly={!d.live} onMark={(action, mark) => acts.current.markAction(id, action.key, mark)} />,
+                render: (records) => drawActionItems(d, records),
               }
             : undefined
         }
@@ -91,6 +147,7 @@ export function drawMessageBody(d: MessageBodyData) {
           d.comments
             ? {
                 annotations: d.comments,
+                onDelete: acts.current.deleteMessageComment,
                 onSave: (annotation) => acts.current.saveMessageComment(id, annotation),
                 onUnanchored: (report) => acts.current.noteUnanchored(report),
                 onPainted: () => acts.current.repaintHits(id),

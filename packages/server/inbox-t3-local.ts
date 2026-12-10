@@ -75,8 +75,12 @@ export type T3LocalSend =
   | { sent: true }
   /** No T3 server runs for this home: nothing was sent. */
   | { notRunning: string }
-  /** Anything else: it may have gone. */
-  | { unknown: string };
+  /**
+   * Anything else: it may have gone. `failed`: T3's command ended by itself
+   * with an error (not out of time): `thread_gone` when T3 has no such thread
+   * (nothing was taken), `error` for any other (a turn may still have gone in).
+   */
+  | { unknown: string; failed?: "thread_gone" | "error" };
 
 /**
  * Which way a reply to a T3 thread went, or that it waits: `mod` (the Claude Code mod in the thread's Claude),
@@ -129,6 +133,24 @@ export function t3HomeOf(environment: AgentEnvironment): string {
 /** The `t3` launcher T3's desktop app writes in its home (`DesktopCliShim.launcherPath`). */
 export function t3LauncherOf(environment: AgentEnvironment): string {
   return join(t3HomeOf(environment), "bin", environment.platform === "win32" ? "t3.cmd" : "t3");
+}
+
+/** The `t3` command to run for this environment: the desktop app's launcher in T3's home, else a `t3` on PATH; null when neither is there. */
+export function t3CommandOf(environment: AgentEnvironment): string | null {
+  const desktop = t3LauncherOf(environment);
+  if (existsSync(desktop)) return desktop;
+  return environment.which("t3");
+}
+
+/** The env a `t3` call gets: only T3_ENV_KEYS from `environment`, and T3's home. Never an agent's, a session's or a token's name. */
+export function t3ChildEnv(environment: AgentEnvironment): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of T3_ENV_KEYS) {
+    const value = environment.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  env.T3CODE_HOME = t3HomeOf(environment);
+  return env;
 }
 
 /** The T3 server of this home as its runtime file says (serverRuntimeState.ts): its start, when the process it names is alive. */
@@ -232,10 +254,10 @@ export function createT3Local(options: {
   const home = () => t3HomeOf(environment);
   // A test run reads agent files only in a scratch home (never the person's real ~/.t3).
   const allowed = () => agentHomeAllowed(environment);
+  // In a test run, only a `t3` in a temp folder too (never one a real T3CODE_HOME or PATH names), as the T3 launch host's.
   const launcher = (): string | null => {
-    const desktop = t3LauncherOf(environment);
-    if (existsSync(desktop)) return desktop;
-    return environment.which("t3");
+    const command = t3CommandOf(environment);
+    return command && agentHomeAllowed({ homeDir: command, env: environment.env }) ? command : null;
   };
   const installed = () => environment.platform !== "win32" && allowed() && launcher() !== null;
   const server = () => (installed() ? t3ServerOf(home()) : null);
@@ -244,15 +266,7 @@ export function createT3Local(options: {
     const up = server();
     return up !== null && Date.now() - up.startedAt >= (options.settleMs ?? INBOX_T3_SETTLE_MS);
   };
-  const childEnv = (): Record<string, string> => {
-    const env: Record<string, string> = {};
-    for (const key of T3_ENV_KEYS) {
-      const value = environment.env[key];
-      if (value !== undefined) env[key] = value;
-    }
-    env.T3CODE_HOME = home();
-    return env;
-  };
+  const childEnv = (): Record<string, string> => t3ChildEnv(environment);
 
   /** What waits for T3 to run, and for it to stop: one probe looks for both. */
   const waiting = new Set<() => void>();
@@ -318,8 +332,9 @@ export function createT3Local(options: {
         shown.set(t3Thread, now());
         return { sent: true };
       }
-      if (!result.timedOut && T3_NOT_RUNNING.test(last)) return { notRunning: last };
-      return { unknown: result.timedOut ? "no answer" : last || `exit ${result.exitCode}` };
+      if (result.timedOut) return { unknown: "no answer" };
+      if (T3_NOT_RUNNING.test(last)) return { notRunning: last };
+      return { unknown: last || `exit ${result.exitCode}`, failed: T3_THREAD_GONE.test(last) ? "thread_gone" : "error" };
     },
     read: async (t3Thread, marker) => {
       if (!running()) return "unknown";

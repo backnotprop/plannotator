@@ -15,6 +15,11 @@
  * Only a read that asks (`since`, the window) is touched: the phone, a linked
  * machine and an older window ask without it and get the very same answer as
  * before. Memory: one small entry per row per kind, at most `MAX_KINDS` kinds.
+ *
+ * The model's other fields (session labels, tags, agents...) are hashed the
+ * same way. A read that also asks `same=1` gets a delta without the fields
+ * unchanged since its version, named in `delta.same`, and takes them from the
+ * list it holds; without `same=1` every field is sent, as before.
  */
 
 import { randomBytes } from "node:crypto";
@@ -33,7 +38,15 @@ interface Kind {
   /** The first version this kind's rows are known from: an older one cannot be answered. */
   from: number;
   rows: Map<string, { hash: number | bigint; at: number }>;
+  /** The same for every other field of the model (the labels, the tags, the agents...). */
+  fields: Map<string, { hash: number | bigint; at: number }>;
 }
+
+/**
+ * Fields never left out of a delta (small, and every read moves them), besides the lists of
+ * rows the delta carries itself.
+ */
+const ALWAYS_SENT = new Set(["serverSession", "cursor", "list_version", "sections", "snoozed", "pins"]);
 
 export type InboxListAnswer<M> = (M & { list_version: string }) | (Omit<M, keyof InboxListDeltaModel> & { list_version: string; delta: InboxListDelta });
 
@@ -53,7 +66,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
       kinds.set(key, kind);
       return kind;
     }
-    kind = { id: ++kindIds, from: version + 1, rows: new Map() };
+    kind = { id: ++kindIds, from: version + 1, rows: new Map(), fields: new Map() };
     kinds.set(key, kind);
     while (kinds.size > MAX_KINDS) kinds.delete(kinds.keys().next().value!);
     return kind;
@@ -72,7 +85,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
    * `model`: the model, or only what changed since `since`. Every answer
    * carries `list_version`, the version to name next time.
    */
-  const answer = <M extends InboxListDeltaModel>(key: string, model: M, since: string | null): InboxListAnswer<M> => {
+  const answer = <M extends InboxListDeltaModel>(key: string, model: M, since: string | null, options: { same?: boolean } = {}): InboxListAnswer<M> => {
     const kind = kindOf(key);
     const now = ++version;
     const listVersion = `${run}.${kind.id}.${now}`;
@@ -88,6 +101,7 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
       // One thread with two different rows (two linked machines claim it): never sent as a change. Start the kind
       // again, so no later change is measured from rows the window may hold either way.
       kind.rows.clear();
+      kind.fields.clear();
       kind.from = now + 1;
       return { ...model, list_version: listVersion };
     }
@@ -102,11 +116,26 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
     }
     // Rows gone since: forgotten, so one that comes back is sent again.
     for (const id of kind.rows.keys()) if (!rows.has(id)) kind.rows.delete(id);
+    // Every other field's hash and the version it last changed at, kept on every read (a
+    // whole answer too), so the next delta can leave out the ones the window's list already has as they are.
+    const unchanged: string[] = [];
+    for (const [name, value] of Object.entries(model)) {
+      if (ALWAYS_SENT.has(name) || value === undefined) continue;
+      const h = hash(JSON.stringify(value));
+      const held = kind.fields.get(name);
+      const fresh = !held || held.hash !== h;
+      if (fresh) kind.fields.set(name, { hash: h, at: now });
+      else if (base !== null && held!.at <= base) unchanged.push(name);
+    }
+    for (const name of kind.fields.keys()) if ((model as Record<string, unknown>)[name] === undefined) kind.fields.delete(name);
     if (base === null || (changed.length > MIN_CHANGED_FOR_FULL && changed.length > rows.size * MAX_CHANGED_SHARE)) {
       return { ...model, list_version: listVersion };
     }
     const { sections: _sections, snoozed: _snoozed, pins: _pins, ...rest } = model;
-    return { ...rest, list_version: listVersion, delta: { since: since!, rows: changed, ...inboxListDeltaShape(model) } } as InboxListAnswer<M>;
+    // Only for a window that asks (`same`), so an older page never loses a field it reads.
+    const same = options.same ? unchanged : [];
+    for (const name of same) delete (rest as Record<string, unknown>)[name];
+    return { ...rest, list_version: listVersion, delta: { since: since!, rows: changed, ...inboxListDeltaShape(model), ...(same.length > 0 ? { same } : {}) } } as InboxListAnswer<M>;
   };
 
   return { answer };

@@ -2,10 +2,11 @@
  * One name per project on screen (owner's pick, 2026-10-29: the folder's
  * name, the parent only when two projects on screen share it), while the list
  * is held. The list holds still while a thread is open and the sidebar does
- * not: archiving a project's only thread takes it out of the sidebar at once,
- * but its row stays on screen until the thread closes. The real-data check of
- * #2349 found the two then named the other "superfans" project two ways (the
- * sidebar "superfans", its row "superfans · a"). The whole window (InboxApp)
+ * not. The real-data check of #2349 found that archiving a project's only
+ * thread named the other "superfans" project two ways (the sidebar
+ * "superfans", its row "superfans · a"). Since the owner's 2026-11-29 ruling
+ * the archived row leaves the list at once too, and the two must then agree
+ * on the other project's name. The whole window (InboxApp)
  * over a REAL Inbox in a temp data dir (tests/helpers/inbox-dom-server.ts).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -20,6 +21,7 @@ import { join, resolve } from 'node:path';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
+const { inboxApi } = (hasDom ? await import('./api') : {}) as typeof import('./api');
 
 const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
@@ -170,17 +172,46 @@ test.skipIf(!hasDom)('archiving the only thread of a clashing project while the 
   expect(sidebarName(a.project)).toBe('superfans · a');
   expect(rowName(a.sent)).toBe('superfans · a');
 
-  // Archive b's only thread from its project menu, the thread still open: b leaves the sidebar at once,
-  // its row stays on screen (the held list) until the thread closes.
+  // Archive b's only thread from its project menu, another thread still open: b leaves the sidebar and its row
+  // leaves the held list, both at once (the owner, 2026-11-29); the open thread stays open.
   await press(projectRow(b.project)!.querySelector<HTMLElement>('.ib-pmore')!);
   await until(() => !!document.querySelector(`[data-project-menu="${b.project}"] [data-project-action="archive"]`), 'the menu');
   await act(async () => {
     document.querySelector<HTMLElement>(`[data-project-menu="${b.project}"] [data-project-action="archive"]`)!.click();
   });
-  await until(() => projectRow(b.project) === null, 'b to leave the sidebar');
-  expect(rowName(b.sent)).not.toBeNull();
+  await until(() => projectRow(b.project) === null && rowName(b.sent) === null, 'b to leave the sidebar and the list');
+  expect(window.location.hash).toContain(`thread=${world.waiting}`);
 
-  // One name for a in both places while b's row is still on screen.
-  expect(sidebarName(a.project)).toBe(rowName(a.sent));
-  expect(rowName(a.sent)).toBe('superfans · a');
+  // One name for a in both places: with no clash left on screen, the folder's name alone.
+  await until(() => sidebarName(a.project) === rowName(a.sent), 'one name for a');
+  expect(rowName(a.sent)).toBe('superfans');
+});
+
+// The #2349 guard, by the route that still holds a row on screen after its project leaves the sidebar: the open
+// thread's row stays while it is open, whatever the list read says (held.ts `goneRows`, `adoptKeepingOpen`).
+test.skipIf(!hasDom)('the only thread of a clashing project open and archived elsewhere: its row stays, and the sidebar and the rows name the other one the same', async () => {
+  const c = await firstFrom(join(dir!, 'projects', 'c', 'tinker'));
+  const d = await firstFrom(join(dir!, 'projects', 'd', 'tinker'));
+  window.location.hash = `#thread=${d.sent}`;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<InboxApp />);
+  });
+  await until(() => !!document.querySelector('section.ib-pane') && !!projectRow(c.project) && rowName(c.sent) !== null && rowName(d.sent) !== null, 'the thread, the sidebar and the rows');
+  expect(sidebarName(c.project)).toBe('tinker · c');
+  expect(rowName(c.sent)).toBe('tinker · c');
+
+  // Another tab archives d's only thread, and this window reads the list again (its title): d leaves the sidebar,
+  // its open thread's row stays on screen.
+  await inboxApi.resolve(d.sent, true);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-list-refresh]')!.click());
+  await until(() => projectRow(d.project) === null, 'd to leave the sidebar');
+  expect(rowName(d.sent)).not.toBeNull();
+  expect(window.location.hash).toContain(`thread=${d.sent}`);
+
+  // One name for c in both places while d's row is still on screen.
+  expect(sidebarName(c.project)).toBe(rowName(c.sent));
+  expect(rowName(c.sent)).toBe('tinker · c');
 });

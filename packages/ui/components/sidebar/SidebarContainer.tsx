@@ -18,11 +18,15 @@ import { MessagesBrowser, type PickerMessage } from "./MessagesBrowser";
 import { MessagesIcon } from "../icons/MessagesIcon";
 import { OverlayScrollArea } from "../OverlayScrollArea";
 import { ReviewAgentsIcon } from "../ReviewAgentsIcon";
+import { Tooltip } from "../Tooltip";
+import { observeWidth } from "../../utils/textFit";
 
 interface SidebarContainerProps {
   /** Desktop preserves the incumbent sticky rail. Compact Plan uses the same
    * content as a safe, visible-viewport-bounded foreground surface. */
   presentation?: "desktop" | "overlay";
+  closing?: boolean;
+  scrollPositions?: Map<string, number>;
   activeTab: SidebarTab;
   onTabChange: (tab: SidebarTab) => void;
   onClose: () => void;
@@ -81,6 +85,8 @@ interface SidebarContainerProps {
 
 export const SidebarContainer: React.FC<SidebarContainerProps> = ({
   presentation = "desktop",
+  closing = false,
+  scrollPositions,
   activeTab,
   onTabChange,
   onClose,
@@ -132,10 +138,20 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
 }) => {
   const compact = presentation === "overlay";
   const closeButtonRef = React.useRef<HTMLButtonElement>(null);
+  const tabBarRef = React.useRef<HTMLDivElement>(null);
+  const tabsKey = [
+    showAgentTerminalButton && onToggleAgentTerminal ? "agent" : "",
+    showContentsTab ? "toc" : "",
+    showVersionsTab ? "versions" : "",
+    showMessagesTab ? "messages" : "",
+    showFilesTab ? "files" : "",
+    showArchiveTab ? "archive" : "",
+  ].join(" ");
+  const tabIconsOnly = useTabIconsOnly(tabBarRef, !compact, tabsKey);
 
   React.useEffect(() => {
-    if (compact) closeButtonRef.current?.focus({ preventScroll: true });
-  }, [compact]);
+    if (compact && !closing) closeButtonRef.current?.focus({ preventScroll: true });
+  }, [compact, closing]);
 
   const handleCompactKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (!compact) return;
@@ -167,6 +183,10 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
     <aside
       id={compact ? "pn-compact-plan-navigator" : undefined}
       data-pn-plan-navigator={compact ? "true" : undefined}
+      data-pn-panel-side={compact ? 'left' : undefined}
+      data-pn-panel-state={compact ? closing ? 'closed' : 'open' : undefined}
+      aria-hidden={compact && closing || undefined}
+      inert={compact && closing || undefined}
       // The compact navigator (Contents / Versions / Archive) is the same kind
       // of full-viewport transient surface as CompactPlanStage, so it must not
       // print over the document either. Desktop rail printing is unchanged.
@@ -206,7 +226,7 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
       )}
 
       {/* Tab bar */}
-      <div className={compact
+      <div ref={tabBarRef} className={compact
         ? "flex min-h-11 items-center gap-1 overflow-x-auto border-b border-border/50 px-2 py-1"
         : "flex h-10 items-center border-b border-border/50 px-2 gap-0.5 flex-shrink-0 overflow-hidden min-w-0"}
       >
@@ -217,6 +237,7 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
             onClick={onToggleAgentTerminal}
             icon={<ReviewAgentsIcon className="w-3 h-3" />}
             label="Agent"
+            iconOnly={tabIconsOnly}
           />
         )}
         {showContentsTab && (
@@ -239,6 +260,7 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
               </svg>
             }
             label="Contents"
+            iconOnly={tabIconsOnly}
             touch={compact}
           />
         )}
@@ -262,6 +284,7 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
               </svg>
             }
             label="Versions"
+            iconOnly={tabIconsOnly}
             touch={compact}
           />
         )}
@@ -271,6 +294,7 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
             onClick={() => onTabChange("messages")}
             icon={<MessagesIcon className="w-3 h-3" />}
             label="Messages"
+            iconOnly={tabIconsOnly}
             badge={messageAnnotationCounts !== undefined && messageAnnotationCounts.size > 0}
             touch={compact}
           />
@@ -295,6 +319,7 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
               </svg>
             }
             label="Files"
+            iconOnly={tabIconsOnly}
             badge={hasFileAnnotations}
             touch={compact}
           />
@@ -319,6 +344,7 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
               </svg>
             }
             label="Archive"
+            iconOnly={tabIconsOnly}
             touch={compact}
           />
         )}
@@ -327,7 +353,9 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
       </div>
 
       {/* Content area */}
-      <OverlayScrollArea className={compact
+      <OverlayScrollArea
+        scrollMemory={scrollPositions ? { positions: scrollPositions, key: activeTab } : undefined}
+        className={compact
         ? "flex-1 min-h-0 overscroll-contain [-webkit-overflow-scrolling:touch]"
         : "flex-1 min-h-0"}
       >
@@ -396,6 +424,59 @@ export const SidebarContainer: React.FC<SidebarContainerProps> = ({
   );
 };
 
+/**
+ * The desktop rail can be dragged narrower than its labeled tabs. When they
+ * overflow the bar, show icons only (each label stays for screen readers and
+ * as a tooltip), and the tabs share the bar's width evenly, shrinking with it;
+ * labels come back once the bar is as wide as they needed.
+ * The compact navigator scrolls its tab bar instead.
+ */
+function useTabIconsOnly(
+  barRef: React.RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  tabsKey: string,
+): boolean {
+  const [iconsOnly, setIconsOnly] = React.useState(false);
+  const neededWidth = React.useRef(0);
+  const measuredKey = React.useRef(tabsKey);
+
+  React.useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!enabled || !bar) {
+      setIconsOnly(false);
+      return;
+    }
+    if (measuredKey.current !== tabsKey) {
+      // Another set of tabs needs its own measure, taken with labels shown.
+      measuredKey.current = tabsKey;
+      if (iconsOnly) {
+        setIconsOnly(false);
+        return;
+      }
+    }
+    const check = () => {
+      if (!iconsOnly) {
+        if (bar.scrollWidth > bar.clientWidth + 1) {
+          neededWidth.current = bar.scrollWidth;
+          setIconsOnly(true);
+        }
+      } else if (bar.clientWidth >= neededWidth.current) {
+        setIconsOnly(false);
+      }
+    };
+    check();
+    let live = true;
+    document.fonts?.ready.then(() => live && check());
+    const stop = observeWidth(bar, check);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [barRef, enabled, tabsKey, iconsOnly]);
+
+  return iconsOnly;
+}
+
 const TabButton: React.FC<{
   active: boolean;
   onClick: () => void;
@@ -403,23 +484,29 @@ const TabButton: React.FC<{
   label: string;
   badge?: boolean;
   touch?: boolean;
-}> = ({ active, onClick, icon, label, badge, touch = false }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    data-pn-touch-target={touch ? "true" : undefined}
-    className={`relative flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors min-w-0 shrink-0${touch ? " h-9" : ""} ${
-      active
-        ? "bg-primary/10 text-primary"
-        : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-    }`}
-  >
-    {icon}
-    {label}
-    {badge && (
-      <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-primary" />
-    )}
-</button>
+  iconOnly?: boolean;
+}> = ({ active, onClick, icon, label, badge, touch = false, iconOnly = false }) => (
+  // The tooltip opens only while the label is hidden. It always wraps the
+  // button, so the button is not remounted (and keeps focus) when the bar
+  // switches between labels and icons.
+  <Tooltip content={label} side="bottom" shouldOpen={() => iconOnly}>
+    <button
+      type="button"
+      onClick={onClick}
+      data-pn-touch-target={touch ? "true" : undefined}
+      className={`relative flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors min-w-0${iconOnly ? " flex-1 justify-center" : " shrink-0"}${touch ? " h-9" : ""} ${
+        active
+          ? "bg-primary/10 text-primary"
+          : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+      }`}
+    >
+      {icon}
+      <span className={iconOnly ? "sr-only" : undefined}>{label}</span>
+      {badge && (
+        <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-primary" />
+      )}
+    </button>
+  </Tooltip>
 );
 
 const ActionButton: React.FC<{
@@ -428,20 +515,21 @@ const ActionButton: React.FC<{
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
-}> = ({ active, running, onClick, icon, label }) => (
+  iconOnly?: boolean;
+}> = ({ active, running, onClick, icon, label, iconOnly = false }) => (
   <button
     type="button"
     onClick={onClick}
     aria-pressed={active}
     title={running ? "Agent running" : label}
-    className={`relative flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors min-w-0 shrink-0 ${
+    className={`relative flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors min-w-0${iconOnly ? " flex-1 justify-center" : " shrink-0"} ${
       active || running
         ? "bg-primary/10 text-primary"
         : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
     }`}
   >
     {icon}
-    {label}
+    <span className={iconOnly ? "sr-only" : undefined}>{label}</span>
     {running && (
       <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-primary" />
     )}

@@ -824,8 +824,11 @@ describe("the tailnet door with Phones off, in process", () => {
     const tailscale = scriptedTailscale();
     const theirs = "http://127.0.0.1:62440";
     tailscale.serve.set(8443, theirs);
-    // The other machine: it pairs, answers health, and keeps the code it is handed to link back.
+    // The other machine: it pairs, answers health, and keeps the code it is handed to link back. Like a real Inbox's
+    // link-back, it redeems that code at this Inbox's door (the listener 8444 maps to: the handed address is not
+    // reachable here) before it answers, so the link is saved with the device its way back made.
     const handed: string[] = [];
+    let doorListener = "";
     const peer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -835,8 +838,11 @@ describe("the tailnet door with Phones off, in process", () => {
         if (route === "pair") return Response.json({ token: "tok_peer", computer: { name: "Mini" } }, { status: 201 });
         if (route === "health") return Response.json({ ok: true, inbox_id: OTHER, machine_links: 1, version: "peer" });
         if (route === "link-back") {
-          handed.push(String(((await req.json()) as Json).link));
-          return Response.json({ machine: { id: OTHER, name: "Mini" } }, { status: 201 });
+          const link = String(((await req.json()) as Json).link);
+          handed.push(link);
+          const secret = new URL(link).searchParams.get("secret");
+          const paired = await fetch(`${doorListener}/api/inbox/device/pair`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Mini", platform: "machine", secret }) });
+          return Response.json({ machine: { id: OTHER, name: "Mini" } }, { status: paired.status });
         }
         return Response.json({ code: "device_route_not_found" }, { status: 404 });
       },
@@ -852,6 +858,7 @@ describe("the tailnet door with Phones off, in process", () => {
       const door = tailscale.serve.get(8444)!;
       expect(door).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
       expect(door).not.toBe(`http://127.0.0.1:${inbox.port}`);
+      doorListener = door;
       expect(tailscale.serve.get(8443)).toBe(theirs);
       expect(tailscale.doorCalls()).toEqual([]);
       // What the Inbox made is recorded: port, target, and that the mapping may exist.
@@ -862,6 +869,7 @@ describe("the tailnet door with Phones off, in process", () => {
       expect(linked.status).toBe(201);
       expect(handed).toHaveLength(1);
       expect(handed[0]).toContain(`tailnet=${encodeURIComponent("https://laptop.tail0000.ts.net:8444")}`);
+      expect(InboxLinks.open(dataDir).get(OTHER)?.device_id).toMatch(/^dev_/);
 
       // A clean stop takes down 8444 only; the record keeps the port.
       inbox.stop();
@@ -1766,6 +1774,147 @@ describe("an agent's snooze_thread of a linked machine's thread", () => {
       inbox.stop();
       first.stop(true);
       second.stop(true);
+    }
+  });
+});
+
+describe("an agent's rename_thread of a linked machine's thread", () => {
+  const dirs: string[] = [];
+  const sandboxWas = process.env.PLANNOTATOR_TEST_SANDBOX;
+  beforeAll(() => {
+    process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+  });
+  afterAll(() => {
+    if (sandboxWas === undefined) delete process.env.PLANNOTATOR_TEST_SANDBOX;
+    else process.env.PLANNOTATOR_TEST_SANDBOX = sandboxWas;
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+  const scratch = (prefix: string) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+    dirs.push(dir);
+    return dir;
+  };
+  const start = (dataDir: string) => startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: scriptedTailscale().run });
+  const mcp = async (port: number) => {
+    const client = new Client({ name: "inbox-machines-rename", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+    return client;
+  };
+  type Renamed = { isError?: boolean; content: { text: string }[]; structuredContent?: Json };
+  const call = async (client: Client, args: Json) => (await client.callTool({ name: "rename_thread", arguments: { agent_session: "ses_a", agent_host: "claude-code", ...args } })) as Renamed;
+  const rowOn = async (port: number, id: string) => JSON.stringify(((await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads?archived=exclude&machines=1`)).json()) as Json).sections.flatMap((s: Json) => s.threads)).includes(id);
+
+  test("the agent on A renames B's thread: it is renamed on B, as that agent's rename, and B routes by the new name", async () => {
+    const a = await start(scratch("plannotator-rename-agent-a-"));
+    const b = await start(scratch("plannotator-rename-agent-b-"));
+    const clients: Client[] = [];
+    try {
+      const offered = (await (await fetch(`http://127.0.0.1:${b.port}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      const linked = await fetch(`http://127.0.0.1:${a.port}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: `http://127.0.0.1:${b.port}`, back: `http://127.0.0.1:${a.port}` }) });
+      expect(linked.status).toBe(201);
+      const onB = await mcp(b.port);
+      const onA = await mcp(a.port);
+      clients.push(onA, onB);
+      const project = scratch("plannotator-rename-agent-project-");
+      const sent = (await onB.callTool({ name: "send_message", arguments: { project_path: project, agent_session: "ses_b", body: "Tide notes", thread: "Harbor tides" } })) as { structuredContent: { thread_id: string } };
+      const thread = sent.structuredContent.thread_id;
+      await waitFor("B's thread on A", () => rowOn(a.port, thread));
+
+      const renamed = await call(onA, { thread_id: thread, name: "Tide table", subject: "Scope: spring tides" });
+      expect(renamed.isError).toBeUndefined();
+      expect(renamed.structuredContent).toMatchObject({ thread_id: thread, thread_name: "Tide table", subject: "Scope: spring tides" });
+      expect(renamed.content[0]!.text).toMatch(new RegExp(`^Thread ${thread} on .+ updated: `));
+      // On B's store, as the agent's rename; nothing on A.
+      const root = b.store.message(thread)!;
+      expect([root.thread_name, root.subject]).toEqual(["Tide table", "Scope: spring tides"]);
+      expect(root.named_by).toMatchObject({ kind: "agent", session: "ses_a", message_id: thread });
+      expect(a.store.message(thread)).toBeNull();
+      expect([b.store.threadRoutedBy(root.project_id, "Tide table"), b.store.threadRoutedBy(root.project_id, "Harbor tides")]).toEqual([thread, thread]);
+    } finally {
+      for (const client of clients) await client.close().catch(() => {});
+      a.stop();
+      b.stop();
+    }
+  }, 120_000);
+
+  test("a linked machine too old to take it: refused in plain words, nothing sent or held", async () => {
+    const OLD = "ibx_01K00000000000000000000011";
+    const thread = "msg_01K00000000000000000000011";
+    const seen: string[] = [];
+    const door = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch(req) {
+        const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
+        seen.push(`${req.method} ${route}`);
+        if (route === "health") return Response.json({ ok: true, inbox_id: OLD, machine_links: 1, version: "0.28.45" });
+        if (route === "events") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":0}\n\n`)) }), { headers: { "Content-Type": "text/event-stream" } });
+        if (route === "threads") return Response.json({ cursor: 0, sections: [{ id: "new", threads: [{ thread_id: thread, project: { id: "prj_x" }, resolved_at: null }] }], projects: [], marks: ["thread-name"] });
+        return Response.json({ code: "device_route_not_found", error: "Not a phone route." }, { status: 404 });
+      },
+    });
+    const dataDir = scratch("plannotator-rename-agent-older-");
+    mkdirSync(join(dataDir, "inbox"), { recursive: true });
+    const links = [{ id: OLD, name: "Mini 1", token: "tok_0", transport: { kind: "tailnet", url: `http://127.0.0.1:${door.port}` }, device_id: null, linked_at: "2026-10-30T00:00:00Z" }];
+    writeFileSync(join(dataDir, "inbox", "machines.json"), JSON.stringify({ v: 1, self: { id: "ibx_01K00000000000000000000009" }, links }), { mode: 0o600 });
+    const inbox = await start(dataDir);
+    const client = await mcp(inbox.port);
+    try {
+      await waitFor("the older machine's list", async () => ((await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/machines`)).json()) as Json).machines.some((m: Json) => m.id === OLD && m.list_cursor !== null));
+      const refused = await call(client, { thread_id: thread, name: "Tide table" });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0]!.text).toBe("machine_needs_update: Update Plannotator on Mini 1: it cannot rename threads for agents yet. Nothing changed.");
+      expect(seen.some((line) => line.endsWith("/name"))).toBe(false);
+      expect(await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/outbox`)).json()).toMatchObject({ waiting: [], notices: [] });
+    } finally {
+      await client.close().catch(() => {});
+      inbox.stop();
+      door.stop(true);
+    }
+  });
+
+  test("a bad name or subject for a linked machine's thread is refused here, in the words a thread here gets, nothing sent or held", async () => {
+    const FAR = "ibx_01K00000000000000000000012";
+    const thread = "msg_01K00000000000000000000012";
+    const seen: string[] = [];
+    const door = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      idleTimeout: 0,
+      fetch(req) {
+        const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
+        seen.push(`${req.method} ${route}`);
+        if (route === "health") return Response.json({ ok: true, inbox_id: FAR, machine_links: 1, version: "0.28.45" });
+        if (route === "events") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":0}\n\n`)) }), { headers: { "Content-Type": "text/event-stream" } });
+        if (route === "threads") return Response.json({ cursor: 0, sections: [{ id: "new", threads: [{ thread_id: thread, project: { id: "prj_x" }, resolved_at: null }] }], projects: [], marks: ["thread-name", "agent-rename"] });
+        return Response.json({ code: "device_route_not_found", error: "Not a phone route." }, { status: 404 });
+      },
+    });
+    const dataDir = scratch("plannotator-rename-agent-bad-");
+    mkdirSync(join(dataDir, "inbox"), { recursive: true });
+    const links = [{ id: FAR, name: "Mini 2", token: "tok_0", transport: { kind: "tailnet", url: `http://127.0.0.1:${door.port}` }, device_id: null, linked_at: "2026-10-30T00:00:00Z" }];
+    writeFileSync(join(dataDir, "inbox", "machines.json"), JSON.stringify({ v: 1, self: { id: "ibx_01K00000000000000000000009" }, links }), { mode: 0o600 });
+    const inbox = await start(dataDir);
+    const client = await mcp(inbox.port);
+    try {
+      await waitFor("the linked machine's list", async () => ((await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/machines`)).json()) as Json).machines.some((m: Json) => m.id === FAR && m.list_cursor !== null));
+      const sent = (await client.callTool({ name: "send_message", arguments: { project_path: scratch("plannotator-rename-agent-bad-project-"), agent_session: "ses_a", body: "Tide notes", thread: "Harbor tides" } })) as { structuredContent: { thread_id: string } };
+      const here = sent.structuredContent.thread_id;
+      for (const bad of [{ name: "Tide\ntable" }, { name: "x".repeat(121) }, { subject: "Scope:\nspring tides" }]) {
+        const refusedHere = await call(client, { thread_id: here, ...bad });
+        const refusedThere = await call(client, { thread_id: thread, ...bad });
+        expect(refusedHere.isError).toBe(true);
+        expect(refusedThere.isError).toBe(true);
+        expect(refusedThere.content[0]!.text).toBe(refusedHere.content[0]!.text);
+        expect(refusedThere.content[0]!.text).toStartWith("validation_error: ");
+      }
+      expect(seen.some((line) => line.endsWith("/name"))).toBe(false);
+      expect(await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/outbox`)).json()).toMatchObject({ waiting: [], notices: [] });
+    } finally {
+      await client.close().catch(() => {});
+      inbox.stop();
+      door.stop(true);
     }
   });
 });

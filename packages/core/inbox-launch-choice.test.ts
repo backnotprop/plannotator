@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codexThreadChoice, launchChoiceArgs, launchChoiceLine, launchEffortsFor, openCodeSessionModel, parseClaudeChoices, parseCodexModels, parseLaunchChoice, parseOpenCodeAgents, parseOpenCodeModels, parsePiChoices } from "./inbox-launch-choice";
+import { codexThreadChoice, launchChoiceArgs, launchChoiceLine, launchChoicesReadable, launchEffortsFor, openCodeSessionModel, parseClaudeChoices, parseCodexModels, parseLaunchChoice, parseOpenCodeAgents, parseOpenCodeDefaultModel, parseOpenCodeModels, parsePiChoices } from "./inbox-launch-choice";
 
 // Claude Code 2.1.322's and Pi 1.5's help, as their CLIs print it (wrapped).
 const CLAUDE_HELP = `  --effort <level>                      Effort level for the current session
@@ -51,9 +51,22 @@ describe("model and effort at launch", () => {
   });
 
   test("the lists come from the installed CLI's help; unreadable help falls back to what 2.1.322 documents", () => {
-    expect(parseClaudeChoices(CLAUDE_HELP)).toEqual({ models: ["fable", "opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"], effort_word: "Effort" });
-    expect(parseClaudeChoices(CLAUDE_HELP.replace("'sonnet'", "'sonnet', 'haiku'").replace("max)", "max, ultra)"))).toMatchObject({ models: ["fable", "opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] });
+    expect(parseClaudeChoices(CLAUDE_HELP)).toEqual({ models: ["fable", "opus", "sonnet", "opusplan"], efforts: ["low", "medium", "high", "xhigh", "max"], effort_word: "Effort" });
+    expect(parseClaudeChoices(CLAUDE_HELP.replace("'sonnet'", "'sonnet', 'haiku'").replace("max)", "max, ultra)"))).toMatchObject({ models: ["fable", "opus", "sonnet", "haiku", "opusplan"], efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] });
     expect(parseClaudeChoices("Usage: claude [options]")).toEqual(parseClaudeChoices(CLAUDE_HELP));
+  });
+
+  test("opusplan is always offered for Claude Code, once, wherever its help lists it", () => {
+    const once = (models: string[]) => models.filter((model) => model === "opusplan").length;
+    expect(once(parseClaudeChoices(CLAUDE_HELP).models)).toBe(1);
+    expect(once(parseClaudeChoices("Usage: claude [options]").models)).toBe(1);
+    // A help that lists it already keeps it where the help puts it.
+    expect(parseClaudeChoices(CLAUDE_HELP.replace("'opus'", "'opus', 'opusplan'")).models).toEqual(["fable", "opus", "opusplan", "sonnet"]);
+    // Only Claude Code's list: Pi's and Codex's come from their own CLIs.
+    expect(parsePiChoices(PI_HELP, PI_MODELS).models).not.toContain("opusplan");
+    // Picked, it launches as `inboxLaunch.model: "opusplan"` in config.json does: `--model opusplan`.
+    const picked = parseLaunchChoice({ model: "opusplan", effort: "high" }, parseClaudeChoices(CLAUDE_HELP).efforts);
+    expect(launchChoiceArgs("claude-code", picked)).toEqual(["--model", "opusplan", "--effort", "high"]);
     expect(parsePiChoices(PI_HELP, PI_MODELS)).toEqual({ models: ["openai/gpt-5.5", "anthropic/claude-opus-4-1"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], effort_word: "Thinking" });
     expect(parsePiChoices("", null).models).toEqual([]);
   });
@@ -125,5 +138,23 @@ describe("model and effort at launch", () => {
     expect(launchChoiceLine({ primary_agent: "plan" })).toBe("plan");
     // Never on argv: only OpenCode reads it, on its new session.
     expect(launchChoiceArgs("claude-code", { primary_agent: "plan" })).toEqual([]);
+  });
+});
+
+describe("OpenCode's default model", () => {
+  test("GET /api/model/default reads as provider/model; anything else, or a name that could reach argv as a flag, is unknown", () => {
+    expect(parseOpenCodeDefaultModel({ data: { providerID: "opencode", id: "big-pickle" } })).toBe("opencode/big-pickle");
+    expect(parseOpenCodeDefaultModel({ data: { providerID: "vercel", id: "anthropic/claude-sonnet-4.5" } })).toBe("vercel/anthropic/claude-sonnet-4.5");
+    for (const answer of [null, {}, { data: null }, { data: { providerID: "opencode" } }, { data: { providerID: "", id: "x" } }, { data: { providerID: "-x", id: "y" } }, { data: { providerID: 1, id: "y" } }]) {
+      expect(parseOpenCodeDefaultModel(answer)).toBeNull();
+    }
+  });
+
+  test("lists being read, or that could not be read, are never checked against: a Send then checks the token only", () => {
+    const lists = { models: ["opencode/big-pickle"], efforts: [], effort_word: "Variant" };
+    expect(launchChoicesReadable(lists)).toBe(lists);
+    expect(launchChoicesReadable({ ...lists, models: [], unread: "timeout" as const })).toBeNull();
+    expect(launchChoicesReadable({ ...lists, models: [], reading: true as const })).toBeNull();
+    expect(launchChoicesReadable(null)).toBeNull();
   });
 });

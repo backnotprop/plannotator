@@ -17,6 +17,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxProject, InboxQuestion, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import { whenTime } from './format';
+import { INBOX_OFF_REPLY_TEXT } from '@plannotator/core/inbox-delivery-line';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -108,7 +109,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
-let sessions: { sessions: ReturnType<typeof live>[]; asker?: { session: string; live: boolean; stuck?: string[] } } = { sessions: [] };
+let sessions: { sessions: ReturnType<typeof live>[]; asker?: { session: string; live: boolean; stuck?: string[]; connection?: Record<string, unknown> } } = { sessions: [] };
 let replyAnswer: () => Response = () => new Response('{}');
 let annotations: InboxAnnotationRecord[] = [];
 /** Which sessions are still there, by id (answers `?asker=` for any session); null: `sessions.asker` as set. */
@@ -302,8 +303,19 @@ test.skipIf(!hasDom)('the pill does the old choice\'s job: Send opens its list o
   const el = await render(threadOf(asking()));
   const text = await writeReply(el);
   expect(pillList(el)).toBeNull();
-  act(() => button(el, 'Send').click());
-  await settle();
+  // The chip scrolls with the words: Send brings it into view before its list opens against it.
+  const scrolled: { node: Element; how: unknown }[] = [];
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element, how?: boolean | ScrollIntoViewOptions) {
+    scrolled.push({ node: this, how });
+  };
+  try {
+    act(() => button(el, 'Send').click());
+    await settle();
+  } finally {
+    Element.prototype.scrollIntoView = scrollIntoView;
+  }
+  expect(scrolled.filter((s) => s.node === pill(el)).map((s) => s.how)).toEqual([{ block: 'nearest', inline: 'nearest' }]);
   expect(replies()).toEqual([]);
   // "Where should this reply go?" is gone (approval "inbox-reply-recipient").
   expect(el.querySelector('[data-route-choice]')).toBeNull();
@@ -769,17 +781,17 @@ test.skipIf(!hasDom)('ended, another live: Send to another session and Archive s
   expect(posted.some((p) => p.path.endsWith(`/messages/${M1}/resolve`) && p.body.resolved === true)).toBe(true);
 });
 
-// A phone draws the pair on a line of its own under Reply and the open questions: it comes last in the markup too, so
-// Tab and a screen reader go in the order on screen (Reply, the open questions, then the pair).
-test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive come after the open questions, last in the row; the first opens the box with the sheet of who gets the reply', async () => {
+// A phone keeps the pair on the row's one line, as a computer does (phoneFootOneRow.test.tsx: no second row of
+// buttons): after Reply, before the open questions, in the markup too, so Tab goes in the order on screen.
+test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive sit after Reply, before the open questions; the first opens the box with the sheet of who gets the reply', async () => {
   sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
   const el = await render(threadOf(asking()), null, undefined, { phone: true });
   const parts = [...el.querySelector('[data-foot-buttons]')!.children];
   const at = (sel: string) => parts.findIndex((p) => p.matches(sel));
   expect(at('[data-reply-button]')).toBeGreaterThanOrEqual(0);
-  expect(at('[data-open-questions]')).toBeGreaterThan(at('[data-reply-button]'));
-  expect(at('[data-foot-ended]')).toBe(parts.length - 1);
-  const pair = [...parts[parts.length - 1]!.querySelectorAll('button')].map((b) => b.textContent?.trim());
+  expect(at('[data-foot-ended]')).toBeGreaterThan(at('[data-reply-button]'));
+  expect(at('[data-open-questions]')).toBe(at('[data-foot-ended]') + 1);
+  const pair = [...parts[at('[data-foot-ended]')]!.querySelectorAll('button')].map((b) => b.textContent?.trim());
   expect(pair).toEqual(['Send to another session', 'Archive']);
   // The first opens the box with who gets the reply open: on a phone that is the bottom sheet (approval
   // "inbox-phone-composer-picker"), the live session first and the asker, ended, last.
@@ -852,6 +864,28 @@ test.skipIf(!hasDom)('a reply its live session took and will never deliver (`ask
   act(() => (el.querySelector('[data-readdress-send]') as HTMLButtonElement).click());
   await settle();
   expect(posted.find((p) => p.path.endsWith(`/messages/${R1}/to`))?.body.to).toEqual({ host: 'pi', session: 'ses_other' });
+});
+
+test.skipIf(!hasDom)('a reply to a session with its Inbox turned off: the line says it goes in when turned back on, and it can move', async () => {
+  const connection = { busy: false, idle_since: '2026-10-11T10:48:00.000Z', send_now: false, inbox_off: true };
+  sessions = { sessions: [live('ses_asker', 'claude-code', { inbox_off: true }), live('ses_other', 'pi')], asker: { session: 'ses_asker', live: true, connection } };
+  const el = await render(threadOf(asking(), personReply()), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
+  expect(el.querySelector('[data-delivery]')?.textContent).toContain(INBOX_OFF_REPLY_TEXT);
+  act(() => (el.querySelector('[data-readdress-open]') as HTMLButtonElement).click());
+  await settle();
+  expect([...el.querySelectorAll('[data-readdress-session]')].map((row) => row.getAttribute('data-readdress-session'))).toEqual(['ses_other']);
+  act(() => (el.querySelector('[data-readdress-send]') as HTMLButtonElement).click());
+  await settle();
+  expect(posted.find((p) => p.path.endsWith(`/messages/${R1}/to`))?.body.to).toEqual({ host: 'pi', session: 'ses_other' });
+});
+
+test.skipIf(!hasDom)('a reply to a session with its Inbox off and no other session running: the move says it goes in once that session turns it back on', async () => {
+  const connection = { busy: false, idle_since: '2026-10-11T10:48:00.000Z', send_now: false, inbox_off: true };
+  sessions = { sessions: [live('ses_asker', 'claude-code', { inbox_off: true })], asker: { session: 'ses_asker', live: true, connection } };
+  const el = await render(threadOf(asking(), personReply()), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
+  act(() => (el.querySelector('[data-readdress-open]') as HTMLButtonElement).click());
+  await settle();
+  expect(el.querySelector('.ib-route .ib-why')?.textContent).toBe('No other session is running in ledger. It waits here and goes in when the Inbox is turned back on in that session.');
 });
 
 test.skipIf(!hasDom)('a session the reply already tags is not offered; with no other, neither is the move', async () => {
@@ -1195,6 +1229,56 @@ test.skipIf(!hasDom)('picked: the pill reads "to New Claude Code session", and S
   expect(replies()[0]!.body.to).toEqual({ launch: { agent: 'claude-code', project_id: PROJECT.id, model: 'opus' } });
 });
 
+// A reply that starts a session on a connection that died without a word (a phone between networks): Send still ends,
+// at the start's longer limit, and Send again is the same reply under the same key, which the Inbox answers again and
+// starts nothing (inbox-reply-launch.ts `prepare`: a key it holds starts no launch). The failure this catches: Send
+// held for good (every other thread saying a reply is still sending), or a second agent started for one reply.
+test.skipIf(!hasDom)('picked, the start\'s POST never answers: Send ends with the line that it may not have gone, and Send again posts the same key, so no second session starts', async () => {
+  const { setWriteIdleForTests } = await import('./apiWrite');
+  const { sendErrors, unconfirmed } = await import('./data/actions/sendLanded');
+  setWriteIdleForTests(40);
+  sessions = { sessions: [], asker: { session: 'ses_asker', live: false } };
+  launchBlock = CAN_START;
+  const thread = threadOf(asking());
+  const base = globalThis.fetch;
+  let hang = true;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    // The read back by key: the thread as the Inbox holds it (the hung reply not in it).
+    if (!init?.method && path.endsWith(`/threads/${M1}`)) return Response.json({ serverSession: 's', thread });
+    if (path.endsWith('/reply') && hang) {
+      posted.push({ path, body: JSON.parse(String(init!.body)) });
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true }));
+    }
+    return base(input, init);
+  }) as typeof fetch;
+  try {
+    const el = await render(thread);
+    await writeReply(el);
+    act(() => pill(el)!.click());
+    pickOnly(el, 'new:claude-code');
+    await settle();
+    act(() => button(el, 'Send').click());
+    const line = () => el.querySelector('.ib-pfoot .ib-error[role="alert"]')?.textContent ?? '';
+    for (let i = 0; i < 100 && !line().includes('may not have gone'); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(line()).toContain('The reply may not have gone.');
+    expect(replies()).toHaveLength(1);
+    // Now the Inbox answers: it holds the key, so it answers that reply again (`replayed`) and starts nothing.
+    hang = false;
+    replyAnswer = () => Response.json({ reply: {}, questions: [], replayed: true });
+    act(() => button(el, 'Send').click());
+    for (let i = 0; i < 100 && replies().length < 2; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    await settle();
+    expect(replies()).toHaveLength(2);
+    expect(replies()[1]!.body.to).toEqual({ launch: { agent: 'claude-code', project_id: PROJECT.id, model: 'opus' } });
+    expect(replies()[1]!.body.idempotency_key).toBe(replies()[0]!.body.idempotency_key as string);
+  } finally {
+    setWriteIdleForTests(null);
+    unconfirmed.clear();
+    sendErrors.clear();
+  }
+});
+
 test.skipIf(!hasDom)('the asking agent cannot be started there: the first agent that can; none can, or starting is off: no row, and Send saves at once as before', async () => {
   sessions = { sessions: [], asker: { session: 'ses_asker', live: false } };
   launchBlock = { ...CAN_START, agents: [{ agent: 'pi', name: 'Pi' }] };
@@ -1265,4 +1349,97 @@ test.skipIf(!hasDom)('on a phone: the sheet ends with the start row, "in ledger"
   act(() => button(el, 'Send').click());
   await settle();
   expect(replies().map((r) => r.body.to)).toEqual([{ launch: { agent: 'claude-code', project_id: PROJECT.id, model: 'opus' } }]);
+});
+
+/** A post from `plannotator inbox call` in a shell that names no session (a script): no session, no host, no wake. */
+const SCRIPT_ID = 'msg_01M4H7SCR1PT0000000000000S';
+function scripted(extra: Partial<InboxMessageWire> = {}): InboxMessageWire {
+  return {
+    id: SCRIPT_ID,
+    project_id: PROJECT.id,
+    thread_id: M1,
+    reply_to: M1,
+    author: { kind: 'agent', host: null, session: null, name: null },
+    subject: null,
+    body: 'Disk at 91% on node 3.',
+    created_at: '2026-10-11T10:45:00.000Z',
+    resolved_at: null,
+    idempotency_key: null,
+    ...extra,
+  };
+}
+
+test.skipIf(!hasDom)('a script posts after the session that wrote: the plain reply answers that session\'s message, named, with no `to` and no "another session"', async () => {
+  sessions = { sessions: [live('ses_asker', 'claude-code', { wrote_thread: true })], asker: { session: 'ses_asker', live: true } };
+  const el = await render(threadOf(asking(), scripted()));
+  await writeReply(el);
+  expect(el.querySelector('[data-asker-ended]')).toBeNull();
+  act(() => button(el, 'Send').click());
+  await settle();
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]!.path).toEndWith(`/messages/${M1}/reply`);
+  expect(replies()[0]!.body.to).toBeUndefined();
+
+  act(() => root?.unmount());
+  host?.remove();
+  const at = '2026-10-11T10:52:00.000Z';
+  const after = await render(threadOf(asking(), scripted(), personReply({ delivery: { state: 'delivered', host: 'claude-code', session: 'ses_asker', at } })), { at, checked_at: at });
+  expect(after.querySelector('[data-delivery]')?.textContent).toBe(`Delivered to Claude Code, ${whenTime(at)}`);
+  expect(after.textContent).not.toContain('another');
+});
+
+test.skipIf(!hasDom)('a script posts after a session that has ended: the ended note and flow are that session\'s, as for a reply to its own message', async () => {
+  sessions = { sessions: [], asker: { session: 'ses_asker', live: false } };
+  const el = await render(threadOf(asking(), scripted()));
+  await writeReply(el);
+  const note = el.querySelector('[data-asker-ended]') as HTMLElement;
+  expect(note.getAttribute('data-asker-ended')).toBe('none-live');
+  act(() => button(el, 'Send').click());
+  await settle();
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]!.path).toEndWith(`/messages/${M1}/reply`);
+  expect(replies()[0]!.body.to).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('the person answers the script\'s own question: that reply, words and all, is the script\'s, as before', async () => {
+  sessions = { sessions: [live('ses_asker', 'claude-code', { wrote_thread: true })], asker: { session: 'ses_asker', live: true } };
+  const el = await render(threadOf(asking(), scripted({ body: BODY, questions: questions(true, SCRIPT_ID) })));
+  // A saved pick: the box opens from the foot's Edit draft.
+  act(() => button(el, 'Edit draft').click());
+  await settle();
+  const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, WORDS);
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => button(el, 'Send').click());
+  await settle();
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]!.path).toEndWith(`/messages/${SCRIPT_ID}/reply`);
+  expect(replies()[0]!.body.words).toBe(WORDS);
+});
+
+test.skipIf(!hasDom)('a thread only a script wrote in: the reply is the script\'s, and its line names it Script', async () => {
+  sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
+  const only = scripted({ id: M1, reply_to: null, subject: 'Disk alert' });
+  const el = await render(threadOf(only));
+  await writeReply(el);
+  act(() => button(el, 'Send').click());
+  await settle();
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]!.path).toEndWith(`/messages/${M1}/reply`);
+  expect(replies()[0]!.body.to).toBeUndefined();
+
+  act(() => root?.unmount());
+  host?.remove();
+  const after = await render(threadOf(only, personReply({ body: WORDS })), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
+  expect(after.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe('Saved for Script. It sees it when it next reads this thread.');
+});
+
+test.skipIf(!hasDom)('the script\'s own question answered after the session that wrote ended: the sent line is the script\'s, never "That session has ended"', async () => {
+  sessions = { sessions: [], asker: { session: 'ses_asker', live: false } };
+  liveness = { ses_asker: false };
+  const answered = scripted({ body: BODY, questions: questions(false, SCRIPT_ID).map((q) => ({ ...q, state: 'sent' as const, revision: 1, sent_revision: 1 })) });
+  const el = await render(threadOf(asking(), answered, personReply({ reply_to: SCRIPT_ID })), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
+  expect(el.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe('Saved for Script. It sees it when it next reads this thread.');
 });

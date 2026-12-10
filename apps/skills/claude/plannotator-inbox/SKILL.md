@@ -7,9 +7,23 @@ disable-model-invocation: true
 
 # Plannotator Inbox
 
-## Inbox address
+Use this skill when the person wants their Plannotator Inbox (they closed its tab, or ask where it is), or wants you to use it.
 
-!`plannotator inbox --open`
+Run:
+
+```bash
+plannotator inbox --open
+```
+
+Behavior:
+
+1. Run the command. It opens the Inbox in the person's browser, starting it in the background when it is not running, prints the address and returns at once. The first time, it also turns the Inbox on and connects the agents it finds, within half a minute.
+2. Tell the person the address in one sentence. When it also says no browser opened (a remote session), pass on how it says to reach the Inbox.
+3. If it fails, tell them what it says. `Unknown inbox option: --open` means their Plannotator is older than this command: they can update with `plannotator update`, or run `plannotator inbox` in a terminal.
+
+Run the command yourself rather than telling the person to run it.
+
+If the person typed `off` or `on` after the command, run `plannotator inbox off` or `plannotator inbox on` instead, tell them the first line it prints and follow the second.
 
 ## Using the Inbox
 
@@ -20,13 +34,11 @@ The Plannotator Inbox is one window on this computer where you leave the person 
 - Send with a `plannotator_inbox` tool when you have one (it can be listed with a prefix and may need loading through tool search first): `action` `send_message`, with a markdown `body`. Otherwise call `send_message` on the Inbox's MCP server, `plannotator inbox mcp`.
 - send_message's result says whether the person's reply arrives in this session by itself. When it does, do not wait or poll for it: end your turn or go on with other work. When it does not, go on with your work and read the thread later with read_thread.
 - A decision in the Inbox stays there: when the person writes in the chat, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Ask in the chat only about something new they raised there that needs no pictures or files, or when they ask.
-- Be proactive about Inbox updates and about replying to the person through the Inbox when you think they would want you to. Don't withhold important updates or decisions, and don't batch updates to send later: proactivity is better than procrastination.
+- Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current.
 - Never run `plannotator inbox` just to send: send_message starts a stopped Inbox itself, and bare `plannotator inbox` opens the window for the person.
 - Before your first send, run `plannotator inbox --help` and read it: every field, the full question syntax, and how to connect the MCP server.
 - The `plannotator` skill, where you have it, has more.
 
-## Your task
-
-The output above is the Plannotator Inbox's address; it opened in the person's browser unless the output says why not. Tell them the address in one sentence, with that reason when there is one. If the output is an error, tell them what it says; `Unknown inbox option: --open` means their Plannotator is older than this command (update with `plannotator update`, or run `plannotator inbox` in a terminal).
+## After the address
 
 This command starts no new work and resumes none: do anything else the person asked in the same message, otherwise stop there. For the rest of this session, use the Inbox as above: for a decision the person is not here to make, and to hand over long work you finished.

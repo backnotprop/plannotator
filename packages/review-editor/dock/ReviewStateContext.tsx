@@ -22,8 +22,10 @@ import type { CodeFileAnnotationInput } from '@plannotator/ui/components/CodeFil
 import type { ChangedFileView } from '../components/FileViewSwitch';
 import type { DiagramEngineUrls } from '../utils/diagramEngineContract';
 import type { SemDiffClient } from '../semDiff/semDiffClient';
+import type { SemanticChoices } from '../semDiff/semanticChoices';
 import type { PowerUpConfig, PowerUpStatus } from '../semDiff/powerUp';
 import type { AllFilesLineTarget } from '../components/AllFilesCodeView';
+import type { GuideRevealLines, GuideRevealTarget } from '@plannotator/guide-viewer/host';
 
 /** One-shot request to open the native code-annotation composer on a source range. */
 export interface LineAnnotationComposeRequest {
@@ -49,6 +51,8 @@ export interface CallTreeRequest {
 export interface ReviewState {
   // Files & diff
   files: DiffFile[];
+  filteredDiffFiles?: DiffFile[];
+  onClearFileFilter?: () => void;
   rawPatch: string;
   focusedFileIndex: number;
   focusedFilePath: string | null;
@@ -93,6 +97,7 @@ export interface ReviewState {
    *  render as Before/After previews through `/api/review-image`. Absent or
    *  false keeps the plain binary notice and issues no image requests. */
   imagePreviewAvailable?: boolean;
+  lfsImagePreviewAvailable?: boolean;
   /** The snapshot the server is serving (every mode, PR included); image
    *  preview requests are bound to it. */
   snapshotId?: string;
@@ -107,6 +112,8 @@ export interface ReviewState {
    *  such fence; absent, they show as code. */
   diagramEngine?: DiagramEngineUrls | null;
   semDiffClient?: SemDiffClient | null;
+  /** Each file's "Show in the diff" switch, shared by All changes and the file's own tab. */
+  semanticChoices?: SemanticChoices;
   powerUp?: PowerUpConfig;
   onPowerUpStatus?: (status: PowerUpStatus) => void;
   rejectPowerUpLink?: (candidateId: string) => void;
@@ -150,8 +157,9 @@ export interface ReviewState {
   /** Sink for a comment authored through the edit session's Selection Action
    * ("Make annotation"): line-scoped comment on pristine new-side lines. */
   onAddEditorCommentForFile: (filePath: string, comment: EditSelectionComment) => void;
-  onAddFileComment: (text: string) => void;
-  onAddFileCommentForFile: (filePath: string, text: string) => void;
+  /** A file's comment box: its words and what was attached (pictures, files). */
+  onAddFileComment: (text: string, images?: ImageAttachment[]) => void;
+  onAddFileCommentForFile: (filePath: string, text: string, images?: ImageAttachment[]) => void;
   /** Explorer (step 2): a changed file's view, Changes or Whole file. Absent: no switch. */
   fileViewOf?: (filePath: string) => ChangedFileView;
   onFileViewChange?: (filePath: string, view: ChangedFileView) => void;
@@ -250,13 +258,14 @@ export interface ReviewState {
    *  card opens and its section CodeView expands + scrolls to the virtualized
    *  file item. Cleared when the guide closes so a reopen doesn't replay the
    *  last reveal. */
-  guideRevealFile?: { path: string; token: number } | null;
+  guideRevealFile?: GuideRevealTarget | null;
   /** Sets guideRevealFile with a fresh token. Entry point for jumps that
-   *  originate INSIDE the guide (section file chips) so they get the same
+   *  originate INSIDE the guide (section file chips, `code:` links with their
+   *  `#L` lines) so they get the same
    *  expand-focus-scroll treatment as the sidebar paths above — a direct
    *  scrollIntoView would land on a bare header when the target diff is
    *  collapsed (marked viewed). */
-  onGuideRevealFile?: (filePath: string) => void;
+  onGuideRevealFile?: (filePath: string, lines?: GuideRevealLines) => void;
   stageError: string | null;
 
   // Search
@@ -319,6 +328,11 @@ export interface ReviewState {
   // Commit metadata when a commit:<sha> diff is active — heads the all-files
   // view (description card) and seeds its files collapsed.
   commitInfo: import('@plannotator/shared/types').CommitDiffInfo | null;
+  /** A run of commits picked in the Commits panel (`<oldest>..<newest>`):
+   * no description card, but its files open folded like one commit's. */
+  commitRangeKey?: string | null;
+  /** The line heading that range's diff ("3 commits · 1b6e4a0..7518285"). */
+  commitRangeLine?: string | null;
   semanticDiffAvailable: boolean;
   isSemanticDiffActive: boolean;
   onSemanticDiffLoadError: () => boolean;
@@ -349,11 +363,12 @@ export interface ReviewState {
 
   // Code navigation
   onCodeNavRequest?: (request: import('@plannotator/shared/code-nav').CodeNavRequest) => void;
-  /** Token hover cards. Undefined whenever the gate or the setting is off. */
+  /** Token hover cards. Undefined whenever the gate or the setting is off.
+   *  Returns false for a token that is not a symbol (no hover affordance). */
   onTokenHoverEnter?: (
     props: import('@pierre/diffs').DiffTokenEventBaseProps,
     filePath: string,
-  ) => void;
+  ) => boolean;
   onTokenHoverLeave?: () => void;
   codeNavResult: import('@plannotator/shared/code-nav').CodeNavResponse | null;
   codeNavIsLoading: boolean;

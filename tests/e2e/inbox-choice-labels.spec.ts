@@ -81,6 +81,8 @@ interface World {
   errors: string[];
   threadId: string;
   ids: string[];
+  /** The last message's own send of forecast-15.html (the thread attaches the file twice). */
+  latestFile: string;
 }
 
 let world: World;
@@ -100,7 +102,7 @@ async function post(path: string, body: unknown): Promise<Record<string, any>> {
   return (await response.json()) as Record<string, any>;
 }
 
-type Sent = { message_id: string; thread_id: string; questions: { key: string; prompt: string; kind: string }[] };
+type Sent = { message_id: string; thread_id: string; questions: { key: string; prompt: string; kind: string }[]; attachments?: { id: string; name: string }[] };
 const answer = (q: Sent['questions'][number], selected: string[]) => ({ key: q.key, revision: 0, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected } });
 
 const pane = (page: Page = world.page) => page.locator('section.ib-pane');
@@ -140,7 +142,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const project = scratchProject(join(root, 'src'), 'promo');
   writeFileSync(join(project, 'forecast-15.html'), '<!doctype html><title>Forecast at 15% off</title><h1>Forecast at 15% off</h1><p>Revenue +8%.</p>\n');
   const claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
-  world = { url, claude, context, page, errors, threadId: '', ids: [] };
+  world = { url, claude, context, page, errors, threadId: '', ids: [], latestFile: '' };
 
   // 1. Claude Code asks; 2. the person answers both, no words of their own (the reply's line shows the answers).
   const ask = (await claude.send({ project_path: project, subject: 'Spring promo', body: ASK, attachments: ['forecast-15.html'] })) as Sent;
@@ -155,6 +157,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const latest = (await claude.send({ project_path: project, body: LATEST, reply_to: ask.message_id, attachments: ['forecast-15.html'] })) as Sent;
   await post(`/api/inbox/messages/${latest.message_id}/picks`, { questions: [answer(latest.questions[0]!, ['[Beta list](forecast-15.html)'])] });
   world.ids = [ask.message_id, reply.reply.id, latest.message_id];
+  world.latestFile = latest.attachments!.find((a) => a.name === 'forecast-15.html')!.id;
 });
 
 test.afterAll(async () => {
@@ -189,7 +192,7 @@ test('the answers a sent reply carried show the labels as words', async () => {
   const { page, ids } = world;
   await article(ids[1]!).locator('[data-fold-head]').click();
   await expect(article(ids[1]!)).toHaveAttribute('data-open', '');
-  const rows = article(ids[1]!).locator('[data-sent-answer]');
+  const rows = article(ids[1]!).locator('[data-sent-group^="q:"] [data-sent-row]');
   await expect(rows).toHaveCount(2);
   await rows.first().scrollIntoViewIfNeeded();
   await shot(page, '2-sent-answers');
@@ -204,8 +207,9 @@ test('the live card draws the label as markdown: the link opens the attached fil
   await expect(link).toHaveAttribute('data-local-link', 'open');
   await expect(card.locator('[data-question-option]').filter({ hasText: 'everyone' }).locator('code')).toHaveText('everyone');
   await link.click();
-  // The second message's own copy of the file (the thread holds two).
-  await expect(world.page.locator('[data-attachment-pane]')).toHaveAttribute('aria-label', /^forecast-15\.html, file 2 of 2$/);
+  // The linking message's own send of the file. (Both sends share a path: the thread shows them as one file, #4108.)
+  await expect(world.page.locator('[data-attachment-pane]')).toHaveAttribute('data-attachment-pane', world.latestFile);
+  await expect(world.page.locator('[data-attachment-pane]')).toHaveAttribute('aria-label', /^forecast-15\.html/);
 });
 
 test("the open questions list's Draft and the reply's answers show the pick as words", async () => {
@@ -251,7 +255,7 @@ test('phone: the folded line shows the words', async ({ browser }: { browser: Br
     await shot(page, '5-phone-folded');
     await expect(line).toHaveText(ANSWERS_LINE);
     await article(world.ids[1]!, page).locator('[data-fold-head]').click();
-    const rows = article(world.ids[1]!, page).locator('[data-sent-answer]');
+    const rows = article(world.ids[1]!, page).locator('[data-sent-group^="q:"] [data-sent-row]');
     await expect(rows).toHaveCount(2);
     await rows.first().scrollIntoViewIfNeeded();
     await shot(page, '6-phone-sent-answers');

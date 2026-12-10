@@ -44,6 +44,22 @@ export function parsePlaceLayout(key: string): PlaceLayout {
 /** The messages are on screen (not under a file, the Artifacts grid or a guide). */
 export const placeShown = (layout: PlaceLayout): boolean => layout.file !== 'covered' && !layout.grid && !layout.guide;
 
+/**
+ * Where a thread opens when no "New since you looked" or "Back from snooze" line shows. With nothing new: where it
+ * stands, its latest message. The top when the whole thread fits; else the end of the thread, so the latest message
+ * shows in full, unless that would cut off its top (it is taller than the view), when its top lands near the top of
+ * the view. Measured as the divider's landing is (its `offsetTop` in the body, 6 px above it). The top as before
+ * when every message is new (never looked at: no line above the first) and in a thread of one message (its top is
+ * the latest message's top).
+ */
+export function latestInViewTop(body: HTMLElement): number {
+  const end = body.scrollHeight - body.clientHeight;
+  const articles = body.querySelectorAll<HTMLElement>('[data-message-article]');
+  const latest = articles[articles.length - 1];
+  if (end <= 0 || !latest || latest === articles[0] || body.querySelector('[data-message-article][data-new]')) return 0;
+  return Math.max(0, Math.min(end, latest.offsetTop - 6));
+}
+
 /** What may hold a place: message parts in reading order (a message's own box is a last resort, it is long). */
 const PLACE_CANDIDATES = [
   '[data-fold-head]',
@@ -116,13 +132,27 @@ export function placeInView(body: HTMLElement, place: ThreadPlace): boolean {
   return r.top >= view.top - 1 && r.bottom <= view.bottom + 1;
 }
 
-/** Put the place back: its element at the same distance from the top of the view. False when the thread is not laid out. */
-export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
-  if (body.clientHeight === 0 || !laidOut(body)) return false;
+/**
+ * Where a jump or a landing (a link to a message, a search result, a card's question) brings its element in the
+ * thread's view: centred, unless it is taller than the view, when its top comes in (centred, a message with many
+ * pictures would show only their middle, and not who sent it or what it asks).
+ */
+export function landingBlock(body: HTMLElement, el: HTMLElement): ScrollLogicalPosition {
+  return el.getBoundingClientRect().height > body.getBoundingClientRect().height ? 'start' : 'center';
+}
+
+/** The scrollTop that puts the place back: its element at the same distance from the top of the view. */
+export function placeTop(body: HTMLElement, place: ThreadPlace): number {
   let el: HTMLElement | null = place.el !== body && place.el.isConnected && body.contains(place.el) ? place.el : null;
   if (!el && place.selector) el = body.querySelector<HTMLElement>(place.selector);
-  if (el && laidOut(el)) body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset;
-  else body.scrollTop = place.scrollTop;
+  if (el && laidOut(el)) return body.scrollTop + el.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset;
+  return place.scrollTop;
+}
+
+/** Put the place back (`placeTop`). False when the thread is not laid out. */
+export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
+  if (body.clientHeight === 0 || !laidOut(body)) return false;
+  body.scrollTop = placeTop(body, place);
   return true;
 }
 

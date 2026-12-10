@@ -34,19 +34,40 @@
  * `replyTarget`, as New message does.
  */
 
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
-import { INBOX_AUTO_SEND_AFTER_MS, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
+import { INBOX_AUTO_SEND_AFTER_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
+import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { graphemesOf, inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { createInboxContinuations, parseInboxContinues } from "./inbox-continuations";
+import { createInboxContinuations, parseInboxContinues, parseInboxHandedOver } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
 import { inboxClaimAbandoned } from "./inbox-stuck-delivery";
 import { parseEngine, parseLoadedPlugin, parseSessionFolder, runtimeOf, tagUpdateFix, type LoadedPlugin } from "./inbox-restart";
+
+/** `{ runtime }` for a session that runs in another app than its host's own (Oh My Pi), else nothing. */
+const runtimeField = (entry: { host: string; plugin: LoadedPlugin | null }): { runtime?: InboxAgentRuntime } => {
+  const runtime = inboxAgentRuntimeOf(entry.host, entry.plugin?.host);
+  return runtime ? { runtime } : {};
+};
+
+export function modelIdOf(value: unknown): string | null {
+  return typeof value === "string" && /^[\w.:/@\[\]-]{1,120}$/.test(value) ? value : null;
+}
+
+export function effortLevelOf(value: unknown): string | null {
+  return typeof value === "string" && (INBOX_EFFORT_LEVELS as readonly string[]).includes(value) ? value : null;
+}
+
+export function contextPercentOf(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100 ? value : null;
+}
 
 /** One live session as the window reads it. */
 export interface InboxLiveSession {
@@ -62,11 +83,14 @@ export interface InboxLiveSession {
   wrote_thread: boolean;
   /** Its connection can deliver into a running turn (Send now); false when it does not say. */
   send_now: boolean;
+  inbox_off?: true;
   /** The session's label (issue #2450), on the window's route; absent when it has none. */
   label?: string;
+  /** The app it runs in when not its host's own (Oh My Pi): what names it. */
+  runtime?: InboxAgentRuntime;
 }
 
-/** A session the Agents section may list (`agentSessions`): live, or ended and heard from today. Times in ms. */
+/** A session the Agents section may list (`agentSessions`): live, or ended and heard from since a day's start. Times in ms. */
 export interface InboxAgentSession {
   session: string;
   host: string;
@@ -80,9 +104,20 @@ export interface InboxAgentSession {
   live: boolean;
   /** A turn runs now (live only); null when the connection does not say, or it is not live. */
   busy: boolean | null;
+  /**
+   * What it waits on in its terminal now (INBOX_BLOCKED_FIELD: a permission prompt or a question), as its connection
+   * said it in the last INBOX_BLOCKED_STALE_MS (live only); null when none, stale, or not said. Optional: absent is none.
+   */
+  blocked?: InboxBlockedKind | null;
+  inboxOff?: true;
   label: string | null;
+  model: string | null;
+  effort: string | null;
+  context: number | null;
   /** The title its host generated (INBOX_TITLE_POLL_FIELD); null when it sent none. */
   title: string | null;
+  /** The app it runs in when not its host's own (Oh My Pi); absent otherwise. */
+  runtime?: InboxAgentRuntime;
 }
 
 /**
@@ -103,6 +138,7 @@ export interface InboxRecipientConnection {
    * "inbox-stopped-reply"). Present only while true. Additive.
    */
   held?: true;
+  inbox_off?: true;
   /**
    * The session runs an older Plannotator plugin than a restart would load,
    * or one the installed plugin is itself behind (packages/server/inbox-restart.ts);
@@ -135,6 +171,12 @@ export interface InboxRecipientConnection {
    * away or an Inbox restart starts the clock again. Additive.
    */
   waits: Record<string, { since: string; auto_since: string | null }>;
+  /**
+   * An agy CLI conversation that has not handed its agent API over: the
+   * command its agent runs once (`plannotator inbox antigravity`). The line
+   * says so, with Copy (reason `link`). Absent otherwise. Additive.
+   */
+  link_command?: string;
 }
 
 /** The server's clock for one item waiting on a busy session (ms). */
@@ -161,6 +203,12 @@ interface SeenSession {
   busySince?: number | null;
   /** How many polls it started (launch: a stopped or respawned session counts as live again only once it polls anew). */
   polls?: number;
+  /** How many items it took as a turn (the connection's `delivered`): each began a turn, however short. */
+  taken?: number;
+  /** The id of the last item it took as a turn: what a launch's failed turn was for (`launchTurnItem`). */
+  tookId?: string;
+  /** When it took that item: this entry outlives a restart of the session's process, whose turns came later. */
+  tookAt?: number;
   /** The last time it was seen idle (busy false); null when never. Decides whether an automatic mark went into a turn. */
   idleAt?: number | null;
   /**
@@ -173,6 +221,7 @@ interface SeenSession {
   sendNow: boolean;
   /** Its connection said Claude Code holds its replies until the person types there (`held`). Absent: no. */
   held?: boolean;
+  inboxOff?: boolean;
   /** Its poll said it understands a reply it was tagged in (`tags`): only then can it be tagged. */
   tags: boolean;
   /** The title its latest poll sent (`label`, cleaned). Display only: nothing routes on it, and no MCP call reaches it. */
@@ -183,6 +232,8 @@ interface SeenSession {
   ask?: boolean;
   /** The working folder its poll named (`project_path`), as sent; null when it sent none. */
   cwd: string | null;
+  /** The linked git worktree of its project's repository it works in, by its folder's name; absent or null: the main checkout, or none. */
+  worktree?: string | null;
   /**
    * Where the session started (`session_folder`, the Claude Code mod's
    * `$.session.root()` as it was at session start): the folder its
@@ -193,6 +244,28 @@ interface SeenSession {
   plugin: LoadedPlugin | null;
   /** Claude Code's version (`engine`); null when it sent none. */
   engine: string | null;
+  model: string | null;
+  effort: string | null;
+  context: number | null;
+  /**
+   * Where its latest poll said it lives (INBOX_PLACE_POLL_FIELD: a Rex pane's ids). A hint, never shown as it is:
+   * inbox-rex.ts asks Rex before anything is drawn. Ids only. Absent: none said.
+   */
+  place?: InboxPlace | null;
+  /**
+   * What its connection last said it waits on in its terminal (INBOX_BLOCKED_FIELD), and when it said it (ms). The
+   * latest poll or `state` event stands: one without it clears it. Read only while said in the last
+   * INBOX_BLOCKED_STALE_MS. Absent: none said.
+   */
+  blocked?: { kind: InboxBlockedKind; at: number } | null;
+  /** When, by its connection's clock, the word above last changed (INBOX_BLOCKED_AT_FIELD); absent from an older connection. */
+  blockedSaid?: number;
+  /**
+   * The `idle_since` its last busy word carried (its connection's last idle start, ms), and when that word came (this
+   * Inbox's clock): an idle word carrying that same `idle_since`, within STALE_IDLE_MS of it, was built before that busy one.
+   * Absent: the busy word carried none.
+   */
+  busySaid?: { idleSince: number; at: number };
   /**
    * A session the Inbox wakes itself, with no connection that polls (Codex:
    * `codex queue`; packages/server/inbox-codex-wake.ts): seen from its MCP
@@ -201,6 +274,11 @@ interface SeenSession {
    */
   wakeOnly?: string;
   pinned?: boolean;
+  /**
+   * A pinned agent an own start made for one thread (inbox-own-start.ts): it answers there, but is never offered in
+   * New message's To, the @ list or Swarm.
+   */
+  unlisted?: true;
 }
 
 /**
@@ -334,23 +412,41 @@ export function cleanInboxSessionLabel(value: unknown): string | null {
  * or "Codex" is a real name); the agent's mark beside the name, and "Claude Code · Review" where two sessions share
  * a label, tell those apart.
  */
-function readsAsYou(label: string): boolean {
+export function readsAsYou(label: string): boolean {
   return label.replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, "").toLowerCase() === "you";
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const finiteMs = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
 
+/**
+ * How long after a busy word an idle word carrying the busy word's own `idle_since` is taken as said before it, and
+ * dropped. A poll built idle just before a turn began can land after the turn's busy `state` event (it waits on its
+ * project's root first); taken as it came, the session read idle for a second after busy was seen, and a routine's
+ * run read "didn't finish". A connection keeps its `idle_since` when a turn starts, so that stale poll carries exactly
+ * the busy word's value. Only that value is dropped: an older one is no stale poll of that connection but a real word
+ * (another process of the session, or a turn that ended after the clock stepped back), and stands at once. Bounded,
+ * so even the same value stands once the busy word has gone quiet.
+ */
+export const STALE_IDLE_MS = 5_000;
+
 export function createInboxLiveSessions(options: {
   store: InboxStore;
   serverSession: string;
-  resolveRoot: (path: string) => Promise<string>;
+  /** Its project's root; with `worktree` and `linked` (inbox-project-root.ts), the linked worktree it works in too. */
+  resolveRoot: (path: string) => Promise<string | { root: string; worktree: string | null; linked?: true }>;
   now?: () => number;
   /**
    * Whether a session on `host` that loaded `plugin` (null: its poll sent
    * none) is outdated (packages/server/inbox-restart.ts). Absent: never.
    */
   outdatedOf?: (host: string, plugin: LoadedPlugin | null, folder: string | null) => InboxSessionOutdated | null;
+  /**
+   * Wait, off the event loop, for `outdatedOf`'s verdicts read from disk now (Claude Code's are read in the
+   * background: packages/server/inbox-restart-verdicts.ts). The thread's sessions route holds here: its line names
+   * what to run.
+   */
+  settleVerdicts?: () => Promise<void>;
   /** A working folder as the window shows it (the home folder as `~`). */
   displayFolder?: (path: string) => string;
   /** The command that restarts a session as itself, in its folder (shown); null for a host without one. */
@@ -363,11 +459,27 @@ export function createInboxLiveSessions(options: {
    * session never "ends" for want of a poll: only `dead` ends it.
    */
   wakeOnlyStatus?: (session: string) => "alive" | "dead" | null;
+  /**
+   * A session the Inbox wakes itself that is known to be there now, however long since its last call (an agy CLI
+   * conversation whose hand-over is valid and whose agy runs: inbox-antigravity-handovers.ts): live past
+   * `INBOX_WAKE_ONLY_LIVE_MS`. Called per entry on each list read: in memory, no file read.
+   */
+  wakeOnlyHeld?: (session: string) => boolean;
+  /** A session on another linked computer, live there as that computer last said (inbox-far-tags.ts). */
+  farLive?: (session: string) => boolean;
+  /** A session on another linked computer, as its computer last said (inbox-far-tags.ts): Send now reaches it there. */
+  farConnection?: (session: string) => { busy: boolean | null; send_now: boolean; inbox_off?: true } | null;
   pollsItself?: (session: string) => boolean;
+  sessionOff?: (session: string) => boolean;
   /** The items of a session the Inbox wakes itself that may not have reached it (a `codex queue` that ran out of time). */
   uncertainItemsOf?: (session: string) => string[];
+  /** An agy CLI conversation nothing wakes until its agent hands over: the command it runs once; null otherwise. */
+  linkCommandOf?: (session: string) => string | null;
   /** Each poll, with the sessions its conversation continues (nearest first): the agent icons' faces link it (inbox-agent-faces.ts). */
   onPoll?: (session: string, continues: readonly string[]) => void;
+  /** Each Claude Code poll, with the Orca chat it named (INBOX_ORCA_CHAT_POLL_FIELD) or null: the Orca wake keeps it (inbox-orca-chat-wake.ts). */
+  onOrcaChat?: (session: string, chat: string | null) => void;
+  onLabel?: (session: string, label: string | null, title: string | null) => void;
   /** Where each session's first-seen time is kept across restarts (inbox-first-seen.ts); absent: in memory only. */
   firstSeen?: InboxFirstSeen;
   /** The person's New message was just written (not a replay): inbox.ts's `/create-routine` grant. */
@@ -409,9 +521,12 @@ export function createInboxLiveSessions(options: {
    * and a session agrees with where its sends land (a linked worktree's
    * session is in its main repository's project).
    */
-  const rootOf = (path: unknown): Promise<string | null> => {
-    if (typeof path !== "string" || !path) return Promise.resolve(null);
-    return options.resolveRoot(path).catch(() => null);
+  const rootOf = async (path: unknown): Promise<{ root: string; worktree: string | null } | null> => {
+    if (typeof path !== "string" || !path) return null;
+    const found = await options.resolveRoot(path).catch(() => null);
+    if (found === null || typeof found === "string") return found === null ? null : { root: found, worktree: null };
+    // A linked worktree (not its repository's main checkout) by its folder's name only: nothing outside the project is kept.
+    return { root: found.root, worktree: found.linked && found.worktree && found.worktree !== found.root ? basename(found.worktree) || null : null };
   };
 
   /**
@@ -422,7 +537,14 @@ export function createInboxLiveSessions(options: {
    * idle state ("Sending") with no event to read it again.
    */
   let deliveryChanges = 0;
+  /**
+   * The same for the Agents signature: how many times a session's busy flag or prompt kind changed. Without it, a
+   * prompt set and answered between two looks left the signature unchanged, and a window that read the list in
+   * between kept "Waiting for your permission" with no event to read it again.
+   */
+  let agentChanges = 0;
   const setDeliveryFlags = (entry: SeenSession, busy: boolean | null, sendNow: boolean) => {
+    if (entry.busy !== busy) agentChanges += 1;
     if (entry.busy !== busy || entry.sendNow !== sendNow) deliveryChanges += 1;
     entry.busy = busy;
     entry.sendNow = sendNow;
@@ -432,15 +554,46 @@ export function createInboxLiveSessions(options: {
     if ((entry.held === true) !== held) deliveryChanges += 1;
     entry.held = held;
   };
+  const setInboxOff = (entry: SeenSession, value: unknown) => {
+    if (typeof value !== "boolean") return;
+    if ((entry.inboxOff === true) !== value) {
+      deliveryChanges += 1;
+      agentChanges += 1;
+    }
+    entry.inboxOff = value;
+  };
+
+  /**
+   * A poll's or `state` event's `blocked` (INBOX_BLOCKED_FIELD): the latest word stands, with when it was said. A body
+   * whose word is older than the one held (its `blocked_at` before the held one's: a poll built before the event that
+   * cleared it, arriving after) changes nothing.
+   */
+  const setBlocked = (entry: SeenSession, body: Record<string, unknown>, at: number) => {
+    const said = finiteMs(body[INBOX_BLOCKED_AT_FIELD]);
+    if (said !== null && entry.blockedSaid !== undefined && said < entry.blockedSaid) return;
+    if (said !== null) entry.blockedSaid = said;
+    const kind = parseInboxBlocked(body[INBOX_BLOCKED_FIELD]);
+    if ((entry.blocked?.kind ?? null) !== kind) agentChanges += 1;
+    entry.blocked = kind ? { kind, at } : null;
+  };
+  /** What a session waits on in its terminal now: said in the last INBOX_BLOCKED_STALE_MS, else none. */
+  const blockedOf = (entry: SeenSession): InboxBlockedKind | null =>
+    entry.blocked && now() - entry.blocked.at <= INBOX_BLOCKED_STALE_MS ? entry.blocked.kind : null;
 
   const applyState = (entry: SeenSession, body: Record<string, unknown>, at: number) => {
     if (typeof body.busy !== "boolean") return;
+    const said = finiteMs(body.idle_since);
     if (body.busy) {
+      entry.busySaid = said === null ? undefined : { idleSince: said, at };
       if (entry.busy !== true) entry.busySince = at;
       setDeliveryFlags(entry, true, entry.sendNow);
       entry.idleSince = null;
     } else {
-      entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (finiteMs(body.idle_since) ?? at);
+      // Built before the busy word that stands (the same idle start it carried), within STALE_IDLE_MS of it either way:
+      // that turn is still the latest word.
+      const mark = entry.busy === true ? entry.busySaid : undefined;
+      if (said !== null && mark && said === mark.idleSince && Math.abs(at - mark.at) < STALE_IDLE_MS) return;
+      entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (said ?? at);
       entry.lastIdleSince = entry.idleSince;
       entry.idleAt = at;
       setDeliveryFlags(entry, false, entry.sendNow);
@@ -535,7 +688,8 @@ export function createInboxLiveSessions(options: {
   /** A poll arrived: the session is live, and says where it works. Returns the call to make when the poll answers. */
   const pollStarted = async (session: string, host: string, body: Record<string, unknown>): Promise<() => void> => {
     const at = now();
-    const root = await rootOf(body.project_path);
+    const resolved = await rootOf(body.project_path);
+    const root = resolved?.root ?? null;
     const entry: SeenSession = sessions.get(session) ?? {
       host,
       root,
@@ -549,6 +703,9 @@ export function createInboxLiveSessions(options: {
       folder: null,
       plugin: null,
       engine: null,
+      model: null,
+      effort: null,
+      context: null,
       tags: false,
     };
     entry.host = host;
@@ -556,11 +713,19 @@ export function createInboxLiveSessions(options: {
     delete entry.wakeOnly;
     setDeliveryFlags(entry, entry.busy, body[INBOX_SEND_NOW_POLL_FIELD] === true);
     setHeld(entry, body[INBOX_HELD_POLL_FIELD] === true);
+    setInboxOff(entry, body[INBOX_OFF_POLL_FIELD] === true);
     entry.tags = body[INBOX_TAGS_POLL_FIELD] === true;
-    // Sent on every poll, so the latest stands: a poll without it withdraws the claim.
+    // Sent on every poll, so the latest stands: a poll without it (an older connection, or no longer in Rex) says none.
+    entry.place = parseInboxPlace(body[INBOX_PLACE_POLL_FIELD]);
+    // Sent on every poll while a prompt is up in its terminal, so the latest stands: a poll without it says none.
+    setBlocked(entry, body, at);
+    // Sent on every poll, so the latest stands: a poll without it withdraws the claim (and without `handed_over`, the
+    // host's hand-over: an older connection never sends it).
     const continues = parseInboxContinues(body[INBOX_CONTINUES_POLL_FIELD], session);
-    continuations.claim(session, continues);
+    continuations.claim(session, continues, parseInboxHandedOver(body[INBOX_HANDED_OVER_POLL_FIELD], continues));
     options.onPoll?.(session, continues);
+    // Sent on every poll by a mod in an Orca chat, so the latest stands; an older mod never sends it (as before).
+    if (host === "claude-code") options.onOrcaChat?.(session, parseInboxOrcaChat(body[INBOX_ORCA_CHAT_POLL_FIELD]));
     // Sent on every poll, so the latest stands: empty clears it, and an older connection never has one.
     const label = cleanInboxSessionLabel(body.label);
     if ((entry.label ?? null) !== label) labelChanges += 1;
@@ -568,14 +733,21 @@ export function createInboxLiveSessions(options: {
     const title = cleanInboxSessionLabel(body[INBOX_TITLE_POLL_FIELD]);
     if ((entry.title ?? null) !== title) labelChanges += 1;
     entry.title = title;
+    options.onLabel?.(session, label, title);
     entry.ask = body[INBOX_ASK_POLL_FIELD] === true;
     // What the session loaded (additive poll fields; an older connection sends neither).
     entry.plugin = parseLoadedPlugin(body.plugin);
     entry.engine = parseEngine(body.engine);
+    entry.model = modelIdOf(body[INBOX_MODEL_POLL_FIELD]);
+    entry.effort = effortLevelOf(body[INBOX_EFFORT_POLL_FIELD]);
+    entry.context = contextPercentOf(body[INBOX_CONTEXT_POLL_FIELD]);
     if (typeof body.project_path === "string" && body.project_path) entry.cwd = body.project_path;
     const folder = parseSessionFolder(body.session_folder);
     if (folder) entry.folder = folder;
-    if (root !== null) entry.root = root;
+    if (resolved !== null) {
+      entry.root = resolved.root;
+      entry.worktree = resolved.worktree;
+    }
     const started = finiteMs(body.started_at) ?? entry.startedAt;
     // The earliest of: what this Inbox kept (on disk too), this start, and the first start its connection kept.
     const first = Math.min(entry.firstSeen ?? entry.startedAt, started, firstSeen.get(session)?.first ?? started, finiteMs(body[INBOX_FIRST_STARTED_POLL_FIELD]) ?? started);
@@ -585,9 +757,15 @@ export function createInboxLiveSessions(options: {
     entry.lastSeen = at;
     entry.holding += 1;
     entry.polls = (entry.polls ?? 0) + 1;
-    applyState(entry, body, at);
-    sessions.set(session, entry);
-    trackWaitsOf(session, entry, at);
+    try {
+      applyState(entry, body, at);
+      sessions.set(session, entry);
+      trackWaitsOf(session, entry, at);
+    } catch (error) {
+      // The poll never gets the call below, so its hold goes now (#4208): kept, the session read as live until a restart.
+      entry.holding = Math.max(0, entry.holding - 1);
+      throw error;
+    }
     return () => {
       entry.holding = Math.max(0, entry.holding - 1);
       entry.lastSeen = now();
@@ -604,6 +782,9 @@ export function createInboxLiveSessions(options: {
     applyState(entry, body, at);
     if (typeof body[INBOX_SEND_NOW_POLL_FIELD] === "boolean") setDeliveryFlags(entry, entry.busy, body[INBOX_SEND_NOW_POLL_FIELD] === true);
     if (typeof body[INBOX_HELD_POLL_FIELD] === "boolean") setHeld(entry, body[INBOX_HELD_POLL_FIELD] === true);
+    setInboxOff(entry, body[INBOX_OFF_POLL_FIELD]);
+    // Every `state` event of a connection that knows the field carries it while a prompt is up: without it, none.
+    setBlocked(entry, body, at);
     trackWaitsOf(session, entry, at);
   };
 
@@ -611,15 +792,28 @@ export function createInboxLiveSessions(options: {
   const steering = new Map<string, number>();
   const steerHanded = (session: string) => void steering.set(session, now());
   const steerDone = (session: string) => void steering.delete(session);
+  /**
+   * The session took an item as a turn (`delivered`). A turn shorter than its connection's look at its own state
+   * (the mod's 1 s tick) is never said busy; this count still moves, so a launch reads that turn's end (`taken`).
+   */
+  const tookItem = (session: string, id: string) => {
+    const entry = sessions.get(session);
+    if (!entry) return;
+    entry.taken = (entry.taken ?? 0) + 1;
+    entry.tookId = id;
+    entry.tookAt = now();
+  };
 
   const isLive = (entry: SeenSession) =>
     entry.wakeOnly !== undefined
-      ? (entry.pinned === true || now() - entry.lastSeen <= INBOX_WAKE_ONLY_LIVE_MS) && options.wakeOnlyStatus?.(entry.wakeOnly) !== "dead"
+      ? (entry.pinned === true || now() - entry.lastSeen <= INBOX_WAKE_ONLY_LIVE_MS || options.wakeOnlyHeld?.(entry.wakeOnly) === true) &&
+        options.wakeOnlyStatus?.(entry.wakeOnly) !== "dead"
       : entry.holding > 0 || now() - entry.lastSeen <= INBOX_SESSION_LIVE_MS;
 
   /**
    * A conversation that goes on under a new session id (inbox-continuations.ts): a poll's `continues` names the
-   * ids it continues, and while one of those does not poll, the continuing session stands in for it.
+   * ids it continues, and while one of those does not poll, the continuing session stands in for it; an id the host
+   * handed over to it (`handed_over`) it takes over even while that id polls.
    */
   const continuations = createInboxContinuations({
     isLive: (session) => {
@@ -627,27 +821,38 @@ export function createInboxLiveSessions(options: {
       return !!entry && isLive(entry);
     },
   });
-  /** The entry that answers for `session` now: its own while it is live, else that of the live session continuing it. */
+  /**
+   * The entry that answers for `session` now: that of the live session continuing it when one stands in for it
+   * (it is gone, or was handed over), else its own while it is live.
+   */
   const standInOf = (session: string): { session: string; entry: SeenSession } | null => {
-    const own = sessions.get(session);
-    if (own && isLive(own)) return { session, entry: own };
     const heir = continuations.heirOf(session);
     const entry = heir === null ? undefined : sessions.get(heir);
-    return heir !== null && entry ? { session: heir, entry } : null;
+    if (heir !== null && entry) return { session: heir, entry };
+    const own = sessions.get(session);
+    return own && isLive(own) ? { session, entry: own } : null;
   };
   /**
    * What waits for `session`'s connection: its own items, then those of the sessions it stands in for, oldest
-   * first. `as` is the session an item waits for (the one its delivery is recorded for).
+   * first. `as` is the session an item waits for (the one its delivery is recorded for). A session another stands in
+   * for (taken over while it still polls) is handed none of its own: they are that one's.
    */
   const pendingOf = (session: string, options: { tags?: boolean } = {}): { message: InboxMessage; as: string }[] => {
-    const own = store.pendingReplies(session, options).map((message) => ({ message, as: session }));
+    const own = continuations.heirOf(session) === null ? store.pendingReplies(session, options).map((message) => ({ message, as: session })) : [];
     const inherited = continuations.inheritedBy(session);
     if (inherited.length === 0) return own;
     const seen = new Set(own.map((item) => item.message.id));
     const out = [...own];
     for (const [as, list] of store.pendingRepliesFor(new Set(inherited), options)) {
+      // Taken over while it still polls: an item its own connection claimed before is going in there; never twice.
+      // The old id polls throughout a hand-over, so "its connection is there" says nothing about the one process that
+      // made the claim: only that claim's own `alive` word does (a claimant rewrites it every few seconds).
+      const claimGone = (session: string, itemId: string) =>
+        inboxClaimAbandoned(store.dir, itemId, session, { there: false, startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
+      const claimedThere = (message: InboxMessage) =>
+        sessions.get(as) !== undefined && isLive(sessions.get(as)!) && inboxClaimDirs(store.dir, store.deliveryIdOf(message, as), as).some((dir) => existsSync(dir)) && !claimGone(as, message.id);
       for (const message of list) {
-        if (seen.has(message.id)) continue;
+        if (seen.has(message.id) || claimedThere(message)) continue;
         seen.add(message.id);
         out.push({ message, as });
       }
@@ -655,21 +860,27 @@ export function createInboxLiveSessions(options: {
     const seqOf = (id: string) => store.messageCursor(id) ?? 0;
     return out.sort((a, b) => seqOf(a.message.id) - seqOf(b.message.id));
   };
-  /** The session `session`'s connection acts as for item `itemId`: itself, or the session it stands in for that the item goes to. */
-  const actingFor = (session: string, itemId: string): string => {
+  /**
+   * The session `session`'s connection acts as for item `itemId`: itself, or the session it stands in for that the item
+   * goes to. `named`: the ids the connection says its conversation continues (an acknowledgement's `continues`), for an
+   * item it took under a stand-in that changed since (another session stands in now, or the Inbox restarted).
+   */
+  const actingFor = (session: string, itemId: string, named: readonly string[] = []): string => {
     const message = store.message(itemId);
     if (!message || store.isFor(message, session)) return session;
-    return continuations.inheritedBy(session).find((old) => store.isFor(message, old)) ?? session;
+    return [...continuations.inheritedBy(session), ...named].find((old) => store.isFor(message, old)) ?? session;
   };
 
   /**
    * A session the Inbox wakes itself (Codex) called an Inbox tool: it is live
    * (New message, compose and tags offer it), in the project its
-   * `project_path` names. Never over a session whose connection polls.
+   * `project_path` names. Never over a session whose connection polls. `place`: where it lives (an agy CLI
+   * hand-over's Rex pane); absent leaves what was said before.
    */
-  const seenWakeOnly = async (session: string, host: string, projectPath: unknown): Promise<void> => {
+  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxPlace | null } = {}): Promise<void> => {
     if (!session) return;
-    const root = await rootOf(projectPath);
+    const resolved = await rootOf(projectPath);
+    const root = resolved?.root ?? null;
     const at = now();
     const known = sessions.get(session);
     if (known && known.wakeOnly === undefined) return;
@@ -686,16 +897,45 @@ export function createInboxLiveSessions(options: {
       folder: null,
       plugin: null,
       engine: null,
+      model: null,
+      effort: null,
+      context: null,
       tags: true,
       wakeOnly: session,
     };
     entry.lastSeen = at;
-    if (root !== null) entry.root = root;
+    if (resolved !== null) {
+      entry.root = resolved.root;
+      entry.worktree = resolved.worktree;
+    }
     if (typeof projectPath === "string" && projectPath) entry.cwd = projectPath;
+    if (said.place !== undefined) entry.place = said.place;
+    if (options.sessionOff) setInboxOff(entry, options.sessionOff(session));
     sessions.set(session, entry);
   };
 
-  const pinCloud = (session: string, root: string | null, name: string, host = "cloud"): void => {
+  /**
+   * A session the Inbox wakes itself named by its host's own title, read by the Inbox (Antigravity:
+   * inbox-antigravity-title.ts), as a poll names a polling one: `label` given, `title` generated. Never a session
+   * whose connection polls, nor a pinned one.
+   */
+  const nameWakeOnly = (session: string, label: string | null, title: string | null): void => {
+    const entry = sessions.get(session);
+    if (!entry || entry.wakeOnly === undefined || entry.pinned) return;
+    if ((entry.label ?? null) !== label) labelChanges += 1;
+    entry.label = label;
+    if ((entry.title ?? null) !== title) labelChanges += 1;
+    entry.title = title;
+  };
+
+  const markOff = (session: string, off: boolean): void => {
+    const entry = sessions.get(session);
+    if (entry?.wakeOnly !== undefined) setInboxOff(entry, off);
+    else deliveryChanges += 1;
+  };
+  const wakeOnlyOff = (session: string) => (options.sessionOff?.(session) ? { inbox_off: true as const } : {});
+
+  const pinCloud = (session: string, root: string | null, name: string, host = "cloud", unlisted = false): void => {
     if (root === null) {
       if (sessions.get(session)?.pinned) sessions.delete(session);
       return;
@@ -715,10 +955,14 @@ export function createInboxLiveSessions(options: {
       folder: null,
       plugin: null,
       engine: null,
+      model: null,
+      effort: null,
+      context: null,
       tags: true,
       label: name,
       wakeOnly: session,
       pinned: true,
+      ...(unlisted ? { unlisted: true as const } : {}),
     });
   };
 
@@ -749,6 +993,8 @@ export function createInboxLiveSessions(options: {
    * (`InboxMessage.wakes`).
    */
   const askerLive = (session: string): boolean => {
+    // A session tagged in from another computer is there while that computer lists it (its wake waits there).
+    if (!sessions.has(session) && options.farLive?.(session)) return true;
     // A session the Inbox wakes itself (Codex) is there until its thread is known to be gone.
     const wakeOnly = options.wakeOnlyStatus?.(session) ?? null;
     if (wakeOnly !== null) return wakeOnly === "alive";
@@ -838,12 +1084,23 @@ export function createInboxLiveSessions(options: {
         idle_since: entry.busy === false && entry.idleSince !== null ? iso(entry.idleSince) : null,
         wrote_thread: lastWrote.has(session),
         send_now: entry.sendNow,
+        ...(entry.inboxOff === true ? { inbox_off: true as const } : {}),
+        ...runtimeField(entry),
         order: lastWrote.get(session) ?? -1,
         started: entry.startedAt,
       });
     }
     out.sort((a, b) => b.order - a.order || a.started - b.started);
     return { project, sessions: out.map(({ order: _order, started: _started, ...session }) => session) };
+  };
+
+  /**
+   * A session of this host has polled this Inbox since it started, live now or not: entries stay in memory until the
+   * Inbox stops (Settings → Agents: a Claude Code whose mod polled is new enough, inbox-claude-code-floor.ts).
+   */
+  const hostPolled = (host: string): boolean => {
+    for (const entry of sessions.values()) if (entry.host === host && entry.wakeOnly === undefined) return true;
+    return false;
   };
 
   /**
@@ -861,13 +1118,23 @@ export function createInboxLiveSessions(options: {
     /** Its connection understands a reply it was tagged in (`tags`). */
     tags: boolean;
     sendNow: boolean;
+    inboxOff: boolean;
     label: string | null;
+    /** Its connection polls this Inbox (false: a session the Inbox wakes itself, Codex, Qwen, T3, Antigravity). */
+    polls: boolean;
+    /** The app it runs in when not its host's own (Oh My Pi). */
+    runtime?: InboxAgentRuntime;
+    /** The linked worktree it works in, by its folder's name (`SeenSession.worktree`); absent in the main checkout. */
+    worktree?: string;
+    /** Pinned for one thread only (`SeenSession.unlisted`): never offered where a person picks a session. */
+    unlisted?: true;
   }[] => {
     const out = [];
     for (const [session, entry] of sessions) {
       if (!isLive(entry)) continue;
       out.push({
         session,
+        polls: entry.wakeOnly === undefined,
         host: entry.host,
         root: entry.root,
         startedAt: entry.startedAt,
@@ -876,24 +1143,36 @@ export function createInboxLiveSessions(options: {
         idleSince: entry.busy === false ? entry.idleSince : null,
         tags: entry.tags,
         sendNow: entry.sendNow,
+        inboxOff: entry.inboxOff === true,
         // Its name where it has one: the name given in its host, else the title its host generated.
         label: entry.label ?? entry.title ?? null,
+        ...runtimeField(entry),
+        ...(entry.worktree ? { worktree: entry.worktree } : {}),
+        ...(entry.unlisted ? { unlisted: true as const } : {}),
       });
     }
     return out;
   };
 
+  /** The app a session runs in when not its host's own (Oh My Pi), as its latest poll said; undefined for any other or an unknown one. */
+  const runtimeOfSession = (session: string): InboxAgentRuntime | undefined => {
+    const entry = sessions.get(session);
+    return entry ? inboxAgentRuntimeOf(entry.host, entry.plugin?.host) : undefined;
+  };
+
   /**
    * The sessions the Agents section can list (packages/server/inbox-agents-list.ts): every live one, and every one
-   * last heard at or after `since` (the start of today) that has ended. In memory, so a restart forgets the ended.
-   * A launch's permission prompt (`perm:…`) is no session of its own.
+   * last heard at or after `since` (the start of the first day the list keeps, inbox-agents-list.ts
+   * `inboxAgentsEndedSince`) that has ended. In memory, so a restart forgets the ended.
+   * A launch's permission prompt (`perm:…`) is no session of its own, nor an own start's agent (`unlisted`): its
+   * thread's run line is where it shows.
    */
   const agentSessions = (since: number): InboxAgentSession[] => {
     const out: InboxAgentSession[] = [];
     for (const [session, entry] of sessions) {
       const live = isLive(entry);
       const heard = Math.max(entry.lastSeen, mcpSeen.get(session)?.lastSeen ?? 0);
-      if ((!live && heard < since) || isInboxPermissionSession(session)) continue;
+      if ((!live && heard < since) || isInboxPermissionSession(session) || entry.unlisted) continue;
       out.push({
         session,
         host: entry.host,
@@ -903,8 +1182,14 @@ export function createInboxLiveSessions(options: {
         lastSeen: heard,
         live,
         busy: live ? entry.busy : null,
+        blocked: live ? blockedOf(entry) : null,
+        ...(live && entry.inboxOff === true ? { inboxOff: true as const } : {}),
         label: entry.label ?? null,
+        model: live ? entry.model : null,
+        effort: live ? entry.effort : null,
+        context: live ? entry.context : null,
         title: entry.title ?? null,
+        ...runtimeField(entry),
       });
     }
     return out;
@@ -912,14 +1197,15 @@ export function createInboxLiveSessions(options: {
 
   /**
    * What the Agents section reads from the sessions, as one string (`event: deliveries`' `agents`): which are listed,
-   * live, busy or idle, and where they work. Never the time they were last heard, which every poll moves, nor a label:
+   * live, busy or idle, and where they work, and how many times a busy flag or prompt changed (`agentChanges`, so a
+   * change undone between two looks still moves it). Never the time they were last heard, which every poll moves, nor a label:
    * a label's change says `labels` to the windows (which read the list for it).
    */
   const agentsSignature = (since: number): string =>
     agentSessions(since)
       // Which ids its conversation continues: an agent is listed once for them all (inbox-agents-list.ts).
-      .map((entry) => `${entry.session}:${entry.live ? (entry.busy === true ? "b" : "i") : "e"}:${entry.root ?? ""}${entry.live ? continuations.lineOf(entry.session).map((old) => `>${old}`).join("") : ""}`)
-      .join("|") + `#${continuations.signature()}`;
+      .map((entry) => `${entry.session}:${entry.live ? (entry.busy === true ? "b" : entry.busy === false ? "i" : "n") : "e"}${entry.blocked ? `!${entry.blocked}` : ""}:${entry.root ?? ""}:${entry.model ?? ""}:${entry.effort ?? ""}:${entry.context === null ? "" : Math.floor(entry.context / 5)}${entry.live ? continuations.lineOf(entry.session).map((old) => `>${old}`).join("") : ""}`)
+      .join("|") + `#${continuations.signature()}#k${agentChanges}`;
 
   /**
    * The agents that read the Inbox through MCP only, newest first: every
@@ -932,7 +1218,7 @@ export function createInboxLiveSessions(options: {
     const cutoff = now() - INBOX_MCP_AGENT_LISTED_MS;
     const out = new Map<string, InboxMcpAgent & { at: number }>();
     for (const [session, message] of store.latestAgentMessages()) {
-      if (message.wakes === true || message.author.kind !== "agent") continue;
+      if (message.wakes === true || message.author.kind !== "agent" || isInboxPermissionSession(session)) continue;
       const polling = sessions.get(session);
       if (polling && isLive(polling)) continue;
       const at = Date.parse(message.created_at);
@@ -940,7 +1226,7 @@ export function createInboxLiveSessions(options: {
       out.set(session, { session, host: message.author.host ?? null, name: message.author.name ?? null, project_id: message.project_id, last_at: message.created_at, at });
     }
     for (const [session, entry] of mcpSeen) {
-      if (entry.lastSeen < cutoff) continue;
+      if (entry.lastSeen < cutoff || isInboxPermissionSession(session)) continue;
       const polling = sessions.get(session);
       if (polling && isLive(polling)) continue;
       const known = out.get(session);
@@ -1047,7 +1333,15 @@ export function createInboxLiveSessions(options: {
     // A session whose conversation goes on under another id is connected as that one is.
     const stand = standInOf(asked);
     const polls = options.pollsItself?.(asked) ? { polls: true as const } : {};
-    if (!stand) return options.wakeOnlyStatus?.(asked) === "alive" ? { ...wakeOnlyConnection(), ...uncertainOf(asked), ...polls } : null;
+    if (!stand) {
+      if (options.wakeOnlyStatus?.(asked) === "alive") return { ...wakeOnlyConnection(), ...uncertainOf(asked), ...wakeOnlyOff(asked), ...polls };
+      // An agy CLI conversation that has not handed over: its line says what links it (the rule reads only that).
+      const link = options.linkCommandOf?.(asked) ?? null;
+      if (link) return { ...wakeOnlyConnection(), link_command: link };
+      // A session on another linked computer: as its computer last said it (busy, Send now), woken there.
+      const far = options.farConnection?.(asked) ?? null;
+      return far ? { ...wakeOnlyConnection(), busy: far.busy, send_now: far.send_now, ...(far.inbox_off ? { inbox_off: true as const } : {}) } : null;
+    }
     const { session, entry } = stand;
     return {
       ...polls,
@@ -1055,6 +1349,7 @@ export function createInboxLiveSessions(options: {
       idle_since: entry.busy === false && entry.idleSince !== null ? iso(entry.idleSince) : null,
       send_now: entry.sendNow,
       ...(entry.held === true ? { held: true as const } : {}),
+      ...(entry.inboxOff === true ? { inbox_off: true as const } : {}),
       outdated: outdatedOf(entry),
       engine: entry.engine,
       restart_command: restartCommandOf(session, entry),
@@ -1083,11 +1378,17 @@ export function createInboxLiveSessions(options: {
   };
 
   /** The fields a list row's delivery reads (`InboxStore.setDeliveryPresence`): `connectionOf` without its plugin checks. */
-  const deliveryConnectionOf = (session: string): { busy: boolean | null; send_now: boolean; held?: true; polls?: true } | null => {
+  const deliveryConnectionOf = (session: string): { busy: boolean | null; send_now: boolean; held?: true; inbox_off?: true; polls?: true; link_command?: string } | null => {
     const entry = standInOf(session)?.entry;
     const polls = options.pollsItself?.(session) ? { polls: true as const } : {};
-    if (!entry) return options.wakeOnlyStatus?.(session) === "alive" ? { busy: null, send_now: false, ...polls } : null;
-    return { busy: entry.busy, send_now: entry.sendNow, ...(entry.held === true ? { held: true as const } : {}), ...polls };
+    if (!entry) {
+      if (options.wakeOnlyStatus?.(session) === "alive") return { busy: null, send_now: false, ...wakeOnlyOff(session), ...polls };
+      // As `connectionOf`: the row's tooltip is then the thread's link line word for word.
+      const link = options.linkCommandOf?.(session) ?? null;
+      if (link) return { busy: null, send_now: false, link_command: link };
+      return options.farConnection?.(session) ?? null;
+    }
+    return { busy: entry.busy, send_now: entry.sendNow, ...(entry.held === true ? { held: true as const } : {}), ...(entry.inboxOff === true ? { inbox_off: true as const } : {}), ...polls };
   };
 
   /**
@@ -1117,7 +1418,7 @@ export function createInboxLiveSessions(options: {
       if (!recent) continue;
       const clocks = waits.get(id);
       const clocked = clocks ? `w${clocks.size}a${[...clocks.values()].filter((clock) => clock.autoSince !== null).length}` : "";
-      parts.push(`${id}:${isLive(entry) ? 1 : 0}${entry.busy === null ? "n" : entry.busy ? "b" : "i"}${entry.sendNow ? "s" : ""}${entry.held ? "h" : ""}${clocked}`);
+      parts.push(`${id}:${isLive(entry) ? 1 : 0}${entry.busy === null ? "n" : entry.busy ? "b" : "i"}${entry.sendNow ? "s" : ""}${entry.held ? "h" : ""}${entry.inboxOff ? "o" : ""}${clocked}`);
     }
     for (const [id, entry] of mcpSeen) {
       if (t - entry.lastSeen <= INBOX_ASKER_GRACE_MS) parts.push(`m:${id}`);
@@ -1237,9 +1538,11 @@ export function createInboxLiveSessions(options: {
   };
 
   /** A live session's turn state (a launched thread's run line); null when it is not live. */
-  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number } | null => {
+  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number; idleSince: number | null; taken: number; tookId: string | null; tookAt: number | null } | null => {
     const entry = sessions.get(session);
-    return entry && isLive(entry) ? { busy: entry.busy, busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0 } : null;
+    return entry && isLive(entry)
+      ? { busy: entry.busy, busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0, idleSince: entry.busy === false ? entry.idleSince : null, taken: entry.taken ?? 0, tookId: entry.tookId ?? null, tookAt: entry.tookAt ?? null }
+      : null;
   };
 
   /**
@@ -1258,7 +1561,7 @@ export function createInboxLiveSessions(options: {
     return !!entry && entry.host === host && entry.wakeOnly === undefined && entry.holding > 0;
   };
 
-  /** `{ host?, session }` naming a live session in any project, or null when it is not live (compose's Send). */
+  /** `{ host?, session }` naming a live session or its live continuation, in any project (compose's Send). */
   const composeTarget = (to: unknown): { host: string; session: string; root: string | null } | null => {
     if (!to || typeof to !== "object" || Array.isArray(to)) {
       throw new InboxError("validation_error", "to: { host, session } of a live session.", { field: "to" });
@@ -1266,9 +1569,9 @@ export function createInboxLiveSessions(options: {
     const { host, session } = to as Record<string, unknown>;
     if (typeof session !== "string" || !session) throw new InboxError("validation_error", "to.session: the live session to send to.", { field: "to.session" });
     if (host !== undefined && typeof host !== "string") throw new InboxError("validation_error", "to.host: a string.", { field: "to.host" });
-    const entry = sessions.get(session);
-    if (!entry || !isLive(entry) || (host !== undefined && entry.host !== host)) return null;
-    return { host: entry.host, session, root: entry.root };
+    const target = standInOf(session);
+    if (!target || (host !== undefined && target.entry.host !== host)) return null;
+    return { host: target.entry.host, session: target.session, root: target.entry.root };
   };
 
   const answer = (body: unknown, status = 200) =>
@@ -1277,11 +1580,15 @@ export function createInboxLiveSessions(options: {
       headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
     });
 
-  /** The window's routes; null when the path is not one of them. A session carries its `label` here. */
-  const route = async (req: Request, path: string): Promise<Response | null> => {
+  /**
+   * The window's routes; null when the path is not one of them. A session carries its `label` here.
+   * `sentFrom`: where the person wrote a New message, as the server told it from the request (inbox-sent-from.ts).
+   */
+  const route = async (req: Request, path: string, sentFrom: (body: Record<string, unknown>) => InboxSentFrom | null = () => null): Promise<Response | null> => {
     const sessionsMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/sessions$/.exec(path);
     if (sessionsMatch) {
       if (req.method !== "GET") return answer({ error: "Use GET." }, 405);
+      await options.settleVerdicts?.();
       const found = liveFor(sessionsMatch[1]!);
       // Send to another session's rows (issue #2450): the label, absent when the session has none.
       const live = {
@@ -1347,6 +1654,7 @@ export function createInboxLiveSessions(options: {
       body: body.body,
       idempotency_key: body.idempotency_key,
       to: target ? { host: target.host, session: target.session } : null,
+      sent_from: sentFrom(body),
     });
     if (!result.replayed) options.onSent?.(req, body, result.message);
     return answer({ message: result.message, replayed: result.replayed });
@@ -1402,12 +1710,24 @@ export function createInboxLiveSessions(options: {
     return !!entry && entry.wakeOnly === undefined && !isLive(entry);
   };
 
+  /** Where a live session said it lives (its latest poll's place hint); null when it said none or is not live. */
+  const placeOf = (session: string): InboxPlace | null => {
+    const entry = sessions.get(session);
+    return entry && isLive(entry) ? (entry.place ?? null) : null;
+  };
+
+  /** The live sessions that said where they live (a Rex pane): what the delivery watch keeps Rex's read fresh for. */
+  const placedSessions = (): string[] => [...sessions].flatMap(([session, entry]) => (entry.place && isLive(entry) ? [session] : []));
+
   return {
     lastHeardOf,
     endedOf,
     pollStarted,
+    placeOf,
+    placedSessions,
     stateChanged,
     seenWakeOnly,
+    nameWakeOnly,
     pinCloud,
     liveFor,
     askerLive,
@@ -1420,16 +1740,41 @@ export function createInboxLiveSessions(options: {
     /** Every session id `session`'s conversation continues, nearest first. */
     continuesOf: continuations.lineOf,
     stuck,
+    inboxOff: (session: string): boolean => {
+      const entry = standInOf(session)?.entry;
+      if (entry) return isLive(entry) && entry.inboxOff === true;
+      return options.wakeOnlyStatus?.(session) === "alive" && options.sessionOff?.(session) === true;
+    },
+    /** Whether the session's own connection, at its last poll or `state` event, said the Inbox is off, live or not
+     *  (Claude Code's `/plannotator-inbox off` lives only in its process: a chat that sleeps since says nothing). */
+    lastPollSaidOff: (session: string): boolean => {
+      const entry = sessions.get(session);
+      return !!entry && entry.wakeOnly === undefined && entry.inboxOff === true;
+    },
+    markOff,
+    /** Whether the session's own connection, at its last poll, said it takes words it was tagged in; null for a session
+     *  that never polled here (one the Inbox wakes itself). The ghost thread reads it (ghost-thread.ts `setGhostReach`). */
+    takesTags: (session: string): boolean | null => {
+      const entry = sessions.get(session);
+      return entry && entry.wakeOnly === undefined ? entry.tags : null;
+    },
+    keepsOwnOff: (session: string): boolean => {
+      const entry = sessions.get(session);
+      return !!entry && entry.wakeOnly === undefined && entry.pinned !== true && isLive(entry);
+    },
     replyTarget,
     seenOverMcp,
     route,
     allLive,
+    hostPolled,
+    runtimeOfSession,
     agentSessions,
     agentsSignature,
     /** The sessions' clock (ms): "today" for the Agents section is by it. */
     clock: now,
     isSessionLive,
     runStateOf,
+    tookItem,
     pollsNow,
     holdsPollNow,
     composeTarget,

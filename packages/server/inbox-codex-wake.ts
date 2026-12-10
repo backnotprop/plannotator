@@ -76,6 +76,7 @@ import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, is
 import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK_CLOSE, INBOX_DECISION_ASK_OPEN } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "@plannotator/core/inbox-cloud";
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
@@ -330,13 +331,14 @@ const BODY_SLOT = "\u0000PLANNOTATOR_BODY\u0000";
  * The wake text as Codex reads it: `inboxWakeText`, with the tools named as
  * Codex lists them (`send_message`, `read_thread` of the plannotator-inbox
  * MCP server, not the `plannotator_inbox` tool of Plannotator's own
- * connections). The person's words are never touched.
+ * connections). The person's words are never touched; the Inbox's own lines that open a body (`lead`) are worded too.
  */
 export function codexWakeText(command: InboxReplyCommand): string {
   const { body } = inboxWakeCommand(command);
+  const lead = command.moved && typeof command.lead === "string" && command.lead !== "" && body.startsWith(`${command.lead}\n\n`) ? `${command.lead}\n\n` : "";
   // Worded now and held by the host from here (Codex, Qwen, T3 Code): `queued`, so it never says "nothing open".
-  const template = inboxWakeText({ ...command, body: BODY_SLOT }, Date.now(), { queued: true }).split(`${INBOX_TOOL_NAME} `).join("");
-  return template.replace(BODY_SLOT, () => body);
+  const template = inboxWakeText({ ...command, body: `${lead}${BODY_SLOT}` }, Date.now(), { queued: true }).split(`${INBOX_TOOL_NAME} `).join("");
+  return template.replace(BODY_SLOT, () => body.slice(lead.length));
 }
 
 /** The wake text, cut to INBOX_CODEX_MESSAGE_MAX_BYTES with a pointer to the thread when the reply is longer. */
@@ -353,7 +355,9 @@ export function codexQueueMessage(command: InboxReplyCommand): string {
   const body = tail ? whole.slice(0, at) : whole;
   const note = `\n\n[Cut here: the rest is in the Inbox. read_thread with message_id ${command.id} shows it whole.]${tail}`;
   const overhead = Buffer.byteLength(codexWakeText({ ...command, body: note }));
-  const room = Math.max(0, INBOX_CODEX_MESSAGE_MAX_BYTES - overhead - 16);
+  // The person's assistant's passed-on words: cut, then their fence closed before the note (core inbox-assistant-fence.ts).
+  const fenced = hasAssistantRelayFence(body);
+  const room = Math.max(0, INBOX_CODEX_MESSAGE_MAX_BYTES - overhead - 16 - (fenced ? ASSISTANT_RELAY_FENCE_END_ROOM : 0));
   // Cut on a character, never inside one.
   const bytes = Buffer.from(body);
   let cut = body;
@@ -362,7 +366,7 @@ export function codexQueueMessage(command: InboxReplyCommand): string {
     while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
     cut = bytes.subarray(0, end).toString("utf8");
   }
-  return codexWakeText({ ...command, body: `${cut}${note}` });
+  return codexWakeText({ ...command, body: `${fenced ? closeAssistantRelayFence(cut) : cut}${note}` });
 }
 
 export function createInboxCodexWake(options: {
@@ -371,11 +375,12 @@ export function createInboxCodexWake(options: {
   /** The wake command for an item and the session it goes to (the bridge's `replyCommand`). */
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** A launched session's host, asked before `codex queue` (the launch engine's `deliver`): `queue` lets the CLI carry it. */
-  deliver?: (session: string, text: string) => Promise<LaunchDelivery>;
+  deliver?: (session: string, text: string, item: string) => Promise<LaunchDelivery>;
   /** Whether a launch of this Inbox owns the session (its host can take an item with no Codex CLI that queues). */
   launched?: (session: string) => boolean;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off: the server withdraws it). */
   skip?: (item: InboxMessage, session: string) => boolean;
+  hold?: (session: string) => boolean;
   /** A thread T3 Code runs: how its items go into the T3 thread (inbox-t3-local.ts). Without it they wait in the Inbox. */
   t3?: T3Local;
   /** Where to look for a Codex CLI besides PATH. Default: the ChatGPT and Codex apps' own (macOS), never under the test sandbox. */
@@ -566,7 +571,7 @@ export function createInboxCodexWake(options: {
     const flight = { at, session, itemId: id, taken: false };
     inFlight.set(key, flight);
     // A launched session: its host puts it in as a turn now (delivered), or leaves it to `codex queue`.
-    const own = options.deliver ? await options.deliver(session, text).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) })) : "queue";
+    const own = options.deliver ? await options.deliver(session, text, id).catch((error: unknown) => ({ failed: error instanceof Error ? error.message : String(error) })) : "queue";
     if (own === "delivered") {
       inFlight.delete(key);
       retryAt.delete(key);
@@ -798,6 +803,10 @@ export function createInboxCodexWake(options: {
         if (!wakesItem(item, session) || options.skip?.(item, session)) continue;
         const key = `${store.deliveryIdOf(item, session)}.${session}`;
         pendingKeys.add(key);
+        if (options.hold?.(session)) {
+          retryAt.delete(key);
+          continue;
+        }
         if (dead.has(session) || claimed.has(key)) continue;
         work.push({ item, session });
       }
@@ -866,7 +875,8 @@ export function createInboxCodexWake(options: {
   const unsubscribe = store.subscribe((line) => {
     if (line.kind !== "message") return;
     const message = line.record as InboxMessage;
-    if (message.author.kind === "agent") {
+    // An agent's words in a ghost thread (Swarm) are looked at as a person's tags are.
+    if (message.author.kind === "agent" && !store.isGhostSay(message)) {
       // A Codex message that wakes: also a moment to look again (a reply that waited for a Codex CLI to appear).
       if (message.wakes !== true || message.author.host !== INBOX_CODEX_HOST || !message.author.session) return;
       knownSessions().add(message.author.session);

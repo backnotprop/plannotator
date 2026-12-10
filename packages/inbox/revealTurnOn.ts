@@ -7,10 +7,10 @@
  */
 import type { InboxToastModel } from './components/Toast';
 
-export type RevealFeature = 'board' | 'steps' | 'code_review' | 'bro' | 'scheduled_threads';
+export type RevealFeature = 'board' | 'code_review' | 'scheduled_threads' | 'thread_pane';
 
-/** The part of the settings a reveal reads and writes. */
-type FeatureSettings = { [K in RevealFeature]?: { on: boolean } };
+/** The part of the settings a reveal reads and writes: a top-level switch, or Work and decisions' experimental one. */
+type FeatureSettings = { [K in Exclude<RevealFeature, 'thread_pane'>]?: { on: boolean } } & { experimental?: { thread_pane?: { on: boolean; env?: unknown } } };
 
 export interface RevealTurnOnDeps<S extends FeatureSettings> {
   /** The switch's save (`POST /api/inbox/settings`), answering the switch as saved. */
@@ -27,10 +27,9 @@ export interface RevealTurnOnDeps<S extends FeatureSettings> {
 /** The toast's lead when the save fails. */
 const REVEAL_FEATURE_NAMES: Record<RevealFeature, string> = {
   board: 'The Board isn’t on',
-  steps: 'The Checklist isn’t on',
   code_review: 'Code review isn’t on',
-  bro: 'Bro mode isn’t on',
   scheduled_threads: 'Routines aren’t on',
+  thread_pane: 'Work and decisions isn’t on',
 };
 
 /** How long the "isn't on" toast stays. */
@@ -38,7 +37,14 @@ export const REVEAL_TURN_ON_FAILED_MS = 8000;
 
 export function turnOnFromReveal<S extends FeatureSettings>(feature: RevealFeature, close: () => void, deps: RevealTurnOnDeps<S>): Promise<void> {
   close();
-  const put = (value: { on: boolean }) => deps.setSettings((current) => (current ? { ...current, [feature]: value } : current));
+  // Work and decisions' switch is an experimental one (`experimental.thread_pane`, keeping its `env`); the others are top-level.
+  const put = (value: { on: boolean }) =>
+    deps.setSettings((current) => {
+      if (!current) return current;
+      if (feature !== 'thread_pane') return { ...current, [feature]: value };
+      const experimental = current.experimental;
+      return { ...current, experimental: { ...experimental, thread_pane: { ...experimental?.thread_pane, on: value.on } } } as S;
+    });
   put({ on: true });
   return deps.save().then(
     (saved) => put(saved),

@@ -15,11 +15,15 @@ import { GuideSectionSkeleton } from '@plannotator/guide-viewer/GuideSkeleton';
 import { GuideView } from '@plannotator/guide-viewer/GuideView';
 import { ReviewGuideHost } from './ReviewGuideHost';
 import { GuideGlobalCommentPopover } from './GuideGlobalCommentPopover';
-import type { GuideGlobalComments } from '@plannotator/guide-viewer/host';
+import { useGuideProseRenderer } from './GuideProseComments';
+import type { GuideGlobalComment, GuideGlobalComments } from '@plannotator/guide-viewer/host';
+import type { CodeAnnotation } from '@plannotator/ui/types';
+import type { GuideProseComment } from '../../reviewDecision';
 import { GuideExportButton } from './GuideExportButton';
 import { GuideDiffControls, nextGuideCollapseAll, type GuideCollapseAll } from './GuideDiffControls';
-import { filesViewedByTickingSection } from '../../utils/guideReviewedViewed';
+import { filesViewedByTickingSection, sectionsWithAllFilesViewed } from '../../utils/guideReviewedViewed';
 import { resumeFile } from '../../utils/guidesListModel';
+import { useGuideChapterKeys, type GuideChapterStep } from './guide.shortcuts';
 
 interface GuideScreenProps {
   /** Latest completed guide job id (or the demo guide id in standalone mode).
@@ -42,10 +46,13 @@ interface GuideScreenProps {
   /** Mark files viewed, as the per-file Viewed checkbox does (#1786). Called
    *  when ticking a section "Reviewed" completes every chapter of a file. */
   onMarkFilesViewed?: (paths: string[]) => void;
+  /** The current diff's restored Viewed state is ready to use. */
+  viewedReady: boolean;
   /** Commit a global comment (the review's `scope: 'general'` comment, the
-   *  sidebar's "+ Global comment" handler). Absent: the guide shows its global
-   *  comments without the button (a decision is in flight or went). */
-  onAddGlobalComment?: (text: string) => boolean | void;
+   *  sidebar's "+ Global comment" handler); `prose`: one made on words of the
+   *  guide's prose. Absent: the guide shows its global comments without the
+   *  button, and its prose takes no new comment (a decision is in flight or went). */
+  onAddGlobalComment?: (text: string, prose?: GuideProseComment) => boolean | void;
   /** A global comment chosen in the guide's list: the sidebar shows it. */
   onShowGlobalComment?: (id: string) => void;
   /** Where the top bar holds the guide's diff controls (GuideDiffControls).
@@ -54,6 +61,14 @@ interface GuideScreenProps {
   barSlot?: HTMLElement | null;
   /** AI features are off: the landing page lists the saved guides only, with no launch. */
   launchOff?: boolean;
+  /** The guide is kept, hidden, while a file outside the review is shown (Go to Definition): its keys stand aside and
+   *  what it draws holds still, so Back finds it as it was left. */
+  away?: boolean;
+}
+
+/** A `scope: 'general'` comment as the guide's Global comments list shows it, with the quote of one made on its prose. */
+function toGuideGlobalComment(a: CodeAnnotation): GuideGlobalComment {
+  return { id: a.id, text: a.text ?? '', ...(a.guideProse ? { quote: a.guideProse.originalText } : {}) };
 }
 
 /**
@@ -77,9 +92,11 @@ export const GuideScreen: React.FC<GuideScreenProps> = ({
   onOpenSavedGuide,
   launchOff = false,
   onMarkFilesViewed,
+  viewedReady,
   onAddGlobalComment,
   onShowGlobalComment,
   barSlot,
+  away = false,
 }) => {
   const [cancelling, setCancelling] = useState(false);
   // GuideScreen renders inside ReviewStateProvider (ActiveGuide below already
@@ -189,9 +206,11 @@ export const GuideScreen: React.FC<GuideScreenProps> = ({
         onOpenFixedGuide={onOpenFixedGuide}
         onOpenSavedGuide={onOpenSavedGuide}
         onMarkFilesViewed={onMarkFilesViewed}
+        viewedReady={viewedReady}
         onAddGlobalComment={onAddGlobalComment}
         onShowGlobalComment={onShowGlobalComment}
         barSlot={barSlot}
+        away={away}
       />
     );
   }
@@ -238,43 +257,44 @@ function ActiveGuide({
   onOpenFixedGuide,
   onOpenSavedGuide,
   onMarkFilesViewed,
+  viewedReady,
   onAddGlobalComment,
   onShowGlobalComment,
   barSlot,
-}: {
+  away = false,
+}: Pick<
+  GuideScreenProps,
+  'jobs' | 'capabilities' | 'launchJob' | 'onOpenFixedGuide' | 'onOpenSavedGuide' | 'onMarkFilesViewed' | 'viewedReady' | 'onAddGlobalComment' | 'onShowGlobalComment' | 'barSlot' | 'away'
+> & {
   jobId: string;
-  jobs: AgentJobInfo[];
   /** A LATER guide job (different id, newer than `jobId`) that failed or was
    *  killed — surfaced as a slim strip above the still-good guide rather than
    *  silently dropped. Null when nothing newer has failed. */
   failedJob: AgentJobInfo | null;
-  capabilities: AgentCapabilities | null;
-  launchJob: (params: AgentLaunchParams) => Promise<AgentJobInfo | null>;
-  onOpenFixedGuide?: (jobId: string) => void;
-  onOpenSavedGuide?: (jobId: string) => void;
-  onMarkFilesViewed?: (paths: string[]) => void;
-  onAddGlobalComment?: (text: string) => boolean | void;
-  onShowGlobalComment?: (id: string) => void;
-  barSlot?: HTMLElement | null;
 }) {
-  const { guide, loading, error, reviewed, toggleReviewed, retry } = useGuideData(jobId);
+  const { guide, loading, error, reviewed, toggleReviewed, markReviewed, retry } = useGuideData(jobId);
   const [focusedFile, setFocusedFile] = useState<string | null>(null);
   // The top bar's Collapse all: every file card of this guide, not remembered.
   const [collapseAll, setCollapseAll] = useState<GuideCollapseAll | null>(null);
   const state = useReviewState();
+  // J / K: next / previous chapter (GuideView fills the ref while the guide is drawn).
+  const chapterStepRef = useRef<GuideChapterStep | null>(null);
+  useGuideChapterKeys(chapterStepRef, away);
   // Global comments: the review's `scope: 'general'` comments, the same ones
   // the sidebar lists under "Global comments" and the export sends first.
   const [globalAnchor, setGlobalAnchor] = useState<HTMLElement | null>(null);
   const generalAnnotations = useMemo(() => state.allAnnotations.filter((a) => a.scope === 'general'), [state.allAnnotations]);
   const globalComments = useMemo<GuideGlobalComments>(
     () => ({
-      comments: generalAnnotations.map((a) => ({ id: a.id, text: a.text ?? '' })),
+      comments: generalAnnotations.map(toGuideGlobalComment),
       ...(onAddGlobalComment ? { onAdd: setGlobalAnchor } : {}),
       ...(onShowGlobalComment ? { onSelect: onShowGlobalComment } : {}),
       selectedId: state.selectedAnnotationId,
     }),
     [generalAnnotations, onAddGlobalComment, onShowGlobalComment, state.selectedAnnotationId],
   );
+  // Words selected in the overview's or a chapter's text: global comments that carry the quote.
+  const renderProse = useGuideProseRenderer(generalAnnotations, onAddGlobalComment, onShowGlobalComment, state.selectedAnnotationId);
   // Ticking a section "Reviewed" also marks its files viewed (#1786) once every
   // chapter that shows a file is ticked; un-ticking leaves viewed marks alone.
   // See filesViewedByTickingSection for the rule.
@@ -289,6 +309,22 @@ function ActiveGuide({
     },
     [guide, reviewed, filesInDiff, onMarkFilesViewed, toggleReviewed],
   );
+  const fullyViewed = useMemo(
+    () => guide && viewedReady ? sectionsWithAllFilesViewed(guide.sections, filesInDiff, state.viewedFiles) : null,
+    [guide, viewedReady, filesInDiff, state.viewedFiles],
+  );
+  // Only a new completion can re-tick a manually un-ticked section.
+  const previouslyFullyViewed = useRef<ReadonlySet<number>>(new Set());
+  useEffect(() => {
+    if (!fullyViewed) return;
+    const newlyComplete = new Set<number>();
+    for (const index of fullyViewed) {
+      if (!reviewed[index] && !previouslyFullyViewed.current.has(index)) newlyComplete.add(index);
+    }
+    previouslyFullyViewed.current = fullyViewed;
+    // Don't go through the click handler: this never changes file marks.
+    if (newlyComplete.size > 0) markReviewed(newlyComplete);
+  }, [fullyViewed, markReviewed, reviewed]);
   // Shared guide-launch defaults, for the outdated-saved-guide "Regenerate"
   // hint (#1112) — same params GuideEmptyState's Generate button would send.
   // Only an outdated guide offers Regenerate, so only then load the model
@@ -333,13 +369,12 @@ function ActiveGuide({
   // Guide refs can go stale when the diff changes after generation.
   useEffect(() => {
     if (focusedFile !== null || !guide) return;
-    const filePathsInDiff = new Set(state.files.map((f) => f.path));
     const allRefs = guide.sections
       .flatMap((s) => s.diffs)
       .concat((guide.unplacedFiles ?? []).map((file) => ({ file })));
-    const firstResolvable = allRefs.find((ref) => filePathsInDiff.has(ref.file));
+    const firstResolvable = allRefs.find((ref) => filesInDiff.has(ref.file));
     if (firstResolvable) setFocusedFile(firstResolvable.file);
-  }, [guide, focusedFile, state.files]);
+  }, [guide, focusedFile, filesInDiff]);
 
   const resumedRef = useRef(false);
   useEffect(() => {
@@ -452,10 +487,13 @@ function ActiveGuide({
   const model = jobs.find((j) => j.id === jobId)?.model;
 
   return (
-    <div className="w-full">
+    // Each file's box is as tall as its diff (GuideView `fitFileHeights`, as in the Inbox): the page scrolls, not a
+    // box inside it. GuideFileCard holds the reader's place when a box above the view changes height, so the
+    // browser's own scroll anchoring stays out of the guide (it would move the page a second time).
+    <div className="w-full [overflow-anchor:none]">
       {failureStrip}
       {barSlot && createPortal(<GuideDiffControls collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextGuideCollapseAll)} />, barSlot)}
-      <ReviewGuideHost globalComments={globalComments} collapseAll={collapseAll ?? undefined}>
+      <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined} away={away}>
         <GuideView
           guide={guide}
           reviewed={reviewed}
@@ -465,9 +503,12 @@ function ActiveGuide({
           onFocusFile={setFocusedFile}
           onRegenerate={guideLaunch.canLaunch && !regenerating ? handleRegenerate : undefined}
           headerActions={<GuideExportButton jobId={jobId} />}
+          chapterStepRef={chapterStepRef}
+          fitFileHeights
         />
       </ReviewGuideHost>
-      {globalAnchor && onAddGlobalComment && (
+      {/* Not drawn over the file shown while the guide is away; it and its words (its draft) come back with the guide. */}
+      {globalAnchor && onAddGlobalComment && !away && (
         <GuideGlobalCommentPopover
           anchorEl={globalAnchor}
           jobId={jobId}

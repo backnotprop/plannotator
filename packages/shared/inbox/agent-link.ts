@@ -40,19 +40,23 @@ import { isAbsolute, join, resolve } from "node:path";
 import {
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
+  INBOX_CONTINUES_POLL_FIELD,
+  INBOX_PLACE_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
   inboxClaimName,
   INBOX_TAGS_POLL_FIELD,
   INBOX_TOOL_NAME,
   inboxHealthPeeks,
+  inboxPlaceFromEnv,
   inboxSessionThreadsParams,
   inboxSessionThreadsText,
   inboxToolCall,
   inboxResultWithNote,
   inboxToolCallParams,
   inboxToolResultText,
-  inboxToolsWithoutBro,
+  inboxToolsWithStyle,
+  inboxWritingStyleOfConfigText,
   inboxWakeText,
   mcpAnswerOfResponse,
   parseInboxBridgeCommands,
@@ -61,7 +65,15 @@ import {
   type InboxRegistryView,
   type InboxReplyCommand,
   type InboxToolInfo,
+  inboxBlockedField,
+  type InboxBlockedKind,
+  INBOX_OFF_LINE,
+  INBOX_OFF_POLL_FIELD,
+  INBOX_OFF_TOOL_TEXT,
+  inboxOffRefuses,
 } from "./connection";
+import { isInboxTurnedOn } from "./turned-on";
+import { isInboxSessionOff } from "./session-off";
 import { directFetchInit } from "../loopback-proxy";
 
 /** The longest a host's start waits for a running Inbox's `tools/list` (the mod's bound). */
@@ -85,7 +97,7 @@ export const INBOX_STATE_EVERY_TICKS = 5;
 
 /** The first time a call finds no `plannotator` to start the Inbox with. */
 export const INBOX_INSTALL_TEXT =
-  "The Plannotator Inbox is not running, and there is no plannotator command on this machine to start it: install Plannotator (https://plannotator.ai/docs/getting-started/installation/), then call again.";
+  "The Plannotator Inbox is not running, and there is no plannotator command on this machine to start it: install Plannotator from https://plannotator.ai/docs/getting-started/installation/ and then call again.";
 /** Every later call that finds none, in the same session. */
 export const INBOX_STILL_MISSING_TEXT = "The Plannotator Inbox is not running (no plannotator command on PATH).";
 
@@ -194,7 +206,8 @@ export async function discoverInboxTools(
   } catch {
     remembered = null;
   }
-  const tools = inboxToolsWithoutBro(parseInboxToolList(remembered));
+  // Not served now: the writing style this computer's config.json says (on by default), whatever the list was kept with.
+  const tools = inboxToolsWithStyle(parseInboxToolList(remembered), inboxWritingStyleOfConfigText(readText(join(dataDir, "config.json"))));
   return tools.length > 0 ? tools : null;
 }
 
@@ -217,6 +230,8 @@ export interface InboxAgentConnectionOptions {
   tools: readonly InboxToolInfo[];
   /** The command that starts the Inbox. Default: PLANNOTATOR_BIN, else `plannotator` on PATH, else ~/.local/bin/plannotator. */
   command?: string;
+  /** The environment the host started with, where its place is read (`inboxPlaceFromEnv`). Default: process.env. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 
 /** The `plannotator_inbox` tool and the bridge doors, for one host process. */
@@ -238,6 +253,7 @@ export class InboxAgentConnection {
 
   /** A `plannotator_inbox` call from `sessionId`, working in `cwd`; `wakes` when this session's wake runs (replies arrive as turns). */
   async callTool(input: unknown, at: { sessionId: string; cwd: string; wakes?: boolean }): Promise<{ text: string; isError: boolean }> {
+    if (isInboxSessionOff(at.sessionId) && inboxOffRefuses(input)) return { text: INBOX_OFF_TOOL_TEXT, isError: true };
     const call = inboxToolCall(input, this.tools, {
       project_path: at.cwd,
       agent_session: at.sessionId,
@@ -308,6 +324,8 @@ export class InboxAgentConnection {
 
   /** The running Inbox, starting a stopped one detached (no browser) first. */
   async ensureRunning(): Promise<InboxRegistryView | { error: string }> {
+    // Not turned on here (turned-on.ts): nothing is reached or started.
+    if (!isInboxTurnedOn(this.dataDir)) return { error: INBOX_OFF_LINE };
     const known = readRegistry(this.dataDir);
     if (known && (await this.isRunning(known))) return known;
     const started = await this.startInbox();
@@ -318,6 +336,7 @@ export class InboxAgentConnection {
     }
     if (started.exitCode !== 0) {
       const why = started.output.trim() || `exit ${started.exitCode}`;
+      if (why.includes(INBOX_OFF_LINE)) return { error: INBOX_OFF_LINE };
       if (/unknown command/i.test(why)) return { error: "The plannotator on PATH has no Inbox (an older version); update Plannotator." };
       return { error: `The Plannotator Inbox did not start: ${why}` };
     }
@@ -434,7 +453,7 @@ export async function openInboxInBrowser(
     if (/unknown inbox option: --open|unknown command/i.test(why)) return { error: INBOX_OPEN_UPDATE_TEXT };
     return { error: `Could not open the Plannotator Inbox: ${why}` };
   }
-  return { error: "There is no plannotator command on this machine: install Plannotator (https://plannotator.ai/docs/getting-started/installation/)." };
+  return { error: "There is no plannotator command on this machine: install Plannotator from https://plannotator.ai/docs/getting-started/installation/" };
 }
 
 /** An older plannotator answered `/plannotator-inbox` with "Unknown inbox option: --open". */
@@ -490,6 +509,15 @@ export interface InboxWakeTarget {
    */
   label?(): string | null | undefined | Promise<string | null | undefined>;
   /**
+   * The session ids this conversation continues under a new id, nearest first
+   * (Pi: a handed-off session's `parentSession` line), read by the host from
+   * its own records, never by the model. Each poll carries them as
+   * `continues` (INBOX_CONTINUES_POLL_FIELD): while one of them does not poll,
+   * this session is handed what waits for it. Optional: a host without it
+   * sends none.
+   */
+  continues?(): readonly string[];
+  /**
    * The version of Plannotator's plugin or extension this process loaded
    * (Pi: the extension's package.json). Each poll carries it as `plugin:
    * { version }`, so the Inbox can say when the session runs an older one.
@@ -504,6 +532,12 @@ export interface InboxWakeTarget {
    * `plugin`, so the Inbox can say which command loads the newer code.
    */
   plugin?(): InboxLoadedPluginReport | null;
+  /**
+   * The session waits on the person in its own terminal now (blocked.ts): a permission prompt or a question, the kind
+   * only. Asked every tick (keep it cheap: no I/O); a change goes to the Inbox at once as a `state` event, and every
+   * poll repeats it. Null once the prompt is answered or the turn ends. Optional: a host without it never says so.
+   */
+  blocked?(): InboxBlockedKind | null;
 }
 
 /** A poll's `plugin` as Pi, Oh My Pi and OpenCode 2 send it. */
@@ -566,6 +600,11 @@ export class InboxWake {
   private stateCheckedAt = Number.NEGATIVE_INFINITY;
   /** Whether Send now could go in, as last told to the Inbox. */
   private lastSteerable: boolean | null = null;
+  /** What the session waits on in its terminal, as last told to the Inbox (`target.blocked`). */
+  private blocked: InboxBlockedKind | null = null;
+  /** When `blocked` last changed (INBOX_BLOCKED_AT_FIELD): this link's start until the first change. */
+  private blockedAt = Date.now();
+  private off = false;
 
   constructor(
     private readonly connection: InboxAgentConnection,
@@ -649,6 +688,8 @@ export class InboxWake {
       busy = await this.target.isBusy();
       this.noteBusy(busy, asked);
     }
+    this.noteBlocked();
+    this.noteOff();
     this.idleTicks = this.pending.size === 0 || busy !== false ? 0 : this.idleTicks + 1;
     for (const id of [...this.unacked]) await this.acknowledge(id);
     const now = Date.now();
@@ -662,7 +703,7 @@ export class InboxWake {
     const urgent =
       [...this.pending.values()].some((command) => command.now === true && !this.noSteer.has(command.id)) &&
       (this.steerable || busy === false);
-    if (!this.delivering && this.pending.size > 0 && (this.idleTicks >= 2 || urgent)) {
+    if (!this.delivering && !this.off && this.pending.size > 0 && (this.idleTicks >= 2 || urgent)) {
       this.delivering = true;
       // Not awaited: a steer resolves only when the message enters the run, which a long tool call can hold for
       // minutes, and the tick has to go on polling meanwhile, or the session reads as ended (the Claude Code mod's way).
@@ -694,9 +735,51 @@ export class InboxWake {
     this.lastSteerable = steerable;
     if (known && this.leader && !this.disposed) {
       void this.connection
-        .bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "state", busy, idle_since: this.idleSince, [INBOX_SEND_NOW_POLL_FIELD]: steerable })
+        .bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "state", busy, idle_since: this.idleSince, [INBOX_SEND_NOW_POLL_FIELD]: steerable, ...inboxBlockedField(this.blocked, this.blockedAt) })
         .catch(() => null);
     }
+  }
+
+  /**
+   * A prompt came up in the session's terminal, or went (`target.blocked`): the Inbox hears it at once, as a `state`
+   * event carrying the kind (none: cleared). Through `bridge`, which sends nothing while no Inbox exists (no
+   * registry: no request, no file).
+   */
+  private noteBlocked(): void {
+    let blocked: InboxBlockedKind | null = null;
+    try {
+      blocked = this.target.blocked?.() ?? null;
+    } catch {
+      blocked = null;
+    }
+    if (blocked === this.blocked) return;
+    this.blocked = blocked;
+    this.blockedAt = Math.max(Date.now(), this.blockedAt + 1);
+    if (!this.leader || this.disposed) return;
+    void this.connection
+      .bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, {
+        type: "state",
+        ...(this.busy === null ? {} : { busy: this.busy, idle_since: this.idleSince }),
+        [INBOX_SEND_NOW_POLL_FIELD]: this.steerable,
+        ...inboxBlockedField(blocked, this.blockedAt),
+      })
+      .catch(() => null);
+  }
+
+  private noteOff(): void {
+    const off = isInboxSessionOff(this.sessionId);
+    if (off === this.off) return;
+    this.off = off;
+    if (!this.leader || this.disposed) return;
+    void this.connection
+      .bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, {
+        type: "state",
+        ...(this.busy === null ? {} : { busy: this.busy, idle_since: this.idleSince }),
+        [INBOX_SEND_NOW_POLL_FIELD]: this.steerable,
+        [INBOX_OFF_POLL_FIELD]: off,
+        ...inboxBlockedField(this.blocked, this.blockedAt),
+      })
+      .catch(() => null);
   }
 
   /**
@@ -719,6 +802,12 @@ export class InboxWake {
     } catch {
       // It cannot tell now: the last word stands.
     }
+    let continues: readonly string[] = [];
+    try {
+      continues = this.target.continues?.() ?? [];
+    } catch {
+      continues = [];
+    }
     let plugin: InboxLoadedPluginReport | { version: string } | null = null;
     try {
       plugin = this.target.plugin?.() ?? null;
@@ -729,20 +818,28 @@ export class InboxWake {
     } catch {
       plugin = null;
     }
+    const place = inboxPlaceFromEnv(this.connection.options.env ?? process.env);
     const response = await this.connection.bridge(
       INBOX_BRIDGE_POLL_PATH,
       this.sessionId,
       {
         waitMs,
         ...(typeof projectPath === "string" && projectPath ? { project_path: projectPath } : {}),
+        // Where the host lives (a Rex pane's ids): a hint the Inbox checks against Rex before it shows anything.
+        ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
         // The host's title for the session (additive): the To picker's name for it; empty clears it.
         ...(this.target.label ? { label: this.lastLabel } : {}),
+        // The sessions this one continues (a hand-off): their replies come here while they do not poll.
+        ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
         started_at: this.startedAt,
         ...(this.busy === null ? {} : { busy: this.busy, idle_since: this.idleSince }),
         ...(this.steerable ? { [INBOX_SEND_NOW_POLL_FIELD]: true } : {}),
+        // A prompt up in its terminal (blocked.ts): said again on every poll while it lasts.
+        ...inboxBlockedField(this.blocked, this.blockedAt),
         [INBOX_STEER_POLLS_POLL_FIELD]: true,
         // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
         [INBOX_TAGS_POLL_FIELD]: true,
+        [INBOX_OFF_POLL_FIELD]: this.off,
         // What this process loaded (additive): the Inbox says when the session runs an older one.
         ...(plugin?.version ? { plugin } : {}),
       },
@@ -879,6 +976,9 @@ export class InboxWake {
     if (!response) return;
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
     if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.unacked.delete(id);
+    // Recorded: the Inbox hands it out again only once it sends it again (Try again removes its claim), and that may
+    // come while the next poll is held, so no answer without it ever clears it. Its claim keeps it from going in twice.
+    if (response.status === 200) this.settled.delete(id);
   }
 }
 

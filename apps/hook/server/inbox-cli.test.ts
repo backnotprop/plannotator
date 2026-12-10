@@ -30,7 +30,7 @@ import { detachedInboxEnv, inboxThreadRef } from "./inbox-command";
 import { fillInboxToolArguments, inboxCallHostSession, inboxHostSessionFromEnv, inboxQwenShimContext, INBOX_SESSION_HOST_NAMES, runInboxMcpShim } from "./inbox-mcp-shim";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, mustSignalInbox, signalProvenInbox, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, mustSignalInbox, signalProvenInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const roots: string[] = [];
@@ -47,10 +47,17 @@ afterAll(() => {
   removeStubbedHtml(stubs);
 });
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0)) await cleanup();
-  await stopProvenInboxes(started.splice(0), { signal: "SIGKILL" });
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  try {
+    for (const cleanup of cleanups.splice(0)) await cleanup();
+  } finally {
+    await stopProvenInboxes(started.splice(0), { signal: "SIGKILL" });
+    for (const root of roots.splice(0)) {
+      // And any no `track()` read: one the `inbox mcp` shim started before its client failed to connect.
+      await stopInboxesUnder(root);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+}, 30_000);
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis();
 
@@ -71,6 +78,7 @@ interface Sandbox {
 function sandbox(): Sandbox {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-cli-")));
   roots.push(root);
+  stopInboxesUnderWhenGone(root);
   const home = join(root, "home");
   const dataDir = join(home, ".plannotator");
   mkdirSync(home, { recursive: true });
@@ -277,7 +285,8 @@ describe("plannotator inbox mcp (the stdio shim)", () => {
     expect((await inboxStatus(box.dataDir)).state).toBe("running");
     expect(existsSync(box.browserMarker)).toBe(false);
 
-    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([...INBOX_DEFAULT_SERVED_TOOLS].sort());
+    // The CLI's Inbox also serves the guide tool (inbox-command.ts hands it the --help text).
+    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([...INBOX_DEFAULT_SERVED_TOOLS, "inbox_help"].sort());
     const sent = (
       await client.callTool({
         name: "send_message",
@@ -416,6 +425,18 @@ describe("plannotator inbox mcp inside an agent Ask AI started (PLANNOTATOR_ASK_
     const fromPerson = detachedInboxEnv({ PATH: "/bin", PLANNOTATOR_INBOX_TOOL: "0", PLANNOTATOR_AGENT_TOOL: "1" }, "/data");
     expect(fromPerson.PLANNOTATOR_INBOX_TOOL).toBe("0");
     expect(fromPerson.PLANNOTATOR_AGENT_TOOL).toBe("1");
+  });
+
+  test("an Inbox started from a Rex pane does not keep that pane: its background agents would report it as theirs", () => {
+    const pane = { REX_SESSION: "session:11111111-2222-4333-8444-555555555555", REX_BLOCK: "block:11111111-2222-4333-8444-666666666666", REX_SERVER: "/tmp/rex.sock", REX_BIN_DIR: "/Applications/Rex.app/Contents/Resources/bin", TERM_PROGRAM: "rex" };
+    const detached = detachedInboxEnv({ PATH: "/bin", ...pane }, "/data");
+    expect(Object.keys(detached).filter((name) => name.startsWith("REX_") || name === "TERM_PROGRAM")).toEqual([]);
+    expect(detached.PATH).toBe("/bin");
+    // Which Rex server is this computer's stays known, under the Inbox's own name (a socket here; never another computer's address).
+    expect(detached.PLANNOTATOR_INBOX_REX_SERVER).toBe("/tmp/rex.sock");
+    expect(detachedInboxEnv({ PATH: "/bin", REX_SERVER: "https://build.example.ts.net" }, "/data").PLANNOTATOR_INBOX_REX_SERVER).toBeUndefined();
+    // As Rex writes it in a tab on a Mac (a percent-encoded URL): kept as the path it names.
+    expect(detachedInboxEnv({ PATH: "/bin", REX_SERVER: "unix:///Users/ada/Library/Application%20Support/rex/server.sock" }, "/data").PLANNOTATOR_INBOX_REX_SERVER).toBe("/Users/ada/Library/Application Support/rex/server.sock");
   });
 });
 
@@ -1113,15 +1134,15 @@ describe("plannotator inbox --open <thread> (issue #2506)", () => {
     expect(held.length).toBe(1);
   }, 60_000);
 
-  test("refuses an argument that is not a thread, starting nothing", async () => {
+  test("words that are not a thread (what /plannotator-inbox passes on) open the Inbox as bare --open does", async () => {
     const box = sandbox();
-    const result = await cli(box, ["inbox", "--open", "not-a/thread"]);
-    expect(result.code).toBe(1);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("--open");
-    expect(readInboxRegistry(box.dataDir)).toBeNull();
-    expect(existsSync(box.browserMarker)).toBe(false);
-  }, 30_000);
+    const result = await cli(box, ["inbox", "--open", "offline", "then", "tidy"]);
+    track(box);
+    expect(result.code).toBe(0);
+    const registry = readInboxRegistry(box.dataDir)!;
+    expect(result.stdout).toBe(`${registry.url}\n`);
+    expect(await browserOpened(box)).toBe(registry.url);
+  }, 60_000);
 });
 
 describe("uninstall --purge and the Inbox", () => {

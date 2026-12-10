@@ -9,12 +9,24 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { openBrowser as openBrowserImpl } from "./browser";
+import {
+  hasConfiguredPresenter,
+  presentUrl as presentUrlImpl,
+  presenterDebug,
+  trackPresentation,
+  type PresentationKind,
+} from "@plannotator/shared/presenter";
 import { browserNoneReason, resolveBrowserIntent } from "@plannotator/shared/browser-intent";
+import { countToolUsage, USAGE_TOOL_COUNT_PATH } from "@plannotator/shared/usage-report";
+import type { UsageToolGroup } from "@plannotator/core/usage-metrics";
+import { readCappedText } from "./capped-body";
 import { isLocalOnlyAdvertisedUrl } from "@plannotator/shared/advertised-url";
 import { writeUrlQr } from "./qr";
 import { validateImagePath, validateUploadExtension, UPLOAD_DIR } from "./image";
 import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders } from "./draft";
 import { faviconBody, faviconIcoBody } from "@plannotator/shared/favicon";
+import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { customThemesAnswer, pageWithCustomThemes } from "@plannotator/shared/theme-files";
 import { getServerConfig } from "./config";
 import { saveToObsidian, saveToBear, saveToOctarine, saveToNotion } from "./integrations";
 import type { ObsidianConfig, BearConfig, OctarineConfig, NotionConfig, IntegrationResult } from "./integrations";
@@ -23,7 +35,9 @@ import { crossOriginRefusalBody } from "@plannotator/shared/request-origin";
 import { isSameOriginRequest } from "./request-origin-guard";
 import { checkServerSession, serverSessionMismatchBody } from "@plannotator/shared/server-session";
 import { localImageContentType, localImageResponseHeaders } from "@plannotator/shared/local-image";
+import { annotateMediaAnswer } from "@plannotator/shared/html-assets-node";
 import { starAskRoute, starAskService, type StarAskSurface } from "@plannotator/shared/star-ask";
+import { launchSwitchRoute, launchSwitchService } from "@plannotator/shared/launch-switch";
 
 function normalizeDraftGeneration(value: unknown): number | undefined {
   if (typeof value !== "number") return undefined;
@@ -84,6 +98,20 @@ export async function handleImage(req: Request): Promise<Response> {
   } catch {
     return text("Failed to read file", 500);
   }
+}
+
+/**
+ * `/api/annotate-media`: a local Markdown `<video>` beside or below a document
+ * this session served (`servedDocuments`), annotate and plan servers. The
+ * decision is `annotateMediaAnswer` (Pi serves the same answer); another
+ * site's request is refused before any file is looked at.
+ */
+export function handleAnnotateMedia(req: Request, url: URL, servedDocuments: ReadonlySet<string>): Response {
+  if (!isSameOriginRequest(req)) return new Response("Access denied", { status: 403 });
+  const answer = annotateMediaAnswer(url.searchParams.get("path"), url.searchParams.get("base"), servedDocuments, req.headers.get("range"));
+  if (!("headers" in answer)) return new Response("Video unavailable", { status: answer.status });
+  if (!("path" in answer)) return new Response(null, { status: answer.status, headers: answer.headers });
+  return new Response(Bun.file(answer.path).slice(answer.start, answer.end + 1), { status: answer.status, headers: answer.headers });
 }
 
 /** Upload image to temp dir, return path. Used by all 3 servers. */
@@ -234,10 +262,41 @@ export function handleFavicon(pathname = "/favicon.png"): Response {
   });
 }
 
-interface ServerReadyOptions {
+/**
+ * `/plannotator-themes.js`: the person's own themes for the page's first frame
+ * (packages/shared/theme-files.ts). Every page links it in its head; it is
+ * read from the data dir on every load, so a theme added since shows on reload.
+ * With `?syntax=<id>`, that theme's code colours as JSON, which the page asks
+ * for when code first renders in it. Pi's servers answer the same
+ * (apps/pi-extension/server/handlers.ts).
+ */
+/**
+ * The page with the person's themes written in, or no themes tag when they have
+ * none (`pageWithCustomThemes`): the `page` option every server's
+ * `openPackedApp` takes, so a page load asks for no themes script.
+ */
+export function customThemesPage(html: string, dataDir: string = getPlannotatorDataDir()): string {
+  return pageWithCustomThemes(html, dataDir);
+}
+
+export function handleCustomThemesScript(search: URLSearchParams = new URLSearchParams(), dataDir: string = getPlannotatorDataDir()): Response {
+  const answer = customThemesAnswer(dataDir, search);
+  return new Response(answer.body, { status: answer.status, headers: answer.headers });
+}
+
+export interface ServerReadyOptions {
   readyFile?: string;
   skipBrowserOpen?: boolean;
   openBrowser?: typeof openBrowserImpl;
+  /** Test seam for the external presenter (packages/shared/presenter.ts). */
+  presentUrl?: typeof presentUrlImpl;
+  /** What the page shows, sent to an external presenter. Default "plan". */
+  kind?: PresentationKind;
+  /**
+   * Also wait for the browser launcher to exit. For tests that check what the
+   * launch did; a session never waits on its browser.
+   */
+  awaitLaunch?: boolean;
   /**
    * Set false to suppress the stderr line(s) this function writes, while
    * still writing the ready file and opening the browser. For hosts that run
@@ -352,25 +411,58 @@ export async function handleServerReady(
   }
 
   const skipBrowserOpen = options.skipBrowserOpen ?? process.env.PLANNOTATOR_SKIP_BROWSER_OPEN === "1";
-  // PLANNOTATOR_BROWSER=none (or --browser none): open nothing, anywhere, and
-  // say so under the URL instead of reporting a failed launch. A host that
-  // opens the browser itself (skipBrowserOpen) has nothing to explain.
+  // PLANNOTATOR_BROWSER=none (or --browser none) opens nothing, anywhere: no
+  // browser and no external presenter.
   const intent = resolveBrowserIntent(process.env);
-  if (!skipBrowserOpen && intent.kind === "none") {
+  const opensNothing = !skipBrowserOpen && intent.kind === "none";
+
+  // An external presenter (a terminal host's browser pane) goes first when one
+  // is configured, and is the only step a caller waits for (bounded by the
+  // present timeout) so its pane is tracked before a decision can stop the
+  // server. A host that opens the URL itself (skipBrowserOpen) wins over it.
+  // A presenter that fails or times out falls back to the browser below
+  // without a word outside PLANNOTATOR_DEBUG. Without one configured (checked
+  // synchronously) nothing is awaited here: the browser starts in this call.
+  const present = skipBrowserOpen || opensNothing
+    ? undefined
+    : options.presentUrl ?? (hasConfiguredPresenter() ? presentUrlImpl : undefined);
+  if (present) {
+    const presented = await present(url, options.kind ?? "plan");
+    if (presented.opened) {
+      trackPresentation(url, presented.presentation);
+      if (announce) process.stderr.write("\n");
+      return;
+    }
+    if (presented.attempted) {
+      presenterDebug(`External presenter failed; opening the default browser: ${presented.error}`);
+    }
+  }
+
+  // Say why nothing opens under the URL instead of reporting a failed launch.
+  // A host that opens the browser itself (skipBrowserOpen) has nothing to explain.
+  if (opensNothing) {
     if (announce) process.stderr.write(`  ${browserNoneReason(intent)}\n\n`);
     return;
   }
   if (announce) process.stderr.write("\n");
   if (skipBrowserOpen) return;
 
-  const opened = await (options.openBrowser ?? openBrowserImpl)(url, { isRemote, useGlimpse: true });
+  // Started, never waited for (unless a test asks): a launcher that stays in
+  // the foreground (WSL `cmd.exe /c start`, `BROWSER=firefox` with no Firefox
+  // running, a terminal browser) must not hold up the session that awaits
+  // this, nor the decision it prints.
+  const launch = (async () => {
+    const opened = await (options.openBrowser ?? openBrowserImpl)(url, { isRemote, useGlimpse: true });
 
-  // The URL is already out; say the automatic launch failed (headless box,
-  // devcontainer with no display, broken open/xdg-open) so nobody waits on a
-  // tab that never appears. Remote sessions were told what to do above.
-  if (!opened && !isRemote && announce) {
-    process.stderr.write("  Could not open a browser automatically — open the URL above.\n\n");
-  }
+    // The URL is already out; say the automatic launch failed (headless box,
+    // devcontainer with no display, broken open/xdg-open) so nobody waits on a
+    // tab that never appears. Remote sessions were told what to do above.
+    if (!opened && !isRemote && announce) {
+      process.stderr.write("  Could not open a browser automatically — open the URL above.\n\n");
+    }
+  })();
+  if (options.awaitLaunch) await launch;
+  else void launch.catch(() => {});
 }
 
 export interface HandleSaveNotesOptions {
@@ -439,6 +531,30 @@ export async function handleSaveNotes(req: Request, options: HandleSaveNotesOpti
   return Response.json({ ok: true, results });
 }
 
+/** The largest `/api/usage-count` body read: a batch is a few dozen bytes; anything bigger is not read. */
+export const USAGE_COUNT_MAX_BODY_BYTES = 4096;
+
+/**
+ * The annotation toolbar's counts for the anonymous usage totals (packages/shared/usage-report.ts):
+ * `POST /api/usage-count` `{ counts: { "<action>": n } }`, 204. Same origin only (the server's own guard runs first;
+ * this one keeps the route closed wherever it is mounted): another site's POST gets the guard's 403 and counts nothing.
+ * A body is never read past USAGE_COUNT_MAX_BODY_BYTES (with no Content-Length too); over it, nothing counts. Never throws; nothing is awaited but the small body, so a tool
+ * exits as fast as before (the counts are written by countToolUsage's own unawaited flush). Null for any other path.
+ */
+export async function handleUsageCount(req: Request, url: URL, group: UsageToolGroup): Promise<Response | null> {
+  if (url.pathname !== USAGE_TOOL_COUNT_PATH) return null;
+  try {
+    if (req.method !== "POST") return new Response(null, { status: 204 });
+    if (!isSameOriginRequest(req)) return Response.json(crossOriginRefusalBody(), { status: 403 });
+    // Never more than the cap is read, with or without a Content-Length (a chunked body included).
+    const text = await readCappedText(req, USAGE_COUNT_MAX_BODY_BYTES);
+    if (text !== null) countToolUsage(group, JSON.parse(text));
+  } catch {
+    // A count is never worth an error.
+  }
+  return new Response(null, { status: 204 });
+}
+
 /**
  * The "Star the repo" ask on the done screen (packages/shared/star-ask.ts): `POST /api/star-ask/claim` (at load: may
  * it show), `/shown` (at the decision: stamp it, draw it) and `/answer`. Null for any other path. In remote mode the ask
@@ -449,5 +565,18 @@ export async function handleStarAsk(req: Request, url: URL, surface: StarAskSurf
   if (!url.pathname.startsWith("/api/star-ask/")) return null;
   const body = req.method === "POST" ? await req.json().catch(() => ({})) : undefined;
   const answered = await starAskRoute(starAskService(), surface, req.method, url.pathname, body, { remote: options.remote });
+  return answered ? Response.json(answered.body, { status: answered.status }) : null;
+}
+
+/**
+ * The launch switch's one-time dialog (packages/shared/launch-switch.ts): `POST /api/launch-switch/claim` (from the
+ * kept copy only: `{ show: false }` or `{ show: true, campaign, url }`), `/shown` (stamps it shown on this computer,
+ * `{ show }`) and `/answer` (`{ answer: "opened" | "dismissed" }`). Null for any other path. Nothing
+ * here waits on the site: the reader runs in the background (`launchSwitchService().start()` at the server's start).
+ */
+export async function handleLaunchSwitch(req: Request, url: URL): Promise<Response | null> {
+  if (!url.pathname.startsWith("/api/launch-switch/")) return null;
+  const body = req.method === "POST" ? await req.json().catch(() => ({})) : undefined;
+  const answered = launchSwitchRoute(launchSwitchService(), req.method, url.pathname, body);
   return answered ? Response.json(answered.body, { status: answered.status }) : null;
 }

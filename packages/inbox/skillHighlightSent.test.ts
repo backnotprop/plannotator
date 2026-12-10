@@ -26,10 +26,10 @@ function body(html: string): HTMLElement {
 }
 const painted = (el: HTMLElement) => skillReferenceRanges(el, SKILLS).plain.map((r) => r.toString());
 
-test.skipIf(!hasDom)('a sent reply: the words are painted, the answers list and the rest after it are not', () => {
+test.skipIf(!hasDom)('a sent reply: the words are painted, the quiet list and the rest after it are not', () => {
   const el = body(
     '<div><p>Run $readback on it.</p></div>' +
-      '<div data-sent-answers=""><ul><li><span>Q1</span> <span>Use $readback first?</span> <span>Yes, $readback</span></li></ul></div>' +
+      '<div data-sent-feedback=""><ul><li><span>Q1 Use $readback first?</span> <span>Yes, $readback</span></li></ul></div>' +
       '<div data-sent-rest=""><h2>notes.md</h2><blockquote>Quoted $readback</blockquote></div>',
   );
   expect(painted(el)).toEqual(['$readback']);

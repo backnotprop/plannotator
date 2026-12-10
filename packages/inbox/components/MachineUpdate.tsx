@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { INBOX_HOST_NAMES } from '@plannotator/core/inbox-types';
+import { INBOX_HOST_NAMES, inboxAgentRuntimeOf } from '@plannotator/core/inbox-types';
 import { inboxApi, InboxApiError, InboxHeldError, type ComposeSessionsModel, type MachineUpdateDetails, type MachineView } from '../api';
 import { COMPOSE_SESSIONS_REFRESH_MS } from '../compose/useComposeSessions';
 import { Icon } from '../icons';
@@ -126,7 +126,7 @@ export function agentToAsk(model: Partial<ComposeSessionsModel> | null): ThereAg
   );
   const rank = (busy: boolean | null | undefined) => (busy === false ? 0 : busy === true ? 2 : 1);
   const best = [...all].sort((a, b) => rank(a.session.busy) - rank(b.session.busy) || String(b.session.last_seen_at ?? '').localeCompare(String(a.session.last_seen_at ?? '')))[0];
-  return best ? { host: best.session.host, session: best.session.session, name: INBOX_HOST_NAMES[best.session.host] ?? 'An agent', project: best.project } : null;
+  return best ? { host: best.session.host, session: best.session.session, name: INBOX_HOST_NAMES[inboxAgentRuntimeOf(best.session.host, best.session.runtime) ?? best.session.host] ?? 'An agent', project: best.project } : null;
 }
 
 /**

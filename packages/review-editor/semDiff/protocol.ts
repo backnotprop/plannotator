@@ -1,4 +1,4 @@
-import type { SecondOpinionReport, SemanticDiffFold, SemanticDiffOperation } from '@plannotator/sem-jiff';
+import type { SecondOpinionReport, SemanticDiffFold, SemDiffOperation } from '@plannotator/sem-jiff';
 import type { SemDiffAdvert } from '@plannotator/shared/sem-diff-assets';
 
 export interface SemDiffRequest {
@@ -9,11 +9,27 @@ export interface SemDiffRequest {
   oldText: string;
   newText: string;
   opinion?: { rejected: string[] };
+  background?: true;
 }
 
 export type SemDiffReply =
-  | { id: number; ok: true; semanticOperations: SemanticDiffOperation[]; semanticFolds: SemanticDiffFold[]; patch: string; secondOpinion?: SecondOpinionReport }
+  | { id: number; ok: true; semanticOperations: SemDiffOperation[]; semanticFolds: SemanticDiffFold[]; patch: string; secondOpinion?: SecondOpinionReport }
   | { id: number; ok: false; error: string };
+
+export interface SemDiffPromote {
+  promote: number;
+}
+
+export interface SemDiffForget {
+  forget: number[];
+}
+
+export const isSemDiffPool = (worker: unknown): boolean => (worker as { semDiffPool?: unknown } | null)?.semDiffPool === true;
+
+export interface SemDiffDownload {
+  download: 'start' | 'done';
+  language: string;
+}
 
 const ROUTE = '/assets/sem-diff/';
 

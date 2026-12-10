@@ -11,6 +11,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_POLL_PATH, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { inboxViewingLine } from "@plannotator/shared/inbox/uploads";
+import { GHOST_WORDS } from "@plannotator/shared/inbox/ghost-thread";
 import { inboxWakeText as modWakeText } from "../../apps/hook/hooks/mod/inbox-contract";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { agentMessageLine, messageLineText } from "./inbox-mcp-read";
@@ -85,7 +86,7 @@ test("the viewing line in the wake: after the words, under the details line, bef
   const [command] = await poll(server, "ses-a", project);
   const line = `(They sent this while viewing \`b-labels.png\`, from the 8:47 PM message ${sent.message_id}.)`;
   const expected = [
-    `[Thread ${sent.thread_id}: 2 messages, 1 question open, don't re-ask it. Your last message was just now]`,
+    `[Thread ${sent.thread_id}: 2 messages, 1 question open, don't re-ask it; if the reply answers it, use answered_in_reply. If your work changed it (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. Your last message was just now]`,
     "",
     WORDS,
     "",
@@ -114,9 +115,10 @@ test("the agent reads one line naming the file on every route; the body stays th
   const stored = (await (await fetch(`${base(server)}/api/inbox/threads/${sent.thread_id}`)).json()) as { thread: { messages: InboxMessage[] } };
   expect(stored.thread.messages.at(-1)!.body).toBe(WORDS);
 
-  // The delivered turn, on the owner's route: the words, then the line, once, for each client's wake.
+  // The delivered turn, on the owner's route: the words, then the line, once, for each client's wake. The tag made the
+  // thread two agents, so the person's first message to the owner names their ghost thread after them (ghost-thread.ts).
   const [command] = await poll(server, "ses-a", project);
-  expect(command!.body).toBe(`${WORDS}\n\n${line}`);
+  expect(command!.body).toBe(`${WORDS}\n\n${line}\n\n${GHOST_WORDS.hint(sent.thread_id)}`);
   for (const wake of [inboxWakeText(command!), modWakeText(command!), codexQueueMessage(command!)]) expect(count(wake, line)).toBe(1);
   // The tagged route.
   const [tagged] = await poll(server, "ses-b", project, "pi");

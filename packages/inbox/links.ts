@@ -14,7 +14,10 @@
  * no folder (`mock.html`) also matches the one attachment of the message
  * with that name, when only one has it.
  *
- * A local link that names no attachment of the message is drawn as inert
+ * A link to a file another message of the thread attached opens that file's
+ * newest send (`messageAttachmentForLink`); the message's own send comes first.
+ *
+ * A local link that names no attachment of the thread is drawn as inert
  * text titled "Not attached". With Code review on, "Open in" asks the server
  * whether it is a file on this computer (`projectFileOfLink`); nothing else does.
  */
@@ -102,6 +105,19 @@ export function attachmentForLink<T extends LinkableAttachment>(
 }
 
 /**
+ * The file a link in a message opens: one the message attached (the send it speaks of), else the newest send of one
+ * another message of the thread attached (`thread`: artifacts.ts `threadLinkAttachments`), by `attachmentForLink`'s
+ * rules. An agent links a plan it attached earlier instead of attaching it again (#4108).
+ */
+export function messageAttachmentForLink<T extends LinkableAttachment>(
+  href: string,
+  options: { attachments: readonly T[]; thread?: readonly T[]; root: string; base?: string | null },
+): T | null {
+  const { root, base } = options;
+  return attachmentForLink(href, { attachments: options.attachments, root, base }) ?? (options.thread ? attachmentForLink(href, { attachments: options.thread, root, base }) : null);
+}
+
+/**
  * The file a link or a code span names, for its hover and "Open in": the path as the agent wrote it, and the lines
  * (`#L12`, `#L12-L20`, `:12`, `:12-20`, `:12:4`). The server decides where it starts (the message's folder and checkout)
  * and whether it is a file.
@@ -155,6 +171,36 @@ export const NOT_ATTACHED_TITLE = 'Not attached to this message';
 export interface InboxHere {
   origin: string;
   addresses: readonly (string | null | undefined)[];
+}
+
+/** What Settings says of the addresses this Inbox advertises: its own, the tailnet's, the public one agents are handed. */
+type AdvertisedFrom = { url?: string; tailscale?: { url?: string | null } | null; public_url?: string | null } | null;
+
+let advertised: readonly string[] = [];
+const advertisedListeners = new Set<() => void>();
+
+/**
+ * Keep the addresses this Inbox advertises (from Settings) for whatever reads links without Settings in hand (an
+ * agent's thread links, threadRefs/text.ts). Returns `settings`, so App adopts them where it keeps Settings. A change
+ * is told after this turn, never during a render.
+ */
+export function adoptInboxAddresses<T extends AdvertisedFrom>(settings: T): T {
+  const next = [settings?.url, settings?.tailscale?.url, settings?.public_url].filter((address): address is string => !!address);
+  if (next.length !== advertised.length || next.some((address, i) => address !== advertised[i])) {
+    advertised = next;
+    queueMicrotask(() => {
+      for (const listener of advertisedListeners) listener();
+    });
+  }
+  return settings;
+}
+
+/** The addresses this Inbox advertises, as last adopted (stable until they change). */
+export const inboxAddresses = (): readonly string[] => advertised;
+
+export function onInboxAddresses(listener: () => void): () => void {
+  advertisedListeners.add(listener);
+  return () => advertisedListeners.delete(listener);
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);

@@ -9,8 +9,9 @@ import {
 import { inboxApi } from '../api';
 import { tildePath } from '../format';
 import { HostMark, Icon } from '../icons';
-import { AgentRulesSection } from './AgentRules';
+import { AgentRulesSection, mcpWho } from './AgentRules';
 import { Tip } from './Tip';
+import { WritingStyleSection } from './WritingStyleSettings';
 
 /**
  * Settings → Prompts (design of record `.product/approved/inbox-prompts-page/`,
@@ -44,7 +45,8 @@ type Slot = ReminderSlot | 'guide';
 export function promptsSummary(prompts: InboxPromptsSettings): string {
   const rules = prompts.rules;
   const ruled = rules ? rules.shared !== null || INBOX_PROMPT_HOSTS.some((host) => rules.runtimes[host] !== null) : false;
-  return reminderCustom(prompts) || ruled || Boolean(prompts.guide?.text) ? 'Custom' : 'Default';
+  const styled = prompts.writing_style ? prompts.writing_style.text !== prompts.writing_style.default : false;
+  return reminderCustom(prompts) || ruled || Boolean(prompts.guide?.text) || styled ? 'Custom' : 'Default';
 }
 
 function reminderCustom(prompts: InboxPromptsSettings): boolean {
@@ -247,6 +249,11 @@ export function PromptsSection({
             {sharedText}
           </p>
           {!sharedCustom && overShared !== null && overNote(overShared, 'shared')}
+          {sharedCustom && prompts.rules?.mcp && prompts.rules.mcp.reminder_dropped.length > 0 && (
+            <p className="pm-over" data-prompt-over="mcp">
+              Not sent to {mcpWho(prompts.rules.mcp.reminder_dropped)}: it does not fit in the room there.
+            </p>
+          )}
           {sharedCustom && (
             <>
               <button type="button" className="pm-disc" aria-expanded={showDefault} aria-controls={defaultId} onClick={() => setShowDefault((open) => !open)} data-prompt-show-default="">
@@ -344,6 +351,7 @@ export function PromptsSection({
   return (
     <div ref={root} data-prompts-page="">
       {prompts.rules && <AgentRulesSection rules={prompts.rules} onPrompts={onPrompts} />}
+      {prompts.writing_style && <WritingStyleSection style={prompts.writing_style} onPrompts={onPrompts} />}
       <section className={prompts.rules ? 'ib-sgroup' : 'ib-sgroup ib-sgroup-first'} aria-labelledby={`${id}-rem`}>
         <h2 id={`${id}-rem`}>Inbox reminder</h2>
         <p>Sent once, when a session starts.</p>

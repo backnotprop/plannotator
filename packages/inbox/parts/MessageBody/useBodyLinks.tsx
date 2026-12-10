@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
-import { NOT_ATTACHED_TITLE, attachmentDeepLink, attachmentDisplayPath, attachmentForLink, openAttachmentTitle, projectFileOfLink } from '../../links';
+import { NOT_ATTACHED_TITLE, attachmentDeepLink, attachmentDisplayPath, messageAttachmentForLink, openAttachmentTitle, projectFileOfLink } from '../../links';
 import { resolveReplyLink } from '../../replyFileLinks';
 import { OpenInCodeHover } from '../../components/OpenIn';
 import { paintSkillReferences } from '../../skillHighlight';
@@ -10,6 +10,7 @@ import { paintTagReferences, type TagMarkPlace } from '../../tagHighlight';
 import { splitInboxSkillsBlock } from '@plannotator/core/skill-reference-block';
 import type { RefObject } from 'react';
 import { prototypeStart } from '../../prototypes';
+import { threadRefResolution } from '../../threadRefs/ThreadRef';
 import type { MessageBodyProps } from './types';
 import type { OpenFileRefRef } from './useFileRefs';
 
@@ -21,12 +22,13 @@ export function useBodyLinks({
   replyFiles,
   replyFileList,
   projectRoot,
+  threadAttachments,
   openInFiles,
   onOpenAttachment,
   setFallback,
   refsOn,
   openFileRefRef,
-}: Pick<MessageBodyProps, 'message' | 'replyFiles' | 'projectRoot' | 'onOpenAttachment'> & {
+}: Pick<MessageBodyProps, 'message' | 'replyFiles' | 'projectRoot' | 'threadAttachments' | 'onOpenAttachment'> & {
   refsOn: boolean;
   openFileRefRef: OpenFileRefRef;
   openInFiles: boolean;
@@ -56,7 +58,8 @@ export function useBodyLinks({
       onMarks: (next) => setTagMarks((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next)),
     });
   }, [message.id, tagLabels]);
-  // A link to a file this message attached opens it beside the thread; any
+  // A link to a file this message attached opens it beside the thread, else
+  // the newest send of one another message of the thread attached; any
   // other local link is inert text (links.ts). Kept stable across renders,
   // so raw-HTML blocks do not redraw their links on every pick.
   const openRef = useRef(onOpenAttachment);
@@ -65,6 +68,9 @@ export function useBodyLinks({
   openReplyFileRef.current = replyFiles?.onOpen;
   const resolveLocalLink = useCallback<LocalLinkResolver>(
     (href) => {
+      // An agent's link to a thread, marked by useBodyText (threadRefs/): drawn as the thread's chip or card.
+      const threadRef = threadRefResolution(href);
+      if (threadRef) return threadRef;
       // A file the person's reply commented on (its feedback heading), or a drawing it carried.
       const replyLink = replyFileList ? resolveReplyLink(href, replyFileList) : null;
       if (replyLink?.kind === 'file') {
@@ -81,7 +87,7 @@ export function useBodyLinks({
         const src = replyLink.src;
         return { kind: 'open', title: 'Show the drawing', href: src, open: () => setFallback({ src, alt: 'Your drawing' }) };
       }
-      const attachment = attachmentForLink(href, { attachments: message.attachments ?? [], root: projectRoot, base: message.base_path ?? null });
+      const attachment = messageAttachmentForLink(href, { attachments: message.attachments ?? [], thread: threadAttachments, root: projectRoot, base: message.base_path ?? null });
       const named = !attachment && refsOn ? projectFileOfLink(href) : null;
       if (named) {
         // A click opens it beside the thread; with Code review on, its code still shows on hover, with Open in.
@@ -124,7 +130,7 @@ export function useBodyLinks({
         open: () => openRef.current(attachment, attachment.kind === 'html' ? prototypeStart(href) || undefined : undefined),
       };
     },
-    [message.attachments, message.base_path, message.thread_id, message.id, projectRoot, replyFileList, openInFiles, refsOn],
+    [message.attachments, message.base_path, message.thread_id, message.id, projectRoot, threadAttachments, replyFileList, openInFiles, refsOn],
   );
   return { tagLabels, tagHosts, tagLayerRef, tagMarks, resolveLocalLink };
 }

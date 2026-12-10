@@ -6,11 +6,14 @@ import {
   exportReviewFeedback,
   formatCallFlowAnnotationTargets,
   markdownPreviewQuote,
+  guideProseQuote,
   formatConventionalPrefix,
   OUTDATED_ANNOTATION_LABEL,
 } from '../utils/exportFeedback';
 import { useCompactTouchLayout } from '@plannotator/ui/hooks/useIsMobile';
 import { canPostInline } from '@plannotator/ui/utils/codeAnnotationAnchor';
+import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
+import { isContextAnnotation } from '@plannotator/core/external-annotation';
 import {
   Dialog,
   DialogContent,
@@ -124,6 +127,9 @@ function capQuotedCode(code: string): string {
 /** The heading of the review body's section for comments on lines outside the diff. */
 export const OUTSIDE_DIFF_BODY_HEADING = 'Comments outside the diff';
 
+/** A removal (#4797) in the review body, where no ```suggestion block applies. */
+const REMOVAL_NOTE = 'Suggested change: remove these lines.';
+
 function codeFence(code: string): string {
   const longest = Math.max(2, ...(code.match(/`+/g) ?? []).map((run) => run.length));
   const fence = '`'.repeat(longest + 1);
@@ -138,7 +144,7 @@ function codeFence(code: string): string {
  */
 function buildOutsideDiffSection(annotations: CodeAnnotation[], permalink?: ReviewPermalink): string {
   const entries = annotations
-    .filter((a) => a.outsideDiff && (a.scope ?? 'line') === 'line' && (a.text || a.suggestedCode))
+    .filter((a) => a.outsideDiff && (a.scope ?? 'line') === 'line' && (a.text || hasSuggestion(a)))
     .map((a) => {
       // The link opens the head commit: an old side's line number is not that line there, so it goes unlinked and says its side.
       const oldSide = a.side === 'old';
@@ -149,7 +155,10 @@ function buildOutsideDiffSection(annotations: CodeAnnotation[], permalink?: Revi
       // Capped (GitHub refuses a review body over 65,536 characters); the
       // permalink covers the rest.
       const quoted = code ? `\n\n${codeFence(capQuotedCode(code))}` : '';
-      const suggestion = a.suggestedCode ? `\n\nSuggested code:\n${codeFence(a.suggestedCode)}` : '';
+      // The quote above already shows the lines a removal (#4797) takes out.
+      const suggestion = suggestsRemoval(a)
+        ? `\n\n${REMOVAL_NOTE}`
+        : a.suggestedCode ? `\n\nSuggested code:\n${codeFence(a.suggestedCode)}` : '';
       const prefix = formatConventionalPrefix(a.conventionalLabel, a.decorations);
       return `**${where}:** ${prefix}${a.text ?? ''}${quoted}${suggestion}`.trim();
     });
@@ -170,7 +179,10 @@ function buildAnnotationFileComments(
       const ccPrefix = formatConventionalPrefix(ann.conventionalLabel, ann.decorations);
       let body = ccPrefix + (ann.text ?? '');
       body += formatCallFlowAnnotationTargets(ann);
-      if (ann.suggestedCode) {
+      if (suggestsRemoval(ann)) {
+        // An emptied suggestion (#4797): GitHub's own form for "delete these lines".
+        body += '\n\n```suggestion\n```';
+      } else if (ann.suggestedCode) {
         body += `\n\n\`\`\`suggestion\n${ann.suggestedCode}\n\`\`\``;
       }
       const side = (ann.side === 'old' ? 'LEFT' : 'RIGHT') as 'LEFT' | 'RIGHT';
@@ -214,10 +226,13 @@ function buildFileScopedBody(annotations: CodeAnnotation[], withheld: ReadonlySe
     } else if (scope === 'file' && !fileLevel && (a.text || callFlowContext)) {
       parts.push(`**${a.filePath}:** ${a.text ?? ''}${callFlowContext}`.trim());
     } else if (scope === 'general' && (a.text || callFlowContext)) {
-      parts.push(`${a.text ?? ''}${callFlowContext}`.trim());
-    } else if (scope === 'line' && inBody(a, withheld) && (a.text || a.suggestedCode || callFlowContext)) {
+      // A comment on the guide's prose quotes the words it was made on.
+      parts.push(`${guideProseQuote(a.guideProse)}${a.text ?? ''}${callFlowContext}`.trim());
+    } else if (scope === 'line' && inBody(a, withheld) && (a.text || hasSuggestion(a) || callFlowContext)) {
       const lines = a.lineStart === a.lineEnd ? `L${a.lineStart}` : `L${a.lineStart}-L${a.lineEnd}`;
-      const suggestion = a.suggestedCode ? `\n\nSuggested code:\n\`\`\`\n${a.suggestedCode}\n\`\`\`` : '';
+      const suggestion = suggestsRemoval(a)
+        ? `\n\n${REMOVAL_NOTE}${a.anchorText !== undefined ? '' : `\n${codeFence(a.originalCode!)}`}`
+        : a.suggestedCode ? `\n\nSuggested code:\n\`\`\`\n${a.suggestedCode}\n\`\`\`` : '';
       // The code the comment was written on, so the PR reader can find it
       // even though the line numbers no longer point there.
       const commentedOn = a.anchorText !== undefined ? `\n\nCommented on:\n\`\`\`\n${a.anchorText}\n\`\`\`` : '';
@@ -335,9 +350,11 @@ export function buildReviewSubmission(
   const targets: SubmissionTarget[] = [];
   const orphanAnnotations: { reason: 'full-stack' | 'unmapped'; ann: CodeAnnotation }[] = [];
 
-  // Separate postable (layer) from orphaned (full-stack)
+  // Separate postable (layer) from orphaned (full-stack). An outside tool's
+  // context notes are never posted under the reviewer's name (#2588).
   const layerAnnotations: CodeAnnotation[] = [];
   for (const ann of allAnnotations) {
+    if (isContextAnnotation(ann)) continue;
     if (ann.diffScope === 'full-stack') {
       orphanAnnotations.push({ reason: 'full-stack', ann });
     } else {

@@ -18,7 +18,7 @@ const GUIDE = [
   "- Send with the `send_message` tool of the Inbox's MCP server, `plannotator inbox mcp`, with a markdown `body`.",
   "- send_message's result says whether the person's reply arrives in this session by itself. When it does, do not wait or poll for it: end your turn or go on with other work. When it does not, go on with your work and read the thread later with read_thread.",
   "- A decision in the Inbox stays there: when the person writes in the chat, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Ask in the chat only about something new they raised there that needs no pictures or files, or when they ask.",
-  "- Be proactive about Inbox updates and about replying to the person through the Inbox when you think they would want you to. Don't withhold important updates or decisions, and don't batch updates to send later: proactivity is better than procrastination.",
+  "- Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current.",
   "- Never run `plannotator inbox` just to send: send_message starts a stopped Inbox itself, and bare `plannotator inbox` opens the window for the person.",
   "- Before your first send, run `plannotator inbox --help` and read it: every field, the full question syntax, and how to connect the MCP server.",
   "- The `plannotator` skill, where you have it, has more.",
@@ -27,6 +27,14 @@ const GUIDE = [
   "",
   "Tell the user the Inbox's address above in one sentence, with the note under it when there is one (why no browser opened). This command starts no new work and resumes none: do anything else the person asked in the same message, otherwise stop there. For the rest of this session, use the Inbox as above: for a decision the person is not here to make, and to hand over long work you finished.",
 ].join("\n");
+
+const word = process.argv.slice(2).join(" ").trim().toLowerCase();
+if (word === "off" || word === "on") {
+  const turned = runPlannotator(["inbox", word], { timeout: 30_000 });
+  if (turned.error || turned.status !== 0) exitWithFailure(turned, `plannotator inbox ${word}`);
+  process.stdout.write(turned.stdout);
+  process.exit(0);
+}
 
 // The CLI waits up to 20 s for an Inbox it starts; never wait much longer.
 const result = runPlannotator(["inbox", "--open"], { timeout: 30_000 });

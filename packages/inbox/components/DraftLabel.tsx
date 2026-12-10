@@ -4,7 +4,7 @@
  * "Not sent". The row's count slot ("Draft · Your reply, 2 picks"), the soft
  * pill under the reply box ("Draft  Saved 4:43 PM  Discard"), and the
  * thread's foot ("Draft · 2 picks" before Send / Edit draft). Action
- * items waiting for the Send count as "1 done", "1 can't do".
+ * items waiting for the Send count as "1 done", "1 can't do", "1 skipped".
  */
 import { INBOX_DRAFT_BODY_MAX, type InboxRowUnsent } from '@plannotator/core/inbox-types';
 import { shortTime } from '../format';
@@ -13,21 +13,22 @@ import { Icon } from '../icons';
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /** What waits, in words: "Your reply, 2 picks, 1 comment" (`lead`: capitalized). */
-export function unsentWords(unsent: { reply: boolean; picks: number; comments: number; done?: number; cant?: number }, lead = true): string {
+export function unsentWords(unsent: { reply: boolean; picks: number; comments: number; done?: number; cant?: number; skipped?: number }, lead = true): string {
   const parts: string[] = [];
   if (unsent.reply) parts.push('your reply');
   if (unsent.picks > 0) parts.push(plural(unsent.picks, 'pick'));
   // Action items whose Done or Can't do it waits for the Send (approval "inbox-action-items-in-reply").
   if ((unsent.done ?? 0) > 0) parts.push(`${unsent.done} done`);
   if ((unsent.cant ?? 0) > 0) parts.push(`${unsent.cant} can't do`);
+  if ((unsent.skipped ?? 0) > 0) parts.push(`${unsent.skipped} skipped`);
   if (unsent.comments > 0) parts.push(plural(unsent.comments, 'comment'));
   const text = parts.join(', ');
   return lead ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 }
 
 /** A row's `unsent`, as unsentWords takes it. */
-export function rowUnsent(unsent: InboxRowUnsent): { reply: boolean; picks: number; comments: number; done?: number; cant?: number } {
-  return { reply: unsent.reply_at !== null, picks: unsent.picks, comments: unsent.comments, done: unsent.done ?? 0, cant: unsent.cant ?? 0 };
+export function rowUnsent(unsent: InboxRowUnsent): { reply: boolean; picks: number; comments: number; done?: number; cant?: number; skipped?: number } {
+  return { reply: unsent.reply_at !== null, picks: unsent.picks, comments: unsent.comments, done: unsent.done ?? 0, cant: unsent.cant ?? 0, skipped: unsent.skipped ?? 0 };
 }
 
 /**
@@ -126,9 +127,12 @@ export function DraftStamp({
   onDiscard,
   tooLong = false,
   failed = false,
+  disabled = false,
 }: {
   savedAt: string | null;
   onDiscard: () => void;
+  /** A Send is out: Discard does nothing, so it cannot be pressed (as a floater's bin, FloaterBox.tsx). */
+  disabled?: boolean;
   /** The box's words are longer than a draft holds: not saved, said in place of "Saved …". */
   tooLong?: boolean;
   /** The last save of the box's words did not land: "Not saved", in place of "Saved …" (an older save's time). */
@@ -142,7 +146,7 @@ export function DraftStamp({
         {tooLong ? DRAFT_NOT_SAVED_TOO_LONG : failed ? DRAFT_NOT_SAVED_FAILED : `Saved ${shortTime(savedAt!)}`}
       </span>
       {!tooLong && savedAt !== null && (
-        <button type="button" className="ib-draft-discard" data-draft-discard="" onClick={onDiscard}>
+        <button type="button" className="ib-draft-discard" data-draft-discard="" onClick={onDiscard} disabled={disabled}>
           Discard
         </button>
       )}
@@ -166,7 +170,7 @@ export function DraftFootNote({
   onComments,
   commentsOpen = false,
 }: {
-  unsent: { reply: boolean; picks: number; comments: number; done?: number; cant?: number };
+  unsent: { reply: boolean; picks: number; comments: number; done?: number; cant?: number; skipped?: number };
   id?: string;
   onComments?: () => void;
   commentsOpen?: boolean;

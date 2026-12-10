@@ -296,6 +296,7 @@ export async function handleReviewCommand(
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -306,14 +307,20 @@ export async function handleReviewCommand(
     // Approve-time notes are delivered below only when there is a session to
     // prompt into — same per-session gating as the annotate command's advert.
     approvalNotesSupported: Boolean(sessionId),
+    // The decision is delivered below into the command's session, and this
+    // server runs inside OpenCode, so it never outlives it. With no session
+    // nothing could receive it: Send says so and keeps the draft.
+    agentPresence: sessionId ? undefined : () => "no-session" as const,
     htmlContent: reviewHtmlContent,
     diagramEngine: deps.reviewDiagramEngineDir ? diagramEngineSourcesFromDir(deps.reviewDiagramEngineDir) : undefined,
     opencodeClient: client,
-    onReady: (url, isRemote, port) => {
+    onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's
-      // TUI renderer; announceSessionUrl is its visible channel for the URL.
-      handleReviewServerReady(url, isRemote, port, { announce: false });
+      // TUI renderer; announceSessionUrl is its visible channel for the URL,
+      // shown at once, before the wait for an external presenter (if any).
+      const ready = handleReviewServerReady(url, isRemote, port, { announce: false });
       announceSessionUrl(client, "code review", url);
+      await ready;
     },
   });
 
@@ -565,11 +572,13 @@ export async function handleAnnotateCommand(
     approvalNotesSupported: Boolean(sessionId),
     agentCwd,
     htmlContent,
-    onReady: (url, isRemote, port) => {
+    onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's
-      // TUI renderer; announceSessionUrl is its visible channel for the URL.
-      handleAnnotateServerReady(url, isRemote, port, { announce: false });
+      // TUI renderer; announceSessionUrl is its visible channel for the URL,
+      // shown at once, before the wait for an external presenter (if any).
+      const ready = handleAnnotateServerReady(url, isRemote, port, { announce: false });
       announceSessionUrl(client, "annotation UI", url);
+      await ready;
     },
   });
 
@@ -689,11 +698,13 @@ export async function handleAnnotateLastCommand(
     gate,
     approvalNotesSupported: true,
     htmlContent,
-    onReady: (url, isRemote, port) => {
+    onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's
-      // TUI renderer; announceSessionUrl is its visible channel for the URL.
-      handleAnnotateServerReady(url, isRemote, port, { announce: false });
+      // TUI renderer; announceSessionUrl is its visible channel for the URL,
+      // shown at once, before the wait for an external presenter (if any).
+      const ready = handleAnnotateServerReady(url, isRemote, port, { announce: false });
       announceSessionUrl(client, "annotation UI", url);
+      await ready;
     },
   });
 

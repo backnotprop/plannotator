@@ -373,6 +373,24 @@ describe('findSkillReferenceTokens', () => {
   });
 });
 
+describe('findSkillReferenceTokens: namespaced names', () => {
+  const namespaced: SkillCatalogEntry[] = [
+    { name: 'writing', root: 'claude', humanOnly: false },
+    { name: 'writing:writing', root: 'claude', humanOnly: false },
+    { name: 'review', root: 'claude', humanOnly: false },
+    { name: 'slack:search', root: 'codex', humanOnly: false },
+  ];
+  const cases: { name: string; text: string; want: string }[] = [
+    { name: 'the namespaced entry wins over the bare name', text: 'run /writing:writing now', want: 'writing:writing' },
+    { name: 'a trailing colon is punctuation', text: 'try /review: it', want: 'review' },
+    { name: 'a dollar reference resolves', text: 'use $slack:search', want: 'slack:search' },
+  ];
+  test.each(cases)('$name', ({ text, want }) => {
+    const tokens = findSkillReferenceTokens(text, namespaced);
+    expect(tokens.map((t) => t.entry.name)).toEqual([want]);
+  });
+});
+
 describe('skillReferenceExportBlock', () => {
   test('default (no registered catalog) emits nothing — pre-feature output is unchanged', () => {
     expect(skillReferenceExportBlock('/write-better')).toBe('');

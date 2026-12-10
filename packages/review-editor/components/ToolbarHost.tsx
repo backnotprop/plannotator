@@ -1,4 +1,5 @@
-import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo } from 'react';
+import { LineFeedbackToolsContext } from './LineFeedbackTools';
+import React, { useContext, forwardRef, useCallback, useEffect, useImperativeHandle, useMemo } from 'react';
 import type {
   CodeAnnotation,
   CodeAnnotationType,
@@ -56,7 +57,7 @@ interface ToolbarHostProps {
   aiHistoryMessages?: AIChatEntry[];
   /** Selected lines can only be asked about (no comments): the toolbar is the Ask box. */
   askOnly?: boolean;
-  /** A host's choices before the comment box (Comment · Ask · Show me). Absent: the comment box opens at once. */
+  /** A host's choices before the comment box (Comment · Ask). Absent: the comment box opens at once. */
   selectionActions?: DiffSelectionActions;
 }
 
@@ -137,16 +138,22 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
     toolbar.handleCancel();
   }, [toolbar.handleCancel, toolbar.setShowCommentModal]);
   const handleEditSuggestion = useCallback(() => {
-    if (!toolbar.suggestedCode && toolbar.selectedOriginalCode) {
+    // Opening a suggestion here opens it as the inline box does, so emptying it
+    // means removing the lines (#4797). Prefilled only when first opened: a
+    // removal reopened stays empty.
+    if (!toolbar.showSuggestedCode && !toolbar.suggestedCode && toolbar.selectedOriginalCode) {
       toolbar.setSuggestedCode(toolbar.selectedOriginalCode);
     }
+    toolbar.setShowSuggestedCode(true);
     toolbar.setShowCommentModal(false);
     toolbar.setShowCodeModal(true);
   }, [
     toolbar.selectedOriginalCode,
     toolbar.setShowCodeModal,
     toolbar.setShowCommentModal,
+    toolbar.setShowSuggestedCode,
     toolbar.setSuggestedCode,
+    toolbar.showSuggestedCode,
     toolbar.suggestedCode,
   ]);
   const handleExpandedAskAI = useCallback((question: string) => {
@@ -165,7 +172,10 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
     return formatLineRange(toolbarState.range.start, toolbarState.range.end);
   }, [toolbar.editingAnnotationId, toolbar.toolbarState]);
 
-  const canSubmitAnnotation = toolbar.commentText.trim().length > 0 || toolbar.suggestedCode.trim().length > 0;
+  const feedbackTools = useContext(LineFeedbackToolsContext);
+  const target = toolbar.toolbarState?.range;
+  const fieldKey = feedbackTools && target ? JSON.stringify([filePath, target.side, target.start, target.end, toolbar.editingAnnotationId]) : undefined;
+  const canSubmitAnnotation = toolbar.canSubmit;
 
   const takeSelection = useCallback(
     (act: ((selection: { filePath: string; lineStart: number; lineEnd: number; side: 'old' | 'new' }) => void) | undefined) => {
@@ -183,15 +193,9 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
         toolbarRef={toolbar.toolbarRef}
         position={toolbar.toolbarState.position}
         range={toolbar.toolbarState.range}
-        // A picture is of the code as it is now: Show me only when both ends are on the new side (added or unchanged lines).
-        actions={
-          toolbar.toolbarState.range.side === 'deletions' || (toolbar.toolbarState.range.endSide ?? toolbar.toolbarState.range.side) === 'deletions'
-            ? { ...selectionActions, onShowMe: undefined }
-            : selectionActions
-        }
+        actions={selectionActions}
         onComment={toolbar.chooseComment}
         onAsk={() => takeSelection(selectionActions.onAsk)}
-        onShowMe={() => takeSelection(selectionActions.onShowMe)}
       />
     );
   }
@@ -200,6 +204,7 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
     <>
       {toolbar.toolbarState && !toolbar.showCodeModal && (askOnly || !toolbar.showCommentModal) && (
         <AnnotationToolbar
+          voiceTarget={fieldKey ?? undefined}
           toolbarState={toolbar.toolbarState}
           toolbarRef={toolbar.toolbarRef}
           commentText={toolbar.commentText}
@@ -234,6 +239,7 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
 
       {toolbar.toolbarState && toolbar.showCommentModal && !askOnly && (
         <ExpandedCommentDialog
+          voiceTarget={fieldKey ?? undefined}
           title={expandedCommentTitle}
           commentText={toolbar.commentText}
           setCommentText={toolbar.setCommentText}
@@ -247,7 +253,7 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
           autoFocus={!toolbar.expandedComposerRequired}
           collapsible={!toolbar.expandedComposerRequired}
           onEditSuggestion={toolbar.expandedComposerRequired ? handleEditSuggestion : undefined}
-          hasSuggestedCode={toolbar.suggestedCode.trim().length > 0}
+          hasSuggestedCode={toolbar.suggestedCode.trim().length > 0 || toolbar.removingLines}
         />
       )}
 

@@ -4,7 +4,7 @@
  *
  * Against the compiled binary (build it first, see inbox.spec.ts), in a scratch Inbox:
  *  - every write held unanswered: keys typed in "Other…", a pick, Send (busy at once, the words kept) and Mark read
- *    (the ⋯ menu offers Move back at once) all draw within a few frames;
+ *    (the ⋯ menu offers Mark unread at once) all draw within a few frames;
  *  - budgets, counted from the requests the page makes: 60 keys in "Other…" make at most 2 requests and no list or
  *    drafts read; clicking through five threads whose reads are slow reads only the last (the others given up), and
  *    going back to one of them draws it before its read answers; one Send reads the thread no more than once after
@@ -22,6 +22,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { isWindowHousekeeping } from './window-housekeeping';
 import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
@@ -113,8 +114,9 @@ test('every write held unanswered: typing, a pick, Send and Mark read still draw
   // The open's own reads (the look, the list after it, the pane's parts) finish first.
   await page.waitForTimeout(3000);
   const requests: Request[] = [];
-  // What typing can cause: a save, a read of the list, the drafts or the thread (the 5 s sessions poll is the pane's own).
-  page.on('request', (r) => api(r) && !/\/sessions(\?|$)/.test(new URL(r.url()).pathname) && requests.push(r));
+  // What typing can cause: a save, a read of the list, the drafts or the thread (the 5 s sessions poll is the pane's own,
+  // and the window's housekeeping, window-housekeeping.ts, is the window's: its usage batch goes 5 s after the open).
+  page.on('request', (r) => api(r) && !/\/sessions(\?|$)/.test(new URL(r.url()).pathname) && !isWindowHousekeeping(new URL(r.url()).pathname) && requests.push(r));
 
   // 60 keys in "Other…": every key drawn, at most two requests, no list or drafts read.
   const other = card(page, T[0]!, 0).locator('textarea[aria-label^="Other answer"]');
@@ -150,7 +152,8 @@ test('every write held unanswered: typing, a pick, Send and Mark read still draw
   await more.click();
   await page.locator('[data-thread-menu] [data-thread-read-item]').click();
   await more.click();
-  await expect(page.locator('[data-thread-menu] [data-thread-move-back-item]')).toBeVisible({ timeout: 1000 });
+  await expect(page.locator('[data-thread-menu] [data-thread-unread-item]')).toBeVisible({ timeout: 1000 });
+  await expect(page.locator('[data-thread-menu] [data-thread-read-item]')).toHaveCount(0);
   await expect.poll(() => held.some((r) => r.url().endsWith(`/threads/${T[1]}/read`))).toBe(true);
   await context.close();
 });
@@ -227,7 +230,6 @@ test('a Mark read the Inbox refuses puts the row back and shows its own error', 
   await expect(page.locator('.ib-tlead', { hasText: 'The disk is full.' })).toBeVisible();
   await more.click();
   await expect(page.locator('[data-thread-menu] [data-thread-read-item]')).toBeVisible();
-  await expect(page.locator('[data-thread-menu] [data-thread-move-back-item]')).toHaveCount(0);
   await context.close();
 });
 

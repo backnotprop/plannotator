@@ -30,6 +30,11 @@ import { __setMermaidRuntimeLoaderForTests, setMermaidRuntime } from '../utils/m
 import { parseMarkdownToBlocks } from '../utils/parser';
 import { DiagramAnchorClaims, DiagramAnchorClaimsContext } from './diagram/anchorClaims';
 import { MermaidBlock } from './MermaidBlock';
+import { WHEEL_LATCH_MS } from './imageZoom';
+import { drawMermaidFencesWithMermaid } from '../test-setup/mermaidEngine';
+
+// A stand-in Mermaid runtime draws here; Pele is DiagramBlock.engine.test.tsx's.
+drawMermaidFencesWithMermaid();
 
 const hasDom = typeof document !== 'undefined';
 const FIXTURES = join(import.meta.dir, '..', 'test-setup', 'fixtures', 'diagrams');
@@ -321,5 +326,80 @@ describe.if(hasDom)('DiagramBlock: comments that name no diagram block', () => {
     });
     await waitFor(() => expect(document.querySelector('[data-diagram-popout] [data-diagram-canvas]')).not.toBeNull());
     expect(document.querySelector('[data-diagram-popout] [data-diagram-canvas]')!.classList.contains('touch-none')).toBe(true);
+  });
+
+  test('a plain wheel over the inline diagram scrolls the page; a sideways swipe pans it; Ctrl/Cmd+wheel and a pinch zoom it; the popout pans on a plain wheel', async () => {
+    // What regresses: six wheel notches over an inline diagram scrolled the
+    // page 0 px and shrank the diagram to a strip.
+    const wheel = (target: Element, init: WheelEventInit): WheelEvent => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 10, clientY: 10, ...init });
+      // happy-dom's WheelEvent is a UIEvent; a browser's is a MouseEvent and
+      // carries the modifier keys.
+      for (const key of ['ctrlKey', 'metaKey'] as const) {
+        if (event[key] !== Boolean(init[key])) Object.defineProperty(event, key, { value: Boolean(init[key]) });
+      }
+      target.dispatchEvent(event);
+      return event;
+    };
+    const scaleOf = (scope: ParentNode): string => /scale\(([^)]+)\)/.exec(scope.querySelector<HTMLElement>('[data-diagram-svg]')!.style.transform)?.[1] ?? '';
+    const xOf = (scope: ParentNode): number => Number(/translate\(([-\d.e]+)px/.exec(scope.querySelector<HTMLElement>('[data-diagram-svg]')!.style.transform)?.[1]);
+    const block = fence();
+    await mount(<MermaidBlock block={block} annotations={[]} onAddAnnotation={noop} />);
+    await waitFor(() => expect(host!.querySelector('[data-diagram-expand]')).not.toBeNull());
+    const inline = host!.querySelector('[data-diagram-canvas]')!;
+    const before = scaleOf(host!);
+    for (let i = 0; i < 6; i += 1) {
+      let event: WheelEvent | null = null;
+      await act(async () => {
+        event = wheel(inline, { deltaY: 100 });
+      });
+      expect(event!.defaultPrevented).toBe(false);
+    }
+    expect(scaleOf(host!)).toBe(before);
+    expect(inline.getAttribute('aria-label')).not.toMatch(/wheel/i);
+    // A sideways two-finger swipe is the drawing's: it pans, and the page does not go back a page. It starts at once,
+    // while the page scroll above still holds the wheel: a few clearly sideways events take the wheel over.
+    {
+      const start = performance.now();
+      const x = xOf(host!);
+      const events: WheelEvent[] = [];
+      await act(async () => {
+        for (let i = 0; i < 6; i += 1) events.push(wheel(inline, { deltaX: 15, deltaY: 4 }));
+      });
+      expect(performance.now() - start).toBeLessThan(WHEEL_LATCH_MS);
+      const prevented = events.filter((event) => event.defaultPrevented).length;
+      // From the first event it takes over, every one is the drawing's.
+      expect(prevented).toBeGreaterThanOrEqual(4);
+      expect(events.slice(events.length - prevented).every((event) => event.defaultPrevented)).toBe(true);
+      expect(xOf(host!)).toBeCloseTo(x - 15 * prevented, 5);
+      expect(scaleOf(host!)).toBe(before);
+    }
+    // A trackpad pinch arrives as a wheel with ctrlKey; Cmd+wheel on a Mac.
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+      const was = scaleOf(host!);
+      let event: WheelEvent | null = null;
+      await act(async () => {
+        event = wheel(inline, { deltaY: -100, ...mod });
+      });
+      expect(event!.defaultPrevented).toBe(true);
+      expect(Number(scaleOf(host!))).toBeGreaterThan(Number(was));
+    }
+
+    await act(async () => {
+      host!.querySelector<HTMLButtonElement>('[data-diagram-expand]')!.click();
+    });
+    await waitFor(() => expect(document.querySelector('[data-diagram-popout] [data-diagram-canvas]')).not.toBeNull());
+    const popout = document.querySelector('[data-diagram-popout]')!;
+    await waitFor(() => expect(popout.querySelector('[id$="-flowchart-D-1"]')).not.toBeNull());
+    // In the popout, which owns the screen, a plain wheel (a two-finger scroll) pans; it no longer zooms.
+    const popoutBefore = scaleOf(popout);
+    const popoutX = xOf(popout);
+    let event: WheelEvent | null = null;
+    await act(async () => {
+      event = wheel(popout.querySelector('[data-diagram-canvas]')!, { deltaX: 30, deltaY: 100 });
+    });
+    expect(event!.defaultPrevented).toBe(true);
+    expect(scaleOf(popout)).toBe(popoutBefore);
+    expect(xOf(popout)).toBeCloseTo(popoutX - 30, 5);
   });
 });

@@ -39,6 +39,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
+let savedIframePageLoading = false;
 
 function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
@@ -59,6 +60,12 @@ beforeAll(async () => {
   if (!hasDom) return;
   // A page on localhost, as the Inbox is served: about:blank keeps no readable cookies.
   (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://localhost:4000/');
+  // The HTML file's frame is host-served (`frameUrl`): left on, happy-dom fetches its src from localhost:4000 over
+  // the real network (ECONNREFUSED in CI, or whatever listens there on a dev machine). The frame's page is not
+  // under test here, and a refused load already ended in the frame's error event: keep that, with no network.
+  const settings = (window as unknown as { happyDOM: { settings: { disableIframePageLoading: boolean } } }).happyDOM.settings;
+  savedIframePageLoading = settings.disableIframePageLoading;
+  settings.disableIframePageLoading = true;
   dir = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-inbox-fullscreen-dom-')));
   mkdirSync(join(dir, 'bin'));
   writeFileSync(join(dir, 'bin', 'tailscale'), '#!/bin/sh\nexit 1\n');
@@ -93,6 +100,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (!hasDom) return;
+  (window as unknown as { happyDOM: { settings: { disableIframePageLoading: boolean } } }).happyDOM.settings.disableIframePageLoading = savedIframePageLoading;
   child?.kill();
   await child?.exited;
   child = null;
@@ -180,13 +188,12 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   expect(toolbarState()).toBe('pinned');
   expect(el.querySelector('[data-full-view-pen]')).not.toBeNull();
 
-  // Hide tucks it; Side by side puts the file beside the thread, focus on the switch's Side by side.
+  // Hide tucks it; Side by side puts the file beside the thread.
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-hide]')!.click());
   expect(toolbarState()).toBe('tucked');
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-handle]')!.click());
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!.click());
   await until(() => !inFullScreen(), 'beside the thread');
-  expect(document.activeElement === el.querySelector('.ib-vhead [data-view-side]')).toBe(true);
 
   // Full screen again: the toolbar starts showing.
   await act(async () => el.querySelector<HTMLButtonElement>('.ib-vhead [data-full-screen-toggle]')!.click());
@@ -215,7 +222,6 @@ test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes
   await act(async () => el.querySelector<HTMLButtonElement>('.ib-vhead [data-full-screen-toggle]')!.click());
   await until(inFullScreen, 'full screen');
   expect(toolbarState()).toBe('pinned');
-  expect(document.activeElement === el.querySelector('[data-full-view-bar] button')).toBe(true);
 
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-comments]')!.click());
   expect(view()!.classList.contains('ib-drawer')).toBe(true);

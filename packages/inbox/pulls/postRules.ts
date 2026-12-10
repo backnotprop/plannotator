@@ -16,7 +16,8 @@ export { resolvePlatformDecisionAction } from '../../review-editor/reviewDecisio
  * but not this, so the correction counts as new: it has not gone, and the follow-up offers it.
  */
 export function postedSignature(c: CodeAnnotation): string {
-  return JSON.stringify([c.id, c.text ?? '', c.suggestedCode ?? '', c.conventionalLabel ?? '', c.decorations ?? [], c.filePath, c.lineStart, c.lineEnd, c.side, c.scope ?? 'line']);
+  // A removal ('', #4797) reads apart from no suggestion; every other signature is as before.
+  return JSON.stringify([c.id, c.text ?? '', c.suggestedCode === '' ? [''] : c.suggestedCode ?? '',c.conventionalLabel ?? '', c.decorations ?? [], c.filePath, c.lineStart, c.lineEnd, c.side, c.scope ?? 'line']);
 }
 
 /**

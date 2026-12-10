@@ -54,6 +54,8 @@ export const SESSION_ASK_ERROR_CODES = {
   gone: 'session_gone',
   /** The person typed into the session while it answered: a note under the partial answer, not an error. */
   takenOver: 'session_taken_over',
+  /** The panel's own: a busy answer settled by picking another provider (never asked). */
+  notSent: 'not_sent',
 } as const;
 
 export function isSessionBridgeProvider(provider: Pick<AIProviderOption, 'name' | 'sessionBridge'> | null | undefined): boolean {
@@ -61,9 +63,9 @@ export function isSessionBridgeProvider(provider: Pick<AIProviderOption, 'name' 
 }
 
 /**
- * The "Ask this session" provider, whatever its status. A server that has one
- * offers nothing else (the session that opened Plannotator is the only thing
- * Ask AI talks to), so when it is present it is the selection.
+ * The "Ask this session" provider, whatever its status. When present it is the
+ * default selection; the server may list separate providers beside it, which
+ * only code review's Ask AI offers as a per-review choice (#4693).
  */
 export function findSessionBridge(providers: AIProviderOption[]): AIProviderOption | null {
   return providers.find(isSessionBridgeProvider) ?? null;
@@ -195,10 +197,11 @@ export function resolveAIProviderSelection(options: {
   const byId = (id: string | null | undefined) =>
     id ? providers.find(provider => provider.id === id) ?? null : null;
 
-  // "Ask this session" is the only choice when the server offers it, even when
+  // "Ask this session" is the selection when the server offers it, even when
   // the session is busy, blocked or gone: a saved pick never routes a question
   // anywhere else (and is not rewritten, so it still applies to sessions with
-  // no bridge). Without a bridge this is the previous order.
+  // no bridge). Only a pick made on the page moves off it (code review's
+  // per-review choice). Without a bridge this is the previous order.
   const sessionBridge = findSessionBridge(providers);
   const provider =
     sessionBridge ??

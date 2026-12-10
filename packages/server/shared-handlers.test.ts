@@ -1,15 +1,18 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   handleFavicon,
   handleSaveNotes,
   handleServerReady,
+  handleUsageCount,
   SESSION_READY_LINE_PREFIX,
+  USAGE_COUNT_MAX_BODY_BYTES,
   writeServerReadyMetadata,
 } from "./shared-handlers";
 import { saveConfig } from "./config";
+import { dismissPresentation } from "@plannotator/shared/presenter";
 import { FACE_FAVICON_PNG_BYTES, FAVICON_ICO_BYTES, FAVICON_PNG_BYTES, YELLOW_FAVICON_ICO_BYTES, YELLOW_FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
 
 function saveNotesRequest(body: unknown): Request {
@@ -198,6 +201,14 @@ describe("SESSION_READY_LINE_PREFIX", () => {
 });
 
 describe("handleServerReady", () => {
+  // A presenter set in the contributor's shell (a Herdr pane) would open real
+  // panes from every call below that has no presentUrl seam: the root preload
+  // (tests/setup/feedback-archive-off.ts) turns it off.
+  test("no external presenter from the shell reaches these tests", () => {
+    expect(process.env.PLANNOTATOR_PRESENTER).toBe("");
+    expect(process.env.HERDR_ENV).toBeUndefined();
+  });
+
   test("does not open a browser when host-plugin mode handles it", async () => {
     let opened = false;
     await captureStreams(async () => {
@@ -212,6 +223,78 @@ describe("handleServerReady", () => {
     expect(opened).toBe(false);
   });
 
+  test("uses an external presenter before the browser, and the server's stop dismisses it", async () => {
+    let opened = false;
+    let dismissed = 0;
+    let presentedAs: unknown[] = [];
+    const url = "http://localhost:12346";
+
+    const { stderr } = await captureStreams(async () => {
+      await handleServerReady(url, false, 12346, {
+        kind: "review",
+        presentUrl: async (presentedUrl, kind) => {
+          presentedAs = [presentedUrl, kind];
+          return {
+            attempted: true,
+            opened: true,
+            presentation: {
+              handle: { paneId: "pane-1" },
+              dismiss: async () => {
+                dismissed += 1;
+                return { ok: true };
+              },
+            },
+          };
+        },
+        openBrowser: async () => {
+          opened = true;
+          return true;
+        },
+      });
+    });
+
+    expect(opened).toBe(false);
+    expect(presentedAs).toEqual([url, "review"]);
+    // The ready line is still printed, once, and nothing else.
+    expect(stderr).toBe(`\n  Plannotator session ready: ${url}\n\n`);
+    expect(await dismissPresentation(url)).toEqual({ ok: true });
+    expect(dismissed).toBe(1);
+  });
+
+  test("falls back to the browser without a word when the presenter fails", async () => {
+    let opened = "";
+    const { stderr } = await captureStreams(async () => {
+      await handleServerReady("http://localhost:12347", false, 12347, {
+        presentUrl: async () => ({
+          attempted: true,
+          opened: false,
+          error: "presenter unavailable",
+        }),
+        openBrowser: async (u: string) => {
+          opened = u;
+          return true;
+        },
+        awaitLaunch: true,
+      });
+    });
+    expect(opened).toBe("http://localhost:12347");
+    expect(stderr).not.toContain("presenter");
+  });
+
+  test("a host that opens the URL itself skips the presenter too", async () => {
+    let presented = false;
+    await captureStreams(async () => {
+      await handleServerReady("http://localhost:12348", false, 12348, {
+        skipBrowserOpen: true,
+        presentUrl: async () => {
+          presented = true;
+          return { attempted: false, opened: false };
+        },
+      });
+    });
+    expect(presented).toBe(false);
+  });
+
   // Regression (#1134): a local session whose browser opened fine printed no
   // URL, so a closed tab left neither the person nor the agent a way back.
   test("prints the ready line for a local session whose browser opens", async () => {
@@ -222,6 +305,7 @@ describe("handleServerReady", () => {
           opened = u;
           return true;
         },
+        awaitLaunch: true,
       });
     });
     expect(stderr).toBe("\n  Plannotator session ready: http://localhost:3000\n\n");
@@ -251,6 +335,83 @@ describe("handleServerReady", () => {
     expectSingleReadyLine(seenAtLaunch, "http://localhost:3100");
   });
 
+  // A launcher that stays in the foreground (WSL `cmd.exe /c start`, Firefox
+  // not yet running) must not hold up the session: the hook awaits this before
+  // it waits for the decision, so a blocked return would block the decision.
+  // Real launcher (a script that sleeps), no presenter: unset, or set empty.
+  describe.skipIf(process.platform === "win32")("a launcher that does not exit", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "plannotator-ready-launch-"));
+    afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+    function script(name: string, body: string): string {
+      const path = join(scratch, name);
+      writeFileSync(path, `#!/bin/sh\n${body}\n`);
+      chmodSync(path, 0o755);
+      return path;
+    }
+
+    async function waitFor(path: string): Promise<boolean> {
+      for (let i = 0; i < 100 && !existsSync(path); i++) await Bun.sleep(30);
+      return existsSync(path);
+    }
+
+    async function withEnv<T>(values: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
+      const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+      for (const [key, value] of Object.entries(values)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      try {
+        return await fn();
+      } finally {
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    }
+
+    test.each([
+      ["unset", undefined],
+      ["set empty", ""],
+    ])("with no presenter (%s), returns at once while the launcher runs", async (label, presenter) => {
+      const started = join(scratch, `started-${label.replace(" ", "-")}`);
+      const launcher = script(`launcher-${label.replace(" ", "-")}`, `: > "${started}"\nsleep 3`);
+      const elapsed = await withEnv(
+        { PLANNOTATOR_BROWSER: launcher, PLANNOTATOR_PRESENTER: presenter },
+        async () => {
+          const began = Date.now();
+          await captureStreams(() => handleServerReady("http://localhost:3200", false, 3200));
+          return Date.now() - began;
+        },
+      );
+      expect(elapsed).toBeLessThan(1_000);
+      // It did start the launcher, as before.
+      expect(await waitFor(started)).toBe(true);
+    }, 10_000);
+
+    test("with a presenter that takes 2 s, waits for the presenter only", async () => {
+      const started = join(scratch, "started-after-presenter");
+      const launcher = script("launcher-after-presenter", `: > "${started}"\nsleep 4`);
+      // Fails after 2 s, so the session falls back to the (hanging) launcher.
+      const presenter = script(
+        "slow-presenter",
+        `cat > /dev/null\nsleep 2\nprintf '%s\\n' '{"protocol":1,"ok":false,"error":{"code":"slow","message":"gave up"}}'`,
+      );
+      const elapsed = await withEnv(
+        { PLANNOTATOR_BROWSER: launcher, PLANNOTATOR_PRESENTER: presenter },
+        async () => {
+          const began = Date.now();
+          await captureStreams(() => handleServerReady("http://localhost:3300", false, 3300));
+          return Date.now() - began;
+        },
+      );
+      expect(elapsed).toBeGreaterThanOrEqual(1_800);
+      expect(elapsed).toBeLessThan(3_500);
+      expect(await waitFor(started)).toBe(true);
+    }, 15_000);
+  });
+
   // Regression: a remote session must surface a reachable URL regardless of
   // URL sharing; the forwarding advice is its own line under it.
   test("prints the URL once for a remote session, with the forwarding line under it", async () => {
@@ -269,6 +430,7 @@ describe("handleServerReady", () => {
     const { stderr } = await captureStreams(async () => {
       await handleServerReady("http://localhost:4000", false, 4000, {
         openBrowser: async () => false,
+        awaitLaunch: true,
       });
     });
     expectSingleReadyLine(stderr, "http://localhost:4000");
@@ -319,16 +481,24 @@ describe("handleServerReady", () => {
     // no-browser-guard: sentinel under test (in process; the opener is a stub that records)
     process.env.PLANNOTATOR_BROWSER = "none";
     let called = false;
+    let presented = false;
     try {
       const { stdout, stderr } = await captureStreams(async () => {
         await handleServerReady("http://localhost:6000", isRemote as boolean, 6000, {
+          // "none" opens nothing for every caller: no external presenter either.
+          presentUrl: async () => {
+            presented = true;
+            return { attempted: false, opened: false };
+          },
           openBrowser: async () => {
             called = true;
             return true;
           },
+          awaitLaunch: true,
         });
       });
       expect(called).toBe(false);
+      expect(presented).toBe(false);
       expect(stdout).toBe("");
       expect(stderr).toBe(
         "\n  Plannotator session ready: http://localhost:6000\n" +
@@ -373,6 +543,7 @@ describe("handleServerReady", () => {
             opened = u;
             return true;
           },
+          awaitLaunch: true,
         });
       });
       expect(stdout).toBe("");
@@ -395,6 +566,7 @@ describe("handleServerReady", () => {
     const { stdout, stderr } = await captureStreams(async () => {
       await handleServerReady("http://localhost:7000", isRemote as boolean, 7000, {
         openBrowser: async () => browserOpens as boolean,
+        awaitLaunch: true,
         ...(options as object),
       });
     });
@@ -477,5 +649,50 @@ describe("handleFavicon", () => {
     expect(handleFavicon().headers.get("cache-control")).toBe("no-cache");
     saveConfig({ favicon: "totman" });
     expect(handleFavicon().headers.get("cache-control")).toBe("no-cache");
+  });
+});
+
+describe("handleUsageCount (the toolbar's usage counts)", () => {
+  const URL_ = "http://127.0.0.1:4321/api/usage-count";
+  /** A POST whose body records whether the handler read it. */
+  function countRequest(headers: Record<string, string>, text = JSON.stringify({ counts: { comment: 1 } })) {
+    const seen = { read: false };
+    const body = new ReadableStream({
+      pull(controller) {
+        seen.read = true;
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    }, { highWaterMark: 0 });
+    const req = new Request(URL_, { method: "POST", headers: { "content-type": "application/json", ...headers }, body, duplex: "half" } as RequestInit);
+    return { req, seen };
+  }
+
+  test("another site's POST is refused (403) before its body is read", async () => {
+    const { req, seen } = countRequest({ origin: "https://evil.example", "sec-fetch-site": "cross-site" });
+    const res = await handleUsageCount(req, new URL(URL_), "plan");
+    expect(res!.status).toBe(403);
+    expect(seen.read).toBe(false);
+  });
+
+  test("the page's own POST is read and answered 204; a body over the cap is not read; junk never throws", async () => {
+    const own = countRequest({ origin: "http://127.0.0.1:4321", "sec-fetch-site": "same-origin" });
+    expect((await handleUsageCount(own.req, new URL(URL_), "plan"))!.status).toBe(204);
+    expect(own.seen.read).toBe(true);
+    const big = countRequest({ "content-length": String(USAGE_COUNT_MAX_BODY_BYTES + 1) }, "x".repeat(USAGE_COUNT_MAX_BODY_BYTES + 1));
+    expect((await handleUsageCount(big.req, new URL(URL_), "review"))!.status).toBe(204);
+    expect(big.seen.read).toBe(false);
+    const junk = countRequest({}, "{not json");
+    expect((await handleUsageCount(junk.req, new URL(URL_), "annotate"))!.status).toBe(204);
+    expect(await handleUsageCount(new Request("http://127.0.0.1:4321/api/other", { method: "POST" }), new URL("http://127.0.0.1:4321/api/other"), "plan")).toBeNull();
+  });
+
+  test("a body with no Content-Length (chunked) is read only up to the cap, then refused: an endless one is never held whole", async () => {
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({ pull: (c) => void (pulled++, c.enqueue(new Uint8Array(1024).fill(32))) }, { highWaterMark: 0 });
+    const req = new Request(URL_, { method: "POST", headers: { "content-type": "application/json", origin: "http://127.0.0.1:4321", "sec-fetch-site": "same-origin" }, body: endless, duplex: "half" } as RequestInit);
+    req.headers.delete("content-length");
+    expect((await handleUsageCount(req, new URL(URL_), "plan"))!.status).toBe(204);
+    expect(pulled).toBeLessThanOrEqual(Math.ceil(USAGE_COUNT_MAX_BODY_BYTES / 1024) + 2);
   });
 });

@@ -3,8 +3,11 @@
 // this folder (bunfig.toml pathIgnorePatterns). The logic is covered by the
 // bun tests beside the sources in hooks/mod/.
 import { describe, expect, mock, test, tier } from 'claude-code/testing'
-import { inboxReminderText } from '../hooks/mod/inbox-contract'
+import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_OFF_POLL_FIELD, INBOX_OFF_TOOL_TEXT, INBOX_ON_AGENT_TEXT, inboxReminderText } from '../hooks/mod/inbox-contract'
 import { CLAUDE_CODE_VERSION } from './engine-under-test'
+// Staged here from apps/hook-run/hooks/register.ts by scripts/test-claude-code-mod.sh: the companion plugin.
+import { register as companionRegister } from './plannotator-run-register'
+import { inboxOffState } from '../hooks/mod/inbox-off-state'
 
 tier('user')
 
@@ -13,6 +16,8 @@ const SESSION = { surface: 'terminal', isInteractive: true, cwd: '/work' } as co
 /** What the engine names a plugin's registered tool (the mock answers with this). */
 const TOOL_PREFIX = 'mcp__plugin_plannotator_tools__'
 const TOOL = `${TOOL_PREFIX}plannotator`
+/** The Inbox's gate (packages/shared/inbox/turned-on.ts): the person's own `plannotator inbox` writes it. */
+const TURNED_ON = '/home/me/.plannotator/inbox/turned-on'
 
 /** The world beneath the mod: a session, a file map, and a CLI that comes up at once. */
 function world(
@@ -38,9 +43,16 @@ function world(
     /** Holds every `$.tool.register` until it settles; `onRegister` runs as each one arrives. */
     toolRegistered?: Promise<void>
     onRegister?: (name: string) => void
+    /** The person never ran `plannotator inbox` here: no `inbox/turned-on` mark (by default there is one). */
+    noMark?: boolean
   } = {},
 ) {
   const files = options.files ?? new Map<string, string>()
+  if (!options.noMark && !files.has(TURNED_ON)) files.set(TURNED_ON, '{"on":true,"by":"command"}')
+  const offState = inboxOffState()
+  offState.off = false
+  offState.owed = null
+  offState.told.clear()
   const runs: string[][] = []
   const submits: string[] = []
   const logs: string[] = []
@@ -615,7 +627,7 @@ describe('register', () => {
       const answer = (value: unknown) => ({ status: 200, ok: true, headers: {}, text: JSON.stringify(value) })
       if (e.url === 'http://127.0.0.1:5150/mcp' && body?.method === 'tools/list') return { status: 200, ok: true, headers: {}, text: `event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools } })}\n\n` }
       if (e.url === 'http://127.0.0.1:5150/mcp' && body?.method === 'tools/call') {
-        return answer({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'Sent to the Plannotator Inbox (thread msg_1).' }], structuredContent: { thread_id: 'msg_1' } } })
+        return answer({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'Sent to the Plannotator Inbox, thread msg_1: http://localhost:5150/#thread=msg_1\nThe person\'s reply arrives in this session.' }], structuredContent: { thread_id: 'msg_1' } } })
       }
       if (e.url === 'http://127.0.0.1:5150/api/inbox/health') return answer({ ok: true, app: 'plannotator-inbox', serverSession: 'srv-1', peek: true })
       if (e.url.startsWith('http://127.0.0.1:5150/api/inbox/bridge/')) return answer(bridge(e.url.slice('http://127.0.0.1:5150'.length), body))
@@ -633,11 +645,34 @@ describe('register', () => {
 
     expect(w.tools.map((t) => t.name)).toEqual(['plannotator_inbox', 'plannotator'])
     const registered = w.tools.find((t) => t.name === 'plannotator_inbox')
-    // Every action a real Inbox offers, in the contract's order (INBOX_TOOL_ACTIONS).
-    expect(registered?.inputSchema.properties.action.enum).toEqual(['send_message', 'read_thread', 'search', 'resolve_message', 'snooze_thread', 'thread_pulls', 'submit_guide', 'get_guide_brief'])
+    // Every action a real Inbox offers, in the contract's order (INBOX_TOOL_ACTIONS); `steps` is every agent's (2026-12-04).
+    expect(registered?.inputSchema.properties.action.enum).toEqual(['send_message', 'read_thread', 'search', 'resolve_message', 'snooze_thread', 'rename_thread', 'thread_pulls', 'submit_guide', 'get_guide_brief', 'steps'])
     expect(calls).toEqual([])
-    expect([...w.files.keys()].filter((path) => path.includes('/inbox'))).toEqual([])
+    expect([...w.files.keys()].filter((path) => path.includes('/inbox') && path !== TURNED_ON)).toEqual([])
     expect(w.runs.filter((argv) => argv.includes('inbox'))).toEqual([])
+  })
+
+  // The Inbox is off until the person runs it (inbox-turned-on.ts): no tool, no reminder, nothing asked or started.
+  test('the person never ran plannotator inbox here: no plannotator_inbox, no reminder, nothing run', async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { fetch: inbox(TOOLS, calls), noMark: true })
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+
+    expect(w.tools.map((t) => t.name)).toEqual(['plannotator'])
+    expect(w.contexts).toEqual([null])
+    expect(calls).toEqual([])
+    expect(w.runs.filter((argv) => argv.includes('inbox'))).toEqual([])
+    expect(w.files.has(TURNED_ON)).toBe(false)
+  })
+
+  // An Inbox that ran before the mark, or that an older plannotator started (it writes no mark): on, written once.
+  test('an Inbox ran here with no mark (inbox.json from before, or an older plannotator): plannotator_inbox, and the mark written on', async ($: any, on: any) => {
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, []), noMark: true })
+    await $.session.start(SESSION)
+
+    expect(w.tools.map((t) => t.name)).toEqual(['plannotator_inbox', 'plannotator'])
+    expect(JSON.parse(w.files.get(TURNED_ON)!)).toMatchObject({ on: true, by: 'update-existing' })
   })
 
   test('the first plannotator_inbox call with no Inbox yet starts one with plannotator inbox --background', async ($: any, on: any) => {
@@ -778,6 +813,117 @@ describe('register', () => {
     expect(w.store.has('inboxReminderContextWorks')).toBe(false)
     // The record a resume reads: this session's first prompt had the reminder.
     expect(Object.keys(w.store.get('inboxReminderSessions') as object)).toEqual(['session-1'])
+  })
+
+  test('/plannotator-inbox off, then a compaction: the compact hook prints the off sentence, sends are refused, polls say off; on lifts it', async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls) })
+    on('session.compact', () => ({ messages: SUMMARY_ROWS }))
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+
+    const off = await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    expect(off.text).toBe(INBOX_OFF_NOTICE)
+    expect(off.context).toEqual([INBOX_OFF_AGENT_TEXT])
+    await $.session.compact({ trigger: 'auto', messages: SUMMARY_ROWS })
+    expect(w.env.get('PLANNOTATOR_INBOX_REMINDER')).toBe(INBOX_OFF_AGENT_TEXT)
+    await $.prompt.submit({ text: 'Go on.' })
+    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).deny).toBe(INBOX_OFF_TOOL_TEXT)
+    await w.clock.advance(3_000)
+    expect(calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll')).at(-1)?.body[INBOX_OFF_POLL_FIELD]).toBe(true)
+
+    const back = await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+    expect(back.context).toEqual([INBOX_ON_AGENT_TEXT])
+    expect(w.env.get('PLANNOTATOR_INBOX_REMINDER')).toBe(REMINDER)
+    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).result).toContain('Sent to the Plannotator Inbox')
+  })
+
+  test('off, then /clear, then on: the next prompt is briefed as a fresh conversation would be', async ($: any, on: any) => {
+    let sessionId = 'session-1'
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, []), sessionId: () => sessionId })
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    sessionId = 'session-2'
+    await $.prompt.submit({ text: 'Something else.' })
+    await $.prompt.submit({ text: 'And more.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+    await $.prompt.submit({ text: 'Back to it.' })
+    await $.prompt.submit({ text: 'Go on.' })
+    expect(w.contexts).toEqual([[REMINDER], [INBOX_OFF_AGENT_TEXT], null, [REMINDER], null])
+  })
+
+  test('off typed while a turn runs, then /clear: the new conversation gets the off sentence once', async ($: any, on: any) => {
+    let sessionId = 'session-1'
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, []), sessionId: () => sessionId })
+    on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+    on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.turn.start({ text: 'Refactor the handler.', turnId: 'turn-1' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    await $.turn.complete({ turnId: 'turn-1', ...firstTurn })
+    sessionId = 'session-2'
+    await $.prompt.submit({ text: 'Something else.' })
+    await $.prompt.submit({ text: 'And more.' })
+    expect(w.contexts.slice(1)).toEqual([[INBOX_OFF_AGENT_TEXT], null])
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+  })
+
+  test('the reminder switched off: the off sentence after /clear and an owed on sentence still go in', async ($: any, on: any) => {
+    const files = withRegistry()
+    files.set('/home/me/.plannotator/config.json', JSON.stringify({ inboxReminder: { 'claude-code': false } }))
+    let sessionId = 'session-1'
+    const w = world(on, { files, fetch: inbox(TOOLS, []), sessionId: () => sessionId })
+    on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+    on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    sessionId = 'session-2'
+    await $.prompt.submit({ text: 'Something else.' })
+    await $.turn.start({ text: 'Go on.', turnId: 'turn-2' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+    await $.turn.complete({ turnId: 'turn-2', ...firstTurn })
+    await $.prompt.submit({ text: 'And the tests.' })
+    expect(w.contexts).toEqual([null, [INBOX_OFF_AGENT_TEXT], [INBOX_ON_AGENT_TEXT]])
+  })
+
+  test('/plannotator-inbox off survives /clear in the same process; on clears it', async ($: any, on: any) => {
+    let sessionId = 'session-1'
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls), sessionId: () => sessionId })
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+
+    sessionId = 'session-2'
+    await $.prompt.submit({ text: 'Something else.' })
+    expect(w.contexts.at(-1)).toEqual([INBOX_OFF_AGENT_TEXT])
+    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).deny).toBe(INBOX_OFF_TOOL_TEXT)
+    await w.clock.advance(3_000)
+    expect(calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll') && c.body.session === 'session-2').at(-1)?.body[INBOX_OFF_POLL_FIELD]).toBe(true)
+
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).result).toContain('Sent to the Plannotator Inbox')
+    await w.clock.advance(3_000)
+    expect(calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll')).at(-1)?.body[INBOX_OFF_POLL_FIELD]).toBe(false)
+  })
+
+  test('/plannotator-inbox on typed while a turn runs: the next prompt carries the on sentence once', async ($: any, on: any) => {
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, []) })
+    on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+    on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+    await $.session.start(SESSION)
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    await $.turn.start({ text: 'Go on.', turnId: 'turn-2' })
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+    await $.turn.complete({ turnId: 'turn-2', ...firstTurn })
+
+    await $.prompt.submit({ text: 'And the tests.' })
+    await $.prompt.submit({ text: 'Go on.' })
+    expect(w.contexts.slice(-2)).toEqual([[INBOX_ON_AGENT_TEXT], null])
   })
 
   test('a guarded machine: the same, the reminder once per conversation, again after /clear, and the plain reminder for the compact hook', { plugins: [GUARD] }, async ($: any, on: any) => {
@@ -1314,6 +1460,31 @@ describe('register', () => {
     expect(second?.body.params._meta).toEqual({ 'ai.plannotator/inbox-wakes': true })
   })
 
+  // #4443. A project_path is checked with `$.fs.stat`, never a process (Claude Code's guard refuses an argv that
+  // repeats a call's text). The stat answered here has no `realPath`, as on an engine that does not know `resolve`:
+  // the folder still goes through as named, and an engine that will not look is never reported as a missing folder.
+  test('an agent-named project_path is checked in the engine: a folder goes through, a refused stat is not "missing"', async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), fetch: inbox(TOOLS, calls) })
+    let refuse = false
+    on('fs.stat', ($: any, e: any) => {
+      if (refuse) return { deny: 'not allowed' }
+      return String(e.path).replace(/\\/g, '/').endsWith('/work/api') ? { value: { kind: 'dir', size: 64, mtimeMs: 1, isLink: false } } : { value: { kind: 'file', size: 1, mtimeMs: 1, isLink: false } }
+    })
+    await $.session.start(SESSION)
+
+    const answer = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?', project_path: '/work/api' })
+    expect(answer.deny).toBeUndefined()
+    const sent = calls.find((c) => c.body?.method === 'tools/call')
+    expect(sent?.body.params.arguments.project_path).toBe('/work/api')
+    expect(w.runs.some((argv) => argv.includes('/work/api'))).toBe(false)
+
+    refuse = true
+    const refused = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?', project_path: '/work/api' })
+    expect(refused.deny).toContain('could not check project_path /work/api')
+    expect(refused.deny).not.toContain('is not an existing folder')
+  })
+
   test("the person's Send arrives as one plugin turn: the stable header, the fixed line, the reply verbatim, then acknowledged", async ($: any, on: any) => {
     const calls: { url: string; body: any }[] = []
     let delivered = false
@@ -1338,6 +1509,119 @@ describe('register', () => {
     for (let second = 0; second < 10; second++) await w.clock.advance(1_000)
     expect(w.submits).toHaveLength(1)
   })
+
+  // --- The Claude desktop app's Code tab (#3239): a headless session plus the reply wake ---
+  //
+  // The desktop app runs a Code tab's Claude Code through the Agent SDK (not interactive, no surface at start) with
+  // CLAUDE_CODE_ENTRYPOINT=claude-desktop (claude-desktop-3p with a third-party provider). Before #3239 it was
+  // sorted headless: its first send went unmarked ("Saved for Claude Code…") and a reply went in only once the
+  // self-heal armed the Inbox tick, about 60 s after the session started.
+  const SDK_SESSION = { ...SESSION, surface: null, isInteractive: false }
+  const REPLY = { type: 'reply', id: 'msg_reply', thread_id: 'msg_1', reply_to: 'msg_1', subject: 'Ship it?', body: 'Yes, after the freeze.', url: 'http://localhost:5150/#thread=msg_1' }
+  /** An Inbox whose reply to the session's message is posted when `post()` is called, and handed out until delivered. */
+  function replyAfter(calls: { url: string; body: any }[]) {
+    const state = { posted: false, delivered: false }
+    const fetch = inbox(TOOLS, calls, (path, body) => {
+      if (path === '/api/inbox/bridge/event' && body.type === 'delivered' && body.id === REPLY.id) state.delivered = true
+      return path === '/api/inbox/bridge/poll' ? { commands: state.posted && !state.delivered ? [REPLY] : [] } : { ok: true }
+    })
+    return { state, fetch }
+  }
+  const sendsOf = (calls: { url: string; body: any }[]) => calls.filter((c) => c.body?.method === 'tools/call')
+  const pollsOf = (calls: { url: string; body: any }[]) => calls.filter((c) => c.url.endsWith('/api/inbox/bridge/poll'))
+
+  for (const entrypoint of ['claude-desktop', 'claude-desktop-3p']) {
+    test(`the desktop app's Code tab (${entrypoint}): plannotator_inbox alone, the first send marked to wake, and a reply posted seconds later arrives at once as one plugin turn`, async ($: any, on: any) => {
+      const calls: { url: string; body: any }[] = []
+      const inboxNow = replyAfter(calls)
+      const w = world(on, { files: withRegistry(), env: { CLAUDE_CODE_ENTRYPOINT: entrypoint }, fetch: inboxNow.fetch })
+      await $.session.start(SDK_SESSION)
+
+      // No `plannotator` tool and no slash commands: as before #3239.
+      expect(w.tools.map((t) => t.name)).toEqual(['plannotator_inbox'])
+      expect(w.registered).toEqual([])
+
+      const answer = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })
+      expect(answer.result).toContain('Sent to the Plannotator Inbox')
+      // The mark the Inbox stores as the message's `wakes`: the send tool then says the reply arrives by itself.
+      expect(sendsOf(calls).at(-1)?.body.params._meta).toEqual({ 'ai.plannotator/inbox-wakes': true })
+
+      for (let second = 0; second < 2; second++) await w.clock.advance(1_000)
+      expect(pollsOf(calls).length).toBeGreaterThan(0)
+      expect(w.submits).toEqual([])
+
+      inboxNow.state.posted = true
+      for (let second = 0; second < 4; second++) await w.clock.advance(1_000)
+      expect(w.submits).toHaveLength(1)
+      expect(w.submits[0]).toContain('Plannotator Inbox: Ship it? (msg_reply)')
+      expect(w.submits[0]).toContain(REPLY.body)
+      expect(inboxNow.state.delivered).toBe(true)
+      expect(pollsOf(calls).every((c) => c.body.session === 'session-1' && c.body.host === 'claude-code')).toBe(true)
+      for (let second = 0; second < 10; second++) await w.clock.advance(1_000)
+      expect(w.submits).toHaveLength(1)
+    })
+  }
+
+  test("the desktop app's Code tab keeps the classic flows, as before #3239: ExitPlanMode and a Bash `plannotator review` pass on, no plan switch is set, no reminder", async ($: any, on: any) => {
+    const w = world(on, { files: withRegistry(), env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }, fetch: inbox(TOOLS, []) })
+    on('tool.call', () => ({ result: 'the classic flow ran' }))
+    await $.session.start(SDK_SESSION)
+
+    expect((await $.tool.call({ tool: 'ExitPlanMode', plan: '# Plan\n' })).result).toBe('the classic flow ran')
+    expect((await $.tool.call({ tool: 'Bash', command: 'plannotator review' })).result).toBe('the classic flow ran')
+    expect(w.runs.filter((argv) => argv[3] === 'plannotator-launch')).toEqual([])
+    expect(w.env.has('PLANNOTATOR_PLAN_REVIEW')).toBe(false)
+
+    await $.prompt.submit({ text: 'Refactor the handler.' })
+    expect(w.contexts).toEqual([null])
+    expect(w.env.get('PLANNOTATOR_INBOX_REMINDER')).toBeUndefined()
+  })
+
+  test("the desktop app's Code tab: /plannotator-inbox off turns the Inbox off instead of opening it", async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { files: withRegistry(), env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }, fetch: inbox(TOOLS, calls) })
+    on('command.run', () => ({ text: 'the skill opened the Inbox' }))
+    await $.session.start(SDK_SESSION)
+
+    const off = await $.command.run({ command: 'plannotator-inbox', args: 'off', origin: { kind: 'composer' } })
+    expect(off.text).toBe(INBOX_OFF_NOTICE)
+    expect(off.context).toEqual([INBOX_OFF_AGENT_TEXT])
+    expect((await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })).deny).toBe(INBOX_OFF_TOOL_TEXT)
+    expect((await $.command.run({ command: 'plannotator-inbox', args: '', origin: { kind: 'composer' } })).text).toBe('the skill opened the Inbox')
+    expect(w.runs.filter((argv) => argv.includes('--open'))).toEqual([])
+    await $.command.run({ command: 'plannotator-inbox', args: 'on', origin: { kind: 'composer' } })
+  })
+
+  test("the desktop app's Code tab with the Inbox not turned on here: no plannotator_inbox, nothing asked", async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const w = world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }, fetch: inbox(TOOLS, calls), noMark: true })
+    await $.session.start(SDK_SESSION)
+    for (let second = 0; second < 6; second++) await w.clock.advance(1_000)
+    expect(w.tools.map((t) => t.name)).toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  // A `claude -p` started from Claude's Bash in a Code tab inherits `claude-desktop`, and the variables Claude Code sets
+  // in every process it starts; and a plain `claude -p`. Both stay as they were: unmarked, nothing polled or submitted.
+  for (const [name, env] of [
+    ['a claude -p started inside a Code tab session', { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', CLAUDECODE: '1', CLAUDE_CODE_CHILD_SESSION: '1' }],
+    ['a plain claude -p', { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }],
+  ] as const) {
+    test(`${name} is headless: plannotator_inbox alone, the send unmarked, and a waiting reply neither polled nor submitted`, async ($: any, on: any) => {
+      const calls: { url: string; body: any }[] = []
+      const inboxNow = replyAfter(calls)
+      inboxNow.state.posted = true
+      const w = world(on, { files: withRegistry(), env: { ...env }, fetch: inboxNow.fetch })
+      await $.session.start(SDK_SESSION)
+
+      expect(w.tools.map((t) => t.name)).toEqual(['plannotator_inbox'])
+      await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })
+      expect(sendsOf(calls).at(-1)?.body.params._meta).toBeUndefined()
+      for (let second = 0; second < 6; second++) await w.clock.advance(1_000)
+      expect(pollsOf(calls)).toEqual([])
+      expect(w.submits).toEqual([])
+    })
+  }
 
   test('Send now while a turn runs: the poll says the engine can, and the reply goes into the running turn as one user row ($.session.append), with no turn submitted', async ($: any, on: any) => {
     const calls: { url: string; body: any }[] = []
@@ -1424,9 +1708,13 @@ describe('register', () => {
 // Claude Code 2.1.326 added an early-run rule to its built-in guard (cc-plugin-sec-default, Team and Enterprise
 // logins): it holds each call the model makes until the call reaches tool.run, and refuses a person's mod's process
 // run that repeats a held call (hooks/mod/early-run.ts). The mod passes such a call on at tool.call and opens it at
-// tool.run, through a `tool.*` hook, since an engine before 2.1.326 refuses a module that names tool.run. This
-// suite runs on the oldest engine the mod supports, the pinned one and a current one (test.yml's matrix): every
-// test here loading at all on the first two proves that `tool.*` with a matcher loads there.
+// tool.run. One plugin hears tool.run: the companion plugin `plannotator-run`, whose hook by that name opens the call
+// through the mod's `$.plannotatorRun.open`. The mod hooks neither tool.run (#3915) nor a `tool.*` glob (#4752: the
+// glob heard tool.run on 2.1.326-2.1.328 only, and made Claude Code report it skipped behind the guard). The mod
+// names no tool.run, so this file runs on every engine; the companion,
+// and the stand-in guards (which hook tool.run by name), are loaded from 2.1.326 only, since the kit fails a test
+// whose inline plugin an older engine refuses. scripts/test-claude-code-mod.sh checks that refusal with
+// `claude plugin validate`.
 describe("Claude Code's guard from 2.1.326 (early run)", () => {
   /** Whether `version` (x.y.z) is `floor` or later. */
   const atLeast = (version: string, floor: string) => {
@@ -1434,6 +1722,32 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     for (let part = 0; part < 3; part++) if (a![part] !== b![part]) return a![part]! > b![part]!
     return true
   }
+  /** The engine raises tool.run (2.1.326+); an unknown version is taken to. */
+  const ENGINE_HAS_RUN = CLAUDE_CODE_VERSION ? atLeast(CLAUDE_CODE_VERSION, '2.1.326') : true
+  /** The companion plugin as the marketplace ships it (apps/hook-run). */
+  const COMPANION = { name: 'plannotator-run', register: companionRegister }
+  /** A test's inline plugins, where the engine has tool.run; none before (the mod alone). */
+  const fromRun = (...plugins: object[]) => (ENGINE_HAS_RUN ? plugins : [])
+
+  // On every engine: the mod loads, registers its tool and, with no guard holding the call, opens it at tool.call
+  // exactly once. From 2.1.326 the companion is loaded beside it and changes nothing there.
+  test('the mod loads on every engine and opens the tool once at tool.call, with the companion beside it from 2.1.326', { plugins: fromRun(COMPANION) }, async ($: any, on: any) => {
+    const w = world(on)
+    const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv.slice(5))
+    const ran: string[] = []
+    on('tool.call', ($: any, e: any) => {
+      ran.push(e.tool)
+      return { result: 'no hook served it' }
+    })
+    if (CLAUDE_CODE_VERSION) expect(`${CLAUDE_CODE_VERSION} raises tool.run: ${typeof $.tool?.run === 'function'}`).toBe(`${CLAUDE_CODE_VERSION} raises tool.run: ${ENGINE_HAS_RUN}`)
+    await $.session.start(SESSION)
+    expect(w.tools.map((tool) => tool.name)).toContain('plannotator')
+
+    const opened = await $.tool.call({ tool: TOOL, action: 'annotate', target: 'notes.md', gate: true })
+    expect(opened.result).toContain('Opened notes.md in Plannotator: http://localhost:4321')
+    expect(launches()).toEqual([['plannotator', 'annotate', 'notes.md', '--gate']])
+    expect(ran).toEqual([])
+  })
   /**
    * Whether the engine raises tool.run. Run through scripts/test-claude-code-mod.sh the version is known, and an
    * engine from 2.1.326 must raise it: a test cannot pass by finding no tool.run where it should be.
@@ -1446,20 +1760,21 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
 
   // The guard's rule as its source has it: a call is held from its tool.call until its tool.run; while held, a
   // process run whose argv ends in a held Bash command, or hands a shell an item equal to one of a held call's
-  // texts, is refused. Hooked through `tool.*` so it loads on any engine; self-contained, as the kit requires.
+  // texts, is refused. Each event hooked by name; self-contained, as the kit requires.
   const EARLY_RUN_GUARD = {
     name: 'early-run-standin',
     tier: 'prepend' as const,
     register(on: any) {
       const held = new Map<string, { command?: string; texts: string[] }>()
       const keyOf = (e: any) => JSON.stringify([e.tool, e.command ?? null, e.action ?? null, e.target ?? null])
-      on('tool.*', async ($: any, e: any, next: any) => {
-        if (next.event === 'tool.call') {
-          const texts = Object.entries(e).filter(([name, value]) => name !== 'tool' && name !== 'tool_use_id' && typeof value === 'string').map(([, value]) => value as string)
-          held.set(keyOf(e), { command: e.tool === 'Bash' ? e.command : undefined, texts })
-          await $.ui.log(`early-run: held ${e.tool}`)
-        }
-        if (next.event === 'tool.run' && held.delete(keyOf(e))) await $.ui.log(`early-run: forgot ${e.tool}`)
+      on('tool.call', async ($: any, e: any, next: any) => {
+        const texts = Object.entries(e).filter(([name, value]) => name !== 'tool' && name !== 'tool_use_id' && typeof value === 'string').map(([, value]) => value as string)
+        held.set(keyOf(e), { command: e.tool === 'Bash' ? e.command : undefined, texts })
+        await $.ui.log(`early-run: held ${e.tool}`)
+        return next(e)
+      })
+      on('tool.run', async ($: any, e: any, next: any) => {
+        if (held.delete(keyOf(e))) await $.ui.log(`early-run: forgot ${e.tool}`)
         return next(e)
       })
       on('process.run', async ($: any, e: any, next: any) => {
@@ -1476,16 +1791,12 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
   // tool.call hooks, classic.PreToolUse, the permission check, the plugins' tool.run hooks, then the test's own
   // tool.call hook, which stands for the tool itself. The stand-in holds the call from its tool.call to its tool.run
   // and refuses any start that repeats it meanwhile, so one refused start and then one launch prove that the mod
-  // passed the call on at tool.call and opened it at tool.run.
-  test('held by the guard: refused once at tool.call and passed on, then opened once at tool.run; the tool and a taken-over Bash command', { plugins: [EARLY_RUN_GUARD] }, async ($: any, on: any) => {
+  // passed the call on at tool.call and the companion's hand-over opened it at tool.run, once.
+  test('held by the guard, both plugins: refused once at tool.call and passed on, then opened once at tool.run; the tool and a taken-over Bash command', { plugins: fromRun(EARLY_RUN_GUARD, COMPANION) }, async ($: any, on: any) => {
     const w = world(on)
     const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv.slice(5))
-    if (!raisesToolRun($)) {
-      // No tool.run, so no early-run rule: the module still loads and answers at tool.call.
-      await $.session.start(SESSION)
-      expect(w.tools.map((tool) => tool.name)).toContain('plannotator')
-      return
-    }
+    // Before 2.1.326: no early-run rule and no tool.run (the test above covers the mod there).
+    if (!raisesToolRun($)) return
     // The tool itself: never reached, since the mod answers at tool.run.
     const ran: string[] = []
     on('tool.call', ($: any, e: any) => {
@@ -1514,18 +1825,101 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     ])
   })
 
-  // Review M2. The engine picks a module's hooks for an event by pattern, so `tool.*` puts the mod in the chain of
-  // every tool.* event, and a guard that sends one past the user tier makes Claude Code report the mod's hook
-  // skipped there, matcher or not (as #2243 found for classic hooks). The real guard does so with an organization's
-  // tools' tool.describe (and tool.offer, after 2.1.327). The probe asks whether a matcher key the event lacks
-  // (`tool_use_id`, which tool.describe never carries) keeps a hook off that list; if it ever does, RUN_MATCHER can
-  // carry it and the line goes away.
+  // #3915: on 2.1.329+ a call passed on at tool.call reached no hook of the mod at tool.run, so the tool answered
+  // "no hook answered this call" for every action. The stand-in above refuses a start that hands the shell one of
+  // the call's words; `last` launches `annotate-last`, so it never holds that one. This one refuses every launch
+  // while a call of the mod's tool is held (the real guard matches more than the stand-in), so each action the tool
+  // opens a review with is passed on at tool.call and must be opened at tool.run.
+  const LAUNCH_GUARD = {
+    name: 'launch-standin',
+    tier: 'prepend' as const,
+    register(on: any) {
+      const held = new Set<string>()
+      on('tool.call', async ($: any, e: any, next: any) => {
+        held.add(e.action)
+        await $.ui.log(`launch-guard: held ${e.action}`)
+        return next(e)
+      })
+      on('tool.run', async ($: any, e: any, next: any) => {
+        if (held.delete(e.action)) await $.ui.log(`launch-guard: forgot ${e.action}`)
+        return next(e)
+      })
+      on('process.run', async ($: any, e: any, next: any) => {
+        if (held.size === 0 || e.argv[3] !== 'plannotator-launch') return next(e)
+        await $.ui.log('launch-guard: refused a start')
+        return { deny: 'this repeats a Bash call that is not allowed; serve an allowed call at tool.run' }
+      })
+    },
+  }
+
+  test("held by the guard, both plugins: the tool's annotate, review and last are each opened once at tool.run", { plugins: fromRun(LAUNCH_GUARD, COMPANION) }, async ($: any, on: any) => {
+    const w = world(on)
+    on('session.messages', () => ({ value: [{ role: 'assistant', text: 'Here is the plan I wrote.' }] }))
+    const launched = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').map((argv) => argv[6])
+    if (!raisesToolRun($)) return
+    const ran: string[] = []
+    on('tool.call', ($: any, e: any) => {
+      ran.push(e.tool)
+      return { result: 'no hook answered this call' }
+    })
+    await $.session.start(SESSION)
+
+    for (const [call, subcommand] of [
+      [{ action: 'annotate', target: 'notes.md' }, 'annotate'],
+      [{ action: 'review' }, 'review'],
+      [{ action: 'last' }, 'annotate-last'],
+    ] as const) {
+      const opened = await $.tool.call({ tool: TOOL, ...call })
+      const answered = typeof opened.result === 'string' && opened.result.includes('Opened ') && opened.result.includes('http://localhost:4321')
+      expect(`${call.action} opened: ${answered}`).toBe(`${call.action} opened: true`)
+      expect(launched().at(-1)).toBe(subcommand)
+    }
+
+    expect(launched()).toEqual(['annotate', 'review', 'annotate-last'])
+    expect(ran).toEqual([])
+    expect(w.logs.filter((line) => line.startsWith('launch-guard: '))).toEqual(
+      ['annotate', 'review', 'last'].flatMap((action) => [`launch-guard: held ${action}`, 'launch-guard: refused a start', `launch-guard: forgot ${action}`]),
+    )
+  })
+
+  // The control: the same held calls with the mod alone (a person who has only the main plugin). Nothing of the mod
+  // hears tool.run on any engine (no glob since #4752, an accepted cost on 2.1.326-2.1.328), so the call reaches the
+  // tool itself: the tool's "no hook answered", the Bash command run as written. That is why the companion is
+  // needed, and why the tests above prove it opened them.
+  test('held by the guard, the mod alone: never opened at tool.run, on any engine', { plugins: fromRun(EARLY_RUN_GUARD) }, async ($: any, on: any) => {
+    const w = world(on)
+    const launches = () => w.runs.filter((argv) => argv[3] === 'plannotator-launch').length
+    if (!raisesToolRun($)) return
+    const ran: string[] = []
+    on('tool.call', ($: any, e: any) => {
+      ran.push(e.tool)
+      return e.tool === 'Bash' ? { result: { stdout: 'the command ran', stderr: '', interrupted: false } } : { result: 'no hook answered this call' }
+    })
+    await $.session.start(SESSION)
+
+    const opened = await $.tool.call({ tool: TOOL, action: 'annotate', target: 'notes.md' })
+    const taken = await $.tool.call({ tool: 'Bash', command: 'plannotator annotate todo.md --gate' })
+    const tool = typeof opened.result === 'string' && opened.result.includes('Opened notes.md')
+    const bash = String(taken.result?.stdout ?? '').includes('Opened todo.md')
+    expect(`the mod alone on ${CLAUDE_CODE_VERSION}: tool opened ${tool}, Bash opened ${bash}, launches ${launches()}, reached the tool ${ran.length}`).toBe(
+      `the mod alone on ${CLAUDE_CODE_VERSION}: tool opened false, Bash opened false, launches 0, reached the tool 2`,
+    )
+  })
+
+  // #4752 (reversing review M2's decision to keep the glob, owner, 2026-12-08). The engine picks a module's hooks for
+  // an event by pattern, so a `tool.*` hook is in the chain of every tool.* event, and a guard that sends one past the
+  // user tier makes Claude Code report that hook skipped there, matcher or not (as #2243 found for classic hooks).
+  // The real guard does so with an organization's tools' tool.describe and tool.offer, so with the mod's old run glob
+  // every session on a Team or Enterprise login printed "plannotator: its tool.offer hook was skipped" and "its
+  // tool.describe hook was skipped". The probe shows the report still happens for a glob: a `tool.*` hook whose
+  // matcher names a key the event lacks (`tool_use_id`). The mod has no glob now, and the companion's `tool.run` hook
+  // is not in that chain, so neither is reported.
   const DESCRIBE_GUARD = {
     name: 'describe-standin',
     tier: 'prepend' as const,
     register(on: any) {
       on('tool.*', async ($: any, e: any, next: any) => {
-        if (next.event !== 'tool.describe') return next(e)
+        if (next.event !== 'tool.describe' && next.event !== 'tool.offer') return next(e)
         const result = await next.to(e, 'append')
         for (const link of next.trace) if (link.outcome === 'skipped') await $.ui.log(`passed by: ${link.plugin} ${next.event}`)
         return result
@@ -1539,7 +1933,7 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
     },
   }
 
-  test("a guard that sends an organization tool's tool.describe past the user tier reports the mod's tool.* hook skipped; a tool_use_id matcher key does not avoid it", { plugins: [DESCRIBE_GUARD, MATCHER_PROBE] }, async ($: any, on: any) => {
+  test("a guard that sends an organization tool's tool.describe past the user tier reports the probe's glob skipped, not the mod nor the companion", { plugins: [DESCRIBE_GUARD, MATCHER_PROBE, ...fromRun(COMPANION)] }, async ($: any, on: any) => {
     const w = world(on)
     // `$.tool.describe` is among the engine's own calls from 2.1.318 at the latest: there the case must run.
     const describes = typeof $.tool?.describe === 'function'
@@ -1550,6 +1944,45 @@ describe("Claude Code's guard from 2.1.326 (early run)", () => {
 
     await $.tool.describe({ tool: 'mcp__org_tools__lookup', description: 'Looks a record up.', provider: { plugin: 'matcher-probe', tier: 'user' } })
 
-    expect(w.logs.filter((line) => line.startsWith('passed by: ')).sort()).toEqual(['passed by: matcher-probe tool.describe', 'passed by: plannotator tool.describe'])
+    expect(w.logs.filter((line) => line.startsWith('passed by: ')).sort()).toEqual(['passed by: matcher-probe tool.describe'])
+  })
+
+  test("a guard that sends an organization tool's tool.offer past the user tier reports the probe's glob skipped, not the mod nor the companion", { plugins: [DESCRIBE_GUARD, MATCHER_PROBE, ...fromRun(COMPANION)] }, async ($: any, on: any) => {
+    const w = world(on)
+    // Engines without `$.tool.offer` cannot raise the event, so there is nothing to report.
+    if (typeof $.tool?.offer !== 'function') return
+    on('tool.offer', () => ({ isOffered: true }))
+    await $.session.start(SESSION)
+
+    await $.tool.offer({ tool: 'mcp__org_tools__lookup', provider: { plugin: 'matcher-probe', tier: 'user' } })
+
+    expect(w.logs.filter((line) => line.startsWith('passed by: ')).sort()).toEqual(['passed by: matcher-probe tool.offer'])
+  })
+})
+
+// What waits on the person where the session runs (hooks/mod/terminal-prompts.ts), for the Inbox's Agents list. The
+// mod reads it only from hooks it has anyway (tool.call, the Bash-matched tool.check, the companion's run hand-over),
+// never with a wildcard or a hook on another tool's permission (an engine refuses two matcherless `tool.*` hooks, and
+// a hook there changes how other tools' prompts behave). The failures this guards on each engine of test.yml's
+// matrix: a question's answer, a Bash call's result or a Bash verdict reaching the caller changed (the mod only
+// watches).
+describe('watching for prompts where the session runs', () => {
+  test("an AskUserQuestion answer, a Bash result and a Bash ask verdict reach the caller unchanged", async ($: any, on: any) => {
+    world(on)
+    const called: string[] = []
+    // An ask for one command only (the call below is another): a Bash prompt as the session would raise it.
+    on('tool.check', ($: any, e: any, next: any) => (e.input?.command === 'rm -rf build' ? { decision: 'ask', reason: 'beneath' } : next(e)))
+    on('tool.call', ($: any, e: any) => {
+      called.push(e.tool)
+      return e.tool === 'AskUserQuestion' ? { result: { answers: { 'Which database?': 'Postgres' } } } : { result: `ran ${e.command}` }
+    })
+    await $.session.start(SESSION)
+    const asked = await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'Which database?' }] })
+    expect(asked.result).toEqual({ answers: { 'Which database?': 'Postgres' } })
+    const ran = await $.tool.call({ tool: 'Bash', command: 'npm run build' })
+    expect(ran.result).toBe('ran npm run build')
+    expect(called).toEqual(['AskUserQuestion', 'Bash'])
+    const verdict = await $.tool.check({ tool: 'Bash', input: { command: 'rm -rf build' } })
+    expect([verdict.decision, verdict.reason]).toEqual(['ask', 'beneath'])
   })
 })

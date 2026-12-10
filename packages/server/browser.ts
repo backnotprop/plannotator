@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
+import { windowsSystemPrograms } from "./windows-system-programs";
 import { loadConfig, resolveUseGlimpse } from "@plannotator/shared/config";
 import {
   browserNoneReason,
@@ -278,6 +279,40 @@ async function browserLaunchArgv(
   return ["xdg-open", url];
 }
 
+/** cmd.exe's special characters, each escaped with `^` (cross-spawn's set, plus `:`). */
+const CMD_SPECIAL = /([()\][%!^"`<>&|;:, *?])/g;
+
+/**
+ * One argument for cmd.exe's own parser: quoted for `start`, with every
+ * character cmd.exe acts on escaped, so `&` and `|` never end the command and
+ * `^` and spaces arrive as they are. cmd.exe expands `%…%` before it removes
+ * carets, and a variable's name ends at the next `%` or `:`; both always carry
+ * a `^` here, so every name it reads ends in `^`, names no variable and is
+ * left as written (`%NAME%`, `%NAME:x=y%`, `%NAME:~0,3%`, `%%`). `!NAME!` is
+ * left alone by `/v:off` (windowsStartLaunch). A `"` (a path cannot hold one)
+ * is sent as `%22`, which means the same in a URL.
+ */
+function cmdArgument(value: string): string {
+  return `"${value.replaceAll('"', "%22")}"`.replace(CMD_SPECIAL, "^$1");
+}
+
+/**
+ * On Windows, browserLaunchArgv's `cmd.exe /c start [""] <targets>` as the
+ * system's own cmd.exe by absolute path (windowsSystemPrograms) and one
+ * command line passed verbatim: `/d` skips AutoRun commands, `/v:off` keeps
+ * delayed expansion off even when the registry turns it on, `start` always
+ * gets an empty title, and each target goes through cmdArgument. Null
+ * anywhere else, WSL included (its cmd.exe runs through WSL interop as before).
+ */
+function windowsStartLaunch(argv: string[]): { file: string; args: string[] } | null {
+  if (process.platform !== "win32" || argv[0] !== "cmd.exe" || argv[1] !== "/c" || argv[2] !== "start") return null;
+  const targets = argv[3] === "" ? argv.slice(4) : argv.slice(3);
+  return {
+    file: windowsSystemPrograms().cmd,
+    args: ["/d", "/v:off", "/s", "/c", `"start "" ${targets.map(cmdArgument).join(" ")}"`],
+  };
+}
+
 /** How long openBrowserDetached waits on the VS Code extension's IPC. */
 const DETACHED_IPC_TIMEOUT_MS = 2_000;
 
@@ -311,12 +346,15 @@ export async function openBrowserDetached(
     ? intent.browser
     : undefined;
   const argv = await browserLaunchArgv(url, browser, plannotatorBrowser);
+  const windowsStart = windowsStartLaunch(argv);
+  const launch = windowsStart ?? { file: argv[0]!, args: argv.slice(1) };
   const started = await new Promise<string | null>((resolve) => {
     try {
-      const child = spawn(argv[0]!, argv.slice(1), {
+      const child = spawn(launch.file, launch.args, {
         detached: true,
         stdio: "ignore",
         windowsHide: true,
+        ...(windowsStart ? { windowsVerbatimArguments: true } : {}),
         env: { ...process.env, PATH: childPath() },
       });
       child.once("spawn", () => {
@@ -333,6 +371,33 @@ export async function openBrowserDetached(
     process.stderr.write(`Plannotator: could not launch PLANNOTATOR_BROWSER="${plannotatorBrowser}": ${started}\n`);
   }
   return (await tryVscodeIpc(url, { timeoutMs: DETACHED_IPC_TIMEOUT_MS })) ? "opened" : "failed";
+}
+
+/**
+ * Run the `cmd.exe /c start` opener on Windows (see windowsStartLaunch)
+ * detached, with no stdio: cmd.exe gets no console at all (DETACHED_PROCESS),
+ * as Pi's opener runs it. Bun Shell (`$`) attached it to the caller's
+ * console: inside OpenCode's process (the embedded plan review) that is the
+ * TUI's console, and cmd.exe resetting its modes broke the TUI (#1893).
+ * `start` still opens the browser window normally. Waits for cmd.exe, which
+ * exits once `start` has handed the URL over, so a failure still reaches
+ * openBrowser's fallback.
+ */
+function runWindowsStart(launch: { file: string; args: string[] }): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(launch.file, launch.args, {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+      env: { ...process.env, PATH: childPath() },
+    });
+    child.once("error", reject);
+    child.once("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`cmd.exe exited with code ${code}`));
+    });
+  });
 }
 
 export async function openBrowser(
@@ -364,8 +429,14 @@ export async function openBrowser(
       }
     }
 
-    // windows-hide-guard: starts the app window the person asked for, which windowsHide would start hidden.
-    await $`${await browserLaunchArgv(url, browser, plannotatorBrowser)}`.quiet();
+    const argv = await browserLaunchArgv(url, browser, plannotatorBrowser);
+    const windowsStart = windowsStartLaunch(argv);
+    if (windowsStart) {
+      await runWindowsStart(windowsStart);
+    } else {
+      // windows-hide-guard: starts the app window the person asked for, which windowsHide would start hidden.
+      await $`${argv}`.quiet();
+    }
     return true;
   } catch (error) {
     // An explicitly configured browser that fails is otherwise invisible:
