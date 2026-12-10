@@ -1,4 +1,5 @@
 import { QuestionOtherToolsContext } from '../QuestionOtherTools';
+import { QuestionFootContext } from '../QuestionFoot';
 import React, { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   canonicalQuestionAnswer,
@@ -519,6 +520,12 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const afterChoices = question.kind === 'text' ? null : renderAfterChoices?.(indexed);
   const hasAfterChoices = afterChoices !== null && afterChoices !== undefined && afterChoices !== false;
   const hasHostFooter = hostFooter !== null && hostFooter !== undefined && hostFooter !== false;
+  // The host's own foot parts (QuestionFoot.tsx); none without a provider.
+  const footTools = useContext(QuestionFootContext);
+  const drawn = (node: React.ReactNode) => (node === null || node === undefined || node === false ? null : node);
+  const footStart = drawn(footTools?.start?.(indexed, answer));
+  const footAbove = drawn(footTools?.above?.(indexed, answer));
+  const footBelow = drawn(footTools?.below?.(indexed, answer));
   const uid = useId().replace(/:/g, '');
   const tradeoffsId = `q-tradeoffs-${uid}`;
   const promptId = `q-prompt-${uid}`;
@@ -1418,7 +1425,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         </div>
       )}
 
-      {(!readOnly || hasHostFooter) && (
+      {footAbove}
+      {(!readOnly || hasHostFooter || footStart !== null) && (
         <div
           className="annotation-exclude select-none mt-2 flex flex-wrap items-center gap-1 pointer-coarse:gap-y-5 border-t border-border/55 pt-1.5"
           data-pinpoint-ignore=""
@@ -1452,6 +1460,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
               {skipped ? 'Unskip' : 'Skip'}
             </button>
           )}
+          {footStart}
           {/* Plannotator's own footer (no host actions, no save bar) keeps the
               Accept button as the one right-aligned item. */}
           {!hasHostFooter && !dirty ? (
@@ -1501,6 +1510,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           )}
         </div>
       )}
+      {footBelow}
     </fieldset>
   );
 };

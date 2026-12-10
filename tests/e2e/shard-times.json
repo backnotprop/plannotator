@@ -81,6 +81,7 @@
   "inbox-decision-mode-linked.spec.ts": 20,
   "inbox-decision-mode.spec.ts": 42,
   "inbox-dictation-paste.spec.ts": 28,
+  "inbox-dont-ask-again.spec.ts": 12,
   "inbox-draft-after-send-webkit.spec.ts": 23,
   "inbox-earlier-comments.spec.ts": 3,
   "inbox-ended-session.spec.ts": 323,
