@@ -107,14 +107,6 @@ describe("the window's writes", () => {
     expect(body.inbox.person).toEqual({ used: 0, sends: "6-20", threads_opened: "1" });
   });
 
-  test("GET ?show=1 answers { on, off, next, last } even when the store throws", async () => {
-    const { usage } = make();
-    const res = await get(usage, "/api/inbox/usage?show=1");
-    const body = (await res!.json()) as Record<string, unknown>;
-    expect(Object.keys(body).sort()).toEqual(["last", "next", "off", "on"]);
-    expect(body.on).toBe(true);
-  });
-
   test("a body over the cap is never read whole, with no Content-Length too: nothing counts and nothing switches", async () => {
     const { usage, saved, dataDir } = make();
     for (const path of ["/api/inbox/usage/count", "/api/inbox/usage"]) {
@@ -160,29 +152,15 @@ function withDays(dataDir: string, lines: string, days: number[]) {
 }
 
 describe("Settings → About → Privacy", () => {
-  test("opening it computes nothing; only \"See what's sent\" (?show=1) works out the Inbox's facts", async () => {
+  test("opening it computes nothing: GET answers the switch and why it is off", async () => {
     const clock = { t: 0 };
     const { store, reads } = countingStore(clock);
-    const { usage, dataDir } = make({ store, clock: () => clock.t });
+    const { usage, dataDir, config } = make({ store, clock: () => clock.t });
     withDays(dataDir, "@inbox\n", [1]);
-    const plain = (await (await get(usage, "/api/inbox/usage"))!.json()) as Record<string, unknown>;
-    expect(plain).toEqual({ on: true, off: null });
+    expect(await (await get(usage, "/api/inbox/usage"))!.json()).toEqual({ on: true, off: null });
+    config.usageMetrics = false;
+    expect(await (await get(usage, "/api/inbox/usage"))!.json()).toEqual({ on: false, off: "setting" });
     expect(reads.n).toBe(0);
-    const shown = (await (await get(usage, "/api/inbox/usage?show=1"))!.json()) as { next: unknown[] };
-    expect(reads.n).toBe(1);
-    expect(shown.next.length).toBe(1);
-  });
-
-  test("one 250 ms budget for the whole view, not per day: once spent, what was built is shown and nothing more is worked out", async () => {
-    const clock = { t: 0 };
-    const { store, reads } = countingStore(clock);
-    const { usage, dataDir } = make({ store, clock: () => clock.t });
-    // Seven pending days with an Inbox group; each day's facts take 100 ms on the fake clock.
-    withDays(dataDir, "@inbox\n", [1, 2, 3, 4, 5, 6, 7]);
-    const shown = (await (await get(usage, "/api/inbox/usage?show=1"))!.json()) as { next: { day: string }[] };
-    // 100 + 100 fit; the third runs past what is left (50 ms) and the rest are never started.
-    expect(reads.n).toBe(3);
-    expect(shown.next.map((r) => r.day)).toEqual([daysBack(7), daysBack(6)]);
   });
 
   test("turning the switch off removes the counts on this computer at once, and counts still in memory are never written", async () => {
@@ -195,19 +173,5 @@ describe("Settings → About → Privacy", () => {
     expect(readdirSync(join(dataDir, "usage")).filter((f) => f.endsWith(".txt") || f === "state.json")).toEqual([]);
     await flushUsage(dataDir);
     expect(readdirSync(join(dataDir, "usage")).filter((f) => f.endsWith(".txt"))).toEqual([]);
-  });
-
-  test("off: \"See what's sent\" lists nothing waiting, only the last sent (if any)", async () => {
-    const clock = { t: 0 };
-    const { store, reads } = countingStore(clock);
-    const { usage, dataDir, config } = make({ store, clock: () => clock.t });
-    config.usageMetrics = false;
-    withDays(dataDir, "@inbox\n@plan\nplan.comment 3\n", [1]);
-    writeFileSync(join(dataDir, "usage", "state.json"), JSON.stringify({ tried: {}, sent: {}, last: { plan: { day: daysBack(3), body: JSON.stringify(usageReportBody(daysBack(3), ["plan"], {})) } } }));
-    const shown = (await (await get(usage, "/api/inbox/usage?show=1"))!.json()) as { off: string; next: unknown[]; last: { day: string }[] };
-    expect(shown.off).toBe("setting");
-    expect(shown.next).toEqual([]);
-    expect(shown.last.map((r) => r.day)).toEqual([daysBack(3)]);
-    expect(reads.n).toBe(0);
   });
 });

@@ -68,7 +68,8 @@ export function renderProseBody(args: {
   const flushList = () => {
     if (!list) return;
     const Tag = list.ordered ? 'ol' : 'ul';
-    const className = `${list.ordered ? 'list-decimal' : 'list-disc'} pl-5 ${listClassName} ${out.length > 0 ? 'mt-2' : ''}`;
+    // ps-5: the markers' room on the list's starting side (the callout's direction, AlertBlock / Callout `dir="auto"`).
+    const className = `${list.ordered ? 'list-decimal' : 'list-disc'} ps-5 ${listClassName} ${out.length > 0 ? 'mt-2' : ''}`;
     out.push(
       <Tag key={`l-${key++}`} className={className}>
         {list.items.map((item, i) => (

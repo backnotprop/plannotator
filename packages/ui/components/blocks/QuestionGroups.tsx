@@ -89,8 +89,9 @@ interface RowProps {
 const Row = ({ part, icon, tone, word, id, children, after }: RowProps) => (
   <div className="col-span-full grid grid-cols-subgrid items-start @max-[30rem]/qcard:gap-y-1" data-question-row={part}>
     <QuestionBadge icon={icon} tone={tone}>{word}</QuestionBadge>
-    <p className="m-0 min-w-0 text-[13px] leading-5 text-foreground/90">
-      <span className="sr-only">{word}: </span>
+    {/* The agent's words set the direction (`dir="auto"`: Hebrew or Arabic from the right); the spoken label has a `dir` of its own, which keeps it out. */}
+    <p className="m-0 min-w-0 text-[13px] leading-5 text-foreground/90" dir="auto">
+      <span className="sr-only" dir="auto">{word}: </span>
       <span id={id} data-question-part={part}>{children}</span>
       {after && <> {after}</>}
     </p>
@@ -147,8 +148,9 @@ export function QuestionWhyLine({ why, inline, id, label }: { why: string; inlin
       <span className="inline-flex h-[18px] w-3 shrink-0 items-center" aria-hidden="true">
         <QuestionIcon name="Bulb" size={12} />
       </span>
-      <span className="min-w-0">
-        {label ? <><span className="font-medium text-foreground/80">{label}</span>{' '}</> : <span className="sr-only">Why: </span>}
+      {/* The reason's own words set the direction; the label (or the spoken "Why:") has a `dir` of its own, which keeps it out. */}
+      <span className="min-w-0" dir="auto">
+        {label ? <><span className="font-medium text-foreground/80" dir="auto">{label}</span>{' '}</> : <span className="sr-only" dir="auto">Why: </span>}
         {inline(why)}
       </span>
     </p>
@@ -183,8 +185,9 @@ export function QuestionDetailsFold({ details, renderBody }: { details: Question
         <span className="inline-flex h-5 w-3 shrink-0 items-center text-muted-foreground" aria-hidden="true">
           <QuestionIcon name="ListUnordered" size={12} />
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="sr-only">Details: </span>
+        {/* The agent's summary sets the direction; the spoken "Details:" has a `dir` of its own, which keeps it out. */}
+        <span className="min-w-0 flex-1" dir="auto">
+          <span className="sr-only" dir="auto">Details: </span>
           {plainReason(details.summary)}
         </span>
         <span className="inline-flex h-5 shrink-0 items-center text-muted-foreground" aria-hidden="true">
