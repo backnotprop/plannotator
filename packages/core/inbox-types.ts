@@ -4061,10 +4061,14 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * request shape), 18,316 bytes (the branch had drifted to 17,707; the words are +609: Goal/Assumes +258, Details +301,
  * Shows +50), description unchanged at 2,037 characters. The Board entry is not measured here (it needs a live Inbox):
  * the same +925 on 19,366, 20,291. Tokens scaled as before (3.72, 3.66).
+ * The plan card sentence, the Don't-ask-again `add_rule` action and the `approval` field (2026-12-10): CI measured
+ * the entry on the real Pi at 19,281 bytes (5.3% over 18,316). The Board entry is not measured (it needs a live
+ * Inbox): the same +965 on 20,291, 21,256. Tokens scaled at each entry's own bytes per token as before (3.72, 3.66),
+ * rounded to the nearest 10: 5,180 and 5,810.
  */
-const INBOX_TOOL_COST_NOW = { bytes: 18316, tokens: 4924 };
+const INBOX_TOOL_COST_NOW = { bytes: 19281, tokens: 5180 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20291, tokens: 5544 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 21256, tokens: 5810 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
