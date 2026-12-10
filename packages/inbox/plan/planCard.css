@@ -128,6 +128,9 @@
 @media (hover: hover) { .ib-pd-use:hover { text-decoration: underline; text-underline-offset: 3px; } }
 .ib-pd-not-w { font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--muted-foreground); }
 .ib-pd-text { margin-top: 8px; margin-bottom: 0; }
+/* The plan's own words before step 1 (no goal, no decision): under the goal, on its left edge, in its muted look. */
+.ib-pd-intro { margin: 6px 16px 0; }
+.ib-pd-intro [data-rich-list-level] > span:last-child { color: inherit; }
 /* The foot's line with comments and switches: each its own mark and words, wrapping as one line. */
 .ib-pc-where { flex-wrap: wrap; column-gap: 14px; row-gap: 2px; }
 .ib-pc-where-i { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }

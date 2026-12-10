@@ -6,7 +6,9 @@
  * - the foot's buttons wrong for any mix of comments and switches (the matrix below);
  * - a switch lost on a reload (its draft not written, or not read back), or a stale draft switching a decision the plan
  *   no longer offers;
- * - a comment on a decision counted "on the plan", or the feedback the agent reads not naming the decision.
+ * - a comment on a decision counted "on the plan", or the feedback the agent reads not naming the decision;
+ * - the plan's own words before step 1 (a to-do list after the decisions) drawn nowhere;
+ * - a decision's comment left without its highlight when the decision opens (they are folded when the page loads).
  *
  * DOM-gated (the pane): runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. The model tests run always.
  */
@@ -130,7 +132,7 @@ test('the feedback names the decision a comment is on; words in a step stay the 
 
 test.skipIf(!hasDom)('a plan without a goal or decisions draws nothing new', async () => {
   await render(PLAIN);
-  expect(card().querySelector('[data-plan-goal], [data-plan-not-doing], [data-plan-decisions-toggle], [data-plan-decision]')).toBeNull();
+  expect(card().querySelector('[data-plan-goal], [data-plan-not-doing], [data-plan-decisions-toggle], [data-plan-decision], [data-plan-intro]')).toBeNull();
   expect(footParts()).toEqual(['Select words in a step to comment on it', 'Change something', 'Start']);
 });
 
@@ -149,6 +151,43 @@ test.skipIf(!hasDom)('at rest: the goal line and "2 key decisions"; opened, a ro
     'Turned down: Adaptive size per upload (fewer requests on fast links) Use this instead',
   ]);
 });
+
+test.skipIf(!hasDom)("the plan's own to-do list after the decisions is drawn under the goal, before the decisions line, as written", async () => {
+  const todo = ['', '- [ ] Ask Charlie Dunn which columns accounting needs', '- [ ] Check the 10k-row months'];
+  await render(BODY.replace(`\n${STEPS[0]}`, `\n${todo.join('\n')}\n${STEPS[0]}`));
+  const intro = card().querySelector('[data-plan-intro]');
+  expect([...(intro?.querySelectorAll('[data-block-id]') ?? [])].map(text)).toEqual(['Ask Charlie Dunn which columns accounting needs', 'Check the 10k-row months']);
+  expect(intro!.compareDocumentPosition(card().querySelector('[data-plan-goal]')!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  expect(intro!.compareDocumentPosition(card().querySelector('[data-plan-decisions-toggle]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // The steps are unchanged.
+  expect([...card().querySelectorAll('[data-plan-step] .ib-pc-title')].map(text)).toEqual(['Add the upload_sessions table', 'Make the web uploader send chunks and resume']);
+});
+
+test.skipIf(!hasDom)("in a plan with no decision, a paragraph before step 1 is drawn too", async () => {
+  await render([':::plan', "Move harbor's uploads to resumable chunks.", 'Goal: no upload starts again.', '', 'I read the handler and the client first.', ...STEPS, ':::'].join('\n'));
+  expect(text(card().querySelector('[data-plan-intro]'))).toBe('I read the handler and the client first.');
+  expect(card().querySelector('[data-plan-decisions-toggle]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a comment on a decision, folded at load, gets its highlight back when the decision opens; folded again and opened, still', async () => {
+  annotations = [onDecision];
+  await render(BODY);
+  const mark = () => card().querySelector('mark.annotation-highlight');
+  // Folded at load: its words are not in the page, so nothing is drawn yet.
+  expect(mark()).toBeNull();
+  await click('[data-plan-decisions-toggle]');
+  await until(() => mark()?.textContent === 'Fixed 8 MB chunks');
+  await click('[data-plan-decisions-toggle]');
+  expect(mark()).toBeNull();
+  await click('[data-plan-decisions-toggle]');
+  await until(() => mark()?.textContent === 'Fixed 8 MB chunks');
+  expect(card().querySelectorAll('mark.annotation-highlight').length).toBe(1);
+});
+
+async function until(check: () => boolean) {
+  for (let i = 0; i < 40 && !check(); i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+  expect(check()).toBe(true);
+}
 
 test.skipIf(!hasDom)('a switch: the row says changed, the foot offers Start with 1 change, and Start carries it; the draft is written', async () => {
   await render(BODY);
