@@ -484,6 +484,26 @@ describe("Inbox assistant, its notes are the agent's own", () => {
     expect(w.calls.stopped).toEqual(["lch_1", "lch_2"]);
   });
 
+  test("the Experimental switch turned off stops every run: the one with no message, and a message's, whose words go to the person", async () => {
+    let on = true;
+    const w = world({ on: () => on });
+    await settled();
+    w.assistant.route({ text: ODD });
+    await settled();
+    expect(w.calls.started).toHaveLength(2);
+    // Turned on again, or saved with it still on: nothing stops.
+    w.assistant.switched();
+    expect(w.calls.stopped).toEqual([]);
+    on = false;
+    w.assistant.switched();
+    await settled();
+    expect([...w.calls.stopped].sort()).toEqual(["lch_1", "lch_2"]);
+    expect(w.calls.waiting).toHaveLength(1);
+    expect(w.calls.waiting[0]!.text).toBe(ODD);
+    expect(w.calls.waiting[0]!.routed.placed).toBe(false);
+    expect(w.calls.newThread).toEqual([]);
+  });
+
   test("the run with no message is stopped after its time, so it is not left running", async () => {
     const w = world({ notesRunMs: 10 });
     await new Promise((resolve) => setTimeout(resolve, 40));

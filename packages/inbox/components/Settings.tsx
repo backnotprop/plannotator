@@ -43,6 +43,7 @@ import { SwarmSettingsRow } from '../swarm/SwarmSettingsRow';
 import { ThreadPaneSettingsRow } from '../threadPane/ThreadPaneSettingsRow';
 import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
 import { AssistantSettings } from '../assistant/AssistantSettings';
+import { AssistantSwitchRow } from '../assistant/AssistantSwitchRow';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
@@ -620,7 +621,7 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator) && onToggleExperimental) || floatRow) && (
+      {(((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator || experimental?.assistant) && onToggleExperimental) || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
@@ -630,6 +631,7 @@ function CapabilitiesSection({
             <SwarmSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">

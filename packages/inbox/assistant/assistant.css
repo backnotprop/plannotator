@@ -1,3 +1,11 @@
 /* Settings → Inbox assistant: Runs as is the routine editor's foot (scheduled.css .st-foot); here it is a row of the
    card, which already draws the line between rows, so the foot's own rule and gap go. */
 [data-assistant-runs-as] .st-foot { margin: 0 -6px; padding-top: 0; border-top: 0; }
+
+/* The assistant's mark (AssistantMark.tsx): the goggles' frame and mouth in the text's colour, the eyes in the page's
+   background so they read on the shaded lenses (whose fill the svg sets from the theme). */
+.ib-amk { flex: none; display: block; }
+.ib-amk .ib-amk-frame { fill: currentColor; }
+.ib-amk .ib-amk-eye { fill: var(--background); }
+.ib-sgroup > h2.ib-assistant-h { display: flex; align-items: center; gap: 6px; }
+.ib-sheet-mark > .ib-amk { width: 20px; height: 20px; }

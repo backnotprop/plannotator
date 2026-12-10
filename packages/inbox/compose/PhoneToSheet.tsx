@@ -20,6 +20,7 @@ import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { pickAssistant, useAssistantPicked, useAssistantReady } from '../assistant/assistantStore';
+import { AssistantMark } from '../assistant/AssistantMark';
 
 /** The Inbox assistant row's key among the rows the arrows walk. */
 const ASSISTANT_ROW_KEY = 'inbox-assistant:row';
@@ -152,7 +153,11 @@ export function PhoneToSheet({
           {assistantRow && (
             <SheetRow
               id={optionId(assistantIndex)}
-              lead={<Icon name="inbox" size={18} />}
+              lead={
+                <span className="ib-sheet-mark">
+                  <AssistantMark size={20} />
+                </span>
+              }
               title="Inbox assistant"
               detail="picks where it goes"
               selected={assistantPicked}

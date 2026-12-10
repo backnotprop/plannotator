@@ -4,7 +4,7 @@ The person writes a New message to "Inbox assistant" and an agent of their choic
 
 ### The switch
 
-`PLANNOTATOR_EXPERIMENTAL=assistant`, or config.json `{ "experimental": { "assistant": true } }` (`EXPERIMENTAL_FEATURES.assistant` in `packages/shared/config.ts`). Off by default, and it has no row in Settings → Capabilities → Experimental (hidden: env or config.json only; `saveExperimental` does not take it). The settings answer's `experimental` carries `assistant: { on: true, env }` only while it is on, so an Inbox with it off says nothing of it. Off:
+Settings → Capabilities → Experimental → "Inbox assistant" (`assistant/AssistantSwitchRow.tsx`, after Coordinator), saved as config.json `{ "experimental": { "assistant": true } }` through `POST /api/inbox/settings` `{ experimental: { assistant } }` (`saveExperimental` in `inbox.ts`; `EXPERIMENTAL_FEATURES.assistant` in `packages/shared/config.ts`). Off by default. This computer's own, as Coordinator's: not in the capabilities linked computers share, and not in `plannotator inbox capability`. `PLANNOTATOR_EXPERIMENTAL=assistant` (or `-assistant`) still decides over it: the row is then locked and says so, and a save answers `409 experimental_env_decides`. The settings answer's `experimental.assistant` is `{ on, env }`, on or off, and the `capabilities` frame carries it (`experimentalOfFrame`), so every window follows a flip. Turning it off stops its background runs (`switched` in the router): the run with no message, and a message's run, whose words then go to the person ("It was turned off before it picked a place."). Off:
 
 - every `/api/inbox/assistant` route answers `404 assistant_off`;
 - `plannotator inbox assistant …` refuses before it starts or reaches the Inbox (`apps/hook/server/inbox-assistant-command.ts`), and it is in no help text, tool or skill;
@@ -46,6 +46,10 @@ The assistant could not start, did not answer in 5 minutes, picked a session, pr
 
 `packages/inbox/assistant/RoutedLine.tsx` in the thread's meta lines (`parts/ThreadMeta.tsx`): "Sent here by Inbox assistant: <why>", or "Inbox assistant could not place this. <why>", from the latest message of the thread that has `routed_by`.
 
+### Its mark
+
+`packages/inbox/assistant/AssistantMark.tsx`: the Plannotator goggles (the Agents heading's `GogglesMark`, `packages/ui/components/agentFace/goggles.ts`) with shaded lenses, so it stands apart from an agent's mark. It leads its To row (16 px; 20 px on a phone's sheet), its Settings section's heading and the line on the thread. Theme colours only: frame and mouth `currentColor`, lenses `--primary` and `--secondary`, eyes `--background`. Three looks, one constant (`ASSISTANT_MARK_LOOK`, no setting): `A` violet lenses (the default), `B` one lens violet and one teal, `C` mirrored lenses, violet into teal.
+
 ### The assistant's words
 
 All in `packages/server/inbox-assistant-words.ts` (`assistantWords`, one text for every run, with the message part only when there is a message). The person's text goes last, fenced with more `~` than it holds.
@@ -58,4 +62,4 @@ A could-not-place thread (addressed to `INBOX_ASSISTANT_WAITING_HOST`, core `inb
 
 ### Tests
 
-`packages/server/inbox-assistant-router.test.ts` (the words and files reach every kind of place, including odd whitespace and markdown; a double Send, two decisions, the timeout under a decision deliver once; every failure leaves the message waiting, under Waiting on you; a message right after turning it on gets its own run; nothing tracks the initiation; toggling starts one run with no message, and off stops it; off answers 404), `inbox-assistant-quiet-read.test.ts` (its reads move nothing in the person's Inbox), `inbox-super-reader.test.ts` (the reader's and the assistant's allowed rules), `inbox-launch-folder.test.ts` (a background run on a fresh install) and `packages/inbox/assistant/assistantWindow.test.tsx` (off draws and reads nothing; on, To offers it; a draft restores it; the line).
+`packages/server/inbox-assistant-router.test.ts` (the words and files reach every kind of place, including odd whitespace and markdown; a double Send, two decisions, the timeout under a decision deliver once; every failure leaves the message waiting, under Waiting on you; a message right after turning it on gets its own run; nothing tracks the initiation; toggling starts one run with no message, and off stops it; the Experimental switch turned off stops every run and sends a waiting message to the person; off answers 404), `inbox-assistant-quiet-read.test.ts` (its reads move nothing in the person's Inbox), `inbox-super-reader.test.ts` (the reader's and the assistant's allowed rules), `inbox-launch-folder.test.ts` (a background run on a fresh install) and `packages/inbox/assistant/assistantWindow.test.tsx` (off draws and reads nothing; the Experimental row turns its section and To row on and off, and is locked while the variable decides; another window's flip reaches this one; on, To offers it; a draft restores it; the line), and `packages/shared/config.test.ts` (off by default; the variable still overrides the saved switch).

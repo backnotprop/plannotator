@@ -382,6 +382,18 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
       return { ...next, notes };
     },
     /**
+     * The experimental switch was turned (Settings → Capabilities → Experimental). Off: the run with no message stops,
+     * and each message still waiting on a run goes to the person now, its run stopped, so no run is left behind.
+     */
+    switched() {
+      if (deps.on()) return;
+      stopNotesRun();
+      for (const ticket of [...pending.keys()]) {
+        const item = take(ticket);
+        if (item) void fallBack(item, "It was turned off before it picked a place.");
+      }
+    },
+    /**
      * New message to "Inbox assistant": answers at once with a ticket; the placing happens in the background. The same
      * Send again (`send_key`: a double press, a retry after a lost answer) answers the same ticket and starts nothing.
      */

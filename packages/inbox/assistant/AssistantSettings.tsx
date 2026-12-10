@@ -3,6 +3,7 @@ import { Switch } from '../components/SoundRow';
 import { usePhone } from '../phone';
 import { RunsAs, useLaunchBlock } from '../scheduled/EditorParts';
 import { saveAssistant, useAssistantState, type AssistantState } from './assistantStore';
+import { AssistantMark } from './AssistantMark';
 import './assistant.css';
 
 /**
@@ -25,7 +26,10 @@ function AssistantSection({ state }: { state: AssistantState }) {
   };
   return (
     <section className="ib-sgroup" data-settings-assistant="" aria-labelledby="ib-g-assistant">
-      <h2 id="ib-g-assistant">Inbox assistant</h2>
+      <h2 id="ib-g-assistant" className="ib-assistant-h">
+        <AssistantMark />
+        Inbox assistant
+      </h2>
       <div className="ib-card">
         <div className="ib-prow">
           <span className="ib-txt">

@@ -4,9 +4,10 @@
  * it closes the list with To naming it; a thread it placed shows its one line.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxExperimentalSettings } from '../api';
 
 const hasDom = typeof document !== 'undefined';
 const store = (hasDom ? await import('./assistantStore') : {}) as typeof import('./assistantStore');
@@ -14,6 +15,8 @@ const { AssistantSettings } = (hasDom ? await import('./AssistantSettings') : {}
 const { RoutedLine } = (hasDom ? await import('./RoutedLine') : {}) as typeof import('./RoutedLine');
 const { ToPicker } = (hasDom ? await import('../compose/ToPicker') : {}) as typeof import('../compose/ToPicker');
 const { HERE } = (hasDom ? await import('../compose/toMachines') : {}) as typeof import('../compose/toMachines');
+const { AssistantSwitchRow } = (hasDom ? await import('./AssistantSwitchRow') : {}) as typeof import('./AssistantSwitchRow');
+const { experimentalOfFrame } = (hasDom ? await import('../capabilities') : {}) as typeof import('../capabilities');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -132,4 +135,64 @@ test.skipIf(!hasDom)('a thread it placed says where from and why; one it could n
   expect(host.querySelector('[data-routed-by="waiting"]')).not.toBeNull();
   await act(async () => root!.render(<RoutedLine messages={[msg(undefined)]} />));
   expect(host.textContent).toBe('');
+});
+
+/**
+ * Settings → Capabilities → Experimental's Inbox assistant row, wired as App wires it: its press saves the switch, the
+ * settings the save answers come back, and the window adopts them. The Inbox now always reports the switch, off too.
+ */
+function SwitchHarness({ initial }: { initial: { on: boolean; env: boolean | null } }) {
+  const [experimental, setExperimental] = useState<InboxExperimentalSettings>({ assistant: initial });
+  store.useAssistantSwitchFromSettings({ experimental });
+  return (
+    <div className="pn-inbox">
+      <AssistantSwitchRow experimental={experimental} onToggleExperimental={(next, feature) => feature === 'assistant' && setExperimental({ assistant: { on: next, env: null } })} />
+      <AssistantSettings />
+      <ToPicker groups={[]} selected={null} home={null} phone={false} onPick={() => {}} onClose={() => {}} assistant />
+    </div>
+  );
+}
+
+async function drawSwitch(initial: { on: boolean; env: boolean | null }) {
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<SwitchHarness initial={initial} />));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+}
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+
+test.skipIf(!hasDom)('the Experimental switch: off by default nothing of it draws or reads; on shows its section and To row; off again hides both', async () => {
+  stubFetch();
+  await drawSwitch({ on: false, env: null });
+  const sw = () => host!.querySelector<HTMLButtonElement>('[data-settings-assistant-switch] [role="switch"]')!;
+  expect(sw().getAttribute('aria-checked')).toBe('false');
+  expect(host!.querySelector('[data-settings-assistant]')).toBeNull();
+  expect(host!.querySelector('[data-compose-assistant]')).toBeNull();
+  expect(asked.filter((url) => url.includes('/api/inbox/assistant'))).toEqual([]);
+
+  await act(async () => sw().click());
+  await settle();
+  expect(sw().getAttribute('aria-checked')).toBe('true');
+  expect(host!.querySelector('[data-settings-assistant]')).not.toBeNull();
+  expect(host!.querySelector('[data-compose-assistant] [data-assistant-mark]')).not.toBeNull();
+
+  await act(async () => sw().click());
+  await settle();
+  expect(host!.querySelector('[data-settings-assistant]')).toBeNull();
+  expect(host!.querySelector('[data-compose-assistant]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('PLANNOTATOR_EXPERIMENTAL decides: the row is locked and says so, and the assistant is on as it says', async () => {
+  stubFetch();
+  await drawSwitch({ on: true, env: true });
+  const row = host!.querySelector('[data-settings-assistant-switch]')!;
+  expect(row.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
+  expect(row.textContent).toContain('PLANNOTATOR_EXPERIMENTAL turns it on.');
+  expect(host!.querySelector('[data-settings-assistant]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)("another window's flip reaches this one: the capabilities frame keeps the assistant's switch", () => {
+  expect(experimentalOfFrame({ decision_mode: { on: true, env: null }, assistant: { on: true, env: null } })?.assistant).toEqual({ on: true, env: null });
+  expect(experimentalOfFrame({ decision_mode: { on: true, env: null }, assistant: { on: false, env: null } })?.assistant).toEqual({ on: false, env: null });
 });
