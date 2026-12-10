@@ -110,7 +110,8 @@ describe("a Claude reader starts as an ordinary launch, plus the two verdict com
       expect(readerArgv).toEqual(plainArgv!.map((arg) => arg.replace("lch_plain", "lch_reader")));
       const plain = w.settingsOf("lch_plain");
       const reader = w.settingsOf("lch_reader");
-      expect(reader.permissions.allow).toEqual([...plain.permissions.allow, ...CLAUDE_VERDICT_ALLOW]);
+      // The Inbox assistant's run is a reader too: it may also edit its notes (inbox-assistant-router.ts), nothing else.
+      expect(reader.permissions.allow).toEqual([...plain.permissions.allow, ...CLAUDE_VERDICT_ALLOW, expect.stringMatching(/^Edit\(\/\/.*\/inbox\/router-workspace\/\*\*\)$/)]);
       expect(reader.permissions.allow).toContain("Bash(git status)");
       expect(reader.enabledPlugins).toEqual({ "plannotator@plannotator": true });
       const { permissions: _p, ...readerRest } = withoutLaunchKeys(reader);
