@@ -114,8 +114,13 @@
  *   choice affects), `Shows: ![alt](path)` or `Shows: [name](file)` (the one
  *   picture or file the decision is about), `Why: <one line>` (why the
  *   recommendation), `Reversible: no — <why>` (the answer cannot be taken
- *   back; `yes`, or no line, means it can). Each is read into its own field
- *   (`stakes`, `shows`, `why`, `reversible`) and is never the prompt, never
+ *   back; `yes`, or no line, means it can), `Goal: <one line>` (what the
+ *   person wants from this; cut at MAX_QUESTION_GOAL_CHARS), `Assumes: <a>;
+ *   <b>; <c>` (what the recommendation takes for granted: split on `;` outside
+ *   inline code and web addresses, trimmed, empties and repeats dropped, the
+ *   first MAX_QUESTION_ASSUMPTIONS kept, each
+ *   cut at MAX_QUESTION_ASSUMPTION_CHARS). Each is read into its own field
+ *   (`stakes`, `shows`, `why`, `reversible`, `goal`, `assumes`) and is never the prompt, never
  *   context, and never changes the key. Only a line at the block's own
  *   indent (the prompt's) is read: an indented `Why:` under a choice or a
  *   plain bullet is that choice's text. Like `Context:`, a line that is read
@@ -140,6 +145,7 @@
 
 import { sliceText } from "./text-cut";
 import { readQuestionScenarioTable, type QuestionScenarioTable } from './question-scenarios';
+import { readQuestionDetails, readQuestionWaits, type QuestionDetails, type QuestionWaits } from './question-details';
 export {
   contextWithoutScenarioTable,
   MAX_QUESTION_SCENARIO_CELL_CHARS,
@@ -150,6 +156,7 @@ export {
   type QuestionScenarioRow,
   type QuestionScenarioTable,
 } from './question-scenarios';
+export { contextTheCardDraws, contextWithoutDetails, contextWithoutWaits, type QuestionDetails, type QuestionWaits } from './question-details';
 import { stripInlineMarkup } from "./inline-markdown";
 import {
   DIRECTIVE_OPEN_RE,
@@ -276,7 +283,12 @@ export interface QuestionShows {
   label: string;
   /** The target exactly as written. */
   src: string;
+  /** The words after the picture or link on its line: why it matters ("The failing upload, at 0:42"). */
+  why?: string;
+  /** A moment `why` names (`0:42`, `1:05:10`), in seconds: a recording opens there. */
+  at?: number;
 }
+
 
 /** `Reversible: no — <why>`: the answer cannot be taken back. */
 export interface QuestionIrreversible {
@@ -318,12 +330,19 @@ export interface ParsedQuestion {
   replaces?: string[];
   /** `Stakes:` — what the choice affects, in product terms. */
   stakes?: string;
-  /** `Shows:` — the one picture or file the decision is about. */
+  /** `Shows:` — the picture or file the decision is about: the first of `looks`. */
   shows?: QuestionShows;
+  /** Every `Shows:` line, in order: the things to look at. Absent with none. */
+  looks?: QuestionShows[];
   /** `Why:` — why the recommendation. */
   why?: string;
   /** `Reversible: no — <why>`. Absent means reversible (`yes`, or no line). */
   reversible?: QuestionIrreversible;
+  /** `Goal:` — what the person wants from this, one line (at most MAX_QUESTION_GOAL_CHARS). */
+  goal?: string;
+  /** `Assumes: <thing>; <thing>` — what the recommendation takes for granted:
+   *  1 to MAX_QUESTION_ASSUMPTIONS items, each at most MAX_QUESTION_ASSUMPTION_CHARS. */
+  assumes?: string[];
   /** `Prototype:` at the block's own indent: one page every option shows
    *  (option lines only, `ParseQuestionBlockOptions.optionLines`). */
   prototype?: QuestionPrototype;
@@ -335,6 +354,13 @@ export interface ParsedQuestion {
    *  choices it names as columns. Absent when the block has none. Additive:
    *  the table's lines stay in `context` either way. */
   scenarios?: QuestionScenarioTable;
+  /** `Details: <summary>` and the context lines after it up to the choices
+   *  (`question-details.ts`), read with contract lines. Additive: the lines
+   *  stay in `context` either way. */
+  details?: QuestionDetails;
+  /** `Stopped:` / `Holds up:` as the card draws them (`question-details.ts`),
+   *  read with contract lines. Additive: the lines stay in `context`. */
+  waits?: QuestionWaits;
 }
 
 /** A recorded decision a question links to (`Decision: [statement](url)`). */
@@ -385,12 +411,86 @@ const LABEL_DESC_SEP_RE = /\s+(?:—|–|-)\s+/;
 // A `Context:` line (optionally in emphasis): context, never the continuation
 // of the choice, bullet or recommendation above it.
 const CONTEXT_LINE_RE = /^\s*(?:[*_]{1,2})?context(?:[*_]{1,2})?\s*:/i;
-// The contract lines (`Stakes:`, `Shows:`, `Why:`, `Reversible:`), with the
-// leniency of `Context:` and `Recommended:` (emphasis around the label, any
-// case, leading whitespace).
-const CONTRACT_LINE_RE = /^\s*(?:[*_]{1,2})?(stakes|shows|why|reversible)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*(.*?)\s*$/i;
+// The contract lines (`Stakes:`, `Shows:`, `Why:`, `Reversible:`, `Goal:`,
+// `Assumes:`), with the leniency of `Context:` and `Recommended:` (emphasis
+// around the label, any case, leading whitespace).
+const CONTRACT_LINE_RE = /^\s*(?:[*_]{1,2})?(stakes|shows|why|reversible|goal|assumes)(?:[*_]{1,2})?\s*:\s*(?:[*_]{1,2})?\s*(.*?)\s*$/i;
+/** The longest `Goal:` kept; a longer one is cut with an ellipsis. */
+export const MAX_QUESTION_GOAL_CHARS = 300;
+/** At most this many `Assumes:` items are kept (the first ones). */
+export const MAX_QUESTION_ASSUMPTIONS = 3;
+/** The longest `Assumes:` item kept; a longer one is cut with an ellipsis. */
+export const MAX_QUESTION_ASSUMPTION_CHARS = 200;
+// Cut between characters a person sees (sliceText), never inside an emoji.
+const capContractText = (text: string, max: number): string => (text.length <= max ? text : `${sliceText(text, max - 1).trimEnd()}…`);
+// A web address (`https://a.b/x;y`) up to the next space: its `;` is the address's own.
+const URL_START_RE = /(?:^|[\s(<])[a-z][a-z0-9+.-]*:\/\/\S*$/i;
+
+/**
+ * An `Assumes:` value's items: split on `;`, except a `;` inside inline code
+ * (backticks) or inside a web address, which is the item's own text.
+ */
+function splitAssumptions(value: string): string[] {
+  const items: string[] = [];
+  let start = 0;
+  let tick = 0; // the backtick run that opened the code span, 0 outside one
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '`') {
+      let run = 1;
+      while (value[i + run] === '`') run++;
+      // A run opens a span only when the same run closes it later (an unclosed backtick is a backtick).
+      if (tick === 0) tick = new RegExp(`(?<!\`)\`{${run}}(?!\`)`).test(value.slice(i + run)) ? run : 0;
+      else if (tick === run) tick = 0;
+      i += run - 1;
+      continue;
+    }
+    if (value[i] !== ';' || tick !== 0) continue;
+    const before = value.slice(start, i);
+    if (URL_START_RE.test(before) && /\S/.test(value[i + 1] ?? '')) continue;
+    items.push(before);
+    start = i + 1;
+  }
+  items.push(value.slice(start));
+  return items;
+}
 const SHOWS_IMAGE_RE = /^!\[([^\]\n]*)\]\(([^)\n]+)\)\.?$/;
 const SHOWS_LINK_RE = /^\[([^\]\n]+)\]\(([^)\n]+)\)\.?$/;
+// A `Shows:` value with words after its picture or link (its reason), after a dash, an en or em dash, a colon or a space.
+// (The em and en dash by code, so the packed window keeps to ASCII outside regular expressions.)
+const SHOWS_WHY_TAIL = String.raw`\.?(?:\s*[${String.fromCharCode(0x2014, 0x2013)}:]\s*|\s+-{1,2}\s+|\s+)(\S.*)$`;
+const SHOWS_IMAGE_WHY_RE = new RegExp(String.raw`^!\[([^\]\n]*)\]\(([^)\n]+)\)` + SHOWS_WHY_TAIL);
+const SHOWS_LINK_WHY_RE = new RegExp(String.raw`^\[([^\]\n]+)\]\(([^)\n]+)\)` + SHOWS_WHY_TAIL);
+// A time in a reason: `0:42`, `12:05`, `1:05:10` (not part of a longer run of digits and colons).
+const LOOK_MOMENT_RE = /(?<![\w:])(?:(\d{1,2}):)?(\d{1,3}):([0-5]\d)(?![\w:])/g;
+// A time after "at", "from" or "@" is a moment in the recording.
+const LOOK_MOMENT_LEAD_RE = /(?:\b(?:at|from)|@)\s*$/i;
+// A time of day: "since the 10:30 deploy", "12:05 PM", "the 10:30 deploy". A bare time is a moment ("0:42 upload
+// stalls", "around 1:10"); after "the" it is one only before "mark", "in", "on" ("the 0:42 mark").
+const LOOK_CLOCK_LEAD_RE = /\b(?:since|until|till|before|after|by)\s+(?:the\s+)?$/i;
+const LOOK_THE_LEAD_RE = /\bthe\s+$/i;
+const LOOK_CLOCK_TAIL_RE = /^\s*[ap]\.?m\b\.?/i;
+const LOOK_WORD_TAIL_RE = /^\s+(?!(?:in|into|mark|on|onwards?)\b)\p{L}/u;
+
+/** The moment a reason names in seconds: the last time that reads as a place in a recording, never a time of day. */
+export function lookMoment(why: string): number | undefined {
+  let at: number | undefined;
+  for (const m of why.matchAll(LOOK_MOMENT_RE)) {
+    const before = why.slice(0, m.index);
+    const after = why.slice(m.index! + m[0].length);
+    if (LOOK_CLOCK_TAIL_RE.test(after)) continue;
+    if (!LOOK_MOMENT_LEAD_RE.test(before) && (LOOK_CLOCK_LEAD_RE.test(before) || (LOOK_THE_LEAD_RE.test(before) && LOOK_WORD_TAIL_RE.test(after)))) continue;
+    at = Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+  return at;
+}
+
+/** A `Shows:` value's reason, and the moment it names in seconds, when it has them. */
+const lookWhy = (raw: string | undefined): { why?: string; at?: number } => {
+  const why = raw?.trim();
+  if (!why) return {};
+  const at = lookMoment(why);
+  return at === undefined ? { why } : { why, at };
+};
 /** A picture's or link's address without the title markdown allows after it (`![a](b.png "Title")` → `b.png`). */
 const markdownSrc = (raw: string): string => raw.trim().replace(/\s+(?:"[^"\n]*"|'[^'\n]*')$/, '').replace(/^<(.+)>$/, '$1');
 const REVERSIBLE_NO_RE = /^(?:no|false|never)\b\s*(?:[—–:;,.]|-{1,2}(?=\s))?\s*(.*)$/i;
@@ -814,9 +914,10 @@ const matchRecommendation = (
   return fallback !== -1 ? [fallback] : [];
 };
 
-type ContractField = 'stakes' | 'shows' | 'why' | 'reversible' | 'prototype';
+type ContractField = 'stakes' | 'shows' | 'why' | 'reversible' | 'goal' | 'assumes' | 'prototype';
 type ContractValue =
-  | { field: 'stakes' | 'why'; value: string }
+  | { field: 'stakes' | 'why' | 'goal'; value: string }
+  | { field: 'assumes'; value: string[] }
   | { field: 'shows'; value: QuestionShows }
   | { field: 'reversible'; value: QuestionIrreversible | null }
   | { field: 'prototype'; value: QuestionPrototype };
@@ -1015,20 +1116,38 @@ const readSharedPrototypeLine = (line: string): ContractValue | null => {
   return read && read.field === 'prototype' ? read : null;
 };
 
-/** A contract line (`Stakes:`, `Shows:`, `Why:`, `Reversible:`) read, or
- *  null when the line is not one or its value does not fit (prose). */
-const readContractLine = (line: string): ContractValue | null => {
+/** A contract line (`Stakes:`, `Shows:`, `Why:`, `Reversible:`, `Goal:`,
+ *  `Assumes:`) read, or null when the line is not one or its value does not
+ *  fit (prose). */
+const readContractLine = (line: string, reasons = true): ContractValue | null => {
   const m = line.match(CONTRACT_LINE_RE);
   if (!m) return null;
   const field = m[1].toLowerCase() as Exclude<ContractField, 'prototype'>;
   const value = m[2].replace(/[*_]{1,2}$/, '').trim();
   if (!value) return null;
   if (field === 'stakes' || field === 'why') return { field, value };
+  if (field === 'goal') return { field, value: capContractText(value, MAX_QUESTION_GOAL_CHARS) };
+  if (field === 'assumes') {
+    // `a; b; c`: each trimmed, empties and repeats dropped (one "Not true?" per
+    // assumption), the first three kept. None left: prose.
+    const capped = splitAssumptions(value)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((item) => capContractText(item, MAX_QUESTION_ASSUMPTION_CHARS));
+    const items = [...new Set(capped)].slice(0, MAX_QUESTION_ASSUMPTIONS);
+    return items.length > 0 ? { field, value: items } : null;
+  }
   if (field === 'shows') {
     const image = value.match(SHOWS_IMAGE_RE);
     if (image) return { field, value: { kind: 'image', label: image[1].trim(), src: markdownSrc(image[2]) } };
     const link = value.match(SHOWS_LINK_RE);
     if (link) return { field, value: { kind: 'link', label: link[1].trim(), src: link[2] } };
+    // Without contract lines (plan review) a line with words after its picture or link stays the text it always was.
+    if (!reasons) return null;
+    const imageWhy = value.match(SHOWS_IMAGE_WHY_RE);
+    if (imageWhy) return { field, value: { kind: 'image', label: imageWhy[1].trim(), src: markdownSrc(imageWhy[2]), ...lookWhy(imageWhy[3]) } };
+    const linkWhy = value.match(SHOWS_LINK_WHY_RE);
+    if (linkWhy) return { field, value: { kind: 'link', label: linkWhy[1].trim(), src: linkWhy[2], ...lookWhy(linkWhy[3]) } };
     return null;
   }
   if (REVERSIBLE_YES_RE.test(value)) return { field, value: null };
@@ -1327,7 +1446,10 @@ const parseQuestionBlockWith = (
   let decisionFlag = false;
   let decision: QuestionDecisionLink | undefined;
   const replaces: string[] = [];
-  const contract: { stakes?: string; shows?: QuestionShows; why?: string; reversible?: QuestionIrreversible | null; prototype?: QuestionPrototype } = {};
+  const contract: { stakes?: string; shows?: QuestionShows; why?: string; reversible?: QuestionIrreversible | null; goal?: string; assumes?: string[]; prototype?: QuestionPrototype } = {};
+  const looks: QuestionShows[] = [];
+  // How much context came before the first choice (`Details:` reads only that far).
+  let contextBeforeChoices = -1;
   // A code fence open anywhere in the body after the prompt: a contract line
   // inside it is code, never read.
   let bodyFence: string | null = null;
@@ -1403,6 +1525,7 @@ const parseQuestionBlockWith = (
       const { label, description } = splitLabel(raw);
       if (!label) continue;
       const legacyLabel = legacyImageSplitLabel(raw);
+      if (contextBeforeChoices === -1) contextBeforeChoices = contextLines.length;
       choices.push({
         label,
         ...(description ? { description } : {}),
@@ -1481,9 +1604,13 @@ const parseQuestionBlockWith = (
     const contractLine =
       fenceBefore || bodyFence || continuationFence || !atBlockIndent
         ? null
-        : (readContractLine(line) ?? (readOptionLines ? readSharedPrototypeLine(line) : null));
-    if (contractLine && !(contractLine.field in contract)) {
-      (contract as Record<string, unknown>)[contractLine.field] = contractLine.value;
+        : (readContractLine(line, readContractLines) ?? (readOptionLines ? readSharedPrototypeLine(line) : null));
+    // A later `Shows:` line is one more thing to look at: every one is read (the card draws them all, never a few
+    // previews and then the rest as raw lines).
+    const moreLooks = contractLine?.field === 'shows' && readContractLines && 'shows' in contract;
+    if (contractLine && (moreLooks || !(contractLine.field in contract))) {
+      if (!moreLooks) (contract as Record<string, unknown>)[contractLine.field] = contractLine.value;
+      if (contractLine.field === 'shows' && readContractLines) looks.push(contractLine.value);
       if (!readContractLines && contractLine.field !== 'prototype') pushContext(line.trim());
       lastChoice = -1;
       recommendationOpen = false;
@@ -1759,6 +1886,8 @@ const parseQuestionBlockWith = (
       raws.push(bullet.text);
       choiceNames.push(names[i]);
       for (const index of bullet.contextIndices) dropContext.add(index);
+      const first = Math.min(...bullet.contextIndices);
+      if (Number.isFinite(first) && (contextBeforeChoices === -1 || first < contextBeforeChoices)) contextBeforeChoices = first;
     });
   }
   // Two choices whose text before the dash is the same ("Yes — keep it", "Yes — drop it") would be one answer: each
@@ -1789,6 +1918,8 @@ const parseQuestionBlockWith = (
     for (const index of accepted.context) dropContext.add(index);
     if (shownWithPicture) dropContext.add(changeSource!.contextIndex);
   }
+  // The first choice's place once the dropped lines are gone.
+  if (contextBeforeChoices !== -1) contextBeforeChoices -= [...dropContext].filter((i) => i < contextBeforeChoices).length;
   for (let i = contextLines.length - 1; i >= 0; i--) if (dropContext.has(i)) contextLines.splice(i, 1);
 
   const kind: QuestionKind = choices.length === 0 || directiveKind === 'question-text'
@@ -1862,23 +1993,37 @@ const parseQuestionBlockWith = (
   // draw `scenarios` shows the table as before); the card that draws the
   // section leaves them out when it renders (`contextWithoutScenarioTable`).
   let scenarios: QuestionScenarioTable | undefined;
+  // The table's first line, trimmed: a `Details:` body ends there (the card draws the table as its own section).
+  let scenarioFirstLine: string | undefined;
   if (kind !== 'text') {
     const names = choices.map((c, i) => [...(choiceNames[i] ?? []), ...(c.aliases ?? []), ...(marked[i] ? [marked[i]!.label] : [])]);
     const matchHeader = (header: string): number =>
       matchRecommendation(header, raws, choices, false, names, choicesArePlainBullets)[0] ?? firstWordsChoice(header, choices);
-    scenarios = readQuestionScenarioTable(contextLines, indentWidth(lines[promptLine] ?? ''), choices.map((c) => c.label), matchHeader)?.table;
+    const read = readQuestionScenarioTable(contextLines, indentWidth(lines[promptLine] ?? ''), choices.map((c) => c.label), matchHeader);
+    scenarios = read?.table;
+    scenarioFirstLine = read ? contextLines[read.indices[0]!]?.trim() : undefined;
   }
 
   // Context keeps each line's indentation (a nested list, a wrapped list item,
   // a code fence), less the indentation every line shares, so it renders as
   // the markdown it was written as.
   const shared = Math.min(...contextLines.filter((l) => l.trim() !== '').map(indentWidth));
-  const context = contextLines
+  const contextOf = (part: readonly string[]) => part
     .map((l) => (Number.isFinite(shared) && shared > 0 ? dedent(l, shared) : l))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/^\n+/, '')
     .trimEnd();
+  const context = contextOf(contextLines);
+  // `Details:` (question-details.ts): read on the context before the first choice, at the block's own indent.
+  const details = readContractLines && /details/i.test(context)
+    ? readQuestionDetails(
+      contextOf(contextBeforeChoices === -1 ? contextLines : contextLines.slice(0, contextBeforeChoices)),
+      Math.max(0, indentWidth(lines[promptLine] ?? '') - (Number.isFinite(shared) ? shared : 0)),
+      scenarioFirstLine ? (line) => line.trim() === scenarioFirstLine : undefined,
+    )
+    : undefined;
+  const waits = readContractLines ? readQuestionWaits(context) : undefined;
 
   return {
     kind,
@@ -1894,12 +2039,16 @@ const parseQuestionBlockWith = (
     ...(!readDecisionLines ? {} : decision ? { decision } : decisionFlag ? { decisionOnAnswer: true as const } : {}),
     ...(replaces.length > 0 ? { replaces } : {}),
     ...(readContractLines && contract.stakes ? { stakes: contract.stakes } : {}),
-    ...(readContractLines && contract.shows ? { shows: contract.shows } : {}),
+    ...(readContractLines && contract.shows ? { shows: contract.shows, looks } : {}),
     ...(readContractLines && contract.why ? { why: contract.why } : {}),
     ...(readContractLines && contract.reversible ? { reversible: contract.reversible } : {}),
+    ...(readContractLines && contract.goal ? { goal: contract.goal } : {}),
+    ...(readContractLines && contract.assumes ? { assumes: contract.assumes } : {}),
     ...(readOptionLines && contract.prototype ? { prototype: contract.prototype } : {}),
     ...(change ? { change } : {}),
     ...(scenarios ? { scenarios } : {}),
+    ...(details ? { details } : {}),
+    ...(waits ? { waits } : {}),
   };
 };
 

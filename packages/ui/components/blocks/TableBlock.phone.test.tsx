@@ -249,7 +249,7 @@ describe.skipIf(!hasDom)('a table of short cells and numbers on a phone that doe
     expect(cls(row[0]!)).toContain('left-0');
     expect(cls(row[1]!)).toEqual(expect.arrayContaining(['text-right', 'tabular-nums']));
     expect(cls(row[2]!)).toEqual(expect.arrayContaining(['text-right', 'tabular-nums']));
-    expect(cls(row[3]!)).toContain('text-left');
+    expect(cls(row[3]!)).toContain('text-start');
     expect(cls(row[3]!)).not.toContain('text-right');
     expect(anchors(el).length).toBeGreaterThan(0);
   });

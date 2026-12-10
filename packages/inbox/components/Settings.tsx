@@ -12,6 +12,7 @@ import { ConnectPicker } from './ConnectPicker';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { AccountsRefresh, AccountsSection } from './Accounts';
 import { LinearKeySettings } from './LinearKeySettings';
+import { PlannotatorAccountSettings } from './PlannotatorAccountSettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
 import { AppearanceSection } from './AppearanceSettings';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
@@ -46,6 +47,7 @@ import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
 import { LoadError } from './SettingsLoadError';
 import { ReviewsSection, useReviewsShown } from '../reviewSettings/ReviewsSection';
+import { OldArchivedDelete } from './OldArchivedDelete';
 
 const TOOL_HOSTS: { host: AgentToolHost; name: string }[] = [
   { host: 'claude-code', name: 'Claude Code' },
@@ -1110,6 +1112,7 @@ export function SettingsPage(props: SettingsPageProps) {
           <>
             <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
+            <PlannotatorAccountSettings />
           </>
         );
         break;
@@ -1166,9 +1169,14 @@ export function SettingsPage(props: SettingsPageProps) {
                 )}
               </div>
             ) : store.projects.length > 0 ? (
-              <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
-                <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
-              </div>
+              <>
+                <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
+                  <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
+                </div>
+                <div className="ib-oldarc">
+                  <OldArchivedDelete phone={phone} storeKey={store} />
+                </div>
+              </>
             ) : (
               <div className={storeFade ? `ib-card ib-sempty ${storeFade}` : 'ib-card ib-sempty'}>
                 <Icon name="disk" />

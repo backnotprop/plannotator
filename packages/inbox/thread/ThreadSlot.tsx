@@ -30,6 +30,7 @@ import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import type { ThreadSlotHost } from './slotHost';
+import { projectPlusOn } from '../compose/model';
 
 export interface ThreadSlotProps {
   paneId: PaneId;
@@ -141,6 +142,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
           thread={thread}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
+          onMessageAgent={{ open: (session, opener) => host.openCompose({ session }, opener), linked: projectPlusOn(settings?.launch?.enabled) }}
           codeReview={settings?.code_review?.on === true}
           pullReview={
             host.pullReviewOf

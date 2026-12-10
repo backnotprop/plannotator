@@ -37,6 +37,8 @@
 @source "../../packages/inbox/grid/**/*.tsx";
 /* Swarm: New message's other agents, a swarm thread's summary row, Ghost button and ghost pane (packages/inbox/swarm/). */
 @source "../../packages/inbox/swarm/**/*.tsx";
+/* Super threads: a row's look, the sidebar group, a thread's top line and the dialog (packages/inbox/super/). */
+@source "../../packages/inbox/super/**/*.tsx";
 /* The thread pane, "Work and decisions": its header button, the pane and its tabs (packages/inbox/threadPane/). */
 @source "../../packages/inbox/threadPane/**/*.tsx";
 /* Settings → Reviews (packages/inbox/reviewSettings/), and code review's page it hosts (packages/ui/components/settings/). */
@@ -90,6 +92,7 @@
 @import "../../packages/inbox/swarm/swarm.css";
 @import "../../packages/inbox/swarm/swarmBadge.css";
 @import "../../packages/inbox/swarm/swarmPlan.css";
+@import "../../packages/inbox/plan/planCard.css";
 /* The thread pane, "Work and decisions" (packages/inbox/threadPane/). */
 @import "../../packages/inbox/threadPane/threadPane.css";
 /* The one-time offer of Work and decisions (threadPane/WorkDecisionsIntro.tsx). */
@@ -117,6 +120,8 @@
 @import "../../packages/inbox/cloudflare.css";
 /* Picking thread rows: the boxes, the picks' bar and a phone's sheet (packages/inbox/picks.css). */
 @import "../../packages/inbox/picks.css";
+/* "Don't ask again" on an answered question card (packages/inbox/components/DontAsk.tsx). */
+@import "../../packages/inbox/components/dontAsk.css";
 /* Picking Reviews' rows: the boxes in the PR icons' place and the picks' bar (packages/inbox/pulls/reviewPicks.css). */
 @import "../../packages/inbox/pulls/reviewPicks.css";
 /* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */
@@ -132,6 +137,7 @@
 /* A touch tablet's bar under the open file (packages/inbox/touchStepBar.ts). */
 @import "../../packages/inbox/touchStepBar.css";
 @import "../../packages/inbox/scheduled/scheduled.css";
+@import "../../packages/inbox/super/super.css";
 /* Settings → Reviews: code review's own page in the Inbox's settings look (packages/inbox/reviewSettings/). */
 @import "../../packages/inbox/reviewSettings/reviewSettings.css";
 /* The window's font and its row in Settings → General (packages/inbox/inboxFont.ts). */

@@ -18,9 +18,10 @@ import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewR
 import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
-import type { InboxSwarmRecord, InboxThreadSwarm } from "./inbox-swarm-types";
+import type { InboxSwarmRecord, InboxThreadGhost, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
+import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
 import type { InboxSteps } from "./inbox-steps";
 import type { InboxThreadPull, InboxThreadPullsSummary } from "./inbox-thread-pulls";
 import type { InboxInitiative } from "./inbox-initiatives";
@@ -907,6 +908,19 @@ export interface InboxMessage {
    */
   swarm_plan?: true;
   /**
+   * On the person's reply that answered an agent's `:::plan` block (core inbox-plan-block.ts): which plan, Start /
+   * Send back / Start anyway, its version, how many comments went with it, and (Start) whether its steps became the
+   * agent's checklist. The card's state is read from it. Written only by the store's Send. Absent otherwise. Additive.
+   */
+  plan_result?: {
+    message_id: string;
+    outcome: "start" | "send_back" | "start_anyway";
+    version: number;
+    comments: number;
+    checklist?: boolean;
+    at: string;
+  };
+  /**
    * A guided review this message carries (submit_guide, PLAN step 5): the
    * snapshot is a content-addressed blob, `inbox/blobs/<sha256>`. Absent on
    * every other message and on records older than step 5.
@@ -1450,8 +1464,9 @@ export interface InboxAddressee {
  * session of, one per line: Claude Code (`claude --bg`), Pi (`pi --mode rpc`, owned by the Inbox), Oh My Pi
  * (`omp --mode rpc`, owned by the Inbox; its sessions poll as host `pi`), Codex (`codex app-server`, owned by the
  * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox),
- * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux). Each but Oh My Pi, Mistral Vibe and Antigravity can
- * also start in Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
+ * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux), Muse Code (`muse acp`, owned by the Inbox; macOS and
+ * Linux). Each but Oh My Pi, Mistral Vibe, Antigravity and Muse Code can also start in
+ * Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
   | "claude-code"
@@ -1460,7 +1475,8 @@ export type InboxLaunchAgent =
   | "codex"
   | "opencode"
   | "mistral-vibe"
-  | "antigravity";
+  | "antigravity"
+  | "muse";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */
 export interface InboxCodexLimit {
@@ -1771,6 +1787,12 @@ export interface InboxRun {
    * this computer). Absent: not an Orca start. Additive.
    */
   orca?: { started?: true; unavailable?: true; refused?: true; missing?: true };
+  /**
+   * Started by the person's own start command (`to.launch.start_in: "own:<name>"`, server inbox-own-start.ts): `link`
+   * says where it is, `stop_command` whether Stop runs one; `cause` (failed) is the command's last stderr line;
+   * `launch_id` is the start's own id (`own_<16 hex>`), stopped through `/api/inbox/launch/own_<16 hex>/stop`. Additive.
+   */
+  own?: { name: string; link: InboxOwnRunLink; stop_command: boolean };
 }
 
 /** How a person's reply or New message reached an agent session (`InboxMessage.delivery`). */
@@ -1876,10 +1898,19 @@ export interface InboxQuestionContract {
   stakes?: string;
   /** `Shows:` — the one picture (`image`) or file (`link`) the decision is about, its src as written. */
   shows?: { kind: "image" | "link"; label: string; src: string };
+  /**
+   * Every `Shows:` line in order, the first being `shows`, each with its reason (`why`) and the moment it names in
+   * seconds (`at`): the things to look at. Present only when it says more than `shows` (two or more, or a reason).
+   */
+  looks?: { kind: "image" | "link"; label: string; src: string; why?: string; at?: number }[];
   /** `Why:` — why the recommendation. */
   why?: string;
   /** `Reversible: no — <why>`: the answer cannot be taken back. Absent means reversible. */
   reversible?: { value: false; why: string | null };
+  /** `Goal:` — what the person wants from this, one line. */
+  goal?: string;
+  /** `Assumes: a; b; c` — what the recommendation takes for granted (1 to 3 items). */
+  assumes?: string[];
   /** `Prototype:` at the block's own indent: one page every option shows (approval "inbox-question-tradeoffs"), as written. */
   prototype?: { target: string; label?: string };
   /**
@@ -2005,6 +2036,8 @@ export interface InboxQuestionRecord {
    * written before this field).
    */
   attachment?: InboxQuestionAttachment | null;
+  /** The person's "Don't ask again" (`InboxDontAsk`). Absent or null: not ticked (every record written before it). */
+  dont_ask?: InboxDontAsk | null;
 }
 
 /**
@@ -2160,6 +2193,21 @@ export interface InboxQuestion extends InboxQuestionContract {
   action_result?: InboxActionResult | null;
   /** A question inside an attached Markdown file (`InboxQuestionRecord.attachment`). Absent: a question of the body, or an older Inbox. */
   attachment?: InboxQuestionAttachment | null;
+  /** The person's "Don't ask again" on this question (`InboxQuestionRecord.dont_ask`). Absent or null: not ticked. */
+  dont_ask?: InboxDontAsk | null;
+}
+
+/**
+ * "Don't ask again" on an answered question card: the person does not want to be asked this kind of question again.
+ * `reply_id` is the person's reply (or note) that told the asking agent, null while the tick waits in the draft;
+ * the agent's `add_rule` with that reply's id saves one rule, once. `rule` is the line added to the person's
+ * "Rules for your agents" (by the agent, or written by the person), with the rule slots it went into, so Undo
+ * takes it out of exactly those.
+ */
+export interface InboxDontAsk {
+  at: string;
+  reply_id: string | null;
+  rule: { text: string; by: "agent" | "person"; at: string; slots: ("shared" | InboxPromptHost)[] } | null;
 }
 
 /**
@@ -2552,6 +2600,11 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   guide_unanswered?: true;
   /**
+   * An agent's `:::plan` waits on the person (core `inboxPlanWaiting`: the newest plan, not started or sent back,
+   * no reply since): the row sits in Waiting on you as an open question would. Absent otherwise, and from an older Inbox.
+   */
+  plan_waiting?: true;
+  /**
    * On a thread the person started (`started_by_person`): the agent session
    * it is addressed to now (the root's `to`, which "Send to another session"
    * may change), so the row draws that agent's mark and "To <agent>". Absent
@@ -2763,6 +2816,8 @@ export interface InboxThread {
   resolved_at: string | null;
   /** The window's read only, with the experimental switch `swarm` on: the thread's swarm (inbox-swarm-types.ts). */
   swarm?: InboxThreadSwarm;
+  /** The window's read only: a thread that is no swarm, with two or more agents: its agents' ghost thread (inbox-swarm-types.ts). */
+  ghost?: InboxThreadGhost;
   /**
    * The window's read only (`GET /api/inbox/threads/:id`): the seq of the
    * archive line of a resolved thread, null for an open one. A message whose
@@ -3993,10 +4048,15 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * line); Board on 18,465 → 19,366. The description stays under Claude Code's 2,048 characters: 2,037, 2,039 with the
  * Board. Tokens scaled at each entry's own bytes per token as stated before (3.72 and 3.66): 4,679 and 5,287. Not
  * measured on the real Pi (that test starts an Inbox and Pi; CI runs it).
+ * The `Goal:` / `Assumes:` and `Details:` sentences and the new `Shows:` clause on send_message's body (owner-approved
+ * words, 2026-12-09, PR #4835): re-measured on the entry as the tool builds it from the bundled default list (Pi's
+ * request shape), 18,316 bytes (the branch had drifted to 17,707; the words are +609: Goal/Assumes +258, Details +301,
+ * Shows +50), description unchanged at 2,037 characters. The Board entry is not measured here (it needs a live Inbox):
+ * the same +925 on 19,366, 20,291. Tokens scaled as before (3.72, 3.66).
  */
-const INBOX_TOOL_COST_NOW = { bytes: 17391, tokens: 4679 };
+const INBOX_TOOL_COST_NOW = { bytes: 18316, tokens: 4924 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 19366, tokens: 5287 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20291, tokens: 5544 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
@@ -4654,11 +4714,28 @@ export interface InboxComposeLaunch {
  * message's "Starts in" for one message (`POST /api/inbox/messages` `to.launch.start_in`; a draft's `start_in`).
  * `inbox`: in the background.
  */
-export type InboxStartIn = "inbox" | InboxStartInPlace;
+export type InboxStartIn = "inbox" | InboxStartInPlace | InboxStartInOwn;
 export type InboxStartInPlace = "orca" | "rex" | "t3";
+export type { InboxStartInOwn } from "./inbox-own-start";
+// The own start commands' names, limits and words, through this module (no export of their own in core's map).
+export {
+  isInboxStartInOwn,
+  inboxOwnStartName,
+  inboxOwnStartNameOk,
+  inboxOwnRunWords,
+  inboxOwnStopTip,
+  inboxOwnStartNothing,
+  INBOX_OWN_STARTS_MAX,
+  INBOX_OWN_START_NAME_MAX,
+  INBOX_OWN_START_ARGS_MAX,
+  INBOX_OWN_START_ARG_MAX,
+  INBOX_OWN_START_TIMEOUT_MS,
+  type InboxOwnRunLink,
+} from "./inbox-own-start";
 /** The places besides the background, in the order New message lists them: a new runtime is one more entry here. */
 export const INBOX_START_IN_PLACES: readonly InboxStartInPlace[] = ["orca", "rex", "t3"];
-export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value);
+/** `own:<name>`: an entry of config.json's `inboxStarts` (inbox-own-start.ts), never Settings → Agents' setting. */
+export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value) || isInboxStartInOwn(value);
 
 /**
  * `InboxComposeLaunch.start_in`: the machine's own choice in Settings → Agents (`default`), and each place with the
@@ -4671,6 +4748,8 @@ export interface InboxComposeStartIn {
   places: { id: InboxStartInPlace; agents: InboxLaunchAgent[]; here: boolean | null }[];
   /** This Inbox lists each runtime's own places when asked (`GET /api/inbox/launch/places`). Absent from an older Inbox: New message offers only the default place. */
   lists?: true;
+  /** config.json's `inboxStarts` (issue #4209): the person's own start commands, by name, for any agent. Absent: none. */
+  own?: { id: InboxStartInOwn; name: string }[];
 }
 
 /**
@@ -4919,6 +4998,19 @@ export interface InboxVoiceKeyState {
 }
 
 export type InboxLinearKeyState = InboxVoiceKeyState;
+
+/**
+ * Settings → Accounts → Plannotator (`GET /api/inbox/account`): this computer's sign-in to a Plannotator account.
+ * Never the key. `relay_needs_sign_in`: the relay refused a cloud agent for want of this computer's pass. `note`: what
+ * the last sign-out disconnected. `relay_conflict`: the words for a mailbox tied to another account (a claim's 409).
+ * `off`: signing in is off and this computer is not signed in: no row (the POST routes are absent then, 404).
+ */
+export type InboxAccountView =
+  | { state: "off" }
+  | { state: "signed_out"; error: string | null; relay_needs_sign_in: boolean; note?: string }
+  | { state: "signing_in"; flow: "browser"; error: null }
+  | { state: "signing_in"; flow: "code"; user_code: string; verification_uri: string; verification_uri_complete: string; error: null }
+  | { state: "signed_in"; name: string; email: string; computer: string; error: string | null; relay_conflict?: string };
 
 /** Settings → Voice (`GET /api/inbox/settings` `voice`). */
 export interface InboxVoiceSettings {

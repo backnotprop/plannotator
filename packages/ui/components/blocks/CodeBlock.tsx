@@ -72,7 +72,8 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ block, onHover, onLeave })
           </svg>
         )}
       </button>
-      <pre className="rounded-lg text-[13px] overflow-x-auto bg-muted/50 border border-border/30">
+      {/* Code reads left to right whatever the text around it. */}
+      <pre dir="ltr" className="rounded-lg text-[13px] overflow-x-auto bg-muted/50 border border-border/30">
         <code
           ref={codeRef}
           className={codeClassName}

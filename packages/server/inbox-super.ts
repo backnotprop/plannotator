@@ -137,6 +137,7 @@ const COMPOSIO_CLOCK_SKEW_LOOKBACK_MS = 3 * 60 * 1000;
 const COMPOSIO_CURSOR_HOLD_MAX_MS = 60 * 60 * 1000;
 const COMPOSIO_MAX_BACKOFF_SECONDS = 1_800;
 const GITHUB_SOURCE_KEY = "github:notifications";
+const DAY_MS = 24 * 60 * 60 * 1000;
 const COMPOSIO_SOURCE_KEY = "composio:triggers";
 
 export function createInboxSuperThreads(deps: {
@@ -1875,6 +1876,11 @@ export function createInboxSuperThreads(deps: {
       // Cooldown has passed: clear the stale rate-limit warning instead of flipping to "error".
       return { connected: true, state: "ok", via: probe.via, retry_at: null, error: null };
     }
+    // GitHub's 403 for a token without the notifications scope: asking again never fixes it, signing in again does
+    // (inbox-super-signin.ts asks for the scope), so it reads as not signed in, with its Sign in.
+    if (cur.last_error_code === "forbidden") {
+      return { connected: false, state: "signed_out", via: probe.via, retry_at: null, error: cur.last_error ?? "GitHub token lacks the notifications scope (403)." };
+    }
     if (cur.last_error_code && cur.last_error) {
       return {
         connected: true,
@@ -1996,7 +2002,20 @@ export function createInboxSuperThreads(deps: {
       };
     }
 
-    const ghTrigger = githubTriggerOf(record);
+    return dryRunTrigger(githubTriggerOf(record));
+  };
+
+  /**
+   * The new-thread dialog's "Try it": the same dry run for triggers not saved yet (validated as `create` validates
+   * them), over every GitHub notification of the last day, read or not. Writes nothing.
+   */
+  const tryTriggers = async (input: { triggers?: unknown }): Promise<InboxSuperDryRunResult> =>
+    dryRunTrigger(
+      parseTriggers(input.triggers).find((t): t is Extract<InboxSuperTrigger, { kind: "github" }> => t.kind === "github") ?? null,
+      new Date(now() - DAY_MS).toISOString(),
+    );
+
+  const dryRunTrigger = async (ghTrigger: Extract<InboxSuperTrigger, { kind: "github" }> | null, since?: string): Promise<InboxSuperDryRunResult> => {
     const probe = await tokenCache.probe();
     if (!ghTrigger || !probe.ok) {
       const gh = await githubStatus();
@@ -2028,11 +2047,13 @@ export function createInboxSuperThreads(deps: {
       requestedPollSeconds: ghTrigger.poll_seconds,
       fetchImpl: deps.githubFetch,
       apiBase: deps.githubApiBase,
-      maxPages: 1,
+      // The last day can run past one page; the saved one's check reads its newest page.
+      maxPages: since ? undefined : 1,
+      since,
     });
     if (res.unauthorized) tokenCache.invalidate();
     if (res.error) {
-      const state = res.unauthorized ? "token_rejected" : res.rateLimited ? "rate_limited" : "error";
+      const state = res.unauthorized ? "token_rejected" : res.rateLimited ? "rate_limited" : res.errorCode === "forbidden" ? "signed_out" : "error";
       const retryAtMs = res.retryAfterSeconds ? now() + res.retryAfterSeconds * 1000 : 0;
       const retryAt = retryAtMs ? new Date(retryAtMs).toISOString() : null;
       if (res.rateLimited && retryAtMs > now()) {
@@ -2046,7 +2067,7 @@ export function createInboxSuperThreads(deps: {
       }
       return {
         dry_run: true,
-        github: { connected: !res.unauthorized, state, via: probe.via, retry_at: retryAt, error: res.error },
+        github: { connected: !res.unauthorized && state !== "signed_out", state, via: probe.via, retry_at: retryAt, error: res.error },
         total_fetched: 0,
         matched: 0,
         sample: [],
@@ -2398,6 +2419,7 @@ export function createInboxSuperThreads(deps: {
     ingest,
     pollNow,
     dryRun,
+    tryTriggers,
     tick,
     resumePending,
     applyVerdict: (raw: Record<string, unknown>): InboxSuperVerdictResult => curatorEngine.applyVerdict(raw),

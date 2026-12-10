@@ -197,6 +197,16 @@ export PLANNOTATOR_BROWSER=none
 
 `none` (also `false`, `0`, `off`, `no`, `true`, `1` or `:`, any case) opens no browser at all, in local and remote sessions: no VS Code tab, no Glimpse window, no `BROWSER`, no system opener. Every session prints its URL, so you open it when you want. `BROWSER` is different: hosts set it for their own reasons (Claude Code's agent view sets `BROWSER=true`), so those values on `BROWSER` are ignored and the default browser still opens.
 
+## External presenter
+
+A terminal with its own browser surface (for example [Herdr](https://github.com/plannotator/herdr-plannotator)) can show Plannotator there instead of in your default browser. Its plugin installs a small presenter program; Plannotator sends it the session URL when a review opens and asks it to close that view when the session ends. Register it in `~/.plannotator/config.json`:
+
+```json
+{ "presenter": { "command": "/path/to/presenter", "when": "herdr" } }
+```
+
+`"when": "herdr"` (the default) uses it only inside a Herdr pane; `"always"` uses it everywhere. `PLANNOTATOR_PRESENTER=/path/to/presenter` does the same for one shell and wins over the config; set it empty to turn the config presenter off. If the presenter fails or does not answer, the default browser opens as usual. With no presenter, nothing changes.
+
 For one-off overrides without changing your shell profile, use the `--browser` flag:
 
 ```bash

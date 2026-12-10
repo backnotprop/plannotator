@@ -22,6 +22,7 @@ export const INBOX_TOOL_ACTIONS = [
   'resolve_message',
   'snooze_thread',
   'rename_thread',
+  'add_rule',
   'thread_pulls',
   'submit_guide',
   'get_guide_brief',
@@ -604,7 +605,7 @@ function wakeSteps(value: unknown): { done: number; total: number; doing: string
  * Routines on, its line would pass Claude Code's 2,048 and cut off the
  * `--help` line; `plannotator routine --help` says the rest.
  */
-export const INBOX_AGENT_ACTIONS_NO_LINE: readonly string[] = ['snooze_thread', 'rename_thread', 'thread_pulls', 'routine']
+export const INBOX_AGENT_ACTIONS_NO_LINE: readonly string[] = ['snooze_thread', 'rename_thread', 'add_rule', 'thread_pulls', 'routine']
 
 /**
  * Before saying something was never discussed (approved 2026-11-15): the MCP search tool's description and --help's
@@ -686,6 +687,28 @@ export const INBOX_OPTION_LINES_RULE =
   `Indented under a \`- [ ]\` choice (not a plain bullet), only when it helps the person pick: \`Pros: <item>; <item>\` and \`Cons: <item>; <item>\` (the card lines them up across options), and \`Prototype: <page>\`, a page they try before picking: an HTML file you also attach, an https:// address you serve, or the http://localhost address of an app you are running (the send is refused if it does not answer). ${INBOX_PROTOTYPE_TRY_RULE} One \`Prototype:\` line at the block's own indent is one page for all the options.`
 
 /**
+ * `Shows:` (words approved by the owner 2026-12-09, PR #4835): every picture or file the decision is about, one line
+ * each with why it matters (the card draws them all). On every copy of send_message's body and in --help.
+ */
+export const INBOX_SHOWS_CLAUSE =
+  '`Shows: ![alt](path) <why it matters>` or `Shows: [name](file) <why it matters>`, one line each, for the pictures or files it is about'
+
+/**
+ * `Goal:` and `Assumes:` (words approved by the owner 2026-12-09, PR #4835): the card shows the Goal as the first badge
+ * row under the prompt and its context, and each assumption under Why with a "Not true?" the person can press. Optional: no send is refused or nudged for lacking
+ * them. On every copy of send_message's body and in `plannotator inbox --help`, right after the other optional lines.
+ */
+export const INBOX_GOAL_ASSUMES_RULE =
+  "On a decision that stops you, holds up work or can't be undone, you may add `Goal: <what the person wants from this, in their words>` and `Assumes: <thing>; <thing>`: at most three things you take for granted that would change your recommendation if wrong."
+
+/**
+ * `Details:` (words approved by the owner 2026-12-09, PR #4835): a long list the person needs goes in the block, last
+ * before the choices, and the card folds it (`packages/core/question-details.ts`). Right after INBOX_GOAL_ASSUMES_RULE.
+ */
+export const INBOX_DETAILS_RULE =
+  'When the person needs a list or more than a few sentences to decide (what a delete removes, the files a change touches), put it in the block, last before the choices, under `Details: <what it holds, in a few words>`; the card folds it. Never write "as listed above": the card is often shown alone.'
+
+/**
  * The scenario table (approval "question-scenario-table", words approved by the owner 2026-11-23): when the best
  * choice depends on the situation, a table after `Why:`. On every copy of send_message's body, right after the
  * option lines.
@@ -703,6 +726,14 @@ export const INBOX_PICTURES_RULE =
  */
 export const INBOX_CHANGE_RULE =
   'A question that proposes a change (words, a screen, code, a setting) shows it: `Where: <what it is and where the person sees it>`, then `Before:` and `After:`, each the whole sentence, paragraph or screenshot it sits in (the card marks the change; `Before: none` when nothing is there). Several places: repeat the three lines per place. A choice that is its own version or change gets its own `After:` (and `Before:`) under it. A new feature or a prototype skips these (send pictures), and so does a choice the person never sees, such as a library. More forms (several places, pictures, a version per choice): `plannotator inbox --help before-after`.'
+
+/**
+ * When an agent sends a plan (a `:::plan` block, the Inbox's plan card; words approved by the owner, 2026-12-10):
+ * only when the person asked to plan first. Its own paragraph on every copy of send_message's body, after the action
+ * item's; it ends by naming the help topic that prints the block's syntax (INBOX_PLAN_HELP, core inbox-plan-words.ts).
+ */
+export const INBOX_PLAN_GUIDE =
+  'When the person asks you to plan first or to get their go-ahead before you build, keep writing your full plan as a file and attach it, then add the plan\'s 3–7 short steps on top so they can read the short version and press Start. Otherwise don\'t send a plan: just do the work or ask. Syntax: `plannotator inbox --help plan`.'
 
 /**
  * Options another agent designs (the owner approved these words 2026-11-11, from the clean-room eval of picture
@@ -878,12 +909,16 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
       INBOX_PICTURES_RULE,
       INBOX_CHANGE_RULE,
       '',
-      'Optional lines after the question; most questions need none of these: `Stakes: <what it affects>` (give one with every Stopped or Holds up), `Shows: ![alt](path)` or `Shows: [name](file)` (the one picture or file it is about), `Why: <why your recommendation>` on its own line, `Reversible: no — <why>` only when it cannot be undone.',
+      'Optional lines after the question; most questions need none of these: `Stakes: <what it affects>` (give one with every Stopped or Holds up), ' + INBOX_SHOWS_CLAUSE + ', `Why: <why your recommendation>` on its own line, `Reversible: no — <why>` only when it cannot be undone.',
+      INBOX_GOAL_ASSUMES_RULE,
+      INBOX_DETAILS_RULE,
       INBOX_OPTION_LINES_RULE,
       INBOX_SCENARIO_TABLE_RULE,
       INBOX_DELEGATED_OPTIONS_RULE,
       '',
       'Only for a true blocker the person must go and do outside this chat, that you cannot do yourself (approve a deploy, sign in, touch a security key, merge a PR you cannot merge), write a `:::action` block: first line the order, then why. Each command the person must run goes in the why in its own fenced code block (```), one block per command in the order to run them, so each gets a copy button. Optional: `Where: <url>`, `Stopped:`, `Watching: <what you watch>`. Never for a decision or a question, for what you can do yourself, or as a checklist or status update; most messages need none. Done, Can\'t do it or Skip comes back under "Action items you asked for". Skipped means the person chose not to do it: carry on without it where you can, say what stays blocked, and don\'t ask for it again unless they bring it up.',
+      '',
+      INBOX_PLAN_GUIDE,
       '',
       'Blocks fenced as `mermaid` or `dot` draw as diagrams; one fenced as `html` draws as a live, sandboxed page in the message (chart, SVG, mock; https libraries load). Leave its background transparent; use var(--foreground), var(--chart-1)…var(--chart-5). Let content set its height: no vh units or height:100% on html or body.',
       '',
@@ -1362,6 +1397,9 @@ function readUnparsedInput(
   return { error: `${prefix}this call's JSON couldn't be read at character ${failure.at}: ${spotOf(raw, failure.at, failure.at + 1)} ${why} Fix that spot and call again.` }
 }
 
+/** The actions whose `thread_id` also takes `id` (packages/server/inbox-mcp-mend.ts); not card or routine, whose `id` is their own. */
+const INBOX_THREAD_ID_ALIAS_ACTIONS: readonly string[] = ['read_thread', 'steps', 'snooze_thread', 'rename_thread', 'thread_pulls']
+
 /**
  * The Inbox tool call an agent tool call stands for: the action's own fields
  * (any other field is refused, naming the action's fields) plus the filled
@@ -1410,6 +1448,11 @@ export function inboxToolCall(
     }
     if (name === 'id' && typeof value === 'string' && value.trim() && tool.name === 'read_thread' && 'message_id' in own && !('message_id' in rest) && !('thread_id' in rest)) {
       args.message_id = value
+      continue
+    }
+    // `id` for a thread action's thread_id (the Inbox reads it so too): the same id in both is one; two ids are refused.
+    if (name === 'id' && typeof value === 'string' && value.trim() && INBOX_THREAD_ID_ALIAS_ACTIONS.includes(tool.name) && 'thread_id' in own && !('id' in own) && (rest.thread_id === undefined || rest.thread_id === value)) {
+      args.thread_id = value
       continue
     }
     if (!(name in own) || isFilled(name)) {

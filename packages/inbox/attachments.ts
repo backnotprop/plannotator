@@ -12,6 +12,7 @@ import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core
 import { isExcalidrawDrawable } from '@plannotator/core/excalidraw-file';
 import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
+import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
 import { cutText, sliceText } from '@plannotator/core/inbox-questions';
 import {
   formatInboxVideoTime,
@@ -530,7 +531,9 @@ function guideCommentEntry(comment: CodeAnnotation, heading: string): string {
   const opened = comment.outsideDiff ? (comment.anchorText ?? comment.originalCode) : '';
   if (opened) output += `\n**Code:**\n${fenced(opened)}`;
   // The code block already quotes the lines; a suggestion still shows what it replaces.
-  if (comment.outsideDiff && !comment.suggestedCode) return `${output}\n`;
+  if (comment.outsideDiff && !hasSuggestion(comment)) return `${output}\n`;
+  // An emptied suggestion (#4797): remove the lines (the review app's removalBlock).
+  if (suggestsRemoval(comment)) return `${output}\n**Suggested change:** remove ${range.toLowerCase()}:\n${fenced(comment.originalCode!)}\n`;
   if ((comment.suggestedCode || comment.text) && comment.originalCode) output += `\n**Replaces:**\n${fenced(comment.originalCode)}`;
   if (comment.suggestedCode) output += `\n**Suggested code:**\n${fenced(comment.suggestedCode)}`;
   return `${output}\n`;

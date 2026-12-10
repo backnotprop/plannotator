@@ -18,6 +18,8 @@ Send Feedback → feedback sent to agent session
 Approve → approved prompt sent to agent session (with the note/annotations when approving with notes)
 ```
 
+**External presenter.** With one configured, a code review is presented with `kind: "review"` (the URL carries `?guide=<id>` under `--guide`; `takePresentation` matches it to the bare server URL) and dismissed when the review server stops. See "External presenter" in [`plan-review.md`](plan-review.md).
+
 Local Perforce reviews open the default changelist when it has files. Otherwise
 they open the first numbered changelist with files in the provider's list.
 
@@ -741,6 +743,10 @@ Client side (`packages/review-editor`, `packages/ui/utils/codeAnnotationAnchor.t
 ### A file comment's attachments
 
 The file comment box (the header's Comment button, in `DiffViewer` and in `AllFilesCodeView`) shows the paperclip, so what it attaches (pictures, and files where the upload transport takes them) is part of the comment. `onAddFileComment(text, images)` and `onAddFileCommentForFile(filePath, text, images)` carry them, and `newFileComment` (`packages/review-editor/utils/fileComment.ts`) puts them in `CodeAnnotation.images`. Attachments alone are a comment. The draft stores them with the comment. `FileCommentCard` draws them under the words, as a whole-file line comment draws them (`ImageThumbnail`). The feedback lists them under every file and line comment that has them (`attachedLines`: "Attached images" / "Attached files"). They are not posted to the forge: a PR review carries the words only, as for line comments. Tests: `utils/fileComment.test.ts` (draft, reload, feedback) and the DOM tests `DiffViewer.fileCommentAttachments.test.tsx` and `AllFilesCodeView.fileCommentAttachments.test.tsx`.
+
+### An emptied suggestion removes its lines (#4797)
+
+"Add suggested code" prefills the box with the selected lines. Emptying it means "remove these lines": the placeholder reads "Remove these lines", the lines show struck out under the box (in the suggestion modal, the Original pane is struck), the box shrinks to one row, and Add Comment works with no words. It is saved as `suggestedCode: ''` with the lines in `originalCode`; `suggestedCode` undefined is no suggestion. Tell them apart with `suggestsRemoval` / `hasSuggestion` (`packages/ui/utils/suggestionRemoval.ts`), never truthiness. The agent gets `**Suggested change:** remove lines N-M:` and the lines quoted (`removalBlock` in `utils/exportFeedback.ts`; the Inbox's `guideCommentEntry` writes the same). A PR posts it inline as an empty ```` ```suggestion ```` block, GitHub's form for deleting the lines; in the review body (outdated, outside the diff) it reads "Suggested change: remove these lines.". Tests: `utils/suggestionRemoval.export.test.ts` and the DOM test `components/ToolbarHost.suggestRemoval.test.tsx`.
 
 ### Call Flow Paths view (cards)
 
