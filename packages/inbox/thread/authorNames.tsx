@@ -10,7 +10,7 @@
  * (`nameOf`, or the context for parts drawn outside the pane's render), and the open head's name opens the agent's
  * menu (`menuOf`, parts/AuthorNameMenu.tsx). Display only: nothing an agent reads or the store keeps changes.
  */
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { InboxAgent, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import { renameOffers, type RecipientRename, type RecipientRow } from '@plannotator/ui/components/inbox-thread/reply';
 import type { MachineView, TaggableModel } from '../api';
@@ -21,7 +21,8 @@ import { sessionFolder } from '../replyRecipients';
 import { isScriptPost, messageAuthorName } from '../scriptAuthor';
 import type { SessionLabels } from '../sessionLabels';
 import { threadParticipants } from '../tags';
-import { publishAuthorNames } from './authorNameContext';
+import { AuthorNamesContextProvider, publishAuthorNames } from './authorNameContext';
+import { createAuthorMenuStore, ThreadAuthorMenu, type AuthorMenuStore } from '../parts/AuthorNameMenu';
 import { authorModelOn } from './authorModel';
 import { replyRecipientList, threadFolderOf } from './recipientList';
 import { recipientNames, type RecipientName } from './recipientNames';
@@ -54,6 +55,8 @@ export interface AuthorMenu {
 export interface AuthorMenuActs {
   rename?: RecipientRename;
   message?: (session: string, opener: HTMLElement) => void;
+  /** The thread's one menu: which head opened it, which is renaming (parts/AuthorNameMenu.tsx). */
+  store: AuthorMenuStore;
 }
 
 const NO_GONE: ReadonlyMap<string, string | null> = new Map();
@@ -109,8 +112,18 @@ export function threadLabels(labels: SessionLabels, sessions: readonly ThreadSes
   return out;
 }
 
-/** The pane's `sharedName` for the parts it draws through other components (authorNameContext.ts). */
-export { AuthorNamesProvider } from './authorNameContext';
+/**
+ * The pane's `sharedName` for the parts it draws through other components (authorNameContext.ts), and the thread's
+ * one name menu (`menu`: `useThreadAuthors().acts`), drawn once for every head.
+ */
+export function AuthorNamesProvider({ value, menu, children }: { value: (message: InboxMessageWire) => string | null; menu: AuthorMenuActs; children: ReactNode }) {
+  return (
+    <AuthorNamesContextProvider value={value}>
+      {children}
+      <ThreadAuthorMenu acts={menu} />
+    </AuthorNamesContextProvider>
+  );
+}
 
 /** The pane's names (`threadAuthorNames`), the model each message shows (authorModel.ts) and the name's menu. */
 export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] & {
@@ -123,6 +136,7 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
 }) {
   const { participants, thread, live, taggable, labels, givenNameOf, sessions, machine, newMessage } = input;
   const rename = recipientRename(input.renameHost);
+  const [store] = useState(createAuthorMenuStore);
   const agentOf = input.agentOf ?? agentOfSession;
   const linked = newMessage?.linked ?? null;
   // One set of labels and one grouping for the messages and the "to" list (Thread.tsx passes both to the list).
@@ -177,6 +191,6 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
     },
     /** The open head's name menu for a message, or null (the person's, a script's, a session nothing can be done for). */
     menuOf: (message: InboxMessageWire) => (message.author.kind === 'agent' && !isScriptPost(message) ? (menus.get(message.author.session ?? '') ?? null) : null),
-    acts: { rename, message: newMessage?.open } satisfies AuthorMenuActs,
+    acts: { rename, message: newMessage?.open, store } satisfies AuthorMenuActs,
   };
 }

@@ -7,7 +7,9 @@
  * reply's "to" list names its session; a number that moves when a message arrives or a session ends; a thread with
  * one agent drawn differently; a renamed session's old name left on its messages; a model shown for a host that says
  * none, for an ended session, or on a message written before the session changed model; the name's menu missing, or
- * offered on the person's own message or a script's post; Rename… there not updating every message of the session.
+ * offered on the person's own message or a script's post; Rename… there not updating every message of the session;
+ * a name mounting a menu of its own (one per message: the heavy thread's memory), or the thread's one menu opening at
+ * the wrong name.
  *
  * DOM-gated (all but the first tests): runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -45,6 +47,7 @@ const { replyDraftUnsaved } = (hasDom ? await import('./replyDraft') : {}) as ty
 const { adoptSwarmOn } = (hasDom ? await import('./swarm/swarmOn') : {}) as typeof import('./swarm/swarmOn');
 const { threadMarkdown } = (hasDom ? await import('./copyMarkdown') : {}) as typeof import('./copyMarkdown');
 const { useThreadAuthorName } = (hasDom ? await import('./thread/authorNameContext') : {}) as typeof import('./thread/authorNameContext');
+const { Menu } = (hasDom ? await import('@base-ui/react/menu') : {}) as typeof import('@base-ui/react/menu');
 
 test('the model: what a live agent runs on, in the hover card\'s words; an ended one, a host that says none: nothing', () => {
   const base = { live: true } as const;
@@ -304,6 +307,66 @@ test.skipIf(!hasDom)('the open head\'s name opens the agent\'s menu: New message
   expect(file.wire().faces.ses_b?.name).toBe('Dead-letter page');
   expect(names()).toEqual(['Claude Code', 'Dead-letter page', 'Codex', 'You', 'Claude Code', 'Dead-letter page']);
   expectFocusOn([...trigger('ses_b')].at(-1)!, 'the renamed author name');
+});
+
+/**
+ * The Base UI menu roots mounted around an element (its React parents): each one costs memory, so a name with a menu
+ * root of its own costs one per message (tests/e2e/inbox-heavy-thread-budget.spec.ts).
+ */
+function menuRootsAround(el: Element): number {
+  const key = Object.keys(el).find((k) => k.startsWith('__reactFiber$'))!;
+  type Fiber = { type: unknown; return: Fiber | null };
+  let count = 0;
+  for (let f: Fiber | null = (el as unknown as Record<string, Fiber>)[key]; f; f = f.return) if (f.type === Menu.Root) count++;
+  return count;
+}
+
+test.skipIf(!hasDom)('every open head\'s name shares the thread\'s one menu: a name mounts no menu of its own, and the pressed name\'s menu opens at it', async () => {
+  setAgents([agent('ses_a', 'claude-code'), agent('ses_b', 'claude-code'), agent('ses_codex', 'codex')]);
+  const messages = SEVERAL();
+  await render(threadOf(messages));
+  await rerender(threadOf([...messages, message(claude('ses_a'), 40), message(claude('ses_b'), 41), message(claude('ses_a'), 42), message(claude('ses_b'), 43)]));
+  const heads = [...document.querySelectorAll<HTMLButtonElement>('[data-message-article] [data-author-name]')];
+  expect(heads.length).toBeGreaterThanOrEqual(8);
+  for (const head of heads) {
+    // No more menu roots around the name than around its own head's fold button beside it.
+    const fold = head.closest('.ib-fline')!.querySelector('.ib-fl-hit') ?? head.closest('.ib-fline')!;
+    expect(menuRootsAround(head)).toBe(menuRootsAround(fold));
+    // It says it opens a menu, and none is open.
+    expect([head.getAttribute('aria-haspopup'), head.getAttribute('aria-expanded')]).toEqual(['menu', 'false']);
+  }
+
+  const expanded = () => [...document.querySelectorAll('[data-author-name][aria-expanded="true"]')];
+  const menus = () => [...document.querySelectorAll<HTMLElement>('[data-author-menu]')];
+  // An older head of the first session: its menu, and only its name says so.
+  const first = trigger('ses_a')[0]!;
+  await press(first);
+  expect(menus().map((m) => m.getAttribute('data-author-menu'))).toEqual(['ses_a']);
+  expect(expanded()).toEqual([first]);
+  // Another session's name, pressed while that menu is open: the one menu moves there.
+  const second = trigger('ses_b')[1]!;
+  await press(second);
+  expect(menus().map((m) => m.getAttribute('data-author-menu'))).toEqual(['ses_b']);
+  expect(expanded()).toEqual([second]);
+  // Pressed again, it closes.
+  await press(second);
+  expect(menus()).toEqual([]);
+  expect(expanded()).toEqual([]);
+
+  // From the keyboard: ↓ on a name opens its menu on its first row; Escape gives focus back to that name.
+  act(() => first.focus());
+  await act(async () => {
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(menus().map((m) => m.getAttribute('data-author-menu'))).toEqual(['ses_a']);
+  expectFocusOn(menus()[0]!.querySelector('[data-agent-action="message"]'), 'the menu\'s first row');
+  await act(async () => {
+    menus()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect(menus()).toEqual([]);
+  expectFocusOn(first, 'the name that opened the menu');
 });
 
 test.skipIf(!hasDom)('"Add an agent" names a third Claude Code "Claude Code 3" beside the thread\'s own, as the messages number them; a rename on a message shows in the "to" list and renumbers nothing', async () => {

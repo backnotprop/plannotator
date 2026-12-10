@@ -4517,7 +4517,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   });
   return (
     <CommentPictures thread={thread.thread_id} records={records}>
-    <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName}>
+    <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}>
     <section
       ref={sectionRef}
       className={`ib-pane${fileOpen || swarmUi.beside ? ' ib-withfile' : ''}`}

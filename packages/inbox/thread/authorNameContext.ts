@@ -10,7 +10,7 @@ type NameOf = (message: InboxMessageWire) => string | null;
 const NONE: NameOf = () => null;
 
 const AuthorNamesContext = createContext<NameOf>(NONE);
-export const AuthorNamesProvider = AuthorNamesContext.Provider;
+export const AuthorNamesContextProvider = AuthorNamesContext.Provider;
 
 export function useSharedAuthorName(): NameOf {
   return useContext(AuthorNamesContext);
