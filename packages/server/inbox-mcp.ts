@@ -20,6 +20,7 @@ import { inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import { openItemsLabel } from "@plannotator/core/inbox-open-questions";
 import { inboxQuestionKeysWithRecommendedMarker, inboxQuestionsToCheck, parseInboxQuestionBlocks, type InboxQuestionToCheck, type PrototypeAppTarget } from "@plannotator/core/inbox-questions";
 import { checkSendPrototypes, contentOnlyPrototypeApps } from "./inbox-prototypes";
+import { withMendedInput } from "./inbox-mcp-mend";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { prototypesNotFramedText } from "./inbox-web-prototypes";
 import { questionsToCheckFields, questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
@@ -1381,9 +1382,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
   );
   // Every tool's result carries a Tidy waiting on an agent no connection wakes (MCP only), once, at its end, and, for an
   // agy CLI conversation nothing wakes yet, the command that links it, first (inbox-mcp-antigravity-link.ts).
+  // Its input is read with the slips agents make mended first (`id` for thread_id, ...: inbox-mcp-mend.ts).
   const register = server.registerTool.bind(server) as (name: string, config: unknown, handler: (input: never, ctx: unknown) => Promise<ToolResult>) => unknown;
   server.registerTool = ((name: string, config: unknown, handler: (input: Record<string, unknown>, ctx: unknown) => Promise<ToolResult>) =>
-    register(name, config, async (input: Record<string, unknown>, ctx: unknown) =>
+    register(name, withMendedInput(name, config), async (input: Record<string, unknown>, ctx: unknown) =>
       offFor(context, name, input)
         ? { content: [{ type: "text", text: INBOX_OFF_TOOL_TEXT }], isError: true }
         : withAntigravityLink(context.antigravityLinkNeeded, name, await withTidy(context, await handler(input, ctx), input, ctx), input, ctx, INBOX_REPLY_ANTIGRAVITY_HANDOVER_TEXT))) as unknown as typeof server.registerTool;

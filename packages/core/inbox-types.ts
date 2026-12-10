@@ -21,6 +21,7 @@ import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
 import type { InboxSwarmRecord, InboxThreadGhost, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
+import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
 import type { InboxSteps } from "./inbox-steps";
 import type { InboxThreadPull, InboxThreadPullsSummary } from "./inbox-thread-pulls";
 import type { InboxInitiative } from "./inbox-initiatives";
@@ -1450,8 +1451,9 @@ export interface InboxAddressee {
  * session of, one per line: Claude Code (`claude --bg`), Pi (`pi --mode rpc`, owned by the Inbox), Oh My Pi
  * (`omp --mode rpc`, owned by the Inbox; its sessions poll as host `pi`), Codex (`codex app-server`, owned by the
  * Inbox), OpenCode 2 (`opencode2 serve`, owned by the Inbox), Mistral Vibe (`vibe-acp`, owned by the Inbox),
- * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux). Each but Oh My Pi, Mistral Vibe and Antigravity can
- * also start in Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
+ * Antigravity (`agy acp`, owned by the Inbox; macOS and Linux), Muse Code (`muse acp`, owned by the Inbox; macOS and
+ * Linux). Each but Oh My Pi, Mistral Vibe, Antigravity and Muse Code can also start in
+ * Rex or in T3 Code instead of in the background (Settings → Agents' "Start new agents in": `rex`, `t3`).
  */
 export type InboxLaunchAgent =
   | "claude-code"
@@ -1460,7 +1462,8 @@ export type InboxLaunchAgent =
   | "codex"
   | "opencode"
   | "mistral-vibe"
-  | "antigravity";
+  | "antigravity"
+  | "muse";
 
 /** One Codex usage limit (`account/rateLimits/read`): how much of it is used, its length, and when it resets. */
 export interface InboxCodexLimit {
@@ -1771,6 +1774,12 @@ export interface InboxRun {
    * this computer). Absent: not an Orca start. Additive.
    */
   orca?: { started?: true; unavailable?: true; refused?: true; missing?: true };
+  /**
+   * Started by the person's own start command (`to.launch.start_in: "own:<name>"`, server inbox-own-start.ts): `link`
+   * says where it is, `stop_command` whether Stop runs one; `cause` (failed) is the command's last stderr line;
+   * `launch_id` is the start's own id (`own_<16 hex>`), stopped through `/api/inbox/launch/own_<16 hex>/stop`. Additive.
+   */
+  own?: { name: string; link: InboxOwnRunLink; stop_command: boolean };
 }
 
 /** How a person's reply or New message reached an agent session (`InboxMessage.delivery`). */
@@ -4670,11 +4679,28 @@ export interface InboxComposeLaunch {
  * message's "Starts in" for one message (`POST /api/inbox/messages` `to.launch.start_in`; a draft's `start_in`).
  * `inbox`: in the background.
  */
-export type InboxStartIn = "inbox" | InboxStartInPlace;
+export type InboxStartIn = "inbox" | InboxStartInPlace | InboxStartInOwn;
 export type InboxStartInPlace = "orca" | "rex" | "t3";
+export type { InboxStartInOwn } from "./inbox-own-start";
+// The own start commands' names, limits and words, through this module (no export of their own in core's map).
+export {
+  isInboxStartInOwn,
+  inboxOwnStartName,
+  inboxOwnStartNameOk,
+  inboxOwnRunWords,
+  inboxOwnStopTip,
+  inboxOwnStartNothing,
+  INBOX_OWN_STARTS_MAX,
+  INBOX_OWN_START_NAME_MAX,
+  INBOX_OWN_START_ARGS_MAX,
+  INBOX_OWN_START_ARG_MAX,
+  INBOX_OWN_START_TIMEOUT_MS,
+  type InboxOwnRunLink,
+} from "./inbox-own-start";
 /** The places besides the background, in the order New message lists them: a new runtime is one more entry here. */
 export const INBOX_START_IN_PLACES: readonly InboxStartInPlace[] = ["orca", "rex", "t3"];
-export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value);
+/** `own:<name>`: an entry of config.json's `inboxStarts` (inbox-own-start.ts), never Settings → Agents' setting. */
+export const isInboxStartIn = (value: unknown): value is InboxStartIn => value === "inbox" || (INBOX_START_IN_PLACES as readonly unknown[]).includes(value) || isInboxStartInOwn(value);
 
 /**
  * `InboxComposeLaunch.start_in`: the machine's own choice in Settings → Agents (`default`), and each place with the
@@ -4687,6 +4713,8 @@ export interface InboxComposeStartIn {
   places: { id: InboxStartInPlace; agents: InboxLaunchAgent[]; here: boolean | null }[];
   /** This Inbox lists each runtime's own places when asked (`GET /api/inbox/launch/places`). Absent from an older Inbox: New message offers only the default place. */
   lists?: true;
+  /** config.json's `inboxStarts` (issue #4209): the person's own start commands, by name, for any agent. Absent: none. */
+  own?: { id: InboxStartInOwn; name: string }[];
 }
 
 /**
@@ -4935,6 +4963,19 @@ export interface InboxVoiceKeyState {
 }
 
 export type InboxLinearKeyState = InboxVoiceKeyState;
+
+/**
+ * Settings → Accounts → Plannotator (`GET /api/inbox/account`): this computer's sign-in to a Plannotator account.
+ * Never the key. `relay_needs_sign_in`: the relay refused a cloud agent for want of this computer's pass. `note`: what
+ * the last sign-out disconnected. `relay_conflict`: the words for a mailbox tied to another account (a claim's 409).
+ * `off`: signing in is off and this computer is not signed in: no row (the POST routes are absent then, 404).
+ */
+export type InboxAccountView =
+  | { state: "off" }
+  | { state: "signed_out"; error: string | null; relay_needs_sign_in: boolean; note?: string }
+  | { state: "signing_in"; flow: "browser"; error: null }
+  | { state: "signing_in"; flow: "code"; user_code: string; verification_uri: string; verification_uri_complete: string; error: null }
+  | { state: "signed_in"; name: string; email: string; computer: string; error: string | null; relay_conflict?: string };
 
 /** Settings → Voice (`GET /api/inbox/settings` `voice`). */
 export interface InboxVoiceSettings {

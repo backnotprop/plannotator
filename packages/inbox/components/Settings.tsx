@@ -14,6 +14,7 @@ import { ConnectPicker } from './ConnectPicker';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { AccountsRefresh, AccountsSection } from './Accounts';
 import { LinearKeySettings } from './LinearKeySettings';
+import { PlannotatorAccountSettings } from './PlannotatorAccountSettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
 import { AppearanceSection } from './AppearanceSettings';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
@@ -1114,6 +1115,7 @@ export function SettingsPage(props: SettingsPageProps) {
           <>
             <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
+            <PlannotatorAccountSettings />
           </>
         );
         break;

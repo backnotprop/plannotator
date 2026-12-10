@@ -167,13 +167,9 @@ for (const phone of [false, true]) {
       const feedback = page.getByPlaceholder('Leave feedback...', { exact: true });
       // The code suggestion is a separate field; dictation never targets it.
       await page.getByRole('button', { name: phone ? 'Suggest code' : 'Add suggested code', exact: true }).click();
-      const suggestion = page.locator('textarea[placeholder="Enter code suggestion..."]');
-      if (phone) {
-        await page.locator('textarea.suggested-code-input:visible').fill('retryOnce();');
-        await page.getByRole('button', { name: 'Done', exact: true }).click();
-      } else {
-        await suggestion.fill('retryOnce();');
-      }
+      // By class, not placeholder: over selected lines the placeholder reads "Remove these lines".
+      await page.locator('textarea.suggested-code-input:visible').fill('retryOnce();');
+      if (phone) await page.getByRole('button', { name: 'Done', exact: true }).click();
       await feedback.fill('Ask');
       const add = page.getByRole('button', { name: 'Add Comment', exact: true });
       await speech.take(feedback); await expect(add).toBeDisabled(); await speech.finish();
