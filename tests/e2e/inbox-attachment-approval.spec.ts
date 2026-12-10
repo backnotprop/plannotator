@@ -76,6 +76,9 @@ test('the gated file waits like an open question; Approve in its header goes to 
   expect(String(reply.body)).toContain('I approved billing-retry-spec.md.');
   await expect(head().locator('[data-approval-done]')).toHaveText('Approved');
   await expect(tile(id).locator('[data-approval="approved"]')).toHaveText('Approved');
+  // The file beside the thread takes the list's place: close it, so the row is drawn and its count can be read.
+  await head().getByRole('button', { name: 'Close billing-retry-spec.md' }).click();
+  await expect(row()).toBeVisible();
   await expect(row().locator('[data-open-count]')).toHaveCount(0);
 });
 
