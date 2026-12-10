@@ -276,6 +276,10 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/add$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/add` },
   // Swarm's Make this a swarm: the thread under way becomes a swarm, on the thread's own computer.
   { method: "POST", route: /^threads\/([^/]+)\/swarm\/start$/, window: (m) => `/api/inbox/threads/${m[1]}/swarm/start` },
+  // The ghost pane of a thread with two or more agents that is no swarm (inbox-ghost-route.ts): the phone's, and a
+  // linked computer's window, read it and write the person's words to the agents on the thread's own computer.
+  { method: "GET", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
+  { method: "POST", route: /^threads\/([^/]+)\/ghost$/, window: (m) => `/api/inbox/threads/${m[1]}/ghost` },
   { method: "POST", route: /^pins$/, window: () => "/api/inbox/pins" },
   // Add to Priority, Remove from Priority and their Undo (contract 7.66). A linked machine sends the same for this
   // Inbox's threads (approval "inbox-linked-marks").
