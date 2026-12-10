@@ -149,12 +149,6 @@ describe.skipIf(!hasDom)('right-to-left text in rendered markdown', () => {
 
   test('an English-only document draws what main drew, but for the added direction attributes and classes', () => {
     const drawn = draw(ENGLISH).innerHTML;
-    if (WRITE) {
-      writeFileSync(ENGLISH_FIXTURE, drawn);
-      return;
-    }
-    expect(existsSync(ENGLISH_FIXTURE)).toBe(true);
-    const main = readFileSync(ENGLISH_FIXTURE, 'utf8');
     // The physical spacing classes main used and the logical ones that replace them (the same pixels left to right).
     const asMain: Record<string, string> = {
       'border-s-2': 'border-l-2', 'ps-4': 'pl-4', 'pe-3': 'pr-3', 'border-s-[3px]': 'border-l-[3px]', 'ps-5': 'pl-5', 'ps-6': 'pl-6', 'text-start': 'text-left',
@@ -164,6 +158,13 @@ describe.skipIf(!hasDom)('right-to-left text in rendered markdown', () => {
       .replace(/ dir="(auto|ltr)"/g, '')
       .replace(/ class="([^"]*)"/g, (_, cls: string) => ` class="${cls.split(' ').filter((c) => !added.has(c)).map((c) => asMain[c] ?? c).join(' ')}"`)
       .replace(/margin-inline-start:/g, 'margin-left:');
+    // The fixture holds main's markup, so a rewrite stores the normalized form.
+    if (WRITE) {
+      writeFileSync(ENGLISH_FIXTURE, normalized);
+      return;
+    }
+    expect(existsSync(ENGLISH_FIXTURE)).toBe(true);
+    const main = readFileSync(ENGLISH_FIXTURE, 'utf8');
     // Something was added (the check is not vacuous), and nothing else changed.
     expect(drawn).not.toBe(main);
     expect(normalized).toBe(main);

@@ -114,7 +114,7 @@ function scrollLook(headers: string[], shape: TableShape, long: boolean, edges: 
   // their order, so the pinned first column stays on the left (`left-0`, not `start-0`, which an RTL cell would
   // pin to the right).
   const align = (j: number) => (numeric.has(j) ? 'text-right tabular-nums' : 'text-start');
-  const pinned = `sticky left-0${edges.start ? 'shadow-[8px_0_8px_-8px_rgba(0,0,0,0.28)]' : ''}`;
+  const pinned = `sticky left-0 ${edges.start ? 'shadow-[8px_0_8px_-8px_rgba(0,0,0,0.28)]' : ''}`;
   const cls = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' ');
   // The fades sit on the frame (not in the scroller, where they would scroll away), clear of "Open table" below it.
   const fade = END_FADE;
