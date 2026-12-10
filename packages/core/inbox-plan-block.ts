@@ -263,7 +263,7 @@ export function inboxPlanDidWords(message: { plan_result?: (Pick<InboxPlanResult
 
 /**
  * The person's own reply to a plan as their thread draws it: the lead line the store wrote first for the agent ("The
- * person started your plan (message msg_…") replaced by what they did ("Started the plan"); the rest as written.
+ * person approved your plan (message msg_…") replaced by what they did ("Started the plan"); the rest as written.
  * The body itself, for any other message.
  */
 export function inboxPlanShownBody(message: { body: string; plan_result?: Pick<InboxPlanResult, "outcome" | "comments"> | null }): string {

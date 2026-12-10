@@ -58,7 +58,7 @@ test("Start with a switched decision: the agent's lead line names it, plan_resul
   const { store, plan } = world();
   const { reply } = store.sendReply(plan.id, { idempotency_key: "k1", words: "", questions: [], plan: { outcome: "start", message_id: plan.id, decisions: [{ key: 1, to: "Adaptive size per upload" }] } });
   expect(reply.body).toBe(
-    `The person started your plan (message ${plan.id}, version 1) with 1 change: Chunk size → Adaptive size per upload. Go ahead with that change, and re-plan the steps that depend on it. Its 2 steps are now this thread's checklist: update them as you work.`,
+    `The person approved your plan (message ${plan.id}, version 1) with 1 change: Chunk size → Adaptive size per upload. Start now with that change, and re-plan the steps that depend on it. Its 2 steps are now this thread's checklist: rewrite the ones the change affects, and update them as you work.`,
   );
   expect(reply.plan_result).toMatchObject({ outcome: "start", checklist: true, decisions: [{ key: 1, title: "Chunk size", from: "Fixed 8 MB chunks", to: "Adaptive size per upload" }] });
   expect(store.listRow(plan.thread_id)?.plan_waiting).toBeFalsy();
@@ -100,6 +100,6 @@ test("a switch the plan does not offer is refused and nothing is written", () =>
 test("an older phone that sends no decisions starts the plan as before", () => {
   const { store, plan } = world();
   const { reply } = store.sendReply(plan.id, { idempotency_key: "k1", words: "", questions: [], plan: { outcome: "start", message_id: plan.id } });
-  expect(reply.body).toBe(`The person started your plan (message ${plan.id}, version 1): go ahead. Its 2 steps are now this thread's checklist: update them as you work.`);
+  expect(reply.body).toBe(`The person approved your plan (message ${plan.id}, version 1): start now. Its 2 steps are now this thread's checklist: update them as you work.`);
   expect(reply.plan_result && "decisions" in reply.plan_result).toBe(false);
 });

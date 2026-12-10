@@ -105,17 +105,22 @@ test("the lead line says each change, for Start, Start anyway with comments, Sen
   const base = { message_id: "msg_1", version: 2, steps: 6, checklist: true };
   const one = [{ title: "Chunk size", to: "Adaptive size per upload" }];
   expect(inboxPlanReplyLead({ ...base, outcome: "start", comments: 0, changes: one })).toBe(
-    "The person started your plan (message msg_1, version 2) with 1 change: Chunk size → Adaptive size per upload. Go ahead with that change, and re-plan the steps that depend on it. Its 6 steps are now this thread's checklist: update them as you work.",
+    "The person approved your plan (message msg_1, version 2) with 1 change: Chunk size → Adaptive size per upload. Start now with that change, and re-plan the steps that depend on it. Its 6 steps are now this thread's checklist: rewrite the ones the change affects, and update them as you work.",
   );
   expect(inboxPlanReplyLead({ ...base, outcome: "start_anyway", comments: 2, changes: one })).toBe(
-    "The person started your plan (message msg_1, version 2) with 1 change: Chunk size → Adaptive size per upload. Go ahead with that change, re-plan the steps that depend on it, and take their 2 comments below into account. Its 6 steps are now this thread's checklist: update them as you work.",
+    "The person approved your plan (message msg_1, version 2) with 1 change: Chunk size → Adaptive size per upload. Start now with that change, re-plan the steps that depend on it, and take their 2 comments below into account. Its 6 steps are now this thread's checklist: rewrite the ones the change affects, and update them as you work.",
+  );
+  expect(inboxPlanReplyLead({ ...base, steps: 1, outcome: "start", comments: 0, changes: one })).toBe(
+    "The person approved your plan (message msg_1, version 2) with 1 change: Chunk size → Adaptive size per upload. Start now with that change, and re-plan the steps that depend on it. Its step is now this thread's checklist: rewrite it if the change affects it, and update it as you work.",
   );
   expect(inboxPlanReplyLead({ ...base, outcome: "send_back", comments: 1, checklist: false, changes: one })).toBe(
     "The person sent your plan (message msg_1, version 2) back with 1 change: Chunk size → Adaptive size per upload, and 1 comment, below. Don't start: change the plan and send a new version as a :::plan block.",
   );
   expect(inboxPlanReplyLead({ ...base, outcome: "start", comments: 0, picked: true, changes: [...one, { title: "Old upload endpoint", to: "Remove /upload now" }] })).toBe(
-    "The person started the plan in message msg_1 (version 2) with 2 changes: Chunk size → Adaptive size per upload; Old upload endpoint → Remove /upload now, and picked you to carry it out. Go ahead with those changes, and re-plan the steps that depend on them. Its 6 steps are now this thread's checklist: update them as you work.",
+    "The person approved the plan in message msg_1 (version 2) with 2 changes: Chunk size → Adaptive size per upload; Old upload endpoint → Remove /upload now, and picked you to carry it out. Start now with those changes, and re-plan the steps that depend on them. Its 6 steps are now this thread's checklist: rewrite the ones the changes affect, and update them as you work.",
   );
-  // No change: the lead line is today's, word for word.
-  expect(inboxPlanReplyLead({ ...base, outcome: "start", comments: 0, changes: [] })).toBe(inboxPlanReplyLead({ ...base, outcome: "start", comments: 0 }));
+  // No change: no word about changes, and the checklist sentence has nothing to rewrite.
+  expect(inboxPlanReplyLead({ ...base, outcome: "start", comments: 0, changes: [] })).toBe(
+    "The person approved your plan (message msg_1, version 2): start now. Its 6 steps are now this thread's checklist: update them as you work.",
+  );
 });
