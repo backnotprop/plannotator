@@ -183,6 +183,7 @@
   "inbox-picture-layout.spec.ts": 13,
   "inbox-pins.spec.ts": 31,
   "inbox-plan-header.spec.ts": 20,
+  "inbox-plannotator-account.spec.ts": 4,
   "inbox-plans-edit.spec.ts": 3,
   "inbox-pr-board-close.spec.ts": 11,
   "inbox-priority.spec.ts": 10,
