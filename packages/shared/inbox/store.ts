@@ -7690,22 +7690,55 @@ export class InboxStore {
    * from disk, so what routes and lists next is exactly what a restart reads.
    */
   deleteThread(threadId: string): void {
-    const root = this.messages.get(threadId);
-    if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
-    const project = this.projectsById.get(root.project_id);
-    if (!project) throw new InboxError("project_not_found", `No project ${root.project_id}.`);
-    const messageIds = new Set(this.threadMembers.get(threadId) ?? []);
-    const markups = this.markupsOf((record) => record.thread_id === threadId);
-    this.keepDecisionLines((question) => messageIds.has(question.message_id));
-    this.releaseScheduledThreads((id) => id === threadId);
-    // Its ghost thread (Swarm) goes with it: a ghost thread is reached only through its parent, so one left behind is
-    // words nobody can open or delete. Its swarm record is the parent's (`thread_id`) and goes in the parent's delete.
-    for (const [ghost, parent] of this.ghostParents) {
-      if (parent !== threadId || !this.messages.has(ghost)) continue;
-      this.log.deleteThread(project, ghost, new Set(this.threadMembers.get(ghost) ?? []), this.seq);
+    this.deleteThreads([threadId]);
+  }
+
+  /**
+   * Delete several threads, each exactly as `deleteThread` does, with one rewrite of each project's files for the whole
+   * batch and one read of the store at the end (Settings → Storage's "Delete old archived threads"). Every id is
+   * checked before anything is deleted. The store is read again even when a write fails partway, so memory always
+   * matches the disk; the caller tells what went by which ids are gone (`thread(id)` null).
+   */
+  deleteThreads(threadIds: readonly string[]): void {
+    const doomed = threadIds.map((threadId) => {
+      const root = this.messages.get(threadId);
+      if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+      const project = this.projectsById.get(root.project_id);
+      if (!project) throw new InboxError("project_not_found", `No project ${root.project_id}.`);
+      return { threadId, project };
+    });
+    if (doomed.length === 0) return;
+    const ids = new Set(threadIds);
+    const markups = this.markupsOf((record) => ids.has(record.thread_id));
+    const byProject = new Map<string, { project: InboxProject; threads: Set<string>; messages: Set<string>; own: Array<{ threadId: string; messageIds: Set<string> }> }>();
+    try {
+      for (const { threadId, project } of doomed) {
+        const messageIds = new Set(this.threadMembers.get(threadId) ?? []);
+        const batch = byProject.get(project.id) ?? { project, threads: new Set<string>(), messages: new Set<string>(), own: [] };
+        byProject.set(project.id, batch);
+        batch.own.push({ threadId, messageIds });
+        // Its ghost thread (Swarm) goes with it: a ghost thread is reached only through its parent, so one left behind
+        // is words nobody can open or delete. Its swarm record is the parent's (`thread_id`) and goes in the parent's delete.
+        for (const [ghost, parent] of this.ghostParents) {
+          if (parent !== threadId || !this.messages.has(ghost)) continue;
+          batch.threads.add(ghost);
+          for (const id of this.threadMembers.get(ghost) ?? []) batch.messages.add(id);
+        }
+        batch.threads.add(threadId);
+        for (const id of messageIds) batch.messages.add(id);
+      }
+      // A thread's decision lines are kept and its routine let go just before its own project's files are rewritten:
+      // a write that fails partway then leaves every thread of a project not yet reached exactly as it was.
+      for (const { project, threads, messages, own } of byProject.values()) {
+        for (const { threadId, messageIds } of own) {
+          this.keepDecisionLines((question) => messageIds.has(question.message_id));
+          this.releaseScheduledThreads((id) => id === threadId);
+        }
+        this.log.deleteThreads(project, threads, messages, this.seq);
+      }
+    } finally {
+      this.reload(markups);
     }
-    this.log.deleteThread(project, threadId, messageIds, this.seq);
-    this.reload(markups);
   }
 
   /**
