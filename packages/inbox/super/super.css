@@ -208,7 +208,7 @@ p.sp-tried { margin-top: -6px; }
 .sp-runs-at .ib-cp-picker.ib-cp-folders:not([data-phone]) { width: min(420px, calc(100vw - 48px)); }
 .sp-runs > .sp-note { flex-basis: 100%; }
 .sp-bring { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 4px; }
-.sp-bring-in { width: 100%; min-height: 52px; resize: none; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--foreground); font: inherit; line-height: 1.45; }
+.sp-bring-in { width: 100%; min-height: 52px; field-sizing: content; resize: none; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--foreground); font: inherit; line-height: 1.45; }
 .sp-bring-in:focus { outline: none; border-color: var(--ring); }
 /* An agent-curated super thread's list (QuietBand.tsx): the list's own band and three-line rows; "Bring to Inbox" on the
    row under the pointer or the keyboard, and on the open one. */
