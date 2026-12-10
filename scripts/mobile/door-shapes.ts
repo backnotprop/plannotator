@@ -12,8 +12,8 @@ import type { InboxDevicePublic } from '../../packages/shared/inbox/devices';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '../../packages/core/inbox-attachments';
 import type { InboxRowSnooze } from '../../packages/core/inbox-snooze';
 import type { InboxComposeProject, InboxDraft, InboxListRow, InboxMessageWire, InboxProject, InboxQuestion, InboxRecordKind, InboxReplyDraft, InboxUpload } from '../../packages/core/inbox-types';
-import type { InboxLiveSession } from '../../packages/server/inbox-sessions';
 import type { QuestionAnswer } from '../../packages/core/question-block';
+import type { InboxAgentCommand } from '../../packages/shared/inbox/connection';
 import type { inboxPickBody } from '../../packages/core/inbox-answers';
 
 /** Every refusal: `{ error, code, ...details }`. Act on `code`, never the words (packages/server/inbox-devices.ts `refuse`). */
@@ -120,7 +120,14 @@ export interface DoorReplyBody {
   /** `upl_` ids. */
   uploads?: string[];
   tags?: { host?: string; session: string; label?: string; mode?: 'add' | 'handoff' }[];
+  /** One live session the reply goes to instead of the message's author (`409 session_not_live` when it is not). */
   to?: { host?: string; session: string };
+  /**
+   * A plan card's Start, Start anyway or Send back (packages/shared/inbox/plan-reply.ts): `message_id` is the plan's
+   * message. The reply then carries `plan_result`. Refused, nothing written: `409 plan_settled`, `409 plan_superseded`,
+   * `422 validation_error` (field `plan`). See adr/implementation/inbox-mobile.md 7.68.
+   */
+  plan?: { outcome: 'start' | 'start_anyway' | 'send_back'; message_id: string };
   quote?: { of: string; words?: string; time?: string };
   /** The reply draft's `updated_at`, only for words prefilled from that draft. */
   clear_draft?: string;
@@ -130,13 +137,6 @@ export interface DoorReplyBody {
   seen_through_seq?: number;
   /** A `run` command picked in the `/` list, taken from the target session's `commands` (`409 command_unavailable` when its last list lacks it). */
   command?: { name: string; args: string };
-}
-
-/** `GET threads/:id/sessions`: the thread's live sessions, each with the commands its connection offers. */
-export interface DoorThreadSessionsAnswer {
-  serverSession: string;
-  project: InboxProject;
-  sessions: InboxLiveSession[];
 }
 
 // The thread actions (packages/server/inbox.ts, inbox-pins.ts, inbox-snooze.ts, inbox-priority.ts): each body is the
@@ -258,6 +258,34 @@ export interface DoorSessionsAnswer {
   /** This Inbox's stable id (linked machines). */
   machine?: string;
   projects: InboxComposeProject[];
+}
+
+/** One session of `GET threads/:id/sessions` (packages/server/inbox-sessions.ts `InboxLiveSession`, a server type the
+ * schema does not read): a live session of the thread's project, or one that wrote or was tagged in the thread. */
+export interface DoorThreadSession {
+  session: string;
+  host: string;
+  /** The session's own title, when it has one. */
+  label?: string;
+  started_at: string;
+  last_seen_at: string;
+  busy: boolean | null;
+  idle_since: string | null;
+  /** It wrote in this thread. */
+  wrote_thread: boolean;
+  send_now: boolean;
+  /** The commands its connection offers for the `/` list (Inboxes with the linked mark `agent-commands`). */
+  commands?: InboxAgentCommand[];
+}
+
+/** `GET threads/:id/sessions[?asker=<session>]` answers (7.23): who a reply can go to (`to`), the thread's writers first. */
+export interface DoorThreadSessionsAnswer {
+  serverSession: string;
+  home: string;
+  project: InboxProject;
+  sessions: DoorThreadSession[];
+  /** With `?asker=`: whether that session is still there (`live: false`: it ended; pick one of `sessions`). */
+  asker?: { session: string; live: boolean };
 }
 
 /** `POST messages` (packages/server/inbox-compose.ts `startThread`): a new thread to one live session. */

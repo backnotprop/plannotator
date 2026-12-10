@@ -5,7 +5,9 @@ import { Icon } from '../icons';
 import { BoardCard, type CardCommon } from './BoardCard';
 import { OnceButton } from './OnceButton';
 import { StatusMark } from './StatusMark';
-import { boardLanes, cardOwnerName, type boardCounts } from './model';
+import { boardLanes, cardOwnerName, type BoardLane, type boardCounts } from './model';
+import { useBoardLayout } from './boardColumns';
+import type { InboxBoardColumnColour } from '@plannotator/core/inbox-types';
 
 /** What an empty lane says (the lanes, and a phone's folds). */
 export const LANE_EMPTY: Partial<Record<InboxCardColumn, string>> = {
@@ -15,6 +17,14 @@ export const LANE_EMPTY: Partial<Record<InboxCardColumn, string>> = {
   in_review: 'Nothing waits on your review.',
   done: 'Nothing done in the last 7 days.',
 };
+
+/**
+ * What an empty column says: its state's line while it is the only column of that state (a line about the state, true
+ * of it); one of several says only that it is empty.
+ */
+export function laneEmptyLine(lane: Pick<BoardLane, 'column'>, lanes: readonly Pick<BoardLane, 'column'>[]): string {
+  return lanes.filter((other) => other.column === lane.column).length === 1 ? (LANE_EMPTY[lane.column] ?? '') : 'Nothing here.';
+}
 
 /** The cancelled cards, each with Restore: the Cancelled page and a phone's Cancelled fold. */
 export function DroppedList({ cards, onRestore, inProject = null }: { cards: readonly InboxCardWire[]; onRestore: (card: InboxCardWire) => unknown; inProject?: ReactNode }) {
@@ -65,11 +75,15 @@ export function PhoneBoard({
   onRestore,
   ...common
 }: CardCommon & { cards: readonly InboxCardWire[]; counts: ReturnType<typeof boardCounts>; onRestore: (card: InboxCardWire) => unknown }) {
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(['done', 'dropped']));
+  const layout = useBoardLayout();
+  const lanes = boardLanes(cards, common.now, layout);
+  // Done's columns and Cancelled start folded.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set([...lanes.filter((lane) => lane.column === 'done').map((lane) => lane.id), 'dropped']));
   const [allDone, setAllDone] = useState(false);
   const toggle = (key: string) => {
     // Select mode: a fold closed takes its picks with it, so nothing hidden moves.
-    if (!folded.has(key)) common.picks?.drop(cards.filter((card) => card.column === key).map((card) => card.id));
+    const inFold = key === 'dropped' ? cards.filter((card) => card.column === 'dropped') : (lanes.find((lane) => lane.id === key)?.cards ?? []);
+    if (!folded.has(key)) common.picks?.drop(inFold.map((card) => card.id));
     setFolded((current) => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
@@ -96,18 +110,22 @@ export function PhoneBoard({
     setFocusCard(null);
     stackRef.current?.querySelector<HTMLElement>(`[data-card-id="${CSS.escape(focusCard)}"] [data-card-open]`)?.focus();
   }, [focusCard]);
-  const groups: { key: string; label: string; count: number; body: ReactNode }[] = boardLanes(cards, common.now).map((lane) => {
-    if (lane.column !== 'done') return { key: lane.column, label: lane.label, count: lane.cards.length, body: list(lane.cards, LANE_EMPTY[lane.column] ?? '') };
+  const firstDone = lanes.find((lane) => lane.column === 'done')?.id;
+  const groups: { key: string; column: InboxCardColumn; tone?: InboxBoardColumnColour; label: string; count: number; body: ReactNode }[] = lanes.map((lane) => {
+    const own = { key: lane.id, column: lane.column, tone: lane.color, label: lane.label };
+    if (lane.id !== firstDone) return { ...own, count: lane.cards.length, body: list(lane.cards, laneEmptyLine(lane, lanes)) };
+    // The first Done column ends in "All done": the older done cards show in it (they are in no lane).
+    const placedElsewhere = new Set(lanes.filter((other) => other.column === 'done' && other.id !== lane.id).flatMap((other) => other.cards.map((card) => card.id)));
     const recent = new Set(lane.cards.map((card) => card.id));
-    const older = done.filter((card) => !recent.has(card.id));
+    const older = done.filter((card) => !recent.has(card.id) && !placedElsewhere.has(card.id));
+    const all = done.filter((card) => !placedElsewhere.has(card.id));
     const showAll = allDone && older.length > 0;
     return {
-      key: 'done',
-      label: lane.label,
-      count: showAll ? done.length : lane.cards.length,
+      ...own,
+      count: showAll ? all.length : lane.cards.length,
       body: (
         <>
-          {showAll ? list(done, '') : list(lane.cards, LANE_EMPTY.done ?? '')}
+          {showAll ? list(all, '') : list(lane.cards, laneEmptyLine(lane, lanes))}
           {older.length > 0 && !showAll && (
             <button
               type="button"
@@ -128,6 +146,7 @@ export function PhoneBoard({
   const dropped = cards.filter((c) => c.column === 'dropped');
   groups.push({
     key: 'dropped',
+    column: 'dropped',
     label: 'Cancelled',
     count: counts.dropped,
     body: dropped.length > 0 ? <DroppedList cards={dropped} onRestore={onRestore} /> : <p className="ib-lane-empty">Nothing cancelled.</p>,
@@ -141,8 +160,10 @@ export function PhoneBoard({
           <section key={group.key} className="ib-bgroup" data-lane={group.key} aria-labelledby={`${bodyId}-h`}>
             <h2 className="ib-bgroup-h" id={`${bodyId}-h`}>
               <button type="button" aria-expanded={opened} aria-controls={bodyId} onClick={() => toggle(group.key)} data-board-fold={group.key}>
-                <StatusMark column={group.key as InboxCardColumn} />
-                <span className="ib-lane-l">{group.label}</span>
+                <StatusMark column={group.column} tone={group.tone} />
+                <span className="ib-lane-l" dir="auto">
+                  {group.label}
+                </span>
                 <span className="ib-lane-n">{formatCount(group.count)}</span>
                 <span className="ib-bsp" />
                 <Icon name={opened ? 'chevU' : 'chevD'} size={16} />

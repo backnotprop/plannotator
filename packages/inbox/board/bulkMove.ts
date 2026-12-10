@@ -10,7 +10,10 @@ import type { MachinesModel } from '../machines';
 import { farMachine } from './farCards';
 import { cardUndoStillApplies } from './model';
 
-/** Where the picks can go: the five Board columns, in the Board's order (never Cancelled, which takes a reason). */
+/**
+ * Where the picks can go with the default columns: the five, in the Board's order (never Cancelled, which takes a
+ * reason). Move to lists the person's columns (boardColumns.tsx); these are what they start as.
+ */
 export const MOVE_TO_COLUMNS: readonly InboxCardColumn[] = ['backlog', 'todo', 'in_progress', 'in_review', 'done'];
 
 export interface CardMoveAsk {
@@ -87,6 +90,8 @@ async function readBack(moves: readonly CardMoveAsk[], machine: string | null, c
 }
 
 const cardsWord = (n: number) => (n === 1 ? '1 card' : `${n} cards`);
+/** "1 card", "3 cards": the lines' own count. */
+export const bulkCardsWord = cardsWord;
 
 /**
  * Why the picks cannot go together before anything is sent, or null when they can. Each computer keeps its own
@@ -128,8 +133,15 @@ export function bulkMoveFailed(picks: readonly InboxCardWire[], cause: unknown, 
  * line, with the reason when the answer names a card that is gone. `column`: where they went; null: back where they
  * were (Undo, with no "Try again": nothing is picked to try it with).
  */
-export function bulkMovePartial(moved: number, left: readonly InboxCardWire[], column: InboxCardColumn | null, cause: unknown = null): string {
-  const where = column ? ` to ${INBOX_CARD_COLUMN_LABELS[column]}` : ' back';
+export function bulkMovePartial(
+  moved: number,
+  left: readonly InboxCardWire[],
+  column: InboxCardColumn | null,
+  cause: unknown = null,
+  /** The person's column's name (Board columns); the state's by default. */
+  name: string | null = column && INBOX_CARD_COLUMN_LABELS[column],
+): string {
+  const where = name ? ` to ${name}` : ' back';
   const gone = goneCard(left, cause);
   const again = column ? ' Try again.' : '';
   const head = `${moved} of the ${cardsWord(moved + left.length)} moved${where};`;
@@ -138,9 +150,9 @@ export function bulkMovePartial(moved: number, left: readonly InboxCardWire[], c
   return `${head} ${left.length === 1 ? `“${left[0]!.title}” did not.` : `${left.length} did not.`}${again}`;
 }
 
-/** The toast after a bulk move, with Undo: "Moved to In review · 3 cards". */
-export function bulkMoveToast(moved: number, column: InboxCardColumn): { lead: string; detail: string } {
-  return { lead: `Moved to ${INBOX_CARD_COLUMN_LABELS[column]}`, detail: cardsWord(moved) };
+/** The toast after a bulk move, with Undo: "Moved to In review · 3 cards". `name`: the person's column's. */
+export function bulkMoveToast(moved: number, column: InboxCardColumn, name: string = INBOX_CARD_COLUMN_LABELS[column]): { lead: string; detail: string } {
+  return { lead: `Moved to ${name}`, detail: cardsWord(moved) };
 }
 
 /** Under a held move's clock toast, what moved now: "2 cards moved to Done now". */
@@ -149,13 +161,13 @@ export function bulkMovedNow(moved: number, column: InboxCardColumn): string {
 }
 
 /** Every pick was already in the column: nothing was sent, and the toast says so (no Undo: nothing changed). */
-export function bulkAlreadyToast(picks: number, column: InboxCardColumn): { lead: string; detail: string } {
-  return { lead: `Already in ${INBOX_CARD_COLUMN_LABELS[column]}`, detail: cardsWord(picks) };
+export function bulkAlreadyToast(picks: number, column: InboxCardColumn, name: string = INBOX_CARD_COLUMN_LABELS[column]): { lead: string; detail: string } {
+  return { lead: `Already in ${name}`, detail: cardsWord(picks) };
 }
 
 /** What the live region says after a bulk move (only where no toast says it). */
-export function bulkMoveSaid(moved: number, column: InboxCardColumn): string {
-  return moved === 0 ? `Already in ${INBOX_CARD_COLUMN_LABELS[column]}.` : `Moved ${cardsWord(moved)} to ${INBOX_CARD_COLUMN_LABELS[column]}.`;
+export function bulkMoveSaid(moved: number, column: InboxCardColumn, name: string = INBOX_CARD_COLUMN_LABELS[column]): string {
+  return moved === 0 ? `Already in ${name}.` : `Moved ${cardsWord(moved)} to ${name}.`;
 }
 
 /** The cards a bulk move changed (a card already in that column was left as it was): Undo puts back only these. */
