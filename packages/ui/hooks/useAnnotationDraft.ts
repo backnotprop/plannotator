@@ -501,6 +501,11 @@ export function useAnnotationDraft({
     const savedFileChanges = getSavedFileChanges?.() ?? [];
 
     if (annotations.length === 0 && codeAnnotations.length === 0 && globalAttachments.length === 0 && editedMarkdown === null && editedDocuments.length === 0 && savedFileChanges.length === 0) {
+      // An offer the person has not answered (Draft Recovered: Restore or
+      // Dismiss) holds their words: an empty page must not delete it. The
+      // page re-sets its empty annotations after a file changed on disk, and
+      // this DELETE used to take the offered draft before any answer.
+      if (draftDataRef.current) return;
       // Everything was cleared (last annotation removed, edits discarded).
       // A stale draft left on disk would offer back content the user
       // explicitly threw away.

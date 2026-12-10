@@ -119,6 +119,42 @@ describe('DecisionControl', () => {
     }
   });
 
+  // Guards the blank pill in a narrow window: below `md` the label spans are
+  // `hidden`, so a primary with no icon ('Done') showed nothing and had no
+  // name. Every primary keeps something to see and a name at the narrowest width.
+  test.skipIf(!hasDom)('below md every primary shows words or an icon, and keeps its name', async () => {
+    const inputs: Array<[string, DecisionSpecInput, Partial<React.ComponentProps<typeof DecisionControl>>]> = [
+      ['annotate Done', ANNOTATE_EMPTY, {}],
+      ['annotate Done, lg labels', ANNOTATE_EMPTY, { labelBreakpoint: 'lg' }],
+      ['annotate gate Approve', { ...ANNOTATE_EMPTY, gate: true }, {}],
+      ['annotate Send Feedback', { ...ANNOTATE_EMPTY, count: 2, hasFeedback: true }, {}],
+      ['plan Approve', { ...ANNOTATE_EMPTY, app: 'plan', gate: true }, {}],
+      ['review Send Feedback', REVIEW_FEEDBACK, {}],
+      ['review Approve', { ...REVIEW_FEEDBACK, count: 0, hasFeedback: false }, {}],
+    ];
+    for (const [name, input, props] of inputs) {
+      await mountControl(input, makeHandlers(), props);
+      const primary = document.querySelector<HTMLButtonElement>('[data-decision-primary]')!;
+      // happy-dom applies no Tailwind, so read the narrow layout off the
+      // classes: a span with a bare `hidden` token is gone below the breakpoint.
+      const narrowSpans = Array.from(primary.querySelectorAll('span'))
+        .filter((span) => !span.className.split(/\s+/).includes('hidden'));
+      const narrowName = narrowSpans.map((span) => span.textContent ?? '').join('').trim();
+      const narrowWords = narrowSpans
+        .filter((span) => !span.className.split(/\s+/).includes('sr-only'))
+        .map((span) => span.textContent ?? '').join('').trim();
+      const hasIcon = primary.querySelector('svg') !== null;
+      expect({ name, hasName: narrowName.length > 0 }).toEqual({ name, hasName: true });
+      expect({ name, seen: hasIcon || narrowWords.length > 0 }).toEqual({ name, seen: true });
+      if (!hasIcon) expect(narrowWords).toBe(buildDecisionSpec(input).primary.label);
+      await act(async () => root!.unmount());
+      root = null;
+      host?.remove();
+      host = null;
+      document.body.replaceChildren();
+    }
+  });
+
   // Guards a revert to a one-line field: Enter stays a newline, Mod+Enter
   // (both modifier spellings) fires the composer action once, trimmed.
   test.skipIf(!hasDom)('Mod+Enter submits the trimmed note; plain Enter does not submit', async () => {
