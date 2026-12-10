@@ -55,7 +55,8 @@ name: Inbox window e2e
 # every spec.
 
 on:
-  # The heavy run (heavy.yml) calls it.
+  # The heavy run (heavy.yml) calls it, with every other heavy suite: every
+  # spec, and on main the blame job when a shard fails.
   workflow_call:
   # Manual runs on a branch, e.g. a stacked PR whose base is not main.
   workflow_dispatch:

@@ -11,7 +11,11 @@ on:
         required: false
         default: ""
         type: string
-  # The heavy run (heavy.yml) calls the whole workflow: every job, every test.
+  # The heavy run (heavy.yml) calls it, with every other heavy suite. It sees
+  # the heavy run's event (`schedule` or `workflow_dispatch`) and no
+  # as_if_changed, so it is a heavy run: every job and every test. A called
+  # run is part of the heavy run, never a Test run of its own, so deploy.yml
+  # never reads it.
   workflow_call:
   pull_request:
     branches:
@@ -98,7 +102,8 @@ concurrency:
 # empty, they run on GitHub's ubuntu-24.04. guides-show stays there: it runs
 # for a minute or less, shorter than a rented machine takes to start. A
 # self-hosted runner must never run a fork's code, so only a push, a manual run
-# (both need write access) or a PR whose head branch is in this repository goes
+# (both need write access), a scheduled heavy run (heavy.yml calls this
+# workflow, which then sees its `schedule` event; main's own code), or a PR whose head branch is in this repository goes
 # to it; a PR from a fork stays on ubuntu-24.04 whatever the variable says. So
 # does a PR a bot opened (Dependabot, Renovate: the PR author's account type is
 # Bot, whoever pushed last): its freshly bumped packages run their install
@@ -187,7 +192,7 @@ jobs:
     name: Checks (types, packages, own-process DOM tests, lane guards)
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
 
     steps:
@@ -326,7 +331,7 @@ jobs:
     name: Unit tests (${{ matrix.lane }})
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.unit_lanes != '[]' }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # A backstop, not a budget: full lanes take about 8-11 min. Some tests run on
     # fake timers, where bun's per-test timeout cannot fire, so a stuck await
     # would otherwise idle until GitHub's 6-hour default.
@@ -412,7 +417,7 @@ jobs:
     name: DOM tests (${{ matrix.lane }})
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.dom_lanes != '[]' }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # A backstop, not a budget: full lanes take about 7-14 min. Some DOM tests run on
     # fake timers, where bun's per-test timeout cannot fire.
     timeout-minutes: 20
@@ -504,7 +509,7 @@ jobs:
     name: OpenCode 2 installed package
     needs: plan
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # The smoke's own budgets (health 120s, plugin activation 300s) are the real assertion;
     # this is only a backstop so a genuinely wedged runner cannot idle for hours.
     timeout-minutes: 25
