@@ -114,7 +114,7 @@ function DecisionRow({ decision, to, onSwitch, comments, isOpen, onToggle }: { d
           <button
             type="button"
             className="ib-pd-use annotation-exclude"
-            aria-label={agents ? `Switch back to ${option.label}` : `Use ${option.label} instead`}
+            aria-label={agents ? `Switch back: ${option.label}` : `Use this instead: ${option.label}`}
             onClick={() => onSwitch(decision.key, agents ? null : option.label)}
             data-plan-decision-use={agents ? 'back' : option.label}
           >

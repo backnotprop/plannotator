@@ -87,8 +87,13 @@ export function readInboxPlanPreamble(lines: readonly string[], plain: (line: st
   type Block = { title: string; raw: string[]; options: InboxPlanDecisionOption[]; why: string | null; cost: string | null };
   const blocks: Block[] = [];
   let open: Block | null = null;
+  // A blank line since the open decision's last line: an unindented choice, Why or Cost after it is the plan's own
+  // (a to-do list of its own, say), never the decision's. An indented one still belongs to the decision.
+  let gap = false;
   for (const raw of lines) {
-    if (open && (INDENTED_RE.test(raw) || raw.trim() === "" || OPTION_RE.test(raw) || WHY_RE.test(raw) || COST_RE.test(raw))) {
+    const blank = raw.trim() === "";
+    if (open && (INDENTED_RE.test(raw) || blank || (!gap && (OPTION_RE.test(raw) || WHY_RE.test(raw) || COST_RE.test(raw))))) {
+      gap = blank;
       open.raw.push(raw);
       const option = OPTION_RE.exec(raw);
       if (option) open.options.push({ ...optionParts(option[2]!, plain), chosen: option[1] !== " " });
@@ -100,6 +105,7 @@ export function readInboxPlanPreamble(lines: readonly string[], plain: (line: st
     const decision = DECISION_RE.exec(raw);
     if (decision) {
       open = { title: plain(decision[1]!), raw: [raw], options: [], why: null, cost: null };
+      gap = false;
       blocks.push(open);
       continue;
     }

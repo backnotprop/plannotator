@@ -206,11 +206,13 @@ test.skipIf(!hasDom)('each switch button names its choice; a press held for the 
   await render(BODY);
   await click('[data-plan-decisions-toggle]');
   await click('[data-plan-decision-toggle="1"]');
-  expect(card().querySelector('[data-plan-decision-use="Adaptive size per upload"]')!.getAttribute('aria-label')).toBe('Use Adaptive size per upload instead');
+  // The accessible name starts with the words on the button, so voice control ("click Use this instead") finds it.
+  const named = (el: Element) => [el.getAttribute('aria-label'), el.getAttribute('aria-label')!.startsWith(el.textContent!.trim())];
+  expect(named(card().querySelector('[data-plan-decision-use="Adaptive size per upload"]')!)).toEqual(['Use this instead: Adaptive size per upload', true]);
   const held = planMarkNow({ message_id: PLAN_ID, outcome: 'start' });
   expect(held.decisions).toBeUndefined();
   await click('[data-plan-decision-use="Adaptive size per upload"]');
-  expect(card().querySelector('[data-plan-decision-use="back"]')!.getAttribute('aria-label')).toBe('Switch back to Fixed 8 MB chunks');
+  expect(named(card().querySelector('[data-plan-decision-use="back"]')!)).toEqual(['Switch back: Fixed 8 MB chunks', true]);
   expect(planMarkNow(held).decisions).toEqual([{ key: 1, title: 'Chunk size', from: 'Fixed 8 MB chunks', to: 'Adaptive size per upload' }]);
   await click('[data-plan-decision-use="back"]');
   expect(planMarkNow({ ...held, decisions: [{ key: 1, title: 'Chunk size', from: 'Fixed 8 MB chunks', to: 'Adaptive size per upload' }] }).decisions).toBeUndefined();

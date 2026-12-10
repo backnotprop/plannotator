@@ -70,6 +70,18 @@ test("choices, Why and Cost written without indentation still belong to the open
   expect(plan.decisions_text).toBeUndefined();
 });
 
+test("after a blank line, an unindented to-do list is the plan's own, never the decision's; an indented choice still is", () => {
+  const todo = parseInboxPlanBlock(block("Summary.", ...DECISION, "", "- [ ] Ask Bob Tully about quotas", ...STEPS))!;
+  expect(todo.decisions?.[0]?.options.map((o) => o.label)).toEqual(["Fixed 8 MB chunks", "Adaptive size per upload"]);
+  expect(todo.decisions_text).toBeUndefined();
+  // A done item after the blank line: no second pick, so the decision stands.
+  const done = parseInboxPlanBlock(block("Summary.", ...DECISION, "", "- [x] Check the quota with Charlie Dunn", ...STEPS))!;
+  expect(done.decisions?.map((d) => [d.title, d.options.filter((o) => o.chosen).map((o) => o.label)])).toEqual([["Chunk size", ["Fixed 8 MB chunks"]]]);
+  expect(done.decisions_text).toBeUndefined();
+  const indented = parseInboxPlanBlock(block("Summary.", "Decision: Queue", "  - [x] Redis", "", "  - [ ] Postgres", ...STEPS))!;
+  expect(indented.decisions?.[0]?.options.map((o) => o.label)).toEqual(["Redis", "Postgres"]);
+});
+
 test("a choice's note starts at its dash (— or –); a hyphen in the label stays in it", () => {
   const plan = parseInboxPlanBlock(block("Summary.", "Decision: Store", "  - [x] Postgres - managed — cheap", "  - [ ] Self-hosted - on Studio", "  - [ ] SQLite – one file", ...STEPS))!;
   expect(plan.decisions![0]!.options.map((o) => [o.label, o.note])).toEqual([
