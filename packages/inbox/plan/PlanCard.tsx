@@ -19,6 +19,7 @@ import { StepGlyph, StepsPie } from '../steps/StepsMarks';
 import { DecisionRows, DecisionsLine, PlanGoal, useDecisionFold } from './PlanDecisions';
 import { planChanges, planChangeWords, planFootActions, planShownSwitches, type PlanFootAction } from './planDecisionsModel';
 import { usePlanSwitches } from './planSwitches';
+import { useRepaintRevealed } from '../parts/MessageBody/revealedText';
 import type { InboxStepStatus } from '@plannotator/core/inbox-types';
 
 /** A step's checklist state, read aloud beside its number after Start. */
@@ -118,6 +119,12 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
   // After Start: each step's mark from the checklist of the agent carrying it out (its author, or the one the Start
   // was sent to) while it still is the plan's steps (planProgressOf).
   const progress = useMemo(() => (state.state === 'started' ? planProgressOf(plan, planCarrierOf(message, share?.messages ?? []), share?.steps ?? []) : null), [state.state, plan, message, share?.messages, share?.steps]);
+  // A decision or a step that opened shows words that were out of the page when the comments were drawn (decisions
+  // are folded at load): the comments on them are drawn again (parts/MessageBody/revealedText.ts).
+  const repaintRevealed = useRepaintRevealed();
+  useEffect(() => {
+    if (sectionRef.current) repaintRevealed(sectionRef.current);
+  }, [repaintRevealed, dfold.listed, dfold.open, openSteps]);
   const allOpen = foldable.every((i) => openSteps.has(i));
   const toggleStep = (i: number) =>
     setOpenSteps((current) => {
@@ -203,6 +210,12 @@ export function PlanCard({ message, plan, state, share, live, onFoldBack }: { me
         }
       >
         <PlanGoal plan={plan} />
+        {/* The plan's own words before step 1 that are no goal or decision (a to-do list, a paragraph): as written. */}
+        {plan.intro && (
+          <div className="ib-pd-intro" data-plan-intro="">
+            <StepDetail markdown={plan.intro} />
+          </div>
+        )}
         {files.length > 0 && <PlanTiles files={files} fullId={fullId} counts={places.files} openId={share?.openId ?? null} onOpen={share?.open} />}
         {/* Decision blocks with no single pick, and no decision to list them under: as written, above the steps. */}
         {!plan.decisions && plan.decisions_text && (
