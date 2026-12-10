@@ -69,7 +69,7 @@ describe("parseGuideSnapshot rejects what it must", () => {
     ["unknown top-level field", (s) => (s.annotations = []), "$"],
     ["unknown guide field", (s) => (s.guide.saved = true), "$.guide"],
     ["unknown section field", (s) => (s.guide.sections[0].order = 1), "$.guide.sections[0]"],
-    ["unknown version", (s) => (s.version = 7), "$.version"],
+    ["unknown version", (s) => (s.version = 6), "$.version"],
     // Version 1 has no overview: a v1 reader never sees one.
     ["overview on a version-1 snapshot", (s) => (s.guide.overview = { text: "x" }), "$.guide"],
     ["empty overview text", (s) => { s.version = 2; s.guide.overview = { text: "  " }; }, "$.guide.overview.text"],
@@ -451,88 +451,4 @@ describe("format version 5: a chapter's diagram", () => {
       if (!parsed.ok) expect(parsed.error.path.startsWith("$.guide.sections[0].diagram")).toBe(true);
     });
   }
-});
-
-describe("format version 6: the overview's timeline", () => {
-  const pieces = {
-    reviewed: [false],
-    review: { rawPatch: FIXTURE_PATCH_TS_JSON, gitRef: "origin/main..HEAD", source: FIXTURE_V1_LOCAL.source },
-    exportedAt: FIXTURE_V1_LOCAL.exportedAt,
-  };
-  const { reviewed: _r, ...base } = FIXTURE_V1_LOCAL.guide;
-  const commit = { at: "2026-12-02T09:14:00+01:00", kind: "commit" as const, title: "Retry with backoff", author: "ana", sha: "0123456789abcdef", url: "https://github.com/o/r/commit/0123456", detail: "Touches [the loop](code:src/auth.ts#L2).", highlight: true };
-  const review = { at: "2026-12-01T17:40:00+01:00", kind: "review" as const, title: "bo", sha: "fedcba9", url: "https://github.com/o/r/pull/1#pullrequestreview-9", verdict: "changes_requested" as const };
-  const build = (overview: Record<string, unknown>) => buildGuideSnapshot({ ...pieces, guide: { ...base, overview } as typeof base });
-
-  test("an overview with a timeline builds version 6 and reads it back in the given order", () => {
-    const built = build({ text: "How it fits.", timeline: [commit, { ...review, stray: 1 }] });
-    expect(built.version).toBe(6);
-    const parsed = parseGuideSnapshot(JSON.parse(JSON.stringify(built)));
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(parsed.value.guide.overview!.timeline).toEqual([commit, review]);
-  });
-
-  test("an overview without a timeline, or with an empty one, keeps its old version", () => {
-    expect(build({ text: "How it fits." }).version).toBe(2);
-    const built = build({ text: "How it fits.", timeline: [] });
-    expect(built.version).toBe(2);
-    expect("timeline" in built.guide.overview!).toBe(false);
-    const withChapterDiagram = buildGuideSnapshot({ ...pieces, guide: { ...base, sections: [{ ...base.sections[0]!, diagram: { kind: "mermaid", source: "flowchart LR" } }] } });
-    expect(withChapterDiagram.version).toBe(5);
-  });
-
-  test("a timeline is refused below version 6: an older reader never sees one", () => {
-    const doc = JSON.parse(JSON.stringify(build({ text: "x", timeline: [commit] })));
-    for (const version of [2, 3, 4, 5]) expect(parseGuideSnapshot({ ...doc, version }).ok).toBe(false);
-  });
-
-  const bad: Array<[string, Record<string, unknown>, string]> = [
-    ["an http url", { url: "http://github.com/o/r/commit/1" }, "url"],
-    ["a javascript url", { url: "javascript:alert(1)" }, "url"],
-    ["an overlong url", { url: `https://github.com/${"a".repeat(2000)}` }, "url"],
-    ["an unknown kind", { kind: "push" }, "kind"],
-    ["a time that is not a date", { at: "yesterday" }, "at"],
-    // A date-only value reads as UTC midnight: west of UTC it lands on the previous day.
-    ["a date without a time", { at: "2026-12-02" }, "at"],
-    ["a time without an offset", { at: "2026-12-02T09:14:00" }, "at"],
-    ["a time without seconds", { at: "2026-12-02T09:14+01:00" }, "at"],
-    ["a time Date.parse reads but ISO 8601 does not", { at: "Wed, 02 Dec 2026 09:14:00 GMT" }, "at"],
-    ["a time past its cap", { at: `2026-12-02T09:14:00.${"0".repeat(10)}Z` }, "at"],
-    ["an impossible month", { at: "2026-13-02T09:14:00Z" }, "at"],
-    ["a verdict on a commit", { verdict: "approved" }, "verdict"],
-    ["an unknown verdict", { kind: "review", verdict: "lgtm" }, "verdict"],
-    ["a sha that is not hex", { sha: "HEAD~1" }, "sha"],
-    ["a sha past its cap", { sha: "a".repeat(65) }, "sha"],
-    ["a sha under 7 digits", { sha: "abc123" }, "sha"],
-    ["an author past its cap", { author: "x".repeat(201) }, "author"],
-    ["a detail past its cap", { detail: "x".repeat(2001) }, "detail"],
-    ["an empty title", { title: " " }, "title"],
-    ["a title past its cap", { title: "x".repeat(501) }, "title"],
-    ["a highlight that is not a boolean", { highlight: "yes" }, "highlight"],
-    ["an unknown field", { body: "x" }, ""],
-  ];
-  for (const [name, change, key] of bad) {
-    test(`refuses ${name}`, () => {
-      const doc = JSON.parse(JSON.stringify(build({ text: "x", timeline: [commit] })));
-      Object.assign(doc.guide.overview.timeline[0], change);
-      const parsed = parseGuideSnapshot(doc);
-      expect(parsed.ok).toBe(false);
-      if (!parsed.ok) expect(parsed.error.path).toBe(`$.guide.overview.timeline[0]${key ? `.${key}` : ""}`);
-    });
-  }
-
-  test("takes UTC, fractional seconds and every field at its cap", () => {
-    const full = { ...commit, at: "2026-12-02T08:14:00.123456Z", title: "t".repeat(500), author: "a".repeat(200), sha: "f".repeat(64), url: `https://x.y/${"u".repeat(1988)}`, detail: "d".repeat(2000) };
-    const parsed = parseGuideSnapshot(JSON.parse(JSON.stringify(build({ text: "x", timeline: [full] }))));
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(parsed.value.guide.overview!.timeline).toEqual([full]);
-  });
-
-  test("refuses a timeline past 500 entries", () => {
-    const doc = JSON.parse(JSON.stringify(build({ text: "x", timeline: [commit] })));
-    doc.guide.overview.timeline = Array.from({ length: 501 }, () => commit);
-    const parsed = parseGuideSnapshot(doc);
-    expect(parsed.ok).toBe(false);
-    if (!parsed.ok) expect(parsed.error.path).toBe("$.guide.overview.timeline");
-  });
 });

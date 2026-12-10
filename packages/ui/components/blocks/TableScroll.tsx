@@ -54,6 +54,41 @@ export function useScrollEdges(
 }
 
 /**
+ * The plain grid's edges on a wide window: which side of its own scroller has more. A grid that fits holds
+ * nothing (start and end false), so it draws exactly as before; one wider than its column (a column of paths kept
+ * whole) gets the scrolled table's fade on the side that has more. Read on scroll and whenever the scroller or the
+ * grid changes size.
+ */
+export function useGridEdges(
+  on: boolean,
+  scrollerRef: RefObject<HTMLElement | null>,
+  tableRef: RefObject<HTMLElement | null>,
+): TableEdges & { read: () => void } {
+  const [edges, setEdges] = useState<TableEdges>(NONE);
+  const read = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const maxX = el.scrollWidth - el.clientWidth;
+    const next = maxX > 1 ? { start: el.scrollLeft > 1, end: el.scrollLeft < maxX - 1, bottom: false } : NONE;
+    setEdges((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+  }, [scrollerRef]);
+
+  useLayoutEffect(() => {
+    if (!on) {
+      setEdges(NONE);
+      return;
+    }
+    read();
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(read) : null;
+    if (scrollerRef.current) ro?.observe(scrollerRef.current);
+    if (tableRef.current) ro?.observe(tableRef.current);
+    return () => ro?.disconnect();
+  }, [on, scrollerRef, tableRef, read]);
+
+  return { ...edges, read };
+}
+
+/**
  * "Open table" under a scrolled table: the full-screen table (TablePopout). Its word is drawn from `data-label`,
  * so the document's text stays what its author wrote; a 44 px touch area around a 28 px button.
  */

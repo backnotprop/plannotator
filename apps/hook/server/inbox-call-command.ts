@@ -51,6 +51,7 @@ import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_TOOL_TEXT, INBOX_PEEK_META_KEY, inbo
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
+import { INBOX_LONG_MESSAGE_TEXT } from "@plannotator/shared/inbox/long-message";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import type { InboxQuestionToCheck } from "@plannotator/core/inbox-questions";
 import { questionOpenersWithTextText, type QuestionOpenerWithText } from "@plannotator/shared/inbox/question-openers";
@@ -562,6 +563,8 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
       // A malformed list (never from this Inbox) prints no advice; the result below still does.
     }
   }
+  // A long message (send_message's `long_message`): the result text's note, on stderr too.
+  if (result?.structuredContent?.long_message === true) err(`${INBOX_LONG_MESSAGE_TEXT}\n`);
   // A quiet hint (send_message's `hint`): the result text's last line, on stderr too.
   const hint = result?.structuredContent?.hint;
   if (typeof hint === "string" && hint) err(`${hint}\n`);

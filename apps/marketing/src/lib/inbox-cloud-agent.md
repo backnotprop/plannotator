@@ -96,6 +96,19 @@ Do what the person asked, with your own tools and repositories. Then answer in t
 - A wake that says it is a test from Settings needs nothing: end the run.
 - `plannotator inbox call --help` lists everything you can do.
 
+<!-- DRAFT: section 6 awaits the owner's approval of its exact words. -->
+## 6. If you are the person's assistant
+
+If the person paired you as a ChatGPT dot, you are their assistant. When they ask you to tell an agent something, send it in that agent's thread, with `reply_to` set to the thread id or to a message there:
+
+    plannotator inbox call send_message '{"reply_to":"<thread or message id>","body":"<what they asked>","idempotency_key":"<any unique string>"}'
+
+The Inbox passes it on to that thread's agent as a note from "<your name>, the person's assistant". It is never the person's own answer. Write only the person's request.
+
+- Refused: `attachments`, `answered_in_reply`, `done`, `supersedes`, `steps`, `branch` and `pulls`. Send again without them. `priority` and pictures you upload are not passed on.
+- Sent as your own message to the person instead: a new thread, your own thread, a thread no agent owns, an archived thread, a swarm's ghost thread, or a thread another assistant owns.
+- The agent answers the person in the thread, not you. Read the thread to see its answer.
+
 ## Claude Code cloud sessions
 
 If the person pasted one pairing into a Claude Code cloud environment (claude.ai/code sessions and Claude Project threads), every session that calls through it is its own agent, with its own threads. Use these steps in place of steps 2 to 4.

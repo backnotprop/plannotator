@@ -46,6 +46,8 @@ export interface InboxSuperSourceCursor {
   last_error?: string | null;
   last_error_code?: string | null;
   retry_at?: string | null;
+  /** When the transient-failure cursor hold began (ISO); null or absent when not holding. */
+  hold_since?: string | null;
 }
 
 export interface InboxSuperKeyState {

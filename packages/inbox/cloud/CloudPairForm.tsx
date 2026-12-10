@@ -11,6 +11,7 @@ const KIND_FAMILIES: readonly { label: string; presets: readonly InboxCloudPrese
   { label: INBOX_CLOUD_PRESET_LABELS.muse, presets: ['muse'] },
   { label: INBOX_CLOUD_PRESET_LABELS.hermes, presets: ['hermes'] },
   { label: INBOX_CLOUD_PRESET_LABELS.openclaw, presets: ['openclaw'] },
+  { label: INBOX_CLOUD_PRESET_LABELS['chatgpt-dot'], presets: ['chatgpt-dot'] },
   { label: INBOX_CLOUD_PRESET_LABELS.other, presets: ['other'] },
 ];
 

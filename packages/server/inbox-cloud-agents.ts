@@ -12,6 +12,7 @@ import {
   inboxCloudSessionLabel,
   inboxCloudTestText,
   inboxCloudAnswer,
+  inboxCloudPresetRole,
   inboxCloudPresetWakes,
   inboxCloudRelayHost,
   inboxCloudSetup,
@@ -23,6 +24,7 @@ import {
   type InboxCloudAgentView,
   type InboxCloudLink,
   type InboxCloudPreset,
+  type InboxCloudRole,
   type InboxCloudSetup,
 } from "@plannotator/core/inbox-cloud";
 import { linkThroughText } from "@plannotator/core/inbox-link-through";
@@ -53,6 +55,8 @@ export interface InboxCloudAgent {
   device_id?: string;
   relay?: boolean;
   connected_at?: string | null;
+  /** What it is to the person, from its kind when paired (core `inboxCloudPresetRole`): `assistant` passes their words on. */
+  role?: InboxCloudRole;
   /** The session of its environment pairing, whose record stores the device. */
   parent?: string;
   /** The cloud session's own kind and id. */
@@ -131,12 +135,21 @@ export function readCloudAgents(dataDir: string): InboxCloudAgent[] {
   if (!existsSync(path)) return [];
   try {
     const file = JSON.parse(readFileSync(path, "utf8")) as Partial<CloudAgentsFile>;
-    return (Array.isArray(file.agents) ? file.agents : []).filter(
-      (agent): agent is InboxCloudAgent => !!agent && isInboxCloudSession(agent.session) && isInboxCloudPreset(agent.preset) && (agent.url === null || typeof agent.url === "string") && (agent.key === null || typeof agent.key === "string"),
-    );
+    return (Array.isArray(file.agents) ? file.agents : [])
+      .filter(
+        (agent): agent is InboxCloudAgent => !!agent && isInboxCloudSession(agent.session) && isInboxCloudPreset(agent.preset) && (agent.url === null || typeof agent.url === "string") && (agent.key === null || typeof agent.key === "string"),
+      )
+      .map((agent) => withRole(agent));
   } catch {
     return [];
   }
+}
+
+/** Its role is its kind's (core `inboxCloudPresetRole`), whatever the file says: an edited file never makes another kind the person's assistant. */
+function withRole(agent: InboxCloudAgent): InboxCloudAgent {
+  const { role: _written, ...rest } = agent;
+  const role = inboxCloudPresetRole(agent.preset);
+  return role ? { ...rest, role } : rest;
 }
 
 function writeCloudAgents(dataDir: string, agents: InboxCloudAgent[]): void {
@@ -338,6 +351,7 @@ export function createInboxCloudAgents(options: {
       ...(minted.device_id ? { device_id: minted.device_id } : {}),
       relay: minted.relay,
       connected_at: null,
+      ...(inboxCloudPresetRole(preset) ? { role: inboxCloudPresetRole(preset)! } : {}),
     };
     save([...agents, agent]);
     return { agent, pairing: minted.pairing, setup: minted.setup };

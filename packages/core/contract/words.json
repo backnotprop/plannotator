@@ -367,6 +367,11 @@
       "text": "OpenClaw server",
       "parts": [],
       "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-openclaw"
+    },
+    "host.cloud-dot": {
+      "text": "ChatGPT dot",
+      "parts": [],
+      "source": "packages/core/inbox-types.ts INBOX_HOST_NAMES cloud-dot"
     }
   }
 }

@@ -265,6 +265,15 @@ describe('Plannotator Inbox launch switch', () => {
     }
   });
 
+  // A ChatGPT dot's face is the line path the Inbox draws for host cloud-dot,
+  // on the overview and on its own page, never the initial a markless agent gets.
+  test('the ChatGPT dot mark is the Inbox app\'s and its pages show it', async () => {
+    const { CHATGPT_DOT_FACE_PATH } = await import('../../packages/ui/components/icons/AgentIcons');
+    for (const page of [agentsPath, 'inbox/agents/chatgpt-dot/index.html']) {
+      expect(await read(dist.on, page), page).toContain(`d="${CHATGPT_DOT_FACE_PATH}"`);
+    }
+  });
+
   // Each tier's line on the overview says what every agent in it has. The
   // keys behind it must be exactly the columns where none of the tier's
   // agents answers no, so the words can't claim what one of them lacks.
