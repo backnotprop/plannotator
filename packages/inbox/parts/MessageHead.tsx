@@ -48,6 +48,8 @@ export function HeadMark({ message }: { message: InboxMessageWire }) {
     // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.
     return message.super_event ? <SuperMessageMark event={message.super_event} otherwise={mark} /> : mark;
   }
+  // The person's assistant passing their words on: its own mark, as its own messages show it.
+  if (message.coordinator_note?.kind === 'assistant') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big noStatus />;
   if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
   return (
     <span className="ib-mk ib-big">
