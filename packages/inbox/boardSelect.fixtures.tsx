@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, expect } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAuthor, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
+import type { InboxAuthor, InboxBoardColumnsWire, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
 import type { BoardPageProps } from './board/BoardPage';
 import type { InboxToastModel } from './components/Toast';
 
@@ -43,6 +43,9 @@ export const net = {
   one: null as null | ((id: string, column: string) => Answer),
   /** The server's cards: the default answers move them here, and a read answers them. */
   cards: new Map<string, InboxCardWire>(),
+  /** The Board's columns (board/boardColumns.tsx): each write to `/board/columns` or `/board/columns/place`, and what it saved. */
+  columnWrites: [] as { route: string; body: Record<string, any> }[],
+  board: null as InboxBoardColumnsWire | null,
 };
 
 export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -61,6 +64,8 @@ export function useBoardHarness() {
     net.bulk = null;
     net.one = null;
     net.cards = new Map(CARDS.map((c) => [c.id, c]));
+    net.columnWrites = [];
+    net.board = null;
     forgetOlderComputers();
     setStorageBackend({ getItem: (key) => net.stored.get(key) ?? null, setItem: (key, value) => void net.stored.set(key, value), removeItem: (key) => void net.stored.delete(key) });
     if (!hasDom) return;
@@ -87,6 +92,15 @@ export function useBoardHarness() {
       if (one) {
         net.reads.push(path);
         return json({ card: net.cards.get(one[1]!), history: [] });
+      }
+      if (route === '/board/columns' || route === '/board/columns/place') {
+        const body = JSON.parse(String(init?.body)) as Record<string, any>;
+        net.columnWrites.push({ route, body });
+        const was = net.board ?? { rev: 0, columns: [], placed: {} };
+        const placed = { ...was.placed };
+        if (route === '/board/columns/place') for (const id of body.cards as string[]) placed[id] = { lane: body.lane, at: net.cards.get(id)!.moved_at };
+        net.board = { rev: was.rev + 1, columns: route === '/board/columns' ? body.columns : was.columns, placed: route === '/board/columns' ? (body.placed ?? was.placed) : placed };
+        return json({ board_columns: net.board });
       }
       if (path === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/ada', projects: [] });
       if (path === '/api/inbox/board/intro') return json({ show: false });

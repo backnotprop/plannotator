@@ -347,6 +347,8 @@ import { createInboxThreadTags } from "./inbox-thread-tags";
 import { createInboxTagsUsed, inboxTagsUsedIn, isInboxTagUse } from "./inbox-tags-used";
 import { createInboxProjectTagsRoute, farProjectTags } from "./inbox-project-tags";
 import { createInboxProjectTags } from "@plannotator/shared/inbox/project-tags";
+import { createInboxBoardColumnsRoute } from "./inbox-board-columns";
+import { createInboxBoardColumns } from "@plannotator/shared/inbox/board-columns";
 import { createInboxAgentFaces } from "./inbox-agent-faces";
 import { agentIconHeaders, createAgentIcons, createInboxAgentIcons, INBOX_AGENT_ICONS_DIR } from "./inbox-agent-icons";
 import { createInboxIconAnimate } from "./inbox-icon-animate";
@@ -1365,6 +1367,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const stopImageCopies = makeInboxImageCopiesOnStore();
   /** The tags the person put on projects (project-tags.ts): only the filters read them. */
   const projectTags = createInboxProjectTags(store);
+  /** The Board's columns as the person names them (board-columns.ts): the window's alone, never an agent's. */
+  const boardColumns = createInboxBoardColumns(store);
   /** The person used tags, once and for good (inbox-tags-used.ts): the list's `tags_used`. */
   const tagsUsed = createInboxTagsUsed({ loadConfig: () => loadConfig({ quiet: true }), saveConfig });
   const serverSession = createServerSessionNonce();
@@ -2722,6 +2726,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...(steps ? { steps } : {}),
       initiatives: store.initiatives(),
       initiative_threads: initiativeThreads,
+      // `board_columns` (additive): the person's columns and where they put cards (board-columns.ts); the window's only.
+      board_columns: boardColumns.read(),
     };
   };
 
@@ -6775,6 +6781,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Tags on threads (packages/server/inbox-thread-tags.ts).
   const threadTags = createInboxThreadTags({ store, serverSession, readBody: (req) => readBody(req), json });
   const projectTagsRoute = createInboxProjectTagsRoute({ tags: projectTags, serverSession, readBody: (req) => readBody(req), json });
+  const boardColumnsRoute = createInboxBoardColumnsRoute({ columns: boardColumns, serverSession, readBody: (req) => readBody(req), json });
   // Pinned artifacts and the Artifacts wall (packages/server/inbox-artifact-pins.ts).
   // Across linked machines with `?machines=1` (inbox-artifacts-merged.ts); `machines` is made further down.
   const farArtifacts = { pinLists: () => machines.artifactPins.pinLists(), walls: (searchOf: (machine: string) => string) => machines.artifactPins.walls(searchOf) };
@@ -9096,6 +9103,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Tags on projects (project-tags.ts): the project's ⋯ → Add tag.
       const projectTagged = await projectTagsRoute(req, url);
       if (projectTagged) return projectTagged;
+      // The Board's columns as the person names them (inbox-board-columns.ts): Edit columns, and a card put in one.
+      const boardColumned = await boardColumnsRoute(req, url);
+      if (boardColumned) return boardColumned;
       // Pinned artifacts and the Artifacts wall (approval "inbox-artifact-stars").
       const artifactPinned = await artifactPins.route(req, url);
       if (artifactPinned) return artifactPinned;

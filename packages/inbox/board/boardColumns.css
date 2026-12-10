@@ -1,0 +1,48 @@
+/* The Board's columns as the person names them (board/boardColumns.tsx, board/EditColumnsDialog.tsx). */
+
+/* A column's colour: its status mark's, from a small palette of the marks' own colours and red. The five default
+   columns' colours are the marks' own, so a Board that never changed its columns looks as it did. */
+.ib-smark[data-tone="grey"] { color: var(--muted-foreground); }
+.ib-smark[data-tone="blue"] { color: var(--primary); }
+.ib-smark[data-tone="amber"] { color: var(--warning, oklch(0.75 0.15 85)); }
+.ib-smark[data-tone="green"] { color: var(--success, oklch(0.6 0.15 150)); }
+.ib-smark[data-tone="red"] { color: var(--destructive); }
+.ib-bcols-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; margin: 0 2px; }
+.ib-bcols-dot[data-tone="grey"] { background: var(--muted-foreground); }
+.ib-bcols-dot[data-tone="blue"] { background: var(--primary); }
+.ib-bcols-dot[data-tone="amber"] { background: var(--warning, oklch(0.75 0.15 85)); }
+.ib-bcols-dot[data-tone="green"] { background: var(--success, oklch(0.6 0.15 150)); }
+.ib-bcols-dot[data-tone="red"] { background: var(--destructive); }
+@media (forced-colors: active) { .ib-bcols-dot { background: CanvasText; } }
+
+/* Edit columns: one row per column (order, colour, name, Counts as, delete), New column, then the foot. */
+.pn-inbox dialog.ib-bcols { width: min(600px, calc(100vw - 32px)); }
+.ib-bcols-list { list-style: none; margin: 14px 0 6px; padding: 0; display: grid; gap: 2px; }
+.ib-bcols-row { display: flex; align-items: center; gap: 4px; min-height: 38px; }
+.ib-bcols-order { flex: none; display: inline-flex; }
+.pn-inbox .ib-bcols-order .ib-iconbtn { width: 26px; height: 30px; }
+.pn-inbox .ib-bcols-order .ib-iconbtn:disabled { opacity: 0.35; cursor: default; }
+.pn-inbox .ib-bcols-swatch { flex: none; }
+.pn-inbox .ib-bcols-swatch:hover, .pn-inbox .ib-bcols-order .ib-iconbtn:not(:disabled):hover { background: var(--ib-hover); color: var(--foreground); }
+.pn-inbox .ib-bcols-name { flex: 1; }
+.ib-bcols-as { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; white-space: nowrap; }
+.ib-bcols-as:hover, .ib-bcols-as[data-popup-open] { background: var(--ib-hover); }
+.ib-bcols-as[aria-disabled="true"] { cursor: default; }
+.ib-bcols-as[aria-disabled="true"]:hover { background: none; }
+.ib-bcols-asl { color: var(--muted-foreground); }
+.ib-bcols-as > svg { color: var(--muted-foreground); }
+.ib-bcols-as:focus-visible, .ib-bcols-swatch:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-inid-del[aria-disabled="true"] { opacity: 0.35; cursor: default; }
+.pn-inbox .ib-inid-del[aria-disabled="true"]:hover { color: inherit; background: none; }
+.pn-inbox .ib-bcols-new { margin-left: 52px; }
+.ib-bcols-note { margin: 10px 0 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-bcols-foot { display: flex; align-items: center; margin-top: 16px; }
+.pn-inbox .ib-bcols-foot .ib-lnk { margin-top: 0; }
+.pn-inbox .ib-bcols-foot .ib-lnk:disabled { color: var(--muted-foreground); opacity: 0.6; cursor: default; }
+.ib-bcols .ib-toast { position: fixed; }
+
+/* A phone: the dialog is the whole width; the order buttons and Counts as keep their 44 px reach. */
+.ib-bcols-phone .ib-bcols-row { flex-wrap: wrap; row-gap: 0; padding: 4px 0; }
+.ib-bcols-phone .ib-bcols-asl { display: none; }
+.pn-inbox .ib-bcols-phone .ib-bcols-order .ib-iconbtn, .ib-bcols-phone .ib-bcols-as { height: 44px; }
+.pn-inbox .ib-bcols-phone .ib-bcols-new { margin-left: 0; }

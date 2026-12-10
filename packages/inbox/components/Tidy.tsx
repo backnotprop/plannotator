@@ -243,6 +243,7 @@ export function TidyMenu({
   markAllRead,
   showArchived,
   tagColours,
+  onEditColumns,
 }: {
   tidy: TidyController;
   phone: boolean;
@@ -277,6 +278,8 @@ export function TidyMenu({
    * names its tag. The same on every linked machine. Absent (an Inbox before tag colours, the Board, the tour): no item.
    */
   tagColours?: { on: boolean; onChange: (on: boolean) => void };
+  /** "Edit columns" (the Board's, board/EditColumnsDialog.tsx), after Refresh. Absent (the list, the tour): no item. */
+  onEditColumns?: () => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -353,6 +356,15 @@ export function TidyMenu({
                   Refresh
                   <ShortcutHint scope={inboxAppShortcuts} action="refresh" className="ib-kbd ib-pmi-kbd" />
                 </Menu.Item>
+                {onEditColumns && (
+                  <>
+                    <Menu.Separator className="ib-pm-sep" />
+                    <Menu.Item className="ib-pmi" label="Edit columns" data-board-edit-columns="" onClick={onEditColumns}>
+                      <Icon name="board" size={15} />
+                      Edit columns
+                    </Menu.Item>
+                  </>
+                )}
                 {view && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />

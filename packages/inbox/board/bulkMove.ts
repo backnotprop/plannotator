@@ -9,7 +9,10 @@ import { inboxUrl } from '../inboxUrl';
 import { farMachine } from './farCards';
 import { cardUndoStillApplies } from './model';
 
-/** Where the picks can go: the five Board columns, in the Board's order (never Cancelled, which takes a reason). */
+/**
+ * Where the picks can go with the default columns: the five, in the Board's order (never Cancelled, which takes a
+ * reason). Move to lists the person's columns (boardColumns.tsx); these are what they start as.
+ */
 export const MOVE_TO_COLUMNS: readonly InboxCardColumn[] = ['backlog', 'todo', 'in_progress', 'in_review', 'done'];
 
 export interface CardMoveAsk {
@@ -105,25 +108,25 @@ export function bulkMoveFailed(picks: readonly InboxCardWire[], cause: unknown):
  * Some moved and some did not (an older computer's one-by-one moves, or a write that failed part way): which, in one
  * line. `column`: where they went; null: back where they were (Undo).
  */
-export function bulkMovePartial(moved: number, left: readonly InboxCardWire[], column: InboxCardColumn | null): string {
-  const where = column ? ` to ${INBOX_CARD_COLUMN_LABELS[column]}` : ' back';
+export function bulkMovePartial(moved: number, left: readonly InboxCardWire[], column: InboxCardColumn | null, name: string | null = column && INBOX_CARD_COLUMN_LABELS[column]): string {
+  const where = name ? ` to ${name}` : ' back';
   const rest = left.length === 1 ? `“${left[0]!.title}” did not.` : `${left.length} did not.`;
   return `${moved} of the ${cardsWord(moved + left.length)} moved${where}; ${rest} Try again.`;
 }
 
-/** The toast after a bulk move, with Undo: "Moved to In review · 3 cards". */
-export function bulkMoveToast(moved: number, column: InboxCardColumn): { lead: string; detail: string } {
-  return { lead: `Moved to ${INBOX_CARD_COLUMN_LABELS[column]}`, detail: cardsWord(moved) };
+/** The toast after a bulk move, with Undo: "Moved to In review · 3 cards". `name`: the person's column's. */
+export function bulkMoveToast(moved: number, column: InboxCardColumn, name: string = INBOX_CARD_COLUMN_LABELS[column]): { lead: string; detail: string } {
+  return { lead: `Moved to ${name}`, detail: cardsWord(moved) };
 }
 
 /** Every pick was already in the column: nothing was sent, and the toast says so (no Undo: nothing changed). */
-export function bulkAlreadyToast(picks: number, column: InboxCardColumn): { lead: string; detail: string } {
-  return { lead: `Already in ${INBOX_CARD_COLUMN_LABELS[column]}`, detail: cardsWord(picks) };
+export function bulkAlreadyToast(picks: number, column: InboxCardColumn, name: string = INBOX_CARD_COLUMN_LABELS[column]): { lead: string; detail: string } {
+  return { lead: `Already in ${name}`, detail: cardsWord(picks) };
 }
 
 /** What the live region says after a bulk move (only where no toast says it). */
-export function bulkMoveSaid(moved: number, column: InboxCardColumn): string {
-  return moved === 0 ? `Already in ${INBOX_CARD_COLUMN_LABELS[column]}.` : `Moved ${cardsWord(moved)} to ${INBOX_CARD_COLUMN_LABELS[column]}.`;
+export function bulkMoveSaid(moved: number, column: InboxCardColumn, name: string = INBOX_CARD_COLUMN_LABELS[column]): string {
+  return moved === 0 ? `Already in ${name}.` : `Moved ${cardsWord(moved)} to ${name}.`;
 }
 
 /** The cards a bulk move changed (a card already in that column was left as it was): Undo puts back only these. */

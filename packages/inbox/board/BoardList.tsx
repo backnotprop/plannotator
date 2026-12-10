@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { StatusMark } from './StatusMark';
 import { PriorityMark } from './PriorityMark';
-import type { InboxCardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
+import type { InboxBoardColumnColour, InboxCardColumn, InboxCardWire } from '@plannotator/core/inbox-types';
+import { useBoardLayout } from './boardColumns';
 import { formatCount } from '../format';
 import { Icon } from '../icons';
 import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
@@ -13,14 +14,17 @@ import type { BoardLayout } from './boardLayout';
 
 export interface BoardListProps extends CardCommon {
   cards: readonly InboxCardWire[];
-  onMove: (card: InboxCardWire, column: InboxCardColumn) => void;
+  /** A row dragged onto another group: the person's column. */
+  onMove: (card: InboxCardWire, lane: string) => void;
 }
 
 export function BoardList({ cards, onMove, ...common }: BoardListProps) {
-  const [folded, setFolded] = useState<ReadonlySet<InboxCardColumn>>(() => new Set(['done']));
-  const { dragging, zone, card: dragOf } = useCardDrag(onMove);
+  const layout = useBoardLayout();
+  // Done's groups start folded.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(layout.columns.filter((c) => c.counts_as === 'done').map((c) => c.id)));
+  const { dragging, zone, card: dragOf } = useCardDrag(onMove, layout);
   // Select mode: a group folded away takes its picks with it, so nothing hidden moves; its box opens it.
-  const toggle = (column: InboxCardColumn, ids: readonly string[], open?: boolean) => {
+  const toggle = (column: string, ids: readonly string[], open?: boolean) => {
     if (open === undefined && !folded.has(column)) common.picks?.drop(ids);
     setFolded((current) => {
       const next = new Set(current);
@@ -31,23 +35,23 @@ export function BoardList({ cards, onMove, ...common }: BoardListProps) {
   };
   return (
     <div className="ib-blrows" data-board-list="" data-dragging={dragging ? '' : undefined}>
-      {boardLanes(cards, common.now).map((lane) => {
-        const opened = !folded.has(lane.column);
-        const id = `ib-blgroup-${lane.column}`;
+      {boardLanes(cards, common.now, layout).map((lane) => {
+        const opened = !folded.has(lane.id);
+        const id = `ib-blgroup-${lane.id}`;
         const has = lane.cards.length > 0;
         const ids = lane.cards.map((card) => card.id);
         return (
-          <section key={lane.column} className="ib-blgroup" aria-labelledby={`${id}-h`} data-list-group={lane.column} {...zone(lane.column)}>
+          <section key={lane.id} className="ib-blgroup" aria-labelledby={`${id}-h`} data-list-group={lane.id} {...zone(lane.id)}>
             <h2 className="ib-blgroup-h" id={`${id}-h`}>
-              <LanePickBox picks={common.picks} ids={ids} label={lane.label} onPick={() => toggle(lane.column, ids, true)} />
+              <LanePickBox picks={common.picks} ids={ids} label={lane.label} onPick={() => toggle(lane.id, ids, true)} />
               {has ? (
-                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.column, ids)} data-board-list-fold={lane.column}>
+                <button type="button" aria-expanded={opened} aria-controls={id} onClick={() => toggle(lane.id, ids)} data-board-list-fold={lane.id}>
                   <Icon name={opened ? 'chevD' : 'chevR'} size={14} />
-                  <GroupLabel column={lane.column} label={lane.label} count={lane.cards.length} />
+                  <GroupLabel column={lane.column} tone={lane.color} label={lane.label} count={lane.cards.length} />
                 </button>
               ) : (
-                <span className="ib-blgroup-hs" data-board-list-empty={lane.column}>
-                  <GroupLabel column={lane.column} label={lane.label} count={0} />
+                <span className="ib-blgroup-hs" data-board-list-empty={lane.id}>
+                  <GroupLabel column={lane.column} tone={lane.color} label={lane.label} count={0} />
                 </span>
               )}
             </h2>
@@ -65,11 +69,13 @@ export function BoardList({ cards, onMove, ...common }: BoardListProps) {
   );
 }
 
-function GroupLabel({ column, label, count }: { column: InboxCardColumn; label: string; count: number }) {
+function GroupLabel({ column, tone, label, count }: { column: InboxCardColumn; tone: InboxBoardColumnColour; label: string; count: number }) {
   return (
     <>
-      <StatusMark column={column} />
-      <span className="ib-lane-l">{label}</span>
+      <StatusMark column={column} tone={tone} />
+      <span className="ib-lane-l" dir="auto">
+        {label}
+      </span>
       <span className="ib-lane-n">{formatCount(count)}</span>
     </>
   );

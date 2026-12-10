@@ -52,6 +52,8 @@ export * from "./inbox-t3";
 export * from "./inbox-antigravity";
 // The Board's cards (approval "inbox-board"), the same way.
 export * from "./inbox-cards";
+// The Board's columns as the person names them (window only; agents see the five states), the same way.
+export * from "./inbox-board-columns";
 // Thread steps (approval "inbox-thread-steps"), the same way.
 export * from "./inbox-steps";
 // The Board's initiatives (approval "board-initiatives"), the same way.
