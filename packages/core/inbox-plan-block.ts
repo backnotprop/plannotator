@@ -141,7 +141,8 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
   // A phase caption waiting for the step it goes above: its words, its line, and where the lines under it start in
   // the step before (with no step after it, it and those lines are the block's closing words).
   let caption: { words: string; raw: string; from: number } | null = null;
-  // The lines between the summary and the first step: the goal, the not-doing line and the key decisions.
+  // The lines between the summary and the first step: the goal, the not-doing line, the key decisions and the plan's
+  // own text (a fence there included, word for word).
   const preamble: string[] = [];
   for (const raw of lines) {
     const marker = FENCE_RE.exec(raw)?.[1] ?? null;
@@ -150,11 +151,13 @@ export function parseInboxPlanBlockInner(inner: string): Omit<ParsedInboxPlan, "
       // Inside a fence: the step's detail word for word; a `1.` or `Full plan:` there is code.
       if (marker && marker[0] === fence[0] && marker.length >= fence.length && raw.trim().slice(marker.length).trim() === "") fence = null;
       if (current) current.detail.push(raw);
+      else if (summary !== null) preamble.push(raw);
       continue;
     }
     if (marker) {
       fence = marker;
       if (current) current.detail.push(raw);
+      else if (summary !== null) preamble.push(raw);
       continue;
     }
     const full = FULL_PLAN_RE.exec(raw);

@@ -45,6 +45,7 @@ import { LocalLinkMatchContext } from '@plannotator/ui/components/LocalLinkConte
 import { threadRefLinkMatch } from '../../threadRefs/text';
 import { isPlanBlock } from '../../plan/PlanCard';
 import { QuestionLooksHost, useLooksHost } from './looksHost';
+import { RevealedTextContext } from './revealedText';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -124,7 +125,7 @@ export function MessageBody({
   const { tagLabels, tagHosts, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
   const { renderFooter, acceptBehavior, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
   const pictures = useCommentPictures();
-  const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate } = useBodyComments({ comments, message, blocks, onPick, pictures });
+  const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick, pictures });
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
   const annotatableEmbeds = useMemo(() => (embedAnnotate ? { ...htmlEmbeds, annotate: embedAnnotate } : htmlEmbeds), [htmlEmbeds, embedAnnotate]);
   // The person's own reply: what it carried as the quiet list (parts/SentFeedback), null to draw it as before.
@@ -176,6 +177,7 @@ export function MessageBody({
       {raw ? <SentRawText body={message.body} /> : <>
       {(!(replyParts || actionsSent || feedbackShown) || shown !== '') && (
       <QuestionLooksHost.Provider value={threadLooks}>
+      <RevealedTextContext.Provider value={repaintRevealed}>
       <Viewer
         ref={viewerRef}
         blocks={blocks}
@@ -246,6 +248,7 @@ export function MessageBody({
         // A plan's steps take comments like the message's other words (the card marks its own chrome excluded).
         directiveBlockTextComments={renderPlan ? isPlanBlock : undefined}
       />
+      </RevealedTextContext.Provider>
       </QuestionLooksHost.Provider>
       )}
       {/* Right after the words: the chips' buttons come in the words' order, before the names on the skills line. */}

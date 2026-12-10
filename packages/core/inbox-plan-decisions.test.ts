@@ -82,6 +82,28 @@ test("after a blank line, an unindented to-do list is the plan's own, never the 
   expect(indented.decisions?.[0]?.options.map((o) => o.label)).toEqual(["Redis", "Postgres"]);
 });
 
+test("the plan's own lines before step 1 that are no goal or decision are kept as written, in order (a to-do list after a decision)", () => {
+  const plan = parseInboxPlanBlock(block("Add a CSV export.", "Goal: CSV for any month.", ...DECISION, "", "- [ ] Ask Charlie Dunn which columns", "- [ ] Check the 10k-row months", ...STEPS))!;
+  expect(plan.intro).toBe("- [ ] Ask Charlie Dunn which columns\n- [ ] Check the 10k-row months");
+  expect(plan.goal).toBe("CSV for any month.");
+  expect(plan.decisions?.map((d) => d.title)).toEqual(["Chunk size"]);
+  expect(plan.steps.map((s) => s.title)).toEqual(["Add the upload_sessions table", "Build the chunk endpoints"]);
+});
+
+test("in a plan with no decision, a paragraph, a second Goal and a fence before step 1 are kept; a fence's step-like line is its code", () => {
+  const plan = parseInboxPlanBlock(block("Add a CSV export.", "Goal: CSV for any month.", "Before I start:", "- [ ] Ask Bob Tully", "Goal: a second goal line", "```sh", "1. not a step", "Decision: not a decision", "```", ...STEPS))!;
+  expect(plan.goal).toBe("CSV for any month.");
+  expect(plan.decisions).toBeUndefined();
+  expect(plan.intro).toBe("Before I start:\n- [ ] Ask Bob Tully\nGoal: a second goal line\n```sh\n1. not a step\nDecision: not a decision\n```");
+  expect(plan.steps.map((s) => s.title)).toEqual(["Add the upload_sessions table", "Build the chunk endpoints"]);
+});
+
+test("text on both sides of a decision is kept in order, as two paragraphs", () => {
+  const plan = parseInboxPlanBlock(block("Summary.", "I read the handler first.", ...DECISION, "Then the client.", ...STEPS))!;
+  expect(plan.intro).toBe("I read the handler first.\n\nThen the client.");
+  expect(plan.decisions?.length).toBe(1);
+});
+
 test("a choice's note starts at its dash (— or –); a hyphen in the label stays in it", () => {
   const plan = parseInboxPlanBlock(block("Summary.", "Decision: Store", "  - [x] Postgres - managed — cheap", "  - [ ] Self-hosted - on Studio", "  - [ ] SQLite – one file", ...STEPS))!;
   expect(plan.decisions![0]!.options.map((o) => [o.label, o.note])).toEqual([

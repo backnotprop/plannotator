@@ -57,6 +57,11 @@ export interface InboxPlanPreamble {
   decisions_over?: number;
   /** The decision blocks the card does not draw as decisions (no single `[x]`, or past the 7th), as written. */
   decisions_text?: string;
+  /**
+   * Every other line between the summary and the first step (a paragraph, the plan's own to-do list, a second `Goal:`),
+   * as written and in order: the card draws it as the plan's text, so an agent's words are never dropped.
+   */
+  intro?: string;
 }
 
 const GOAL_RE = /^ ?goal\s*:\s*(\S.*)$/i;
@@ -67,6 +72,7 @@ const OPTION_RE = /^\s*[-*+]\s+\[( |x|X)\]\s+(\S.*)$/;
 const WHY_RE = /^\s*why\s*:\s*(\S.*)$/i;
 const COST_RE = /^\s*cost\s*:\s*(\S.*)$/i;
 const INDENTED_RE = /^\s+\S/;
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
 
 /** A choice's words: its label, then after " — " (or " – ") its one-line note. A hyphen never splits: it may be the label's. */
 function optionParts(text: string, plain: (line: string) => string): { label: string; note: string | null } {
@@ -78,20 +84,32 @@ function optionParts(text: string, plain: (line: string) => string): { label: st
 
 /**
  * The goal, the not-doing line and the decisions among the lines between a plan's summary and its first step (outside
- * any fence). `plain` reads a line's words as the plan reads a title. Lines that are none of these are left alone (the
- * card never drew them, and still does not).
+ * a fence). `plain` reads a line's words as the plan reads a title. Lines that are none of these are the plan's own
+ * text (`intro`), as written and in order; a fence there is text word for word.
  */
 export function readInboxPlanPreamble(lines: readonly string[], plain: (line: string) => string): InboxPlanPreamble {
   let goal: string | null = null;
   let notDoing: string | null = null;
   type Block = { title: string; raw: string[]; options: InboxPlanDecisionOption[]; why: string | null; cost: string | null };
   const blocks: Block[] = [];
+  const intro: string[] = [];
   let open: Block | null = null;
   // A blank line since the open decision's last line: an unindented choice, Why or Cost after it is the plan's own
   // (a to-do list of its own, say), never the decision's. An indented one still belongs to the decision.
   let gap = false;
+  // A fence opened in the plan's own text: its lines are that text, word for word, up to its close.
+  let fence: string | null = null;
+  let introLast = false;
   for (const raw of lines) {
+    const marker = FENCE_RE.exec(raw)?.[1] ?? null;
+    if (fence !== null) {
+      intro.push(raw);
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && raw.trim().slice(marker.length).trim() === "") fence = null;
+      continue;
+    }
     const blank = raw.trim() === "";
+    const wasIntro = introLast;
+    introLast = false;
     if (open && (INDENTED_RE.test(raw) || blank || (!gap && (OPTION_RE.test(raw) || WHY_RE.test(raw) || COST_RE.test(raw))))) {
       gap = blank;
       open.raw.push(raw);
@@ -115,8 +133,17 @@ export function readInboxPlanPreamble(lines: readonly string[], plain: (line: st
       continue;
     }
     const notLine = NOT_DOING_RE.exec(raw);
-    if (notLine && notDoing === null) notDoing = plain(notLine[1]!);
+    if (notLine && notDoing === null) {
+      notDoing = plain(notLine[1]!);
+      continue;
+    }
+    if (marker) fence = marker;
+    // Text resumed after a goal or decision line reads as its own paragraph.
+    if (intro.length > 0 && !wasIntro && !blank) intro.push("");
+    intro.push(raw);
+    introLast = true;
   }
+  const introText = intro.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const valid = (b: Block) => b.title !== "" && b.options.filter((o) => o.chosen).length === 1 && b.options.every((o) => o.label !== "");
   const drawn = blocks.filter(valid).slice(0, INBOX_PLAN_DECISIONS_MAX);
   const over = Math.max(0, blocks.filter(valid).length - INBOX_PLAN_DECISIONS_MAX);
@@ -130,6 +157,7 @@ export function readInboxPlanPreamble(lines: readonly string[], plain: (line: st
     ...(drawn.length > 0 ? { decisions: drawn.map((b, i) => ({ key: i + 1, title: b.title, options: b.options, why: b.why, cost: b.cost })) } : {}),
     ...(over > 0 ? { decisions_over: over } : {}),
     ...(text !== "" ? { decisions_text: text } : {}),
+    ...(introText !== "" ? { intro: introText } : {}),
   };
 }
 

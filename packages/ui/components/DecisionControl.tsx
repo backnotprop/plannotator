@@ -493,6 +493,7 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
   const primaryVariant = toneButtonVariant(spec.primary.tone);
   const Confirm = confirmDialog ?? ConfirmDialog;
   const mutedReasonId = useId();
+  const hasPrimaryIcon = Boolean(spec.primary.icon);
 
   // Left segment — the incumbent primary. It never opens the popover and,
   // deliberately, never fades or disables while the popover is open: the
@@ -530,11 +531,21 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
           spec.primary.muted && 'cursor-not-allowed bg-muted text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted',
         )}
       >
+        {/* Below the breakpoint an icon stands in for the words, and an
+            sr-only copy keeps the name. A primary with no icon ('Done') has
+            nothing to stand in, so its words stay at every width. */}
+        {hasPrimaryIcon && (
+          <span className={cn('sr-only', labelBreakpoint === 'lg' ? 'lg:hidden' : 'md:hidden')}>
+            {spec.primary.label}
+          </span>
+        )}
         {spec.primary.shortLabel ? (
           <>
             {/* Responsive spans copied from FeedbackButton so the toolbar
                 width below xl is unchanged in review. */}
-            <span className={labelBreakpoint === 'lg' ? 'hidden lg:inline xl:hidden' : 'hidden md:inline lg:hidden'}>
+            <span className={hasPrimaryIcon
+              ? (labelBreakpoint === 'lg' ? 'hidden lg:inline xl:hidden' : 'hidden md:inline lg:hidden')
+              : (labelBreakpoint === 'lg' ? 'xl:hidden' : 'lg:hidden')}>
               {spec.primary.shortLabel}
             </span>
             <span className={labelBreakpoint === 'lg' ? 'hidden xl:inline' : 'hidden lg:inline'}>
@@ -542,7 +553,7 @@ export const DecisionControl: React.FC<DecisionControlProps> = ({
             </span>
           </>
         ) : (
-          <span className={labelBreakpoint === 'lg' ? 'hidden lg:inline' : 'hidden md:inline'}>
+          <span className={hasPrimaryIcon ? (labelBreakpoint === 'lg' ? 'hidden lg:inline' : 'hidden md:inline') : undefined}>
             {spec.primary.label}
           </span>
         )}
