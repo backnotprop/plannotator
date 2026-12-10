@@ -36,7 +36,7 @@
  * version (apps/telemetry/README.md, "Report versions").
  *  - 1: the first list.
  *  - 2: Inbox switches swarm, coordinator and thread_pane (every experimental switch).
- *  - 3: the Inbox list's view and order (`inbox.list.*`), and the person's own use (`inbox.person.*`: used the window, Sends, threads opened).
+ *  - 3: the Inbox list's view and order (`inbox.list.*`), and the person's own use (`inbox.person.*`: used the window, Sends, times a thread was opened).
  */
 export const USAGE_SCHEMA_VERSION = 3;
 /** Every version the Worker accepts, oldest first. */
@@ -290,7 +290,7 @@ export const USAGE_FACTS: readonly UsageFactDef[] = [
   fact("inbox.devices.phone_used", "switch", "A paired phone was used"),
   fact("inbox.person.used", "switch", "A person used the Inbox window (it was shown and focused)", 3),
   fact("inbox.person.sends", "bucket", "Sends the person made (replies, answers, comments, new threads and messages)", 3),
-  fact("inbox.person.threads_opened", "bucket", "Threads the person opened", 3),
+  fact("inbox.person.threads_opened", "bucket", "Times the person opened a thread", 3),
   ...USAGE_TOOL_GROUPS.flatMap((g) => USAGE_TOOL_ACTIONS[g].map((a) => fact(`${g}.${a}`, "bucket", `${TOOL_NAMES[g]}: ${ACTION_LABELS[a]}`))),
 ];
 

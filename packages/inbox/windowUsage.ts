@@ -3,9 +3,9 @@
  * window's daily facts are counted at.
  *
  * The Inbox server pings and reports whether or not anyone looks at it; this says a person was at the window that UTC
- * day. It is counted, once a UTC day per page, when the window is shown and has focus as the page starts, when it
- * becomes shown again (`visibilitychange` to visible: the person switched to it), or when it takes focus. A tab left
- * hidden, an agent's tool call, or the server's own timers never count it.
+ * day. It is counted, once a UTC day per page, when the window is shown and has focus: as the page starts, when it
+ * becomes shown again (`visibilitychange` to visible) with focus, or when it takes focus. A tab left hidden, a window
+ * shown without focus, an agent's tool call, or the server's own timers never count it.
  *
  * The same moments count the list's view (listUsage.ts) while the window is shown.
  */
@@ -41,7 +41,9 @@ export function useWindowUsageCounted(view: ListView): void {
     const back = () => {
       if (!shown()) return;
       countListViewInUse(view);
-      countPersonUsedToday();
+      // Shown is not enough for a person (a screen unlocked with the window on it, a window raised by another program):
+      // only with focus. The `focus` listener counts the moment they come in.
+      if (document.hasFocus()) countPersonUsedToday();
     };
     document.addEventListener('visibilitychange', back);
     window.addEventListener('focus', back);
