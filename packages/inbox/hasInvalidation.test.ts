@@ -88,8 +88,8 @@ function dropPseudo(compound: string, name: string): string {
 
 /**
  * The element types a long document is made of. Keyed on one alone, the set is still most of the page: a phone's
- * plan bar rule ending in `> div:not(…)` restyled every block of a 2,000-line file on each change inside it, about
- * 60 ms a frame at 4x CPU slowdown while its code highlighting landed (2026-12-10).
+ * plan bar rule ending in `> div:not(…)` restyled every block of a 2,000-line file on each change inside it: 75 ms
+ * of style a frame instead of 45 at 4x CPU slowdown while its code highlighting landed (2026-12-10).
  */
 const EVERYWHERE_TYPES = new Set(['div', 'span', 'p', 'li', 'a']);
 
