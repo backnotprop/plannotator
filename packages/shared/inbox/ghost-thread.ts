@@ -8,7 +8,7 @@
  *
  * A thread with a swarm (while the experimental switch is on) keeps Swarm's own rules (swarm.ts); this is every other.
  *
- * Every word an agent reads about it is in GHOST_WORDS (DRAFT: the owner approves them before merge).
+ * Every word an agent reads about it is in GHOST_WORDS (the owner approved them, 2026-12-09).
  */
 
 import { inboxAgentName, inboxScriptAuthor, isInboxNote, type InboxMessage, type InboxTag } from "@plannotator/core/inbox-types";
@@ -27,7 +27,7 @@ export const GHOST_SAY_MAX = 20_000;
  */
 export const ghostQuoted = (name: string): string => `"${name.replace(/\s+/g, " ").replace(/["\\$`]/g, "\\$&")}"`;
 
-/** Every line an agent reads about the ghost thread of a thread that is not a swarm (DRAFT, awaiting the owner). */
+/** Every line an agent reads about the ghost thread of a thread that is not a swarm (approved by the owner, 2026-12-09). */
 export const GHOST_WORDS = {
   /** Added once to the wake of the person's message, for each agent, once the thread has two or more agents. */
   hint: (thread: string) =>
