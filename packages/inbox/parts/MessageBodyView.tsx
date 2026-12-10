@@ -61,6 +61,8 @@ export type MessageBodyData = {
   openComment: string | null;
   revealedComment: string | null;
   side: boolean;
+  /** The file open beside the thread, for a message whose questions list things to look at (else null: no redraw). */
+  openFile?: string | null;
   /** A thread from another linked machine: its name, so a routine's editor link reads as plain words. */
   farMachine?: string | null;
   /** A file the message names opens beside the thread (approval "inbox-file-refs-open-viewer"). */
@@ -117,6 +119,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         onTryPrototype={isAgent ? (key) => acts.current.tryPrototype(id, key) : undefined}
         readOnly={d.readOnly}
         onlyQuestion={d.only}
+        openFile={d.openFile}
         movedThread={d.movedThread}
         answers={d.answers}
         onPick={(key, answer) => acts.current.pick(id, key, answer)}

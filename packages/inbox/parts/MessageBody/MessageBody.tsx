@@ -43,6 +43,7 @@ import { useCommentPictures } from '../../commentPictures';
 import { LocalLinkMatchContext } from '@plannotator/ui/components/LocalLinkContext';
 import { threadRefLinkMatch } from '../../threadRefs/text';
 import { isPlanBlock } from '../../plan/PlanCard';
+import { QuestionLooksHost, useLooksHost } from './looksHost';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -81,7 +82,9 @@ export function MessageBody({
   contextNotes,
   onTryPrototype,
   onlyQuestion,
+  openFile, looksHost,
 }: MessageBodyProps) {
+  const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage });
   const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
   const refMatch = message.author.kind === 'agent' ? threadRefLinkMatch : null;
@@ -195,6 +198,7 @@ export function MessageBody({
       {/* "What <agent> got": the stored text in place of everything drawn; the link below stays the same button. */}
       {raw ? <SentRawText body={message.body} /> : <>
       {(!(replyParts || actionsSent || feedbackShown) || shown !== '') && (
+      <QuestionLooksHost.Provider value={threadLooks}>
       <Viewer
         ref={viewerRef}
         blocks={blocks}
@@ -265,6 +269,7 @@ export function MessageBody({
         // A plan's steps take comments like the message's other words (the card marks its own chrome excluded).
         directiveBlockTextComments={renderPlan ? isPlanBlock : undefined}
       />
+      </QuestionLooksHost.Provider>
       )}
       {/* Right after the words: the chips' buttons come in the words' order, before the names on the skills line. */}
       {skills && openSkill && <SkillChips bodyRef={bodyRef} messageId={message.id} skills={skills.skills} onOpen={openSkill} />}

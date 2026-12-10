@@ -10,10 +10,15 @@ import type { SentAnswerGroup } from '../../sentReply';
 import type { SentComments } from '../../thread/useSentReplies';
 import type { SentRowJump } from '../../thread/sentFeedbackRows';
 import type { FileRef } from '../../fileRefs';
+import type { QuestionLooksHostValue } from '@plannotator/ui/components/blocks/QuestionLooks';
 
 export interface MessageBodyProps {
   /** Draw only this question's card (decision mode, one question at a time); absent: the whole message. */
   onlyQuestion?: string;
+  /** The file open beside the thread (its attachment id): a question's thing to look at that is it is marked open. */
+  openFile?: string | null;
+  /** A host's own way to open a question's things to look at (Decision mode's viewer); absent: the thread's. */
+  looksHost?: QuestionLooksHostValue;
   /** A question with a prototype (an option's, or one for all) was asked to open it (its key). Absent: no "Try prototype" tab. */
   onTryPrototype?: (key: string) => void;
   /**
