@@ -16,6 +16,8 @@ import { swarmReplyPicks } from './swarmReplyPicks';
 import { MakeSwarmFoot } from './MakeSwarm';
 
 export { useSwarmAddLink } from './MakeSwarm';
+/** A super thread's top line takes this slot when the thread has no swarm (super/SuperTopLine.tsx); Thread.tsx imports it from here. */
+export { useSuperLine } from '../super/SuperTopLine';
 
 /**
  * Whether the ghost pane covers its thread instead of opening beside it: on the rule an open file follows (stack.ts),

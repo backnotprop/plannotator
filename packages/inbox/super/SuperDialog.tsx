@@ -1,0 +1,220 @@
+/**
+ * Super threads' dialogs (Step 1: GitHub, every event, no AI), in the house frame (components/Updates.tsx `Modal`),
+ * never a pane. Ways in: the sidebar group's "+" (a new one: NewSuperThread.tsx), a super thread's top line in its
+ * thread or a row's ⋯ (its settings, here) (dialogState.ts).
+ *
+ * An existing super thread's settings, in the new one's frame and with its rows: name and icon, the GitHub connection
+ * in one line (with Try it: the saved settings against GitHub), Mode, Repos, Listen for, Group into (each a value whose
+ * menu changes it, NewSuperRows.tsx), its recent events and the ⋯ (Pause or Turn on, Delete: no confirmation).
+ */
+import { useEffect, useId, useState } from 'react';
+import { Menu } from '@base-ui/react/menu';
+import type { InboxSuperQuietItem } from '@plannotator/core/inbox-types';
+import { Icon } from '../icons';
+import { Modal } from '../components/Updates';
+import { usePhone } from '../phone';
+import { relativeTime, relativeWords } from '../relativeTime';
+import { useSuperOn } from './superOn';
+import { closeSuperDialog, useSuperDialogAsk } from './dialogState';
+import { deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, useSuperRecord, useSuperThreads, type SuperGitHub, type SuperRecord } from './superStore';
+import { superErrorWords } from './superInput';
+import { SuperGitHubLine } from './SuperGitHubLine';
+import { NewSuperThread } from './NewSuperThread';
+import { NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import { SUPER_WORDS as W } from './words';
+
+/** App mounts this once: nothing while the switch is off or no dialog is asked for. */
+export function SuperDialogHost() {
+  const on = useSuperOn();
+  const ask = useSuperDialogAsk();
+  if (!on || !ask) return null;
+  return ask.kind === 'new' ? <NewSuperThread key="new" /> : <SuperDialog key={ask.id} id={ask.id} name={ask.name} />;
+}
+
+/** The same frame as a new one's (super.css `.sp-new`: one fixed size, a sheet on a phone). */
+function SuperDialog({ id: superId, name }: { id: string; name?: string }) {
+  const id = useId();
+  const record = useSuperRecord(superId, true);
+  const { github } = useSuperThreads(true);
+  const [portal, setPortal] = useState<HTMLElement | null>(null);
+  return (
+    <Modal labelledBy={`${id}-t`} testId="super" onClose={closeSuperDialog} className="sp-new" initialFocus="[data-super-name]">
+      <div className="sp-new-in" ref={setPortal} data-super-edit="">
+        {!record ? (
+          <div className="sp-nh">
+            <p className="sp-wait" id={`${id}-t`}>
+              {name ?? W.loading}
+            </p>
+          </div>
+        ) : (
+          <SuperSettings titleId={`${id}-t`} record={record} github={github} portal={portal} />
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+const draftOf = (record: SuperRecord): SuperDraft => {
+  const trigger = record.triggers?.find((t) => t.kind === 'github');
+  return {
+    name: record.name,
+    icon: record.icon ?? 'github',
+    repos: trigger?.repos ?? [],
+    reasons: trigger?.reasons ?? [],
+    grouping: record.grouping ?? 'per_item',
+    pending: '',
+    pendingProblem: null,
+  };
+};
+
+/**
+ * Its settings: the head (the mark and its icon menu, the name, the ⋯), the connection line, then the new-thread
+ * dialog's own rows (NewSuperRows.tsx: Mode, Repos, Listen for, Group into, each a value whose menu changes it) and its
+ * recent events. The foot: Cancel, Save.
+ */
+function SuperSettings({ titleId, record, github, portal }: { titleId: string; record: SuperRecord; github: SuperGitHub | null; portal: HTMLElement | null }) {
+  const phone = usePhone();
+  const [draft, setDraft] = useState<SuperDraft>(() => draftOf(record));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = (change: Partial<SuperDraft>) => {
+    setError(null);
+    setDraft((had) => ({ ...had, ...change }));
+  };
+  const run = async (work: () => Promise<unknown>, after?: () => void) => {
+    setBusy(true);
+    try {
+      await work();
+      after?.();
+    } catch (e) {
+      setError(superErrorWords(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  // "Add a repo"'s text not added yet: a right one is added by Save, a wrong one holds Save back; a 422 on the repos
+  // says the field's own words (superErrorWords).
+  const held = pendingProblem(draft) !== null;
+  const save = () => {
+    const sent = withPendingAdded(draft);
+    if (sent !== draft) setDraft(sent);
+    return run(() => saveSuperThread(record.id, superInputOfDraft(sent)), closeSuperDialog);
+  };
+  return (
+    <>
+      <div className="sp-nh sp-nh2">
+        <div className="sp-nh-main">
+          <div className="sp-nh-title">
+            <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />
+            <input id={titleId} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
+          </div>
+          <SuperGitHubLine github={github} record={record} />
+        </div>
+        <Menu.Root>
+          <Menu.Trigger className="ib-iconbtn sp-more" aria-label={W.moreLabel(record.name)} data-super-more="">
+            <Icon name="dots" size={16} />
+          </Menu.Trigger>
+          <Menu.Portal container={portal ?? undefined}>
+            <Menu.Positioner className="ib-pm-pos" sideOffset={4} align="end">
+              <Menu.Popup className="ib-pm" aria-label={record.name}>
+                <Menu.Item className="ib-pmi" label={record.enabled ? W.pause : W.turnOn} data-super-act={record.enabled ? 'pause' : 'on'} onClick={() => void run(() => turnSuperThread(record.id, !record.enabled))}>
+                  <Icon name={record.enabled ? 'pause' : 'play'} size={15} />
+                  {record.enabled ? W.pause : W.turnOn}
+                </Menu.Item>
+                <Menu.Item className="ib-pmi" label={W.delete} data-super-act="delete" onClick={() => void run(() => deleteSuperThread(record.id), closeSuperDialog)}>
+                  <Icon name="trash" size={15} />
+                  {W.delete}
+                </Menu.Item>
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+        {phone && (
+          <button type="button" className="ib-iconbtn sp-x" aria-label={W.close} onClick={closeSuperDialog} data-super-close="">
+            <Icon name="x" size={18} />
+          </button>
+        )}
+      </div>
+      <div className="sp-nb">
+        <NewSuperRows draft={draft} set={set} popup={{ portal, phone }} tryIt={false} />
+        <div className="sp-rows sp-rows-recent">
+          <SuperRecent id={record.id} />
+        </div>
+        {error && (
+          <p className="sp-err" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+      <div className="sp-nf">
+        <span className="sp-sp" />
+        {!phone && (
+          <button type="button" className="ib-btn" onClick={closeSuperDialog} data-super-cancel="">
+            {W.cancel}
+          </button>
+        )}
+        <button type="button" className="ib-btn ib-pri" disabled={busy || held} onClick={() => void save()} data-super-save="">
+          {W.save}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Its recent events (the server's paged read: what reached the Inbox), newest first, five at a time. */
+function SuperRecent({ id }: { id: string }) {
+  const ids = useId();
+  const [items, setItems] = useState<readonly InboxSuperQuietItem[] | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const page = (before: string | null) =>
+    readSuperEvents(id, before).then(
+      (got) => {
+        setItems((had) => [...(before ? (had ?? []) : []), ...got.items]);
+        setNext(got.next);
+      },
+      () => setFailed(true),
+    );
+  useEffect(() => {
+    void page(null);
+    // One read when the settings open; "Show more" reads the next page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  const now = Date.now();
+  return (
+    <>
+      <span className="sp-rl" id={`${ids}-e`}>
+        {W.recent}
+      </span>
+      <div className="sp-rv" role="group" aria-labelledby={`${ids}-e`} data-super-recent="">
+        {failed ? (
+          <span className="sp-note">{W.recentUnread}</span>
+        ) : items === null ? null : items.length === 0 ? (
+          <span className="sp-note">{W.recentNone}</span>
+        ) : (
+          <ul className="sp-recent">
+            {items.map((item) => (
+              <li key={item.id} data-super-event={item.key}>
+                {item.url ? (
+                  <a href={item.url} target="_blank" rel="noreferrer" dir="auto">
+                    {item.title}
+                  </a>
+                ) : (
+                  <span dir="auto">{item.title}</span>
+                )}
+                <time dateTime={item.at} aria-label={relativeWords(item.at, now)}>
+                  {relativeTime(item.at, now)}
+                </time>
+              </li>
+            ))}
+          </ul>
+        )}
+        {next && !failed && (
+          <button type="button" className="ib-btn ib-ghost sp-more-ev" onClick={() => void page(next)} data-super-recent-more="">
+            {W.recentMore}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
