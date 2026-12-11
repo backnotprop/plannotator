@@ -248,7 +248,9 @@ export async function deviceSignIn(options: DeviceSignInOptions): Promise<string
     const key = answer.status === 200 ? keyOf(answer.json) : null;
     if (key) return key;
     if (answer.status >= 500) continue;
-    const error = answer.json.error;
+    // The service sends `{ error: { code, message, requestId } }`; the bare RFC 8628 string is read too.
+    const raw = answer.json.error;
+    const error = typeof raw === "string" ? raw : (raw as { code?: unknown } | null)?.code;
     if (error === "authorization_pending") continue;
     if (error === "slow_down") {
       interval = pollInterval(interval + 5);

@@ -258,9 +258,10 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
  * `t3-hook`, the T3 Claude hook's settings helper, which only the installer
  * runs; `system`, System's drawing commands, until the Inbox's
  * System surfaces ship; `plans`, Plans' switch and list, until its screens ship; and `login`, `logout` and
- * `whoami` (computer sign-in, ACCOUNT_COMMAND_USAGE) until the owner approves their help and the first real sign-in.
+ * `whoami` (computer sign-in, ACCOUNT_COMMAND_USAGE) until the owner approves their help and the first real sign-in;
+ * and `plan` (the hosted plan service, PLAN_COMMAND_USAGE) until the owner approves its help.
  */
-export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans", "login", "logout", "whoami"]);
+export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans", "login", "logout", "whoami", "plan"]);
 
 /**
  * `plannotator card …` (card-command.ts): the Board's card call from a shell,
@@ -945,6 +946,87 @@ export const ACCOUNT_COMMAND_USAGE = {
 };
 
 /**
+ * `plannotator plan …` (plan-command.ts): the hosted plan service's agent tools from a shell. Agent-facing, and all of
+ * it here, so the owner reads it in one place. Unreleased (HIDDEN_SUBCOMMANDS) until the owner approves these words.
+ */
+export const PLAN_COMMAND_USAGE = [
+  "Usage:",
+  "  plannotator plan <action> [--<argument> <value> ...] [--json]",
+  "  plannotator plan <action> '<JSON object of the arguments>'",
+  "",
+  "Shows your plan to the person you work with, on the Plannotator plan service,",
+  "and keeps it up to date while you work. Nothing runs until the person starts it.",
+  "",
+  "How it goes:",
+  "  1. create-plan, then send-version with the phases and steps.",
+  "  2. wait-for-changes until a plan.started event comes. A plan.sent_back event",
+  "     means: read its comments, then send-version again.",
+  "  3. While you work: update-step, ask-question when you need a decision (then",
+  "     wait-for-changes for the answer), put-file for documents and screenshots.",
+  "  4. finish-plan when every step is done.",
+  "",
+  "Sign in once on this computer first:",
+  "  plannotator plan sign-in     Prints a code to enter on any device, then waits.",
+  "  plannotator plan sign-out",
+  "",
+  "Actions. * marks a required argument.",
+  "",
+  "  create-plan --title* --summary* [--repo]",
+  "    Prints the plan id. Pass it as --planId to every other action.",
+  "    plannotator plan create-plan --title \"Resumable uploads\" --summary \"Resume a broken upload.\" --repo acme/harbor",
+  "",
+  "  send-version --planId* --title* --summary* --phases* [--goal] [--decisions] [--version]",
+  "    --phases is JSON. A step has an id and a title, and may have a detail and needs (both text).",
+  "    plannotator plan send-version --planId pln_1b97 --title \"Resumable uploads\" --summary \"Resume a broken upload.\" \\",
+  "      --phases '[{\"name\":\"Build\",\"steps\":[{\"id\":\"s1\",\"title\":\"Store upload offsets\"}]}]'",
+  "",
+  "  update-step --planId* --stepId* --status* [--note]",
+  "    status: todo, doing, done or needs_you. Only after the person started the plan.",
+  "    plannotator plan update-step --planId pln_1b97 --stepId s1 --status done",
+  "",
+  "  put-file --planId* --path* --kind* --content* [--label] [--askApproval]",
+  "    kind: markdown, html, image, code or other. --content - reads the file from stdin.",
+  "    plannotator plan put-file --planId pln_1b97 --path docs/uploads.md --kind markdown --content - < docs/uploads.md",
+  "",
+  "  ask-question --planId* --prompt* [--choices] [--pick] [--why] [--stepId] [--questionId]",
+  "    --choices is JSON. --pick is the id of the choice you recommend, --why says why.",
+  "    plannotator plan ask-question --planId pln_1b97 --prompt \"Keep the old endpoint?\" \\",
+  "      --choices '[{\"id\":\"yes\",\"label\":\"Keep it\"},{\"id\":\"no\",\"label\":\"Remove it\"}]' --pick yes --why \"Old clients use it.\"",
+  "",
+  "  post-message --planId* --text*",
+  "    plannotator plan post-message --planId pln_1b97 --text \"Tests pass.\"",
+  "",
+  "  add-decision --planId* --id* --title* --chosen* [--turnedDown] [--why] [--cost]",
+  "    plannotator plan add-decision --planId pln_1b97 --id store --title \"Offset store\" --chosen Redis",
+  "",
+  "  update-pr --planId* --repo* --number* --title* --state* [--reviews] [--stepId]",
+  "    state: draft, open, merged or closed.",
+  "    plannotator plan update-pr --planId pln_1b97 --repo acme/harbor --number 412 --title \"Resumable uploads\" --state open --stepId s2",
+  "",
+  "  finish-plan --planId*",
+  "    plannotator plan finish-plan --planId pln_1b97",
+  "",
+  "  read-plan --planId*",
+  "    plannotator plan read-plan --planId pln_1b97",
+  "",
+  "  wait-for-changes --planId* --after* [--wait]",
+  "    Prints the events after seq --after, waiting up to --wait seconds (25 at most, the",
+  "    default). Nothing new is normal: call it again with the last seq it printed.",
+  "    plannotator plan wait-for-changes --planId pln_1b97 --after 2",
+  "",
+  "Every action but read-plan and wait-for-changes takes --idempotencyKey: sent again",
+  "with the same key and arguments, it returns the first result and does nothing new.",
+  "Any value can be - to read it from stdin.",
+  "",
+  "Options:",
+  "  --json           Print the service's JSON answer.",
+  "  --agent <name>   Your name on the plan. Default: the agent this runs in, e.g. Claude Code.",
+  "  --team <tem_id>  Work in another of the person's teams.",
+  "",
+  "An error prints \"code: message\" on stderr and exits 1.",
+].join("\n");
+
+/**
  * `plannotator theme …`'s usage (theme-command.ts): a person's own theme files.
  * Agent-facing: an agent asked to "make Plannotator use my editor's theme" reads
  * only this, so it says what the files may be, where they go, and what each line
@@ -1267,6 +1349,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   login: ACCOUNT_COMMAND_USAGE.login,
   logout: ACCOUNT_COMMAND_USAGE.logout,
   whoami: ACCOUNT_COMMAND_USAGE.whoami,
+  plan: PLAN_COMMAND_USAGE,
   "t3-hook": [
     "Usage:",
     "  plannotator t3-hook install --settings <settings.json> --executable <plannotator>",
