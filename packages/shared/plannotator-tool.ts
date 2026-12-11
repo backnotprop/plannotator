@@ -83,7 +83,7 @@ export interface PlannotatorToolInput {
   target?: string | string[]
   gate?: boolean
   /** guide (review only): a saved guide's id, the CLI's `review --guide <id>`. */
-  options?: { base?: string; markdown?: boolean; guide?: string }
+  options?: { base?: string; markdown?: boolean; guide?: string; patchFile?: string }
   /**
    * annotate, review, last: serve the page over the user's tailnet (the CLI's
    * `--tailscale`). Only from a host that parses with `{ tailscale: true }`.
@@ -97,7 +97,7 @@ export interface PlannotatorToolInput {
 export const PLANNOTATOR_TOOL_DESCRIPTION = [
   'Open Plannotator, the browser review UI, for the user, and return at once. Also lists and closes the reviews opened in this conversation (by this tool or the user\'s /plannotator-* commands).',
   '- action "annotate": annotate a file (markdown, text, config, HTML), a folder, or a URL; `target` is required. Pass a list as `target` to review several files together, in the order you want them read. `gate: true` adds an Approve button for an explicit sign-off. `options.markdown: true` converts HTML or a URL to markdown first.',
-  '- action "review": review code changes; `target` is an optional repository directory or a GitHub/GitLab/Bitbucket/Forgejo pull request URL (default: the current repository). `options.base` sets the compare branch or ref (git only). `gate: true` when you wait for the sign-off: a bare Approve reaches you too.',
+  '- action "review": review code changes; `target` is an optional repository directory or a GitHub/GitLab/Bitbucket/Forgejo pull request URL (default: the current repository). `options.base` sets the compare branch or ref (git only). `options.patchFile` reviews a unified diff file instead. `gate: true` when you wait for the sign-off: a bare Approve reaches you too.',
   '- action "last": annotate your own last assistant message; no target.',
   '- action "list": the reviews opened in this conversation that are still open, one line each: session id, what it shows, url, age, state, and how many comments the reviewer has not sent yet.',
   '- action "close": close a review opened in this conversation that is no longer needed; `session` is its id (pn-...) or "all". Nothing is sent to you, and the reviewer\'s unsent comments stay saved as a draft. Plan reviews are not closed this way: they end with the reviewer\'s decision.',
@@ -129,6 +129,7 @@ export const PLANNOTATOR_TOOL_INPUT_SCHEMA = {
         base: { type: 'string', description: 'review only: the branch or ref to compare against (git).' },
         markdown: { type: 'boolean', description: 'annotate only: convert an HTML file or URL to markdown before annotating.' },
         guide: { type: 'string', description: 'review only: open the page on this saved guide (the id `plannotator guide import` printed).' },
+        patchFile: { type: 'string', description: 'review: path to a unified diff file to review exactly as written (approval covers these bytes, not the repository).' },
       },
       additionalProperties: false,
     },
@@ -229,7 +230,7 @@ export function plannotatorSessionId(hex6: string): string {
 }
 
 const TOOL_KEYS = ['action', 'target', 'gate', 'options', 'session']
-const OPTION_KEYS = ['base', 'markdown', 'guide']
+const OPTION_KEYS = ['base', 'markdown', 'guide', 'patchFile']
 const ACTIONS: readonly PlannotatorToolAction[] = ['annotate', 'review', 'last', 'list', 'close']
 
 export type PlannotatorToolParse = { ok: true; input: PlannotatorToolInput } | { ok: false; error: string }
@@ -368,6 +369,13 @@ export function parsePlannotatorToolInput(value: unknown, parseOptions: Plannota
       if (problem) return fail(problem)
       parsed.guide = (options.guide as string).trim()
     }
+    if (options.patchFile !== undefined) {
+      if (action !== 'review') return fail('options.patchFile is for action "review" only')
+      if (input.target !== undefined || parsed.base !== undefined) return fail('options.patchFile cannot be used with target or options.base')
+      const problem = checkWord('options.patchFile', options.patchFile)
+      if (problem) return fail(problem)
+      parsed.patchFile = (options.patchFile as string).trim()
+    }
     if (Object.keys(parsed).length > 0) input.options = parsed
   }
 
@@ -386,6 +394,18 @@ export function parsePlannotatorToolInput(value: unknown, parseOptions: Plannota
   }
 
   return { ok: true, input }
+}
+
+/** Resolve and validate a patch with the caller’s filesystem, then use its absolute path for launch. */
+export async function preparePlannotatorToolPatchFile(
+  input: PlannotatorToolInput,
+  resolveRegularFile: (path: string) => string | null | Promise<string | null>,
+): Promise<string | undefined> {
+  const options = input.options
+  if (!options?.patchFile) return
+  const file = await resolveRegularFile(options.patchFile)
+  if (!file) return 'Invalid plannotator call: options.patchFile must name an existing regular file.'
+  options.patchFile = file
 }
 
 /** The files of an annotate call, in order (one or several). */
@@ -423,6 +443,7 @@ export function plannotatorToolArgs(input: PlannotatorToolInput): string[] {
       return [
         ...(input.options?.base ? ['--base', input.options.base] : []),
         ...(input.options?.guide ? ['--guide', input.options.guide] : []),
+        ...(input.options?.patchFile ? ['--patch-file', input.options.patchFile] : []),
         ...(input.tailscale ? ['--tailscale'] : []),
         ...(input.cloudflareAccess ? ['--cloudflare-access'] : []),
         ...plannotatorToolTargets(input),

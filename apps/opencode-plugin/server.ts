@@ -26,7 +26,7 @@ import {
   type OpenCodePlanReviewResult,
 } from "./cli-bridge";
 import { switchV2SessionAgent } from "./agent-switch";
-import { registerNativeCommands, runNativeCommand, type NativeCommandDeps } from "./native-commands";
+import { registerNativeCommands, resolveDirectory, runNativeCommand, type NativeCommandDeps } from "./native-commands";
 import {
   PLANNOTATOR_TOOL_DESCRIPTION,
   PLANNOTATOR_TOOL_INPUT_SCHEMA,
@@ -203,6 +203,7 @@ const serverPlugin = {
             { launch: request.launch, annotateArgs: request.annotateArgs, annotateBundle: request.annotateBundle, notice: request.notice },
           ),
           resolveOwner: (sessionID) => resolveRootSession(v2, sessionID),
+          resolveDirectory: (sessionID) => resolveDirectory(v2, sessionID),
           reportLateFailure: async ({ sessionID, text }) => {
             // The person sees it in the transcript (OpenCode 2's plugin
             // context has no toast surface), and the agent reads it as a

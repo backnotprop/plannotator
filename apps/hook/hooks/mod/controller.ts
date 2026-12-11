@@ -72,6 +72,7 @@ import {
   isOlderCliBundleRefusal,
   isOlderCliTailscaleRefusal,
   parsePlannotatorToolInput,
+  preparePlannotatorToolPatchFile,
   plannotatorDecisionSubject,
   plannotatorDistinctSubjects,
   plannotatorSameTarget,
@@ -1112,6 +1113,14 @@ export class PlannotatorMod {
     const parsed = parsePlannotatorToolInput(input, { tailscale: true })
     if (!parsed.ok) return { deny: parsed.error }
     const call = parsed.input
+    if (call.options?.patchFile) {
+      const error = await preparePlannotatorToolPatchFile(call, async (path) => {
+        const cwd = isAbsolutePath(path) ? undefined : await this.session.cwd?.()
+        const file = cwd ? `${cwd.replace(/[\\/]$/, '')}/${path}` : path
+        return isAbsolutePath(file) && await this.host.fileSize(file) !== null ? file : null
+      })
+      if (error) return { deny: error }
+    }
     switch (call.action) {
       case 'list':
         return { text: await this.listText() }
@@ -1127,7 +1136,9 @@ export class PlannotatorMod {
     const targets = plannotatorToolTargets(call)
     // A list of files is one review of all of them (a bundle), named as such.
     const bundle = Array.isArray(call.target)
-    const subject = bundle ? plannotatorBundleSubject(targets) : subjectFor(action, targets)
+    const subject = call.options?.patchFile
+      ? `patch ${call.options.patchFile.split(/[\\/]/).at(-1)}`
+      : bundle ? plannotatorBundleSubject(targets) : subjectFor(action, targets)
     const tailscale = call.tailscale === true || call.cloudflareAccess === true
     const unavailable = call.cloudflareAccess === true ? PLANNOTATOR_TOOL_CLOUDFLARE_ACCESS_UNAVAILABLE_TEXT : PLANNOTATOR_TOOL_TAILSCALE_UNAVAILABLE_TEXT
     const opened = await this.open(action, plannotatorToolArgs(call), subject, {

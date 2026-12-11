@@ -23,6 +23,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { statSync } from "node:fs";
 import path from "node:path";
 import type { ParsedAnnotateArgs } from "@plannotator/shared/annotate-args";
 import {
@@ -35,6 +36,7 @@ import {
 import {
   PLANNOTATOR_TOOL_BUNDLE_UNAVAILABLE_TEXT,
   parsePlannotatorToolInput,
+  preparePlannotatorToolPatchFile,
   plannotatorDistinctSubjects,
   plannotatorSessionId,
   plannotatorToolArgs,
@@ -303,7 +305,7 @@ export function toolSubject(call: PlannotatorToolInput): string {
       // A list of files is one review of all of them, named as such.
       return Array.isArray(call.target) ? plannotatorBundleSubject(targets) : annotateSubject(targets);
     case "review":
-      return reviewSubject(targets);
+      return call.options?.patchFile ? `patch ${path.basename(call.options.patchFile)}` : reviewSubject(targets);
     default:
       return LAST_SUBJECT;
   }
@@ -393,6 +395,8 @@ export interface ToolSessionOwner {
 
 export interface PlannotatorToolDeps {
   registry: OpenCodeLaunchRegistry;
+  /** Resolve relative patch paths exactly as the invoking session's slash command does. */
+  resolveDirectory?: (sessionID: string) => Promise<string>;
   /**
    * Run one tracked launch the way the slash command does (CLI child, pull
    * bridge, decision delivered later). Resolves when the command is over,
@@ -454,6 +458,14 @@ export async function runPlannotatorTool(
   const parsed = parsePlannotatorToolInput(input);
   if (!parsed.ok) return parsed.error;
   const call = parsed.input;
+  if (call.options?.patchFile) {
+    const error = await preparePlannotatorToolPatchFile(call, async (patchFile) => {
+      const cwd = await deps.resolveDirectory?.(context.sessionID) ?? process.cwd();
+      const file = path.resolve(cwd, patchFile);
+      return statSync(file, { throwIfNoEntry: false })?.isFile() ? file : null;
+    });
+    if (error) return error;
+  }
   let owner: ToolSessionOwner = { root: context.sessionID, subagent: false };
   try {
     owner = (await deps.resolveOwner?.(context.sessionID)) ?? owner;
