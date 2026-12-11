@@ -1385,18 +1385,43 @@ export const DIRECT_OWN = new Set<Own['why']>(['same name', 'same folder', 'impo
 const fnv = (s: string) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0; return h; };
 
 /**
- * The direct importers in the order a light run fills its lanes: the
- * `<name>.test.ts` files first, then the others turned by an offset from
- * `seed` (the commit under test). When they are more than the shard caps hold,
- * a different window of them waits on each commit, so none waits on every
- * change to a file. No seed (a local --print): nearest first, as ownTests lists them.
+ * The direct importers in the order a light run fills its lanes, nearest
+ * first: the `<name>.test.ts` files, then the importers in the changed file's
+ * folder, then those in other folders; each of the last two groups turned by
+ * an offset from `seed` (lightSeed). When they are more than
+ * LIGHT_DIRECT_LANES hold, a different window waits for each seed. Nearest
+ * first wins: when the same-folder group alone fills the lanes, the
+ * other-folder group waits for the heavy run. No seed (a local --print): as ownTests lists them.
  */
 export function rotateDirect(direct: Own[], seed?: string): Own[] {
-  const first = direct.filter((o) => o.why === 'same name');
-  const others = direct.filter((o) => o.why !== 'same name');
-  if (!seed || others.length < 2) return [...first, ...others];
-  const k = fnv(seed) % others.length;
-  return [...first, ...others.slice(k), ...others.slice(0, k)];
+  const turn = (xs: Own[], tier: string) => {
+    if (!seed || xs.length < 2) return xs;
+    const k = fnv(`${seed}:${tier}`) % xs.length;
+    return [...xs.slice(k), ...xs.slice(0, k)];
+  };
+  return [
+    ...direct.filter((o) => o.why === 'same name'),
+    ...turn(direct.filter((o) => o.why === 'same folder'), 'same folder'),
+    ...turn(direct.filter((o) => o.why === 'importer'), 'importer'),
+  ];
+}
+
+/**
+ * The seed of rotateDirect. On a pull request its number, the same on every
+ * push and "Update branch", so a red light run stays red until the change is
+ * fixed; on a push to main the pushed commit, so main's runs cover different
+ * windows. None when neither is known.
+ */
+export function lightSeed(env = process.env): string | undefined {
+  if (env.GITHUB_EVENT_NAME === 'pull_request' && env.GITHUB_EVENT_PATH) {
+    try {
+      const n = (JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')) as { pull_request?: { number?: unknown } }).pull_request?.number;
+      if (typeof n === 'number') return `pr-${n}`;
+    } catch {
+      // Unreadable event: the commit, as on a push.
+    }
+  }
+  return env.GITHUB_SHA || undefined;
 }
 
 export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], seed?: string): Plan {
@@ -1435,8 +1460,10 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], seed?: s
     p.reasons = [`the affected tests need ${lanes} lanes, over the light limit of ${LIGHT_MAX_LANES}`, ...p.reasons];
   }
 
-  // The PR's own tests, nearest first, in at most LIGHT_OWN_LANES lanes. A test
-  // file the PR changes or adds always runs, outside that budget: a unit one in
+  // The PR's own tests: those that import a changed file in at most
+  // LIGHT_DIRECT_LANES lanes (rotateDirect's order), the rest in what is left of
+  // LIGHT_OWN_LANES. A test file the PR changes or adds always runs, outside
+  // both budgets: a unit one in
   // the unit lanes the run has (the tree-wide lane), a DOM one in a DOM lane,
   // a heavy-lane one in its lane.
   let budget = LIGHT_OWN_LANES;
@@ -1506,7 +1533,7 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], seed?: s
     notes: [
       ...p.notes,
       `a light run: ${why}, so it runs Checks, the tree-wide lane (${fixed.length} files) and ${ran.length} of the PR's own tests; the heavy run on main runs everything`,
-      ...(left.length ? [`${left.length} of the PR's own tests did not fit in the light lanes: they wait for the heavy run (listed above, the farthest ones)`] : []),
+      ...(left.length ? [`${left.length} of the PR's own tests did not fit in the light lanes: they wait for the heavy run (listed above)`] : []),
       ...(!ran.length && (affected || left.length) ? [noneRanNote(affected || left.length)] : []),
     ],
     own: { run: ran, left },
@@ -1688,8 +1715,8 @@ async function ciPlan() {
     try {
       g ??= buildGraph();
       const tests = testFiles(g);
-      // The commit under test turns which direct importers wait when they do not all fit (rotateDirect).
-      p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests), process.env.GITHUB_SHA);
+      // The PR (or main's pushed commit) turns which direct importers wait when they do not all fit (rotateDirect).
+      p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests), lightSeed());
     } catch (e) {
       const all = allPlan(`the light plan failed: ${(e as Error).message.split('\n')[0]}`);
       p = { ...all, gates: heavyOnlyOff(all.gates), notes: ['the tree-wide lane or the PR\'s own tests could not be worked out, so every lane of Test runs (more testing, not less)'] };

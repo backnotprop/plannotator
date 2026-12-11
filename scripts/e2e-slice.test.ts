@@ -321,6 +321,9 @@ describe('the real rules', () => {
     // Bounded: the smoke sets of every surface fit in one shard's minutes.
     const shared = real(['packages/ui/components/DecisionControl.tsx']);
     expect(shared.chosen.every((c) => c.why.includes('smoke'))).toBe(true);
+    // The summary still lists it among the paths only the smoke sets cover; a path a spec-naming rule matched is not.
+    expect(shared.smokeOnly).toEqual(['packages/ui/components/DecisionControl.tsx']);
+    expect(real(['packages/ui/components/blocks/QuestionBlock.tsx']).smokeOnly).toEqual([]);
     expect(shared.minutes).toBeLessThanOrEqual(SLICE_SHARD_MINUTES);
   });
 
