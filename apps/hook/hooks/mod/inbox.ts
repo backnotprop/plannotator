@@ -1705,10 +1705,11 @@ export class InboxLink {
   /** Send now could not go into the running turn (the engine refused the row, or it is a slash command): these wait for idle. */
   private noSteer = new Set<string>()
   /**
-   * The person's slash command whose note turn went in (inbox-commands.ts),
-   * run when that turn ends: `marker` finds the turn as it starts.
+   * The person's slash commands whose note turn went in (inbox-commands.ts), by
+   * message id, each run when its own turn ends: `marker` finds the turn as it
+   * starts. More than one when a hand-over got stuck and the next went in.
    */
-  private commandRun: (CommandRun & { marker: string; turnId: string | null }) | null = null
+  private readonly commandRuns = new Map<string, CommandRun & { marker: string; turnId: string | null }>()
   /** The engine refused a row once (an engine without `$.session.append`): stop offering Send now. */
   private steerRefused = false
   /** What this process loaded, read once (`loadedNow`). */
@@ -2186,7 +2187,7 @@ export class InboxLink {
   /** A main-loop turn started: whatever held this session's input has let go. */
   onMainTurnStart(turnId: string, text: string): void {
     this.heldForInput = false
-    if (this.commandRun && this.commandRun.turnId === null && text.includes(this.commandRun.marker)) this.commandRun.turnId = turnId
+    for (const run of this.commandRuns.values()) if (run.turnId === null && text.includes(run.marker)) run.turnId = turnId
   }
 
   /** A main-loop model request of `turnId` is going out: the replies put into that turn are in it. */
@@ -2202,8 +2203,9 @@ export class InboxLink {
   onMainTurnComplete(turnId: string, aborted = false): void {
     const ended = this.sentNow.filter((entry) => entry.turnId === turnId)
     this.sentNow = this.sentNow.filter((entry) => entry.turnId !== turnId)
-    const run = this.commandRun?.turnId === turnId ? this.commandRun : null
-    if (run) this.commandRun = null
+    const ranId = [...this.commandRuns].find(([, entry]) => entry.turnId === turnId)?.[0]
+    const run = ranId ? this.commandRuns.get(ranId)! : null
+    if (ranId) this.commandRuns.delete(ranId)
     if (this.disposed) return
     for (const entry of ended) if (!entry.stepped) this.followUp(entry.command)
     if (run) this.runCommand(run, aborted)
@@ -2569,7 +2571,7 @@ export class InboxLink {
       await this.release(command.id)
       return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
     }
-    if (run) this.commandRun = { ...run, marker: `(${command.id})`, turnId: null }
+    if (run) this.commandRuns.set(command.id, { ...run, marker: `(${command.id})`, turnId: null })
     this.host.debug(`inbox: delivering ${command.type} ${command.id}${turn ? ` into the running turn ${turn}` : ''}`)
     // Watched by the tick from here until the engine answers (`watchHandover`).
     const since = await this.host.now()
@@ -2614,7 +2616,7 @@ export class InboxLink {
       const late = answered()
       if (late) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: error instanceof PromptDropped ? 'dropped' : 'failed' })
       // No turn went in: nothing to run after it (a dropped reply is delivered again, and decided again then).
-      if (run) this.commandRun = null
+      this.commandRuns.delete(command.id)
       if (error instanceof PromptDropped) {
         // Claude Code refused the turn (the person stopped the session and has not typed since): nothing went
         // in, so the claim is given back and the reply stays pending, to go in at the idle after their input.

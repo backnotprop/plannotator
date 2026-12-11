@@ -325,3 +325,42 @@ describe('two processes on one session', () => {
     b.link.dispose()
   })
 })
+
+describe('slash commands across a hand-over that never lands', () => {
+  // Catches: the next slash command's run replacing the stuck one's, so the stuck one's note says "starts next" when it
+  // lands late and nothing runs.
+  test('two slash commands, the first stuck: each runs after its own turn, the late one too', async () => {
+    const slash = (id: string, body: string): InboxReplyCommand => ({ ...reply(id, body), words_length: body.length }) as InboxReplyCommand
+    const first = slash('msg_slash1', '/grill-me the plan')
+    const second = slash('msg_slash2', '/grill-me the rollout')
+    const { host, link, delivered } = world([first, second])
+    const ran: { command: string; args: string }[] = []
+    host.listCommands = async () => [{ name: 'mattpocock-skills:grill-me', source: 'plugin' }]
+    host.runCommand = async (command, args) => void ran.push({ command, args })
+    let land: (() => void) | null = null
+    host.submit = async (text) => {
+      host.submits.push(text)
+      if (text.includes(`(${first.id})`) && !land) await new Promise<void>((resolve) => (land = resolve))
+    }
+    const wakeOf = (id: string) => host.submits.find((text) => text.includes(`(${id})`))!
+    link.start()
+    await ticks(host, 75)
+    // The first is stuck; the second goes in, and its turn runs its own command.
+    expect(delivered).toEqual([second.id])
+    link.onMainTurnStart('turn-2', wakeOf(second.id))
+    link.onMainTurnComplete('turn-2')
+    await ticks(host, 1)
+    expect(ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the rollout' }])
+    // The first lands late: its turn runs its command.
+    land!()
+    await ticks(host, 3)
+    link.onMainTurnStart('turn-1', wakeOf(first.id))
+    link.onMainTurnComplete('turn-1')
+    await ticks(host, 1)
+    expect(ran).toEqual([
+      { command: 'mattpocock-skills:grill-me', args: 'the rollout' },
+      { command: 'mattpocock-skills:grill-me', args: 'the plan' },
+    ])
+    link.dispose()
+  })
+})
