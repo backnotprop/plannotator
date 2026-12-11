@@ -1662,6 +1662,16 @@ export interface InboxReplyCommand {
    */
   now?: boolean
   /**
+   * How much of `body`, from its start, is the person's own words as they
+   * wrote them (the composer's skills block included); the rest is what the
+   * Inbox adds under them (where they wrote it, attached files, a quoted
+   * review, a swarm's join line). The Claude Code mod runs a slash command
+   * from these words alone (`inbox-commands.ts`). Absent when the body is not
+   * the person's words: a Tidy, a 👍, a notice, a coordinator's message, a
+   * reply with no words; an older Inbox never sends it.
+   */
+  words_length?: number
+  /**
    * On the person's 👍 Looks good, delivered once its Undo window passed
    * (amended 2026-10-16: it reaches the agent): the agent message they
    * marked. The wake is `inboxAckLine` instead of a reply's instruction and

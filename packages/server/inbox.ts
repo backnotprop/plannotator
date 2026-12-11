@@ -5401,6 +5401,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return {};
     }
   };
+  /** `words_length`: where the person's own words end in the command's body, when the body starts with them. */
+  const personWordsOf = (reply: InboxMessage, body: string): { words_length?: number } =>
+    reply.author.kind === "person" && !reply.ack_of && !reply.moved_note && !reply.ship_note && reply.body.trim() !== "" && body.startsWith(reply.body)
+      ? { words_length: reply.body.length }
+      : {};
   const replyCommandOf = (reply: InboxMessage, sendNow: boolean, session: string | null): InboxReplyCommand => {
     const tag = session && !store.isOwner(reply, session) ? (reply.tags?.find((t) => t.session === session) ?? null) : null;
     // Every wake's title, decided once: null on a plain reply in a thread with no name (an older connection says `a reply` too).
@@ -5420,13 +5425,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       };
     }
     if (tag) {
+      const body = inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply));
       return {
         type: reply.to && !reply.reply_to ? "message" : "reply",
         id: reply.id,
         thread_id: reply.thread_id,
         reply_to: reply.reply_to,
         subject,
-        body: inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply)),
+        body,
+        ...personWordsOf(reply, body),
         url: threadPageUrl(reply.thread_id),
         // A message addressed to nobody else (Swarm's Add an agent): the thread's owner.
         tagged: { owner: hostAgentName((store.recipientOf(reply) ?? store.threadOwner(reply.thread_id))?.host) },
@@ -5461,13 +5468,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The person's own words in a coordinator's chat: the Inbox adds its threads' recap under them (inbox-coordinator-watch.ts).
     const recap = fromCoordinator ? null : (coordinatorWatch?.recap(reply) ?? null);
     if (recap) coordinatorMadeNotes?.recapped(reply.thread_id);
+    const body = fromCoordinator?.body ?? (recap ? `${forAgent}\n\n${recap}` : forAgent);
     return {
       type: reply.to && !reply.reply_to ? "message" : "reply",
       id: reply.id,
       thread_id: reply.thread_id,
       reply_to: reply.reply_to,
       subject,
-      body: fromCoordinator?.body ?? (recap ? `${forAgent}\n\n${recap}` : forAgent),
+      body,
+      ...(fromCoordinator ? {} : personWordsOf(reply, body)),
       url: threadPageUrl(reply.thread_id),
       ...(redirected ? { redirected_from: redirected } : {}),
       // A thread the person started: the wake says so (INBOX_NEW_THREAD_INSTRUCTION).

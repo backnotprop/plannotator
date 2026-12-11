@@ -417,6 +417,14 @@ export interface PlannotatorConfig {
    */
   autoReload?: boolean;
   /**
+   * Claude Code (the mod): an Inbox message or reply whose words start with
+   * `/name args`, `name` a skill or a plugin or user command of the session,
+   * runs that command as if typed in the terminal. `false`: the words go in
+   * as words. PLANNOTATOR_INBOX_COMMANDS wins over this key. Unset:
+   * INBOX_COMMANDS_DEFAULT.
+   */
+  inboxCommands?: boolean;
+  /**
    * The Plannotator Inbox's `plannotator_inbox` tool on the hosts that will
    * register it (the Claude Code mod, Pi, OpenCode 2), set from the Inbox's
    * own Settings: `true` / `false` for every host, or one boolean per host
@@ -2616,6 +2624,30 @@ export const AUTO_RELOAD_DEFAULT = true;
  */
 export function resolveAutoReload(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
   return parseAutoReloadEnv(env) ?? parseConfigBoolean(config.autoReload) ?? AUTO_RELOAD_DEFAULT;
+}
+
+/** Whether the Claude Code mod runs the person's Inbox slash commands when neither the env var nor config.json decides. */
+export const INBOX_COMMANDS_DEFAULT = true;
+
+/**
+ * Whether the Claude Code mod runs a slash command the person sends through
+ * the Inbox (`inboxCommands`; the mod's mirror: apps/hook/hooks/mod/enabled.ts).
+ *
+ * Priority (highest wins):
+ *   PLANNOTATOR_INBOX_COMMANDS env var  →  config.inboxCommands  →  INBOX_COMMANDS_DEFAULT
+ *
+ * Env values as PLANNOTATOR_AUTO_RELOAD's.
+ */
+export function resolveInboxCommands(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseInboxCommandsEnv(env) ?? parseConfigBoolean(config.inboxCommands) ?? INBOX_COMMANDS_DEFAULT;
+}
+
+/** The PLANNOTATOR_INBOX_COMMANDS override, or undefined when it does not decide. */
+export function parseInboxCommandsEnv(env: NodeJS.ProcessEnv = process.env): boolean | undefined {
+  const v = env.PLANNOTATOR_INBOX_COMMANDS?.trim().toLowerCase();
+  if (v === "1" || v === "true" || v === "on") return true;
+  if (v === "0" || v === "false" || v === "off" || v === "disabled") return false;
+  return undefined;
 }
 
 /** The PLANNOTATOR_AUTO_RELOAD override, or undefined when it does not decide. */

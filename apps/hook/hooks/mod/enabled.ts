@@ -123,6 +123,16 @@ export function resolveAutoReloadEnabled(envValue: string | undefined, configTex
 }
 
 /**
+ * Whether a slash command the person sends through the Inbox runs in the
+ * session as if typed (inbox-commands.ts). Off with `PLANNOTATOR_INBOX_COMMANDS=0`
+ * or `{ "inboxCommands": false }`: the words go in as words.
+ * Mirrors `resolveInboxCommands(config, env)` in packages/shared/config.ts.
+ */
+export function resolveInboxCommandsEnabled(envValue: string | undefined, configText: string | null | undefined): boolean {
+  return parseClaudeModEnv(envValue) ?? parseClaudeModConfig(configText, 'inboxCommands')
+}
+
+/**
  * Whether the mod registers the `plannotator_inbox` tool and runs the reply
  * wake when nothing is set. Mirrors the claude-code
  * entry of `INBOX_TOOL_DEFAULTS` in packages/shared/config.ts.

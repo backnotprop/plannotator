@@ -45,6 +45,8 @@ function world(
     onRegister?: (name: string) => void
     /** The person never ran `plannotator inbox` here: no `inbox/turned-on` mark (by default there is one). */
     noMark?: boolean
+    /** What `$.command.list()` answers (by default the person's own plannotator-review skill). */
+    commands?: { name: string; description: string; source: string }[]
   } = {},
 ) {
   const files = options.files ?? new Map<string, string>()
@@ -63,7 +65,7 @@ function world(
   on('session.id', () => ({ value: options.sessionId?.() ?? 'session-1' }))
   on('session.cwd', () => ({ value: '/work' }))
   on('session.end', ($: any, e: any) => ({ sessionId: e.sessionId }))
-  on('command.list', () => ({ value: [{ name: 'plannotator-review', description: 'skill', source: 'user' }] }))
+  on('command.list', () => ({ value: options.commands ?? [{ name: 'plannotator-review', description: 'skill', source: 'user' }] }))
   const registered: string[] = []
   on('command.register', ($: any, e: any) => {
     registered.push(e.name)
@@ -1654,6 +1656,56 @@ describe('register', () => {
     expect(JSON.stringify(rows[0]!.message.content)).toContain('Yes, now.')
     expect(delivered).toBe(true)
   })
+
+  // A slash command the person sends from the Inbox (inbox-commands.ts), through the engine's own `$.command.list`
+  // and `$.command.run`: the wake turn carries a note, and the command runs once that turn completes, never inside it.
+  for (const [name, env, runs] of [
+    ['on by default', {}, true],
+    ['PLANNOTATOR_INBOX_COMMANDS=0', { PLANNOTATOR_INBOX_COMMANDS: '0' }, false],
+  ] as const) {
+    test(`an Inbox reply that starts with a user-only skill (${name})`, async ($: any, on: any) => {
+      const calls: { url: string; body: any }[] = []
+      let delivered = false
+      const words = '/grill-me the release plan'
+      const reply = { type: 'reply', id: 'msg_reply', thread_id: 'msg_1', reply_to: 'msg_1', subject: 'Ship it?', body: words, words_length: words.length, url: 'http://localhost:5150/#thread=msg_1' }
+      const w = world(on, {
+        files: withRegistry(),
+        env,
+        commands: [
+          { name: 'mattpocock-skills:grill-me', description: 'skill', source: 'plugin' },
+          { name: 'clear', description: 'built-in', source: 'builtin' },
+        ],
+        fetch: inbox(TOOLS, calls, (path, body) => {
+          if (path === '/api/inbox/bridge/event' && body.type === 'delivered' && body.id === 'msg_reply') delivered = true
+          return path === '/api/inbox/bridge/poll' ? { commands: delivered ? [] : [reply] } : { ok: true }
+        }),
+      })
+      const ran: { command: string; args: string }[] = []
+      on('command.run', ($: any, e: any) => {
+        ran.push({ command: e.command, args: e.args })
+        return { text: `${e.command} ran` }
+      })
+      on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+      on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+      await $.session.start(SESSION)
+      for (let second = 0; second < 6; second++) await w.clock.advance(1_000)
+
+      expect(w.submits).toHaveLength(1)
+      expect(delivered).toBe(true)
+      const wake = w.submits[0]!
+      expect(wake).toContain('Plannotator Inbox: Ship it? (msg_reply)')
+      if (!runs) {
+        expect(wake).toContain(words)
+        return
+      }
+      expect(wake).not.toContain('the release plan')
+      await $.turn.start({ turnId: 'turn-1', text: `The plannotator plugin sent a message: ${wake}` })
+      expect(ran).toEqual([])
+      await $.turn.complete({ turnId: 'turn-1', answer: 'It starts.', isAborted: false })
+      for (let tick = 0; tick < 5 && ran.length === 0; tick++) await w.clock.advance(100)
+      expect(ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the release plan' }])
+    })
+  }
 
   // The restart warning (owner approval "restart-warning"): the poll says what this process loaded, so the
   // Inbox can tell a session on an older plugin. Through the engine's own `$.plugin.root` and `$.session.version()`.

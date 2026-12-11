@@ -613,6 +613,8 @@ describe("where the person wrote it reaches the agent (inbox-sent-from.ts)", () 
       expect(w.inbox.store.message(reply.id)!.sent_from).toEqual(expected);
       const command = (await poll(w)).find((c) => c.id === reply.id);
       expect(command?.body).toBe(caller === "local" ? WORDS : `${WORDS}\n\n${TAILNET}`);
+      // A connection runs a slash command from the person's words alone, never from the line the Inbox adds under them.
+      expect(command?.body.slice(0, command.words_length)).toBe(WORDS);
     }
   });
 
