@@ -4,7 +4,7 @@
  * - Every rule outside the utilities layer (preflight, theme defaults, component and print rules), and every
  *   print rule, matches only inside a scope root.
  * - Rules on the page itself (`html`, `body`, `:root`) land on the scope roots instead, in the base layer so
- *   the UI's utilities still win. Their background goes on `.pn-ui` only.
+ *   the UI's utilities still win. Portal roots take only their type, colour and tokens; the rest goes on `.pn-ui`.
  * - Theme tokens (`:root`, `.theme-*`, `.light`) are defined on the scope roots, not on `<html>`.
  * Scope roots: `.pn-ui` (the element the host wraps the UI in) and `[data-pn-portal]` (the UI's own portals
  * into `<body>`). `:where()` adds no specificity, so the cascade inside is unchanged.
@@ -22,7 +22,10 @@ const AT_ROOT = `:where(${ROOTS.join(",")})`;
 const IN_SCOPE = `:where(${ROOTS.flatMap((root) => [root, `${root} *`]).join(",")})`;
 const PAGE = /^(?:html|body|:root|:host)(?![\w-])/;
 const THEME = /^\.(?:theme-[\w-]+|light)(?![\w-])/;
-const PSEUDO_ELEMENT = /(?:::[\w-]+(?:\([^()]*\))?|:(?:before|after|first-line|first-letter))+$/;
+/** From the first pseudo-element to the end (a pseudo-class may follow it, as in `::-webkit-scrollbar-thumb:hover`). */
+const PSEUDO_ELEMENT = /(?:::[\w-]+|:(?:before|after|first-line|first-letter)(?![\w-])).*$/;
+/** What a page rule gives a portal root: what it needs to look like the UI, and nothing that lays out the popup. */
+const FOR_PORTALS = /^(?:--|font|color$|line-height$|(?:-moz-)?tab-size$|-webkit-(?:text-size-adjust|tap-highlight-color)$)/;
 
 /** Top-level compounds and combinators of a selector (nothing inside `()` or `[]` splits). */
 function compounds(selector: string): string[] {
@@ -54,7 +57,7 @@ function scopeSubject(parts: string[]): string {
 
 type Scoped = { selectors: string[]; rootOnly?: string[] };
 
-function scopeSelector(selector: string, onlyTokens: boolean): Scoped {
+export function scopeSelector(selector: string, onlyTokens: boolean): Scoped {
   const parts = compounds(selector);
   let lead = 0;
   while (lead < parts.length && (PAGE.test(parts[lead]!) || (onlyTokens && THEME.test(parts[lead]!)))) {
@@ -94,18 +97,16 @@ function scopeRule(rule: Rule) {
     return;
   }
   if (elements.length > 0) rule.before(rule.clone({ selectors: elements }));
-  // A rule on the page: background on the wrapper only, the rest on every scope root, in the base layer.
-  const background = decls.filter((d) => d.prop.startsWith("background"));
+  // A rule on the page: type, colour and tokens on every scope root, everything else on the wrapper only, in the base layer.
   const replacement: Rule[] = [];
-  if (background.length < decls.length) {
-    const all = rule.clone({ selectors: [...new Set(page.flatMap((r) => r.selectors))] });
-    all.each((n) => void (n.type === "decl" && n.prop.startsWith("background") && n.remove()));
-    replacement.push(all);
-  }
-  if (background.length > 0) {
-    const root = rule.clone({ selectors: [...new Set(page.flatMap((r) => r.rootOnly!))] });
-    root.each((n) => void (n.type === "decl" && !n.prop.startsWith("background") && n.remove()));
-    replacement.push(root);
+  for (const [selectors, keep] of [
+    [page.flatMap((r) => r.selectors), true],
+    [page.flatMap((r) => r.rootOnly!), false],
+  ] as const) {
+    if (!decls.some((d) => FOR_PORTALS.test(d.prop) === keep)) continue;
+    const part = rule.clone({ selectors: [...new Set(selectors)] });
+    part.each((n) => void (n.type === "decl" && FOR_PORTALS.test(n.prop) !== keep && n.remove()));
+    replacement.push(part);
   }
   rule.replaceWith(layer ? replacement : postcss.atRule({ name: "layer", params: LAYERS.base, nodes: replacement }));
 }
