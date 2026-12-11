@@ -39,6 +39,8 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 	const [visible, setVisible] = useState(false);
 	const showTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const hideTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const panelRef = useRef<HTMLDivElement>(null);
+	const stripRef = useRef<HTMLDivElement>(null);
 
 	const clearShow = useCallback(() => {
 		if (showTimeout.current) {
@@ -89,6 +91,19 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 		}
 	}, [open, clearShow, clearHide]);
 
+	// Shown while the pointer was already elsewhere, the panel gets no leave: close it on a mouse move away.
+	useEffect(() => {
+		if (!visible) return;
+		const away = (event: PointerEvent) => {
+			if (event.pointerType !== "mouse" || hideTimeout.current) return;
+			const target = event.target as Node;
+			if (panelRef.current?.contains(target) || stripRef.current?.contains(target)) return;
+			hide();
+		};
+		document.addEventListener("pointermove", away);
+		return () => document.removeEventListener("pointermove", away);
+	}, [visible, hide]);
+
 	// Clean up timers on unmount.
 	useEffect(
 		() => () => {
@@ -105,6 +120,7 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 			{/* Hover strip: invisible, full-height hit area on the left edge
 			    with delayed reveal. */}
 			<div
+				ref={stripRef}
 				data-sidebar-peek-strip
 				className="ib-peek-strip"
 				onMouseEnter={scheduleShow}
@@ -114,6 +130,7 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 			    motion, direct final geometry. inert while hidden: the panel is a
 			    full sidebar copy that stays MOUNTED offscreen. */}
 			<div
+				ref={panelRef}
 				data-sidebar-peek
 				data-visible={visible ? "" : undefined}
 				inert={!visible}
