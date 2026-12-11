@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus, Search, X } from 'lucide-react';
 
-interface CatalogSkill {
+export interface CatalogSkill {
+  /** The review id the server gave this skill; sent back to enable it. */
+  id: string;
   name: string;
   root: string;
+  origin: 'personal' | 'repo';
+  /** The tag the server gives it: `repo`, or the harness folder of the person's own skill. */
+  from: string;
   sourcePath: string;
   enabled: boolean;
 }
@@ -13,7 +18,7 @@ export function AddReviewDialog({
   onEnabled,
 }: {
   onClose: () => void;
-  onEnabled: (name: string) => void;
+  onEnabled: (skill: CatalogSkill) => void;
 }) {
   const [skills, setSkills] = useState<CatalogSkill[] | null>(null);
   const [query, setQuery] = useState('');
@@ -42,20 +47,20 @@ export function AddReviewDialog({
       .filter((s) => (q ? s.name.toLowerCase().includes(q) : true));
   }, [skills, query]);
 
-  const enable = async (name: string) => {
-    setBusy(name);
+  const enable = async (skill: CatalogSkill) => {
+    setBusy(skill.id);
     setError(null);
     try {
       const res = await fetch('/api/agents/review-skills', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name }),
+        body: JSON.stringify({ id: skill.id }),
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error ?? 'Could not add review.');
       }
-      onEnabled(name);
+      onEnabled(skill);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not add review.');
       setBusy(null);
@@ -98,15 +103,15 @@ export function AddReviewDialog({
           ) : (
             candidates.map((s) => (
               <button
-                key={`${s.root}:${s.name}`}
+                key={s.id}
                 type="button"
                 disabled={busy !== null}
-                onClick={() => enable(s.name)}
+                onClick={() => enable(s)}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-surface-1/50 disabled:opacity-50"
               >
                 <span className="min-w-0 flex-1 truncate text-[12px] text-foreground/90">{s.name}</span>
-                <span className="shrink-0 text-[9px] uppercase tracking-wide text-muted-foreground/40">{s.root}</span>
-                {busy === s.name ? <Loader2 className="shrink-0 animate-spin" size={11} /> : <Plus className="shrink-0 text-muted-foreground/40" size={11} />}
+                <span className="shrink-0 text-[9px] uppercase tracking-wide text-muted-foreground/40">{s.from}</span>
+                {busy === s.id ? <Loader2 className="shrink-0 animate-spin" size={11} /> : <Plus className="shrink-0 text-muted-foreground/40" size={11} />}
               </button>
             ))
           )}

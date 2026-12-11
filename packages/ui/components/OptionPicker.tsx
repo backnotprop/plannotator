@@ -5,17 +5,20 @@ import { isImeCompositionKey } from '../utils/commentSubmitKey';
 
 export const SEARCHABLE_THRESHOLD = 12;
 
+/** `tag` is a short word shown after the label, such as where the option comes from. */
+export type OptionPickerOption = { value: string; label: string; icon?: React.ReactNode; tag?: string };
+
 export interface SelectOptionGroup {
   label: string | null;
-  options: Array<{ value: string; label: string; icon?: React.ReactNode }>;
+  options: OptionPickerOption[];
 }
 
-export function groupModelOptions(options: Array<{ value: string; label: string; icon?: React.ReactNode }>): SelectOptionGroup[] {
+export function groupModelOptions(options: OptionPickerOption[]): SelectOptionGroup[] {
   const slashed = options.filter((o) => o.value.includes('/')).length;
   if (options.length <= SEARCHABLE_THRESHOLD || slashed < options.length / 2) {
     return [{ label: null, options }];
   }
-  const groups = new Map<string, Array<{ value: string; label: string; icon?: React.ReactNode }>>();
+  const groups = new Map<string, OptionPickerOption[]>();
   for (const o of options) {
     const key = o.value.includes('/') ? o.value.slice(0, o.value.indexOf('/')) : 'other';
     const bucket = groups.get(key);
@@ -29,8 +32,6 @@ export function labelWithinGroup(label: string, group: string | null): string {
   if (group && label.startsWith(`${group}/`)) return label.slice(group.length + 1);
   return label;
 }
-
-export type OptionPickerOption = { value: string; label: string; icon?: React.ReactNode };
 
 export type OptionPickerTrigger = 'pill' | 'field' | 'text';
 
@@ -122,6 +123,7 @@ export function OptionPicker({
         {icon ?? current?.icon}
         {label && <span className="text-muted-foreground">{label}:</span>}
         <span className={cn('truncate', trigger === 'field' ? 'min-w-0 flex-1 text-foreground' : trigger === 'pill' ? 'max-w-[260px] text-foreground' : '')}>{shown}</span>
+        {current?.tag && <OptionTag tag={current.tag} />}
         <ChevronDown className={cn('shrink-0 text-muted-foreground/60 transition-transform', open && 'rotate-180')} size={11} />
       </button>
       {open && !disabled && (
@@ -178,6 +180,7 @@ export function OptionPicker({
                     >
                       {o.icon}
                       <span className="min-w-0 flex-1 truncate">{labelWithinGroup(o.label, group.label)}</span>
+                      {o.tag && <OptionTag tag={o.tag} />}
                     </button>
                   ))}
                 </React.Fragment>
@@ -203,4 +206,8 @@ export function OptionPicker({
       )}
     </div>
   );
+}
+
+function OptionTag({ tag }: { tag: string }) {
+  return <span className="shrink-0 text-[9px] uppercase tracking-wide text-muted-foreground/60">{tag}</span>;
 }

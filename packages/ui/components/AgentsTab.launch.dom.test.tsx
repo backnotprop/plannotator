@@ -29,6 +29,9 @@ const job = (over: Partial<AgentJobInfo>): AgentJobInfo => ({
   ...over,
 }) as AgentJobInfo;
 
+const DEFAULT_PROFILE = { id: 'builtin:default', label: 'Default', source: 'builtin' };
+let reviewProfiles: unknown[] = [DEFAULT_PROFILE];
+
 let root: Root | null = null;
 let host: HTMLDivElement;
 const realFetch = globalThis.fetch;
@@ -42,6 +45,7 @@ beforeEach(() => {
     removeItem: (k) => void memory.delete(k),
   });
   catalogModule!.__resetModelCatalogsForTests();
+  reviewProfiles = [DEFAULT_PROFILE];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.startsWith('/api/ai/capabilities')) {
@@ -56,7 +60,7 @@ beforeEach(() => {
         }],
       });
     }
-    if (url === '/api/agents/review-profiles') return Response.json({ profiles: [{ id: 'builtin:default', label: 'Default' }] });
+    if (url === '/api/agents/review-profiles') return Response.json({ profiles: reviewProfiles });
     if (url === '/api/agents/guide-instructions') return Response.json({ instructions: '' });
     return new Response('{}', { status: 404 });
   }) as typeof fetch;
@@ -117,6 +121,20 @@ describe.if(hasDom)('Agents tab launch pad', () => {
     await render();
     expect(q('[data-launch-details="review"]')).not.toBeNull();
     expect(q('[data-launch-details="guide"]')).toBeNull();
+  });
+
+  test('the review focus names where each skill comes from, the repository or the harness folder', async () => {
+    reviewProfiles = [
+      DEFAULT_PROFILE,
+      { id: 'repo-skill:pr-review', label: 'pr-review', source: 'repo', from: 'repo', sourcePath: '/shop/.agents/skills/pr-review/SKILL.md' },
+      { id: 'skill:pr-review', label: 'pr-review', source: 'user', from: 'claude', sourcePath: '/home/.claude/skills/pr-review/SKILL.md' },
+    ];
+    await render();
+    await act(async () => q('[data-launch-row="review"] [aria-expanded]')!.click());
+    const focus = [...host.querySelectorAll<HTMLElement>('[data-launch-details="review"] button[aria-expanded]')].find((b) => b.textContent === 'Default')!;
+    await act(async () => focus.click());
+    const offered = [...host.querySelectorAll('[data-launch-details="review"] button[aria-pressed]')].map((b) => b.textContent);
+    expect(offered).toEqual(['Default', 'pr-reviewrepo', 'pr-reviewclaude']);
   });
 
   test('a finished review shows its findings by severity and a click jumps to the most severe one', async () => {
