@@ -66,7 +66,6 @@ function fakeService() {
       }
       if (!authed) return err("unauthorized", "No valid computer token. Sign in again.", "bf852f6b-d978-4e1f-9b19-cb20be51083b", 401);
       if (url.pathname === "/v1/me") return Response.json({ id: "usr_256d7ab6ceb742339ef93d05c65baabb", name: "Ada", email: "ada@example.com", computer: { id: "67e32744-0835-41a8-8e0e-6e97dbe05b76", name: "ada-mbp" } });
-      if (url.pathname === "/v1/sign-out") return new Response(null, { status: 204 });
       if (url.pathname.startsWith("/v1/files/")) return Response.json({ sha256: url.pathname.slice(10), size: Number(req.headers.get("content-length")) }, { status: 201 });
       if (url.pathname === "/v1/plans/pln_missing/events") return err("not_found", "No such plan.", "c2ba632e-ab3c-4edc-b3f4-6459ffc75572", 404);
       if (url.pathname === `/v1/plans/${PLAN}/events`)
@@ -106,7 +105,7 @@ function world(env: Record<string, string> = {}) {
   return { dataDir, secrets, service, run, read, setStdin: (text: string) => void (stdin = text) };
 }
 
-test("sign-in runs the device flow with the service's error shape, keeps the key in a 0600 file, and sign-out removes it", async () => {
+test("sign-in runs the device flow with the service's error shape and keeps the key in a 0600 file", async () => {
   const w = world();
   expect(await w.run("sign-in")).toBe(0);
   const { out } = w.read();
@@ -116,12 +115,6 @@ test("sign-in runs the device flow with the service's error shape, keeps the key
   const files = readdirSync(w.secrets);
   expect(files).toHaveLength(1);
   expect(statSync(join(w.secrets, files[0]!)).mode & 0o777).toBe(0o600);
-
-  expect(await w.run("sign-out")).toBe(0);
-  expect(w.service.seen.at(-1)?.url).toBe("/v1/sign-out");
-  expect(readdirSync(w.secrets)).toHaveLength(0);
-  expect(await w.run("read-plan", "--planId", PLAN)).toBe(1);
-  expect(w.read().err).toContain("plannotator plan sign-in");
 });
 
 test("sign-in stops when the person denies it or the code expires, and keeps nothing", async () => {

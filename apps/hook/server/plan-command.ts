@@ -4,9 +4,10 @@
  *
  * Each action is one `tools/call` to the service's `/mcp`, with the tool's own name and arguments, except:
  * put_file with `content` uploads the bytes first (`PUT /v1/files/{sha256}`) and sends their sha256 and size, and
- * wait_for_changes is one `GET /v1/plans/{id}/events?after=&wait=`. sign-in and sign-out are `plannotator login
- * --no-browser` and `plannotator logout`: the same computer key, kept where that sign-in keeps it
- * (plannotator-account.ts), and the same address (PLANNOTATOR_ACCOUNT_URL, or the origin signed in at).
+ * wait_for_changes is one `GET /v1/plans/{id}/events?after=&wait=`. sign-in is `plannotator login --no-browser`: the
+ * same computer key, kept where that sign-in keeps it (plannotator-account.ts), and the same address
+ * (PLANNOTATOR_ACCOUNT_URL, or the origin signed in at). There is no sign-out here: `plannotator logout` also unties
+ * the Inbox relay and drops paired phones, so it stays the person's own command.
  */
 import { createHash } from "node:crypto";
 import { createPlannotatorAccount, plainText } from "@plannotator/server/plannotator-account";
@@ -63,7 +64,6 @@ export async function runPlanCommand(argv: string[], deps: PlanCommandDeps): Pro
     return 1;
   }
   if (action === "sign_in") return runAccountCommand("login", ["--no-browser"], deps);
-  if (action === "sign_out") return runAccountCommand("logout", [], deps);
   const params = PLAN_TOOLS[action];
   if (!params) {
     err(`Unknown action: ${first}. Run 'plannotator plan --help'.`);
@@ -192,7 +192,7 @@ export async function runPlanCommand(argv: string[], deps: PlanCommandDeps): Pro
   } else if (action === "put_file" && args.content !== undefined) {
     const bytes = typeof args.content === "string" ? new TextEncoder().encode(args.content) : (args.content as Uint8Array);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    answer = await request("PUT", `/v1/files/${sha256}`, { "content-type": Bun.file(String(args.path ?? "")).type }, new Blob([bytes as Uint8Array<ArrayBuffer>]));
+    answer = await request("PUT", `/v1/files/${sha256}${team ? `?team=${encodeURIComponent(team)}` : ""}`, { "content-type": Bun.file(String(args.path ?? "")).type }, new Blob([bytes as Uint8Array<ArrayBuffer>]));
     const { content: _content, ...attached } = args;
     if (answer.ok) answer = await callTool(action, { ...attached, sha256, size: bytes.byteLength });
   } else {
