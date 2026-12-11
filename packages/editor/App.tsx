@@ -535,6 +535,9 @@ type DocumentHistoryAction =
 const itemId = (item: { id: string }): string => item.id;
 
 
+/** How long the first Edit's scroll restore waits for an editor that loads on first use (the share portal). */
+const EDITOR_ARRIVAL_WAIT_MS = 15_000;
+
 /** Hint shown following the cursor while hovering a sidebar/panel resize handle. */
 const RESIZE_HANDLE_TOOLTIP = 'Click to close · Drag to resize';
 
@@ -3476,7 +3479,25 @@ const App: React.FC = () => {
       if (editorScroller) editorScroller.scrollTop = target;
     };
     apply();
-    const frame = requestAnimationFrame(apply);
+    // In the share portal the editor loads on its first use (./lazyParts):
+    // until it has replaced the text standing in for it there is no handle,
+    // and that replacement clamps the scroll to the top again. Wait for the
+    // handle, then write once more and again after CodeMirror has measured.
+    // Every other app mounts the editor in this commit: one frame, as before.
+    const waitUntil = Date.now() + EDITOR_ARRIVAL_WAIT_MS;
+    let waited = false;
+    let frame = requestAnimationFrame(function settle() {
+      if (isEditingMarkdown && !markdownEditorHandleRef.current && Date.now() < waitUntil) {
+        waited = true;
+        frame = requestAnimationFrame(settle);
+        return;
+      }
+      apply();
+      if (waited) {
+        waited = false;
+        frame = requestAnimationFrame(apply);
+      }
+    });
     return () => cancelAnimationFrame(frame);
   }, [isEditingMarkdown, usesDocumentScroll]);
 

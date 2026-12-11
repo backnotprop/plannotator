@@ -172,7 +172,7 @@ describe('CI tiers', () => {
 
   describe('test.yml: light on a PR and a push, everything on a heavy run', () => {
     const wf = workflow('test.yml');
-    const HEAVY_JOBS = ['site', 'opencode-v2', 'claude-code-mod', 'guides-show'];
+    const HEAVY_JOBS = ['site', 'opencode-v2', 'claude-code-mod', 'guides-show', 'portal-budget'];
     const picker = wf.jobs.plan!.steps!.find((step) => step.run?.includes('ci-affected.ts plan'))!;
 
     test('the heavy jobs run only on a heavy run; Checks, unit and DOM run on every tier; the plan knows the tier', () => {
