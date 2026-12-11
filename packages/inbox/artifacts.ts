@@ -138,11 +138,14 @@ export function threadArtifacts(
   messages: readonly InboxMessageWire[],
   attachments: readonly InboxAttachmentState[],
   inlineImages: readonly InboxAttachmentState[] = [],
+  /** A message's author as its thread names it ("Claude Code 2"; thread/authorNames.tsx), else null: the agent. */
+  nameOf: (message: InboxMessageWire) => string | null = () => null,
 ): Artifact[] {
   const out: Artifact[] = [];
   const placed = new Set<string>();
   for (const message of messages) {
-    const origin = () => originOf(message);
+    const named = nameOf(message);
+    const origin = () => (named === null ? originOf(message) : { ...originOf(message), sender: named });
     const files: FileArtifact[] = [];
     for (const image of inlineImages) {
       if (image.message_id !== message.id || placed.has(image.id)) continue;

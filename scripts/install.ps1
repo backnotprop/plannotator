@@ -909,13 +909,26 @@ Get-ChildItem -Path $installDir -Filter "plannotator.exe.old*" -File -ErrorActio
     Where-Object { $_.Name -match '^plannotator\.exe\.old(-[0-9a-f]{32})?$' } |
     ForEach-Object { Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue }
 $asideExe = $null
+$asideFailed = $false
 if (Test-Path $targetExe) {
     $asideExe = "$targetExe.old"
     if (Test-Path $asideExe) { $asideExe = "$targetExe.old-$([System.Guid]::NewGuid().ToString('N'))" }
-    try {
-        Move-Item -Force $targetExe $asideExe -ErrorAction Stop
-    } catch {
-        $asideExe = $null
+    # Another program (antivirus, an indexer) can hold the exe for a moment and
+    # make the rename fail: retry with a short backoff, about 2 s in all, the
+    # same as the app's own config writes.
+    $asideDelaysMs = @(10, 20, 40, 80, 160, 320, 500, 500, 500)
+    for ($asideTry = 0; ; $asideTry++) {
+        try {
+            Move-Item -Force $targetExe $asideExe -ErrorAction Stop
+            break
+        } catch {
+            if ($asideTry -ge $asideDelaysMs.Count) {
+                $asideExe = $null
+                $asideFailed = $true
+                break
+            }
+            Start-Sleep -Milliseconds $asideDelaysMs[$asideTry]
+        }
     }
 }
 try {
@@ -925,6 +938,9 @@ try {
         Move-Item -Force $asideExe $targetExe -ErrorAction SilentlyContinue
     }
     Remove-Item -Force $tmpFile -ErrorAction SilentlyContinue
+    if ($asideFailed) {
+        throw "Could not replace $targetExe ($($_.Exception.Message)). Close other Plannotator windows or wait a moment and run the update again."
+    }
     throw
 }
 if ($asideExe) { Remove-Item -Force $asideExe -ErrorAction SilentlyContinue }

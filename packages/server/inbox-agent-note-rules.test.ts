@@ -82,8 +82,8 @@ describe("the block", () => {
       expect(inboxNoteBlockWith(null)).toBe(INBOX_NOTE_BLOCK);
       expect(inboxNoteBodyWith(null)).toBe(INBOX_NOTE_BODY);
     }
-    // v9's hash as released (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is the one on disks today.
-    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("3aba949e3648565d268e8c0f9e4b988762db69ec9cebf9ce89de437c7b895c4d");
+    // v10's hash (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is today's block.
+    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("9fd4b1fd0e71d047ddcdac3673cf645e0ef8744f533821df439e6fe9de71c8cb");
     mkdirSync(file(".codex"), { recursive: true });
     expect(addInboxNote("codex", dataDir, e, undefined, { config: {} }).ok).toBe(true);
     expect(read(CODEX_FILE())).toBe(`${INBOX_NOTE_BLOCK}\n`);
@@ -345,10 +345,10 @@ describe("rules change: the notes follow", () => {
   });
 
   test("a block a newer Plannotator wrote is never rewritten by this one", () => {
-    const newer = inboxNoteBlockWith(RULES).replace("start v9", "start v10");
+    const newer = inboxNoteBlockWith(RULES).replace("start v10", "start v11");
     write(CODEX_FILE(), `${newer}\n`);
     mkdirSync(join(dataDir, "inbox"), { recursive: true });
-    writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: true, version: 10, block_sha256: sha(newer), at: "2026-12-01T00:00:00.000Z" } } }));
+    writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: true, version: 11, block_sha256: sha(newer), at: "2026-12-01T00:00:00.000Z" } } }));
     expect(refreshInboxNotes(dataDir, e, { config: shared(OTHER) }).map((r) => r.result)).toEqual(["edited"]);
     expect(read(CODEX_FILE())).toBe(`${newer}\n`);
   });

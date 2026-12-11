@@ -535,6 +535,9 @@ type DocumentHistoryAction =
 const itemId = (item: { id: string }): string => item.id;
 
 
+/** How long the first Edit's scroll restore waits for an editor that loads on first use (the share portal). */
+const EDITOR_ARRIVAL_WAIT_MS = 15_000;
+
 /** Hint shown following the cursor while hovering a sidebar/panel resize handle. */
 const RESIZE_HANDLE_TOOLTIP = 'Click to close · Drag to resize';
 
@@ -973,6 +976,10 @@ const App: React.FC = () => {
   const isMobile = useIsMobile();
   const isBelowAgentTerminalBreakpoint = useIsMobile(AGENT_TERMINAL_LG_BREAKPOINT);
   const isCompactTouchLayout = useCompactTouchLayout();
+  // The desktop rail is `lg`-only (SidebarContainer), so a narrow window with
+  // a mouse has no rail. The compact navigator (Contents, Files, ...) stands in
+  // there, opened from the collapsed tab flags; the rest stays the desktop shell.
+  const usesCompactNavigator = isCompactTouchLayout || isBelowAgentTerminalBreakpoint;
   const usesDocumentScroll = isCompactTouchLayout;
   const effectiveEditorMode: EditorMode = isCompactTouchLayout ? 'selection' : editorMode;
   const effectiveInputMethod = isCompactTouchLayout ? compactInputMethod : inputMethod;
@@ -982,7 +989,7 @@ const App: React.FC = () => {
   const navigationScrollPositions = useRef(new Map<string, number>());
   const [compactPendingFilePath, setCompactPendingFilePath] = useState<string | null>(null);
   const compactPendingFileRef = useRef<string | null>(null);
-  const isCompactNavigatorOpen = isCompactTouchLayout && compactPlanSurface.type === 'navigator';
+  const isCompactNavigatorOpen = usesCompactNavigator && compactPlanSurface.type === 'navigator';
   const isCompactFilesSurfaceOpen =
     isCompactNavigatorOpen && compactPlanSurface.type === 'navigator' && compactPlanSurface.tab === 'files';
   const isCompactContentsSurfaceOpen =
@@ -995,7 +1002,7 @@ const App: React.FC = () => {
     selector: navigatorSelector,
     onClose: () => closeCompactNavigator(),
   });
-  const navigatorPresence = usePanelPresence(isCompactNavigatorOpen, isCompactTouchLayout);
+  const navigatorPresence = usePanelPresence(isCompactNavigatorOpen, usesCompactNavigator);
   const annotationsPresence = usePanelPresence(isCompactAnnotationsOpen, isCompactTouchLayout);
   const aiPresence = usePanelPresence(isCompactAIOpen, isCompactTouchLayout);
   usePanelScrollLock(isCompactTouchLayout && (
@@ -1038,14 +1045,16 @@ const App: React.FC = () => {
   // transient foreground surface and reveals the incumbent desktop layout.
   useEffect(() => {
     if (isCompactTouchLayout) return;
+    // Keep the session-only compact method ready to inherit the latest
+    // explicit desktop choice without letting compact changes write it back.
+    setCompactInputMethod(inputMethod);
+    // A narrow desktop window keeps its open navigator.
+    if (usesCompactNavigator) return;
     setCompactPlanSurface(COMPACT_PLAN_ARTIFACT);
     compactPlanSurfaceTriggerRef.current = null;
     compactPendingFileRef.current = null;
     setCompactPendingFilePath(null);
-    // Keep the session-only compact method ready to inherit the latest
-    // explicit desktop choice without letting compact changes write it back.
-    setCompactInputMethod(inputMethod);
-  }, [inputMethod, isCompactTouchLayout]);
+  }, [inputMethod, isCompactTouchLayout, usesCompactNavigator]);
   const viewerRef = useRef<ViewerHandle>(null);
   const historyContext = [
     annotateSource ?? 'plan',
@@ -1229,7 +1238,7 @@ const App: React.FC = () => {
   }, [wideModeType, sidebar.close, sidebar.open]);
 
   const openSidebarTab = useCallback((tab: SidebarTab) => {
-    if (isCompactTouchLayout) {
+    if (usesCompactNavigator) {
       setCompactNavigatorTab(tab);
       setCompactPlanSurface(openCompactPlanNavigator(tab));
       return;
@@ -1239,10 +1248,10 @@ const App: React.FC = () => {
       return;
     }
     sidebar.open(tab);
-  }, [exitWideMode, isCompactTouchLayout, wideModeType, sidebar.open]);
+  }, [exitWideMode, usesCompactNavigator, wideModeType, sidebar.open]);
 
   const toggleSidebarTab = useCallback((tab: SidebarTab) => {
-    if (isCompactTouchLayout) {
+    if (usesCompactNavigator) {
       setCompactNavigatorTab(tab);
       setCompactPlanSurface((surface) => toggleCompactPlanNavigator(surface, tab));
       return;
@@ -1252,7 +1261,7 @@ const App: React.FC = () => {
       return;
     }
     sidebar.toggleTab(tab);
-  }, [exitWideMode, isCompactTouchLayout, wideModeType, sidebar.toggleTab]);
+  }, [exitWideMode, usesCompactNavigator, wideModeType, sidebar.toggleTab]);
 
   const closeCompactNavigator = useCallback((restoreFocus = true) => {
     setCompactPlanSurface(COMPACT_PLAN_ARTIFACT);
@@ -1504,12 +1513,12 @@ const App: React.FC = () => {
     // Compact navigation is a foreground task instead: selecting a destination
     // closes it, and the later async document activation must not resurrect it.
     open: (tab?: SidebarTab) => {
-      if (isCompactTouchLayout) return;
+      if (usesCompactNavigator) return;
       openSidebarTab(tab ?? 'toc');
     },
     toggleTab: toggleSidebarTab,
   }), [
-    isCompactTouchLayout,
+    usesCompactNavigator,
     openSidebarTab,
     sidebar.activeTab,
     sidebar.close,
@@ -2432,7 +2441,7 @@ const App: React.FC = () => {
     const filePaths = new Set(allAnnotationCounts.keys());
     if (filePaths.size === 0) return;
     // Open sidebar to the files tab so the flash is visible
-    if (isCompactTouchLayout
+    if (usesCompactNavigator
       ? !isCompactFilesSurfaceOpen
       : (!sidebar.isOpen || sidebar.activeTab !== 'files')) {
       openSidebarTab('files');
@@ -2445,7 +2454,7 @@ const App: React.FC = () => {
       setHighlightedFiles(filePaths);
       flashTimerRef.current = setTimeout(() => setHighlightedFiles(undefined), 1200);
     });
-  }, [allAnnotationCounts, isCompactFilesSurfaceOpen, isCompactTouchLayout, openSidebarTab, sidebar]);
+  }, [allAnnotationCounts, isCompactFilesSurfaceOpen, usesCompactNavigator, openSidebarTab, sidebar]);
 
   // Context-aware back label for linked doc navigation
   const backLabel = bundleBackPath ? annotateBundleBaseName(bundleBackPath)
@@ -3470,7 +3479,25 @@ const App: React.FC = () => {
       if (editorScroller) editorScroller.scrollTop = target;
     };
     apply();
-    const frame = requestAnimationFrame(apply);
+    // In the share portal the editor loads on its first use (./lazyParts):
+    // until it has replaced the text standing in for it there is no handle,
+    // and that replacement clamps the scroll to the top again. Wait for the
+    // handle, then write once more and again after CodeMirror has measured.
+    // Every other app mounts the editor in this commit: one frame, as before.
+    const waitUntil = Date.now() + EDITOR_ARRIVAL_WAIT_MS;
+    let waited = false;
+    let frame = requestAnimationFrame(function settle() {
+      if (isEditingMarkdown && !markdownEditorHandleRef.current && Date.now() < waitUntil) {
+        waited = true;
+        frame = requestAnimationFrame(settle);
+        return;
+      }
+      apply();
+      if (waited) {
+        waited = false;
+        frame = requestAnimationFrame(apply);
+      }
+    });
     return () => cancelAnimationFrame(frame);
   }, [isEditingMarkdown, usesDocumentScroll]);
 
@@ -7227,7 +7254,8 @@ const App: React.FC = () => {
   const canShowCollapsedSidebarTabs =
     !isCompactTouchLayout &&
     wideModeType === null &&
-    !sidebar.isOpen &&
+    // Below `lg` the rail never shows, so its flags are the way in.
+    (!sidebar.isOpen || isBelowAgentTerminalBreakpoint) &&
     !goalSetupMode &&
     !(isHtmlSurface && htmlToolsHidden);
   // Beside a left-docked Agent TUI the rail sits 2px off the terminal's edge
@@ -7419,7 +7447,7 @@ const App: React.FC = () => {
   }, [closeCompactNavigator, compactNavigatorAvailable, isCompactNavigatorOpen]);
 
   const handleNavigatorTabChange = (tab: SidebarTab) => {
-    if (isCompactTouchLayout) openSidebarTab(tab);
+    if (usesCompactNavigator) openSidebarTab(tab);
     else toggleSidebarTab(tab);
     if (tab === 'archive' && !archive.archiveMode) archive.fetchPlans();
   };
@@ -7437,7 +7465,7 @@ const App: React.FC = () => {
       toast('Finish editing first', { description: 'Use "Done editing" before opening non-editable files.' });
       return;
     }
-    if (!isCompactTouchLayout) {
+    if (!usesCompactNavigator) {
       void handleFileBrowserSelect(...args);
       return;
     }
@@ -7465,17 +7493,17 @@ const App: React.FC = () => {
       return;
     }
     archive.select(...args);
-    if (isCompactTouchLayout) closeCompactNavigator();
+    if (usesCompactNavigator) closeCompactNavigator();
   };
 
   const handleNavigatorMessageSelect = (messageId: string) => {
     handleSelectMessage(messageId);
-    if (isCompactTouchLayout) closeCompactNavigator();
+    if (usesCompactNavigator) closeCompactNavigator();
   };
 
   const handleNavigatorDiffActivate = () => {
     handleActivatePlanDiff();
-    if (isCompactTouchLayout && !isEditingMarkdown) closeCompactNavigator();
+    if (usesCompactNavigator && !isEditingMarkdown) closeCompactNavigator();
   };
 
   const renderPlanSidebar = (presentation: 'desktop' | 'overlay') => {
@@ -7909,7 +7937,7 @@ const App: React.FC = () => {
               onToggleAgentTerminal={toggleAgentTerminal}
               hasMessageAnnotations={activeMessageAnnotationCounts.size > 0}
               hasFileAnnotations={hasFileAnnotations}
-              className={`hidden lg:flex absolute left-0 top-0 ${isLeftAgentTerminalVisible ? 'z-[56]' : 'z-20'}`}
+              className={`flex absolute left-0 top-0 ${isLeftAgentTerminalVisible ? 'z-[56]' : 'z-20'}`}
               style={collapsedSidebarTabsStyle}
             />
           )}
@@ -8026,6 +8054,7 @@ const App: React.FC = () => {
                     repoInfo={repoInfo}
                     baseVersionLabel={planDiff.diffBaseVersion != null ? `v${planDiff.diffBaseVersion}` : undefined}
                     baseVersion={planDiff.diffBaseVersion ?? undefined}
+                    vscodeDiffPath={activeDocFilepath}
                     maxWidth={planMaxWidth}
                     annotations={diffAnnotations}
                     onAddAnnotation={handleAddAnnotation}
@@ -8040,7 +8069,7 @@ const App: React.FC = () => {
               {/* Folder annotation empty state — shown before user picks a file */}
               {annotateSource === 'folder' && !markdown && !linkedDocHook.isActive && !goalSetupMode && (
                 <FolderAnnotationEmptyState
-                  compactTouchLayout={isCompactTouchLayout}
+                  compactTouchLayout={usesCompactNavigator}
                   onChooseFile={() => openSidebarTab('files')}
                 />
               )}

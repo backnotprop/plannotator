@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/core",
-  "version": "0.25.41",
+  "version": "0.25.43",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -122,6 +122,8 @@
     "./inbox-skills-compose": "./inbox-skills-compose.ts",
     "./skill-references-render": "./skill-references-render.ts",
     "./inbox-pull-handoff": "./inbox-pull-handoff.ts",
+    "./inbox-plan-block": "./inbox-plan-block.ts",
+    "./inbox-plan-decisions": "./inbox-plan-decisions.ts",
     "./picture-it-skill": "./picture-it-skill.ts",
     "./picture-it-page": "./picture-it-page.ts",
     "./inbox-reply-draft": "./inbox-reply-draft.ts",

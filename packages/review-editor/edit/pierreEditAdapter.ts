@@ -19,6 +19,7 @@
  *   are re-derived structurally from the `Editor` class type.
  */
 import type { CodeAnnotation } from '@plannotator/ui/types';
+import { hasSuggestion } from '@plannotator/ui/utils/suggestionRemoval';
 
 type EditModule = typeof import('@pierre/diffs/edit');
 
@@ -97,7 +98,7 @@ export function buildEditorMarkers(annotations: CodeAnnotation[], filePath: stri
   const markers: PierreEditorMarker[] = [];
   for (const ann of annotations) {
     if (ann.filePath !== filePath || (ann.scope ?? 'line') !== 'line' || ann.side !== 'new') continue;
-    const message = ann.text || (ann.suggestedCode ? 'Suggested change' : 'Comment');
+    const message = ann.text || (hasSuggestion(ann) ? 'Suggested change' : 'Comment');
     const startLine = Math.max(0, ann.lineStart - 1);
     markers.push({
       start: { line: startLine, character: 0 },

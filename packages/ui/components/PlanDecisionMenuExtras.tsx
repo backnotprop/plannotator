@@ -37,8 +37,8 @@ const RadioRow: React.FC<{
     onClick={onSelect}
     data-agent-switch-option="true"
     className={cn(
-      'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors outline-none focus-visible:bg-muted',
-      checked ? 'bg-primary/10 font-medium text-primary' : 'text-popover-foreground hover:bg-muted',
+      'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors outline-none focus-visible:bg-foreground/8',
+      checked ? 'bg-primary/10 font-medium text-primary' : 'text-popover-foreground hover:bg-foreground/8',
     )}
   >
     <span className="w-3.5 flex-shrink-0">{checked && <Check className="size-3.5" aria-hidden="true" />}</span>

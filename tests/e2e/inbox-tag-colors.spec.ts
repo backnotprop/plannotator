@@ -96,6 +96,12 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
+  // Headless Chromium blocks notifications, so the Inbox draws its "blocks notifications" line above the list. It
+  // waits for the load's one-time offers to settle and can arrive at any moment, pushing every row down about 124 px
+  // under a pointer at rest: a hover then leaves the row (the tag comes back), a click lands beside it (no thread
+  // opens). Dismissed up front, as a person who pressed Hide: nothing arrives above the list during a pointer action.
+  const dismissed = await fetch(new URL('/api/inbox/settings', started.stdout.trim()), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
+  expect(dismissed.ok, `dismiss the notification line: ${dismissed.status}`).toBe(true);
   const project = scratchProject(join(root, 'src'), 'web-app');
   const claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   const calm = await claude.send({ project_path: project, subject: 'Token rotation', body: 'Keys rotate every 30 days now.' });
@@ -234,13 +240,14 @@ test('beside an open thread, a tagged row’s hover buttons cut no word: the tag
   const { page, threads } = world;
   await page.emulateMedia({ colorScheme: 'light' });
   await rowButton(page, threads.calm).click();
+  // The thread is open beside the list (its row is the current one), so the list is the narrow column.
+  await expect(rowButton(page, threads.calm)).toHaveAttribute('aria-current', 'true');
   const row = rowButton(page, threads.vivid);
   // Three lines beside the thread: the tag's name sits on line 1, just before the time.
   const tag = row.locator('.ib-l1 > .ib-rtag');
   await expect(tag).toHaveText('Onboarding');
-  // Where the tag sits in its row, and the row in its group, never on the page: headless Chromium's "blocks
-  // notifications" line can arrive above the list at any moment (it waits for the load's one-time offers to settle)
-  // and push every row down about 124 px. A hover moving anything still changes these.
+  await expect(row.locator('.ib-l1 > .ib-rtag + .ib-t')).toBeVisible();
+  // Where the tag sits in its row, and the row in its group, never on the page. A hover moving anything changes these.
   const place = () =>
     page.evaluate((id) => {
       const rw = document.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`)!;
@@ -268,6 +275,8 @@ test('beside an open thread, a tagged row’s hover buttons cut no word: the tag
       .map((el) => el.className);
   }, threads.vivid);
   expect(cut, 'line 1 pieces drawn under the buttons').toEqual([]);
+  // Still under the pointer (nothing above the list moved it away), and its tag gone whole.
+  expect(await page.evaluate((id) => document.querySelector(`.ib-lbody [data-row="${id}"]`)!.matches(':hover'), threads.vivid), 'the pointer is still on the row').toBe(true);
   await expect(tag).toHaveCSS('opacity', '0');
   // Nothing moved, and the row still says its tag.
   expect(await place()).toEqual(before);

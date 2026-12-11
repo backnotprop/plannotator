@@ -22,6 +22,7 @@ import { gridAskedByCoordinator } from '../grid/gridOn';
 import { CoordinatorList } from './CoordinatorList';
 import { CoordinatorUnder } from './CoordinatorChat';
 import { CoordinatorFace, CoordinatorHead, CoordinatorPresence, coordinatorName, useChatAgent } from './CoordinatorPresence';
+import { chatAgentHost } from './CoordinatorStillFace';
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
@@ -124,7 +125,7 @@ export function CoordinatorSide({ coordinator, thread, phone, open }: Coordinato
   // This pane moved to another thread (or the chat is a coordinator's no more): its page closes. Another pane's thread leaves it.
   useEffect(() => () => closeCoordinatorPage(chat), [chat]);
   const root = thread.messages[0];
-  const agent = root?.launch?.agent ?? null;
+  const agent = chatAgentHost(coordinator, root);
   const name = coordinatorName(coordinator, thread);
   if (pageOpen) return <CoordinatorPage coordinator={coordinator} name={name} agent={agent} lines={lines} onOpen={open} />;
   return phone ? null : <CoordinatorList coordinator={coordinator} lines={lines} onOpen={open} face={coordinatorFaceOf(thread)} />;

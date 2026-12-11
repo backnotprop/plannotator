@@ -1421,6 +1421,13 @@ describe("experimental features", () => {
     expect(parseExperimentalEnv("grid", { PLANNOTATOR_EXPERIMENTAL: "" })).toBeUndefined();
   });
 
+  test("the Inbox assistant is off by default; its Settings switch saves experimental.assistant, and PLANNOTATOR_EXPERIMENTAL still overrides it both ways", () => {
+    expect(resolveExperimental({}, "assistant", {})).toBe(false);
+    expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", {})).toBe(true);
+    expect(resolveExperimental({ experimental: { assistant: false } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "assistant" })).toBe(true);
+    expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "-assistant" })).toBe(false);
+  });
+
   test("the thread pane (Work and decisions) is off by default: named thread-pane in the env var, saved as experimental.threadPane", () => {
     expect(resolveExperimental({}, "thread-pane", {})).toBe(false);
     expect(resolveExperimental({ experimental: { threadPane: true } }, "thread-pane", {})).toBe(true);

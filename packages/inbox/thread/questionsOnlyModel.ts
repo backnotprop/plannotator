@@ -12,6 +12,7 @@
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { OpenActionItem, OpenQuestion } from '../openQuestions';
+import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 
 /** One message's cards in one part of the view: its questions (keys, in its order), then its action items. */
 export interface QuestionsOnlyGroup {
@@ -31,7 +32,8 @@ export interface QuestionsOnlyModel {
 
 /** Whether a thread holds anything the view would draw (the switch is offered only then). */
 export function threadHasQuestions(messages: readonly InboxMessageWire[]): boolean {
-  return messages.some((m) => m.author.kind === 'agent' && ((m.questions?.length ?? 0) > 0 || (m.actions?.length ?? 0) > 0));
+  // A plan to start (plan/PlanWaiting.tsx) waits on the person as a question does.
+  return messages.some((m) => m.author.kind === 'agent' && ((m.questions?.length ?? 0) > 0 || (m.actions?.length ?? 0) > 0 || (/:::\s*plan/i.test(m.body) && hasPlanBlock(m.body))));
 }
 
 function grouped(messages: readonly InboxMessageWire[], ids: ReadonlySet<string>, kindOf: ReadonlyMap<string, 'question' | 'action'>): QuestionsOnlyGroup[] {

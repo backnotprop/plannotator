@@ -30,7 +30,12 @@ export type CoordinatorNotRunningWhy =
   /** The Inbox could not write the note that starts it, or the note was never taken: the window offers Restart. */
   | "not_woken"
   /** It ended again after each of its last `COORDINATOR_WAKE_CAP` wakes with no word from the person: not woken until they Restart it or write there. */
-  | "keeps_ending";
+  | "keeps_ending"
+  /**
+   * Its agent is one the Inbox did not launch (a session already running, an agent's own thread) and it ended: the
+   * Inbox cannot start it, so nothing to press. The same session back (reconnected), the coordinator carries on.
+   */
+  | "agent_ended";
 
 /** Wakes in a row, each ended again with no word from the person in its chat, after which the Inbox stops waking it. */
 export const COORDINATOR_WAKE_CAP = 6;
@@ -77,7 +82,8 @@ export type CoordinatorWakeStep =
  * Never a wake on news it was told: what a wake delivered is `told`, so it is not urgent again.
  */
 export function coordinatorWakeStep(input: {
-  chat: ReturnType<typeof coordinatorChatWake>;
+  /** `agent_ended`: its agent is not one the Inbox launched, and it is not live (no note can start it). */
+  chat: ReturnType<typeof coordinatorChatWake> | "agent_ended";
   run: Pick<InboxRun, "cause" | "agent" | "state" | "no_retry" | "turn_error"> | null;
   urgent: readonly string[];
   due: number;
@@ -100,7 +106,7 @@ export function coordinatorWakeStep(input: {
     forget: false,
   });
   const notWoken = coordinatorNotWokenWhy(run);
-  if (chat === "stopped_by_you" || chat === "missing" || chat === "cannot") {
+  if (chat === "stopped_by_you" || chat === "missing" || chat === "cannot" || chat === "agent_ended") {
     if (input.urgent.length === 0 && input.due === 0 && !pendingWake) return { wake: false, not_running: null, forget: !!woke };
     return say(chat);
   }
@@ -130,13 +136,13 @@ export function coordinatorWakeUrgent(state: string, run: Pick<InboxRun, "stoppe
  * again), `stopped_by_you` (the person's Stop, or their Cancel of its clone), `missing` (its CLI is gone), `running`
  * (starting or at work: nothing to do), `unknown` (no line: it rests, or the Inbox runs none there; never woken).
  */
-export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_person" | "no_retry" | "rex" | "turn_error"> | null): "wake" | "stopped_by_you" | "missing" | "cannot" | "running" | "unknown" {
+export function coordinatorChatWake(run: Pick<InboxRun, "state" | "stopped_by_person" | "no_retry" | "rex" | "turn_error" | "held"> | null): "wake" | "stopped_by_you" | "missing" | "cannot" | "running" | "unknown" {
   if (!run) return "unknown";
   switch (run.state) {
     case "stopped":
       if (run.stopped_by_person) return "stopped_by_you";
-      // In Rex, a process may still run it: the launch engine holds any start until it is gone.
-      return run.rex?.held ? "running" : "wake";
+      // A process may still run it: the launch engine holds any start until it is gone.
+      return run.rex?.held || run.held ? "running" : "wake";
     case "clone_cancelled":
       return "stopped_by_you";
     case "failed":

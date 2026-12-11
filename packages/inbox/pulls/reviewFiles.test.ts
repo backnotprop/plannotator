@@ -10,11 +10,13 @@ describe('reviewFiles', () => {
     const { files, loose, tree } = reviewFiles(COLLIDING_PATHS_DIFF);
     expect(files.length).toBe(parsed.length);
     expect(files.map((file) => file.path).sort()).toEqual(parsed.map((file) => file.path).sort());
-    expect(loose.map((file) => file.path).sort()).toEqual(['a-link', 'docs/guide/intro.md', 'docs/index.md']);
+    // One row per path: `docs` is the folder row now, so the deleted `docs` file and the second half of `a-link` are
+    // the files the tree could not place. They stay in the review, after the tree.
+    expect(loose.map((file) => file.path).sort()).toEqual(['a-link', 'docs']);
     expect(files.slice(-loose.length)).toEqual(loose);
     // The folder comes first in the tree, though git has the root files ahead of it.
-    expect(tree[0]).toMatchObject({ type: 'folder', path: 'src' });
-    expect(files[0]!.path.startsWith('src/')).toBe(true);
+    expect(tree[0]).toMatchObject({ type: 'folder', path: 'docs' });
+    expect(files[0]!.path.startsWith('docs/')).toBe(true);
     expect(parsed[0]!.path).toBe('README.md');
   });
 

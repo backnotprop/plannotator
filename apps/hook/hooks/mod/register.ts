@@ -170,7 +170,7 @@ import { isAbsolutePath } from './paths'
 import { PLAN_TOOL } from './plan'
 import { pickShell, useShell, type ModShell } from './shell'
 import { disposesOnSessionEnd, healAction, MOD_HEAL_EVERY_MS } from './self-heal'
-import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT, RUN_MATCHER } from './early-run'
+import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT } from './early-run'
 import { folderRealPath } from './folder-stat'
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
 import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
@@ -190,6 +190,22 @@ function hexOf(bytes: Uint8Array): string {
   return out
 }
 
+/** Folders seen there (the data dir and its own folders are not removed while the mod runs). */
+const foldersThere = new Set<string>()
+/**
+ * The cwd for one of the mod's own scripts that needs none of its own: `folder` once it exists, else none (the engine's
+ * default, the session's working folder). Never left to that folder when another is known: the agent may have `cd`'d
+ * into a worktree that was removed since, and a process cannot start in a folder that is gone.
+ */
+async function cwdIn($: Engine, folder: string | null): Promise<{ cwd?: string }> {
+  if (!folder) return {}
+  if (!foldersThere.has(folder)) {
+    if (!(await Promise.resolve($.fs.exists(folder)).catch(() => false))) return {}
+    foldersThere.add(folder)
+  }
+  return { cwd: folder }
+}
+
 /** Debug lines waiting to be appended; at most this many are kept while an append runs. */
 const DEBUG_PENDING_MAX = 500
 let debugPending: { at: string; text: string }[] = []
@@ -202,10 +218,10 @@ let debugTag: string | null = null
  * when the answers differ or there is none (Git Bash).
  */
 let debugPid: Promise<string> | null = null
-function debugPidOf($: Engine): Promise<string> {
+function debugPidOf($: Engine, folder: string | null): Promise<string> {
   debugPid ??= (async () => {
     const ask = async () => {
-      const result = await $.process.run(hostPidArgv(), { timeoutMs: 5_000 }).catch(() => null)
+      const result = await $.process.run(hostPidArgv(), { ...(await cwdIn($, folder)), timeoutMs: 5_000 }).catch(() => null)
       const text = result && result.exitCode === 0 ? String(result.stdout).trim() : ''
       return /^\d+$/.test(text) && text !== '1' ? text : null
     }
@@ -275,13 +291,14 @@ async function readContextPercent($: Engine): Promise<number | null> {
   return typeof percent === 'number' && Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : null
 }
 
-/** Every closure over `$` the logic uses. `debugPath` set: lines go to that file. */
-function hostOf($: Engine, debugPath: string | null): Host {
+/** Every closure over `$` the logic uses. `debugPath` set: lines go to that file. `dataDir`: the cwd of its waits. */
+function hostOf($: Engine, debugPath: string | null, dataDir: string | null = null): Host {
+  const debugFolder = debugPath ? debugPath.replace(/[\\/][^\\/]*$/, '') : null
   return {
     now: () => $.clock.now(),
     sleep: (ms, signal) => $.clock.sleep(ms, signal ? { signal } : undefined),
     waitForAny: async (paths, timeoutMs) => {
-      await $.process.run(waitArgv(paths, timeoutMs), { timeoutMs: timeoutMs + 5_000 }).catch(() => undefined)
+      await $.process.run(waitArgv(paths, timeoutMs), { ...(await cwdIn($, dataDir)), timeoutMs: timeoutMs + 5_000 }).catch(() => undefined)
     },
     every: (ms, fn) => $.clock.every(ms, fn),
     run: (argv, init) => $.process.run(argv, init),
@@ -361,11 +378,12 @@ function hostOf($: Engine, debugPath: string | null): Host {
       debugAppending = true
       void (async () => {
         try {
-          const tag = `[${debugTag} pid ${await debugPidOf($).catch(() => '?')}]`
+          const tag = `[${debugTag} pid ${await debugPidOf($, debugFolder).catch(() => '?')}]`
           while (debugPending.length > 0) {
             const batch = debugPending.map(({ at, text }) => `${at} ${tag} ${text}`)
             debugPending = []
-            await $.process.run(debugAppendArgv(debugPath), { stdin: `${batch.join('\n')}\n`, timeoutMs: 5_000 }).catch(() => undefined)
+            const cwd = await cwdIn($, debugFolder)
+            await $.process.run(debugAppendArgv(debugPath), { ...cwd, stdin: `${batch.join('\n')}\n`, timeoutMs: 5_000 }).catch(() => undefined)
           }
         } finally {
           debugAppending = false
@@ -773,7 +791,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
     await $.env.set('PLANNOTATOR_SESSION_TAG', settings.t3Thread ? `t3:${settings.t3Thread}` : `claude-code:${sessionId}`)
     // The switch's marker follows the session id (`/clear`, a resume): a binary honors a marked `0` only in its session's hook.
     if (settings.planSwitch === 'set') await Promise.resolve($.env.set('PLANNOTATOR_PLAN_REVIEW_SET_BY', `claude-code:${sessionId}`)).catch(() => undefined)
-    const host = hostOf($, settings.debugPath)
+    const host = hostOf($, settings.debugPath, settings.dataDir)
     // Auto reload off (`autoReload`): a host that cannot run the reload never reloads itself.
     if (!settings.autoReload) delete host.runReload
     // Inbox slash commands off (`inboxCommands`): the person's words go in as words.
@@ -1038,11 +1056,11 @@ async function pickShellOf($: Engine, dataDir: string): Promise<ModShell | null>
       writePin: async (shell) => {
         if (!(await $.fs.exists(sessionDir))) {
           useShell(shell)
-          await $.process.run(privateDirArgv(sessionDir), { timeoutMs: 5_000 })
+          await $.process.run(privateDirArgv(sessionDir), { ...(await cwdIn($, dataDir)), timeoutMs: 5_000 })
         }
         await $.fs.write(pinPath, `${shell.name}\n`)
       },
-      run: (argv) => $.process.run(argv, { timeoutMs: 5_000 }),
+      run: async (argv) => $.process.run(argv, { ...(await cwdIn($, dataDir)), timeoutMs: 5_000 }),
     },
   )
 }
@@ -1230,7 +1248,7 @@ async function registerTool($: Engine): Promise<void> {
  * with the mod (the first call starts the Inbox).
  */
 async function registerInboxTool($: Engine, settings: Allowed): Promise<void> {
-  const host = hostOf($, settings.debugPath)
+  const host = hostOf($, settings.debugPath, settings.dataDir)
   // The reminder speaks only for an Inbox that has run here; the tool is there either way.
   inboxRanHere = await host.exists(inboxRegistryPathOf(settings.dataDir)).catch(() => false)
   const tools = await discoverInboxTools(host, settings.dataDir).catch(() => INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool })))
@@ -1301,13 +1319,13 @@ function heldUntilAllowed($: Engine, e: any, answer: { deny: string } | object):
 
 /**
  * Calls already taken at `tool.run`, by `tool_use_id` (by the event object
- * when it has none), with the first taker's answer. Two hooks can hear one
- * call there: this module's `tool.*` hook (Claude Code 2.1.326-2.1.328) and
- * the companion plugin `plannotator-run`'s `tool.run` hook (apps/hook-run,
- * 2.1.326+). Whichever comes first opens the call; the other finds it taken
- * and gets the same answer back without launching anything, in either order
- * and when both hold it at once. The check and the mark happen with no await
- * between them, so a review is never opened twice.
+ * when it has none), with the first taker's answer. Calls reach this module
+ * there only through the companion plugin `plannotator-run`'s `tool.run`
+ * hook (apps/hook-run, 2.1.326+), via openForCompanion. Should one call be
+ * handed over more than once (a second copy of the companion in the chain, a
+ * repeat while the first open runs), the first opens it and every other gets
+ * the same answer back without launching anything. The check and the mark
+ * happen with no await between them, so a review is never opened twice.
  */
 const takenAtRun = new Map<string, { at: number; answer: Promise<object | undefined> }>()
 const takenAtRunByEvent = new WeakMap<object, Promise<object | undefined>>()
@@ -1388,32 +1406,14 @@ function servesAtRun(e: any): boolean {
   return !!allowed?.reviews && e.tool === SHELL_TOOL && !!shellTakeOver(e.command, !!e.agentId)
 }
 
-/** What this module's own `tool.*` hook opens at `tool.run` (2.1.326-2.1.328), or `undefined` to pass the call on. */
-async function openFromOwnRunHook($: Engine, e: any): Promise<object | undefined> {
-  if (!allowed || !servesAtRun(e)) return undefined
-  const store = runStoreOf($)
-  if (await takenByAnotherLoad(store, e)) return undefined
-  noteTakenHere(store, e)
-  return openAtRunOnce(e, async () => {
-    if (allowed && toolName && e.tool === toolName) return answerAtRun(await answerModTool($, e))
-    if (allowed?.reviews && e.tool === SHELL_TOOL) {
-      const input = shellTakeOver(e.command, !!e.agentId)
-      if (!input) return undefined
-      const instance = await currentMod($)
-      if (!instance) return undefined
-      return answerAtRun(await answerShellCall(instance, input))
-    }
-    return undefined
-  })
-}
-
 /**
  * The named action `$.plannotatorRun.open({ e, sessionId })` that this module
  * adds in `engine.create` for the companion plugin `plannotator-run`, whose one
- * hook is `tool.run` by name (from 2.1.329 no glob hears `tool.run`, #3915).
+ * hook is `tool.run` by name (this module hooks no `tool.run`, #3915, #4752).
  * Each plugin's module has its own global, so the engine's `$` is the only way
- * across. The call is opened as this module's own run hook would, through the
- * same once-only gate, with the instance of the session the call is in; the
+ * across. The call is opened through the once-only gate (openAtRunOnce), with
+ * the instance of the session the call is in, and its run is reported to that
+ * instance (`onToolRan`: a Bash permission prompt is over). The
  * answer is `undefined` (the companion passes the call on) when the mod is
  * off, has no instance for that session, or does not serve the call. The
  * instance exists: the call reached `tool.call` first, which made it. Asked
@@ -1629,8 +1629,9 @@ export function register(on: On) {
   // What waits on the person where the session runs (terminal-prompts.ts), for the Inbox's Agents list, read only
   // from hooks the mod has anyway and never changing an answer (no wildcard, no hook on another tool's permission):
   // an AskUserQuestion call is a question until its `tool.call` settles (the dialog is inside it); a Bash call whose
-  // `tool.check` (the Bash-matched hook below) said `ask` is a permission until it runs (`tool.run`, the run hook
-  // below, 2.1.326+) or settles. No other tool's permission prompt is seen, so none is told.
+  // `tool.check` (the Bash-matched hook below) said `ask` is a permission until it runs (`tool.run`, which the
+  // companion plugin's hook reports through openForCompanion, 2.1.326+) or settles. No other tool's permission prompt
+  // is seen, so none is told.
   // The body stays inline: Claude Code's check of this module follows `$` only into functions at the top of the file.
   on('tool.call', async ($: Engine, e: any, next: Next) => {
     const callId = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
@@ -1690,38 +1691,18 @@ export function register(on: On) {
     }
   })
 
-  // `tool.run` (Claude Code 2.1.326+): a call the session allowed, about to
-  // run. Here the mod opens a `plannotator` tool call or a taken-over Bash
-  // command that `tool.call` passed on because Claude Code's guard held its
-  // launch (early-run.ts); the guard has forgotten the call by now. It asks
-  // nothing of `tool.call` or `tool.check` having run: every call of the mod's
-  // own tool that reaches here is answered (nothing else serves it), and a
-  // Bash command is taken over by the same rule as at `tool.call`. A refusal
-  // here is the guard holding another call with the same words: Claude reads
-  // our words for it (HELD_AT_RUN_TEXT), not the guard's advice to serve at
-  // tool.run.
-  //
-  // Registered through `tool.*`, as in v0.29.8: this module names no
+  // No `tool.run` hook here, and no glob (`tool.*`, `*`): this module names no
   // `tool.run`, which Claude Code before 2.1.326 refuses (the whole module),
-  // so it loads on every engine with hooks modules (2.1.287+). The glob hears
-  // `tool.run` on 2.1.326-2.1.328 only; from 2.1.329 no glob does (#3915), and
-  // the companion plugin `plannotator-run` (apps/hook-run), whose one hook is
-  // `tool.run` by name, opens the call through `$.plannotatorRun.open`
-  // (openForCompanion). Where both hear a call, openAtRunOnce opens it once.
-  // The glob puts the mod in the chain of every `tool.*` event (the engine
-  // picks a module's hooks by pattern; a matcher only decides whether this
-  // hook runs), so where the guard sends one past the user tier Claude Code
-  // reports this hook skipped (claude-code-mod.md, "Behind Claude Code's
-  // guard"). A string and a function literal: the engine reads the source and
-  // takes nothing else in on(); `$` goes only to functions declared at the top
-  // of this file.
-  on('tool.*', RUN_MATCHER, async ($: Engine, e: any, next: Next) => {
-    if (next?.event !== RUN_EVENT) return next(e)
-    // A Bash call runs: its permission prompt, if one was up, is over (and tool.run is seen in this process).
-    if (allowed && mod && !mod.isDisposed && typeof e.tool_use_id === 'string' && e.tool_use_id) mod.onToolRan(e.tool_use_id)
-    const answer = await openFromOwnRunHook($, e)
-    return answer === undefined ? next(e) : answer
-  })
+  // and a glob puts the module in the chain of every event it matches, so
+  // where Claude Code's guard sends an organization's `tool.describe` or
+  // `tool.offer` past the user tier, every session printed "plannotator: its
+  // tool.describe hook was skipped" (#4752). A held call is opened at
+  // `tool.run` by the companion plugin `plannotator-run` (apps/hook-run),
+  // whose one hook is `tool.run` by name, through `$.plannotatorRun.open`
+  // (openForCompanion). Without the companion, on Claude Code 2.1.326-2.1.328
+  // as from 2.1.329, a held call of the tool gets "no hook answered this call"
+  // and a held Bash take-over runs as written (claude-code-mod.md, "Behind
+  // Claude Code's guard").
 
   // Matched on ExitPlanMode alone (#2159): a plugin seated above that sends
   // classic.PermissionRequest past this mod (cc-plugin-sec-default) makes the

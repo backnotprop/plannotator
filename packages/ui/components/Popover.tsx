@@ -14,7 +14,7 @@ const PopoverContent = React.forwardRef<
     Pick<PopoverPrimitive.Positioner.Props, 'side' | 'sideOffset' | 'align' | 'alignOffset' | 'anchor' | 'collisionPadding'> &
     Pick<PopoverPrimitive.Portal.Props, 'container'>
 >(({ className, side, align = 'center', sideOffset = 6, alignOffset, anchor, collisionPadding, container, children, ...props }, ref) => (
-  <PopoverPrimitive.Portal container={container}>
+  <PopoverPrimitive.Portal container={container} data-pn-portal="">
     <PopoverPrimitive.Positioner
       side={side}
       align={align}

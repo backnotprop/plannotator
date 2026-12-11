@@ -51,7 +51,7 @@ export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [
 
 /**
  * The ways a bar tries: a bar with no thread pane button (the switch off, or a thread that does not offer the pane)
- * has no `pane` step, and one with no questions switch (no agent asked anything) no `questions` step, so it gives
+ * has no `pane` step, and one with no questions switch (nothing open and the view off) no `questions` step, so it gives
  * way, and says so in `data-fit`, exactly as before that button came.
  */
 export function headFitsFor(paneButton: boolean, questionsSwitch = false): readonly (readonly PhoneHeadStep[])[] {

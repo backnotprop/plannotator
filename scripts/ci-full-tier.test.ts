@@ -1,56 +1,57 @@
 /**
  * Guard for the CI tiers (docs/agent-guides/project-and-development.md,
- * "CI tiers").
+ * "CI tiers"): the light tier on every PR and push to main, the heavy run
+ * (heavy.yml) on main every 3 hours, by hand and before a release.
  *
- * Each failure this catches would let a PR skip a heavy suite its change
- * touches, start one again on every label, or leave main without its runs:
- *  - a heavy workflow that waits for a label, reruns on a label, or still has
- *    a `Full CI (all green)` gate (no merge script reads it any more);
- *  - a heavy workflow with no path rule on a PR (it would run on every PR) or
- *    one that does not run when its own workflow file changes;
- *  - a heavy workflow running again after every merge to main, or losing the
- *    nightly and manual runs that cover main and that a release dispatches
- *    before its tag;
- *  - the fast tier rerunning (and cancelling itself) on every label change;
- *  - the full browser suite (inbox-e2e.yml) running on a PR without its label,
- *    losing its two-hourly run on main, its head check or its blame job, or a
- *    PR's `ci:e2e` run not being held to its gate, or a run going on after
- *    the label is removed (or starting when any label is removed);
- *  - the browser smoke no longer starting on a PR (its gate job decides);
+ * Each failure this catches would put a heavy load back on PRs or merges, or
+ * leave main or a release without the full suites:
+ *  - a heavy suite running on a PR or a push again, keeping a schedule of its
+ *    own (a second timer beside heavy.yml), or no longer called by heavy.yml;
+ *  - any workflow reading the `ci:e2e` label again;
+ *  - heavy.yml losing its 3-hourly run, its head check (skip when main's head
+ *    already had a heavy run), its manual trigger, or a concurrency group that
+ *    queues instead of cancelling a running heavy run;
+ *  - its one check (Heavy CI (all green)) not waiting for every suite, or
+ *    running in a scheduled run that skipped;
+ *  - test.yml's heavy jobs running on a PR or a push, or skipped on a heavy run;
+ *  - a release that can attest, release or publish without the heavy gate;
  *  - during the draft-lanes trial, Test's unit and DOM lanes running on a
  *    draft, not starting when it is marked ready, or skipped on a ready PR,
- *    on main or on a manual run.
- * The label and draft rules are checked by evaluating the workflows' own
- * conditions for each event (`evaluate`), not by their spelling.
+ *    on main or on a manual run; "a draft" decided from the event's copy of
+ *    the PR instead of its live state (a push and "ready" seconds apart once
+ *    left a ready PR's lanes skipped), or an unreadable state skipping them.
+ * Conditions are checked by evaluating the workflows' own expressions for each
+ * event (`evaluate`), not by their spelling.
  */
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const repoRoot = resolve(import.meta.dir, '..');
-const GATE = 'Full CI (all green)';
-const HEAVY = ['windows.yml', 'release.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'relay.yml'];
-const FAST = ['test.yml', 'security.yml', 'browser-smoke.yml', 'e2e-slice.yml'];
-/** The full browser suite: on main every two hours, on a PR only with one of these labels. */
-const E2E = 'inbox-e2e.yml';
-const E2E_LABELS = ['ci:e2e', 'ci:e2e-all'];
-/** Heavy workflows that cover main nightly; release.yml runs on its tags instead. */
-const NIGHTLY = HEAVY.filter((file) => file !== 'release.yml');
+const WF_DIR = join(repoRoot, '.github/workflows');
+const GATE = 'Heavy CI (all green)';
+/** The suites heavy.yml calls: never on a PR or a push, no timer of their own. */
+const CALLED = ['test.yml', 'inbox-e2e.yml', 'browser-smoke.yml', 'windows.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'relay.yml', 'inbox-login-session.yml', 'dast.yml'];
+const HEAVY_ONLY = CALLED.filter((f) => f !== 'test.yml').concat('e2e-slice.yml');
+/** The light tier: every PR and every push to main. */
+const LIGHT = ['test.yml', 'security.yml'];
 
-type Job = { name?: string; if?: string; needs?: string | string[]; steps?: { run?: string }[] };
+type Job = { name?: string; if?: string; needs?: string | string[]; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string; env?: Record<string, string> }[] };
 type Workflow = {
   on: {
-    pull_request?: { types?: string[]; paths?: string[] };
-    push?: { branches?: string[] } | null;
+    pull_request?: { types?: string[]; paths?: string[] } | null;
+    push?: { branches?: string[]; tags?: string[] } | null;
     schedule?: { cron: string }[];
     workflow_dispatch?: unknown;
+    workflow_call?: unknown;
   };
-  concurrency?: { group: string };
+  concurrency?: { group: string; 'cancel-in-progress'?: boolean | string };
   jobs: Record<string, Job>;
 };
 
 function workflow(file: string): Workflow {
-  return Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows', file), 'utf8')) as Workflow;
+  return Bun.YAML.parse(readFileSync(join(WF_DIR, file), 'utf8')) as Workflow;
 }
 
 const needsOf = (job: Job) => (job.needs === undefined ? [] : [job.needs].flat());
@@ -60,9 +61,9 @@ const needsOf = (job: Job) => (job.needs === undefined ? [] : [job.needs].flat()
  * event, so a test checks what a condition decides, not how it is spelled.
  * Enough of the language for these workflows: `&&`, `||` and `!` return
  * operands as in JavaScript, `==` / `!=` on strings, `contains`, `format`,
- * `cancelled`, and `labels.*.name`. Anything else it does not know throws.
+ * `cancelled`, `inputs` and `labels.*.name`. Anything else it does not know throws.
  */
-type Ctx = { github: Record<string, unknown>; needs?: Record<string, unknown>; steps?: Record<string, unknown> };
+type Ctx = { github: Record<string, unknown>; needs?: Record<string, unknown>; steps?: Record<string, unknown>; inputs?: Record<string, unknown> };
 function evaluate(expression: string, ctx: Ctx): unknown {
   const whole = expression.trim().match(/^\$\{\{([\s\S]*)\}\}$/);
   if (!whole && expression.includes('${{')) {
@@ -73,8 +74,8 @@ function evaluate(expression: string, ctx: Ctx): unknown {
   if (/[^\w\s.'!=&|(),{}\-\[\]:]/.test(body)) throw new Error(`unsupported expression: ${body}`);
   const contains = (hay: unknown, needle: string) => (Array.isArray(hay) || typeof hay === 'string' ? hay.includes(needle) : false);
   const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
-  return new Function('github', 'needs', 'steps', 'contains', 'format', 'cancelled', `return (${body});`)(
-    ctx.github, ctx.needs ?? {}, ctx.steps ?? {}, contains, format, () => false,
+  return new Function('github', 'needs', 'steps', 'inputs', 'contains', 'format', 'cancelled', `return (${body});`)(
+    ctx.github, ctx.needs ?? {}, ctx.steps ?? {}, ctx.inputs ?? {}, contains, format, () => false,
   );
 }
 
@@ -88,150 +89,211 @@ function prEvent(action: string, { labels = [] as string[], label = undefined as
   };
 }
 
+/** [event, its contexts, is it a heavy run?] */
+const EVENTS: [string, Ctx, boolean][] = [
+  ['PR', { github: prEvent('synchronize') }, false],
+  ['push to main', { github: { event_name: 'push', run_id: 1, ref: 'refs/heads/main', event: {} } }, false],
+  ['heavy run, scheduled', { github: { event_name: 'schedule', run_id: 1, event: {} } }, true],
+  ['heavy run, by hand', { github: { event_name: 'workflow_dispatch', run_id: 1, event: {} } }, true],
+  ['Test preview by hand', { github: { event_name: 'workflow_dispatch', run_id: 1, event: {} }, inputs: { as_if_changed: 'packages/ui/x.ts' } }, false],
+];
+
 describe('CI tiers', () => {
-  for (const file of HEAVY) {
-    test(`${file}: runs on a PR when its paths change, with no label and no gate job`, () => {
-      const wf = workflow(file);
-      expect(wf.on.pull_request).toBeDefined();
-      expect(wf.on.pull_request?.types ?? [], 'rerun by a label').not.toContain('labeled');
-      expect(Object.values(wf.jobs).map((job) => job.name)).not.toContain(GATE);
-      expect(JSON.stringify(wf.jobs)).not.toContain('ci:full');
-      // Path rules: the workflow's own list, or (windows.yml) a gate job every other job needs.
-      const paths = wf.on.pull_request?.paths;
-      if (paths) expect(paths).toContain(`.github/workflows/${file}`);
-      else {
-        expect(wf.jobs.gate, `${file}: a path gate`).toBeDefined();
-        for (const [id, job] of Object.entries(wf.jobs)) if (id !== 'gate') expect(needsOf(job), `${file}: ${id}`).toContain('gate');
-      }
-    });
-  }
+  test('no workflow reads the ci:e2e label any more', () => {
+    for (const file of readdirSync(WF_DIR).filter((f) => f.endsWith('.yml'))) {
+      const text = readFileSync(join(WF_DIR, file), 'utf8').split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+      expect(text, file).not.toMatch(/ci:e2e|labeled/);
+    }
+  });
 
-  for (const file of HEAVY) {
-    test(`${file}: not run by a push to main`, () => {
-      expect(workflow(file).on.push?.branches ?? []).not.toContain('main');
-    });
-  }
-
-  for (const file of NIGHTLY) {
-    test(`${file}: runs on main nightly and by hand`, () => {
+  for (const file of LIGHT) {
+    test(`${file}: the light tier, on every PR and every push to main`, () => {
       const { on } = workflow(file);
-      expect(on.schedule?.length).toBe(1);
-      expect('workflow_dispatch' in on).toBe(true);
+      expect(on.pull_request).toBeDefined();
+      expect(on.push?.branches ?? []).toContain('main');
     });
   }
 
-  for (const file of FAST) {
-    test(`${file}: fast tier, not rerun by a label and no gate`, () => {
-      const wf = workflow(file);
-      expect(wf.on.pull_request).toBeDefined();
-      expect(wf.on.pull_request?.types ?? []).not.toContain('labeled');
-      expect(Object.values(wf.jobs).map((job) => job.name)).not.toContain(GATE);
+  for (const file of HEAVY_ONLY) {
+    test(`${file}: never on a PR or a push, and no timer of its own (heavy.yml is the timer)`, () => {
+      const { on } = workflow(file);
+      expect(on.pull_request, 'a PR trigger').toBeUndefined();
+      expect(on.push, 'a push trigger').toBeUndefined();
+      expect(on.schedule, 'a schedule of its own').toBeUndefined();
+      expect('workflow_dispatch' in on, 'run by hand').toBe(true);
     });
   }
 
-  describe(`${E2E}: the full browser suite`, () => {
-    const wf = workflow(E2E);
-    const labelChecks = E2E_LABELS.map((label) => `contains(github.event.pull_request.labels.*.name, '${label}')`);
+  describe('heavy.yml: the heavy run', () => {
+    const wf = workflow('heavy.yml');
+    const { head, 'heavy-ci': gate, ...suites } = wf.jobs;
 
-    test('runs on a PR only with ci:e2e or ci:e2e-all, never for ci:full, and its gate needs every PR job', () => {
-      expect(wf.on.pull_request?.types).toContain('labeled');
-      const { 'full-ci': gate, head, blame, ...prJobs } = wf.jobs;
-      expect(head && blame).toBeTruthy();
-      expect(gate?.name).toBe(GATE);
-      expect(gate!.if).toContain('!cancelled()');
-      for (const check of labelChecks) expect(gate!.if).toContain(check);
-      expect([...needsOf(gate!)].sort()).toEqual(Object.keys(prJobs).sort());
-      for (const id of ['build', 'plan']) {
-        const cond = wf.jobs[id]!.if ?? '';
-        for (const check of labelChecks) expect(cond, id).toContain(check);
-        expect(cond, id).not.toContain('ci:full');
-      }
-    });
-
-    test('a push or a label event starts the suite only on a labelled PR; removing the label cancels the run in progress', () => {
-      expect(wf.on.pull_request?.types).toEqual(expect.arrayContaining(['opened', 'synchronize', 'reopened', 'labeled', 'unlabeled']));
-      // [event, the PR's group (so it cancels the PR's run in progress) or a group of its own, the suite starts]
-      const cases: [string, ReturnType<typeof prEvent>, 'pr' | 'own', boolean][] = [
-        ['push, no label', prEvent('synchronize'), 'pr', false],
-        ['push, draft with the label', prEvent('synchronize', { labels: ['ci:e2e'], draft: true }), 'pr', true],
-        ['ci:e2e added', prEvent('labeled', { label: 'ci:e2e', labels: ['ci:e2e'] }), 'pr', true],
-        ['ci:e2e-all added', prEvent('labeled', { label: 'ci:e2e-all', labels: ['ci:e2e-all'] }), 'pr', true],
-        ['push to a labelled PR', prEvent('synchronize', { labels: ['ci:e2e'] }), 'pr', true],
-        ['ci:e2e removed', prEvent('unlabeled', { label: 'ci:e2e', labels: [] }), 'pr', false],
-        ['ci:e2e removed, ci:e2e-all stays', prEvent('unlabeled', { label: 'ci:e2e', labels: ['ci:e2e-all'] }), 'own', false],
-        ['another label added to a labelled PR', prEvent('labeled', { label: 'ci:full', labels: ['ci:e2e', 'ci:full'] }), 'own', false],
-        ['another label removed from a labelled PR', prEvent('unlabeled', { label: 'ci:full', labels: ['ci:e2e'] }), 'own', false],
-      ];
-      for (const [name, github, group, starts] of cases) {
-        expect(evaluate(wf.concurrency!.group, { github }), name).toBe(group === 'pr' ? 'inbox-e2e-pr-7' : 'inbox-e2e-run-99');
-        for (const id of ['build', 'plan', 'full-ci']) expect(Boolean(evaluate(wf.jobs[id]!.if!, { github })), `${name}: ${id}`).toBe(starts);
-      }
-      // Main: a scheduled run whose head check found no full run yet, and a manual run, start it.
-      const needs = { head: { outputs: { run: 'true' } } };
-      for (const id of ['build', 'plan']) {
-        expect(Boolean(evaluate(wf.jobs[id]!.if!, { github: { event_name: 'schedule', run_id: 1, event: {} }, needs })), id).toBe(true);
-        expect(Boolean(evaluate(wf.jobs[id]!.if!, { github: { event_name: 'workflow_dispatch', run_id: 1, event: {} }, needs: { head: { outputs: {} } } })), id).toBe(true);
-      }
-    });
-
-    test('runs on main every two hours, only when the head job finds no full run of main\'s head, and by hand', () => {
-      expect(wf.on.push?.branches ?? []).not.toContain('main');
-      expect(wf.on.schedule?.map((s) => s.cron)).toEqual([expect.stringMatching(/^\d+ \*\/2 \* \* \*$/)]);
+    test('runs on main every 3 hours and by hand, never on a PR or a push, and calls every heavy suite', () => {
+      expect(wf.on.schedule?.map((s) => s.cron)).toEqual([expect.stringMatching(/^\d+ \*\/3 \* \* \*$/)]);
       expect('workflow_dispatch' in wf.on).toBe(true);
-      expect(wf.jobs.head!.if).toBe("github.event_name == 'schedule'");
-      expect(wf.jobs.head!.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-e2e-main.ts head')).toBe(true);
-      for (const id of ['build', 'plan']) {
-        expect(needsOf(wf.jobs[id]!), id).toEqual(['head']);
-        expect(wf.jobs[id]!.if, id).toContain("github.event_name == 'schedule' && needs.head.outputs.run != 'false'");
-        expect(wf.jobs[id]!.if, id).toContain("github.event_name == 'workflow_dispatch'");
+      expect(wf.on.pull_request).toBeUndefined();
+      expect(wf.on.push).toBeUndefined();
+      expect(Object.values(suites).map((job) => job.uses).sort()).toEqual(CALLED.map((f) => `./.github/workflows/${f}`).sort());
+      for (const file of CALLED) expect('workflow_call' in workflow(file).on, file).toBe(true);
+    });
+
+    test('a scheduled run queues behind a running one and never cancels it; a manual run has a group of its own', () => {
+      expect(wf.concurrency?.['cancel-in-progress']).toBe(false);
+      const group = (github: Record<string, unknown>) => evaluate(wf.concurrency!.group, { github });
+      expect(group({ event_name: 'schedule', run_id: 1 })).toBe(group({ event_name: 'schedule', run_id: 2 }));
+      expect(group({ event_name: 'workflow_dispatch', run_id: 1 })).not.toBe(group({ event_name: 'workflow_dispatch', run_id: 2 }));
+      expect(group({ event_name: 'workflow_dispatch', run_id: 1 })).not.toBe(group({ event_name: 'schedule', run_id: 1 }));
+    });
+
+    test('a scheduled run whose head check found a heavy run of main\'s head skips every suite and the gate; a manual run runs them', () => {
+      expect(head!.if).toBe("github.event_name == 'schedule'");
+      expect(head!.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-e2e-main.ts head')).toBe(true);
+      const cases: [string, Record<string, unknown>, Record<string, unknown>, boolean][] = [
+        ['scheduled, head not covered', { event_name: 'schedule' }, { head: { outputs: { run: 'true' } } }, true],
+        ['scheduled, head already had one', { event_name: 'schedule' }, { head: { outputs: { run: 'false' } } }, false],
+        ['scheduled, the lookup failed', { event_name: 'schedule' }, { head: { outputs: {} } }, true],
+        ['by hand (no head job)', { event_name: 'workflow_dispatch' }, { head: { outputs: {} } }, true],
+      ];
+      for (const [name, github, needs, runs] of cases) {
+        for (const [id, job] of Object.entries({ ...suites, 'heavy-ci': gate! })) {
+          expect(needsOf(job), id).toContain('head');
+          expect(Boolean(evaluate(job.if!, { github, needs })), `${name}: ${id}`).toBe(runs);
+        }
       }
     });
 
-    test('a red run on main, and only there, runs the blame job', () => {
-      const blame = wf.jobs.blame!;
-      expect(needsOf(blame)).toContain('inbox-window-e2e');
-      expect(blame.if).toContain("needs.inbox-window-e2e.result == 'failure'");
-      expect(blame.if).toContain("github.ref == 'refs/heads/main'");
-      expect(blame.if).toContain("github.event_name != 'pull_request'");
-      expect(blame.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-e2e-main.ts blame')).toBe(true);
+    test('its one check waits for every suite and gives the verdict', () => {
+      expect(gate!.name).toBe(GATE);
+      expect([...needsOf(gate!)].sort()).toEqual(['head', ...Object.keys(suites)].sort());
+      expect(gate!.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-heavy.ts summary')).toBe(true);
+      expect(gate!.permissions).toEqual({ contents: 'read', actions: 'read' });
+    });
+  });
+
+  describe('test.yml: light on a PR and a push, everything on a heavy run', () => {
+    const wf = workflow('test.yml');
+    const HEAVY_JOBS = ['site', 'opencode-v2', 'claude-code-mod', 'guides-show', 'portal-budget'];
+    const picker = wf.jobs.plan!.steps!.find((step) => step.run?.includes('ci-affected.ts plan'))!;
+
+    test('the heavy jobs run only on a heavy run; Checks, unit and DOM run on every tier; the plan knows the tier', () => {
+      const needs = { plan: { outputs: { mode: 'subset', unit_lanes: '["unit-1"]', dom_lanes: '["dom-1"]' } } };
+      for (const [name, ctx, heavy] of EVENTS) {
+        for (const id of HEAVY_JOBS) expect(Boolean(evaluate(wf.jobs[id]!.if!, { ...ctx, needs })), `${name}: ${id}`).toBe(heavy);
+        for (const id of ['checks', 'unit', 'dom']) expect(Boolean(evaluate(wf.jobs[id]!.if!, { ...ctx, needs })), `${name}: ${id}`).toBe(true);
+        expect(evaluate(picker.env!.CI_TIER!, ctx), `${name}: CI_TIER`).toBe(heavy ? 'heavy' : 'light');
+        // A website-only change builds the site before merge, on every tier.
+        expect(Boolean(evaluate(wf.jobs.site!.if!, { ...ctx, needs: { plan: { outputs: { mode: 'site' } } } })), `${name}: site, website-only`).toBe(true);
+      }
     });
   });
 
   describe('test.yml: the draft-lanes trial (DRAFT-LANES TRIAL in the plan job)', () => {
-    const wf = workflow('test.yml') as Workflow & { jobs: Record<string, Job & { outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string }[] }> };
-    const steps = { plan: { outputs: { unit_lanes: '["unit-1","heavy-mod"]', dom_lanes: '["dom-1"]', mode: 'all' } } };
-    /** Does the unit / dom job start for this event? Through the plan job's outputs, as on GitHub. */
-    function lanesStart(github: Record<string, unknown>) {
-      const outputs = Object.fromEntries(Object.entries(wf.jobs.plan!.outputs!).map(([key, value]) => [key, evaluate(value, { github, steps })]));
-      return ['unit', 'dom'].map((id) => Boolean(evaluate(wf.jobs[id]!.if!, { github, needs: { plan: { outputs } } })));
+    const wf = workflow('test.yml');
+    const planSteps = wf.jobs.plan!.steps! as (NonNullable<Job['steps']>[number] & { id?: string })[];
+    const draftStep = planSteps.find((step) => step.id === 'draft')!;
+    const notice = planSteps.find((step) => step.name?.startsWith('Draft PR'))!;
+    const planned = { plan: { outputs: { unit_lanes: '["unit-1","heavy-mod"]', dom_lanes: '["dom-1"]', mode: 'all' } } };
+
+    /** What the live draft step writes, run as GitHub runs it (bash -e), with a stand-in `gh` that answers `answer` or fails. */
+    function liveDraft(answer: string | 'fail'): { output: string; args: string } {
+      const dir = mkdtempSync(join(tmpdir(), 'ci-draft-live-'));
+      try {
+        const out = join(dir, 'output');
+        writeFileSync(out, '');
+        writeFileSync(join(dir, 'gh'), `#!/usr/bin/env bash\necho "$*" > "${dir}/args"\n${answer === 'fail' ? 'echo "HTTP 403" >&2; exit 1' : `printf '%s\\n' '${answer}'`}\n`);
+        chmodSync(join(dir, 'gh'), 0o755);
+        const proc = Bun.spawnSync(['bash', '-e', '-c', draftStep.run!], {
+          env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out, GH_TOKEN: 'stand-in', REPO: 'acme/widgets', PR_NUMBER: '7' },
+        });
+        expect(proc.exitCode, `the draft step must never fail (gh answered ${answer})`).toBe(0);
+        return { output: readFileSync(out, 'utf8').trim(), args: existsSync(join(dir, 'args')) ? readFileSync(join(dir, 'args'), 'utf8').trim() : '' };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
 
-    test('a draft runs the plan and Checks; marking it ready starts the unit and DOM lanes; a ready PR, main and manual runs run them', () => {
+    /** Does the unit / dom job start, and does the notice show, for this event and live draft output? Through the plan job's outputs, as on GitHub. */
+    function lanes(github: Record<string, unknown>, live: string | undefined) {
+      const steps = { ...planned, draft: { outputs: live === undefined ? {} : { draft: live } } };
+      const outputs = Object.fromEntries(Object.entries(wf.jobs.plan!.outputs!).map(([key, value]) => [key, evaluate(value, { github, steps })]));
+      const start = ['unit', 'dom'].map((id) => Boolean(evaluate(wf.jobs[id]!.if!, { github, needs: { plan: { outputs } } })));
+      return { start, notice: Boolean(evaluate(notice.if!, { github, steps })) };
+    }
+
+    test('the draft step reads the PR live from the API; anything but "true" (false, an error, garbage) is not a draft', () => {
+      expect(draftStep.if).toBe("github.event_name == 'pull_request'");
+      expect(planSteps.indexOf(draftStep), 'before checkout: none of the PR\'s code has run').toBe(0);
+      expect(liveDraft('true')).toEqual({ output: 'draft=true', args: 'api repos/acme/widgets/pulls/7 --jq .draft' });
+      expect(liveDraft('false').output).toBe('draft=false');
+      expect(liveDraft('fail').output).toBe('draft=false');
+      expect(liveDraft('null').output).toBe('draft=false');
+    });
+
+    test('a draft runs the plan and Checks; a ready PR, main and manual runs run the unit and DOM lanes', () => {
       expect(wf.on.pull_request?.types).toEqual(['opened', 'synchronize', 'reopened', 'ready_for_review']);
-      const cases: [string, Record<string, unknown>, boolean][] = [
-        ['draft opened', prEvent('opened', { draft: true }), false],
-        ['push to a draft', prEvent('synchronize', { draft: true }), false],
-        ['push to a draft with ci:e2e', prEvent('synchronize', { draft: true, labels: ['ci:e2e'] }), false],
-        ['draft marked ready', prEvent('ready_for_review'), true],
-        ['push to a ready PR', prEvent('synchronize'), true],
-        ['PR opened ready', prEvent('opened'), true],
-        ['push to main', { event_name: 'push', run_id: 1, event: {} }, true],
-        ['manual run', { event_name: 'workflow_dispatch', run_id: 1, event: {} }, true],
+      // [name, event, the draft step's output (undefined: skipped or no answer), do the lanes start?]
+      const cases: [string, Record<string, unknown>, string | undefined, boolean][] = [
+        ['draft opened', prEvent('opened', { draft: true }), 'true', false],
+        ['push to a draft', prEvent('synchronize', { draft: true }), 'true', false],
+        ['draft marked ready', prEvent('ready_for_review'), 'false', true],
+        ['push to a ready PR', prEvent('synchronize'), 'false', true],
+        ['PR opened ready', prEvent('opened'), 'false', true],
+        // 2026-12-10 (#4858): pushed to a draft, marked ready 3 s later; the push's run (its event still saying draft) cancelled the ready run.
+        ['push event says draft, the PR is ready now', prEvent('synchronize', { draft: true }), 'false', true],
+        ['ready event, converted back to draft since', prEvent('ready_for_review'), 'true', false],
+        ['event says draft, the live read gave nothing', prEvent('synchronize', { draft: true }), undefined, true],
+        ['push to main', { event_name: 'push', run_id: 1, event: {} }, undefined, true],
+        ['manual run', { event_name: 'workflow_dispatch', run_id: 1, event: {} }, undefined, true],
       ];
-      for (const [name, github, start] of cases) {
-        expect(lanesStart(github), name).toEqual([start, start]);
+      for (const [name, github, live, start] of cases) {
+        expect(lanes(github, live), name).toEqual({ start: [start, start], notice: !start });
         const checks = wf.jobs.checks!.if!;
         expect(Boolean(evaluate(checks, { github, needs: { plan: { outputs: { mode: 'all' } } } })), `${name}: checks`).toBe(true);
-        const notice = wf.jobs.plan!.steps!.find((step) => step.name?.startsWith('Draft PR'))!;
-        expect(Boolean(evaluate(notice.if!, { github })), `${name}: the draft notice`).toBe(!start);
       }
     });
   });
 
-  test('browser-smoke.yml starts on every PR to main; its gate job picks whether the smoke runs', () => {
-    const { on, jobs } = workflow('browser-smoke.yml');
-    expect(on.pull_request).toBeDefined();
-    expect(on.pull_request?.paths).toBeUndefined();
-    expect(needsOf(jobs.smoke!)).toEqual(['gate']);
+  test('every called workflow gets from its caller every permission its jobs ask for (else GitHub rejects the run before it starts)', () => {
+    type Perms = Record<string, string> | string | undefined;
+    const RANK: Record<string, number> = { none: 0, read: 1, write: 2 };
+    /** A permission block as scope -> level; `read-all` / `write-all` cover every scope. */
+    const level = (perms: Perms, scope: string) =>
+      typeof perms === 'string' ? (perms === 'write-all' ? 2 : perms === 'read-all' ? 1 : 0) : RANK[perms?.[scope] ?? 'none']!;
+    const scopes = (perms: Perms) => (typeof perms === 'object' && perms ? Object.keys(perms) : []);
+    let calls = 0;
+    for (const file of readdirSync(WF_DIR).filter((f) => f.endsWith('.yml'))) {
+      const caller = Bun.YAML.parse(readFileSync(join(WF_DIR, file), 'utf8')) as Workflow & { permissions?: Perms };
+      for (const [id, job] of Object.entries(caller.jobs)) {
+        const called = job.uses?.match(/^\.\/\.github\/workflows\/(.+\.yml)$/)?.[1];
+        if (!called) continue;
+        calls++;
+        const granted = (job as { permissions?: Perms }).permissions ?? caller.permissions;
+        const target = Bun.YAML.parse(readFileSync(join(WF_DIR, called), 'utf8')) as Workflow & { permissions?: Perms };
+        for (const [calledId, calledJob] of Object.entries(target.jobs)) {
+          const asked = (calledJob as { permissions?: Perms }).permissions ?? target.permissions;
+          for (const scope of scopes(asked)) {
+            expect(level(granted, scope), `${file} job ${id} -> ${called} job ${calledId}: ${scope}`).toBeGreaterThanOrEqual(level(asked, scope));
+          }
+        }
+      }
+    }
+    expect(calls, 'heavy.yml calls its suites').toBeGreaterThanOrEqual(CALLED.length);
+  });
+
+  test('no workflow decides on the event payload\'s draft flag (the event\'s copy of a PR can be stale)', () => {
+    for (const file of readdirSync(WF_DIR).filter((f) => f.endsWith('.yml'))) {
+      const code = readFileSync(join(WF_DIR, file), 'utf8').split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
+      expect(code, file).not.toContain('pull_request.draft');
+    }
+  });
+
+  test('release.yml: nothing is attested, released or published without a green heavy run on the tagged commit', () => {
+    const { jobs } = workflow('release.yml');
+    const gate = jobs['heavy-gate']!;
+    expect(gate.if).toBe(jobs['release-eligibility']!.if);
+    expect(gate.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-heavy.ts gate')).toBe(true);
+    expect(gate.permissions).toEqual({ contents: 'read', actions: 'read' });
+    for (const id of ['attest', 'npm-publish']) expect(needsOf(jobs[id]!), id).toContain('heavy-gate');
+    expect(needsOf(jobs.release!)).toContain('attest');
   });
 });

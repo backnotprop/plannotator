@@ -248,6 +248,18 @@ describe("the wake, on the agent's own computer", () => {
 });
 
 describe("the tagged agent's answer, written on the thread's computer", () => {
+  test("a linked computer's `assistant` claim counts only from a paired cloud session of the assistant's kind (cloud.<hex>, host cloud-dot)", async () => {
+    const { far, asked, sentAs } = studio([peer(LAPTOP, agentsAnswer([])).link]);
+    const send = (session: string, host: string, key: string) => far.agentReply(LAPTOP, { session, host, assistant: { name: "Charlie's dot" }, args: { body: "Use Retry-After.", idempotency_key: key, reply_to: asked.thread_id } });
+    await send("cloud.0123456789ab", "cloud-dot", "d1");
+    expect(sentAs.at(-1)!.assistant).toEqual({ name: "Charlie's dot" });
+    // Any other session or host saying so: an ordinary send.
+    await send("ses_laptop_pi", "cloud-dot", "d2");
+    expect(sentAs.at(-1)!.assistant).toBeUndefined();
+    await send("cloud.0123456789ab", "cloud", "d3");
+    expect(sentAs.at(-1)!.assistant).toBeUndefined();
+  });
+
   test("any session of the sending computer writes, tagged or not; never as this computer's own or another computer's; a reply to it is sent there", async () => {
     const laptop = peer(LAPTOP, agentsAnswer([laptopAgent]));
     const { far, store, asked, held, sentAs } = studio([laptop.link]);

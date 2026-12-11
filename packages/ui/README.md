@@ -76,6 +76,23 @@ The sidebar/panel resize handle exposes seams for hosts that want different edge
 
 Building your own tooltip and removing the built-in double-click reset are host-side concerns (override `onDoubleClick` where you render the handle).
 
+### Sidebar shell (`components/shell`, `sidebar-shell.css`)
+
+The Inbox's sidebar: the open and close spring, drag to resize (click the edge to collapse), the hover peek on a closed sidebar, and the sheet on a phone. Screen code only: no request, no Inbox store.
+
+```tsx
+import { SidebarShell, SidebarTrigger } from "@plannotator/ui/components/shell";
+import "@plannotator/ui/sidebar-shell.css"; // outside any cascade layer
+
+<SidebarShell navigation={<MyNav />}>
+  <main><SidebarTrigger />…</main>
+</SidebarShell>
+```
+
+- **Props.** `navigation` (drawn docked, in the peek and in the sheet) and `children` (the page beside it). Optional: `open` / `onOpenChange` (uncontrolled from `defaultOpen`, true, without them), `widthStorageKey` (the dragged width is saved under it through the `storageBackend` seam; none: nothing is remembered), `toggleShortcut` (a key toggled with ⌘/Ctrl, e.g. `"b"`; none by default, so the shell takes no key), `toggleNotice` (a dot on the trigger while closed), `className`.
+- **Parts.** `SidebarProvider`, `Sidebar`, `SidebarTrigger`, `useSidebar` for a host that lays it out itself; `CollapsibleEdge`, `ResizeHandle`, `useResizablePanel` for another resizable edge; `shellSpring` and `useShellProgress` for motion on the same spring.
+- **Styles.** The parts use the Inbox's `ib-sb-*`, `ib-peek*`, `ib-edge*` and `ib-handle*` classes. `sidebar-shell.css` is their bare structure on the theme's tokens (`--sidebar`, `--background`, `--foreground`, `--muted`, `--muted-foreground`, `--primary`, `--popover`, `--ring`), each with a fallback; your navigation brings its own look. It uses no Tailwind class, so it needs no `@source`. The Inbox does not load it: `inbox.css` draws the same classes in its skin, and `packages/inbox/shell/sidebar.tsx` passes the Inbox's ⌘B and width cookie.
+
 ### Page frame (`components/frame`, `frame.css`)
 
 The rail, edges, versions panel, reading line and phone sheets around a document, with host words, storage and colours passed in. See [`components/frame/README.md`](components/frame/README.md).
@@ -750,6 +767,12 @@ An agent writes `:::question` (pick one), `:::question-multi` (pick any) or `:::
 
 See HANDOFF.md § "Questions in documents (0.48.0, core 0.25.8)".
 
+**Compact card (optional, `Viewer` `questionCompact` / `QuestionBlock` `compact`; Plannotator passes none).** The prompt and two buttons: one answers with the recommended choice, as Accept recommended does, and one opens the full card.
+
+- It is drawn only for an open question that recommends exactly one choice, with no picture choices, no `Reversible: no`, no `Stakes:` and no note yet; every other question is the full card.
+- Once either button is pressed the full card stays open.
+- Set `accept` (for example `(pick) => <>Go with {pick}</>`) or show the pick through `renderQuestionBelowPrompt`: the compact card hides the choices, so the default "Accept recommended" does not say which choice it takes.
+
 **A host that keeps answers itself (ui 0.49.0, core 0.25.9).** All optional on `Viewer`; Plannotator passes none of them:
 
 - `questionAnswers` (Map or object keyed by the de-duplicated question key): the cards read answers from here instead of from `annotations`.
@@ -1024,6 +1047,8 @@ npm install @plannotator/ui @plannotator/core
    ```
    Or provide your own fonts and set `--font-sans` / `--font-mono` to match.
    The same policy covers math: KaTeX's stylesheet + fonts are deliberately not in `styles.css` — if you render math, load `katex/dist/katex.min.css` yourself (import, CDN tag, or self-hosted copy; see HANDOFF.md "Math rendering").
+
+   **Using the styles in a host with its own look.** `styles.css` is a whole page's sheet: Tailwind's preflight resets every `button`, heading, list, link and `box-sizing` on the page, `body` takes the UI's font and background, and `ThemeProvider`'s classes on `<html>` set `--background`, `--primary` and the other tokens for the whole page, so a host with its own tokens changes colour. Import `@plannotator/ui/styles.scoped.css` instead and wrap the UI in `<div className="pn-ui">…</div>` (inside `ThemeProvider`). It is the same sheet with all of that kept to `.pn-ui`: the resets, the page rules (they land on `.pn-ui`; the portals below take only their font and colour) and the tokens. Utilities are unchanged and every other rule (print rules too) matches only inside it, so the UI looks exactly as with `styles.css`. The UI's own portals into `<body>` (its Base UI dialogs, tooltips and menus, the selection toolbar, the comment popover, the attach popover and image annotator, the pickers, the table toolbar, the image lightbox, the reference hover card, the code snippet preview) carry `data-pn-portal` and are styled too; your own Base UI portals are left alone. Not marked yet, so unstyled under this sheet: Settings, the announcement dialogs, the permission mode setup, the code file picker, the Vim overlays and the ResizeHandle tip. A part you portal elsewhere needs `pn-ui` on its container. Your own unlayered element rules (say `button { border-radius: 8px }`) beat every layered rule, so they reach into the UI: put them in a cascade layer or keep them off `.pn-ui`. `@keyframes` (`spin`, `pulse`) stay global; a host's same-named ones loaded earlier are replaced. Not yet covered: Mermaid's colours and native diagrams' fonts are read off `<html>`, which holds no UI tokens under this sheet. `ThemeProvider` still sets its classes on `<html>`; the light/dark switch works inside `.pn-ui`.
 4. Import components: `import { Viewer } from "@plannotator/ui/components/Viewer";`
 5. Build with a bundler that compiles TS/TSX (Vite + React 19 + Tailwind v4). The packages ship **source**, so your bundler compiles them — set `moduleResolution: "bundler"`, `allowImportingTsExtensions`, `jsx: "react-jsx"`.
 6. **If you render the Inbox thread parts** (`components/inbox-thread`):
@@ -1041,7 +1066,7 @@ npm install @plannotator/ui @plannotator/core
 - `@plannotator/core` — pure utils + types, zero deps, browser-safe (CI enforces no `node:` imports). Published.
 - `@plannotator/ui` — React components/hooks + theme + `configure()`. Depends on an exact published `@plannotator/core` version. Published.
 - `@plannotator/shared`, `@plannotator/ai` — stay private to the monorepo; `shared` re-exports `core`'s modules via shims so Plannotator's internals are untouched.
-- Currently `@plannotator/ui` 0.71.2 (not yet published) depends exactly on `@plannotator/core` 0.25.41 (not yet published). The newest on npm are ui 0.71.1 on core 0.25.40, published 2026-12-04 from the v0.29.18 tag. ui 0.71.2 also depends exactly on `@plannotator/diagrams` 0.1.0 (on npm). Publish `core` 0.25.41 before `ui` 0.71.2: a ui published first fails to install with ETARGET. `core` is bumped only when something under `packages/core` changes, so `ui` can advance alone. Keep the published core version exact in `packages/ui/package.json`; do not use a `workspace:` protocol there, because a directly published manifest must remain installable outside this monorepo. Bun still links the matching local workspace during development. When both packages change, publish `core` first, then build and publish the UI tarball. `bun run check:sibling-deps @plannotator/ui` (from the repo root; it reads npm) fails while the pinned core isn't on npm. See HANDOFF.md "Publishing & versioning" for the verification command.
+- Currently `@plannotator/ui` 0.71.4 (not yet published) depends exactly on `@plannotator/core` 0.25.43 (not yet published). The newest on npm are ui 0.71.3 on core 0.25.42, published 2026-12-11. ui 0.71.4 also depends exactly on `@plannotator/diagrams` 0.1.0 (on npm). Publish `core` 0.25.43 before `ui` 0.71.4: a ui published first fails to install with ETARGET. `core` is bumped only when something under `packages/core` changes, so `ui` can advance alone. Keep the published core version exact in `packages/ui/package.json`; do not use a `workspace:` protocol there, because a directly published manifest must remain installable outside this monorepo. Bun still links the matching local workspace during development. When both packages change, publish `core` first, then build and publish the UI tarball. `bun run check:sibling-deps @plannotator/ui` (from the repo root; it reads npm) fails while the pinned core isn't on npm. See HANDOFF.md "Publishing & versioning" for the verification command.
 
 ## The one rule
 

@@ -7,10 +7,11 @@ import { parseSheet } from '../packages/ui/scripts/build-inbox-thread-css';
 // scrolls sideways. The <code> inside is a block and carries the block's
 // background, so unless it is sized to its longest line it stops at the
 // scroller's width and every line scrolled into view sits on another shade.
-// Each app keeps its own copy of the rule; every copy has to size the box.
+// The plan editor and styles.css share packages/ui/code-block.css; the Inbox and
+// code review keep their own copies. Every copy has to size the box.
 
 const ROOT = resolve(import.meta.dir, '..');
-const KNOWN = ['packages/editor/index.css', 'packages/inbox/inbox.css', 'packages/review-editor/index.css'];
+const KNOWN = ['packages/ui/code-block.css', 'packages/inbox/inbox.css', 'packages/review-editor/index.css'];
 
 function trackedCss(): string[] {
   const out = Bun.spawnSync(['git', 'ls-files', '-z', '--', '*.css'], { cwd: ROOT });

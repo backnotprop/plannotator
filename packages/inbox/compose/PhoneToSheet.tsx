@@ -13,12 +13,17 @@ import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEven
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { BottomSheet } from '../components/BottomSheet';
 import { SheetRow } from '../components/SheetRow';
-import { whenTime } from '../format';
 import { Icon } from '../icons';
 import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
 import { MachineChips } from './MachineSwitch';
+import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { pickAssistant, useAssistantPicked, useAssistantReady } from '../assistant/assistantStore';
+import { AssistantMark } from '../assistant/AssistantMark';
+
+/** The Inbox assistant row's key among the rows the arrows walk. */
+const ASSISTANT_ROW_KEY = 'inbox-assistant:row';
 
 export function PhoneToSheet({
   open,
@@ -34,6 +39,7 @@ export function PhoneToSheet({
   checked,
   onAdd,
   aside,
+  assistant,
 }: {
   open: boolean;
   groups: readonly ComposeGroup[];
@@ -57,6 +63,8 @@ export function PhoneToSheet({
   onAdd?: (target: ComposeTarget, machine: string | null) => void;
   /** At the head's right end (New message's Swarm switch on a phone, swarm/useSwarmPicks.tsx). */
   aside?: ReactNode;
+  /** Offer "Inbox assistant" (while it is on): only a plain New message's To, as ToPicker's `assistant`. */
+  assistant?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(opensOn ?? HERE);
@@ -75,13 +83,17 @@ export function PhoneToSheet({
   const parts = inParts(all);
   const items = useMemo(() => toItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
   const options = useMemo(() => items.filter(pickable), [items]);
+  // The Inbox assistant's row (assistant/assistantStore.ts) leads while it is on and nothing is typed, as in ToPicker.
+  const assistantRow = useAssistantReady() && assistant === true && !typing && chosen === HERE;
+  const assistantPicked = useAssistantPicked();
+  const navKeys = useMemo(() => [...(assistantRow ? [ASSISTANT_ROW_KEY] : []), ...options.map((o) => o.key)], [assistantRow, options]);
   // The highlight follows a row's key (the list is read again every 5 s). Null: none, until typing or an arrow key.
   const [hlKey, setHlKey] = useState<string | null>(null);
-  const found = options.findIndex((o) => o.key === hlKey);
+  const found = navKeys.indexOf(hlKey ?? '');
   const hl = hlKey === null ? -1 : found >= 0 ? found : 0;
-  const setHl = (index: number) => setHlKey(options[index]?.key ?? null);
+  const setHl = (index: number) => setHlKey(navKeys[index] ?? null);
   useLayoutEffect(() => {
-    setHlKey(query === '' ? null : (options[0]?.key ?? null));
+    setHlKey(query === '' ? null : (navKeys[0] ?? null));
     // Only the filter, the chips and an opening move it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, open, chosen]);
@@ -92,21 +104,28 @@ export function PhoneToSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hl]);
   const pick = (option: ToItem | undefined) => {
+    if (option) pickAssistant(false);
     if (option?.type === 'start') onStart?.(option.start);
     else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
+  };
+  const pickAssistantRow = () => {
+    pickAssistant(true);
+    onClose();
   };
   const onKey = (event: ReactKeyboardEvent) => {
     if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      if (options.length === 0) return;
-      setHl(hl < 0 ? 0 : (hl + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
+      if (navKeys.length === 0) return;
+      setHl(hl < 0 ? 0 : (hl + (event.key === 'ArrowDown' ? 1 : -1) + navKeys.length) % navKeys.length);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      pick(hl >= 0 ? options[hl] : undefined);
+      if (hl >= 0 && navKeys[hl] === ASSISTANT_ROW_KEY) pickAssistantRow();
+      else pick(hl >= 0 ? options.find((o) => o.key === navKeys[hl]) : undefined);
     }
   };
-  const indexOf = new Map(options.map((o, i) => [o.key, i]));
+  const indexOf = new Map(navKeys.map((key, i) => [key, i]));
+  const assistantIndex = indexOf.get(ASSISTANT_ROW_KEY) ?? -1;
 
   return (
     <BottomSheet open={open} onClose={onClose} title="To" host={host} attrs={{ 'data-compose-to-sheet': '' }} aside={aside}>
@@ -119,7 +138,7 @@ export function PhoneToSheet({
             aria-expanded="true"
             aria-autocomplete="list"
             aria-controls={`ib-to-list-${uid}`}
-            aria-activedescendant={hl >= 0 && options[hl] ? optionId(hl) : undefined}
+            aria-activedescendant={hl >= 0 && navKeys[hl] ? optionId(hl) : undefined}
             aria-label="Find an agent or project"
             placeholder="Find an agent or project"
             autoComplete="off"
@@ -131,6 +150,23 @@ export function PhoneToSheet({
         </label>
         {all.length > 1 && !typing && <MachineChips machines={all} chosen={chosen} onChoose={setChosen} />}
         <div className="ib-sheet-list" role="listbox" id={`ib-to-list-${uid}`} aria-label="Live agent sessions">
+          {assistantRow && (
+            <SheetRow
+              id={optionId(assistantIndex)}
+              lead={
+                <span className="ib-sheet-mark">
+                  <AssistantMark size={17} />
+                </span>
+              }
+              title="Inbox assistant"
+              detail="picks where it goes"
+              selected={assistantPicked}
+              highlighted={assistantIndex === hl}
+              end={assistantPicked && <Icon name="check" size={18} className="ib-sheet-check" />}
+              attrs={{ 'data-compose-assistant': '' }}
+              onClick={pickAssistantRow}
+            />
+          )}
           {items.length === 0 && <div className="ib-sheet-none">{typing && parts ? `Nothing matches “${query.trim()}”` : 'No live session matches.'}</div>}
           {items.map((item) => {
             const i = indexOf.get(item.key) ?? -1;
@@ -184,7 +220,8 @@ export function PhoneToSheet({
             }
             const { target } = item.row;
             const agent = hostLabel(target.host, target.runtime);
-            const time = target.started_at ? whenTime(target.started_at) : null;
+            // Where it lives, working, or when it started: what the computer's list says (toRowWhen.ts).
+            const when = toRowWhen(target, parts);
             const asleep = item.machine.asleep;
             const state = parts && (asleep || busyWord(target)) ? <span className="ib-cp-stend" data-compose-state="">{asleep ? 'asleep' : busyWord(target)}</span> : null;
             const add = onAdd && !on && !asleep && (
@@ -212,13 +249,13 @@ export function PhoneToSheet({
                 agent={target.session}
                 // A session with a title leads with it and names its agent under it; one without is its agent.
                 title={target.label ?? agent}
-                detail={[target.label ? agent : null, target.project.name, time].filter(Boolean).join(' · ')}
+                detail={[target.label ? agent : null, target.project.name, when?.words].filter(Boolean).join(' · ')}
                 selected={on}
                 highlighted={i >= 0 && i === hl}
                 // An asleep machine's agents can't take a message now: shown, as the sidebar shows them, not picked.
                 disabled={asleep}
                 end={check || (add ? <>{state}{add}</> : state)}
-                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${time ? `, started ${time}` : ''}`}
+                ariaLabel={`${agent}${target.label ? `, ${target.label},` : ''} in ${target.project.name}${toRowWhenSpoken(when)}`}
                 attrs={{ 'data-compose-session': target.session, 'data-compose-project': target.project.name, 'data-compose-session-machine': item.machine.key, 'data-session-label': target.label ? '' : undefined }}
                 onClick={() => pick(item)}
               />

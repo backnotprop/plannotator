@@ -228,6 +228,7 @@ function FaceMark({ face, big, children }: { face: OurFace; big?: boolean; child
  * the bar a tint of the same colour behind it, cut away around the P so the letter stays clean at 16 px.
  * Decorative (`aria-hidden`); the caller sizes and colours it (`className`).
  */
+
 export function PlannotatorMark({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false" data-plannotator-mark="">

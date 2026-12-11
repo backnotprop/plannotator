@@ -6,7 +6,8 @@
  * and puts the root in as its first turn; a reply during a turn waits for it and is not recorded delivered until it
  * goes in (never a second prompt at once, never lost to a Stop); Stop cancels the turn and ends the process, and the
  * next reply loads the session again with the same identity; the model pick rides the process env, never a config write; no API key is a clear line; a failed turn
- * is a note; an approval is the permission card. No Inbox server is started.
+ * is a note; an approval is the permission card, but the Inbox's own tool, and every approval of a launch with full
+ * permissions, is allowed once with no card. No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -19,7 +20,7 @@ import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/helpers/fake-vibe-launch";
 import { createInboxLaunch } from "./inbox-launch";
 import { VIBE_SIGNED_OUT, vibeInboxMcpServer, vibeSpawnEnv, vibeStopNote } from "./inbox-launch-vibe";
-import { vibeDecision } from "./inbox-launch-vibe-permission";
+import { VIBE_DECLINED_NOTE, vibeDecision } from "./inbox-launch-vibe-permission";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -37,7 +38,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean } = {}) {
+function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean; fullPermissions?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-vibe-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -45,7 +46,7 @@ function setup(options: { state?: FakeVibeLaunchState; withVibe?: boolean } = {}
   const folder = join(root, "project");
   const vibeHome = join(home, ".vibe");
   for (const dir of [home, dataDir, folder, vibeHome]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.fullPermissions !== undefined ? { fullPermissions: options.fullPermissions } : {}) } }));
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {
@@ -345,6 +346,87 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     const pid = t.starts()[0]!.pid;
     await until("the process ended", () => !t.fake.alive(pid));
   }, 20_000);
+
+  /** The thread's permission cards, oldest first. */
+  const cardsOf = (t: ReturnType<typeof setup>, rootId: string) =>
+    t.store.threadMessageIds(rootId).filter((m) => t.store.message(m)!.author.kind === "agent" && t.store.questionsOf(m).length > 0);
+  /** Stop the session's process and wait for it to end; a reply then starts a new one that loads the session. */
+  const stopAndReply = async (t: ReturnType<typeof setup>, rootId: string, words: string) => {
+    const pid = t.starts()[0]!.pid;
+    await t.stopRoute(t.store.message(rootId)!.launch!.id);
+    await until("the process ended", () => !t.fake.alive(pid));
+    t.store.sendReply(rootId, { words, idempotency_key: `reply-${words}` });
+    const again = await until("a second process", () => t.starts()[1]);
+    await until("it loaded the session", () => t.rpc("session/load").find((call) => call.pid === again.pid));
+    return again.pid;
+  };
+
+  test("after session/load, a request for a tool call only the replayed history named is never drawn from that history", async () => {
+    const t = setup({ state: { history: { toolCallId: "call-old", command: "echo from history" } } });
+    const root = await t.send("First job.");
+    await until("the first turn went in", () => t.rpc("session/prompt").length > 0);
+    const second = await stopAndReply(t, root.id, "Then ASKOLD.");
+    const answer = await until("Vibe got an answer on the new process", () => t.fake.calls().find((call) => call.event === "answer" && call.method === "session/request_permission" && call.pid === second));
+    // Nothing of the history's call is on a card: the request named only its id, so it is declined, as on main.
+    expect((answer as { result: unknown }).result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+    expect(cardsOf(t, root.id)).toEqual([]);
+    expect(t.store.threadMessageIds(root.id).some((m) => t.store.message(m)!.body === VIBE_DECLINED_NOTE)).toBe(true);
+    expect(t.store.threadMessageIds(root.id).some((m) => t.store.message(m)!.body.includes("echo from history"))).toBe(false);
+  }, 30_000);
+
+  test("a new process asking with the same request id and tool call id as an answered one gets its own open card", async () => {
+    const t = setup({ state: { toolCallId: "call-same" } });
+    const root = await t.send("Please APPROVE this.");
+    const first = await until("the card", () => cardsOf(t, root.id)[0]);
+    const q = t.store.questionsOf(first)[0]!;
+    const picked = { v: 1 as const, key: q.key, kind: "single" as const, prompt: q.prompt, selected: [INBOX_PERMISSION_ALLOW_ONCE] };
+    const saved = t.store.savePicks(first, [{ key: q.key, revision: q.revision, answer: picked }], { unsentOnly: true, confirmFull: false });
+    t.store.sendReply(first, { idempotency_key: "answer-1", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+    await until("Vibe got allow_once", () => {
+      t.launch.sweep(true);
+      return t.fake.calls().some((call) => call.event === "answer" && call.method === "session/request_permission");
+    });
+
+    const second = await stopAndReply(t, root.id, "APPROVE again.");
+    const now = await until("a second card", () => (cardsOf(t, root.id).length === 2 ? cardsOf(t, root.id) : null));
+    // The fake's request counter starts over in each process: the same JSON-RPC id (0) and tool call id as the answered one.
+    expect(t.store.questionsOf(now[1]!)[0]!.state).toBe("open");
+    t.launch.sweep(true);
+    await Bun.sleep(300);
+    expect(t.fake.calls().some((call) => call.event === "answer" && call.pid === second)).toBe(false);
+  }, 30_000);
+
+  const permissionAnswers = (t: ReturnType<typeof setup>) => t.fake.calls().flatMap((call) => (call.event === "answer" && call.method === "session/request_permission" ? [call.result] : []));
+
+  test("the Inbox's own tool (plannotator-inbox_send_message) is allowed once with no card; another server's tool of that name is a card", async () => {
+    const t = setup();
+    const root = await t.send("Report back INBOXTOOL.");
+    expect(await until("Vibe got an answer", () => permissionAnswers(t)[0])).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+    expect(cardsOf(t, root.id)).toEqual([]);
+
+    const other = setup({ state: { inboxToolName: "other-server_send_message" } });
+    const second = await other.send("Report back INBOXTOOL.");
+    await until("the card", () => cardsOf(other, second.id)[0]);
+    expect(permissionAnswers(other)).toEqual([]);
+  });
+
+  test("full permissions on: the launch is recorded full and every approval is allowed once with no card", async () => {
+    const t = setup({ fullPermissions: true });
+    const root = await t.send("Please APPROVE this.");
+    expect(await until("Vibe got an answer", () => permissionAnswers(t)[0])).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    expect(cardsOf(t, root.id)).toEqual([]);
+  });
+
+  test("full permissions off or never set: the launch is not full and an approval is the card", async () => {
+    for (const fullPermissions of [false, undefined]) {
+      const t = setup({ fullPermissions });
+      const root = await t.send("Please APPROVE this.");
+      await until("the card", () => cardsOf(t, root.id)[0]);
+      expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+      expect(permissionAnswers(t)).toEqual([]);
+    }
+  });
 });
 
 describe("Mistral Vibe host pieces", () => {

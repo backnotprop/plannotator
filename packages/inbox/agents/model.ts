@@ -257,6 +257,16 @@ export function modelName(id: string): string {
   return `${family} ${parts[2]}${parts[3] ? `.${parts[3]}` : ''}`;
 }
 
+/**
+ * The model a live agent runs on now, in the hover card's words (`modelName`), or null: its poll's (Claude Code), else
+ * the one the Inbox started it on in T3 Code or Orca (`launch.inner`). An ended agent's is not known.
+ */
+export function sessionModel(agent: Pick<InboxAgent, 'live' | 'model' | 'launch'> | null | undefined): string | null {
+  if (!agent?.live) return null;
+  const id = agent.model ?? agent.launch?.inner?.model ?? null;
+  return id ? modelName(id) : null;
+}
+
 export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date()): AgentFacts {
   const { agent } = entry;
   // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code (Claude Code · opus)").
@@ -301,7 +311,8 @@ export function agentSessionState(agent: InboxAgent): InboxAgent['state'] | null
 /**
  * One session of a thread as its header and its message lines name it (issue #3108). Found through the sidebar's
  * groups, so a conversation drawn as one row there is one session here. Two unnamed sessions of one agent both read
- * as the agent ("Claude Code"); the header's "2 sessions" says there are two.
+ * as the agent ("Claude Code"); the header's "2 sessions" says there are two. Their messages are named as the reply's
+ * "to" list names them ("Claude Code 2"; thread/authorNames.tsx).
  */
 export interface ThreadSession {
   /** Its first session id in the thread: the id its face is found by. */
@@ -316,6 +327,10 @@ export interface ThreadSession {
   name: string;
   /** What it is doing, from the list's agents; null when the Inbox lists no agents for its machine. */
   state: InboxAgent['state'] | null;
+  /** `name` when it is the session's own (its title, the person's name for it), else null. */
+  own?: string | null;
+  /** What it runs on now, in the hover card's words ("Opus 5"; `sessionModel`), else null. */
+  model?: string | null;
 }
 
 /**
@@ -356,7 +371,7 @@ export function threadSessions(
       if (!same.sessions.includes(p.session)) same.sessions.push(p.session);
       continue;
     }
-    out.push({ session: p.session, sessions: [p.session], host: p.host, machine: group?.machine ?? null, agentId: agent?.id ?? null, name, state: agent ? agentSessionState(agent) : group ? 'ended' : null });
+    out.push({ session: p.session, sessions: [p.session], host: p.host, machine: group?.machine ?? null, agentId: agent?.id ?? null, name, own: (agent && agentOwnName(agent)) || own || null, state: agent ? agentSessionState(agent) : group ? 'ended' : null, model: sessionModel(agent) });
   }
   return out;
 }

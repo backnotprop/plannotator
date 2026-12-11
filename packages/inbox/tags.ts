@@ -348,11 +348,12 @@ export function messageTags(message: InboxMessageWire): InboxTag[] {
 /**
  * The agent sessions a thread involves, in order of first appearance (the
  * row's `participants`, worked out the same way for the thread head). An
- * agent the person removed is not one until they write to it again (core inbox-removed.ts).
+ * agent the person removed is not one until they write to it again (core inbox-removed.ts); `everyone`: one too (the
+ * sessions a thread's names are numbered over, thread/threadNames.ts).
  */
-export function threadParticipants(thread: InboxThread): InboxParticipant[] {
+export function threadParticipants(thread: InboxThread, everyone = false): InboxParticipant[] {
   const out: InboxParticipant[] = [];
-  const removed = inboxRemovedNow(thread.messages);
+  const removed = everyone ? new Map() : inboxRemovedNow(thread.messages);
   const add = (host: string | null, session: string | null | undefined, name?: string | null) => {
     if (!session || isInboxPermissionSession(session) || removed.has(session) || out.some((p) => p.session === session)) return;
     out.push({ host, session, ...(name ? { name } : {}) });
@@ -382,11 +383,12 @@ export function sentRecipientsWords(recipients: readonly { host: string | null; 
 
 /**
  * A Sent row whose latest message only its tagged agents get (no owner among `recipients`, the core's `inboxTagsOnly`:
- * Swarm's Add an agent): "To <them>", never the thread's first agent. Null for any other row.
+ * Swarm's Add an agent): "To <them>", never the thread's first agent. Null for any other row. `nameOf`: a session's
+ * own name where the row has one (rowParts.tsx `countWords`), else its agent's.
  */
-export function tagsOnlyToWords(recipients: readonly { host: string | null; name?: string | null; owner: boolean }[] | null | undefined): string | null {
+export function tagsOnlyToWords(recipients: readonly { host: string | null; session?: string; name?: string | null; owner: boolean }[] | null | undefined, nameOf: (session: string | undefined) => string | null = () => null): string | null {
   if (!recipients || recipients.length === 0 || recipients.some((r) => r.owner)) return null;
-  return `To ${namesList(recipients.map((r) => agentName(r.host, r.name)))}`;
+  return `To ${namesList(recipients.map((r) => nameOf(r.session) ?? agentName(r.host, r.name)))}`;
 }
 
 /**
@@ -405,13 +407,15 @@ export function sendTagsByTarget(
   options: readonly TagOption[] | null,
   /** The reply box line's mode, for the agents tagged in the words (a comment's tag is an Ask). */
   wordMode: TagMode = 'ask',
+  /** Agents picked under the "to" list's "Add an agent" (thread/replyAddAgent.ts): added, as "Add instead" adds. */
+  added: ReadonlySet<string> = new Set(),
 ): Map<string, TagToSend[]> {
   const out = new Map<string, TagToSend[]>();
   for (const t of targets) out.set(t.id, []);
   const last = targets.at(-1);
   if (!last || !options) return out;
   const ids = [...wordTags, ...targets.flatMap((t) => commentTags.get(t.id) ?? [])];
-  const modes = new Map(wordMode === 'ask' ? [] : wordTags.map((id) => [id, wordMode] as const));
+  const modes = new Map<string, TagMode>([...(wordMode === 'ask' ? [] : wordTags.map((id) => [id, wordMode] as const)), ...[...added].map((id) => [id, 'add'] as const)]);
   out.set(last.id, tagsToSend(ids, options, last.owner, modes));
   return out;
 }
