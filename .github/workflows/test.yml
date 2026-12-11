@@ -39,7 +39,8 @@ permissions:
 # at most LIGHT_MAX_LANES lanes. When the plan's answer is "all" (or needs
 # more lanes than that) a light run is Checks, the tree-wide lane and the
 # PR's own tests: every test file it changes or adds (always), then the tests
-# nearest the source files it changes, in at most LIGHT_OWN_LANES more lanes
+# that import the source files it changes, in at most LIGHT_DIRECT_LANES more
+# lanes, then the tests that only reach them in what is left of LIGHT_OWN_LANES
 # (ownTests and lightPlan in scripts/ci-affected.ts). A push to main plans every commit since the last
 # main commit whose Test run passed (the commit deploy.yml diffs from) as a PR
 # would; the range is never just the parent (a newer push replaces a waiting
