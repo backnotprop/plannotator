@@ -32,10 +32,20 @@ const ROOTS: Record<string, Root> = {
   msg_agent: { id: "msg_agent", thread_id: "msg_agent" },
   msg_typed: { id: "msg_typed", thread_id: "msg_typed", started_by_person: true },
   msg_dry: { id: "msg_dry", thread_id: "msg_dry" },
+  msg_routine: { id: "msg_routine", thread_id: "msg_routine", scheduled_run: { run: 1 } },
+  msg_ghost: { id: "msg_ghost", thread_id: "msg_ghost", ghost_of: "msg_agent" },
   msg_a: { id: "msg_a", thread_id: "msg_a" },
   msg_b: { id: "msg_b", thread_id: "msg_b" },
 };
 const PROJECTS = new Set(["prj_a", "prj_b"]);
+// Each thread's owner (`store.threadOwner`): an agent's own thread, a thread the person sent to a session already
+// running (`msg_typed`, no launch), a routine's run and a ghost; `msg_dry` and a launched chat still starting have none.
+const OWNERS: Record<string, { host: string | null; session: string }> = {
+  msg_agent: { host: "claude-code", session: "ses_agent" },
+  msg_typed: { host: "claude-code", session: "ses_running" },
+  msg_routine: { host: "claude-code", session: "ses_routine" },
+  msg_ghost: { host: "claude-code", session: "ses_ghost" },
+};
 
 function setup(start: { on?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-routes-"));
@@ -61,6 +71,7 @@ function setup(start: { on?: boolean } = {}) {
     on: () => state.on,
     coordinators,
     root: (threadId) => ROOTS[threadId] ?? null,
+    owner: (threadId) => OWNERS[threadId] ?? null,
     knownAgent: (host) => ["claude-code", "codex", "pi", "opencode"].includes(host),
     projectExists: (id) => PROJECTS.has(id),
     fromDeviceDoor: (req) => doors.has(req),
@@ -153,11 +164,25 @@ describe("on", () => {
     expect((await call("/api/inbox/coordinators"))?.json.coordinators.length).toBe(1);
   });
 
-  test("the thread must be this computer's, started by the person with a launched agent", async () => {
+  test("a thread the person sent to a running session, and an agent's own thread, become coordinators; the list names their agent", async () => {
+    const { call, tells } = setup();
+    expect(await call("/api/inbox/coordinators", { body: { thread_id: "msg_typed" } })).toMatchObject({ status: 200, json: { coordinator: { thread_id: "msg_typed", chat_agent: { session: "ses_running", host: "claude-code" } } } });
+    expect(await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent" } })).toMatchObject({ status: 200, json: { coordinator: { thread_id: "msg_agent" } } });
+    // Each one's agent is told it is a coordinator now, the same note a launched one gets.
+    expect(tells.map((t) => t.threadId)).toEqual(["msg_typed", "msg_agent"]);
+    const listed = (await call("/api/inbox/coordinators"))?.json.coordinators as { thread_id: string; chat_agent?: { session: string } }[];
+    expect(listed.map((c) => [c.thread_id, c.chat_agent?.session])).toEqual([
+      ["msg_typed", "ses_running"],
+      ["msg_agent", "ses_agent"],
+    ]);
+  });
+
+  test("the thread must be this computer's, with an agent in it; never a routine's run or a ghost thread", async () => {
     const { call, file } = setup();
     expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_far" } }))?.json.code).toBe("thread_not_found");
-    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent" } }))).toMatchObject({ status: 409, json: { code: "not_a_chat" } });
-    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_typed" } }))?.json.code).toBe("not_a_chat");
+    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_dry" } }))).toMatchObject({ status: 409, json: { code: "not_a_chat", error: "Only a thread with an agent in it can be one." } });
+    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_routine" } }))).toMatchObject({ status: 409, json: { code: "not_a_chat", error: "A routine's run or a Swarm copy of a thread can't be one." } });
+    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_ghost" } }))?.json.code).toBe("not_a_chat");
     for (const body of [{}, { thread_id: 5 }, { thread_id: "../x" }, { thread_id: "msg_chat", name: 3 }, { thread_id: "msg_chat", name: "x".repeat(81) }]) {
       expect((await call("/api/inbox/coordinators", { body }))?.status).toBe(422);
     }
@@ -209,7 +234,8 @@ describe("the chat's agent is told", () => {
     state.on = true;
     await call(MAKE, { body: { thread_id: "msg_chat" }, door: true });
     await call(MAKE, { body: { thread_id: "msg_chat" }, window: false });
-    await call(MAKE, { body: { thread_id: "msg_agent" } });
+    await call(MAKE, { body: { thread_id: "msg_dry" } });
+    await call(MAKE, { body: { thread_id: "msg_routine" } });
     expect(tells).toEqual([]);
   });
 

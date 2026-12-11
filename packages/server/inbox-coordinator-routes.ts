@@ -40,6 +40,8 @@ export interface InboxCoordinatorRoutesOptions {
   coordinators: InboxCoordinatorStore;
   /** This computer's message by the thread's id (its root), or null. */
   root: (threadId: string) => (CoordinatorChatRoot & { thread_name?: string | null }) | null;
+  /** The session that owns a thread now (`store.threadOwner`): a chat's agent, launched by the Inbox or not. Absent: none. */
+  owner?: (threadId: string) => { host: string | null; session: string } | null;
   /** Whether `starts_with` names an agent the Inbox knows (its hosts). */
   knownAgent: (host: string) => boolean;
   /** Whether a `looks_after` project id is one of this Inbox's projects. */
@@ -114,7 +116,9 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
   const listed = (c: InboxCoordinator): InboxCoordinator => {
     const stopped = c.ended_at || !options.stopped ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id).filter((id) => options.stopped!(id));
     const notRunning = c.ended_at ? null : (options.notRunning?.(c.id) ?? null);
-    return { ...view(c), ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(notRunning ? { not_running: notRunning } : {}) };
+    // Its chat's agent now (the thread's owner), so the window draws its face whether the Inbox launched it or not.
+    const agent = c.ended_at ? null : (options.owner?.(c.thread_id) ?? null);
+    return { ...view(c), ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}) };
   };
 
   const answer = async (req: Request, path: string): Promise<Response | null> => {
@@ -168,7 +172,9 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     }
     const threadId = threadIdOf(body.thread_id);
     const name = nameOf(body.name);
-    const refusal = chatRefusal(options.root(threadId));
+    // An agent in it: its owner, or the agent the Inbox is starting there (New coordinator's Send: no session yet).
+    const root = options.root(threadId);
+    const refusal = chatRefusal(root, !!root?.launch || !!options.owner?.(threadId));
     if (refusal) throw new InboxError(refusal.code, refusal.message);
     const made = options.coordinators.make({ thread_id: threadId, name });
     // The record is saved: a note that cannot be written must not turn the make into a failure the window would retry.

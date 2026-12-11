@@ -26,20 +26,23 @@ describe("a chat", () => {
   const root = { id: "msg_a", thread_id: "msg_a", started_by_person: true as const, launch: { id: "lch_1" } };
 
   test("is a root on this computer the person started with a launched agent", () => {
-    expect(chatRefusal(root)).toBeNull();
+    expect(chatRefusal(root, true)).toBeNull();
+  });
+
+  test("a thread the person started to a running session, and an agent's own thread, with their agent: a chat", () => {
+    expect(chatRefusal({ ...root, launch: undefined }, true)).toBeNull();
+    expect(chatRefusal({ id: "msg_a", thread_id: "msg_a" }, true)).toBeNull();
   });
 
   test("not on this computer, or not a thread's root: thread_not_found", () => {
-    expect(chatRefusal(null)?.code).toBe("thread_not_found");
-    expect(chatRefusal({ ...root, id: "msg_b" })?.code).toBe("thread_not_found");
+    expect(chatRefusal(null, true)?.code).toBe("thread_not_found");
+    expect(chatRefusal({ ...root, id: "msg_b" }, true)?.code).toBe("thread_not_found");
   });
 
-  test("an agent's thread, one with no launch, a routine's run, a ghost thread: not_a_chat", () => {
-    expect(chatRefusal({ id: "msg_a", thread_id: "msg_a" })?.code).toBe("not_a_chat");
-    expect(chatRefusal({ ...root, started_by_person: undefined })?.code).toBe("not_a_chat");
-    expect(chatRefusal({ ...root, launch: undefined })?.code).toBe("not_a_chat");
-    expect(chatRefusal({ ...root, scheduled_run: { run: 1 } })?.code).toBe("not_a_chat");
-    expect(chatRefusal({ ...root, ghost_of: "msg_x" })?.code).toBe("not_a_chat");
+  test("no agent in it, a routine's run, a ghost thread: not_a_chat, each saying why", () => {
+    expect(chatRefusal({ id: "msg_a", thread_id: "msg_a" }, false)).toMatchObject({ code: "not_a_chat", message: "Only a thread with an agent in it can be one." });
+    expect(chatRefusal({ ...root, scheduled_run: { run: 1 } }, true)).toMatchObject({ code: "not_a_chat", message: "A routine's run or a Swarm copy of a thread can't be one." });
+    expect(chatRefusal({ ...root, ghost_of: "msg_x" }, true)?.code).toBe("not_a_chat");
   });
 });
 

@@ -174,6 +174,28 @@ test.skipIf(!hasDom)('the chat\'s "…": Stop coordinator only on a live coordin
   expect(coordinatorItems(await openChatMenu())).toEqual(['make']);
 });
 
+test.skipIf(!hasDom)('"Make this a coordinator" on a thread to a session already running and on an agent\'s own thread; never a routine\'s run, a Swarm copy or a thread with no agent', async () => {
+  const one = (id: string, root: Record<string, unknown>, more: Record<string, unknown>[] = []) =>
+    ({ thread_id: id, subject: 'Harbor', messages: [{ id, thread_id: id, author: { kind: 'person' }, ...root }, ...more] }) as unknown as InboxThread;
+  const agentSaid = (id: string) => ({ id: `${id}_2`, thread_id: id, author: { kind: 'agent', host: 'claude-code', session: 'ses_harbor' } });
+  const cases: [InboxThread, string[]][] = [
+    // The person wrote to a session already running: no launch, addressed to it.
+    [one('msg_running', { started_by_person: true, to: { host: 'claude-code', session: 'ses_harbor' } }), ['make']],
+    // An agent started the thread with the person.
+    [one('msg_agents', { author: { kind: 'agent', host: 'codex', session: 'ses_fern' } }), ['make']],
+    [one('msg_routine', { scheduled_run: { routine: 'rtn_1' } }, [agentSaid('msg_routine')]), []],
+    [one('msg_ghost', { ghost_of: 'msg_agents' }, [agentSaid('msg_ghost')]), []],
+    // The person's own note, with no agent in it.
+    [one('msg_note', { started_by_person: true }), []],
+  ];
+  for (const [thread, items] of cases) {
+    given(true, []);
+    mount(<Pane thread={thread} />);
+    expect([thread.thread_id, coordinatorItems(await openChatMenu())]).toEqual([thread.thread_id, items]);
+    unmount();
+  }
+});
+
 test.skipIf(!hasDom)('Stop coordinator from the chat\'s "…" ends it through the page\'s route once; the chat stays, an ordinary thread, focus on its "…"', async () => {
   given(true, [coordinator(1)]);
   window.location.hash = `#thread=${CHAT}`;

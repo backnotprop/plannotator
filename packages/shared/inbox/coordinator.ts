@@ -2,8 +2,8 @@
  * The `coordinator` experimental switch's rules (docs/agent-guides/inbox-coordinator.md). Pure: no runtime APIs, so the
  * server's file store and the tests share them.
  *
- * - A chat is a thread on this computer the person started with an agent the Inbox launched: its root is the person's
- *   (`started_by_person`) and carries `launch`; not a routine's run, not a Swarm ghost thread.
+ * - A chat is a thread on this computer with an agent session the Inbox delivers to (its owner): one the Inbox launched,
+ *   a session already running the person wrote to, or an agent's own thread; not a routine's run, not a Swarm ghost thread.
  * - One coordinator per thread at a time: a chat has at most one coordinator that has not ended, and a thread is held
  *   live by at most one coordinator (an entry with neither `done_at` nor `released_at`, its coordinator not ended).
  *   A live chat is never held by another coordinator, and a held thread is never made a chat.
@@ -46,12 +46,16 @@ export function coordinatorHolding(coordinators: readonly InboxCoordinator[], th
   return coordinators.find((c) => isLiveCoordinator(c) && c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))) ?? null;
 }
 
-/** Why `root` cannot be a coordinator's chat (null: it can be one). `root` is this computer's message by the thread's id, or null. */
-export function chatRefusal(root: CoordinatorChatRoot | null): CoordinatorRefusal | null {
+/**
+ * Why `root` cannot be a coordinator's chat (null: it can be one). `root` is this computer's message by the thread's id,
+ * or null. `agent`: the thread has an agent session the Inbox delivers to (its owner, `store.threadOwner`): one the
+ * Inbox launched, one the person wrote to, or the agent that started the thread. A routine's run (its agent ends with
+ * the run) and a Swarm ghost thread (a copy of another thread, whose agent is the original's) cannot be one.
+ */
+export function chatRefusal(root: CoordinatorChatRoot | null, agent: boolean): CoordinatorRefusal | null {
   if (!root || root.thread_id !== root.id) return { code: "thread_not_found", message: "That thread isn't on this computer." };
-  if (!root.started_by_person || !root.launch || root.scheduled_run || root.ghost_of) {
-    return { code: "not_a_chat", message: "Only a thread you started with an agent the Inbox launched can be one." };
-  }
+  if (root.scheduled_run || root.ghost_of) return { code: "not_a_chat", message: "A routine's run or a Swarm copy of a thread can't be one." };
+  if (!agent) return { code: "not_a_chat", message: "Only a thread with an agent in it can be one." };
   return null;
 }
 

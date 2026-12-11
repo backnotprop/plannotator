@@ -1,7 +1,8 @@
 /**
  * The thread's "…" menu, only while the `coordinator` switch is on (docs/agent-guides/inbox-coordinator.md): "Make
- * this a coordinator" on a thread that can be one (this computer's, started by the person with an agent the Inbox
- * launched, not held by a coordinator: packages/shared/inbox/coordinator.ts `chatRefusal`, `makeRefusal`), and
+ * this a coordinator" on a thread that can be one (this computer's, with an agent in it: one the Inbox launched, a
+ * session the person wrote to or an agent's own thread; not a routine's run or a Swarm copy; not held by a coordinator:
+ * packages/shared/inbox/coordinator.ts `chatRefusal`, `makeRefusal`), and
  * "Instructions and setup" (its page) and "Stop coordinator" (stopCoordinator.ts) on a live coordinator's chat.
  */
 import { Menu } from '@base-ui/react/menu';
@@ -17,7 +18,9 @@ export function CoordinatorMenuItem({ thread }: { thread: Pick<InboxThread, 'thr
   if (!coordinators.on) return null;
   const mine = coordinatorOfChat(coordinators, thread.thread_id);
   const root = thread.messages[0];
-  const can = !mine && root && !chatRefusal(root) && !makeRefusal(coordinators.live, thread.thread_id);
+  // An agent in it: one the Inbox launched, one wrote here, or the thread is addressed to a session (the server's own check is its owner).
+  const agent = !!root?.launch || thread.messages.some((m) => m.author.kind === 'agent') || !!root?.to?.session;
+  const can = !mine && root && !chatRefusal(root, agent) && !makeRefusal(coordinators.live, thread.thread_id);
   if (!mine && !can) return null;
   const label = mine ? 'Instructions and setup' : 'Make this a coordinator';
   const press = () => (mine ? openCoordinatorPage(thread.thread_id) : void coordinatorWrites.make(thread.thread_id).catch(() => {}));
