@@ -479,6 +479,8 @@ export interface ViewerProps {
    *  Other… words, tells the host so it can offer Undo (see `QuestionBlock`
    *  `acceptBehavior`). Absent: today's button. */
   questionAcceptBehavior?: QuestionAcceptBehavior;
+  /** The one-tap question card (see `QuestionBlock` `compact`). Absent: today's card. */
+  questionCompact?: QuestionBlockProps['compact'];
   /** Makes a question's "Records a decision" tag a toggle button
    *  (`aria-pressed`); a click calls this with the question's key and the
    *  next state, which the host stores and returns from
@@ -1090,6 +1092,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onQuestionPictureZoom,
   questionPictureSize,
   questionAcceptBehavior,
+  questionCompact,
   onToggleQuestionDecisionRecording,
   onOpenQuestionDecision,
   questionDecisionLocked,
@@ -2521,6 +2524,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onQuestionPictureZoom={onQuestionPictureZoom}
                   questionPictureSize={questionPictureSize}
                   questionAcceptBehavior={questionAcceptBehavior}
+                  questionCompact={questionCompact}
                 />
               );
               // `textComments`: a question card's words are not commented on

@@ -316,7 +316,27 @@ export interface QuestionBlockProps {
   pictureSize?: (url: string) => QuestionPictureSize | null;
   /** Accept recommended, gentler (opt-in; the Plannotator Inbox). Absent: today's button. */
   acceptBehavior?: QuestionAcceptBehavior;
+  /** A one-tap form (opt-in). Absent: today's card. */
+  compact?: QuestionCompact;
 }
+
+/**
+ * `QuestionBlockProps.compact`: the eyebrow, the prompt, the host's `renderBelowPrompt`, and two buttons in one row.
+ * The first answers with the recommended choice exactly as Accept recommended does; the second opens today's full
+ * card in place, focus on its first choice. Drawn only for an open question that recommends exactly one choice and
+ * has no picture choices; any other question (and any once answered or opened) is the full card.
+ */
+export interface QuestionCompact {
+  /** The small label over the prompt, on the full card too. Absent: "Question N of M". */
+  eyebrow?: string;
+  /** The first button's words, given the recommended choice's label. Absent: "Accept recommended". */
+  accept?: (pick: React.ReactNode) => React.ReactNode;
+  /** The second button's words. */
+  expand: string;
+}
+
+/** The compact eyebrow: sentence case, as a group caption (QuestionGroupCaption). */
+const COMPACT_EYEBROW = 'text-[12px] font-medium leading-4 text-muted-foreground';
 
 /** `QuestionBlockProps.acceptBehavior`. Each part is off when absent. */
 export interface QuestionAcceptBehavior {
@@ -424,6 +444,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   onZoomChoice,
   pictureSize,
   acceptBehavior,
+  compact,
 }) => {
   const { question, number } = indexed;
   const resolveImage = useImageResolver();
@@ -475,6 +496,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const [draft, setDraft] = useState<{ answer: QuestionAnswer | null } | null>(null);
   // The Trade-offs table (option lines' Pros and Cons): closed until the person opens it.
   const [tradeoffsOpen, setTradeoffsOpen] = useState(false);
+  // Compact: either button opens the full card for good.
+  const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const answer: QuestionAnswer | undefined = saveMode && draft ? draft.answer ?? undefined : savedAnswer;
   const dirty = saveMode && !!draft && !sameAnswer(draft.answer, savedAnswer);
@@ -602,6 +625,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ))
   );
   const showAccept = offerAccept && !(acceptBehavior?.asideWhileTyping && typing);
+  const recommendedChoices = question.choices.filter((c) => c.recommended);
+  const compactPick = compact && !expanded && status === 'open' && offerAccept && question.kind !== 'text'
+    && recommendedChoices.length === 1 && !question.choices.some((c) => c.image)
+    ? recommendedChoices[0]!.label
+    : null;
   const selected = answered || skipped ? answer!.selected : settledLabels;
   const base = answer ?? emptyQuestionAnswer(indexed);
 
@@ -724,6 +752,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ?? card.querySelector<HTMLElement>('textarea:not(:disabled), input[type="text"]:not(:disabled)');
     target?.focus({ preventScroll: true });
   });
+  // Compact's second button: focus goes to the first choice of the card it opened.
+  const focusFirstChoiceRef = useRef(false);
+  useEffect(() => {
+    if (!focusFirstChoiceRef.current) return;
+    focusFirstChoiceRef.current = false;
+    cardRef.current?.querySelector<HTMLElement>('input[data-question-control]:not(:disabled)')?.focus({ preventScroll: true });
+  });
 
   const toggleNote = () => {
     const opening = !noteOpen;
@@ -794,7 +829,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     otherWidthRef.current = field ? field.clientWidth : -1;
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => fitOther(), [other, readOnly, otherOn]);
+  useLayoutEffect(() => fitOther(), [other, readOnly, otherOn, compactPick === null]);
   useEffect(() => {
     const field = otherRef.current;
     if (!field || typeof ResizeObserver === 'undefined') return;
@@ -818,7 +853,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     };
     // fitOther reads only refs; the field is new when these change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readOnly, otherOn]);
+  }, [readOnly, otherOn, compactPick === null]);
   // Picture choices: each choice's picture URL (null: none, or not shown).
   const pictures = question.choices.map((c) => (c.image ? pictureSrc(c.image.src) : null));
   const showTiles = pictureChoices
@@ -980,6 +1015,48 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     </div>
   );
 
+  if (compactPick !== null && compact) {
+    return (
+      <fieldset
+        ref={cardRef}
+        className="question-block @container/qcard relative my-5 min-w-0 rounded-[10px] border border-border/85 bg-[color-mix(in_oklab,var(--background)_35%,var(--card))] px-3.5 pb-3 pt-3"
+        data-block-id={blockId}
+        data-block-type="directive"
+        data-directive-kind={question.directiveKind}
+        data-question-key={question.key}
+        data-question-status={status}
+        data-question-compact=""
+        aria-labelledby={promptId}
+        {...sourceLineAttrs(sourceBlock)}
+      >
+        {/* The full card's eyebrow row height, so the prompt stays put when it opens. */}
+        <p className={cx('annotation-exclude m-0 mb-1.5 flex h-[18px] select-none items-center', COMPACT_EYEBROW)} data-pinpoint-ignore="">{compact.eyebrow ?? eyebrow}</p>
+        <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
+          {inline(question.prompt)}
+        </p>
+        {renderBelowPrompt?.(indexed)}
+        <div className="annotation-exclude select-none mt-3 flex flex-wrap items-center gap-1.5 pointer-coarse:gap-y-5" data-pinpoint-ignore="">
+          <button
+            type="button"
+            onClick={() => { setExpanded(true); acceptRecommended(); }}
+            className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md bg-primary px-2.5 py-[3px] text-[12.5px] font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
+            data-question-compact-accept=""
+          >
+            {compact.accept ? compact.accept(inline(compactPick)) : 'Accept recommended'}
+          </button>
+          <button
+            type="button"
+            onClick={() => { focusFirstChoiceRef.current = true; setExpanded(true); }}
+            className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md border border-border px-2.5 py-[3px] text-[12.5px] font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary')}
+            data-question-compact-expand=""
+          >
+            {compact.expand}
+          </button>
+        </div>
+      </fieldset>
+    );
+  }
+
   return (
     <fieldset
       ref={cardRef}
@@ -1009,7 +1086,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {...sourceLineAttrs(sourceBlock)}
     >
       <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
-        <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{eyebrow}</span>
+        {compact?.eyebrow
+          ? <span className={COMPACT_EYEBROW}>{compact.eyebrow}</span>
+          : <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{eyebrow}</span>}
         <span className="ml-auto inline-flex items-center gap-1">
           {question.decision && <><Tag tone="rec"><DiamondGlyph />Decision</Tag>{' '}</>}
           {decisionCapable && (decisionOpenable ? (
