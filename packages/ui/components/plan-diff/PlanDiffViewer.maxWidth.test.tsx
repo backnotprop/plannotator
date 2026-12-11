@@ -41,3 +41,12 @@ describe('plan diff card width', () => {
     expect(outerStyle()).toContain('max-width:832px');
   });
 });
+
+test('hideExperimentalBadge leaves the badge off the Rendered tab', () => {
+  const badge = (hide?: boolean) =>
+    renderToStaticMarkup(
+      <PlanDiffViewer diffBlocks={blocks} diffStats={stats} diffMode="clean" onDiffModeChange={() => {}} onPlanDiffToggle={() => {}} hideExperimentalBadge={hide} />,
+    ).includes('>exp<');
+  expect(badge()).toBe(true);
+  expect(badge(true)).toBe(false);
+});

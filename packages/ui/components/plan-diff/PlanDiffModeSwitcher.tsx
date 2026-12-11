@@ -11,11 +11,13 @@ export type PlanDiffMode = "clean" | "classic" | "raw";
 interface PlanDiffModeSwitcherProps {
   mode: PlanDiffMode;
   onChange: (mode: PlanDiffMode) => void;
+  hideExperimentalBadge?: boolean;
 }
 
 export const PlanDiffModeSwitcher: React.FC<PlanDiffModeSwitcherProps> = ({
   mode,
   onChange,
+  hideExperimentalBadge = false,
 }) => {
   return (
     <div className="inline-flex items-center bg-muted/50 rounded-lg p-0.5 border border-border/30">
@@ -47,9 +49,11 @@ export const PlanDiffModeSwitcher: React.FC<PlanDiffModeSwitcherProps> = ({
           />
         </svg>
         Rendered
-        <span className="text-[9px] uppercase tracking-wider opacity-60 ml-0.5">
-          exp
-        </span>
+        {!hideExperimentalBadge && (
+          <span className="text-[9px] uppercase tracking-wider opacity-60 ml-0.5">
+            exp
+          </span>
+        )}
       </button>
       <button
         onClick={() => onChange("classic")}

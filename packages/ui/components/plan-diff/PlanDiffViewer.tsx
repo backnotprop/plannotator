@@ -59,6 +59,8 @@ interface PlanDiffViewerProps {
   codeDocument?: PlanDiffCodeDocument;
   /** The document's folder, for a relative image path (as Viewer's `imageBaseDir`). */
   imageBaseDir?: string;
+  /** Opt-in: leave the "exp" badge off the Rendered tab. Absent → unchanged. */
+  hideExperimentalBadge?: boolean;
 }
 
 const defaultOpenVscodeDiff = async (
@@ -105,6 +107,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
   fillHeight = false,
   codeDocument,
   imageBaseDir,
+  hideExperimentalBadge,
 }) => {
   const hideRepoOwner = useConfigValue('hideRepoOwner');
   const [vscodeDiffLoading, setVscodeDiffLoading] = useState(false);
@@ -200,7 +203,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
 
         {/* Diff mode switcher + version label + VS Code button */}
         <div className="mt-6 mb-6 flex items-center gap-3">
-          <PlanDiffModeSwitcher mode={diffMode} onChange={onDiffModeChange} />
+          <PlanDiffModeSwitcher mode={diffMode} onChange={onDiffModeChange} hideExperimentalBadge={hideExperimentalBadge} />
           {baseVersionLabel && (
             <span className="text-[10px] text-muted-foreground">
               vs {baseVersionLabel}
