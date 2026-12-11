@@ -126,6 +126,18 @@ describe('raw HTML inside a line', () => {
     expect(matchInlineHtml('<KBD>K</KBD>')).toMatchObject({ kind: 'element', tag: 'kbd' });
   });
 
+  test('a void `<br>` is an element with no close tag, however it is spelled; `</br>` is text', () => {
+    expect(matchInlineHtml('<br>next')).toEqual({ kind: 'void', tag: 'br', length: 4 });
+    expect(matchInlineHtml('<br/>next')).toEqual({ kind: 'void', tag: 'br', length: 5 });
+    expect(matchInlineHtml('<br />next')).toEqual({ kind: 'void', tag: 'br', length: 6 });
+    expect(matchInlineHtml('<BR>next')).toEqual({ kind: 'void', tag: 'br', length: 4 });
+    // A capitalised component name stays a component name, as for the other tags.
+    expect(matchInlineHtml('<Br>next')).toBeNull();
+    // HTML has no `</br>`: the close tag is a word, and the paragraph draws.
+    expect(matchInlineHtml('</br>next')).toBeNull();
+    expect(inlineHtmlDrawsNothing('<br>')).toBe(false);
+  });
+
   test('a close tag shown in a code span closes nothing; same-name tags nest', () => {
     // The `</script>` is in backticks: the opener is a bare mention, the words after it stay.
     expect(matchInlineHtml('<script> block: a `</script>` in it ends the script.')).toBeNull();

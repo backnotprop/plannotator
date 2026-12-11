@@ -791,12 +791,16 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Raw HTML tags (utils/inlineHtmlTags): `<sub>` `<sup>` `<kbd>` `<mark>`
-    // draw as elements; a tag the sanitizer drops (`<iframe …>`, `<script>`)
-    // draws nothing, its words kept where they are prose. A bare `<iframe>`
-    // mention stays text. Never markup: React elements and text only.
+    // draw as elements, a void `<br>` as a line break; a tag the sanitizer
+    // drops (`<iframe …>`, `<script>`) draws nothing, its words kept where they
+    // are prose. A bare `<iframe>` mention stays text. Never markup: React
+    // elements and text only.
     const html = remaining[0] === '<' && !sourceLike ? matchInlineHtml(remaining, scan.htmlTag(at)) : null;
     if (html) {
-      if (html.kind !== 'drop') {
+      if (html.kind === 'void') {
+        // A `br` in its own place, as the highlighter expects: no wrapper around it.
+        parts.push(<br key={key++} />);
+      } else if (html.kind !== 'drop') {
         const inner = (
           <InlineMarkdown
             text={html.inner}
