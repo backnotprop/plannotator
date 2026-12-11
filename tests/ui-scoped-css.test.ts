@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AtRule } from 'postcss';
 import { parseSheet } from '../packages/ui/scripts/build-inbox-thread-css';
-import { LAYERS, renderScopedCss, SCOPE_CLASS } from '../packages/ui/scripts/build-scoped-css';
+import { LAYERS, renderScopedCss, SCOPE_CLASS, scopeSelector } from '../packages/ui/scripts/build-scoped-css';
 
 // @plannotator/ui/styles.scoped.css is for a host page with its own look. Any rule in it
 // that can match an element outside the UI (a bare `button`, `*`, `body`, tokens on `:root`,
@@ -14,7 +14,7 @@ import { LAYERS, renderScopedCss, SCOPE_CLASS } from '../packages/ui/scripts/bui
 const uiDir = resolve(import.meta.dir, '../packages/ui');
 const ROOT_GATE = new RegExp(`:where\\((?:\\.${SCOPE_CLASS}|\\[data-pn-portal\\])`);
 
-// Only the UI's own marks keep a rule inside it: a scope root, or a data-pn-*/data-print-* attribute, on the subject.
+// Only a scope root on the subject keeps a rule inside the UI.
 function gated(selector: string): boolean {
   let depth = 0;
   let start = 0;
@@ -23,10 +23,7 @@ function gated(selector: string): boolean {
     else if (ch === ')' || ch === ']') depth--;
     else if (depth === 0 && /[\s>+~]/.test(ch)) start = i + 1;
   });
-  const subject = selector.slice(start);
-  let flat = subject;
-  for (let was = ''; was !== flat; ) [was, flat] = [flat, flat.replace(/\([^()]*\)/g, '')];
-  return ROOT_GATE.test(subject) || /\[data-(?:pn|print)-/.test(flat);
+  return ROOT_GATE.test(selector.slice(start));
 }
 
 function hostReach(css: string): string[] {
@@ -57,4 +54,7 @@ test('the scoped sheet has no rule that reaches a host element', () => {
   expect([...layers]).toEqual(expect.arrayContaining(Object.values(LAYERS)));
   expect(hostReach(styles)).toEqual(expect.arrayContaining(['body', 'button', '*', ':root', '.fixed', 'a[href]:after']));
   expect(hostReach(renderScopedCss(styles))).toEqual([]);
+  // A pseudo-class after a pseudo-element: the scope goes before the pseudo-element.
+  expect(scopeSelector('.x::-webkit-scrollbar-thumb:hover', false).selectors).toEqual([expect.stringMatching(/^\.x:where\(.+\)::-webkit-scrollbar-thumb:hover$/)]);
+  expect(scopeSelector('.print\\:after\\:x:after', false).selectors).toEqual([expect.stringMatching(/^\.print\\:after\\:x:where\(.+\):after$/)]);
 }, 60_000);
