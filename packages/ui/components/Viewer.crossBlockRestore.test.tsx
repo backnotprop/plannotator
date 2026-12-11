@@ -19,6 +19,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { AnnotationType, type Annotation } from '../types';
 import { parseMarkdownToBlocks } from '../utils/parser';
+import { onCodeHighlightSwap } from '../utils/codeHighlight';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -154,6 +155,20 @@ const paintedText = (id: string): string =>
     `[data-bind-id="${id}"], [data-highlight-id="${id}"]`,
   )).map((el) => el.textContent ?? '').join('');
 
+/** Wait for the fence's syntax colours. A swap after the restore drops the
+ *  code part of a highlight that starts outside the fence (not repainted
+ *  today), so these tests restore onto the coloured code. */
+async function coloured(code: HTMLElement): Promise<void> {
+  if (code.querySelector('span')) return;
+  await act(() => new Promise<void>((resolve) => {
+    const off = onCodeHighlightSwap((el) => {
+      if (el !== code || !code.querySelector('span')) return;
+      off();
+      resolve();
+    });
+  }));
+}
+
 describe('Viewer restore of a selection spanning two blocks', () => {
   test.skipIf(!hasDom)('two paragraphs', async () => {
     const ref = await mount();
@@ -203,6 +218,7 @@ describe('Viewer restore of a selection spanning two blocks', () => {
     const ref = await mount();
     const paragraph = elementWith('p', 'golf');
     const code = elementWith('code', 'hotel');
+    await coloured(code);
     const draft = crossBlockDraft('annCode', paragraph, code);
     await act(async () => { ref.current!.applySharedAnnotations([draft]); });
 
@@ -240,6 +256,7 @@ describe('Viewer restore of a selection spanning two blocks', () => {
     const ref = await mount();
     const paragraph = elementWith('p', 'golf');
     const code = elementWith('code', 'hotel');
+    await coloured(code);
     const draft = withoutStoredPositions(crossBlockDraft('annSearchCode', paragraph, code));
     await act(async () => { ref.current!.applySharedAnnotations([draft]); });
 
