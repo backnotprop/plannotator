@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readdirSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { startReviewServer as startBun } from "./review";
 import { startReviewServer as startPi } from "../../apps/pi-extension/server/serverReview";
 import { gitRuntime } from "./vcs";
@@ -24,7 +25,7 @@ function git(...args: string[]) {
 beforeEach(() => {
   const env = { ...process.env };
   restoreEnv = () => {
-    for (const key of ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_REMOTE", "PLANNOTATOR_PORT", "PLANNOTATOR_REVIEW_PROGRESS"]) {
+    for (const key of ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_REMOTE", "PLANNOTATOR_PORT", "PLANNOTATOR_REVIEW_PROGRESS", "PLANNOTATOR_FEEDBACK_HISTORY"]) {
       if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
     }
   };
@@ -60,13 +61,14 @@ async function snapshot() {
 
 for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
   describe(`${name} durable review progress`, () => {
-    async function open() {
+    async function open(recipient?: { agentPresence: () => "away" | "here"; reviveAgent: () => Promise<void> }) {
       const gitContext = await getGitContext(gitRuntime, cwd);
       const diff = await runGitDiff(gitRuntime, "since-base", "main", cwd, { captureFileIdentities: true });
       const server = await start({
         rawPatch: diff.patch, gitRef: diff.label, diffType: "since-base", initialBase: "main",
         initialFileIdentities: diff.fileIdentities,
         gitContext, htmlContent: "<!doctype html><title>Review</title>",
+        ...recipient,
       });
       servers.push(server);
       return server;
@@ -84,6 +86,110 @@ for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
         body: JSON.stringify({ key: p.data.key, changes: paths.map(path => ({ path, viewed, fingerprint: p.data.fingerprints[path] })) }),
       });
     }
+
+    test("approval rejects stale source bytes and an obsolete snapshot ID", async () => {
+      process.env.PLANNOTATOR_FEEDBACK_HISTORY = "1";
+      const server = await open();
+      const get = async () => (await fetch(`${server.url}/api/diff`)).json();
+      const post = (route: string, body: object) => fetch(`${server.url}/api/${route}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const approve = (snapshotId: string) => post("feedback", { snapshotId, approved: true });
+      const refresh = async () => {
+        const response = await post("diff/switch", { diffType: "since-base", base: "main", hideWhitespace: true });
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      const codeAnnotations = [{ id: "draft-1", type: "comment", scope: "general", text: "Check the replacement text." }];
+      const getDraft = async () => {
+        const saved = await fetch(`${server.url}/api/draft`);
+        expect(saved.status).toBe(200);
+        return saved.json();
+      };
+      const saveDraft = async () => {
+        expect((await post("draft", { annotations: [], codeAnnotations, globalAttachments: [] })).status).toBe(200);
+        const draft = await getDraft();
+        expect(draft.codeAnnotations).toMatchObject(codeAnnotations);
+        return draft;
+      };
+      const expectDraftAndNoArchive = async (draft: unknown) => {
+        expect(await getDraft()).toEqual(draft);
+        expect(existsSync(join(root, "data", "feedback"))).toBe(false);
+      };
+      const original = await get();
+      expect((await get()).snapshotId).toBe(original.snapshotId);
+      const originalDraft = await saveDraft();
+      writeFileSync(join(cwd, "a.txt"), "other\n");
+      const changed = await approve(original.snapshotId);
+      expect(changed.status).toBe(409);
+      expect(await changed.json()).toMatchObject({ reason: "snapshot-stale" });
+      await expectDraftAndNoArchive(originalDraft);
+
+      const first = await refresh();
+      const second = await refresh();
+      expect(second.rawPatch).toBe(first.rawPatch);
+      expect(second.snapshotId).not.toBe(first.snapshotId);
+      const refreshedDraft = await saveDraft();
+      const old = await approve(first.snapshotId);
+      expect(old.status).toBe(409);
+      expect(await old.json()).toMatchObject({ reason: "snapshot-stale" });
+      await expectDraftAndNoArchive(refreshedDraft);
+
+      const responses = await Promise.all([approve(second.snapshotId), approve(second.snapshotId)]);
+      expect(responses.map(res => res.status).sort()).toEqual([200, 409]);
+      const refused = await responses.find(res => res.status === 409)!.json();
+      expect(refused.reason === "decision-in-progress" || refused.code === "already_decided").toBe(true);
+      expect(await server.waitForDecision()).toMatchObject({ approved: true, snapshot: {
+        kind: "vcs", diffType: "since-base", verified: "source",
+        sha256: createHash("sha256").update(second.rawPatch).digest("hex"),
+      } });
+      expect(existsSync(join(root, "data", "feedback"))).toBe(true);
+    });
+
+    test.each([false, true])("serializes approval during revival (stale: %s)", async stale => {
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      let presence: "away" | "here" = "away";
+      let revives = 0;
+      const server = await open({ agentPresence: () => presence, reviveAgent: async () => {
+        revives++;
+        started.resolve();
+        await resume.promise;
+        presence = "here";
+      } });
+      const { snapshotId, rawPatch } = await (await fetch(`${server.url}/api/diff`)).json();
+      const post = (approved: boolean) => fetch(`${server.url}/api/feedback`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ approved, snapshotId, feedback: "test", annotations: [] }),
+        signal: AbortSignal.timeout(3000),
+      });
+      const first = post(true);
+      try {
+        await Promise.race([started.promise, first.then(res => { throw new Error(`Approval returned ${res.status} before wake`); })]);
+        for (const approved of [true, false]) {
+          const concurrent = await post(approved);
+          expect(concurrent.status).toBe(409);
+          expect(await concurrent.json()).toMatchObject({ reason: "decision-in-progress" });
+        }
+        if (stale) writeFileSync(join(cwd, "a.txt"), "other\n");
+      } finally {
+        resume.resolve();
+        await first;
+      }
+      expect(revives).toBe(1);
+      const result = await first;
+      if (stale) {
+        expect(result.status).toBe(409);
+        expect(await result.json()).toMatchObject({ reason: "snapshot-stale" });
+        expect((await post(false)).status).toBe(200);
+        expect(await server.waitForDecision()).toMatchObject({ approved: false });
+      } else {
+        expect(result.status).toBe(200);
+        expect(await server.waitForDecision()).toMatchObject({ approved: true, snapshot: {
+          sha256: createHash("sha256").update(rawPatch).digest("hex"), verified: "source",
+        } });
+      }
+    });
 
     test("PLANNOTATOR_REVIEW_PROGRESS=0 neither reads nor writes progress", async () => {
       // A record from an earlier session must not be served while the opt-out is on.

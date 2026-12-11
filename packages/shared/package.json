@@ -26,6 +26,7 @@
     "./jj-core": "./jj-core.ts",
     "./gitbutler-core": "./gitbutler-core.ts",
     "./review-core": "./review-core.ts",
+    "./review-approval": "./review-approval.ts",
     "./review-image": "./review-image.ts",
     "./repo-files": "./repo-files.ts",
     "./review-file-filter": "./review-file-filter.ts",

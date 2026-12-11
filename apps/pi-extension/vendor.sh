@@ -42,6 +42,8 @@ for f in child-env cli-lookup annotate-bundle plannotator-tool prompts review-co
     > "generated/$f.ts"
 done
 
+printf '// @generated — DO NOT EDIT. Source: packages/shared/review-approval.ts\n' | cat - ../../packages/shared/review-approval.ts > generated/review-approval.ts
+
 # Power Up's provider calls (sem-diff-opinion imports the engine's opinions and its Candidate type).
 sem_jiff=node_modules/@plannotator/sem-jiff/src
 printf '// @generated — DO NOT EDIT. Source: @plannotator/sem-jiff src/candidate.ts\n' | cat - "$sem_jiff/candidate.ts" > generated/sem-diff-candidate.ts

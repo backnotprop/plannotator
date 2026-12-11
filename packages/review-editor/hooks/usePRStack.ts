@@ -93,6 +93,7 @@ export function usePRStack(callbacksRef: RefObject<PRStackCallbacks | null>) {
       if (!res.ok) {
         throw new Error(data.error ?? 'Failed to switch PR');
       }
+      if (data.superseded) return;
       cb.applyPRResponse(data);
     } catch (err) {
       cb.onError(err instanceof Error ? err.message : 'Failed to switch PR');

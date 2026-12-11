@@ -1,5 +1,6 @@
 import type { Origin } from "@plannotator/shared/agents";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
+import { withReviewedSnapshot, type ReviewSnapshot } from "@plannotator/shared/review-approval";
 import {
   composeReviewApprovedMessage,
   getReviewDeniedSuffix,
@@ -7,6 +8,7 @@ import {
 
 interface ReviewOutcome {
   approved: boolean;
+  snapshot?: ReviewSnapshot;
   feedback: string;
   annotations: readonly unknown[];
   exit?: boolean;
@@ -51,16 +53,16 @@ export function buildReviewOutput(
   if (result.approved) {
     return {
       decision: "approved",
-      message: composeReviewApprovedMessage(origin, result.feedback, config),
+      message: withReviewedSnapshot(composeReviewApprovedMessage(origin, result.feedback, config), result.snapshot),
     };
   }
   return {
     decision: "annotated",
     // Preserve the newline between the original feedback and suffix console.log
     // calls. PR feedback gets the suffix too; the platform status post does not.
-    message: reviewFeedbackWantsSuffix(result)
+    message: withReviewedSnapshot(reviewFeedbackWantsSuffix(result)
       ? `${result.feedback}\n${getReviewDeniedSuffix(origin, config)}`
-      : result.feedback,
+      : result.feedback, result.snapshot),
   };
 }
 

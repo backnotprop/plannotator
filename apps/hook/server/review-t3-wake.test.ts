@@ -136,7 +136,13 @@ async function world(options: {
     decided: () => decided,
     comeBack,
     resumeOnWake,
-    send: (body: Record<string, unknown> = FEEDBACK) => fetch(`${server.url}/api/feedback`, { method: "POST", headers: json, body: JSON.stringify(body) }),
+    send: async (body: Record<string, unknown> = FEEDBACK) => {
+      if (body.approved === true) {
+        const { snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
+        body = { ...body, snapshotId };
+      }
+      return fetch(`${server.url}/api/feedback`, { method: "POST", headers: json, body: JSON.stringify(body) });
+    },
     saveDraft: () => fetch(`${server.url}/api/draft`, { method: "POST", headers: json, body: JSON.stringify({ annotations: [], codeAnnotations: DRAFT, globalAttachments: [] }) }),
     draft: async () => ((await (await fetch(`${server.url}/api/draft`)).json()) as { codeAnnotations?: unknown }).codeAnnotations,
     /** Every `t3 thread send` call, and the wake turns T3 took into the thread. */
