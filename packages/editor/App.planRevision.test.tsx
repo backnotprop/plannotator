@@ -69,6 +69,8 @@ class StubEventSource {
 
 const V1 = "# Rollout plan\n\nFirst draft sentinel alpha.\n";
 const V2 = "# Rollout plan\n\nRevised sentinel bravo.\n";
+const H1 = "<!doctype html><html><head><title>Rollout plan</title></head><body><p>Page sentinel alpha.</p></body></html>";
+const H2 = "<!doctype html><html><head><title>Rollout plan</title></head><body><p>Page sentinel bravo.</p></body></html>";
 
 /** What the fake server holds: the live revision and the plan it shows. */
 const server = {
@@ -77,16 +79,20 @@ const server = {
   decisions: [] as Array<{ endpoint: string; body: Record<string, unknown> }>,
   revisionPolls: 0,
   notes: false,
+  sharing: false,
+  requests: [] as string[],
 };
 
 function planPayload() {
+  const html = server.plan.startsWith("<");
   return {
     plan: server.plan,
+    ...(html ? { renderAs: "html", rawHtml: server.plan, shareHtml: server.plan, ...(server.plan === H2 ? { diffHtml: H2.replace("bravo", "<ins>bravo</ins>") } : {}) } : {}),
     origin: "pi",
     ...(server.revision === undefined ? {} : { planRevision: server.revision }),
-    previousPlan: server.plan === V2 ? V1 : null,
-    versionInfo: { version: server.plan === V2 ? 2 : 1, totalVersions: server.plan === V2 ? 2 : 1, project: "demo" },
-    sharingEnabled: false,
+    previousPlan: server.plan === V2 ? V1 : server.plan === H2 ? H1 : null,
+    versionInfo: { version: server.plan === V2 || server.plan === H2 ? 2 : 1, totalVersions: server.plan === V2 || server.plan === H2 ? 2 : 1, project: "demo" },
+    sharingEnabled: server.sharing,
     ...(server.notes ? { approvalNotesSupported: true } : {}),
     serverConfig: {},
   };
@@ -97,6 +103,7 @@ function makeFetch(): typeof fetch {
     const rawUrl = input instanceof Request ? input.url : String(input);
     if (rawUrl.startsWith("https://api.github.com/")) return new Response(null, { status: 404 });
     const url = new URL(rawUrl, "http://localhost");
+    server.requests.push(url.pathname);
     if (url.pathname === "/api/plan") return Response.json(planPayload());
     if (url.pathname === "/api/plan/revision") {
       server.revisionPolls += 1;
@@ -118,6 +125,7 @@ function makeFetch(): typeof fetch {
 }
 
 let root: Root | null = null;
+let restoreClipboard: (() => void) | null = null;
 let host: HTMLElement | null = null;
 
 async function settle(): Promise<void> {
@@ -149,7 +157,7 @@ function approveButton(): HTMLButtonElement | undefined {
   );
 }
 
-async function mountPlan(): Promise<void> {
+async function mountPlan(ready: () => boolean = () => document.body.textContent!.includes("sentinel alpha")): Promise<void> {
   setStorageBackend(memoryBackend);
   seedAnnouncementsSeen();
   globalThis.fetch = makeFetch();
@@ -161,10 +169,12 @@ async function mountPlan(): Promise<void> {
   await act(async () => {
     root?.render(<App />);
   });
-  await waitUntil(() => !!approveButton() && document.body.textContent!.includes("sentinel alpha"));
+  await waitUntil(() => !!approveButton() && ready());
 }
 
 afterEach(async () => {
+  restoreClipboard?.();
+  restoreClipboard = null;
   if (root) await act(async () => root?.unmount());
   root = null;
   host?.remove();
@@ -176,6 +186,8 @@ afterEach(async () => {
   server.decisions = [];
   server.revisionPolls = 0;
   server.notes = false;
+  server.sharing = false;
+  server.requests = [];
   memory.clear();
   resetStorageBackend();
   if (hasDom) document.body.replaceChildren();
@@ -323,4 +335,63 @@ describe.if(hasDom)("plan revisions and the decision control (#1057)", () => {
     expect(String(server.decisions[1]!.body.feedback)).toContain("ship it sentinel echo");
     expect(server.decisions).toHaveLength(2);
   }, 15000);
+
+  test("an HTML plan renders as the page, and its revision replaces the page in place", async () => {
+    server.plan = H1;
+    const frame = () => document.querySelector<HTMLIFrameElement>("iframe[srcdoc]");
+    await mountPlan(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel alpha") ?? false);
+    expect(document.body.textContent).not.toContain("<!doctype html>");
+
+    server.revision = 1;
+    server.plan = H2;
+    await waitFor(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel bravo") ?? false, 6000);
+    expect(frame()?.getAttribute("srcdoc")).not.toContain("Page sentinel alpha");
+  });
+
+  test("Copy Share Link on a revised HTML plan shares the page without a /api/share-html request", async () => {
+    server.plan = H1;
+    server.sharing = true;
+    const writes: string[] = [];
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { writes.push(text); } } });
+    restoreClipboard = () => {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    };
+    const frame = () => document.querySelector<HTMLIFrameElement>("iframe[srcdoc]");
+    await mountPlan(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel alpha") ?? false);
+    // After a revision too: applying it must keep a page to share.
+    server.revision = 1;
+    server.plan = H2;
+    await waitFor(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel bravo") ?? false, 6000);
+
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.textContent?.trim() === "Options");
+    await act(async () => options!.click());
+    await settle();
+    const copy = Array.from(document.querySelectorAll<HTMLElement>("button, [role=menuitem]")).find((b) => b.textContent?.includes("Copy Share Link"));
+    expect(copy).toBeTruthy();
+    await act(async () => copy!.click());
+    await waitUntil(() => writes.length > 0);
+
+    expect(server.requests).not.toContain("/api/share-html");
+    expect(writes[0]).toContain("#");
+  });
+
+  test("approving an HTML plan with Obsidian on saves the page as markdown, not an empty note", async () => {
+    memory.set("plannotator-obsidian-enabled", "true");
+    memory.set("plannotator-obsidian-vault", "TestVault");
+    server.plan = H1;
+    server.revision = undefined;
+    const frame = () => document.querySelector<HTMLIFrameElement>("iframe[srcdoc]");
+    await mountPlan(() => frame()?.getAttribute("srcdoc")?.includes("Page sentinel alpha") ?? false);
+    // The page converts to markdown lazily; give it a moment before approving.
+    await waitFor(() => false, 300).catch(() => {});
+
+    await act(async () => approveButton()!.click());
+    await waitUntil(() => server.decisions.length > 0);
+
+    const obsidian = server.decisions[0]!.body.obsidian as { plan?: string } | undefined;
+    expect(obsidian?.plan).toContain("Page sentinel alpha");
+    expect(obsidian?.plan).not.toContain("<p>");
+  });
 });

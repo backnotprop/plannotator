@@ -8,7 +8,7 @@
  * `planRevision` and its tab polls for nothing.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startPlannotatorServer } from "./index";
@@ -42,6 +42,15 @@ function planPair() {
   const v1 = `${title}\n\n- [ ] First step.\n`;
   const v2 = `${title}\n\n- [ ] First step, revised.\n`;
   return { v1, v2 };
+}
+
+function htmlPlanPair() {
+  const title = `HTML plan revision test ${Math.random().toString(36).slice(2, 10)}`;
+  const page = (body: string) => `<!doctype html><html><head><title>${title}</title></head><body><h1>${title}</h1>${body}</body></html>`;
+  return {
+    v1: page('<ul><li><input type="checkbox"> First step.</li></ul>'),
+    v2: page('<ul><li><input type="checkbox"> First step, revised.</li></ul>'),
+  };
 }
 
 const post = (url: string, body: Record<string, unknown>) =>
@@ -118,6 +127,82 @@ describe("plan server revisions (Bun)", () => {
       expect(fresh.planFilePath).toBe(own);
     } finally {
       await server.stop();
+    }
+  });
+
+  test("an HTML plan is served as the page, with an HTML version diff after a revision", async () => {
+    const { v1, v2 } = htmlPlanPair();
+    const server = await startPlannotatorServer({ plan: v1, renderAs: "html", htmlContent: MINIMAL_HTML, origin: "pi", planRevisions: true });
+    try {
+      const before = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(before.renderAs).toBe("html");
+      expect(before.rawHtml).toBe(v1);
+      // Share sends the page itself: plan servers have no /api/share-html.
+      expect(before.shareHtml).toBe(v1);
+      expect(before.diffHtml).toBeUndefined();
+
+      expect(server.updatePlan(v2)?.unchanged).toBe(false);
+      const after = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(after.rawHtml).toBe(v2);
+      expect(after.shareHtml).toBe(v2);
+      expect(after.previousPlan).toBe(v1);
+      expect(after.diffHtml).toContain("<ins");
+      expect(after.diffHtml).toContain("revised");
+
+      // A markdown revision of the same review renders as markdown again.
+      expect(server.updatePlan("# Now markdown\n\n- [ ] Step\n", "markdown")?.unchanged).toBe(false);
+      const markdown = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(markdown.renderAs).toBeUndefined();
+      expect(markdown.rawHtml).toBeUndefined();
+      expect(markdown.shareHtml).toBeUndefined();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("a markdown plan sends no HTML fields", async () => {
+    const { v1 } = planPair();
+    const server = await startPlannotatorServer({ plan: v1, htmlContent: MINIMAL_HTML, origin: "pi" });
+    try {
+      const data = (await (await fetch(`${server.url}/api/plan`)).json()) as Record<string, any>;
+      expect(data.plan).toBe(v1);
+      expect(data.renderAs).toBeUndefined();
+      expect(data.rawHtml).toBeUndefined();
+    } finally {
+      await server.stop();
+    }
+  });
+
+  test("approving an HTML plan saves an .html snapshot, and the archive serves it as the page", async () => {
+    const { v1 } = htmlPlanPair();
+    const plansDir = mkdtempSync(join(tmpdir(), "plannotator-html-archive-"));
+    try {
+      const server = await startPlannotatorServer({ plan: v1, renderAs: "html", htmlContent: MINIMAL_HTML, origin: "pi" });
+      try {
+        const res = await fetch(`${server.url}/api/approve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feedback: "Looks good.", planSave: { enabled: true, customPath: plansDir } }) });
+        expect(res.ok).toBe(true);
+        await server.waitForDecision();
+      } finally {
+        await server.stop();
+      }
+      const saved = readdirSync(plansDir).sort();
+      const snapshot = saved.find((name) => name.endsWith("-approved.html"));
+      expect(snapshot).toBeTruthy();
+      expect(saved.some((name) => name.endsWith("-approved.md"))).toBe(false);
+      expect(readFileSync(join(plansDir, snapshot!), "utf-8")).toBe(v1);
+
+      const archive = await startPlannotatorServer({ plan: "", htmlContent: MINIMAL_HTML, origin: "pi", mode: "archive", customPlanPath: plansDir });
+      try {
+        const first = (await (await fetch(`${archive.url}/api/plan`)).json()) as Record<string, any>;
+        expect(first.renderAs).toBe("html");
+        expect(first.rawHtml).toBe(v1);
+        const one = (await (await fetch(`${archive.url}/api/archive/plan?filename=${encodeURIComponent(snapshot!)}&customPath=${encodeURIComponent(plansDir)}`)).json()) as Record<string, any>;
+        expect(one).toMatchObject({ renderAs: "html", rawHtml: v1, filepath: snapshot });
+      } finally {
+        await archive.stop();
+      }
+    } finally {
+      rmSync(plansDir, { recursive: true, force: true });
     }
   });
 });

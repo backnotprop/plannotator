@@ -50,6 +50,7 @@ import {
   getVersionCount,
   listVersions,
   listArchivedPlans,
+  archivedPlanDocument,
   readArchivedPlan,
   type ArchivedPlan,
 } from "./storage";
@@ -82,6 +83,7 @@ import { getAllowedRootPaths, isDocServeAllowed, isPlanLinkedDocPath, readPlanFi
 import { isReferenceReadPath, referenceReadRefusal } from "@plannotator/shared/reference-reader";
 import { createDocumentDraftStore, documentDraftIndexKey, loadSessionDraftWithDocuments } from "@plannotator/shared/annotate-draft";
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "@plannotator/shared/server-session";
+import { planRenderFields, type PlanRenderAs } from "@plannotator/shared/html-diff";
 
 // Re-export utilities
 export { isRemoteSession, getServerPort } from "./remote";
@@ -102,8 +104,10 @@ export interface ServerOptions {
    * remote mode. A plan review has no host close: it ends with a decision.
    */
   hostControlToken?: string;
-  /** The plan markdown content */
+  /** The plan markdown content (or an HTML page when `renderAs` is "html") */
   plan: string;
+  /** "html": the plan is an HTML page (a `.html` plan file), rendered as the page itself. */
+  renderAs?: PlanRenderAs;
   /**
    * The agent session that submitted the plan (its host, session id and name), when the host knows it: recorded beside
    * the history version (`NNN.agent.json`), so the Inbox's Spaces home can say that agent is working on the plan.
@@ -210,7 +214,7 @@ export interface ServerResult {
    * `planRevisions` is on. Null once a decision settled (or in archive mode):
    * the caller opens a new review instead.
    */
-  updatePlan: (plan: string) => PlanRevisionResult | null;
+  updatePlan: (plan: string, renderAs?: PlanRenderAs) => PlanRevisionResult | null;
   /** Stop the server and close active browser connections. */
   stop: () => Promise<void>;
   /** Host-only status (no close: a plan review ends with the reviewer's decision). */
@@ -254,6 +258,7 @@ export async function startPlannotatorServer(
   // `plan`, its slug, file trust and version diff are `let`: a host with
   // `planRevisions` pushes revised plans into the open review (updatePlan).
   let plan = options.plan;
+  let renderAs: PlanRenderAs = options.renderAs ?? "markdown";
   let planFile = mode === "archive" ? null : readPlanFile(planFilePath, plan);
   // Linked documents this review served: their folders may play local videos.
   const servedMediaDocuments = new Set<string>();
@@ -524,7 +529,7 @@ export async function startPlannotatorServer(
             if (content === null) {
               return Response.json({ error: "Plan not found" }, { status: 404 });
             }
-            return Response.json({ markdown: content, filepath: filename });
+            return Response.json({ ...archivedPlanDocument(filename, content), filepath: filename });
           }
 
           // API: Close archive browser (archive mode only)
@@ -540,8 +545,10 @@ export async function startPlannotatorServer(
           // API: Get plan content
           if (url.pathname === "/api/plan") {
             if (mode === "archive") {
+              const firstArchived = archivePlans[0] ? archivedPlanDocument(archivePlans[0].filename, initialArchivePlan) : null;
               return Response.json({
                 plan: initialArchivePlan,
+                ...(firstArchived?.renderAs ? { renderAs: firstArchived.renderAs, rawHtml: firstArchived.rawHtml } : {}),
                 origin,
                 mode: "archive",
                 archivePlans,
@@ -553,7 +560,7 @@ export async function startPlannotatorServer(
                 ...getUpdateAdvert(origin, { exposed: isRemote }),
               });
             }
-            return Response.json({ plan, origin, permissionMode, approvalNotesSupported, sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
+            return Response.json({ plan, ...planRenderFields(renderAs, plan, previousPlan), origin, permissionMode, approvalNotesSupported, sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
           }
 
           // API: The live plan revision (open reviews that receive revised plans)
@@ -921,7 +928,7 @@ export async function startPlannotatorServer(
               if (annotations) {
                 saveAnnotations(slug, annotations, planSaveCustomPath);
               }
-              savedPath = saveFinalSnapshot(slug, "approved", plan, annotations, planSaveCustomPath);
+              savedPath = saveFinalSnapshot(slug, "approved", plan, annotations, planSaveCustomPath, renderAs);
             }
 
             // Archive the submission BEFORE the draft (the reviewer's other
@@ -978,7 +985,7 @@ export async function startPlannotatorServer(
             let savedPath: string | undefined;
             if (planSaveEnabled) {
               saveAnnotations(slug, feedback, planSaveCustomPath);
-              savedPath = saveFinalSnapshot(slug, "denied", plan, feedback, planSaveCustomPath);
+              savedPath = saveFinalSnapshot(slug, "denied", plan, feedback, planSaveCustomPath, renderAs);
             }
 
             archivePlanDecision("denied", feedback);
@@ -1061,9 +1068,9 @@ export async function startPlannotatorServer(
     isRemote,
     waitForDecision: () => decisionPromise,
     ...(donePromise && { waitForDone: () => donePromise }),
-    updatePlan: (next) => {
+    updatePlan: (next, nextRenderAs = renderAs) => {
       if (mode === "archive" || decisionSettled || decisionClaimed) return null;
-      if (samePlanText(next, plan)) return { revision: planRevision, version: versionInfo.version, unchanged: true };
+      if (samePlanText(next, plan) && nextRenderAs === renderAs) return { revision: planRevision, version: versionInfo.version, unchanged: true };
       // Same bookkeeping a resubmission gets from a fresh server.
       slug = generateSlug(next);
       historySlug = resolveHistorySlug(project, slug, { current: historySlug });
@@ -1072,6 +1079,7 @@ export async function startPlannotatorServer(
       previousPlan = historyResult.version > 1 ? getPlanVersion(project, historySlug, historyResult.version - 1) : null;
       versionInfo = { version: historyResult.version, totalVersions: getVersionCount(project, historySlug), project };
       plan = next;
+      renderAs = nextRenderAs;
       planFile = readPlanFile(planFilePath, plan);
       planRevision += 1;
       return { revision: planRevision, version: historyResult.version, unchanged: false };

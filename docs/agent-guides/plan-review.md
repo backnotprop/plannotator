@@ -178,6 +178,21 @@ level is not tracked. Whether a planning pick beats `phases.executing.model`
 at approval is the constant `USER_PICK_BEATS_EXECUTING_CONFIG_AT_APPROVAL`
 (owner decision pending). Tests: `apps/pi-extension/phase-tools-runtime.test.ts`.
 
+### Pi: HTML plans
+
+On Pi, plan mode accepts a plan written as one self-contained HTML page (`PLAN.html`, `plans/<name>.html`) as well as markdown, and the review shows the page itself. There is no setting and no prompt change (the maintainer's decision on #4714): the agent writes HTML when the person asks for it. The file's ending alone decides how a plan renders.
+
+- **Gate and submit.** The planning write gate and `plannotator_submit_plan` take `.md`, `.mdx`, `.html` and `.htm` inside the working directory (`isPlanWritePathAllowed`, `PLAN_FILES_LABEL` in `apps/pi-extension/tool-scope.ts`; the refusal names them all).
+- **Rendering.** A submitted `.html`/`.htm` plan (`isHtmlPlanPath`) opens with `renderAs: "html"`; anything else renders as markdown. Both plan servers take a `renderAs` option and `updatePlan(plan, renderAs)`, and `/api/plan` spreads `planRenderFields` (`packages/shared/html-diff.ts`): `renderAs`, `rawHtml`, `shareHtml` and, against the previous version, `diffHtml` from `htmlDiff`, the fields annotate sends for an HTML file. The editor's HTML branch renders it, with annotation and the version diff; a pushed revision is applied in place (`usePlanRevisions` carries `rawHtml`/`diffHtml`, `applyPlanRevision` re-anchors like an in-app Refresh). History stores the raw page as `NNN.md`; an HTML plan's slug is its `<title>`, else its first `<h1>` (`generateSlug`).
+- **Ask AI.** Plan review's AI context carries the page as the plan text (`aiContext.plan.plan`, and the changed-document note), since `markdown` is empty for an HTML plan.
+- **Share.** The page is one self-contained file, so the plan servers send it as `shareHtml` and Share uses it as is (plan servers have no `/api/share-html`; annotate's inlines a file's local assets).
+- **Notes apps.** Obsidian, Bear, Octarine and Notion store markdown: an HTML plan is saved as markdown converted from the page's body (`htmlToMarkdown`, loaded lazily in the editor), on approve, on the arrival auto-save and from Quick save.
+- **Saved plans and the archive.** With plan saving on, an HTML plan's decision snapshot keeps its ending, `{slug}-{status}.html`, and holds the page alone; its notes go to `{slug}.annotations.md` as always (`saveFinalSnapshot(…, format)`). `listArchivedPlans` lists `.html` snapshots, the archive routes answer them as the page (`archivedPlanDocument`: `renderAs`, `rawHtml`), and the archive viewer renders them (standalone through `useArchive`'s `setHtml`, in session through the linked-document overlay); the archive's Copy copies the page. The plan library's import (`packages/shared/plans/import.ts`) reads only `.md` snapshots; an HTML plan's decision still reaches it through the feedback archive.
+- **Execution.** Steps are the page's `<input type="checkbox">` items in order (`parseHtmlChecklist`, `packages/shared/checklist.ts`; `checked` is done). Progress is kept in the session (mark-done results, `[DONE:n]`) and never written into the agent's page (`persistCompletedChecklist` skips HTML plans).
+- **Not yet.** Other hosts (Claude Code's `ExitPlanMode` sends the plan as text); HTML plans with local assets.
+
+Guarded by `apps/pi-extension/tool-scope.test.ts`, `phase-prompts.test.ts` and `nonblocking-plan-review.test.ts` ("HTML plans"), both servers' `plan-revision.test.ts`, `packages/server/storage.test.ts`, `packages/shared/checklist.test.ts`, `packages/editor/App.planRevision.test.tsx` and `packages/editor/App.archiveReadOnly.test.tsx`.
+
 ### Pi: the `plannotator` tool
 
 The extension registers the shared tool contract

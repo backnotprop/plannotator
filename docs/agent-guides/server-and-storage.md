@@ -27,7 +27,7 @@ During normal plan review, an Archive sidebar tab provides the same browsing via
 | `/api/plan/versions`  | GET    | List all versions of current plan          |
 | `/api/plan/revision`  | GET    | `{ revision, decided }` for a review that receives revised plans while open (see "Pi plan review does not block"). With `planRevisions: true` on the server options, `/api/plan` also carries `planRevision`; `/api/approve` / `/api/deny` refuse a stale `planRevision` with `409 { code: "plan_revised" }` |
 | `/api/archive/plans`  | GET    | List archived plan decisions (`?customPath=`) |
-| `/api/archive/plan`   | GET    | Fetch archived plan content (`?filename=&customPath=`) |
+| `/api/archive/plan`   | GET    | Fetch archived plan content (`?filename=&customPath=`); an `.html` snapshot answers `renderAs: "html"` and `rawHtml` |
 | `/api/done`           | POST   | Close archive browser (archive mode only)  |
 | `/api/approve`        | POST   | Approve plan (body: planSave, agentSwitch, obsidian, bear, feedback, serverSession?; see "Stale-tab guard") |
 | `/api/deny`           | POST   | Deny plan (body: feedback, planSave, answersOnly?, serverSession?). `answersOnly: true` (a boolean, nothing else) rides the decision so the consumer sends `plan.answered` instead of the denied prompt; see "Question blocks" |

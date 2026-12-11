@@ -10,7 +10,17 @@ export function isPlannotatorSubmitDevicePath(input: unknown): boolean {
 }
 export const PLAN_MARK_DONE_TOOL = "plannotator_mark_done";
 
-const ALLOWED_PLAN_EXTENSIONS = new Set<string>([".md", ".mdx"]);
+const HTML_PLAN_EXTENSIONS = [".html", ".htm"] as const;
+/** Plan files the planning gate and submit tool take: markdown, or an HTML page (rendered as the page). */
+const PLAN_EXTENSIONS: readonly string[] = [".md", ".mdx", ...HTML_PLAN_EXTENSIONS];
+
+/** The allowed plan files, worded for the agent. */
+export const PLAN_FILES_LABEL = `markdown or HTML files (${PLAN_EXTENSIONS.join(", ")})`;
+
+/** A plan file the review renders as an HTML page rather than markdown. */
+export function isHtmlPlanPath(path: string): boolean {
+	return (HTML_PLAN_EXTENSIONS as readonly string[]).includes(extname(path).toLowerCase());
+}
 
 export function stripPlanningOnlyTools(tools: readonly string[]): string[] {
 	return tools.filter(
@@ -46,12 +56,12 @@ export function releasePhaseTools(
 
 // Used by both the planning-phase write gate and plannotator_submit_plan.
 // Path must resolve inside cwd (no traversal, no absolute escape) and end
-// in a permitted markdown extension.
+// in a permitted plan extension (markdown, or HTML rendered as the page).
 export function isPlanWritePathAllowed(inputPath: string, cwd: string): boolean {
 	if (!inputPath) return false;
 	const targetAbs = resolve(cwd, inputPath);
 	const rel = relative(resolve(cwd), targetAbs);
 	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return false;
 	const ext = extname(targetAbs).toLowerCase();
-	return ALLOWED_PLAN_EXTENSIONS.has(ext);
+	return PLAN_EXTENSIONS.includes(ext);
 }

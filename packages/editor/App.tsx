@@ -564,10 +564,6 @@ const App: React.FC = () => {
   const editableDocuments = useEditableDocuments();
   const activeEditableDocument = editableDocuments.activeDocument;
   const displayedMarkdown = activeEditableDocument?.currentText ?? markdown;
-  // Save-to-notes writes the document text; sessions without any (live app,
-  // a folder before a file is opened) hide those actions instead of saving
-  // an empty note. Always true in plan review.
-  const notesSaveAvailable = displayedMarkdown.trim().length > 0;
   const [sourceFilePath, setSourceFilePath] = useState<string | undefined>();
   // Per-document draft copies (/api/draft/document), advertised by local-file
   // and folder annotate servers. See hooks/useDocumentDrafts.ts.
@@ -804,6 +800,29 @@ const App: React.FC = () => {
   const [rawHtml, setRawHtml] = useState('');
   const [htmlDiffHtml, setHtmlDiffHtml] = useState<string | null>(null);
   const [shareHtml, setShareHtml] = useState('');
+  // An HTML plan saves to notes apps (Obsidian, Bear, Octarine, Notion) as
+  // markdown converted from the page: its `markdown` state is empty. Plan
+  // review only; converted lazily so the converter loads only for HTML plans.
+  const [htmlPlanNotesMarkdown, setHtmlPlanNotesMarkdown] = useState('');
+  useEffect(() => {
+    if (annotateMode || renderAs !== 'html' || !rawHtml) {
+      setHtmlPlanNotesMarkdown('');
+      return;
+    }
+    let live = true;
+    void import('@plannotator/shared/html-to-markdown').then(({ htmlToMarkdown }) => {
+      // The page's body only: a whole document's <title> would lead the note.
+      const body = new DOMParser().parseFromString(rawHtml, 'text/html').body.innerHTML;
+      if (live) setHtmlPlanNotesMarkdown(htmlToMarkdown(body));
+    });
+    return () => { live = false; };
+  }, [annotateMode, renderAs, rawHtml]);
+  // The text notes apps receive: the converted page for an HTML plan, else the document.
+  const notesMarkdown = htmlPlanNotesMarkdown || displayedMarkdown;
+  // Save-to-notes writes the document text; sessions without any (live app,
+  // a folder before a file is opened) hide those actions instead of saving
+  // an empty note. Always true in plan review.
+  const notesSaveAvailable = notesMarkdown.trim().length > 0;
   // Live app annotation (mode "annotate-app"): the HtmlViewer navigates the
   // loopback proxy origin instead of rendering srcdoc HTML. Pinpoint-only,
   // vim/edit/diff/share hidden, annotations stamped with the page they were
@@ -1719,9 +1738,17 @@ const App: React.FC = () => {
   });
 
   // Archive browser
+  // An archived HTML plan (`.html` snapshot) shows as the page, like annotate's HTML files.
+  const showArchivedHtml = useCallback((html: string | null) => {
+    setRenderAs(html === null ? 'markdown' : 'html');
+    setRawHtml(html ?? '');
+    setShareHtml('');
+    setHtmlDiffHtml(null);
+  }, []);
   const archive = useArchive({
-    markdown, viewerRef, linkedDocHook,
+    markdown, rawHtml: renderAs === 'html' ? rawHtml : undefined, viewerRef, linkedDocHook,
     setMarkdown, setAnnotations, setSelectedAnnotationId, setSubmitted,
+    setHtml: showArchivedHtml,
   });
   const documentReadOnly = archive.archiveMode;
   useEffect(() => {
@@ -4132,7 +4159,9 @@ const App: React.FC = () => {
           setSharingEnabled(false);
         } else if (data.mode === 'archive') {
           // Archive mode: show first archived plan or clear demo content
-          setMarkdown(data.plan || '');
+          // (an archived HTML plan shows as the page).
+          showArchivedHtml(data.renderAs === 'html' && data.rawHtml ? data.rawHtml : null);
+          setMarkdown(data.renderAs === 'html' && data.rawHtml ? '' : data.plan || '');
           if (data.archivePlans) archive.init(data.archivePlans);
           archive.fetchPlans();
           setSharingEnabled(false);
@@ -4372,7 +4401,9 @@ const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!isApiMode || !markdown || isSharedSession || annotateMode || archive.archiveMode) return;
+    // An HTML plan saves its converted page (its markdown is empty).
+    const noteText = htmlPlanNotesMarkdown || markdown;
+    if (!isApiMode || !noteText || isSharedSession || annotateMode || archive.archiveMode) return;
     if (autoSaveAttempted.current) return;
 
     const body: { obsidian?: object; bear?: object; octarine?: object; notion?: object } = {};
@@ -4385,7 +4416,7 @@ const App: React.FC = () => {
         body.obsidian = {
           vaultPath,
           folder: obsSettings.folder || 'plannotator',
-          plan: markdown,
+          plan: noteText,
           ...(obsSettings.filenameFormat && { filenameFormat: obsSettings.filenameFormat }),
           ...(obsSettings.filenameSeparator && obsSettings.filenameSeparator !== 'space' && { filenameSeparator: obsSettings.filenameSeparator }),
         };
@@ -4396,7 +4427,7 @@ const App: React.FC = () => {
     const bearSettings = getBearSettings();
     if (bearSettings.autoSave && bearSettings.enabled) {
       body.bear = {
-        plan: markdown,
+        plan: noteText,
         customTags: bearSettings.customTags,
         tagPosition: bearSettings.tagPosition,
       };
@@ -4406,7 +4437,7 @@ const App: React.FC = () => {
     const octSettings = getOctarineSettings();
     if (octSettings.autoSave && isOctarineConfigured()) {
       body.octarine = {
-        plan: markdown,
+        plan: noteText,
         workspace: octSettings.workspace,
         folder: octSettings.folder || 'plannotator',
       };
@@ -4416,7 +4447,7 @@ const App: React.FC = () => {
     const notionSettings = getNotionSettings();
     const notionParentPageId = getNotionParentPageId(notionSettings);
     if (notionSettings.autoSave && notionParentPageId) {
-      body.notion = { plan: markdown, parentPageId: notionParentPageId };
+      body.notion = { plan: noteText, parentPageId: notionParentPageId };
       targets.push('Notion');
     }
 
@@ -4453,7 +4484,7 @@ const App: React.FC = () => {
         return {};
       });
     autoSavePromiseRef.current = autoSavePromise;
-  }, [isApiMode, markdown, isSharedSession, annotateMode]);
+  }, [isApiMode, markdown, htmlPlanNotesMarkdown, isSharedSession, annotateMode]);
 
   // Global paste listener for image attachments
   useEffect(() => {
@@ -4626,21 +4657,39 @@ const App: React.FC = () => {
   // place: annotations re-anchor by text like an Edit Mode change, and the
   // version diff now compares against the revision's previous version.
   const applyPlanRevision = useCallback((snapshot: PlanRevisionSnapshot) => {
-    const normalized = snapshot.plan.replace(/\r\n?/g, '\n');
-    originalMarkdownRef.current = normalized;
-    setPreviousPlan(snapshot.previousPlan);
-    setVersionInfo(snapshot.versionInfo);
     setPlanPath(snapshot.planPath ?? undefined);
     setPlanOwnFilePath(snapshot.planFilePath ?? undefined);
     setAppliedPlanRevision(snapshot.planRevision);
-    setIsPlanDiffActive(false);
-    const remapped = applyEditedDocument(normalized);
-    repaintHighlights(remapped);
+    if (snapshot.rawHtml) {
+      // An HTML plan: the page itself, re-anchored like an in-app Refresh.
+      setRenderAs('html');
+      setMarkdown('');
+      applyRefreshedHtml({
+        rawHtml: snapshot.rawHtml,
+        diffHtml: snapshot.diffHtml ?? undefined,
+        previousPlan: snapshot.previousPlan,
+        versionInfo: snapshot.versionInfo ?? undefined,
+      });
+      // Share sends the revised page itself (plan servers have no /api/share-html).
+      setShareHtml(snapshot.rawHtml);
+    } else {
+      const normalized = snapshot.plan.replace(/\r\n?/g, '\n');
+      originalMarkdownRef.current = normalized;
+      setRenderAs('markdown');
+      setRawHtml('');
+      setShareHtml('');
+      setHtmlDiffHtml(null);
+      setPreviousPlan(snapshot.previousPlan);
+      setVersionInfo(snapshot.versionInfo);
+      setIsPlanDiffActive(false);
+      const remapped = applyEditedDocument(normalized);
+      repaintHighlights(remapped);
+    }
     const version = snapshot.versionInfo?.version;
     toast(version ? `Plan updated to version ${version}` : 'Plan updated', {
       description: 'The agent sent a revised plan. Your comments were kept.',
     });
-  }, [applyEditedDocument, repaintHighlights]);
+  }, [applyEditedDocument, applyRefreshedHtml, repaintHighlights]);
   const planRevisions = usePlanRevisions({
     initialRevision: initialPlanRevision,
     active: !submitted && !archive.archiveMode,
@@ -4688,7 +4737,7 @@ const App: React.FC = () => {
       // mid-edit submits read the live editor buffer, not stale markdown state.
       const currentMarkdown = isEditingMarkdown
         ? markdownEditorHandleRef.current?.getMarkdown() ?? displayedMarkdown
-        : displayedMarkdown;
+        : notesMarkdown;
       const obsidianSettings = getObsidianSettings();
       const bearSettings = getBearSettings();
       const octarineSettings = getOctarineSettings();
@@ -5796,7 +5845,8 @@ const App: React.FC = () => {
     return {
       mode: 'plan-review',
       plan: {
-        plan: markdown,
+        // An HTML plan's text is the page itself (markdown is empty for it).
+        plan: aiRenderAs === 'html' && rawHtml ? rawHtml : markdown,
         previousPlan: previousPlan ?? undefined,
         version: versionInfo?.version,
         totalVersions: versionInfo?.totalVersions,
@@ -5835,7 +5885,7 @@ const App: React.FC = () => {
         path: planPath,
         ownPath: planOwnFilePath,
         version: versionInfo?.version,
-        content: markdown,
+        content: aiRenderAs === 'html' && rawHtml ? rawHtml : markdown,
       });
     }
     if (aiContext.mode !== 'annotate') return null;
@@ -5849,7 +5899,7 @@ const App: React.FC = () => {
       position: aiContext.annotate.bundlePosition,
       content: aiContext.annotate.content,
     });
-  }, [aiContext, aiDocumentPath, aiRenderAs, aiSourceConverted, aiSourceInfo, annotateSource, linkedDocHook.isActive, liveApp, markdown, planOwnFilePath, planPath, versionInfo]);
+  }, [aiContext, aiDocumentPath, aiRenderAs, aiSourceConverted, aiSourceInfo, annotateSource, linkedDocHook.isActive, liveApp, markdown, planOwnFilePath, planPath, rawHtml, versionInfo]);
   // What the agent was last told about the document, recorded once a question
   // carrying it reached the session.
   const askDocumentLatchRef = useRef<AskDocumentLatch>(EMPTY_ASK_DOCUMENT_LATCH);
@@ -6115,7 +6165,7 @@ const App: React.FC = () => {
     // Mid-edit saves describe the live buffer, matching handleApprove.
     const quickSaveMarkdown = isEditingMarkdown
       ? markdownEditorHandleRef.current?.getMarkdown() ?? displayedMarkdown
-      : displayedMarkdown;
+      : notesMarkdown;
 
     if (target === 'obsidian') {
       const s = getObsidianSettings();

@@ -23,6 +23,7 @@ import {
 	getPlanVersionPath,
 	getVersionCount,
 	listArchivedPlans,
+	archivedPlanDocument,
 	listVersions,
 	readArchivedPlan,
 	saveAnnotations,
@@ -88,6 +89,7 @@ import { closeAllFileBrowserWatchers, handleFileBrowserStreamRequest } from "./f
 import { warmFileListCache } from "../generated/resolve-file.ts";
 import { isArchiveDocumentMutation } from "../generated/archive-mode.ts";
 import type { SessionBridge } from "../generated/ai/session-bridge.ts";
+import { planRenderFields, type PlanRenderAs } from "../generated/html-diff.ts";
 
 export interface PlanReviewDecision {
 	approved: boolean;
@@ -128,7 +130,7 @@ export interface PlanServerResult {
 	 * picks it up through `/api/plan/revision`. Returns null once a decision
 	 * has settled (or in archive mode): the caller opens a new review instead.
 	 */
-	updatePlan: (plan: string) => PlanRevisionResult | null;
+	updatePlan: (plan: string, renderAs?: PlanRenderAs) => PlanRevisionResult | null;
 	waitForDone?: () => Promise<void>;
 	stop: () => void;
 	/** Host-only status (no close: a plan review ends with the reviewer's decision). */
@@ -150,6 +152,8 @@ export async function startPlanReviewServer(options: {
 	/** Turns on `/api/host/status` for a caller in another process (never in remote mode or archive mode). */
 	hostControlToken?: string;
 	plan: string;
+	/** "html": the plan is an HTML page (a `.html` plan file), rendered as the page itself. */
+	renderAs?: PlanRenderAs;
 	htmlContent: string;
 	origin?: string;
 	permissionMode?: string;
@@ -218,6 +222,7 @@ export async function startPlanReviewServer(options: {
 	// a non-blocking Pi plan review stays open while the agent revises, and
 	// `updatePlan` swaps all of them for the revised plan (see below).
 	let currentPlan = options.plan;
+	let currentRenderAs: PlanRenderAs = options.renderAs ?? "markdown";
 	// Bumped by every accepted `updatePlan`. The tab polls it and echoes the
 	// revision it shows on approve/deny, so a decision on a plan the agent has
 	// since replaced is refused (409) instead of approving unseen text.
@@ -421,7 +426,7 @@ export async function startPlanReviewServer(options: {
 				json(res, { error: "Not found" }, 404);
 				return;
 			}
-			json(res, { markdown, filepath: filename });
+			json(res, { ...archivedPlanDocument(filename, markdown), filepath: filename });
 		} else if (url.pathname === "/api/plan/version") {
 			const vParam = url.searchParams.get("v");
 			if (!vParam) {
@@ -445,8 +450,10 @@ export async function startPlanReviewServer(options: {
 			json(res, { project, slug: historySlug, versions: listVersions(project, historySlug) });
 		} else if (url.pathname === "/api/plan") {
 			if (options.mode === "archive") {
+				const firstArchived = archivePlans[0] ? archivedPlanDocument(archivePlans[0].filename, initialArchivePlan) : null;
 				json(res, {
 					plan: initialArchivePlan,
+					...(firstArchived?.renderAs ? { renderAs: firstArchived.renderAs, rawHtml: firstArchived.rawHtml } : {}),
 					origin: options.origin ?? "pi",
 					mode: "archive",
 					archivePlans,
@@ -457,6 +464,7 @@ export async function startPlanReviewServer(options: {
 			} else {
 				json(res, {
 					plan: currentPlan,
+					...planRenderFields(currentRenderAs, currentPlan, previousPlan),
 					// Advertises that this review receives revised plans while open;
 					// the tab then polls /api/plan/revision.
 					...(options.planRevisions ? { planRevision } : {}),
@@ -767,6 +775,7 @@ export async function startPlanReviewServer(options: {
 					currentPlan,
 					annotations,
 					planSaveCustomPath,
+					currentRenderAs,
 				);
 			}
 			// Archive before the draft delete (#678 ordering, generalized).
@@ -836,6 +845,7 @@ export async function startPlanReviewServer(options: {
 					currentPlan,
 					feedback,
 					planSaveCustomPath,
+					currentRenderAs,
 				);
 			}
 			archivePlanDecision("denied", feedback);
@@ -883,9 +893,9 @@ export async function startPlanReviewServer(options: {
 				decisionListeners.delete(listener);
 			};
 		},
-		updatePlan: (plan) => {
+		updatePlan: (plan, renderAs = currentRenderAs) => {
 			if (options.mode === "archive" || decisionSettled || decisionClaimed) return null;
-			if (samePlanText(plan, currentPlan)) {
+			if (samePlanText(plan, currentPlan) && renderAs === currentRenderAs) {
 				return { revision: planRevision, version: versionInfo?.version ?? 0, unchanged: true };
 			}
 			// Same bookkeeping a resubmission gets from a fresh server: slug from
@@ -902,6 +912,7 @@ export async function startPlanReviewServer(options: {
 				project,
 			};
 			currentPlan = plan;
+			currentRenderAs = renderAs;
 			planRevision += 1;
 			return { revision: planRevision, version: historyResult.version, unchanged: false };
 		},

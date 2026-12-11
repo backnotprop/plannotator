@@ -38,6 +38,8 @@ interface PlanResponse {
   }];
   readonly sharingEnabled: false;
   readonly serverConfig: Record<string, never>;
+  readonly renderAs?: "html";
+  readonly rawHtml?: string;
 }
 
 class SilentEventSource {
@@ -66,6 +68,7 @@ class SilentEventSource {
 }
 
 let root: Root | null = null;
+let restoreClipboard: (() => void) | null = null;
 let host: HTMLElement | null = null;
 let requestedRoutes: string[] = [];
 let aiCapabilitiesAvailable = false;
@@ -206,6 +209,8 @@ async function finishPanelExit(): Promise<void> {
 }
 
 afterEach(async () => {
+  restoreClipboard?.();
+  restoreClipboard = null;
   if (root) await act(async () => root?.unmount());
   root = null;
   host?.remove();
@@ -299,6 +304,44 @@ describe.if(hasDom)("App document permissions", () => {
     if (!exportButton) throw new Error("Export menu item did not render");
     await act(async () => exportButton.click());
     expect(findButton("Notes")).toBeUndefined();
+  });
+
+  test("standalone archive renders an archived HTML plan as the page, not its source", async () => {
+    const page = "<!doctype html><html><head><title>Archived page</title></head><body><h1>Archived page sentinel</h1></body></html>";
+    await mountApp({
+      plan: page,
+      renderAs: "html",
+      rawHtml: page,
+      origin: "codex",
+      mode: "archive",
+      archivePlans: [{
+        filename: "archived-page-2026-12-07-approved.html",
+        status: "approved",
+        timestamp: "2026-12-07T00:00:00.000Z",
+        title: "archived page",
+      }],
+      sharingEnabled: false,
+      serverConfig: {},
+    });
+    for (let attempt = 0; attempt < 20 && !document.querySelector("iframe[srcdoc]"); attempt += 1) {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    }
+
+    expect(document.querySelector<HTMLIFrameElement>("iframe[srcdoc]")?.getAttribute("srcdoc")).toContain("Archived page sentinel");
+    expect(document.body.textContent).not.toContain("<!doctype html>");
+
+    // Copy copies the page, not the (empty) markdown.
+    const writes: string[] = [];
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { writes.push(text); } } });
+    restoreClipboard = () => {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    };
+    const copy = findButton("Copy");
+    expect(copy).toBeTruthy();
+    await act(async () => copy!.click());
+    expect(writes).toEqual([page]);
   });
 
   test("normal annotate remains writable", async () => {

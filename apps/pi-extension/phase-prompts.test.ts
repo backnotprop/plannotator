@@ -962,3 +962,23 @@ for (const history of HISTORY_HOSTS) {
 		});
 	});
 }
+
+describe("HTML plans", () => {
+	test("the planning gate takes .html and .htm plans as well as markdown, and names them when it refuses", async () => {
+		const cwd = makeWorkspace();
+		const runtime = createRuntime();
+		const context = createContext({ cwd });
+		await runtime.run("session_start", context);
+		await runtime.commands.get("plannotator-plan-mode")?.handler("", context);
+		const gate = async (path: string) =>
+			(await runtime.run("tool_call", context, { toolName: "write", input: { path } }))[0] as
+				| { block: true; reason: string }
+				| undefined;
+
+		expect(await gate("plans/x.html")).toBeUndefined();
+		expect(await gate("PLAN.htm")).toBeUndefined();
+		expect(await gate("PLAN.md")).toBeUndefined();
+		expect((await gate("src/app.ts"))?.reason).toContain("markdown or HTML files (.md, .mdx, .html, .htm)");
+		expect((await gate("../escape.html"))?.block).toBe(true);
+	});
+});

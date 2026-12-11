@@ -175,3 +175,29 @@ export function htmlDiff(oldHtml: string, newHtml: string): string {
 
   return out.join("");
 }
+
+/** How a plan under review renders: by its file's extension (`.html`/`.htm` → HTML). */
+export type PlanRenderAs = "markdown" | "html";
+
+/**
+ * The `/api/plan` fields that make the editor render an HTML plan as the page
+ * itself, as annotate does for an HTML file: `renderAs`, `rawHtml`, the page
+ * to share as `shareHtml`, and the version diff as `diffHtml` against the
+ * previous version. A markdown plan adds
+ * nothing (the editor renders `plan`). Both plan servers spread this in.
+ */
+export function planRenderFields(
+  renderAs: PlanRenderAs,
+  plan: string,
+  previousPlan: string | null | undefined,
+): { renderAs?: "html"; rawHtml?: string; shareHtml?: string; diffHtml?: string } {
+  if (renderAs !== "html") return {};
+  return {
+    renderAs: "html",
+    rawHtml: plan,
+    // A plan page is one self-contained file, so it shares as is (annotate's
+    // /api/share-html inlines a file's local assets; plan servers have no such route).
+    shareHtml: plan,
+    ...(previousPlan ? { diffHtml: htmlDiff(previousPlan, plan) } : {}),
+  };
+}

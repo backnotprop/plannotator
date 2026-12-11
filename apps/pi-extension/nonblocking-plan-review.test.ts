@@ -38,6 +38,8 @@ function makeTempDir(prefix: string): string {
 
 interface FakeReview {
 	plan: string;
+	/** What the extension asked the review to render the plan as. */
+	renderAs?: string;
 	decide: (result: PlanReviewDecision) => void;
 	stopped: boolean;
 	pushes: string[];
@@ -103,7 +105,7 @@ function createHarness(cwd: string, options: { host?: "pi" | "oh-my-pi"; idle?: 
 		},
 	};
 
-	const startPlanReview: NonNullable<PlannotatorExtensionDeps["startPlanReview"]> = async (_ctx, planContent) => {
+	const startPlanReview: NonNullable<PlannotatorExtensionDeps["startPlanReview"]> = async (_ctx, planContent, _signal, reviewOptions) => {
 		let resolve!: (result: PlanReviewDecision) => void;
 		let reject!: (err: Error) => void;
 		const decision = new Promise<PlanReviewDecision>((res, rej) => {
@@ -112,6 +114,7 @@ function createHarness(cwd: string, options: { host?: "pi" | "oh-my-pi"; idle?: 
 		});
 		const review: FakeReview = {
 			plan: planContent,
+			renderAs: reviewOptions?.renderAs,
 			stopped: false,
 			pushes: [],
 			decided: false,
@@ -373,5 +376,31 @@ describe("non-blocking plan review", () => {
 		await new Promise((resolve) => setTimeout(resolve, 30));
 		expect(harness.sentUserMessages).toEqual([]);
 		expect(harness.lastPhase()).toBe("idle");
+	});
+
+	test("HTML plans: the page is reviewed as HTML and its checkbox steps drive execution without touching the file", async () => {
+		const { cwd, harness } = await plannedSession();
+		const html = `<!doctype html><html><head><title>Plan</title></head><body><h1>Plan</h1><ul><li><input type="checkbox"> Build the thing</li><li><input type="checkbox"> Verify the thing</li></ul></body></html>`;
+		writeFileSync(join(cwd, "plan.html"), html);
+		expect(await harness.writeAttempt("plan.html")).toBeUndefined();
+
+		await harness.submit("plan.html");
+		expect(harness.reviews[0]!.renderAs).toBe("html");
+		harness.reviews[0]!.decide({ approved: true, plan: html });
+		await harness.settle(() => harness.sentUserMessages.length > 0);
+
+		const framing = (await harness.beforeAgentStart()).map((result) => result?.message?.content ?? "").join("\n");
+		expect(framing).toContain("Build the thing");
+		expect(framing).toContain("Verify the thing");
+
+		const done = await harness.markDone(1);
+		expect(done.details).toMatchObject({ completed: true, step: 1 });
+		// The agent's page is never rewritten with progress.
+		expect(readFileSync(join(cwd, "plan.html"), "utf-8")).toBe(html);
+
+		// A markdown plan is still reviewed as markdown.
+		const md = await plannedSession();
+		await md.harness.submit("PLAN.md");
+		expect(md.harness.reviews[0]!.renderAs).toBe("markdown");
 	});
 });

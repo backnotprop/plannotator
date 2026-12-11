@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	applyPhaseTools,
+	isHtmlPlanPath,
 	isPlanWritePathAllowed,
 	isPlannotatorSubmitDevicePath,
 	PLAN_MARK_DONE_TOOL,
@@ -139,5 +140,21 @@ describe("plannotator submit device path gate", () => {
 		expect(isPlanWritePathAllowed("xd://plannotator_submit_plan", cwd)).toBe(false);
 		expect(isPlanWritePathAllowed(PLAN_SUBMIT_DEVICE_URI, cwd)).toBe(false);
 		expect(isPlanWritePathAllowed("xd://report_issue", cwd)).toBe(false);
+	});
+});
+
+describe("HTML plan paths", () => {
+	test("HTML plan files pass the gate inside cwd, like markdown", () => {
+		expect(isPlanWritePathAllowed("plans/x.html", "/r")).toBe(true);
+		expect(isPlanWritePathAllowed("PLAN.HTM", "/r")).toBe(true);
+		expect(isPlanWritePathAllowed("/tmp/x.html", "/r")).toBe(false);
+		expect(isPlanWritePathAllowed("../x.html", "/r")).toBe(false);
+	});
+
+	test("only .html and .htm render as HTML", () => {
+		expect(isHtmlPlanPath("plans/x.html")).toBe(true);
+		expect(isHtmlPlanPath("PLAN.HTM")).toBe(true);
+		expect(isHtmlPlanPath("PLAN.md")).toBe(false);
+		expect(isHtmlPlanPath("notes.html.md")).toBe(false);
 	});
 });

@@ -30,6 +30,7 @@ import {
 	type ChecklistItem,
 	markCompletedSteps,
 	parseChecklist,
+	parseHtmlChecklist,
 	renderCompletedChecklist,
 } from "./generated/checklist.ts";
 import { loadConfig, resolveAgentTool, resolveAutoReload, resolveUseJina } from "./generated/config.ts";
@@ -75,6 +76,8 @@ import {
 import {
 	applyPhaseTools,
 	isPlanWritePathAllowed,
+	isHtmlPlanPath,
+	PLAN_FILES_LABEL,
 	isPlannotatorSubmitDevicePath,
 	PLAN_MARK_DONE_TOOL,
 	PLAN_SUBMIT_TOOL,
@@ -425,6 +428,11 @@ function planSubmittedForReviewText(filePath: string, version: number | undefine
 }
 
 /** Same steps in the same order (checkmarks aside): the file still holds the approved checklist. */
+/** A plan's steps: checkbox items of an HTML plan (`.html`/`.htm`), else markdown `- [ ]` lines. */
+function planChecklist(content: string, planPath: string | null | undefined): ReturnType<typeof parseChecklist> {
+	return planPath && isHtmlPlanPath(planPath) ? parseHtmlChecklist(content) : parseChecklist(content);
+}
+
 function sameChecklistSteps(a: ReturnType<typeof parseChecklist>, b: ReturnType<typeof parseChecklist>): boolean {
 	return a.length === b.length && a.every((item, index) => item.text === b[index]!.text);
 }
@@ -678,6 +686,8 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	}
 
 	function persistCompletedChecklist(fullPath: string): void {
+		// An HTML plan is the agent's page: progress stays in the session, never written into it.
+		if (isHtmlPlanPath(fullPath)) return;
 		try {
 			const content = readFileSync(fullPath, "utf-8");
 			// Executing an approved snapshot: write progress into the file only
@@ -1917,7 +1927,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		executionMode: "sequential",
 		description:
 			"Submit your Plannotator plan for user review. " +
-			"Call this only while Plannotator planning mode is active, after writing your plan as a markdown file anywhere inside the working directory. " +
+			"Call this only while Plannotator planning mode is active, after writing your plan as a markdown file (or a self-contained .html page, which the review renders as the page) anywhere inside the working directory. " +
 			"Pass the path to the plan file (e.g. PLAN.md or plans/auth.md). " +
 			"The user reviews the plan in a visual browser UI and can approve, deny with feedback, or annotate it. " +
 			"This tool returns as soon as the review is open; the decision arrives later as a new message, so end your turn and wait for it, and do not implement before approval. " +
@@ -1926,7 +1936,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 		parameters: Type.Object({
 			filePath: Type.String({
 				description:
-					"Path to the markdown plan file, relative to the working directory. Must end in .md or .mdx and resolve inside cwd.",
+					"Path to the plan file, relative to the working directory. Must end in .md, .mdx, .html or .htm and resolve inside cwd.",
 			}),
 		}) as any,
 
@@ -1962,7 +1972,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 					content: [
 						{
 							type: "text",
-							text: `Error: plan file must be a markdown file (.md or .mdx) inside the working directory. Rejected: ${inputPath}`,
+							text: `Error: plan file must be one of the ${PLAN_FILES_LABEL} inside the working directory. Rejected: ${inputPath}`,
 						},
 					],
 					details: { approved: false },
@@ -2023,7 +2033,8 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			}
 
 			lastSubmittedPath = inputPath;
-			checklistItems = parseChecklist(planContent);
+			const planRenderAs = isHtmlPlanPath(inputPath) ? "html" : "markdown";
+			checklistItems = planChecklist(planContent, inputPath);
 
 			// Non-interactive or no HTML: auto-approve
 			if (!ctx.hasUI || !planBrowserHtmlAvailable()) {
@@ -2064,7 +2075,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 				let revision: ReturnType<PlanReviewBrowserSession["updatePlan"]> = null;
 				let updateFailed = false;
 				try {
-					revision = open.session.updatePlan(planContent);
+					revision = open.session.updatePlan(planContent, planRenderAs);
 				} catch (err) {
 					updateFailed = true;
 					console.error(`Plannotator: could not update the open plan review: ${err instanceof Error ? err.message : String(err)}`);
@@ -2119,6 +2130,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 					sessionBridge: sessionBridgeFor(ctx, origin),
 					planRevisions: true,
 					announcedInTurn: true,
+					renderAs: planRenderAs,
 				});
 			} catch (err) {
 				const message = launchFailureText("Failed to start plan review UI", err);
@@ -2165,7 +2177,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			// text is a no-op that reports it (updatePlan's unchanged branch).
 			let planVersion: number | undefined;
 			try {
-				planVersion = session.updatePlan?.(planContent)?.version;
+				planVersion = session.updatePlan?.(planContent, planRenderAs)?.version;
 			} catch {
 				planVersion = undefined;
 			}
@@ -2260,7 +2272,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 
 			lastSubmittedPath = inputPath;
 			approvedPlanContent = planContent;
-			checklistItems = parseChecklist(planContent);
+			checklistItems = planChecklist(planContent, lastSubmittedPath);
 			// Edits made to the file after the reviewer's version was submitted
 			// were never reviewed; the message says so and execution ignores them.
 			// Line endings alone are no edit: a push that only changed them keeps
@@ -2318,7 +2330,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			const verb = event.toolName === "write" ? "writes" : "edits";
 			return {
 				block: true,
-				reason: `Plannotator: during planning, ${verb} are limited to markdown files (.md, .mdx) inside the working directory. Blocked: ${inputPath}`,
+				reason: `Plannotator: during planning, ${verb} are limited to ${PLAN_FILES_LABEL} inside the working directory. Blocked: ${inputPath}`,
 			};
 		}
 	});
@@ -2365,7 +2377,14 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 			const fullPath = resolve(ctx.cwd, lastSubmittedPath);
 			try {
 				const planContent = readFileSync(fullPath, "utf-8");
-				checklistItems = parseChecklist(planContent);
+				const fresh = planChecklist(planContent, lastSubmittedPath);
+				// An HTML plan's file never records progress: carry it over while the steps are unchanged.
+				if (isHtmlPlanPath(lastSubmittedPath) && sameChecklistSteps(fresh, checklistItems)) {
+					fresh.forEach((item, index) => {
+						if (checklistItems[index]!.completed) item.completed = true;
+					});
+				}
+				checklistItems = fresh;
 			} catch {
 				// File deleted during execution — degrade gracefully
 			}
@@ -2612,10 +2631,10 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 			const snapshot = typeof executeEntry?.data?.approvedPlan === "string" ? executeEntry.data.approvedPlan : null;
 			approvedPlanContent = snapshot;
 			if (snapshot !== null && lastSubmittedPath) {
-				checklistItems = parseChecklist(snapshot);
+				checklistItems = planChecklist(snapshot, lastSubmittedPath);
 				const fullPath = resolve(ctx.cwd, lastSubmittedPath);
 				try {
-					const fileItems = parseChecklist(readFileSync(fullPath, "utf-8"));
+					const fileItems = planChecklist(readFileSync(fullPath, "utf-8"), lastSubmittedPath);
 					if (sameChecklistSteps(fileItems, checklistItems)) {
 						fileItems.forEach((item, index) => {
 							if (item.completed) checklistItems[index]!.completed = true;
@@ -2647,7 +2666,7 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 				const fullPath = resolve(ctx.cwd, lastSubmittedPath);
 				if (existsSync(fullPath)) {
 					const content = readFileSync(fullPath, "utf-8");
-					checklistItems = parseChecklist(content);
+					checklistItems = planChecklist(content, lastSubmittedPath);
 
 					// Find last execution marker and scan messages after it for [DONE:n]
 					let executeIndex = -1;
