@@ -56,4 +56,5 @@ test('the scoped sheet has no rule that reaches a host element', () => {
   expect(hostReach(renderScopedCss(styles))).toEqual([]);
   // A pseudo-class after a pseudo-element: the scope goes before the pseudo-element.
   expect(scopeSelector('.x::-webkit-scrollbar-thumb:hover', false).selectors).toEqual([expect.stringMatching(/^\.x:where\(.+\)::-webkit-scrollbar-thumb:hover$/)]);
+  expect(scopeSelector('.print\\:after\\:x:after', false).selectors).toEqual([expect.stringMatching(/^\.print\\:after\\:x:where\(.+\):after$/)]);
 }, 60_000);

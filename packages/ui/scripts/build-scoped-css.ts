@@ -23,7 +23,7 @@ const IN_SCOPE = `:where(${ROOTS.flatMap((root) => [root, `${root} *`]).join(","
 const PAGE = /^(?:html|body|:root|:host)(?![\w-])/;
 const THEME = /^\.(?:theme-[\w-]+|light)(?![\w-])/;
 /** From the first pseudo-element to the end (a pseudo-class may follow it, as in `::-webkit-scrollbar-thumb:hover`). */
-const PSEUDO_ELEMENT = /(?:::[\w-]+|:(?:before|after|first-line|first-letter)(?![\w-])).*$/;
+const PSEUDO_ELEMENT = /(?<!\\)(?:::[\w-]+|:(?:before|after|first-line|first-letter)(?![\w-])).*$/;
 /** What a page rule gives a portal root: what it needs to look like the UI, and nothing that lays out the popup. */
 const FOR_PORTALS = /^(?:--|font|color$|line-height$|(?:-moz-)?tab-size$|-webkit-(?:text-size-adjust|tap-highlight-color)$)/;
 
