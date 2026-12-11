@@ -148,6 +148,20 @@ describe.skipIf(!hasDom)('fences a host draws', () => {
     expect(frameOf(el)).not.toBeNull();
   });
 
+  const captionOf = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-html-embed-caption] [title]')!.getAttribute('title');
+  const viewHost = (view: { hosts: string[] } | null): HtmlEmbedHost => ({ author: 'Claude Code', frameUrl: async () => ({ url: '/api/inbox/embeds/abc', view }) });
+
+  test.each<{ name: string; host: HtmlEmbedHost; caption: string }>([
+    { name: 'a view names the hosts it loads from', host: viewHost({ hosts: ['https://cdn.jsdelivr.net', 'https://unpkg.com:8443'] }), caption: 'From Claude Code. It runs in a sandbox and loads only from cdn.jsdelivr.net, unpkg.com:8443.' },
+    { name: 'a view with no hosts loads nothing from the web', host: viewHost({ hosts: [] }), caption: 'From Claude Code. It runs in a sandbox and loads nothing from the web.' },
+    { name: 'an object answer without a view keeps the web caption', host: viewHost(null), caption: 'From Claude Code. It runs in a sandbox and can load from the web.' },
+    { name: 'a host that answers a plain string keeps the web caption', host: servedAt('/api/inbox/embeds/abc'), caption: 'From Claude Code. It runs in a sandbox and can load from the web.' },
+  ])('caption: $name', async ({ host, caption }) => {
+    const el = await mount(host);
+    expect(frameOf(el)!.getAttribute('src')!.startsWith('/api/inbox/embeds/abc#pn=')).toBe(true);
+    expect(captionOf(el)).toBe(caption);
+  });
+
   test('a host that cannot serve the page shows the code', async () => {
     const el = await mount(servedAt(null));
     expect(frameOf(el)).toBeNull();

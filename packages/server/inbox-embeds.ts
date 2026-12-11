@@ -4,7 +4,7 @@
  * @plannotator/core/html-embed). The window hands the Inbox a fence's HTML
  * and frames the document it gets back:
  *
- *   POST /api/inbox/embeds        `{ html }` → `{ id, url }`: keep the page (content-addressed)
+ *   POST /api/inbox/embeds        `{ html }` → `{ id, url, view }`: keep the page (content-addressed); `view`: `{ hosts }` for a page that declares a view while the `views` switch is on, else null
  *   GET  /api/inbox/embeds/:id    the page, built by `buildEmbedDocument`, under `EMBED_RESPONSE_CSP`
  *
  * A block the person is commenting on (the pen under it; the owner's pick
@@ -38,7 +38,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { buildEmbedDocument, EMBED_ANNOTATABLE_MAX_BYTES, EMBED_ID, EMBED_MAX_BYTES, EMBED_RESPONSE_CSP } from "@plannotator/core/html-embed";
+import { buildEmbedDocument, EMBED_ANNOTATABLE_MAX_BYTES, EMBED_ID, EMBED_MAX_BYTES, EMBED_RESPONSE_CSP, embedViewResponseCsp, embedViewSources } from "@plannotator/core/html-embed";
 import { NO_FRAME_ANCESTORS, withFrameAncestors } from "./inbox-framing";
 import { createInboxPages } from "./inbox-pages";
 
@@ -48,17 +48,23 @@ export const INBOX_EMBED_PAGES_PATH = "/api/inbox/embed-pages";
 const EMBED_PAGE_PATH = /^\/api\/inbox\/embed-pages\/([^/]+)$/;
 const EMBED_PATH = /^\/api\/inbox\/embeds\/([^/]+)$/;
 
-/** An embed document's headers; `framers`: the app origins that may frame the window (inbox-framing.ts). */
-export function inboxEmbedHeaders(framers: readonly string[] = NO_FRAME_ANCESTORS): Record<string, string> {
+/**
+ * An embed document's headers; `framers`: the app origins that may frame the window (inbox-framing.ts).
+ *
+ * `declared`: the hosts the page declares as a view (`embedViewSources`), null for a page that does not. A
+ * declaring page is never cached, switch on or off, so flipping the switch can't leave a copy under the other policy.
+ * Only while `viewsOn` does it get the view's policy. A page without the tag keeps its original headers.
+ */
+export function inboxEmbedHeaders(framers: readonly string[] = NO_FRAME_ANCESTORS, declared: readonly string[] | null = null, viewsOn = false): Record<string, string> {
   return {
     "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": withFrameAncestors(EMBED_RESPONSE_CSP, framers),
+    "Content-Security-Policy": withFrameAncestors(declared && viewsOn ? embedViewResponseCsp(declared) : EMBED_RESPONSE_CSP, framers),
     "X-Content-Type-Options": "nosniff",
     // No Referer on the page's requests.
     "Referrer-Policy": "no-referrer",
     "Cross-Origin-Resource-Policy": "same-origin",
     // Content-addressed: the bytes behind an id never change.
-    "Cache-Control": "private, max-age=86400, immutable",
+    "Cache-Control": declared ? "no-store" : "private, max-age=86400, immutable",
   };
 }
 
@@ -69,14 +75,19 @@ export function embedIdOf(html: string): string {
 export function createInboxEmbeds(options: {
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
+  /** Whether the experimental `views` switch is on, asked at each request. Absent: off. */
+  viewsOn?: () => boolean;
   maxEntries?: number;
   maxBytes?: number;
 }) {
   const { json } = options;
+  const viewsOn = options.viewsOn ?? (() => false);
   const maxEntries = options.maxEntries ?? 500;
   const maxBytes = options.maxBytes ?? 64 * 1024 * 1024;
   /** id → built document, oldest first (a hit moves to the end). */
   const pages = new Map<string, string>();
+  /** id → the hosts a declaring page names, for the pages that declare a view; dropped with the page. */
+  const declared = new Map<string, string[]>();
   let bytes = 0;
 
   const keep = (html: string): string => {
@@ -89,11 +100,15 @@ export function createInboxEmbeds(options: {
     }
     const page = buildEmbedDocument(html);
     pages.set(id, page);
+    // Read from the built document, the text the frame gets, as the annotated copy's own document is.
+    const hosts = embedViewSources(page);
+    if (hosts) declared.set(id, hosts);
     bytes += Buffer.byteLength(page);
     for (const [oldId, old] of pages) {
       if (pages.size <= maxEntries && bytes <= maxBytes) break;
       if (oldId === id) break;
       pages.delete(oldId);
+      declared.delete(oldId);
       bytes -= Buffer.byteLength(old);
     }
     return id;
@@ -110,7 +125,8 @@ export function createInboxEmbeds(options: {
         return json({ error: `html: at most ${EMBED_MAX_BYTES} bytes.`, code: "embed_too_large" }, 413);
       }
       const id = keep(body.html);
-      return json({ id, url: `${INBOX_EMBEDS_PATH}/${id}` });
+      const hosts = declared.get(id);
+      return json({ id, url: `${INBOX_EMBEDS_PATH}/${id}`, view: hosts && viewsOn() ? { hosts } : null });
     }
     const match = EMBED_PATH.exec(url.pathname);
     if (!match) return null;
@@ -118,7 +134,7 @@ export function createInboxEmbeds(options: {
     const id = match[1]!;
     const page = EMBED_ID.test(id) ? pages.get(id) : undefined;
     if (page === undefined) return json({ error: "No such embed.", code: "not_found" }, 404);
-    return new Response(req.method === "HEAD" ? null : page, { headers: inboxEmbedHeaders(framers) });
+    return new Response(req.method === "HEAD" ? null : page, { headers: inboxEmbedHeaders(framers, declared.get(id) ?? null, viewsOn()) });
   };
 
   return { route, size: () => pages.size };
@@ -130,19 +146,22 @@ export function createInboxEmbeds(options: {
  * `inboxEmbedHeaders`, with only the cache line changed, because a restart
  * forgets the document (the embed's own is content-addressed).
  */
-export function inboxEmbedPageHeaders(framers: readonly string[] = NO_FRAME_ANCESTORS): Record<string, string> {
-  return { ...inboxEmbedHeaders(framers), "Cache-Control": "no-store" };
+export function inboxEmbedPageHeaders(framers: readonly string[] = NO_FRAME_ANCESTORS, page?: string, viewsOn = false): Record<string, string> {
+  // The page's own text decides, as for an embed: an annotated view keeps the view's policy, so annotating never opens the web.
+  return { ...inboxEmbedHeaders(framers, page === undefined ? null : embedViewSources(page), viewsOn), "Cache-Control": "no-store" };
 }
 
 export function createInboxEmbedPages(options: {
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
+  /** Whether the experimental `views` switch is on, asked at each request. Absent: off. */
+  viewsOn?: () => boolean;
   maxEntries?: number;
   maxBytes?: number;
 }) {
   const pages = createInboxPages({
     ...options,
-    kind: { path: INBOX_EMBED_PAGES_PATH, pattern: EMBED_PAGE_PATH, headers: inboxEmbedPageHeaders, maxPageBytes: EMBED_ANNOTATABLE_MAX_BYTES },
+    kind: { path: INBOX_EMBED_PAGES_PATH, pattern: EMBED_PAGE_PATH, headers: (framers, page) => inboxEmbedPageHeaders(framers, page, options.viewsOn?.() ?? false), maxPageBytes: EMBED_ANNOTATABLE_MAX_BYTES },
   });
   const route = async (req: Request, url: URL, framers: readonly string[] = NO_FRAME_ANCESTORS): Promise<Response | null> => {
     if (url.pathname !== INBOX_EMBED_PAGES_PATH && !EMBED_PAGE_PATH.test(url.pathname)) return null;

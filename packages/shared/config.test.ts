@@ -1421,6 +1421,13 @@ describe("experimental features", () => {
     expect(parseExperimentalEnv("grid", { PLANNOTATOR_EXPERIMENTAL: "" })).toBeUndefined();
   });
 
+  test("views is off by default, on from config, on from the env, and off with -views", () => {
+    expect(resolveExperimental({}, "views", {})).toBe(false);
+    expect(resolveExperimental({ experimental: { views: true } }, "views", {})).toBe(true);
+    expect(resolveExperimental({}, "views", { PLANNOTATOR_EXPERIMENTAL: "views" })).toBe(true);
+    expect(resolveExperimental({ experimental: { views: true } }, "views", { PLANNOTATOR_EXPERIMENTAL: "-views" })).toBe(false);
+  });
+
   test("the Inbox assistant is off by default; its Settings switch saves experimental.assistant, and PLANNOTATOR_EXPERIMENTAL still overrides it both ways", () => {
     expect(resolveExperimental({}, "assistant", {})).toBe(false);
     expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", {})).toBe(true);

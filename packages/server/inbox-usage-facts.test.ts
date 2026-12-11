@@ -132,7 +132,7 @@ describe("inboxUsageFacts", () => {
   test("every experimental switch is reported, resolved as the Inbox resolves it (PLANNOTATOR_EXPERIMENTAL first, then config.json)", () => {
     // Experimental features waiting on the next usage schema version (#4764 owns v3);
     // the assertion below fails as soon as one is added to USAGE_INBOX_CAPS so this list stays temporary.
-    const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super", "assistant"];
+    const NOT_REPORTED_YET: readonly ExperimentalFeature[] = ["super", "assistant", "views"];
     const capOf = (name: ExperimentalFeature) => name.replace(/-/g, "_") as UsageInboxCap;
     for (const name of NOT_REPORTED_YET) {
       expect({ name, listed: (USAGE_INBOX_CAPS as readonly string[]).includes(capOf(name)) }).toEqual({ name, listed: false });

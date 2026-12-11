@@ -11,7 +11,7 @@
  *   Escape, or an unbounded height.
  */
 import { describe, expect, test } from "bun:test";
-import { buildEmbedDocument, EMBED_BOOTSTRAP, EMBED_MAX_HEIGHT, EMBED_REMOTE_SOURCES, EMBED_RESPONSE_CSP, EMBED_SANDBOX, embedFragment, embedIdFromUrl, readEmbedMessage } from "./html-embed";
+import { embedViewResponseCsp, embedViewSources, buildEmbedDocument, EMBED_BOOTSTRAP, EMBED_MAX_HEIGHT, EMBED_REMOTE_SOURCES, EMBED_RESPONSE_CSP, EMBED_SANDBOX, embedFragment, embedIdFromUrl, readEmbedMessage } from "./html-embed";
 
 const directives = new Map(
   EMBED_RESPONSE_CSP.split(";").map((part) => {
@@ -40,6 +40,58 @@ describe("the embed's sandbox and policy", () => {
     expect(directives.get("connect-src")).toEqual([EMBED_REMOTE_SOURCES]);
     expect(directives.get("default-src")).toEqual(["'none'"]);
     expect(directives.get("frame-ancestors")).toEqual(["'self'"]);
+  });
+});
+
+describe("a view's declaration and policy", () => {
+  const tag = (content: string) => `<meta name="plannotator-view" content="${content}"><p>page</p>`;
+
+  test.each<{ name: string; html: string; expected: string[] | null }>([
+    { name: "no tag is an ordinary embed", html: "<p>page</p>", expected: null },
+    { name: "an empty declaration is a view with no hosts", html: tag(""), expected: [] },
+    { name: "https origins with a port are kept", html: tag("https://cdn.jsdelivr.net https://example.com:8443"), expected: ["https://cdn.jsdelivr.net", "https://example.com:8443"] },
+    { name: "plain http, wildcards, paths and keywords are dropped", html: tag("http://a.example https://*.example https://a.example/x 'self' https: data: https://ok.example;"), expected: [] },
+    { name: "a semicolon cannot smuggle a directive: only the clean token survives", html: tag("https://a.example;connect-src https://b.example"), expected: ["https://b.example"] },
+    { name: "a data-content attribute is not the content", html: '<meta name="plannotator-view" data-content="https://a.example" content="https://b.example">', expected: ["https://b.example"] },
+    { name: "a port out of range, a trailing dot and an empty label are dropped", html: tag("https://a.example:0 https://a.example:70000 https://a.example. https://a..example"), expected: [] },
+    { name: "attribute order does not matter", html: '<META content="https://a.example" NAME=\'plannotator-view\'>', expected: ["https://a.example"] },
+  ])("$name", ({ html, expected }) => {
+    expect(embedViewSources(html)).toEqual(expected);
+  });
+
+  test("at most 8 hosts are kept, in order", () => {
+    const hosts = Array.from({ length: 12 }, (_, i) => `https://h${i}.example`);
+    expect(embedViewSources(tag(hosts.join(" ")))).toEqual(hosts.slice(0, 8));
+  });
+
+  test("the policy differs from the embed's only where a view closes the web, and names no 'self', plain http or wildcard", () => {
+    const hosts = ["https://cdn.jsdelivr.net"];
+    const view = new Map(
+      embedViewResponseCsp(hosts)
+        .split(";")
+        .map((part) => {
+          const [name, ...values] = part.trim().split(/\s+/);
+          return [name!, values] as const;
+        }),
+    );
+    expect([...view.keys()]).toEqual([...directives.keys()]);
+    expect(Object.fromEntries(view)).toEqual({
+      ...Object.fromEntries(directives),
+      "script-src": ["'unsafe-inline'", "'unsafe-eval'", "data:", "blob:", ...hosts],
+      "style-src": ["'unsafe-inline'", "data:", ...hosts],
+      "img-src": ["data:", "blob:", ...hosts],
+      "font-src": ["data:", ...hosts],
+      "media-src": ["data:", "blob:"],
+      "connect-src": ["'none'"],
+      "worker-src": ["blob:"],
+      "frame-src": ["'none'"],
+    });
+    for (const [name, values] of view) {
+      if (name === "frame-ancestors") continue;
+      expect(values).not.toContain("'self'");
+      expect(values.some((value) => /^http:/i.test(value) || value.includes("*"))).toBe(false);
+    }
+    expect(embedViewResponseCsp([]).includes("https:")).toBe(false);
   });
 });
 
