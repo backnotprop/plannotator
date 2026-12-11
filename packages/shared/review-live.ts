@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { REVIEW_LIVE_KEY_CHARS_MAX } from "@plannotator/core/review-threads";
 
 export const REVIEW_LIVE_PREFIX = "/api/live/";
 
@@ -175,6 +176,6 @@ export function takeReviewLiveKey(env: Record<string, string | undefined>, patch
   const title = env.PLANNOTATOR_REVIEW_LIVE_TITLE?.trim();
   delete env.PLANNOTATOR_REVIEW_LIVE_KEY;
   delete env.PLANNOTATOR_REVIEW_LIVE_TITLE;
-  if (!patchFile || !key || !/^patch:\S/.test(key)) return null;
+  if (!patchFile || !key || !/^patch:\S/.test(key) || key.length > REVIEW_LIVE_KEY_CHARS_MAX || /[\u0000-\u001f\u007f]/.test(key)) return null;
   return { key, title: title || key };
 }

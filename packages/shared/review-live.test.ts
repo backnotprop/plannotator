@@ -25,7 +25,7 @@ describe("who opened the review, as each host says it", () => {
   });
 
   test("a hand-set key is ignored outside a --patch-file review, or when it is not patch:<name>", () => {
-    for (const [key, patchFile] of [["patch:x", false], ["branch:main", true], ["pr:https://github.com/o/r/pull/1", true], ["patch:", true], ["patch: ", true], ["  ", true]] as const) {
+    for (const [key, patchFile] of [["patch:x", false], ["branch:main", true], ["pr:https://github.com/o/r/pull/1", true], ["patch:", true], ["patch: ", true], ["  ", true], ["patch:a\tb", true], [`patch:${"x".repeat(600)}`, true]] as const) {
       const env: Record<string, string | undefined> = { PLANNOTATOR_REVIEW_LIVE_KEY: key };
       expect(takeReviewLiveKey(env, patchFile)).toBeNull();
       expect(env).toEqual({});
