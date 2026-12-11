@@ -1265,6 +1265,7 @@ packages/ui/components/diagram/NativeDiagramReview.chrome.test.tsx
 packages/ui/components/diagram/DiagramCanvas.motion.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
+packages/ui/components/Viewer.hideDocumentActions.test.tsx
 packages/ui/components/GlobalCommentLabels.test.tsx
 packages/ui/components/Viewer.nativeDiagramMatch.test.tsx
 packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx
