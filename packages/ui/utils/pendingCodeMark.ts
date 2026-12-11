@@ -34,40 +34,34 @@ const textBefore = (code: Element, node: Node, after: boolean): number => {
   return range.toString().length;
 };
 
-/**
- * Where the marks of highlight `id` sit, one entry per `<code>` holding some
- * of them. A highlight that crosses into or out of code gets an entry for
- * each code part; its marks outside code are not touched by a swap.
- */
-export function measureCodeMarks(highlighter: Highlighter, id: string): CodeMark[] {
-  const byCode = new Map<Element, HTMLElement[]>();
+/** Where the marks of highlight `id` sit in their `<code>`, or null when they are not all inside one. */
+export function measureCodeMark(highlighter: Highlighter, id: string): CodeMark | null {
+  let doms: HTMLElement[] = [];
   try {
-    for (const dom of highlighter.getDoms(id) ?? []) {
-      const code = dom.closest('code');
-      if (code) byCode.set(code, [...(byCode.get(code) ?? []), dom]);
-    }
+    doms = highlighter.getDoms(id) ?? [];
   } catch {
-    return [];
+    return null;
   }
-  const marks: CodeMark[] = [];
-  for (const [code, doms] of byCode) {
-    const blockId = code.closest<HTMLElement>('[data-block-id]')?.dataset.blockId;
-    const first = doms[0]!;
-    if (!blockId) continue;
-    try {
-      const start = textBefore(code, first, false);
-      const end = textBefore(code, doms[doms.length - 1]!, true);
-      const text = (code.textContent ?? '').slice(start, end);
-      if (end > start) marks.push({ id, blockId, start, end, text, first });
-    } catch {}
+  const first = doms[0];
+  const last = doms[doms.length - 1];
+  const code = first?.closest('code');
+  if (!first || !last || !code || !code.contains(last)) return null;
+  const blockId = code.closest<HTMLElement>('[data-block-id]')?.dataset.blockId;
+  if (!blockId) return null;
+  try {
+    const start = textBefore(code, first, false);
+    const end = textBefore(code, last, true);
+    const text = (code.textContent ?? '').slice(start, end);
+    return end > start ? { id, blockId, start, end, text, first } : null;
+  } catch {
+    return null;
   }
-  return marks;
 }
 
 /**
  * After a swap wrote `codeEl`, paint `mark` again under its own id when it was
- * in this block and is gone. Returns all the highlight's marks, or null when
- * nothing was painted (another block, still there, or the code's text changed).
+ * in this block and is gone. Returns the new marks, or null when nothing was
+ * painted (another block, still there, or the code's text changed).
  */
 export function repaintCodeMark(
   highlighter: Highlighter,
@@ -77,7 +71,7 @@ export function repaintCodeMark(
 ): HTMLElement[] | null {
   if (codeEl.closest<HTMLElement>('[data-block-id]')?.dataset.blockId !== mark.blockId) return null;
   if ((codeEl.textContent ?? '').slice(mark.start, mark.end) !== mark.text) return null;
-  if (highlighter.getDoms(mark.id).some((dom) => codeEl.contains(dom))) return null;
+  if (highlighter.getDoms(mark.id).length > 0) return null;
   const tag = codeEl.tagName;
   const index = Array.prototype.indexOf.call(root.getElementsByTagName(tag), codeEl);
   if (index < 0) return null;
@@ -91,10 +85,9 @@ export function repaintCodeMark(
     mark.id,
   );
   const doms = highlighter.getDoms(mark.id);
-  const painted = doms.filter((dom) => codeEl.contains(dom));
-  if (painted.length === 0) return null;
+  if (doms.length === 0) return null;
   const classes = mark.first.className;
-  if (classes) for (const dom of painted) dom.className = classes;
-  mark.first = painted[0]!;
+  if (classes) for (const dom of doms) dom.className = classes;
+  mark.first = doms[0]!;
   return doms;
 }

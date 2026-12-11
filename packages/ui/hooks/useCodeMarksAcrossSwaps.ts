@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type Highlighter from '@plannotator/web-highlighter';
 import { onCodeHighlightSwap } from '../utils/codeHighlight';
-import { measureCodeMarks, repaintCodeMark, type CodeMark } from '../utils/pendingCodeMark';
+import { measureCodeMark, repaintCodeMark, type CodeMark } from '../utils/pendingCodeMark';
 
 export interface CodeMarksAcrossSwaps {
   remember: (highlighter: Highlighter, ids: readonly (string | undefined)[]) => void;
@@ -26,8 +26,7 @@ export function useCodeMarksAcrossSwaps(
   keeps: (id: string) => boolean,
   onRepainted: (id: string, first: HTMLElement) => void,
 ): CodeMarksAcrossSwaps {
-  // Per highlight id, its part in each `<code>` it covers.
-  const marksRef = useRef(new Map<string, CodeMark[]>());
+  const marksRef = useRef(new Map<string, CodeMark>());
   const keepsRef = useRef(keeps);
   keepsRef.current = keeps;
   const onRepaintedRef = useRef(onRepainted);
@@ -37,8 +36,7 @@ export function useCodeMarksAcrossSwaps(
     const highlighter = highlighterRef.current;
     const root = containerRef.current;
     if (!highlighter || !root || marksRef.current.size === 0 || !root.contains(codeEl)) return;
-    // A repaint's CREATE re-measures its id (`remember`): walk a copy.
-    for (const mark of [...marksRef.current.values()].flat()) {
+    for (const mark of marksRef.current.values()) {
       if (!keepsRef.current(mark.id)) continue;
       const doms = repaintCodeMark(highlighter, root, codeEl, mark);
       if (doms) onRepaintedRef.current(mark.id, doms[0]!);
@@ -48,8 +46,8 @@ export function useCodeMarksAcrossSwaps(
   const remember = useCallback((highlighter: Highlighter, ids: readonly (string | undefined)[]) => {
     for (const id of ids) {
       if (!id) continue;
-      const marks = measureCodeMarks(highlighter, id);
-      if (marks.length > 0) marksRef.current.set(id, marks);
+      const mark = measureCodeMark(highlighter, id);
+      if (mark) marksRef.current.set(id, mark);
     }
   }, []);
   const forget = useCallback((ids: readonly string[]) => {
