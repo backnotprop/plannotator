@@ -29,19 +29,21 @@ export interface PlanCardViewProps {
   state: InboxPlanState;
   /** The person can answer here: the foot shows while the plan waits, or while it waits for a new version. */
   live: boolean;
-  /** Where the person's comments waiting for a Send sit (planCommentPlaces). */
-  comments: PlanCommentPlaces;
+  /** Where the person's comments waiting for a Send sit (planCommentPlaces); absent: none. */
+  comments?: PlanCommentPlaces;
   /** The key decisions' switches the card shows (planShownSwitches). */
   switches: PlanSwitches;
   /** Absent on a card that cannot answer: no Use this instead or Switch back. */
   onSwitchDecision?: (key: number, to: string | null) => void;
   /** After Start: each step's status, or null for no marks. */
   progress: readonly InboxStepStatus[] | null;
-  whenTime: (iso: string) => string;
+  /** Absent: the browser's local date and time. */
+  whenTime?: (iso: string) => string;
   /** The plan's file tiles, under the goal; the full plan's file id and a file's name name the foot's comments. */
   files?: ReactNode;
   fullPlanId?: string | null;
   fileName?: (id: string) => string;
+  /** A foot control whose callback is absent is not drawn. */
   onStart?: (decisions?: InboxPlanDecisionChange[]) => Promise<void>;
   onSendWithComments?: (outcome: 'send_back' | 'start_anyway', decisions?: InboxPlanDecisionChange[]) => Promise<void>;
   onChangeSomething?: () => void;
@@ -65,7 +67,11 @@ export function PlanFoldLine({ state, onOpen }: { state: InboxPlanState; onOpen:
   );
 }
 
-export function PlanCardView({ id, plan, state, live, comments: places, switches, onSwitchDecision, progress, whenTime, files, fullPlanId = null, fileName, onStart, onSendWithComments, onChangeSomething, onFoldBack, onReveal }: PlanCardViewProps) {
+const localTime = (iso: string) => new Date(iso).toLocaleString();
+
+export function PlanCardView({ id, plan, state, live, comments, switches, onSwitchDecision, progress, whenTime = localTime, files, fullPlanId = null, fileName, onStart, onSendWithComments, onChangeSomething, onFoldBack, onReveal }: PlanCardViewProps) {
+  const noComments = useMemo<PlanCommentPlaces>(() => ({ total: 0, files: new Map(), steps: plan.steps.map(() => 0), decisions: (plan.decisions ?? []).map(() => 0), other: 0 }), [plan]);
+  const places = comments ?? noComments;
   const sectionRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const changes = planChanges(plan.decisions, switches);
@@ -80,7 +86,8 @@ export function PlanCardView({ id, plan, state, live, comments: places, switches
       await (action.outcome === 'start' ? onStart?.(decisions) : onSendWithComments?.(action.outcome, decisions));
     });
   };
-  const footButton = (action: PlanFootAction, primary: boolean) => (
+  const handled = (action: PlanFootAction) => (action.kind === 'change' ? onChangeSomething : action.outcome === 'start' ? onStart : onSendWithComments) !== undefined;
+  const footButton = (action: PlanFootAction, primary: boolean) => handled(action) && (
     <button
       type="button"
       className={primary ? 'ib-btn ib-pri' : 'ib-btn ib-ghost'}
