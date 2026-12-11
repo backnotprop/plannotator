@@ -315,7 +315,7 @@ export const ChangesTreeView: React.FC<ChangesTreeViewProps> = (props) => {
   }, []);
 
   useEffect(() => {
-    model.refreshRows();
+    if (typeof model.refreshRows === 'function') model.refreshRows();
   }, [model, viewedFiles, props.stagedFiles, annotationCounts, markdownPreviewedPaths, showViewedControls, props.threadCount, props.fileLead]);
 
   const openFocused = useCallback(() => {
