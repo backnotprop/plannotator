@@ -175,6 +175,7 @@
 .pn-inbox .ib-ghost-words [data-pinpoint-group="list"] { padding-top: 0; padding-bottom: 0; }
 .pn-inbox .ib-ghost-words [data-rich-list-level] { margin-top: 2px; margin-bottom: 2px; gap: 8px; }
 .pn-inbox .ib-ghost-words pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+.pn-inbox .ib-ghost-words [data-block-id] > button[title] + pre > code { padding-right: 40px; }
 .ib-ghost-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 32px 24px; text-align: center; }
 .ib-ghost-empty .ib-ghost-g { margin-bottom: 14px; }
 .ib-ghost-empty-t { margin: 0; font-size: var(--ib-fs-15, 15px); font-weight: 600; color: var(--foreground); }
