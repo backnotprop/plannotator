@@ -41,6 +41,16 @@ export function setRefCardBitbucket(on: boolean): void {
   hostDown.clear();
 }
 
+/** Forgejo and Gitea pull request links get a card too: only a host whose server reads them (the Inbox) turns it on. */
+let forgejoCards = false;
+
+export function setRefCardForgejo(on: boolean): void {
+  forgejoCards = on;
+  cache.clear();
+  settled.clear();
+  hostDown.clear();
+}
+
 export function getRefCardTransport(): RefCardTransport | null {
   return transport;
 }
@@ -83,7 +93,8 @@ const hostKey = (ref: ForgeRef) => `${ref.platform}:${ref.host}`;
 export function refCardTarget(href: string | null | undefined): ForgeRef | null {
   if (!transport || !href) return null;
   const ref = parseForgeRefUrl(href);
-  // Bitbucket issues get no card anywhere: the server reads only its pull requests.
+  // Bitbucket and Forgejo issues get no card anywhere: the server reads only their pull requests.
+  if (ref?.platform === 'forgejo') return forgejoCards && ref.kind === 'pull' ? ref : null;
   if (ref) return ref.platform !== 'bitbucket' || (bitbucketCards && ref.kind === 'pull') ? ref : null;
   return providedRefCardTarget(href);
 }

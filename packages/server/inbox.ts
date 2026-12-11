@@ -238,6 +238,7 @@ import { guidePackageChanges, packageCardOn, pullPackageChanges } from "./inbox-
 import { createInboxRepoCache, INBOX_REPO_GIT_TIMEOUT_MS, type InboxProjectRepoRead } from "./inbox-repos";
 import { createGitlabHosts, unnamedForgeHost, type GitlabHosts } from "./inbox-gitlab-hosts";
 import { createProjectRepoHost } from "./inbox-project-host";
+import { createInboxForgejoHosts, type ForgejoHosts } from "./inbox-forgejo-hosts";
 import { classifyForgeHost, normalizeForgeHost } from "@plannotator/core/forge-refs";
 import { systemSetupRoute } from "./inbox-system-setup";
 import { SYSTEM_READ_PATHS, systemFilesCache, systemReadRoute, systemSwitch } from "./inbox-system";
@@ -267,7 +268,7 @@ import { assistantRoute } from "./inbox-assistant-routes";
 import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
 import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
-import { bitbucketRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
+import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
@@ -845,6 +846,8 @@ export interface InboxServerOptions {
   gitlabHosts?: GitlabHosts;
   /** Tests: Bitbucket Cloud PRs' cards and states (default: the real API, unless `refRunner` is given). */
   bitbucketRefReader?: BitbucketRefReader;
+  /** Tests: the Forgejo / Gitea hosts (inbox-forgejo-hosts.ts; default: config's token hosts, and no probe when `refRunner` is given or sandboxed). */
+  forgejoHosts?: ForgejoHosts;
   /** Tests: a thread's PRs read their states from this instead of gh / glab (inbox-thread-pulls.ts). */
   threadPullFixture?: () => ThreadPullFixture | null;
   /**
@@ -1666,7 +1669,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return !!name && classifyForgeHost(name) === "gitlab";
   };
   /** Where a short `group/project!45` points: the project's remote host, or the person's GitLab when it has none (inbox-project-host.ts). */
-  const projectRepoHost = createProjectRepoHost({ store, repos, gitlabHosts });
+  const forgejoHosts = options.forgejoHosts ?? createInboxForgejoHosts({ probe: !options.refRunner && !process.env.PLANNOTATOR_TEST_SANDBOX && process.env.NODE_ENV !== "test" });
+  const projectRepoHost = createProjectRepoHost({ store, repos, gitlabHosts, forgejoHosts });
   /** A project's own origin, host and path, as cached (no git): its github.com rows that are never read or posted to (#4700). */
   const projectRemote = (projectId: string) => {
     const project = store.project(projectId);
@@ -1697,7 +1701,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   plannotatorAccount.onChange(() => relay?.accountChanged());
   const linearCards = options.refRunner ? null : createLinearCards({ apiKey: () => linearKey.apiKey() });
   const refCards = withLinearCards(
-    createRefCards(options.refRunner ? { run: options.refRunner, bitbucket: options.bitbucketRefReader } : { bitbucket: options.bitbucketRefReader ?? bitbucketRefReader }),
+    // Forgejo / Gitea PRs only on a host with a token (inbox-forgejo-hosts.ts); a test's own runner gets no real one.
+    createRefCards({
+      ...(options.refRunner ? { run: options.refRunner, bitbucket: options.bitbucketRefReader } : { bitbucket: options.bitbucketRefReader ?? bitbucketRefReader }),
+      ...(options.refRunner && !options.forgejoHosts ? {} : { forgejo: createForgejoRefReader(forgejoHosts.tokenHosts) }),
+    }),
     linearCards,
   );
   // The Board's links, one resolver per source (inbox-card-refs.ts): GitHub and GitLab through the hover cards' lookup.

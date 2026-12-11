@@ -27,7 +27,7 @@ import { setPageMarks } from './utils/pageMarks';
 import { setClickAWord } from './utils/clickAWordPolicy';
 import { setDiagramRemoteLoads } from './utils/diagramRemoteLoadsPolicy';
 import { setCrossRepoRefsWithoutRepo, setDigitHexIssueRefs, type CrossRepoRefsWithoutRepo } from './components/InlineMarkdown';
-import { setRefCardBitbucket, setRefCardTransport, type RefCardTransport } from './utils/refCard';
+import { setRefCardBitbucket, setRefCardForgejo, setRefCardTransport, type RefCardTransport } from './utils/refCard';
 import { setRefCardAction, type RefCardAction } from './utils/refCardAction';
 import { setRefCardClick } from './utils/refCardClick';
 import { setCommentDraftStore, type CommentDraftStore, type StoredCommentDraft } from './utils/commentDraftStore';
@@ -256,6 +256,11 @@ export interface PlannotatorUIConfig {
    */
   refCardBitbucket?: boolean;
   /**
+   * Forgejo and Gitea pull request links (`https://<host>/<owner>/<repo>/pulls/N`) get a hover card too. Default: off,
+   * so they stay plain links. The Inbox turns it on: its server reads them on a host the person holds a token for.
+   */
+  refCardForgejo?: boolean;
+  /**
    * The host's own link on a ref card, left of "Open on GitHub" (`utils/refCardAction`): `(ref, result) => { label,
    * open } | null`, asked each time a card draws. Default: none, only the forge's link. The Inbox gives "Open in
    * Reviews" for a pull request its Reviews lists.
@@ -363,6 +368,7 @@ export function configurePlannotatorUI(config: PlannotatorUIConfig): void {
   if (config.diagramRemoteLoads !== undefined) setDiagramRemoteLoads(config.diagramRemoteLoads);
   if (config.refCardTransport) setRefCardTransport(config.refCardTransport);
   if (config.refCardBitbucket !== undefined) setRefCardBitbucket(config.refCardBitbucket);
+  if (config.refCardForgejo !== undefined) setRefCardForgejo(config.refCardForgejo);
   if (config.refCardAction !== undefined) setRefCardAction(config.refCardAction);
   if (config.refCardClick !== undefined) setRefCardClick(config.refCardClick);
   if (config.deferOffscreenCodeHighlight !== undefined) setDeferOffscreenCodeHighlight(config.deferOffscreenCodeHighlight);

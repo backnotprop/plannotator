@@ -640,7 +640,12 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
           </div>
         ) : (
           <p className="px-3.5 pb-3 pt-1.5 text-[12px] leading-relaxed text-muted-foreground" data-ref-card-error={error}>
-            {!result || target.platform === 'bitbucket' ? BITBUCKET_FAILURE_TEXT[error] : refUnsupportedLine(target.platform === 'gitlab' ? 'glab' : 'gh')}
+            {/* A Forgejo or Gitea card names no tool and no forge: its one line is the generic one. */}
+            {!result || target.platform === 'bitbucket'
+              ? BITBUCKET_FAILURE_TEXT[error]
+              : target.platform === 'forgejo'
+                ? BITBUCKET_FAILURE_TEXT.unavailable
+                : refUnsupportedLine(target.platform === 'gitlab' ? 'glab' : 'gh')}
           </p>
         )}
         {footer()}
