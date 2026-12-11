@@ -4,30 +4,44 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AtRule } from 'postcss';
 import { parseSheet } from '../packages/ui/scripts/build-inbox-thread-css';
-import { renderScopedCss, SCOPE_CLASS } from '../packages/ui/scripts/build-scoped-css';
+import { LAYERS, renderScopedCss, SCOPE_CLASS } from '../packages/ui/scripts/build-scoped-css';
 
 // @plannotator/ui/styles.scoped.css is for a host page with its own look. Any rule in it
-// that can match an element outside the UI (a bare `button`, `*`, `body`, or tokens on
-// `:root`) restyles the host the moment the sheet loads. This builds the real styles.css
-// and lists every such rule in the scoped sheet.
+// that can match an element outside the UI (a bare `button`, `*`, `body`, tokens on `:root`,
+// or a class or attribute a host also uses, like `.fixed` or `a[href]`) restyles the host.
+// This builds the real styles.css and lists every such rule in the scoped sheet.
 
 const uiDir = resolve(import.meta.dir, '../packages/ui');
+const ROOT_GATE = new RegExp(`:where\\((?:\\.${SCOPE_CLASS}|\\[data-pn-portal\\])`);
+
+// Only the UI's own marks keep a rule inside it: a scope root, or a data-pn-*/data-print-* attribute, on the subject.
+function gated(selector: string): boolean {
+  let depth = 0;
+  let start = 0;
+  [...selector].forEach((ch, i) => {
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth--;
+    else if (depth === 0 && /[\s>+~]/.test(ch)) start = i + 1;
+  });
+  const subject = selector.slice(start);
+  let flat = subject;
+  for (let was = ''; was !== flat; ) [was, flat] = [flat, flat.replace(/\([^()]*\)/g, '')];
+  return ROOT_GATE.test(subject) || /\[data-(?:pn|print)-/.test(flat);
+}
 
 function hostReach(css: string): string[] {
   const found: string[] = [];
   parseSheet(css).walkRules((rule) => {
+    let utilities = false;
+    let print = false;
     for (let at = rule.parent; at && at.type === 'atrule'; at = at.parent) {
       const { name, params } = at as AtRule;
-      if (name.endsWith('keyframes') || (name === 'layer' && params === 'utilities')) return;
+      if (name.endsWith('keyframes')) return;
+      if (name === 'layer' && params === LAYERS.utilities) utilities = true;
+      if (name === 'media' && /\bprint\b/.test(params)) print = true;
     }
-    for (const selector of rule.selectors) {
-      if (selector.includes(`.${SCOPE_CLASS}`)) continue;
-      let flat = selector;
-      for (let was = ''; was !== flat; ) [was, flat] = [flat, flat.replace(/\([^()]*\)/g, '')];
-      // What is left once the page's own elements and <html>'s theme classes are set aside has to name a UI element.
-      const gates = flat.split(/\s*[\s>+~]\s*/).filter((part) => !/^(?:html|body|:root|:host|\.theme-|\.light(?![\w-]))/.test(part));
-      if (!/[.[#]/.test(gates.join(' '))) found.push(selector);
-    }
+    if (utilities && !print) return;
+    for (const selector of rule.selectors) if (!gated(selector)) found.push(selector);
   });
   return found;
 }
@@ -38,6 +52,9 @@ test('the scoped sheet has no rule that reaches a host element', () => {
   expect(vite.exitCode).toBe(0);
   const styles = readFileSync(join(out, 'styles.css'), 'utf8');
 
-  expect(hostReach(styles)).toEqual(expect.arrayContaining(['body', 'button', '*', ':root']));
+  const layers = new Set<string>();
+  parseSheet(styles).walkAtRules('layer', (at) => void (at.nodes && layers.add(at.params)));
+  expect([...layers]).toEqual(expect.arrayContaining(Object.values(LAYERS)));
+  expect(hostReach(styles)).toEqual(expect.arrayContaining(['body', 'button', '*', ':root', '.fixed', 'a[href]:after']));
   expect(hostReach(renderScopedCss(styles))).toEqual([]);
 }, 60_000);
