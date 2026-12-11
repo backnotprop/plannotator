@@ -122,6 +122,9 @@ describe('DecisionControl', () => {
   // Guards the blank pill in a narrow window: below `md` the label spans are
   // `hidden`, so a primary with no icon ('Done') showed nothing and had no
   // name. Every primary keeps something to see and a name at the narrowest width.
+  // And the words are in the button once: a host that shows the label below the
+  // breakpoint (the Inbox's review bar on a phone) must not get a second copy,
+  // which read "Approve Approve" and was two "Approve"s on the page.
   test.skipIf(!hasDom)('below md every primary shows words or an icon, and keeps its name', async () => {
     const inputs: Array<[string, DecisionSpecInput, Partial<React.ComponentProps<typeof DecisionControl>>]> = [
       ['annotate Done', ANNOTATE_EMPTY, {}],
@@ -139,12 +142,15 @@ describe('DecisionControl', () => {
       // classes: a span with a bare `hidden` token is gone below the breakpoint.
       const narrowSpans = Array.from(primary.querySelectorAll('span'))
         .filter((span) => !span.className.split(/\s+/).includes('hidden'));
-      const narrowName = narrowSpans.map((span) => span.textContent ?? '').join('').trim();
+      const narrowName = primary.getAttribute('aria-label') ?? narrowSpans.map((span) => span.textContent ?? '').join('').trim();
       const narrowWords = narrowSpans
         .filter((span) => !span.className.split(/\s+/).includes('sr-only'))
         .map((span) => span.textContent ?? '').join('').trim();
       const hasIcon = primary.querySelector('svg') !== null;
+      const label = buildDecisionSpec(input).primary.label;
       expect({ name, hasName: narrowName.length > 0 }).toEqual({ name, hasName: true });
+      expect({ name, copies: Array.from(primary.querySelectorAll('span')).filter((span) => span.textContent?.trim() === label).length }).toEqual({ name, copies: 1 });
+      if (hasIcon) expect({ name, narrowName }).toEqual({ name, narrowName: label });
       expect({ name, seen: hasIcon || narrowWords.length > 0 }).toEqual({ name, seen: true });
       if (!hasIcon) expect(narrowWords).toBe(buildDecisionSpec(input).primary.label);
       await act(async () => root!.unmount());
