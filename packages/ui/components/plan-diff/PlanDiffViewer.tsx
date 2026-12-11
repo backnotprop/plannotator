@@ -57,6 +57,8 @@ interface PlanDiffViewerProps {
    * parsing them as markdown. Absent, the diff renders as markdown.
    */
   codeDocument?: PlanDiffCodeDocument;
+  /** The document's folder, for a relative image path (as Viewer's `imageBaseDir`). */
+  imageBaseDir?: string;
 }
 
 const defaultOpenVscodeDiff = async (
@@ -102,6 +104,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
   vscodeDiffPath,
   fillHeight = false,
   codeDocument,
+  imageBaseDir,
 }) => {
   const hideRepoOwner = useConfigValue('hideRepoOwner');
   const [vscodeDiffLoading, setVscodeDiffLoading] = useState(false);
@@ -244,6 +247,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
             mode={mode}
             wordLevel={diffMode === "clean"}
             codeDocument={codeDocument}
+            imageBaseDir={imageBaseDir}
           />
         )}
       </article>

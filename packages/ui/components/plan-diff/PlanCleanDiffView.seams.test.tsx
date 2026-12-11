@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { PlanCleanDiffView, type PlanDiffBlockRenderer } from './PlanCleanDiffView';
 import { computePlanDiff } from '../../utils/planDiffEngine';
 import { ImageResolverContext } from '../ImageResolverContext';
+import { resetImageSrcResolver, setImageSrcResolver } from '../ImageThumbnail';
 import { LocalLinkContext, LocalLinkMatchContext } from '../LocalLinkContext';
 
 const hasDom = typeof document !== 'undefined';
@@ -138,12 +139,12 @@ describe.if(hasDom)('PlanCleanDiffView seams (DOM)', () => {
     expect(el.querySelector('.plan-diff-unchanged')!.className).toBe('plan-diff-unchanged opacity-80');
   });
 
-  test('a host’s image and link rules reach the diff; without them, images and links render as before', async () => {
+  test('a host’s image and link rules reach the diff; without them, links render as before', async () => {
     const changed = 'Intro.\n\n![shot](https://img.example/a.png) [spec](docs/spec.md) [mail](mailto:a@example.com) [site](https://example.com/)\n';
     const { blocks } = computePlanDiff('Intro.\n', changed);
     const plain = await render(<PlanCleanDiffView blocks={blocks} wordLevel={false} />);
     const plainHrefs = Array.from(plain.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'));
-    expect(plainHrefs).toEqual(['https://img.example/a.png', 'docs/spec.md', 'mailto:a@example.com', 'https://example.com/']);
+    expect(plainHrefs).toEqual(['docs/spec.md', 'mailto:a@example.com', 'https://example.com/']);
 
     const ruled = await render(
       <ImageResolverContext.Provider value={(src) => ({ kind: 'unavailable', title: src })}>
@@ -158,5 +159,27 @@ describe.if(hasDom)('PlanCleanDiffView seams (DOM)', () => {
     expect(ruled.querySelector('[data-image-unavailable]')!.textContent).toBe('shot');
     expect(Array.from(ruled.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'))).toEqual(['https://example.com/']);
     expect(Array.from(ruled.querySelectorAll('[data-local-link="unavailable"]')).map((s) => s.textContent)).toEqual(['spec', 'mail']);
+  });
+
+  test('images draw through the image URL seam in both modes, a changed one as old and new images', async () => {
+    setImageSrcResolver((path, base) => `/host/${base}/${path}`);
+    try {
+      const unchangedAndAdded = computePlanDiff('![kept](a.png)\n', '![kept](a.png)\n\n![added](b.png)\n').blocks;
+      const changed = computePlanDiff('Intro.\n\n![shot](old.png)\n', 'Intro.\n\n![shot](new.png)\n').blocks;
+      for (const wordLevel of [true, false]) {
+        for (const blocks of [unchangedAndAdded, changed]) {
+          const el = await render(<PlanCleanDiffView blocks={blocks} wordLevel={wordLevel} imageBaseDir="docs" />);
+          expect(el.textContent).not.toContain('!');
+          expect(el.querySelector('a')).toBeNull();
+        }
+      }
+      const added = await render(<PlanCleanDiffView blocks={unchangedAndAdded} imageBaseDir="docs" />);
+      expect(Array.from(added.querySelectorAll('img')).map((img) => img.getAttribute('src'))).toEqual(['/host/docs/a.png', '/host/docs/b.png']);
+      const inline = await render(<PlanCleanDiffView blocks={changed} imageBaseDir="docs" />);
+      expect(inline.querySelector('del img')!.getAttribute('src')).toBe('/host/docs/old.png');
+      expect(inline.querySelector('ins img')!.getAttribute('src')).toBe('/host/docs/new.png');
+    } finally {
+      resetImageSrcResolver();
+    }
   });
 });
