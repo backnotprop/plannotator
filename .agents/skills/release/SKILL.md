@@ -315,6 +315,18 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    gh release edit vX.Y.Z --notes-file RELEASE_NOTES_v<VERSION>.md
    ```
 
+### Publishing by hand
+
+The tag pipeline publishes only `@plannotator/opencode` and `@plannotator/pi-extension` (and `@plannotator/dsh`, `@plannotator/cline`, `@plannotator/openclaw` once their npm trusted publisher is set up; until then their publish step fails with E404). `@plannotator/core`, `@plannotator/diagrams`, `@plannotator/ui` and `@plannotator/references` are never published by CI.
+
+The owner publishes all of these with one command, in their own terminal, from inside any clone on any branch, even one that does not contain the script:
+
+```bash
+git fetch origin && bash <(git show origin/main:scripts/publish-by-hand.sh)
+```
+
+Never type `npm publish` in a package folder: a folder can be at an old version. The script refuses unless the remote is github.com/backnotprop/plannotator (`--remote <name>` names another remote with that URL). It fetches it and builds in a fresh temporary checkout of origin's newest release tag `vX.Y.Z` (guides.show is deployed at release tags only, so the viewer that core pins there is live; `--ref` names another tag, branch or commit that origin has, such as `origin/main` once guides.show is deployed for it; dsh, cline and openclaw always come from origin's tag of their version, and go out without the pipeline's provenance and security gate until their trusted publisher is set up), skips what npm has, refuses a version lower than npm's, checks exact sibling pins, the guides.show viewer pin before core and `check:sibling-deps`, then publishes in order (core, diagrams, ui, references, dsh, cline, openclaw). npm asks for one browser check per package. It stops at the first failure and is safe to run again. `--dry-run` builds and checks everything and publishes nothing; agents run only that (without a terminal, the script prints its plan and exits).
+
 ---
 
 ## Checklist
@@ -323,7 +335,7 @@ Before tagging, verify:
 - [ ] All 12 version files bumped consistently, `.github/plugin/marketplace.json` included (`bun run check:release-version` passes)
 - [ ] `bun scripts/feedback-search-index.ts` run, and `packages/inbox/feedbackSearch.data.json` in the release commit
 - [ ] The published-package floor guard is green (`bun test tests/published-package-floors.test.ts`), and no `engines.node`/`npm`/`opencode`/`vscode`/`bun`, `os`, `cpu`, `libc` or host peer was added or changed on a published package without an `ALLOWED` entry the owner signed off (`engines.vscode` is pinned at `^1.85.0`: a raise stops updates for Cursor, Windsurf and older VS Code). npm silently installs an older version for anyone whose runtime misses such a field: 0.28.32's Pi Node floor kept older-Node users on 0.28.31
-- [ ] Sibling dependencies resolve: `bun run check:sibling-deps @plannotator/opencode @plannotator/pi-extension` passes (it reads npm). When `@plannotator/core` and `@plannotator/ui` ship, publish core before ui, and run it with every package going out (`bun run check:sibling-deps @plannotator/core @plannotator/ui`): ui pins an exact core, and a ui published first fails to install with ETARGET
+- [ ] Sibling dependencies resolve: `bun run check:sibling-deps @plannotator/opencode @plannotator/pi-extension` passes (it reads npm). When `@plannotator/core` and `@plannotator/ui` ship, the owner runs `scripts/publish-by-hand.sh` (see "Publishing by hand"): it publishes core before ui and runs this check with every package going out; ui pins an exact core, and a ui published first fails to install with ETARGET
 - [ ] Never `npm deprecate` the current `latest`: npm then picks the newest non-deprecated version for bare and range installs, so everyone silently stays behind. Ship a new version instead
 - [ ] Never reuse a version number once its bump commit is on `main`, even if the tag or publish failed: Claude Code caches plugins by version string, so a second build under the same number never reaches users who fetched the first. Bump again
 - [ ] Release notes drafted and reviewed
