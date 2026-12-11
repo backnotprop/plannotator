@@ -34,6 +34,7 @@
     "./components/html-viewer/bridge-script.asset.js": "./components/html-viewer/bridge-script.asset.js",
     "./components/html-viewer/bridge-script.lite": "./components/html-viewer/bridge-script.lite.ts",
     "./components/sidebar/*": "./components/sidebar/*.tsx",
+    "./components/shell": "./components/shell/index.ts",
     "./components/settings/reviewSettingsWords": "./components/settings/reviewSettingsWords.ts",
     "./components/plan-diff/*": "./components/plan-diff/*.tsx",
     "./utils/*": "./utils/*.ts",
@@ -49,6 +50,7 @@
     "./styles.css": "./styles.css",
     "./styles.scoped.css": "./styles.scoped.css",
     "./contents-rail.css": "./contents-rail.css",
+    "./sidebar-shell.css": "./sidebar-shell.css",
     "./comment-card.css": "./comment-card.css",
     "./inbox-thread.css": "./inbox-thread.css"
   },
@@ -74,6 +76,7 @@
     "styles.css",
     "styles.scoped.css",
     "contents-rail.css",
+    "sidebar-shell.css",
     "comment-card.css",
     "inbox-thread.css",
     "plannotator.webp",

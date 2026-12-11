@@ -76,6 +76,23 @@ The sidebar/panel resize handle exposes seams for hosts that want different edge
 
 Building your own tooltip and removing the built-in double-click reset are host-side concerns (override `onDoubleClick` where you render the handle).
 
+### Sidebar shell (`components/shell`, `sidebar-shell.css`)
+
+The Inbox's sidebar: the open and close spring, drag to resize (click the edge to collapse), the hover peek on a closed sidebar, and the sheet on a phone. Screen code only: no request, no Inbox store.
+
+```tsx
+import { SidebarShell, SidebarTrigger } from "@plannotator/ui/components/shell";
+import "@plannotator/ui/sidebar-shell.css"; // outside any cascade layer
+
+<SidebarShell navigation={<MyNav />}>
+  <main><SidebarTrigger />…</main>
+</SidebarShell>
+```
+
+- **Props.** `navigation` (drawn docked, in the peek and in the sheet) and `children` (the page beside it). Optional: `open` / `onOpenChange` (uncontrolled from `defaultOpen`, true, without them), `widthStorageKey` (the dragged width is saved under it through the `storageBackend` seam; none: nothing is remembered), `toggleShortcut` (a key toggled with ⌘/Ctrl, e.g. `"b"`; none by default, so the shell takes no key), `toggleNotice` (a dot on the trigger while closed), `className`.
+- **Parts.** `SidebarProvider`, `Sidebar`, `SidebarTrigger`, `useSidebar` for a host that lays it out itself; `CollapsibleEdge`, `ResizeHandle`, `useResizablePanel` for another resizable edge; `shellSpring` and `useShellProgress` for motion on the same spring.
+- **Styles.** The parts use the Inbox's `ib-sb-*`, `ib-peek*`, `ib-edge*` and `ib-handle*` classes. `sidebar-shell.css` is their bare structure on the theme's tokens (`--sidebar`, `--background`, `--foreground`, `--muted`, `--muted-foreground`, `--primary`, `--popover`, `--ring`), each with a fallback; your navigation brings its own look. It uses no Tailwind class, so it needs no `@source`. The Inbox does not load it: `inbox.css` draws the same classes in its skin, and `packages/inbox/shell/sidebar.tsx` passes the Inbox's ⌘B and width cookie.
+
 ### Page frame (`components/frame`, `frame.css`)
 
 The rail, edges, versions panel, reading line and phone sheets around a document, with host words, storage and colours passed in. See [`components/frame/README.md`](components/frame/README.md).

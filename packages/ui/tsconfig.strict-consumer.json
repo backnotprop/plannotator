@@ -46,6 +46,7 @@
     "components/html-viewer/index.ts",
     "components/chat/index.ts",
     "components/comments/index.ts",
+    "components/shell/index.ts",
     "hooks/useHtmlRefresh.ts",
     "shortcuts/index.ts",
     "utils/inputMethod.ts",
