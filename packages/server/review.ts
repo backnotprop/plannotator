@@ -219,6 +219,7 @@ import { decodeSkillId, NO_REVIEW_SUBJECT, type ReviewSubject } from "@plannotat
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
 import {
   BUILTIN_DEFAULT_PROFILE,
+  profileHasCustomSection,
   type ReviewProfilesResponse,
 } from "@plannotator/shared/review-profiles";
 
@@ -1679,7 +1680,7 @@ export async function startReviewServer(
       // A custom review skill carries its own instructions and becomes the whole
       // prompt; strip the default framing prose from the user message so only the
       // git/PR context remains. The default review keeps today's message verbatim.
-      const isCustomReview = reviewProfile.source === "user";
+      const isCustomReview = profileHasCustomSection(reviewProfile);
       const userMessage = workspacePrompt
         ? buildAgentReviewUserMessageForTarget({
             kind: "workspace",

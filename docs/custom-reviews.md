@@ -66,8 +66,9 @@ records it under the clone's folder in `review-skills.json`:
 ```
 
 If one of your own skills has the same name, both are listed, each saying
-where it comes from, and you enable each on its own. In the review dropdown the
-repo's carries a `repo` tag.
+where it comes from, and you enable each on its own. In the review dropdown
+each skill carries the same tag as in the picker: `repo` for the repo's, the
+harness folder (`claude`, `codex`, ...) for yours.
 
 An older Plannotator does not know `repos`: if it enables a skill, it writes the
 file again without it, and the repo skills you enabled are off until you enable

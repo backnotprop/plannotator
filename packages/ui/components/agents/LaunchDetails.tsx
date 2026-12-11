@@ -120,7 +120,7 @@ export function LaunchDetails({
           <OptionPicker
             trigger="field"
             value={config.profileId}
-            options={config.profiles.map((p) => ({ value: p.id, label: p.label, ...(p.source === 'repo' && { tag: 'repo' }) }))}
+            options={config.profiles.map((p) => ({ value: p.id, label: p.label, ...(p.source !== 'builtin' && { tag: p.from }) }))}
             onChange={config.setProfileId}
             {...(onAddReview ? { footerAction: { label: 'Add a review skill', onClick: onAddReview } } : {})}
           />

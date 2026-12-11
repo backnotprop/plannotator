@@ -52,13 +52,16 @@ export function markerModelInUse(saved: string, choices: LaunchChoice[]): string
   return choices.some((c) => c.value === saved) ? saved : (choices[0]?.value ?? saved);
 }
 
-export interface LaunchProfile {
+/**
+ * One review the dropdown offers (the server's ReviewProfileEntry): the built-in
+ * default, or a skill (the person's own or the repository's) with the tag `from`
+ * that says where it comes from.
+ */
+export type LaunchProfile = {
   id: string;
   label: string;
-  /** Where the review comes from (the server's ReviewProfileSource): built in, the person's own skill, or the repository's. */
-  source: 'builtin' | 'user' | 'repo';
   default?: boolean;
-}
+} & ({ source: 'builtin' } | { source: 'user' | 'repo'; from: string });
 
 export interface LaunchSide {
   kind: LaunchKind;

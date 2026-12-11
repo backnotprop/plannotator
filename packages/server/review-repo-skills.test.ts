@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +19,7 @@ import { setPRCommandRuntimeForTests as setPiPRRuntime } from "../../apps/pi-ext
 import { getVcsContext } from "./vcs";
 
 const ENV_KEYS = [
-  "HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR",
+  "HOME", "PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "OPENCODE_CONFIG_DIR",
   "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_BROWSER", "PLANNOTATOR_REMOTE", "PLANNOTATOR_PORT", "PLANNOTATOR_AI",
 ] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
@@ -81,8 +81,8 @@ async function reservePort(): Promise<number> {
   return typeof address === "object" && address ? address.port : 0;
 }
 
-interface CatalogEntry { id: string; name: string; root: string; origin: string; enabled: boolean }
-interface ProfileEntry { id: string; label: string; source: string }
+interface CatalogEntry { id: string; name: string; root: string; origin: string; from: string; enabled: boolean }
+interface ProfileEntry { id: string; label: string; source: string; from?: string }
 
 async function enable(url: string, id: string): Promise<Response> {
   return fetch(`${url}/api/agents/review-skills`, {
@@ -93,6 +93,22 @@ async function enable(url: string, id: string): Promise<Response> {
 async function profilesOffered(url: string): Promise<ProfileEntry[]> {
   const { profiles } = (await (await fetch(`${url}/api/agents/review-profiles`)).json()) as { profiles: ProfileEntry[] };
   return profiles;
+}
+
+/** Puts a `claude` first on PATH that keeps the prompt it is given on stdin; returns the file it writes. */
+function fakeClaudeKeepingItsPrompt(): string {
+  const bin = tempDir("plannotator-repo-skills-bin-");
+  const prompt = join(bin, "prompt.txt");
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\ncat > "${prompt}.tmp" && mv "${prompt}.tmp" "${prompt}"\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  return prompt;
+}
+
+async function promptWritten(file: string): Promise<string> {
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(50)) {
+    if (existsSync(file)) return readFileSync(file, "utf-8");
+  }
+  throw new Error(`the review agent was never started: ${file} was not written`);
 }
 
 async function skillsListed(url: string): Promise<CatalogEntry[]> {
@@ -130,13 +146,13 @@ for (const [runtime, start, setRuntime] of [
       stops.push(() => server.stop());
 
       expect(await skillsListed(server.url)).toContainEqual({
-        id: "repo-skill:pr-review", name: "pr-review", root: "universal", origin: "repo",
+        id: "repo-skill:pr-review", name: "pr-review", root: "universal", origin: "repo", from: "repo",
         sourcePath: expect.stringContaining("pr-review"), enabled: false,
       });
       const enabled = await enable(server.url, "repo-skill:pr-review");
       expect(await enabled.json()).toEqual({ enabled: ["repo-skill:pr-review"] });
       expect(await profilesOffered(server.url)).toContainEqual({
-        id: "repo-skill:pr-review", label: "pr-review", source: "repo", sourcePath: expect.stringContaining("pr-review"),
+        id: "repo-skill:pr-review", label: "pr-review", source: "repo", from: "repo", sourcePath: expect.stringContaining("pr-review"),
       });
     }, 30_000);
 
@@ -217,14 +233,14 @@ for (const [runtime, start, setRuntime] of [
       ]);
     }, 30_000);
 
-    test("a repository skill and the person's own of the same name are both listed, enabled one by one, and offered apart", async () => {
+    test("a repository skill and the person's own of the same name are both listed, enabled one by one, and offered apart, each tagged with where it comes from", async () => {
       await environment();
-      writeSkill(join(process.env.HOME!, ".agents", "skills"), "pr-review", "# Mine");
+      writeSkill(join(process.env.CLAUDE_CONFIG_DIR!, "skills"), "pr-review", "# Mine");
       const server = await localReview(repoWithTeamSkill());
 
-      expect((await skillsListed(server.url)).map(({ id, origin, enabled }) => ({ id, origin, enabled }))).toEqual([
-        { id: "repo-skill:pr-review", origin: "repo", enabled: false },
-        { id: "skill:pr-review", origin: "personal", enabled: false },
+      expect((await skillsListed(server.url)).map(({ id, origin, from, enabled }) => ({ id, origin, from, enabled }))).toEqual([
+        { id: "repo-skill:pr-review", origin: "repo", from: "repo", enabled: false },
+        { id: "skill:pr-review", origin: "personal", from: "claude", enabled: false },
       ]);
       expect(await (await enable(server.url, "repo-skill:pr-review")).json()).toEqual({ enabled: ["repo-skill:pr-review"] });
       expect((await skillsListed(server.url)).map(({ id, enabled }) => ({ id, enabled }))).toEqual([
@@ -232,10 +248,10 @@ for (const [runtime, start, setRuntime] of [
         { id: "skill:pr-review", enabled: false },
       ]);
       expect(await (await enable(server.url, "skill:pr-review")).json()).toEqual({ enabled: ["repo-skill:pr-review", "skill:pr-review"] });
-      expect((await profilesOffered(server.url)).map(({ id, label, source }) => ({ id, label, source }))).toEqual([
-        { id: "builtin:default", label: expect.any(String), source: "builtin" },
-        { id: "repo-skill:pr-review", label: "pr-review", source: "repo" },
-        { id: "skill:pr-review", label: "pr-review", source: "user" },
+      expect((await profilesOffered(server.url)).map(({ id, label, source, from }) => ({ id, label, source, from }))).toEqual([
+        { id: "builtin:default", label: expect.any(String), source: "builtin", from: undefined },
+        { id: "repo-skill:pr-review", label: "pr-review", source: "repo", from: "repo" },
+        { id: "skill:pr-review", label: "pr-review", source: "user", from: "claude" },
       ]);
     }, 30_000);
 
@@ -249,6 +265,22 @@ for (const [runtime, start, setRuntime] of [
         expect(refused.status).toBe(400);
       }
       expect((await skillsListed(server.url)).every((s) => !s.enabled)).toBe(true);
+    }, 30_000);
+
+    test("a review launched with a repository skill gets the skill as its prompt and only the change's context", async () => {
+      await environment();
+      const prompt = fakeClaudeKeepingItsPrompt();
+      const server = await localReview(repoWithTeamSkill());
+      expect((await enable(server.url, "repo-skill:pr-review")).status).toBe(200);
+
+      const launched = await fetch(`${server.url}/api/agents/jobs`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "claude", reviewProfileId: "repo-skill:pr-review" }),
+      });
+      expect(launched.status).toBe(201);
+      const sent = await promptWritten(prompt);
+      expect(sent).toStartWith(TEAM_REVIEW_BODY);
+      expect(sent).not.toContain("Provide prioritized, actionable findings.");
     }, 30_000);
 
     test("a pull request lists none of the skills in its checkout", async () => {

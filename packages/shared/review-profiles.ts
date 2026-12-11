@@ -14,6 +14,8 @@
  * See docs/custom-reviews.md.
  */
 
+import type { SkillPlace } from "./skill-sources";
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -39,16 +41,23 @@ export interface ResolvedReviewProfile extends ReviewProfile {
   default?: boolean;
 }
 
+/**
+ * One review the dropdown offers: the built-in default, or a skill tagged with
+ * where it comes from (`from`), as the "Add a review" picker tags it.
+ */
+export type ReviewProfileEntry = {
+  id: string;
+  label: string;
+  description?: string;
+  default?: boolean;
+} & (
+  | { source: "builtin" }
+  | { source: "user" | "repo"; from: SkillPlace; sourcePath: string }
+);
+
 /** Response shape for `GET /api/agents/review-profiles`. */
 export interface ReviewProfilesResponse {
-  profiles: Array<{
-    id: string;
-    label: string;
-    description?: string;
-    source: ReviewProfileSource;
-    sourcePath?: string;
-    default?: boolean;
-  }>;
+  profiles: ReviewProfileEntry[];
 }
 
 /** Reserved id for the built-in default review. */

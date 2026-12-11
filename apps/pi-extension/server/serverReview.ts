@@ -272,6 +272,7 @@ import { decodeSkillId, NO_REVIEW_SUBJECT, type ReviewSubject } from "../generat
 import { readGuideInstructions, writeGuideInstructions } from "../generated/guide-instructions-store.ts";
 import {
 	BUILTIN_DEFAULT_PROFILE,
+	profileHasCustomSection,
 	type ReviewProfilesResponse,
 } from "../generated/review-profiles.ts";
 import {
@@ -1626,7 +1627,7 @@ export async function startReviewServer(options: {
 			// A custom review skill carries its own instructions and becomes the whole
 			// prompt; strip the default framing prose from the user message so only the
 			// git/PR context remains. The default review keeps today's message verbatim.
-			const isCustomReview = reviewProfile.source === "user";
+			const isCustomReview = profileHasCustomSection(reviewProfile);
 			const userMessage = workspacePrompt
 				? buildAgentReviewUserMessageForTarget({
 						kind: "workspace",

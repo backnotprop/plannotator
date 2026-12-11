@@ -75,6 +75,22 @@ export type SkillOrigin =
   | { kind: "repo"; key: RepoKey };
 
 /**
+ * Where a skill comes from, as the picker and the review dropdown tag it: the
+ * repository, or the harness folder of the person's own skill.
+ */
+export type SkillPlace = "repo" | SkillRoot;
+
+/** The tag of a skill whose origin is `origin`, found under `root`. */
+export function skillPlace(origin: SkillOrigin, root: SkillRoot): SkillPlace {
+  switch (origin.kind) {
+    case "personal":
+      return root;
+    case "repo":
+      return "repo";
+  }
+}
+
+/**
  * Which skill a review means, as the picker and a launch name it: whose it is
  * and its name. The person's own skill and the repository's of the same name
  * are two skills. A repository skill's clone comes from the review's subject,

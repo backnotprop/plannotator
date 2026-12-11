@@ -62,6 +62,8 @@ import {
   type ReviewSubject,
   type SkillId,
   type SkillOrigin,
+  type SkillPlace,
+  skillPlace,
   type SkillSource,
   sourcesFor,
   withEnabled,
@@ -710,6 +712,8 @@ export interface CatalogSkill {
   name: string;
   root: SkillRoot;
   origin: SkillOrigin["kind"];
+  /** The tag the picker shows: `repo`, or the harness folder of the person's own skill. */
+  from: SkillPlace;
   sourcePath: string;
   enabled: boolean;
 }
@@ -726,6 +730,7 @@ export function listAllSkills(subject: ReviewSubject): CatalogSkill[] {
     name: s.name,
     root: s.root,
     origin: s.origin.kind,
+    from: skillPlace(s.origin, s.root),
     sourcePath: s.sourcePath,
     enabled: enabledFor(enabled, s.origin).includes(s.name),
   }));
@@ -818,7 +823,7 @@ export function resolveSkillProfile(skill: SkillWithOrigin): ResolvedReviewProfi
   };
 }
 
-function profileSource(origin: SkillOrigin): ResolvedReviewProfile["source"] {
+function profileSource(origin: SkillOrigin): "user" | "repo" {
   switch (origin.kind) {
     case "personal":
       return "user";
@@ -833,13 +838,14 @@ function profileSource(origin: SkillOrigin): ResolvedReviewProfile["source"] {
  * body is read here; the one picked is read at launch.
  */
 export function listReviewProfiles(subject: ReviewSubject): ReviewProfilesResponse["profiles"] {
-  const { id, label, source } = BUILTIN_DEFAULT_PROFILE;
+  const { id, label } = BUILTIN_DEFAULT_PROFILE;
   return [
-    { id, label, source, default: BUILTIN_DEFAULT_PROFILE.default },
+    { id, label, source: "builtin", default: BUILTIN_DEFAULT_PROFILE.default },
     ...discoverCuratedSkills(subject).map((s) => ({
       id: encodeSkillId(skillIdOf(s)),
       label: s.name,
       source: profileSource(s.origin),
+      from: skillPlace(s.origin, s.root),
       sourcePath: s.sourcePath,
     })),
   ];
