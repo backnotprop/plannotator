@@ -2766,8 +2766,9 @@ export function inboxNoteHoldsRules(fileText: string, rules: string | null | und
  * Oh My Pi (`ui_prompt_start`/`end`) on every poll and `state` event while
  * the prompt is up, and left out once it is answered or the turn ends. The
  * Inbox keeps the latest word (a poll or `state` event without it clears it)
- * and drops one not said again within INBOX_BLOCKED_STALE_MS. Only the
- * Agents list's status mark reads it. An older Inbox ignores it; an older
+ * and drops one not said again within INBOX_BLOCKED_STALE_MS. The Agents
+ * list's status mark reads it, and so does a delivered reply's "not answering"
+ * line (`session_stuck`). An older Inbox ignores it; an older
  * connection never sends it.
  *
  * With it (or without it), a connection sends INBOX_BLOCKED_AT_FIELD: when,
@@ -2804,6 +2805,40 @@ export function inboxBlockedField(kind: InboxBlockedKind | null, at?: number): {
  * again at most 25 s after its last poll, and says a change at once.
  */
 export const INBOX_BLOCKED_STALE_MS = 45_000
+
+/**
+ * How the session's last main-loop turn ended, when it ended without the
+ * model finishing its answer: `refusal` (the response was stopped by a safety
+ * classifier: the stream's `stop_reason` "refusal") or `aborted` (the turn was
+ * interrupted). `at` is when it ended, by the connection's own clock (the
+ * clock of `idle_since`). Sent on every poll and `state` event while the
+ * session rests after such a turn, and left out once a turn ends normally.
+ * The Inbox reads it to say why a delivered reply has no answer
+ * (`session_stuck`, core inbox-session-stuck.ts). An older Inbox ignores it;
+ * an older connection never sends it.
+ */
+export const INBOX_TURN_END_FIELD = 'turn_end'
+
+/** Why a turn ended early (INBOX_TURN_END_FIELD). */
+export type InboxTurnEndReason = 'refusal' | 'aborted'
+
+export interface InboxTurnEnd {
+  reason: InboxTurnEndReason
+  at: number
+}
+
+/** A `turn_end` as a poll or `state` event carried it: a known reason with a finite time, else null (none). */
+export function parseInboxTurnEnd(value: unknown): InboxTurnEnd | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const { reason, at } = value as Record<string, unknown>
+  if (reason !== 'refusal' && reason !== 'aborted') return null
+  return typeof at === 'number' && Number.isFinite(at) ? { reason, at } : null
+}
+
+/** The field for a poll or `state` body: `{ turn_end: { reason, at } }` after a turn that ended early, else nothing. */
+export function inboxTurnEndField(end: InboxTurnEnd | null): { turn_end?: InboxTurnEnd } {
+  return end ? { [INBOX_TURN_END_FIELD]: { reason: end.reason, at: end.at } } : {}
+}
 
 /**
  * Whether the person has turned the Inbox on on this computer: a mark in the

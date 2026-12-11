@@ -13498,3 +13498,13 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-apv-err { flex-shrink: 1; min-width: 0; color: var(--destructive); font-size: var(--ib-fs-12, 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-inbox .ib-apv-phone { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--success); color: var(--success-foreground, #fff); font-size: var(--ib-fs-15, 15px); font-weight: 500; }
 .pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }
+
+/* A delivered reply whose session is not answering (parts/StuckLine.tsx): what is going on, then what to do. */
+.ib-stuck { flex-basis: 100%; display: flex; flex-direction: column; gap: 2px; margin-top: 6px; padding: 6px 10px; border-left: 2px solid var(--warning); border-radius: 0 6px 6px 0; background: color-mix(in oklab, var(--warning) 8%, transparent); font-size: var(--ib-fs-13, 13px); line-height: 1.45; max-width: 640px; }
+.ib-stuck-text { color: var(--foreground); }
+.ib-stuck-hint { color: var(--muted-foreground); }
+.ib-stuck[data-quiet] { border-left-color: var(--border); background: none; padding: 0 0 0 10px; }
+.ib-stuck[data-quiet] .ib-stuck-text { color: var(--muted-foreground); }
+/* The list's mark: the "Session ended" ring, in the warning colour. */
+.ib-rstuck { color: var(--warning); }
+.ib-delivered:has(> .ib-stuck) { flex-wrap: wrap; }

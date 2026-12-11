@@ -4431,6 +4431,9 @@
         "session_ended": {
           "type": "boolean"
         },
+        "session_stuck": {
+          "$ref": "#/$defs/InboxSessionStuck"
+        },
         "unread": {
           "type": "boolean"
         },
@@ -8247,6 +8250,49 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxSessionStuck": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/InboxSessionStuckKind"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message_id",
+        "host",
+        "session",
+        "since"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-session-stuck.ts"
+    },
+    "InboxSessionStuckKind": {
+      "type": "string",
+      "enum": [
+        "busy",
+        "ended",
+        "no_turn",
+        "permission",
+        "question",
+        "refused",
+        "stopped"
+      ],
+      "x-open": true,
+      "x-source": "packages/core/inbox-session-stuck.ts"
     },
     "InboxSkillReaction": {
       "type": "object",

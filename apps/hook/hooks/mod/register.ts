@@ -1902,7 +1902,24 @@ export function register(on: On) {
     if (instance && !instance.isDisposed) instance.onLoopStep(typeof e.agentId === 'string' ? e.agentId : undefined)
     // A main-loop model request is going out: a reply Send now put into the turn is in it (inbox.ts).
     if (instance && !instance.isDisposed && !e.agentId && typeof e.turnId === 'string') instance.onMainStep(e.turnId)
-    if (!instance || !instance.turns.ownsTurn(e.turnId)) return yield* next(e)
+    if (!instance || !instance.turns.ownsTurn(e.turnId)) {
+      if (!instance || instance.isDisposed || e.agentId || typeof e.turnId !== 'string') return yield* next(e)
+      // A main-loop response: only its stop reason is read (a safety classifier's stop is `refusal`); every chunk passes on as it came.
+      const stream = next(e)
+      let step = await stream.next()
+      try {
+        while (!step.done) {
+          const chunk = step.value
+          if (chunk && chunk.kind === 'stop') instance.onMainStepStop(e.turnId, typeof chunk.stopReason === 'string' ? chunk.stopReason : null)
+          yield chunk
+          step = await stream.next()
+        }
+      } finally {
+        // Closed early (the turn was interrupted): the engine's stream is closed too, as `yield*` would.
+        if (!step.done) await stream.return?.(undefined)
+      }
+      return step.value
+    }
     // A question's turn that someone else's prompt entered settles here: this
     // request carries their prompt, so nothing it says is the question's answer.
     instance.onTurnStep(e.turnId)

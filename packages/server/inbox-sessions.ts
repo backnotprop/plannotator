@@ -39,7 +39,9 @@ import { homedir } from "node:os";
 import { basename } from "node:path";
 import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, parseInboxBlocked, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
+import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, INBOX_TURN_END_FIELD, parseInboxBlocked, parseInboxTurnEnd, type InboxBlockedKind, type InboxTurnEnd } from "@plannotator/shared/inbox/connection";
+import type { InboxSessionStuckKind } from "@plannotator/core/inbox-session-stuck";
+import { inboxSessionStuckOf } from "./inbox-session-stuck";
 import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
@@ -266,7 +268,7 @@ interface SeenSession {
    * latest poll or `state` event stands: one without it clears it. Read only while said in the last
    * INBOX_BLOCKED_STALE_MS. Absent: none said.
    */
-  blocked?: { kind: InboxBlockedKind; at: number } | null;
+  blocked?: { kind: InboxBlockedKind; at: number; since?: number } | null;
   /** When, by its connection's clock, the word above last changed (INBOX_BLOCKED_AT_FIELD); absent from an older connection. */
   blockedSaid?: number;
   /**
@@ -275,6 +277,10 @@ interface SeenSession {
    * Absent: the busy word carried none.
    */
   busySaid?: { idleSince: number; at: number };
+  /** The `idle_since` its latest idle word carried (its connection's own idle start); absent or null: not said. */
+  saidIdleSince?: number | null;
+  /** How its last turn ended, when early (INBOX_TURN_END_FIELD); the latest idle word stands, a busy word clears it. */
+  turnEnd?: InboxTurnEnd | null;
   /**
    * A session the Inbox wakes itself, with no connection that polls (Codex:
    * `codex queue`; packages/server/inbox-codex-wake.ts): seen from its MCP
@@ -583,7 +589,7 @@ export function createInboxLiveSessions(options: {
     if (said !== null) entry.blockedSaid = said;
     const kind = parseInboxBlocked(body[INBOX_BLOCKED_FIELD]);
     if ((entry.blocked?.kind ?? null) !== kind) agentChanges += 1;
-    entry.blocked = kind ? { kind, at } : null;
+    entry.blocked = kind ? { kind, at, since: entry.blocked?.kind === kind ? (entry.blocked.since ?? at) : at } : null;
   };
   /** What a session waits on in its terminal now: said in the last INBOX_BLOCKED_STALE_MS, else none. */
   const blockedOf = (entry: SeenSession): InboxBlockedKind | null =>
@@ -595,6 +601,7 @@ export function createInboxLiveSessions(options: {
     if (body.busy) {
       entry.busySaid = said === null ? undefined : { idleSince: said, at };
       if (entry.busy !== true) entry.busySince = at;
+      entry.turnEnd = null;
       setDeliveryFlags(entry, true, entry.sendNow);
       entry.idleSince = null;
     } else {
@@ -603,6 +610,8 @@ export function createInboxLiveSessions(options: {
       const mark = entry.busy === true ? entry.busySaid : undefined;
       if (said !== null && mark && said === mark.idleSince && Math.abs(at - mark.at) < STALE_IDLE_MS) return;
       entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (said ?? at);
+      entry.saidIdleSince = said;
+      entry.turnEnd = parseInboxTurnEnd(body[INBOX_TURN_END_FIELD]);
       entry.lastIdleSince = entry.idleSince;
       entry.idleAt = at;
       setDeliveryFlags(entry, false, entry.sendNow);
@@ -1021,6 +1030,32 @@ export function createInboxLiveSessions(options: {
   };
 
   /**
+   * Whether the session a reply was delivered to at `deliveredAt` (ms) is stuck (core inbox-session-stuck.ts), by what
+   * its connection says now: only a session with a connection that polls (a wake-only or MCP-only session says nothing
+   * of its turns). Null: it is not, or this Inbox cannot tell (never heard from it since it started).
+   */
+  const sessionStuck = (session: string, deliveredAt: number): { kind: InboxSessionStuckKind; since: number } | null => {
+    const entry = sessions.get(session);
+    if (!entry || entry.wakeOnly !== undefined || (entry.polls ?? 0) === 0) return null;
+    const t = now();
+    const blocked = blockedOf(entry);
+    return inboxSessionStuckOf(
+      {
+        live: isLive(entry),
+        withinGrace: askerLive(session),
+        lastSeen: entry.lastSeen,
+        busy: entry.busy,
+        busySince: entry.busySince ?? null,
+        idleSince: entry.saidIdleSince ?? entry.idleSince,
+        blocked: blocked && entry.blocked ? { kind: blocked, since: entry.blocked.since ?? entry.blocked.at } : null,
+        turnEnd: entry.turnEnd ?? null,
+      },
+      deliveredAt,
+      t,
+    );
+  };
+
+  /**
    * Whether `session`'s connection claimed item `itemId` and will never deliver it (its wake was killed while it
    * delivered: packages/server/inbox-stuck-delivery.ts). It never goes to that session again; the person may move it.
    */
@@ -1406,12 +1441,21 @@ export function createInboxLiveSessions(options: {
   /**
    * The sessions with a waking message that `askerLive` reads as there, the only ones a row can call ended, each once
    * however it is known: a change means one of them ended or came back, so a row's "Session ended" may have moved
-   * (`sessions` on `event: deliveries`). A turn starting, an MCP call or its window running out does not change it.
+   * (`sessions` on `event: deliveries`). A turn starting, an MCP call or its window running out does not change it,
+   * unless it moves a delivered reply's "Not answering" (below).
    */
   const presenceSignature = (): string => {
     const known = new Set([...sessions.keys(), ...mcpSeen.keys(), ...steering.keys(), ...continuations.claimed()]);
     const there = [...known].filter((session) => options.store.hasWakingMessage(session) && askerLive(session)).sort();
-    return [now() - startedAt <= INBOX_ASKER_RESTART_GRACE_MS ? "g" : "", ...there].join("|");
+    // Whether the item each session took last reads stuck (`sessionStuck`): time alone makes a delivered row's "Not
+    // answering", and a window reads a list of delivered rows again only for `sessions`. Read a second after the
+    // store's own stamp of that delivery, so the rows have moved when this does.
+    const stuck: string[] = [];
+    for (const [id, entry] of sessions) {
+      const kind = entry.tookAt === undefined ? undefined : sessionStuck(id, entry.tookAt + 1_000)?.kind;
+      if (kind) stuck.push(`${id}x${kind}`);
+    }
+    return [now() - startedAt <= INBOX_ASKER_RESTART_GRACE_MS ? "g" : "", ...there, ...stuck.sort()].join("|");
   };
 
   /**
@@ -1742,6 +1786,7 @@ export function createInboxLiveSessions(options: {
     pinCloud,
     liveFor,
     askerLive,
+    sessionStuck,
     pendingOf,
     actingFor,
     /** The sessions `session` stands in for now (its conversation continues them, and they do not poll). */

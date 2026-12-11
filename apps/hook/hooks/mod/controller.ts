@@ -2026,6 +2026,11 @@ export class PlannotatorMod {
     this.turns.onStepStop(turnId, stopReason)
   }
 
+  /** A main-loop model response ended (turn.step's `stop` chunk), from register.ts: a classifier's stop is said to the Inbox. */
+  onMainStepStop(turnId: string, stopReason: string | null): void {
+    this.inbox?.onMainStepStop(turnId, stopReason)
+  }
+
   /** Turn events, from register.ts. */
   async onTurnStart(turnId: string, text: string, agentId?: string): Promise<void> {
     // The main loop's turns only. Every hook hears a subagent's start (a
@@ -2047,7 +2052,7 @@ export class PlannotatorMod {
     this.host.debug(`turn.complete ${turnId}${aborted ? ' (aborted)' : ''}: ${answer.length} chars`)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
-    this.inbox?.onMainTurnComplete(turnId)
+    this.inbox?.onMainTurnComplete(turnId, aborted)
     this.pushBridgeStatus()
   }
 

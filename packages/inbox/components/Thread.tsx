@@ -29,6 +29,7 @@ import { CommentPictures } from '../commentPictures';
 import { closedByArchive, fileQuestionRecords, type FileQuestions } from '../fileQuestions';
 import { ArchivedFoot } from '../parts/ArchivedFoot';
 import { ThreadMeta } from '../parts/ThreadMeta';
+import { StuckLine } from '../parts/StuckLine';
 import { replyViewingOf } from '../replyViewing';
 import { AttachmentTiles, changedCount } from './AttachmentTiles';
 import { InlineDiagrams } from './InlineDiagrams';
@@ -3401,11 +3402,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     }
   };
 
-  // The last message is the person's: say where it is. A New message names
-  // the session's host it went to, and is delivered as a turn (step 8). The
-  // Inbox's own notes (Mark read's set-aside note, a late Undo's reopened
-  // note) are read past: they are not the person's reply, and the line stays
-  // on the reply before them.
+  // The last message is the person's: say where it is. A New message names the session's host it went to, and is
+  // delivered as a turn (step 8). The Inbox's own notes (Mark read's set-aside note, a late Undo's reopened note) are
+  // read past: they are not the person's reply, and the line stays on the reply before them.
   const last = lastNonNote(thread.messages) ?? thread.messages[0]!;
   // A launched session's permission prompts (with launch on): each is its own card (PermissionCard), the
   // reply that carried its answer is not shown (the card says it), nor the follow-up that withdrew one
@@ -5094,6 +5093,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                       )}
                     </DeliveryLineText>
                     {restart && <RestartLine note={restart} name={restartName} />}
+                    <StuckLine stuck={row?.session_stuck} messageId={last.id} name={ownerLineName} />
                   </div>
                 )}
                 <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />

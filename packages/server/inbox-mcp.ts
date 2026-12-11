@@ -54,6 +54,7 @@ import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/s
 import { SWARM_GHOST_SEND_REFUSED } from "@plannotator/shared/inbox/swarm-start";
 import { GHOST_WORDS } from "@plannotator/shared/inbox/ghost-thread";
 import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
+import { agentStuck, threadStuckRead, type InboxAgentStuck } from "./inbox-mcp-stuck";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
@@ -1295,7 +1296,13 @@ export interface InboxAgentThreadRow {
    * listed anyway because an agent wrote in it after the archive.
    */
   resolved_at?: string;
+  /**
+   * The person's last reply was delivered and the session it went to has not answered, and will not on its own
+   * (core inbox-session-stuck.ts): `kind`, the session, since when, and the words the person reads. Absent otherwise.
+   */
+  stuck?: InboxAgentStuck;
 }
+
 
 /**
  * Whether the person wrote in the thread for `caller` and no agent read it:
@@ -1357,6 +1364,7 @@ export function threadRowText(row: Omit<InboxAgentThreadRow, "unread"> & { unrea
   if (row.tagged_you) parts.push("the person tagged you here");
   if (row.steps) parts.push(`steps ${row.steps.done}/${row.steps.total}`);
   if (row.resolved_at) parts.push(`resolved ${shortTime(row.resolved_at)}`);
+  if (row.stuck) parts.push(`not answering (${row.stuck.kind}, session ${row.stuck.session}): ${row.stuck.text}`);
   return parts.join(" · ");
 }
 
@@ -1382,6 +1390,7 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
     last_person_message_id: person.last?.id ?? null,
     unread: person.unread,
     ...(row.resolved_at ? { resolved_at: row.resolved_at } : {}),
+    ...(row.session_stuck ? { stuck: agentStuck(row.session_stuck, Date.now()) } : {}),
   };
 }
 
@@ -1705,7 +1714,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           const prs = pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {};
           // The files the person is asked to approve that wait, or whose approval is out of date (inbox-attachment-approval.ts).
           const approvals = approvalReadLines(store, threadId);
-          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs });
+          // The person's reply waits on a session that will not answer on its own (another session's read: a script, a coordinator).
+          const stuck = threadStuckRead(store, threadId, reader, clock(), context.sessionName);
+          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...(stuck ? [stuck.line] : []), ...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs, ...(stuck ? { stuck: stuck.stuck } : {}) });
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {
           throw new InboxError("validation_error", "expand, before and after read one thread: pass thread_id (or message_id).");
