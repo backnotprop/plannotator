@@ -32,6 +32,7 @@ import { FloatingQuickLabelPicker } from "../FloatingQuickLabelPicker";
 import { getIdentity } from "../../utils/identity";
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from "../ImageResolverContext";
 import { getImageSrc } from "../ImageThumbnail";
+import { isMermaidLanguage } from "../diagramLanguages";
 import { useLocalLinkMatch, useLocalLinkResolver } from "../LocalLinkContext";
 import { useHighlightCopy } from "../../utils/highlightCopy";
 
@@ -61,6 +62,13 @@ export interface PlanDiffCodeDocument {
 const CodeDocumentContext = createContext<PlanDiffCodeDocument | null>(null);
 
 const ImageBaseDirContext = createContext<string | undefined>(undefined);
+
+/**
+ * Draws an unchanged mermaid fence in the Rendered mode (PlanDiffViewer gives
+ * it). Absent, the fence shows as code: code review's page must not reach a
+ * diagram engine (tests/entry-assets.test.ts).
+ */
+export const PlanDiffDiagramContext = createContext<((block: Block) => React.ReactNode) | null>(null);
 
 interface PlanCleanDiffViewProps {
   blocks: PlanDiffBlock[];
@@ -650,7 +658,7 @@ const DiffBlockRenderer: React.FC<DiffBlockRendererProps> = ({
           // with the changed ones, which sit past a 3px border and 0.75rem.
           style={codeDocument ? { paddingLeft: "calc(3px + 0.75rem)" } : undefined}
         >
-          <MarkdownChunk content={block.content} />
+          <MarkdownChunk content={block.content} diagrams={wordLevel} />
         </div>
       );
 
@@ -926,13 +934,14 @@ const CodeWordDiff: React.FC<{
   );
 };
 
-const MarkdownChunk: React.FC<{ content: string; side?: PlanDiffSide }> = ({ content, side = "new" }) => {
+/** `diagrams`: draw a mermaid fence as its diagram (an unchanged chunk in the Rendered mode). */
+const MarkdownChunk: React.FC<{ content: string; side?: PlanDiffSide; diagrams?: boolean }> = ({ content, side = "new", diagrams = false }) => {
   const codeDocument = useContext(CodeDocumentContext);
   if (codeDocument) return <CodeChunk content={content} language={codeDocument.language} side={side} />;
-  return <ParsedMarkdownChunk content={content} side={side} />;
+  return <ParsedMarkdownChunk content={content} side={side} diagrams={diagrams} />;
 };
 
-const ParsedMarkdownChunk: React.FC<{ content: string; side: PlanDiffSide }> = ({ content, side }) => {
+const ParsedMarkdownChunk: React.FC<{ content: string; side: PlanDiffSide; diagrams: boolean }> = ({ content, side, diagrams }) => {
   const renderBlock = useContext(RenderBlockContext);
   const blocks = React.useMemo(
     () => parseMarkdownToBlocks(content),
@@ -964,13 +973,15 @@ const ParsedMarkdownChunk: React.FC<{ content: string; side: PlanDiffSide }> = (
           key={block.id}
           block={block}
           orderedIndex={orderedIndices[i]}
+          diagrams={diagrams}
         />
       ))}
     </>
   );
 };
 
-const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null }> = ({ block, orderedIndex }) => {
+const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null; diagrams?: boolean }> = ({ block, orderedIndex, diagrams }) => {
+  const drawDiagram = useContext(PlanDiffDiagramContext);
   switch (block.type) {
     case "heading": {
       const level = block.level || 1;
@@ -1024,6 +1035,7 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
     }
 
     case "code":
+      if (diagrams && drawDiagram && isMermaidLanguage(block.language)) return <>{drawDiagram(block)}</>;
       return <SimpleCodeBlock block={block} />;
 
     case "hr":

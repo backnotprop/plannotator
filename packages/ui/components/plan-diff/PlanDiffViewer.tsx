@@ -6,14 +6,16 @@
  * diff content instead of the annotatable plan.
  */
 
-import React, { useState } from "react";
+import React, { lazy, Suspense, useState } from "react";
 import type { PlanDiffBlock, PlanDiffStats } from "../../utils/planDiffEngine";
-import type { Annotation, EditorMode } from "../../types";
+import type { Annotation, Block, EditorMode } from "../../types";
 import {
   PlanDiffModeSwitcher,
   type PlanDiffMode,
 } from "./PlanDiffModeSwitcher";
-import { PlanCleanDiffView, type PlanDiffCodeDocument } from "./PlanCleanDiffView";
+import { PlanCleanDiffView, PlanDiffDiagramContext, type PlanDiffCodeDocument } from "./PlanCleanDiffView";
+import { DiagramBlockPending } from "../diagram/DiagramPending";
+import { LazyBlockBoundary } from "../LazyBlockBoundary";
 import { PlanRawDiffView } from "./PlanRawDiffView";
 import { PlanDiffBadge } from "./PlanDiffBadge";
 import { VSCodeIcon } from "./VSCodeIcon";
@@ -62,6 +64,17 @@ interface PlanDiffViewerProps {
   /** Opt-in: leave the "exp" badge off the Rendered tab. Absent → unchanged. */
   hideExperimentalBadge?: boolean;
 }
+
+const MermaidBlock = lazy(async () => ({ default: (await import("../MermaidBlock")).MermaidBlock }));
+
+/** An unchanged mermaid fence: the document's diagram, read-only, as Viewer loads it. */
+const drawDiagram = (block: Block) => (
+  <LazyBlockBoundary fallback={(notice) => <DiagramBlockPending block={block} kind="mermaid" notice={notice} />}>
+    <Suspense fallback={<DiagramBlockPending block={block} kind="mermaid" />}>
+      <MermaidBlock block={block} readOnly />
+    </Suspense>
+  </LazyBlockBoundary>
+);
 
 const defaultOpenVscodeDiff = async (
   baseVersion: number,
@@ -241,17 +254,19 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
         {diffMode === "raw" ? (
           <PlanRawDiffView blocks={diffBlocks} />
         ) : (
-          <PlanCleanDiffView
-            blocks={diffBlocks}
-            annotations={annotations}
-            onAddAnnotation={onAddAnnotation}
-            onSelectAnnotation={onSelectAnnotation}
-            selectedAnnotationId={selectedAnnotationId}
-            mode={mode}
-            wordLevel={diffMode === "clean"}
-            codeDocument={codeDocument}
-            imageBaseDir={imageBaseDir}
-          />
+          <PlanDiffDiagramContext.Provider value={drawDiagram}>
+            <PlanCleanDiffView
+              blocks={diffBlocks}
+              annotations={annotations}
+              onAddAnnotation={onAddAnnotation}
+              onSelectAnnotation={onSelectAnnotation}
+              selectedAnnotationId={selectedAnnotationId}
+              mode={mode}
+              wordLevel={diffMode === "clean"}
+              codeDocument={codeDocument}
+              imageBaseDir={imageBaseDir}
+            />
+          </PlanDiffDiagramContext.Provider>
         )}
       </article>
     </div>

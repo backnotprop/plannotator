@@ -12,6 +12,7 @@ import React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { PlanCleanDiffView, type PlanDiffBlockRenderer } from './PlanCleanDiffView';
+import { PlanDiffViewer } from './PlanDiffViewer';
 import { computePlanDiff } from '../../utils/planDiffEngine';
 import { ImageResolverContext } from '../ImageResolverContext';
 import { resetImageSrcResolver, setImageSrcResolver } from '../ImageThumbnail';
@@ -181,5 +182,22 @@ describe.if(hasDom)('PlanCleanDiffView seams (DOM)', () => {
     } finally {
       resetImageSrcResolver();
     }
+  });
+
+  test('the Rendered mode draws an unchanged mermaid fence as a diagram; a changed one and Classic keep the source', async () => {
+    const fence = (body: string) => '```mermaid\n' + body + '\n```\n';
+    const { blocks, stats } = computePlanDiff(
+      `${fence('flowchart LR\n  A --> B')}\nOld step.\n\n${fence('flowchart LR\n  C --> D')}`,
+      `${fence('flowchart LR\n  A --> B')}\nNew step.\n\n${fence('flowchart LR\n  C --> E')}`,
+    );
+    const viewer = (diffMode: 'clean' | 'classic') => (
+      <PlanDiffViewer diffBlocks={blocks} diffStats={stats} diffMode={diffMode} onDiffModeChange={() => {}} onPlanDiffToggle={() => {}} />
+    );
+    const rendered = await render(viewer('clean'));
+    expect(rendered.querySelectorAll('[data-diagram-block="mermaid"]').length).toBe(1);
+    expect(rendered.querySelector('.plan-diff-unchanged [data-diagram-block="mermaid"]')).not.toBeNull();
+    expect(rendered.querySelector('.plan-diff-added code')!.textContent).toContain('C --> E');
+    const classic = await render(viewer('classic'));
+    expect(classic.querySelector('[data-diagram-block]')).toBeNull();
   });
 });
