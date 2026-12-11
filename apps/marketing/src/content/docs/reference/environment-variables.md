@@ -63,6 +63,8 @@ An administrator can lock the settings that send anything off the computer, for 
 | Linux | `/etc/plannotator/managed-settings.json` |
 | Windows | `%ProgramData%\Plannotator\managed-settings.json` (normally `C:\ProgramData`) |
 
+Make the file readable by every user: a file Plannotator can't read locks nothing.
+
 ```json
 {
   "share": "disabled",
@@ -83,7 +85,11 @@ An administrator can lock the settings that send anything off the computer, for 
 | `telemetry` | `false` | The anonymous daily ping and usage totals |
 | `jina` | `true` or `false` | Whether URL annotation uses Jina Reader |
 
-A value in this file wins over the environment variable, `~/.plannotator/config.json`, a command-line flag and the Settings page, so people on the computer can't change it. Leave a key out to leave that setting to each person. A change applies the next time Plannotator starts: restart the Inbox, and any agent running the Pi or OpenCode integration. If the file is missing, can't be read, or isn't valid JSON, nothing is locked; keys Plannotator doesn't know are ignored, with a warning.
+A value in this file wins over the environment variable, `~/.plannotator/config.json`, a command-line flag and the Settings page, so people on the computer can't change it. Leave a key out to leave that setting to each person. A change applies the next time Plannotator starts: restart the Inbox, and any agent running the Pi or OpenCode integration. If the file is missing, can't be read, isn't valid JSON or is larger than 64 KB, nothing is locked; keys Plannotator doesn't know are ignored, with a warning.
+
+### Windows
+
+Any user can create files under `C:\ProgramData`, so on Windows the file can only turn things off: `"share": "disabled"`, `"telemetry": false` and `"jina": false`. The address keys, `"share": "enabled"` and `"jina": true` are ignored, with a warning. Plannotator also reads `C:\ProgramData\Plannotator\managed-settings.json` when `%ProgramData%` points elsewhere, and applies whatever either file turns off, so changing the variable can't unlock anything. If the `C:\ProgramData\Plannotator` folder already exists before you deploy the file, check who owns it: a user who created it can delete files inside it.
 
 ## Claude Code variables
 

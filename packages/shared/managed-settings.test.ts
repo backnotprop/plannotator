@@ -12,7 +12,9 @@ import { join } from "node:path";
 import {
   __setManagedSettingsPathForTest,
   loadManagedSettings,
-  managedSettingsPath,
+  MANAGED_SETTINGS_MAX_BYTES,
+  managedSettingsPaths,
+  readManagedSettings,
   parseTelemetryEnvOff,
   resolveGuideShareUrl,
   resolvePasteApiUrl,
@@ -165,12 +167,49 @@ describe("a file that cannot lock anything", () => {
 });
 
 test("the file lives where only an administrator can write, on every platform", () => {
-  expect(managedSettingsPath("darwin")).toBe("/Library/Application Support/Plannotator/managed-settings.json");
-  expect(managedSettingsPath("linux")).toBe("/etc/plannotator/managed-settings.json");
-  expect(managedSettingsPath("win32", { ProgramData: "C:\\ProgramData" })).toBe("C:\\ProgramData\\Plannotator\\managed-settings.json");
+  expect(managedSettingsPaths("darwin")).toEqual(["/Library/Application Support/Plannotator/managed-settings.json"]);
+  expect(managedSettingsPaths("linux")).toEqual(["/etc/plannotator/managed-settings.json"]);
+  expect(managedSettingsPaths("win32", { ProgramData: "C:\\ProgramData" })).toEqual(["C:\\ProgramData\\Plannotator\\managed-settings.json"]);
 });
 
-test("on Windows the file follows %ProgramData%, so a Windows installed on another drive finds it", () => {
-  expect(managedSettingsPath("win32", { ProgramData: "D:\\ProgramData\\" })).toBe("D:\\ProgramData\\Plannotator\\managed-settings.json");
-  expect(managedSettingsPath("win32", {})).toBe("C:\\ProgramData\\Plannotator\\managed-settings.json");
+describe("Windows, where any user can create files under C:\\ProgramData", () => {
+  test("%ProgramData% elsewhere is read along with the fixed C:\\ProgramData file, so changing it cannot hide a deployed file", () => {
+    expect(managedSettingsPaths("win32", { ProgramData: "D:\\ProgramData\\" })).toEqual([
+      "D:\\ProgramData\\Plannotator\\managed-settings.json",
+      "C:\\ProgramData\\Plannotator\\managed-settings.json",
+    ]);
+    expect(managedSettingsPaths("win32", {})).toEqual(["C:\\ProgramData\\Plannotator\\managed-settings.json"]);
+  });
+
+  test("a planted file can only turn things off: addresses, share enabled and jina true are ignored in one warning", () => {
+    const path = join(dir, "planted.json");
+    writeFileSync(path, JSON.stringify({ share: "enabled", shareUrl: ORG_SHARE, pasteUrl: ORG_PASTE, guideShareUrl: ORG_GUIDES, jina: true, telemetry: false }));
+    expect(readManagedSettings([path], "win32")).toEqual({ telemetry: false });
+    const [warning] = warnings();
+    expect(warnings()).toHaveLength(1);
+    expect(warning).toMatch(/"share": "enabled" is not honoured on Windows/);
+    expect(warning).toMatch(/"shareUrl" is not honoured on Windows/);
+    expect(warning).toMatch(/"jina": true is not honoured on Windows/);
+  });
+
+  test("what either file turns off applies", () => {
+    const fromEnv = join(dir, "from-env.json");
+    const fixed = join(dir, "fixed.json");
+    writeFileSync(fromEnv, JSON.stringify({ jina: false }));
+    writeFileSync(fixed, JSON.stringify({ share: "disabled", telemetry: false }));
+    expect(readManagedSettings([fromEnv, fixed], "win32")).toEqual({ jina: false, share: "disabled", telemetry: false });
+  });
+
+  test("the same file locks addresses and share enabled on macOS and Linux", () => {
+    const path = join(dir, "deployed.json");
+    writeFileSync(path, JSON.stringify({ share: "enabled", shareUrl: ORG_SHARE }));
+    expect(readManagedSettings([path], "linux")).toEqual({ share: "enabled", shareUrl: ORG_SHARE });
+  });
+});
+
+test("a file over 64 KB locks nothing and warns once", () => {
+  managed(JSON.stringify({ share: "disabled", padding: "x".repeat(MANAGED_SETTINGS_MAX_BYTES) }));
+  expect(loadManagedSettings()).toEqual({});
+  expect(warnings()).toHaveLength(1);
+  expect(warnings()[0]).toMatch(/larger than 64 KB/);
 });

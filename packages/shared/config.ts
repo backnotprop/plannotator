@@ -3354,13 +3354,69 @@ export function parseManagedSettings(text: string): { settings: ManagedSettings;
 /**
  * Where the managed settings file lives on each platform, in a folder only an
  * administrator can write. Windows follows `%ProgramData%` (normally
- * `C:\\ProgramData`), so a Windows installed on another drive finds it there.
+ * `C:\\ProgramData`), so a Windows installed on another drive finds it there,
+ * and also reads the fixed `C:\\ProgramData` file when the variable points
+ * elsewhere, so changing the variable cannot hide a deployed file.
  */
-export function managedSettingsPath(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
-  if (platform === "darwin") return "/Library/Application Support/Plannotator/managed-settings.json";
+export function managedSettingsPaths(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
+  if (platform === "darwin") return ["/Library/Application Support/Plannotator/managed-settings.json"];
+  if (platform !== "win32") return ["/etc/plannotator/managed-settings.json"];
+  const fixed = "C:\\ProgramData\\Plannotator\\managed-settings.json";
   // Unset only in a stripped environment: Windows always sets it.
-  if (platform === "win32") return `${(env.ProgramData || "C:\\ProgramData").replace(/\\+$/, "")}\\Plannotator\\managed-settings.json`;
-  return "/etc/plannotator/managed-settings.json";
+  const fromEnv = `${(env.ProgramData || "C:\\ProgramData").replace(/\\+$/, "")}\\Plannotator\\managed-settings.json`;
+  return fromEnv.toLowerCase() === fixed.toLowerCase() ? [fixed] : [fromEnv, fixed];
+}
+
+/** Larger than this, the file locks nothing: no real managed file comes close. */
+export const MANAGED_SETTINGS_MAX_BYTES = 64 * 1024;
+
+/**
+ * On Windows any user can create files under `C:\\ProgramData`, so a file
+ * there may have been planted rather than deployed: only the values that turn
+ * something off are honoured. The addresses, `share: "enabled"` and
+ * `jina: true` are left out and named in `problems`.
+ */
+function onlyTurningOff(settings: ManagedSettings, problems: string[]): ManagedSettings {
+  const kept: ManagedSettings = {};
+  if (settings.share === "disabled") kept.share = "disabled";
+  else if (settings.share !== undefined) problems.push('"share": "enabled" is not honoured on Windows');
+  if (settings.telemetry === false) kept.telemetry = false;
+  if (settings.jina === false) kept.jina = false;
+  else if (settings.jina !== undefined) problems.push('"jina": true is not honoured on Windows');
+  for (const key of ["shareUrl", "pasteUrl", "guideShareUrl"] as const) {
+    if (settings[key] !== undefined) problems.push(`"${key}" is not honoured on Windows`);
+  }
+  return kept;
+}
+
+/**
+ * Read the managed settings files at `paths`, each warning once on stderr when
+ * it is unreadable, too large or partly ignored; a missing file is silent. On
+ * Windows only the values that turn something off apply, from every file, so
+ * after that filter the files can simply be combined.
+ */
+export function readManagedSettings(paths: string[], platform: NodeJS.Platform): ManagedSettings {
+  const combined: ManagedSettings = {};
+  for (const path of paths) {
+    try {
+      if (statSync(path).size > MANAGED_SETTINGS_MAX_BYTES) {
+        process.stderr.write(`[plannotator] Warning: managed settings ${path} is larger than 64 KB; nothing in it is locked\n`);
+        continue;
+      }
+      const parsed = parseManagedSettings(readFileSync(path, "utf-8"));
+      const settings = platform === "win32" ? onlyTurningOff(parsed.settings, parsed.problems) : parsed.settings;
+      if (parsed.problems.length > 0) {
+        process.stderr.write(`[plannotator] Warning: managed settings ${path}: ignored ${parsed.problems.join("; ")}\n`);
+      }
+      Object.assign(combined, settings);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${code ?? String(err)}); nothing in it is locked\n`);
+      }
+    }
+  }
+  return combined;
 }
 
 /**
@@ -3376,7 +3432,7 @@ function managedSettingsState(): ManagedSettingsTestState {
 }
 
 /**
- * Tests only: read managed settings from `path` (null: the platform's path) and forget what was read.
+ * Tests only: read managed settings from `path` (null: the platform's paths) and forget what was read.
  * Returns the path it replaces, for the test to put back.
  */
 export function __setManagedSettingsPathForTest(path: string | null): string | null {
@@ -3397,23 +3453,8 @@ export function __setManagedSettingsPathForTest(path: string | null): string | n
  */
 export function loadManagedSettings(): ManagedSettings {
   const state = managedSettingsState();
-  if (state.cache) return state.cache;
-  const path = state.path ?? managedSettingsPath();
-  let settings: ManagedSettings = {};
-  try {
-    const parsed = parseManagedSettings(readFileSync(path, "utf-8"));
-    settings = parsed.settings;
-    if (parsed.problems.length > 0) {
-      process.stderr.write(`[plannotator] Warning: managed settings ${path}: ignored ${parsed.problems.join("; ")}\n`);
-    }
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code !== "ENOENT" && code !== "ENOTDIR") {
-      process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${code ?? String(err)}); nothing is locked\n`);
-    }
-  }
-  state.cache = settings;
-  return settings;
+  state.cache ??= readManagedSettings(state.path ? [state.path] : managedSettingsPaths(), process.platform);
+  return state.cache;
 }
 
 /**

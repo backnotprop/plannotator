@@ -43,9 +43,11 @@ An organization can lock the settings that control calls out of the computer, fo
 | --- | --- |
 | macOS | `/Library/Application Support/Plannotator/managed-settings.json` |
 | Linux | `/etc/plannotator/managed-settings.json` |
-| Windows | `%ProgramData%\Plannotator\managed-settings.json` (normally `C:\ProgramData`) |
+| Windows | `%ProgramData%\Plannotator\managed-settings.json` (normally `C:\ProgramData`), and `C:\ProgramData\Plannotator\managed-settings.json` too when `%ProgramData%` points elsewhere |
 
-The macOS and Linux paths are fixed; the Windows one follows `%ProgramData%`, as #4804 asked. Each process reads the file once; a missing, unreadable or invalid file locks nothing and never stops Plannotator from starting.
+Each process reads the file once. A missing, unreadable or invalid file, or one over 64 KB (`MANAGED_SETTINGS_MAX_BYTES`), locks nothing and never stops Plannotator from starting, so the file must be readable by every user.
+
+On Windows any user can create files under `C:\ProgramData`, so a file there may have been planted rather than deployed. Only the values that turn something off apply there: `share: "disabled"`, `telemetry: false` and `jina: false`. The address keys, `share: "enabled"` and `jina: true` are ignored with a warning, and whatever either file turns off applies, so changing `%ProgramData%` cannot unlock anything (`onlyTurningOff`). Locking addresses on Windows would come later through the registry (`HKLM\SOFTWARE\Policies`). A user who created the `Plannotator` folder before the administrator deployed the file owns it and can delete the file, so an administrator should check the folder's owner when it already exists.
 
 Code: the file's path, parser, loader and every resolver are the "Managed settings" block in `packages/shared/config.ts`, shared by both server runtimes; the words a locked setting shows are `MANAGED_SETTING_WORDS` in `packages/core/managed-settings.ts`. Tests never read the real path: the test preload points the loader at a missing file, and a test that needs a file uses `__setManagedSettingsPathForTest` and puts the previous path back.
 
