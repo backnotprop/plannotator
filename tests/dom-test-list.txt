@@ -1272,3 +1272,4 @@ packages/inbox/hoverInstant.test.tsx
 packages/inbox/phoneMenuSheet.test.tsx
 packages/inbox/doneBandList.test.tsx
 packages/ui/components/rtlText.test.tsx
+packages/review-editor/components/FileTree.samePath.test.tsx
