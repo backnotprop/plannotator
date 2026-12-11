@@ -223,6 +223,39 @@ describe('register', () => {
     expect(permission?.decision?.updatedPermissions).toEqual([{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }])
   })
 
+  // #4237: with native plan approval the approved call's permission prompt
+  // goes on past the mod, so the plugin's command hook beneath takes the
+  // record (no second review) and gives no decision: Claude Code's own plan
+  // dialog shows.
+  test('native plan approval: the permission prompt of the approved ExitPlanMode goes on past the mod, its record on disk', async ($: any, on: any) => {
+    const w = world(on, { env: { PLANNOTATOR_PLAN_APPROVAL: 'native' } })
+    const plan = '# Plan\n\n1. Ship.\n'
+    let beneath: string[] | null = null
+    on('classic.PermissionRequest', () => {
+      beneath = [...w.files.keys()].filter((path) => path.includes('/plan-approvals/'))
+      return {}
+    })
+    let permission: any
+    on('tool.call', async (_: any, e: any) => {
+      permission = await $.classic.PermissionRequest({ tool_name: 'ExitPlanMode', tool_use_id: e.tool_use_id, tool_input: { plan } })
+      return { result: 'ExitPlanMode ran' }
+    })
+    await $.session.start(SESSION)
+    await $.tool.call({ tool: 'ExitPlanMode', plan })
+    const dir = w.runs.find((argv) => argv[3] === 'plannotator-launch')?.[4]
+    w.files.set(
+      `${dir}/result.json`,
+      JSON.stringify({ v: 1, surface: 'plan', decision: 'approved', message: 'Plan approved.', noop: false, approvedPlan: plan, permissionMode: 'acceptEdits' }),
+    )
+    await w.clock.advance(1_000)
+
+    const answer = await $.tool.call({ tool: 'ExitPlanMode', plan })
+
+    expect(answer.result).toBe('ExitPlanMode ran')
+    expect(beneath).toHaveLength(1)
+    expect(permission?.decision).toBeUndefined()
+  })
+
   // ...while another tool's permission prompt is left to the hooks beneath.
   test("another tool's permission prompt goes past the mod untouched", async ($: any, on: any) => {
     world(on)

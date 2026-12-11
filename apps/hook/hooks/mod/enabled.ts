@@ -114,6 +114,30 @@ export function resolvePlanReviewEnabled(envValue: string | undefined, configTex
   return true
 }
 
+/** A `planApproval` value (`"native"` / `"plannotator"`, case and space ignored), else undefined. */
+function parsePlanApprovalValue(value: unknown): 'native' | 'plannotator' | undefined {
+  if (typeof value !== 'string') return undefined
+  const v = value.trim().toLowerCase()
+  return v === 'native' || v === 'plannotator' ? v : undefined
+}
+
+/**
+ * Whether an approved plan goes on to Claude Code's own plan dialog
+ * (`PLANNOTATOR_PLAN_APPROVAL=native` / `{ "planApproval": "native" }`, #4237)
+ * instead of being allowed by the mod at once. Off by default.
+ * Mirrors `resolvePlanApproval(config, env) === "native"` in packages/shared/config.ts.
+ */
+export function resolvePlanApprovalNative(envValue: string | undefined, configText: string | null | undefined): boolean {
+  const fromEnv = parsePlanApprovalValue(envValue)
+  if (fromEnv !== undefined) return fromEnv === 'native'
+  if (!configText) return false
+  try {
+    return parsePlanApprovalValue((JSON.parse(configText) as Record<string, unknown> | null)?.planApproval) === 'native'
+  } catch {
+    return false
+  }
+}
+
 /**
  * Whether the mod reloads Plannotator by itself after an update (auto-reload.ts).
  * Mirrors `resolveAutoReload(config, env)` in packages/shared/config.ts.

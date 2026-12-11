@@ -127,3 +127,22 @@ export const PermissionModeMenuLine: React.FC<{
     </div>
   </>
 );
+
+/**
+ * Claude Code with native plan approval (config.json `planApproval: "native"`,
+ * #4237): Approve hands the plan on to Claude Code's own plan dialog, where
+ * the person confirms it and picks how it runs ("Yes, clear context" among
+ * its options). Stands in for PermissionModeMenuLine, whose mode would not
+ * apply.
+ */
+export const NativePlanApprovalMenuLine: React.FC<{ agentName: string }> = ({ agentName }) => (
+  <>
+    <ActionMenuDivider />
+    <div
+      data-native-plan-approval-line="true"
+      className="px-3 py-1.5 text-[10px] text-muted-foreground"
+    >
+      After approval, confirm the plan in {agentName}&rsquo;s own dialog
+    </div>
+  </>
+);

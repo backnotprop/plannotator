@@ -33,7 +33,7 @@ async function waitFor<T>(read: () => T | null | undefined, ms = 20_000): Promis
   }
 }
 
-function start(plan: string) {
+function start(plan: string, extraEnv: Record<string, string> = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-claude-mod-plan-")));
   roots.push(root);
   // The launch layout the mod uses: result.json must sit under the data dir's
@@ -57,6 +57,7 @@ function start(plan: string) {
       PLANNOTATOR_HOST_RESULT_FILE: files.result,
       PLANNOTATOR_AI: "disabled",
       PLANNOTATOR_SHARE: "disabled",
+      ...extraEnv,
     },
     stdin: new TextEncoder().encode(JSON.stringify({ plan, revisionFile: files.revision })),
     stdout: "pipe",
@@ -102,6 +103,20 @@ describe("claude-mod-plan", () => {
       approvedPlan: "# Plan\n\n1. First.\n2. Second.\n",
       permissionMode: "acceptEdits",
     });
+  }, 30_000);
+
+  // #4237: with native plan approval Claude Code's own dialog picks how the
+  // plan runs, so the tab must not offer a permission mode the mod would drop.
+  test("native plan approval is advertised to the tab; unset it is not", async () => {
+    for (const [env, advertised] of [[{ PLANNOTATOR_PLAN_APPROVAL: "native" }, true], [{ PLANNOTATOR_PLAN_APPROVAL: "plannotator" }, false]] as const) {
+      const { proc, port } = start("# Plan\n\n1. First.\n", env);
+      const base = `http://localhost:${await port()}`;
+      const shown = (await (await fetch(`${base}/api/plan`)).json()) as { nativePlanApproval?: boolean };
+      expect([env.PLANNOTATOR_PLAN_APPROVAL, shown.nativePlanApproval === true]).toEqual([env.PLANNOTATOR_PLAN_APPROVAL, advertised]);
+      const approve = await fetch(`${base}/api/approve`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      expect(approve.status).toBe(200);
+      expect(await proc.exited).toBe(0);
+    }
   }, 30_000);
 
   test("an answers-only deny publishes the answered prompt, not the denied one", async () => {
