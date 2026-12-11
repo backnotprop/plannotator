@@ -102,6 +102,20 @@ afterEach(async () => {
 });
 
 describe.if(hasDom)('one key in the composer', () => {
+  // First in the file: React warns about this once per page, so a later test would never see it.
+  test('the comment box draws no "both value and defaultValue" warning', async () => {
+    const real = console.error;
+    const errors: string[] = [];
+    console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '));
+    try {
+      await mount('kept draft ');
+      await typeRun(textarea(), 'and more');
+    } finally {
+      console.error = real;
+    }
+    expect(errors.filter((line) => line.includes('both value and defaultValue'))).toEqual([]);
+  });
+
   test('typing never writes the words into the textarea as its text child', async () => {
     await mount();
     const el = textarea();

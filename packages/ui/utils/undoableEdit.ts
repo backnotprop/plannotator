@@ -6,7 +6,7 @@
  * outside the browser's undo stack. Chrome keeps the steps it recorded before (the typing, a deletion) and on ⌘Z
  * replays them onto words they no longer describe: type `alpha beta gamma`, select all, Backspace, type `Run /dep`,
  * pick `deploy-preview`, ⌘Z three times, and the field read `Run /deploy-preview alpha beta gamma`. Since the
- * textarea's text child stopped being rewritten on every key (ComposerTokenTextarea's `defaultValue=""`), Chrome
+ * textarea's text child stopped being rewritten on every key (ComposerTokenTextarea's `keepTextChildEmpty`), Chrome
  * keeps one typing run open, so such a write lands inside it.
  *
  * `execCommand('insertText')` over the replaced range records the change as an edit: ⌘Z takes back the pick
