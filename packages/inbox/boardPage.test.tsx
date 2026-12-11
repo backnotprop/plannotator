@@ -291,7 +291,7 @@ test.if(hasDom)('"You: …" opens the thread where the person makes the call, a 
   expect(threads.length).toBe(2);
 });
 
-test.if(hasDom)('the opened card: Open thread at the top to the same thread; with no thread, Create thread to the card’s live agent', async () => {
+test.if(hasDom)('the opened card: New thread under Threads and Create thread both open compose to the card’s live agent', async () => {
   scriptFetch([{ project: { id: 'prj_1', name: 'web', root: '/Users/ada/src/web' }, sessions: [{ session: 'ses_claude', host: 'claude-code', started_at: OLD, last_seen_at: NEW, busy: false, idle_since: NEW, last_thread: null }] }]);
   const threads: { card: string; thread: string }[] = [];
   const created: { card: string; session: string | null }[] = [];
@@ -303,6 +303,10 @@ test.if(hasDom)('the opened card: Open thread at the top to the same thread; wit
     onCreateThread: (target, session) => created.push({ card: target.id, session }),
   });
   await settle();
+  const newThread = $('[data-card-panel] [data-card-new-thread]') as HTMLButtonElement;
+  expect(newThread.textContent).toBe('New thread');
+  act(() => newThread.click());
+  expect(created).toEqual([{ card: 'crd_two', session: 'ses_claude' }]);
   const open = $('[data-card-panel] .ib-crdp-top [data-card-open-thread]') as HTMLButtonElement;
   // Named by its own words (no aria-label to drift from them), described by what the person owes.
   expect(open.hasAttribute('aria-label')).toBe(false);
@@ -321,7 +325,10 @@ test.if(hasDom)('the opened card: Open thread at the top to the same thread; wit
   expect(create.textContent).toBe('Create thread');
   expect(create.disabled).toBe(false);
   act(() => create.click());
-  expect(created).toEqual([{ card: 'crd_none', session: 'ses_claude' }]);
+  expect(created).toEqual([
+    { card: 'crd_two', session: 'ses_claude' },
+    { card: 'crd_none', session: 'ses_claude' },
+  ]);
   expect(threads.length).toBe(1);
 });
 
