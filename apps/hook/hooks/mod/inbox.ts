@@ -28,7 +28,8 @@
  * 60 s backoff that never gives up for good. A reply waits HERE until the
  * session has been idle for a tick (a pending `$.prompt.submit` cannot be
  * withdrawn, and a prompt the person typed, or a `/clear`, queued during a
- * turn goes first), is checked once more with the Inbox, claimed once across
+ * turn goes first; one arriving at a session already idle that long goes in
+ * as the poll answers, `startDelivery`), is checked once more with the Inbox, claimed once across
  * processes, submitted as a turn (`inboxWakeText`), and acknowledged
  * (`delivered`), which the thread shows as "Delivered to Claude Code, <time>".
  * Send now (the person pressed it in the Inbox; the command's `now`) does not
@@ -2079,6 +2080,18 @@ export class InboxLink {
     // Auto reload looks at the same idle state, outside any hook (this is a $.clock timer). Not awaited:
     // a queued /reload-plugins never holds the tick (it guards itself against a second look meanwhile).
     if (this.options.reload) void this.options.reload.tick().catch(() => undefined)
+    this.startDelivery()
+  }
+
+  /**
+   * Start delivering the oldest waiting reply when it may go now. Called by the tick and, the moment a held poll
+   * hands out a new reply, by `poll`, so a reply for a session already idle for a whole tick goes in at once, not at
+   * the next tick. The idle count is still the tick's alone: after a turn ends the session must be seen idle by two
+   * ticks (a prompt the person typed during the turn starts first), and a turn that started since the last tick
+   * stops it here (`isBusy`). `delivering` is set before anything is awaited, so the tick and a poll never both start one.
+   */
+  private startDelivery(): void {
+    if (this.disposed || !this.leader || this.delivering || this.heldForInput || this.inboxOff || this.pending.size === 0) return
     // Send now (the person pressed it in the Inbox): the waiting replies go in without waiting for two
     // idle ticks, oldest first (an urgent reply never overtakes an older one), but only when there is a
     // turn they may go into or the session is idle: never into this session's own Ask question.
@@ -2086,13 +2099,12 @@ export class InboxLink {
       this.idleTicks < 2 &&
       [...this.pending.values()].some((command) => command.now === true && !this.noSteer.has(command.id)) &&
       (this.steerableTurn() !== null || !this.options.isBusy())
-    if (!this.delivering && !this.heldForInput && !this.inboxOff && this.pending.size > 0 && (this.idleTicks >= 2 || urgent)) {
-      this.delivering = true
-      const run = ++this.deliveryRun
-      void this.deliverNext(urgent).finally(() => {
-        if (this.deliveryRun === run) this.delivering = false
-      })
-    }
+    if (!urgent && (this.idleTicks < 2 || this.options.isBusy())) return
+    this.delivering = true
+    const run = ++this.deliveryRun
+    void this.deliverNext(urgent).finally(() => {
+      if (this.deliveryRun === run) this.delivering = false
+    })
   }
 
   /**
@@ -2365,6 +2377,7 @@ export class InboxLink {
 
   private async poll(): Promise<void> {
     this.polling = true
+    let arrived = false
     try {
       const commands = await this.pendingNow(INBOX_POLL_WAIT_MS)
       if (this.disposed) return
@@ -2394,10 +2407,13 @@ export class InboxLink {
         // The session this link polls as (#4208: which of a conversation's ids was handed it).
         this.host.debug(`inbox: ${command.type} ${command.id} for this session (${this.agent.session})${command.now ? ' (send now)' : ''}`)
         this.pending.set(command.id, command)
+        arrived = true
       }
     } finally {
       this.polling = false
     }
+    // A new reply (or Send now on a waiting one): handed over now when it may go, not at the next tick.
+    if (arrived) this.startDelivery()
   }
 
   private undeliverableField(): { [INBOX_UNDELIVERABLE_POLL_FIELD]?: InboxUndeliverable } {

@@ -27,8 +27,11 @@ export const ASSISTANT_ROUTE_TIMEOUT_MS = 5 * 60_000;
 /** How long a run with no message (the one turning it on starts) may go before it is stopped. */
 export const ASSISTANT_NOTES_RUN_MS = 15 * 60_000;
 
+/**
+ * Who it runs as (`assistant.json`). Whether it is on is the Experimental switch alone (`deps.on`): an `on` an older
+ * build saved here is not read, so a saved `on: false` with the switch on reads as on.
+ */
 export interface InboxAssistantSettings {
-  on: boolean;
   agent: string | null;
   model?: string;
   effort?: string;
@@ -116,7 +119,6 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
   const settings = (): InboxAssistantSettings => {
     const raw = readJson<Partial<InboxAssistantSettings> | null>(settingsFile, {}) ?? {};
     return {
-      on: raw.on === true,
       agent: typeof raw.agent === "string" && raw.agent ? raw.agent : null,
       ...(typeof raw.model === "string" && raw.model ? { model: raw.model } : {}),
       ...(typeof raw.effort === "string" && raw.effort ? { effort: raw.effort } : {}),
@@ -310,6 +312,8 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
    */
   type NotesOut = { launchId?: string; timer?: ReturnType<typeof setTimeout>; off?: boolean };
   let notesOut: NotesOut | null = null;
+  /** The Experimental switch as `switched` last saw it (from the start): only a change starts or stops a run. */
+  let switchWas = deps.on();
   const endNotesRun = (out: NotesOut) => {
     if (notesOut === out) notesOut = null;
     clearTimeout(out.timer);
@@ -347,17 +351,16 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
   return {
     workspace,
     notes,
-    /** What Settings shows: the switch and who it runs as. */
+    /** What Settings shows: who it runs as. */
     state: () => ({ ...settings(), notes }),
-    /** Settings → Inbox assistant: on/off and Runs as. Turned on, it starts one run with no message. */
+    /**
+     * Settings → Inbox assistant: Runs as. The first agent chosen while the switch is on starts one run with no message.
+     * An `on` from an older window is ignored: the Experimental switch is the on/off.
+     */
     save(input: unknown) {
       const body = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
       const was = settings();
       const next: InboxAssistantSettings = { ...was };
-      if (body.on !== undefined) {
-        if (typeof body.on !== "boolean") throw new InboxError("validation_error", "on: true or false.", { field: "on" });
-        next.on = body.on;
-      }
       if (body.agent !== undefined) {
         if (typeof body.agent !== "string" || !body.agent.trim()) throw new InboxError("validation_error", "agent: an agent the Inbox can start.", { field: "agent" });
         next.agent = body.agent.trim();
@@ -374,12 +377,33 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
         else throw new InboxError("validation_error", `${key}: a string, or null.`, { field: key });
       }
       writeJson(settingsFile, next);
-      if (!next.on) stopNotesRun();
-      if (next.on && next.agent) {
+      if (deps.on() && next.agent) {
         ensureWorkspace();
-        if (!(was.on && was.agent)) void notesRun();
+        if (!was.agent) void notesRun();
       }
       return { ...next, notes };
+    },
+    /**
+     * The Experimental switch was turned (Settings → Capabilities → Experimental). On with an agent chosen: one run
+     * with no message, so the notes get written early (one already out goes on). Off: that run stops, and each message
+     * still waiting on a run goes to the person now, its run stopped, so no run is left behind.
+     */
+    switched() {
+      // Only a change: the same switch saved again (`assistant: true` while on) starts and stops nothing.
+      const now = deps.on();
+      if (now === switchWas) return;
+      switchWas = now;
+      if (now) {
+        if (!settings().agent) return;
+        ensureWorkspace();
+        void notesRun();
+        return;
+      }
+      stopNotesRun();
+      for (const ticket of [...pending.keys()]) {
+        const item = take(ticket);
+        if (item) void fallBack(item, "It was turned off before it picked a place.");
+      }
     },
     /**
      * New message to "Inbox assistant": answers at once with a ticket; the placing happens in the background. The same
@@ -387,7 +411,7 @@ export function createInboxAssistant(deps: InboxAssistantDeps) {
      */
     route(input: { text: unknown; uploads?: unknown; send_key?: unknown; draft_id?: unknown; project_id?: unknown }): { ticket: string; replayed?: true } {
       const s = settings();
-      if (!s.on || !s.agent) throw new InboxError("assistant_off", "The Inbox assistant is off. Turn it on in Settings.");
+      if (!deps.on() || !s.agent) throw new InboxError("assistant_off", "The Inbox assistant is off. Turn it on in Settings.");
       const sendKey = typeof input.send_key === "string" && input.send_key.trim() ? input.send_key.trim() : null;
       const again = sendKey ? [...pending.values(), ...taken.values()].find((p) => p.send_key === sendKey) ?? null : null;
       if (again) return { ticket: again.ticket, replayed: true };

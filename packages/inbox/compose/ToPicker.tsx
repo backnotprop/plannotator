@@ -13,6 +13,7 @@ import { isCloudTarget, sessionNameAfter, useSessionNames } from './sessionNames
 import { apartTails } from './sessionApart';
 import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 import { pickAssistant, useAssistantPicked, useAssistantReady } from '../assistant/assistantStore';
+import { AssistantMark } from '../assistant/AssistantMark';
 
 /** The Inbox assistant row's key among the rows the arrows walk (no session or start row has one like it). */
 const ASSISTANT_KEY = 'inbox-assistant:row';
@@ -248,7 +249,9 @@ export function ToPicker({
             onMouseDown={(event) => event.preventDefault()}
             onClick={pickAssistantRow}
           >
-            <Icon name="inbox" size={16} />
+            <span className="ib-mk">
+              <AssistantMark />
+            </span>
             <b className="ib-cp-oa">Inbox assistant</b>
             <span className="ib-cp-op ib-cp-om">picks where it goes</span>
             <span className="ib-cp-check" aria-hidden="true">

@@ -1,3 +1,37 @@
 /* Settings → Inbox assistant: Runs as is the routine editor's foot (scheduled.css .st-foot); here it is a row of the
    card, which already draws the line between rows, so the foot's own rule and gap go. */
 [data-assistant-runs-as] .st-foot { margin: 0 -6px; padding-top: 0; border-top: 0; }
+
+/* The assistant's mark (AssistantMark.tsx): the face picture with colour over it, blended by colour (all of his hue
+   from it, so no orange shows under it; his form from the picture's light and dark), masked to the face's outline.
+   The colour is two layers, both three times the mark's size so their edges never show: a wide soft gradient that
+   drifts back and forth (11 s, eased, alternate: no seam), and two soft glows that circle the other way (17 s, one
+   full turn: no seam). 11 and 17 share no small multiple, so the field never repeats in step. Jewel tones, cool-led:
+   deep violet, indigo, cyan-teal, magenta-pink, travelling through teal and magenta so it never sits in Codex's blue.
+   Only `transform` moves (composited); the wrapper and the picture never change. */
+.ib-amk { position: relative; display: block; flex: none; overflow: hidden; isolation: isolate; mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; }
+.ib-amk > img { display: block; width: 100%; height: 100%; }
+.ib-amk-sheen { position: absolute; inset: 0; mix-blend-mode: color; }
+.ib-amk-drift, .ib-amk-swirl { position: absolute; left: -100%; top: -100%; width: 300%; height: 300%; }
+.ib-amk-drift {
+  background: linear-gradient(125deg, oklch(.60 .24 295), oklch(.62 .22 268), oklch(.70 .16 215), oklch(.66 .25 335), oklch(.60 .24 295), oklch(.62 .22 268), oklch(.70 .16 215), oklch(.66 .25 335));
+  animation: ib-amk-drift 11s ease-in-out infinite alternate;
+}
+.ib-amk-swirl {
+  background:
+    radial-gradient(circle at 39% 41%, oklch(.66 .25 335 / .8), oklch(.66 .25 335 / 0) 19%),
+    radial-gradient(circle at 62% 61%, oklch(.72 .16 205 / .8), oklch(.72 .16 205 / 0) 20%);
+  animation: ib-amk-swirl 17s linear infinite;
+}
+@keyframes ib-amk-drift { from { transform: translate(-18%, 10%) rotate(-8deg); } to { transform: translate(18%, -10%) rotate(8deg); } }
+@keyframes ib-amk-swirl { from { transform: rotate(0deg); } to { transform: rotate(-360deg); } }
+.ib-amk[data-paused] .ib-amk-drift, .ib-amk[data-paused] .ib-amk-swirl { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .ib-amk-drift, .ib-amk-swirl { animation: none; }
+}
+/* The line on a thread it placed (RoutedLine.tsx): the mark stays in front of the first line however long the why is
+   (`.ib-tmeta` wraps its children, which put a long why under the mark). */
+.ib-tmeta[data-routed-by] { flex-wrap: nowrap; align-items: flex-start; }
+.ib-tmeta[data-routed-by] > .ib-amk { margin-top: 1px; }
+.ib-tmeta[data-routed-by] > .ib-routed-why { flex: 1 1 auto; min-width: 0; white-space: normal; }
+.ib-sgroup > h2.ib-assistant-h { display: flex; align-items: center; gap: 6px; }

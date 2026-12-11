@@ -3088,7 +3088,7 @@ export const EXPERIMENTAL_FEATURES = {
   coordinator: "coordinator",
   "thread-pane": "threadPane",
   super: "super",
-  // The Inbox assistant (docs/agent-guides/inbox-assistant.md): env or config.json only, no Settings row of its own.
+  // The Inbox assistant (docs/agent-guides/inbox-assistant.md): Settings → Capabilities → Experimental, this computer's own.
   assistant: "assistant",
 } as const;
 
