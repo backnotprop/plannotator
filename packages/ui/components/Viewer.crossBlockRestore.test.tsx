@@ -355,4 +355,21 @@ describe('a highlight crossing into code survives the fence being recoloured', (
 
     expect(paintedText(draft.id)).toBe('');
   });
+
+  test.skipIf(!hasDom)('a highlight that moved out of code is not painted back into its old fence', async () => {
+    const ref = await mount();
+    const hotel = elementWith('code', 'hotel');
+    const india = elementWith('code', 'india');
+    const inFences = crossBlockDraft('annSwapMoved', hotel, india);
+    // Not listed yet: both swaps drop its marks without a REMOVE.
+    await act(async () => { ref.current!.applySharedAnnotations([inFences]); });
+    await swap(hotel);
+    await swap(india);
+    const moved = crossBlockDraft('annSwapMoved', elementWith('p', 'alpha'), elementWith('p', 'beta'));
+    await restoreListed(ref, moved);
+    expect(paintedText(moved.id)).toContain('alpha');
+    await swap(hotel);
+
+    expect(hotel.querySelector('mark')).toBeNull();
+  });
 });

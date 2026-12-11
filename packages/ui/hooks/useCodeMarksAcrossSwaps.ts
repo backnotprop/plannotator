@@ -50,6 +50,7 @@ export function useCodeMarksAcrossSwaps(
       if (!id) continue;
       const marks = measureCodeMarks(highlighter, id);
       if (marks.length > 0) marksRef.current.set(id, marks);
+      else marksRef.current.delete(id);
     }
   }, []);
   const forget = useCallback((ids: readonly string[]) => {
