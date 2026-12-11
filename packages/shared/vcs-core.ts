@@ -53,6 +53,8 @@ import {
   parseGitButlerDiffType,
   runGitButlerDiff,
 } from "./gitbutler-core";
+import { parseHgDiffType } from "@plannotator/core/diff-type";
+export { createHgProvider } from "./hg-core";
 
 export type {
   DiffOption,
@@ -80,6 +82,7 @@ export interface VcsProvider {
   detect(cwd?: string): Promise<boolean>;
   getRoot?(cwd?: string): Promise<string | null>;
   ownsDiffType(diffType: string): boolean;
+  pinDiffType?(diffType: DiffType, cwd?: string): Promise<DiffType>;
   canStageFiles?(diffType: string): boolean;
   getContext(cwd?: string): Promise<GitContext>;
   runDiff(diffType: DiffType, defaultBranch: string, cwd?: string, options?: GitDiffOptions): Promise<DiffResult>;
@@ -137,7 +140,7 @@ export interface VcsSnapshot {
   cleanup(): void;
 }
 
-export type VcsSelection = "auto" | "git" | "gitbutler" | "jj" | "p4";
+export type VcsSelection = "auto" | "git" | "gitbutler" | "jj" | "p4" | "hg";
 
 export interface VcsApi {
   detectVcs(cwd?: string): Promise<VcsProvider>;
@@ -504,6 +507,8 @@ export function createVcsApi(providers: readonly VcsProvider[]): VcsApi {
         return "JJ";
       case "p4":
         return "P4";
+      case "hg":
+        return "Mercurial";
     }
   }
 
@@ -589,6 +594,12 @@ export function createVcsApi(providers: readonly VcsProvider[]): VcsApi {
 
     async prepareLocalReviewDiff(options: PrepareLocalReviewDiffOptions): Promise<PreparedLocalReviewDiff> {
       const { provider, gitContext } = await getContextWithProvider(options.cwd, options.vcsType);
+      if (provider.id === "hg" && options.requestedBase !== undefined) {
+        throw new Error("--base is not supported in Mercurial sessions; use an hg-range diff type.");
+      }
+      if (options.requestedDiffType && parseHgDiffType(options.requestedDiffType) && provider.id !== "hg") {
+        throw new Error("This diff type requires a Mercurial repository.");
+      }
       const ownsRequestedDiffType = options.requestedDiffType !== undefined
         && provider.ownsDiffType(options.requestedDiffType);
       const requestedDiffType = resolveRequestedDiffType(
@@ -597,7 +608,8 @@ export function createVcsApi(providers: readonly VcsProvider[]): VcsApi {
         options.requestedDiffType,
         options.configuredDiffType,
       );
-      const resolution = resolveAvailableDiffType(gitContext, requestedDiffType, options.requestedBase !== undefined);
+      const pinnedDiffType = await provider.pinDiffType?.(requestedDiffType, gitContext.cwd ?? options.cwd) ?? requestedDiffType;
+      const resolution = resolveAvailableDiffType(gitContext, pinnedDiffType, options.requestedBase !== undefined);
       const fallback = resolution.fallback;
       const diffType = resolution.diffType;
       const base = resolveInitialBase(gitContext, diffType, options.requestedBase, ownsRequestedDiffType);
@@ -605,6 +617,7 @@ export function createVcsApi(providers: readonly VcsProvider[]): VcsApi {
         hideWhitespace: options.hideWhitespace,
         captureFileIdentities: provider.id === "git",
       });
+      if (provider.id === "hg" && result.error) throw new Error(result.error);
       const resultContext = result.gitContext ?? gitContext;
       const effectiveContext = fallback
         ? {

@@ -38,7 +38,7 @@ describe("resolveReviewOpenState", () => {
     expect(state.notices).toEqual([]);
   });
 
-  test.each(["gitbutler", "jj", "p4"] as const)(
+  test.each(["gitbutler", "jj", "p4", "hg"] as const)(
     "%s + --base errors instead of accept-and-ignore",
     (providerId) => {
       // resolveInitialBase hard-returns the detected default on jj/gitbutler
@@ -52,7 +52,7 @@ describe("resolveReviewOpenState", () => {
     },
   );
 
-  test.each(["gitbutler", "jj", "p4"] as const)(
+  test.each(["gitbutler", "jj", "p4", "hg"] as const)(
     "%s + --diff-type since-base errors instead of accept-and-ignore",
     (providerId) => {
       // ownsDiffType rejects git diff ids on these providers, so the request
@@ -63,6 +63,12 @@ describe("resolveReviewOpenState", () => {
       expect(state.error).toContain("--diff-type is not supported");
     },
   );
+
+  test("only Mercurial review accepts Hg modes", () => {
+    const parsed = { diffType: "hg-range:base..head" as const };
+    expect(resolveReviewOpenState(input({ providerId: "hg", parsed }))).toEqual({ requestedDiffType: parsed.diffType, notices: [] });
+    expect(resolveReviewOpenState(input({ providerId: "git", parsed })).error).toContain("requires a Mercurial repository");
+  });
 
   test("workspace + either flag errors (a base parameter with nowhere to go)", () => {
     const base = resolveReviewOpenState(

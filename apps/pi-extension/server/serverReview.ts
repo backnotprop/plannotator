@@ -1884,7 +1884,7 @@ export async function startReviewServer(options: {
 	// Image preview capability advert (#1598), beside approvalNotesSupported on
 	// every diff payload. Off where nothing can be read: a static patch has
 	// no repository, and P4 drops binary files from its patch entirely.
-	const imagePreviewSupported = !isStaticPatchMode;
+	const imagePreviewSupported = !isStaticPatchMode && sessionVcsType !== "hg";
 	const lfsImagePreviewSupported = imagePreviewSupported && (isPRMode || !!workspace || !sessionVcsType || sessionVcsType === "git");
 	const runImageRead = createConcurrencyLimiter(REVIEW_IMAGE_READ_CONCURRENCY);
 	const readLocalLfsImage = createLocalLfsImageReader(reviewRuntime);
@@ -1893,11 +1893,12 @@ export async function startReviewServer(options: {
 	// patch). Its images (/api/review-markdown-image) follow imagePreviewSupported.
 	const markdownPreviewSupported = !isStaticPatchMode;
 	// All files capability advert (mirrors packages/server/review.ts).
-	const repoFilesSupported = !isStaticPatchMode && sessionVcsType !== "p4";
+	const repoFilesSupported = !isStaticPatchMode && sessionVcsType !== "p4" && sessionVcsType !== "hg";
 	// --- All files: the repository at the diff's new side (mirrors review.ts) ---
 	const repoFilesUnavailable = (): RepoFilesUnavailable | null => {
 		if (isStaticPatchMode) return { reason: "static-patch", message: "A patch file has no repository to list." };
 		if (sessionVcsType === "p4") return { reason: "unsupported", message: "All files is not available for Perforce reviews." };
+		if (sessionVcsType === "hg") return { reason: "unsupported", message: "All files is not available for Mercurial reviews." };
 		if (!isPRMode && !workspace && !hasLocalAccess) {
 			return { reason: "unsupported", message: "This review has no repository to list." };
 		}

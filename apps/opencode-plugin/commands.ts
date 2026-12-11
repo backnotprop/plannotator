@@ -194,6 +194,7 @@ export async function handleReviewCommand(
         | "gitbutler"
         | "jj"
         | "p4"
+        | "hg"
         | undefined;
       let baseResolves: boolean | undefined;
       if (openStatePinned && reviewArgs.base !== undefined && providerId === "git") {

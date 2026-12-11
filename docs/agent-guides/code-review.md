@@ -6,7 +6,7 @@ User runs /plannotator-review command
 Claude Code: plannotator review subcommand runs
 OpenCode: event handler intercepts command
         ↓
-VCS provider captures local changes (Git, GitButler, JJ, or P4 where supported). When review runs from a
+VCS provider captures local changes (Git, GitButler, JJ, Mercurial, or P4 where supported). When review runs from a
 non-VCS parent that contains nested Git/JJ/GitButler repos, child diffs are combined with
 folder-prefixed paths.
         ↓
@@ -22,6 +22,15 @@ Approve → approved prompt sent to agent session (with the note/annotations whe
 
 Local Perforce reviews open the default changelist when it has files. Otherwise
 they open the first numbered changelist with files in the provider's list.
+
+Mercurial reviews in the CLI and Pi extension default to `hg-uncommitted`
+(first parent to working copy, including untracked and missing files; no
+subrepositories). During merges, switch to `hg-uncommitted-p2` for the other
+parent. Use `review --diff-type hg-commit:<rev>` or `hg-commit-p2:<rev>` for a
+changeset, and `hg-range:<base>..<end>` for two revisions. Literal local
+revision names are resolved when the review opens; revset expressions are not
+accepted. Resolve merge conflicts and reconcile removed files still on disk
+before opening a working-copy review.
 
 ### When the agent that asked for a review is gone
 

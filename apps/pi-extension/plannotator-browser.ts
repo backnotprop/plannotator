@@ -808,6 +808,7 @@ async function createCodeReviewBrowserSession(
 					| "gitbutler"
 					| "jj"
 					| "p4"
+					| "hg"
 					| undefined;
 				let baseResolves: boolean | undefined;
 				if (requestedBase !== undefined && providerId === "git") {
