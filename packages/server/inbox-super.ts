@@ -79,6 +79,8 @@ import {
   type SuperCurateWakes,
 } from "./inbox-super-curate";
 import type { CuratePromptRenderer } from "./inbox-super-curate-prompt";
+import { createWatchTools } from "./inbox-super-watch-tools";
+import { createSuperWatch, SUPER_WATCH_CHEAP_MODEL, SUPER_WATCH_DEFAULT_MINUTES, SUPER_WATCH_MAX_MINUTES, SUPER_WATCH_MIN_MINUTES, watchTriggerOf } from "./inbox-super-watch";
 import { createDayFileSuperLedger, type InboxSuperEventLedger } from "./inbox-super-ledger";
 import { createSuperPacer, type InboxSuperPacer, type PacedSuperEmission } from "./inbox-super-pacer";
 import {
@@ -168,6 +170,8 @@ export function createInboxSuperThreads(deps: {
   curateTimeoutMs?: number;
   curateMaxBatchSize?: number;
   curateMaxConcurrentLaunches?: number;
+  /** How long one scheduled check may run (inbox-super-watch.ts; tests shorten it). */
+  watchRunLimitMs?: number;
   githubToken?: GitHubTokenResolver;
   ghInstalled?: () => boolean;
   githubFetch?: GitHubFetch;
@@ -297,11 +301,15 @@ export function createInboxSuperThreads(deps: {
     }
     const ghTrigger = githubTriggerOf(record);
     const compTrigger = composioTriggerOf(record);
+    const watchTrigger = watchTriggerOf(record);
     let label: string;
     if (compTrigger) {
       label =
         (eventToolkitName && sanitizePlainText(eventToolkitName, 80)) ||
         displayNameForToolkit(compTrigger.toolkit, compTrigger.toolkit_name);
+    } else if (watchTrigger) {
+      // A watch files under its app, or under its own name when it watches no app.
+      label = watchTrigger.toolkit ? displayNameForToolkit(watchTrigger.toolkit, watchTrigger.toolkit_name) : sanitizePlainText(record.name, 80) || "Watch";
     } else {
       const repoLabel =
         (eventRepo && sanitizePlainText(eventRepo, 120)) ||
@@ -622,6 +630,35 @@ export function createInboxSuperThreads(deps: {
     log,
   });
 
+  /** "Check on a schedule": the agent mode's reader on a clock, posting through the curated-event path. */
+  const watch = createSuperWatch({
+    rootDir: join(deps.dataDir, "inbox", "super"),
+    on: deps.on,
+    records: () => store.scheduledThreads().filter((r) => hasTriggers(r) && !r.deleted_at),
+    launcher: deps.curateLauncher,
+    wake: (superThreadId, session, command) => curateWakes.enqueue(superThreadId, session, command),
+    post: (record, event, ctx) => surfaceCuratedEvent(record, event, 1, ctx),
+    limitMs: deps.watchRunLimitMs,
+    now,
+    log,
+  });
+
+  /** A watch's app tools, run by the Inbox on the person's connection; the key never leaves it. */
+  const watchTools = createWatchTools({
+    live: watch.live,
+    listTools: (toolkit, opts) => composioClient.listTools(toolkit, opts),
+    executeTool: (slug, accountId, args) => composioClient.executeTool(slug, accountId, args),
+    accountFor: async (toolkit) => {
+      const res = await fetchComposioAccountsCached(false);
+      if (!res.ok) return { ok: false, code: res.errorCode ?? "composio_error", error: res.error ?? "Could not reach Composio." };
+      const mine = (res.data ?? []).filter((a) => a.toolkit.toLowerCase() === toolkit);
+      const state = (a: InboxComposioAccount) => a.connection_state ?? classifyComposioAccountStatus(a.status);
+      const connected = mine.find((a) => state(a) === "connected");
+      return { ok: true, id: connected?.id ?? null, ...(!connected && mine.some((a) => state(a) === "expired") ? { expired: true } : {}) };
+    },
+    apiKey: () => composioKey.apiKey(),
+  });
+
   /** A super thread's counts as every read and `super-counts` send them: the ledger's, and the events over the hourly cap. */
   const countsOf = (id: string): InboxSuperCountEntry => ({ ...ledger.counts(id), capped: curatorEngine.capped(id) });
 
@@ -677,6 +714,18 @@ export function createInboxSuperThreads(deps: {
       throw new InboxError("validation_error", "triggers[]: expected { kind: 'github' | 'composio', ... }.", { field: "triggers" });
     }
     const v = value as Record<string, unknown>;
+    if (v.kind === "watch") {
+      const what = typeof v.what === "string" ? v.what.replace(/\r\n?/g, "\n").trim().slice(0, PROMPT_MAX) : "";
+      if (!what) throw new InboxError("validation_error", "triggers[].what: say what to watch.", { field: "triggers" });
+      const every = v.every_minutes === undefined ? SUPER_WATCH_DEFAULT_MINUTES : v.every_minutes;
+      if (typeof every !== "number" || !Number.isInteger(every) || every < SUPER_WATCH_MIN_MINUTES || every > SUPER_WATCH_MAX_MINUTES) {
+        throw new InboxError("validation_error", `triggers[].every_minutes: whole minutes, ${SUPER_WATCH_MIN_MINUTES} to ${SUPER_WATCH_MAX_MINUTES}.`, { field: "triggers" });
+      }
+      const toolkit = typeof v.toolkit === "string" && v.toolkit.trim() ? v.toolkit.trim().toLowerCase() : undefined;
+      if (toolkit && !TOOLKIT_RE.test(toolkit)) throw new InboxError("validation_error", "triggers[].toolkit: lowercase app slug.", { field: "triggers" });
+      const toolkit_name = toolkit && typeof v.toolkit_name === "string" && v.toolkit_name.trim() ? sanitizePlainText(v.toolkit_name, 80) : undefined;
+      return { kind: "watch", what, every_minutes: every, ...(toolkit ? { toolkit } : {}), ...(toolkit_name ? { toolkit_name } : {}) };
+    }
     if (v.kind === "composio") {
       if (typeof v.toolkit !== "string" || !TOOLKIT_RE.test(v.toolkit.trim().toLowerCase())) {
         throw new InboxError("validation_error", "triggers[].toolkit: lowercase app slug (e.g. 'slack', 'linear', 'stripe').", {
@@ -736,7 +785,7 @@ export function createInboxSuperThreads(deps: {
     }
 
     if (v.kind !== "github") {
-      throw new InboxError("validation_error", "triggers[].kind: currently supports 'github' or 'composio'.", { field: "triggers" });
+      throw new InboxError("validation_error", "triggers[].kind: currently supports 'github', 'composio' or 'watch'.", { field: "triggers" });
     }
     let repos: string[] | undefined;
     if (v.repos !== undefined) {
@@ -794,7 +843,12 @@ export function createInboxSuperThreads(deps: {
     if (!Array.isArray(value) || value.length === 0) {
       throw new InboxError("validation_error", "triggers: non-empty list of trigger objects.", { field: "triggers" });
     }
-    return value.map(parseOneTrigger);
+    const parsed = value.map(parseOneTrigger);
+    // A watch is its own agent: it is the only way that super thread watches.
+    if (parsed.some((t) => t.kind === "watch") && parsed.length > 1) {
+      throw new InboxError("validation_error", "triggers: a 'watch' trigger is the only trigger of its super thread.", { field: "triggers" });
+    }
+    return parsed;
   };
 
   const parseReach = (value: unknown): InboxSuperReach => {
@@ -2118,7 +2172,8 @@ export function createInboxSuperThreads(deps: {
 
   /** Called by Routines' shared 30s clock (`inbox-scheduled.ts`). */
   const tick = (): void => {
-    if (!deps.on()) return;
+    if (!deps.on()) return watch.stopAll();
+    watch.tick();
     const currentNow = now();
     if (currentNow - lastPruneAt > PRUNE_EVERY_MS) {
       lastPruneAt = currentNow;
@@ -2175,13 +2230,15 @@ export function createInboxSuperThreads(deps: {
         throw new InboxError("validation_error", `name: at most ${NAME_MAX} characters.`, { field: "name" });
       }
       const triggers = parseTriggers(input.triggers);
-      const reach = parseReach(input.reach);
+      const watching = triggers.some((t) => t.kind === "watch");
+      // A watch's agent decides what to post itself: it never has a reader.
+      const reach = watching ? "every" : parseReach(input.reach);
       const grouping = parseGrouping(input.grouping, triggers);
       const icon = parseIcon(input.icon);
       const goal = parseGoal(input.goal);
       const folder = await parseFolder(input.folder);
       const agent = typeof input.agent === "string" && input.agent.trim() ? input.agent.trim() : "claude-code";
-      const model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : undefined;
+      const model = typeof input.model === "string" && input.model.trim() ? input.model.trim() : watching ? SUPER_WATCH_CHEAP_MODEL[agent] : undefined;
       const effort = typeof input.effort === "string" && input.effort.trim() ? input.effort.trim() : undefined;
       const start_in = parseStartIn(input.start_in, "start_in");
       const prompt = typeof input.prompt === "string" ? input.prompt.trim().slice(0, PROMPT_MAX) : "";
@@ -2289,6 +2346,7 @@ export function createInboxSuperThreads(deps: {
       if (input.start_in !== undefined) patch.start_in = parseStartIn(input.start_in, "start_in");
       if (input.prompt !== undefined) patch.prompt = typeof input.prompt === "string" ? input.prompt.trim().slice(0, PROMPT_MAX) : "";
       if (input.enabled !== undefined) patch.enabled = Boolean(input.enabled);
+      if ((patch.triggers ?? prev.triggers ?? []).some((t) => t.kind === "watch")) patch.reach = "every";
 
       const nextReach = patch.reach ?? prev.reach ?? "every";
       const nextPrompt = patch.prompt ?? prev.prompt;
@@ -2359,6 +2417,9 @@ export function createInboxSuperThreads(deps: {
 
       const saved = store.putScheduledThread({ ...prev, ...patch });
       if (!saved.enabled) curatorEngine.clearSuper(saved.id);
+      // A check under way ran with the old settings: it stops, and the next one runs with these.
+      const ranWith = (r: InboxScheduledThread) => JSON.stringify([r.triggers, r.agent, r.model ?? null, r.effort ?? null, r.folder]);
+      if (watchTriggerOf(prev) && (!saved.enabled || ranWith(prev) !== ranWith(saved))) watch.stop(saved.id);
       if (prev.reach === "needs_me" && saved.reach === "every") {
         // Never strand queued or in-flight curated events when switching back to "Every event":
         // move both queues through the "Every event" pacer and stop any active ephemeral launches.
@@ -2400,6 +2461,7 @@ export function createInboxSuperThreads(deps: {
       });
       if (!on) {
         curatorEngine.clearSuper(id);
+        watch.stop(id);
         if (composioTriggerOf(saved)) {
           void composioClient.removeTriggerInstances(id).catch(() => {});
         }
@@ -2417,6 +2479,7 @@ export function createInboxSuperThreads(deps: {
       const at = iso();
       store.putScheduledThread({ ...prev, enabled: false, deleted_at: at, updated_at: at });
       curatorEngine.clearSuper(id);
+      watch.stop(id);
       pacer.drop(id);
       ledger.purge(id);
       if (composioTriggerOf(prev)) {
@@ -2430,7 +2493,10 @@ export function createInboxSuperThreads(deps: {
     tryTriggers,
     tick,
     resumePending,
-    applyVerdict: (raw: Record<string, unknown>): InboxSuperVerdictResult => curatorEngine.applyVerdict(raw),
+    applyVerdict: (raw: Record<string, unknown>): InboxSuperVerdictResult => (watch.owns(raw.event_id) ? watch.applyVerdict(raw) : curatorEngine.applyVerdict(raw)),
+    watch,
+    /** `plannotator inbox composio <run> list|run`: a check's app tools (inbox-super-watch-tools.ts). */
+    watchComposio: (raw: Record<string, unknown>) => watchTools.handle(raw),
     promoteQuiet: (superThreadId: string, eventId: string): InboxSuperPromoteResult => curatorEngine.promoteQuiet(superThreadId, eventId),
     readNow: (superThreadId: string): Promise<{ ok: true }> => curatorEngine.readNow(superThreadId),
 
@@ -2483,7 +2549,8 @@ export function createInboxSuperThreads(deps: {
         return ingest(id, [event]);
       }
 
-      const source = record.triggers?.[0]?.kind ?? "github";
+      const kind = record.triggers?.[0]?.kind ?? "github";
+      const source = kind === "watch" ? "schedule" : kind;
       const url = overrides.url ? safeGitHubUrl(overrides.url) : "https://github.com/backnotprop/plannotator";
       const event: InboxSuperIncomingEvent = {
         source,
@@ -2539,6 +2606,7 @@ export function createInboxSuperThreads(deps: {
         // Pause draining immediately without erasing durable pending items on disk.
         pacer.pause();
         curatorEngine.stop();
+        watch.stopAll();
         pendingResumed = false;
       }
     },
@@ -2551,6 +2619,7 @@ export function createInboxSuperThreads(deps: {
       }
       countListeners.clear();
       curatorEngine.stop();
+      watch.stopAll();
       pacer.stop();
     },
   };

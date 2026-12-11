@@ -135,6 +135,11 @@ export interface SuperCurateLauncher {
     curator: Extract<InboxSuperCurator, { kind: "launch" }>;
     promptText: string;
     command: InboxReplyCommand;
+    /**
+     * A scheduled watch's check (inbox-super-watch.ts), with its notes folder: its host may also pre-allow
+     * `plannotator inbox composio` and reading and editing that folder.
+     */
+    watch?: string;
   }): Promise<SuperCurateLaunchStartResult>;
   stopEphemeral?(launchId: string): Promise<void> | void;
 }

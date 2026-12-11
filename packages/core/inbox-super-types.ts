@@ -70,7 +70,22 @@ export interface InboxSuperComposioTrigger {
   poll_seconds?: number;
 }
 
-export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger;
+/**
+ * "Check on a schedule": an agent looks every `every_minutes` with whatever it has (the app's tools when it has them,
+ * the person's own computer) and posts into the super thread only what is new or strange (inbox-super-watch.ts).
+ * For any app, triggers or not; `toolkit` names the app, none is "anything".
+ */
+export interface InboxSuperWatchTrigger {
+  kind: "watch";
+  /** The one thing to watch, in the person's words (up to 4,000 characters, newlines kept). */
+  what: string;
+  /** Minutes between checks (5 to 1,440; default 10). */
+  every_minutes: number;
+  toolkit?: string;
+  toolkit_name?: string;
+}
+
+export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger | InboxSuperWatchTrigger;
 
 /**
  * Who reads incoming events when `reach === "needs_me"` ("An agent curates", window contract):

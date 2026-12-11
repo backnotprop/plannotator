@@ -602,6 +602,15 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     );
   }
 }
+// `plannotator inbox composio <run> list|run …`: a scheduled watch's app tools, through the Inbox (inbox-super-composio-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "composio") {
+    const superDataDir = getPlannotatorDataDir();
+    const { runInboxSuperComposioCommand } = await import("./inbox-super-composio-command");
+    process.exit(await runInboxSuperComposioCommand(args.slice(2), { askAiChild: isAskAiChild(process.env), ensureRunning: () => ensureInboxRunning(superDataDir) }));
+  }
+}
 // `plannotator inbox assistant <ticket> …`: the Inbox assistant's one decision (inbox-assistant-command.ts).
 {
   const args = rawArgs;

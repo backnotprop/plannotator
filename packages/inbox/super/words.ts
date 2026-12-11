@@ -31,6 +31,15 @@ export const SUPER_WORDS = {
   bringMe: 'Bring me',
   // "Bring me"'s grey example, the same for every app; never sent (an empty field holds Start watching and Save).
   bringPlaceholder: 'What should it bring you? For example: anything that needs a reply from me.',
+  // "Check on a schedule" (a watch): a group in Listen for's menu, then the thing to watch and who checks.
+  onSchedule: 'On a schedule',
+  checkEvery: (minutes: number) => (minutes === 60 ? 'Check every hour' : `Check every ${minutes} minutes`),
+  watchFor: 'Watch for',
+  watchPlaceholder: 'What should it keep an eye on? For example: anything new or strange in the checkout service’s errors.',
+  watchBy: (agent: string) => `${agent}, each check`,
+  watchHint: 'Each check, an agent looks and posts here only what is new or strange.',
+  // The open thread's top line for a watch, in place of "every event, no AI".
+  checksEvery: (agent: string, minutes: number) => (minutes === 60 ? `${agent} checks every hour` : `${agent} checks every ${minutes} minutes`),
   readerEnded: 'This session has ended. Events land as they are until you pick another.',
   readerCantStart: (line: string) => `${line}. Events land as they are meanwhile.`,
   lately: 'Lately',
@@ -65,6 +74,10 @@ export const SUPER_WORDS = {
   perItemAppWhat: 'Each item gets its own thread; news about it lands there.',
   sourcesTitle: 'Start from one of your sources',
   githubWhat: 'PRs, checks, issues',
+  // A watch with no app: an agent checks something on this computer on a schedule (its logs, jobs, CI through gh).
+  onComputer: 'This computer',
+  onComputerWhat: 'Logs, jobs, CI',
+  onComputerName: 'This computer',
   startersTitle: 'Or try a ready-made one',
   close: 'Close',
   // The second step's rows (label, then a value that opens a menu).
