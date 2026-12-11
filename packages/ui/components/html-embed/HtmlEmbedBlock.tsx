@@ -55,7 +55,7 @@ export interface HtmlEmbedHost {
    * Keep `html` and give the URL of its embed document, served under
    * `EMBED_RESPONSE_CSP`. Null (or a rejection) shows the fence as code.
    */
-  frameUrl(html: string): Promise<string | null>;
+  frameUrl(html: string): Promise<string | { url: string; view?: { hosts: string[] } | null } | null>;
   /** Who wrote the page ("Claude Code"), for the caption's hover text. */
   author?: string;
   /**
@@ -271,6 +271,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
   const [showCode, setShowCode] = useState(false);
   const [phase, setPhase] = useState<Phase>('far');
   const [url, setUrl] = useState<string | null>(null);
+  const [viewHosts, setViewHosts] = useState<string[] | null>(null);
   const [height, setHeight] = useState<number | undefined>(undefined);
   const [expanded, setExpanded] = useState(false);
   const [full, setFull] = useState(false);
@@ -386,7 +387,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
       void acquireEmbedLoad().then(async (release) => {
         if (cancelled) return release();
         releaseLoad.current = release;
-        let next: string | null = null;
+        let next: Awaited<ReturnType<HtmlEmbedHost['frameUrl']>> = null;
         try {
           next = await hostRef.current.frameUrl(block.content);
         } catch {
@@ -398,7 +399,9 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
           setPhase('failed');
           return;
         }
-        setUrl(next);
+        const framed = typeof next === 'string' ? { url: next, view: null } : next;
+        setViewHosts(framed.view?.hosts ?? null);
+        setUrl(framed.url);
       });
     };
     start();
@@ -409,6 +412,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
       releaseLoad.current = null;
       if (holdsLive) releaseEmbedLive();
       setUrl(null);
+      setViewHosts(null);
     };
   }, [near, showCode, forced, big, block.content]);
 
@@ -448,7 +452,8 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
 
   const clipped = !big && !expanded && height !== undefined && height > EMBED_CLIP_PX;
   const title = host.author ? `HTML from ${host.author}` : 'HTML page';
-  const caption = host.author ? `From ${host.author}. It runs in a sandbox and can load from the web.` : 'It runs in a sandbox and can load from the web.';
+  const loadsFrom = viewHosts === null ? 'can load from the web' : viewHosts.length === 0 ? 'loads nothing from the web' : `loads only from ${viewHosts.map((h) => h.replace(/^https:\/\//, '')).join(', ')}`;
+  const caption = host.author ? `From ${host.author}. It runs in a sandbox and ${loadsFrom}.` : `It runs in a sandbox and ${loadsFrom}.`;
   const live = !showCode && url !== null;
   const penShown = annotate !== undefined && index > 0 && !commentsReadOnly;
   // `commentsReadOnly` turned on with the pen on: the pen goes off with it.

@@ -92,7 +92,7 @@ interface World {
   close(): Promise<void>;
 }
 
-async function startWorld(prefix: string): Promise<World> {
+async function startWorld(prefix: string, extraEnv: Record<string, string> = {}): Promise<World> {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const scratch = inboxScratch(prefix);
   const root = realpathSync(scratch);
@@ -104,6 +104,7 @@ async function startWorld(prefix: string): Promise<World> {
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',
     PLANNOTATOR_UPDATE_CHECK: '0',
+    ...extraEnv,
   };
   try {
     const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
@@ -243,6 +244,40 @@ test('an html fence draws as a live, sandboxed page that loads from the web and 
   }
 });
 
+
+/** A page marked as a view: it may load only the script from its declared host, and its fetch is blocked. */
+const VIEW_PAGE = [
+  `<meta name="plannotator-view" content="${CDN}">`,
+  `<script src="${CDN}/lib.js"></script>`,
+  '<p id="lib">lib: pending</p><p id="cdn">cdn: pending</p>',
+  '<script>',
+  "const say = (id, text) => { document.getElementById(id).textContent = id + ': ' + text; };",
+  "say('lib', typeof window.LIB === 'string' ? window.LIB : 'missing');",
+  `fetch('${CDN}/data.json').then(() => say('cdn', 'reached'), () => say('cdn', 'blocked'));`,
+  '</script>',
+].join('\n');
+
+test('with the views switch on, a page that declares a view loads its declared script and cannot fetch', async ({ browser }) => {
+  const world = await startWorld('plannotator-inbox-inline-html-view-e2e-', { PLANNOTATOR_EXPERIMENTAL: 'views' });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await stubWeb(context);
+    const sent = await world.agent.send({
+      project_path: world.project,
+      subject: 'A view',
+      body: ['The page:', '', fence(VIEW_PAGE)].join('\n'),
+    });
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${sent.thread_id}`);
+    const message = page.locator(`[data-message-id="${sent.message_id as string}"]`);
+    const frame = await embedFrame(page, message, '#cdn', 'cdn: pending');
+    await expect(frame.locator('#lib')).toHaveText('lib: loaded');
+    await expect(frame.locator('#cdn')).toHaveText('cdn: blocked');
+  } finally {
+    await context.close().catch(() => {});
+    await world.close();
+  }
+});
 
 /** A page that tries to open a link on its own, every 300 ms (no one clicked it). */
 const OPENER = `<p id="at">ready</p><a id="go" href="${CDN}/phish">go</a><script>setInterval(() => document.getElementById('go').click(), 300);</script>`;

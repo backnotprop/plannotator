@@ -19,10 +19,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EMBED_BOOTSTRAP, EMBED_MAX_BYTES, EMBED_RESPONSE_CSP } from "@plannotator/core/html-embed";
+import { EMBED_BOOTSTRAP, EMBED_MAX_BYTES, EMBED_RESPONSE_CSP, embedViewResponseCsp, embedViewSources } from "@plannotator/core/html-embed";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { createInboxEmbeds, embedIdOf } from "./inbox-embeds";
+import { createInboxEmbeds, embedIdOf, inboxEmbedHeaders } from "./inbox-embeds";
 
 type Json = Record<string, any>;
 
@@ -209,5 +209,74 @@ describe("the embed store", () => {
     await route(store, post("<p>two</p>"));
     expect(store.size()).toBe(1);
     expect((await route(store, new Request(`http://127.0.0.1/api/inbox/embeds/${embedIdOf("<p>two</p>")}`)))!.status).toBe(200);
+  });
+});
+
+describe("views: a page that declares one, under the experimental switch", () => {
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
+  const readBody = async (req: Request) => (await req.json()) as Record<string, unknown>;
+  const VIEW = '<meta name="plannotator-view" content="https://cdn.jsdelivr.net https://unpkg.com"><p>chart</p>';
+  const PLAIN = "<p>plain</p>";
+
+  function store(on: { value: boolean }, options: { maxEntries?: number } = {}) {
+    const embeds = createInboxEmbeds({ readBody, json, viewsOn: () => on.value, ...options });
+    const keep = async (html: string) =>
+      (await embeds.route(new Request("http://127.0.0.1/api/inbox/embeds", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ html }) }), new URL("http://127.0.0.1/api/inbox/embeds")))!;
+    const page = async (html: string) => {
+      const url = new URL(`http://127.0.0.1/api/inbox/embeds/${embedIdOf(html)}`);
+      return (await embeds.route(new Request(url), url))!;
+    };
+    return { keep, page };
+  }
+
+  test("switch off: the embed's own policy and view null, never cached", async () => {
+    const { keep, page } = store({ value: false });
+    expect((await (await keep(VIEW)).json()) as Json).toMatchObject({ view: null });
+    const res = await page(VIEW);
+    expect(res.headers.get("content-security-policy")).toBe(EMBED_RESPONSE_CSP);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("switch on: the view's policy and its hosts, never cached", async () => {
+    const { keep, page } = store({ value: true });
+    expect((await (await keep(VIEW)).json()) as Json).toMatchObject({ view: { hosts: ["https://cdn.jsdelivr.net", "https://unpkg.com"] } });
+    const res = await page(VIEW);
+    expect(res.headers.get("content-security-policy")).toBe(embedViewResponseCsp(["https://cdn.jsdelivr.net", "https://unpkg.com"]));
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("the switch is read at each request: a page kept before the flip is served under the policy of the moment", async () => {
+    const on = { value: false };
+    const { keep, page } = store(on);
+    await keep(VIEW);
+    on.value = true;
+    expect((await page(VIEW)).headers.get("content-security-policy")).toBe(embedViewResponseCsp(["https://cdn.jsdelivr.net", "https://unpkg.com"]));
+    on.value = false;
+    expect((await page(VIEW)).headers.get("content-security-policy")).toBe(EMBED_RESPONSE_CSP);
+  });
+
+  test.each([{ state: "off", value: false }, { state: "on", value: true }])("a page without the tag keeps today's headers, switch $state", async ({ value }) => {
+    const { keep, page } = store({ value });
+    expect((await (await keep(PLAIN)).json()) as Json).toMatchObject({ view: null });
+    const res = await page(PLAIN);
+    expect(Object.fromEntries(res.headers)).toMatchObject(Object.fromEntries(Object.entries(inboxEmbedHeaders()).map(([k, v]) => [k.toLowerCase(), v])));
+    expect(res.headers.get("cache-control")).toBe("private, max-age=86400, immutable");
+  });
+
+  test("the declaration is read from the document the frame gets, as the annotated copy's is", async () => {
+    const { keep, page } = store({ value: true });
+    const html = '<!doctype x <meta name="plannotator-view" content=""><p>page</p>';
+    const built = await (await page((await keep(html), html))).text();
+    const answer = (await (await keep(html)).json()) as Json;
+    expect(answer.view !== null).toBe(embedViewSources(built) !== null);
+  });
+
+  test("a declaration is forgotten with its evicted page", async () => {
+    const { keep, page } = store({ value: true }, { maxEntries: 1 });
+    await keep(VIEW);
+    await keep(PLAIN);
+    expect((await page(VIEW)).status).toBe(404);
+    await keep(VIEW);
+    expect((await page(VIEW)).headers.get("content-security-policy")).toBe(embedViewResponseCsp(["https://cdn.jsdelivr.net", "https://unpkg.com"]));
   });
 });

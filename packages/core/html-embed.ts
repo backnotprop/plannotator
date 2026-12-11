@@ -57,6 +57,54 @@ export const EMBED_RESPONSE_CSP = [
   "frame-ancestors 'self'",
 ].join("; ");
 
+const VIEW_META = /<meta\s+[^>]*name\s*=\s*["']plannotator-view["'][^>]*>/i;
+const VIEW_CONTENT = /\scontent\s*=\s*["']([^"']*)["']/i;
+const VIEW_HOST = /^https:\/\/((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?::([1-9]\d{0,4}))?$/i;
+const validHost = (host: string): boolean => {
+  const match = VIEW_HOST.exec(host);
+  return match !== null && (match[2] === undefined || Number(match[2]) <= 65535);
+};
+const VIEW_MAX_HOSTS = 8;
+
+/**
+ * The hosts a page declares for a view, from the `content` of
+ * `<meta name="plannotator-view">` (space-separated `https://host[:port]`
+ * origins, anything else dropped, at most 8), or null when the page doesn't
+ * contain the tag and is an ordinary embed.
+ */
+export function embedViewSources(html: string): string[] | null {
+  const meta = VIEW_META.exec(html);
+  if (!meta) return null;
+  const content = VIEW_CONTENT.exec(meta[0])?.[1] ?? "";
+  return content.split(/\s+/).filter(validHost).slice(0, VIEW_MAX_HOSTS);
+}
+
+/**
+ * A view's response CSP: `EMBED_RESPONSE_CSP` with the web closed. No fetch,
+ * frame, worker or media from the web, and scripts, styles, images and fonts
+ * only from the hosts the page declared.
+ */
+export function embedViewResponseCsp(hosts: readonly string[]): string {
+  const from = hosts.length > 0 ? ` ${hosts.join(" ")}` : "";
+  return [
+    `sandbox ${EMBED_SANDBOX}`,
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' data: blob:${from}`,
+    `style-src 'unsafe-inline' data:${from}`,
+    `img-src data: blob:${from}`,
+    `font-src data:${from}`,
+    "media-src data: blob:",
+    "connect-src 'none'",
+    "worker-src blob:",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "manifest-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+  ].join("; ");
+}
+
 /** A fence larger than this stays code (and the Inbox refuses to serve it). */
 export const EMBED_MAX_BYTES = 512 * 1024;
 

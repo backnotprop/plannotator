@@ -3090,6 +3090,8 @@ export const EXPERIMENTAL_FEATURES = {
   super: "super",
   // The Inbox assistant (docs/agent-guides/inbox-assistant.md): Settings → Capabilities → Experimental, this computer's own.
   assistant: "assistant",
+  // Interactive views in Inbox HTML blocks (docs/agent-guides/inbox-files-and-guides.md): a hidden switch without a Settings row.
+  views: "views",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

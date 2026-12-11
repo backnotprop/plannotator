@@ -3928,6 +3928,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const superThreadsOn = () => resolveExperimental(loadConfig(), "super");
   /** `assistant` (docs/agent-guides/inbox-assistant.md), off by default: the Inbox assistant. */
   const assistantOn = () => resolveExperimental(loadConfig(), "assistant");
+  /** `views` (docs/agent-guides/inbox-files-and-guides.md), off by default: interactive views in HTML blocks. */
+  const viewsOn = () => resolveExperimental(loadConfig(), "views");
   /** Super Thread readers and the Inbox assistant's agent are woken through one queue (`superThreads.curateWakes`). */
   const readerWakesOn = () => superThreadsOn() || assistantOn();
   /** The message is in a live coordinator's chat, with the switch on (its replies keep no tags). Off: nothing is read. */
@@ -7080,9 +7082,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   // Live HTML embeds (approval "inbox-inline-html"): the documents the window frames for a message's ```html fences (inbox-embeds.ts).
-  const embeds = createInboxEmbeds({ readBody: (req) => readBody(req), json });
+  const embeds = createInboxEmbeds({ readBody: (req) => readBody(req), json, viewsOn });
   // The same block while the person comments on it: the window's own build of its page, under the same policy.
-  const embedPages = createInboxEmbedPages({ readBody: (req) => readBody(req), json });
+  const embedPages = createInboxEmbedPages({ readBody: (req) => readBody(req), json, viewsOn });
   // Attached HTML pages ("Pages only"): the documents the window frames for an attached page, under their own policy (inbox-pages.ts).
   const attachedPages = createInboxPages({ readBody: (req) => readBody(req), json });
   // The sidebar's Feedback dialog: forwards what the person typed to the feedback Worker (inbox-feedback.ts),
