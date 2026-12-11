@@ -335,7 +335,9 @@ export interface QuestionCompact {
   expand: string;
 }
 
-/** The compact eyebrow: sentence case, as a group caption (QuestionGroupCaption). */
+/** The card's own eyebrow ("Question N of M"). */
+const EYEBROW = 'text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground';
+/** A host's compact eyebrow: sentence case, as a group caption (QuestionGroupCaption). */
 const COMPACT_EYEBROW = 'text-[12px] font-medium leading-4 text-muted-foreground';
 
 /** `QuestionBlockProps.acceptBehavior`. Each part is off when absent. */
@@ -628,6 +630,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const recommendedChoices = question.choices.filter((c) => c.recommended);
   const compactPick = compact && !expanded && status === 'open' && offerAccept && question.kind !== 'text'
     && recommendedChoices.length === 1 && !question.choices.some((c) => c.image)
+    // A warning (Can't be undone, Stakes) or the person's note shows only on the full card.
+    && !question.reversible && !question.stakes && !answer?.note?.trim()
     ? recommendedChoices[0]!.label
     : null;
   const selected = answered || skipped ? answer!.selected : settledLabels;
@@ -1030,7 +1034,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
         {...sourceLineAttrs(sourceBlock)}
       >
         {/* The full card's eyebrow row height, so the prompt stays put when it opens. */}
-        <p className={cx('annotation-exclude m-0 mb-1.5 flex h-[18px] select-none items-center', COMPACT_EYEBROW)} data-pinpoint-ignore="">{compact.eyebrow ?? eyebrow}</p>
+        <p className={cx('annotation-exclude m-0 mb-1.5 flex h-[18px] select-none items-center', compact.eyebrow ? COMPACT_EYEBROW : EYEBROW)} data-pinpoint-ignore="">{compact.eyebrow ?? eyebrow}</p>
         <p id={promptId} className="m-0 text-[15px] font-semibold leading-[1.45] text-foreground" dir="auto" data-question-part="prompt">
           {inline(question.prompt)}
         </p>
@@ -1088,7 +1092,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
         {compact?.eyebrow
           ? <span className={COMPACT_EYEBROW}>{compact.eyebrow}</span>
-          : <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">{eyebrow}</span>}
+          : <span className={EYEBROW}>{eyebrow}</span>}
         <span className="ml-auto inline-flex items-center gap-1">
           {question.decision && <><Tag tone="rec"><DiamondGlyph />Decision</Tag>{' '}</>}
           {decisionCapable && (decisionOpenable ? (

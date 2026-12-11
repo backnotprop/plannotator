@@ -750,6 +750,12 @@ An agent writes `:::question` (pick one), `:::question-multi` (pick any) or `:::
 
 See HANDOFF.md § "Questions in documents (0.48.0, core 0.25.8)".
 
+**Compact card (optional, `Viewer` `questionCompact` / `QuestionBlock` `compact`; Plannotator passes none).** The prompt and two buttons: one answers with the recommended choice, as Accept recommended does, and one opens the full card.
+
+- It is drawn only for an open question that recommends exactly one choice, with no picture choices, no `Reversible: no`, no `Stakes:` and no note yet; every other question is the full card.
+- Once either button is pressed the full card stays open.
+- Set `accept` (for example `(pick) => <>Go with {pick}</>`) or show the pick through `renderQuestionBelowPrompt`: the compact card hides the choices, so the default "Accept recommended" does not say which choice it takes.
+
 **A host that keeps answers itself (ui 0.49.0, core 0.25.9).** All optional on `Viewer`; Plannotator passes none of them:
 
 - `questionAnswers` (Map or object keyed by the de-duplicated question key): the cards read answers from here instead of from `annotations`.

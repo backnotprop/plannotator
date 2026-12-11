@@ -22,8 +22,8 @@ const COMPACT: QuestionCompact = { eyebrow: 'Question for you', accept: (pick) =
 
 let answers: (QuestionAnswer | null)[] = [];
 
-function Card({ compact }: { compact?: QuestionCompact }) {
-  const blocks = parseMarkdownToBlocks(DOC);
+function Card({ compact, doc = DOC }: { compact?: QuestionCompact; doc?: string }) {
+  const blocks = parseMarkdownToBlocks(doc);
   const indexed = indexQuestionBlocks(blocks)[0]!;
   const [answer, setAnswer] = useState<QuestionAnswer | undefined>();
   return (
@@ -41,11 +41,11 @@ function Card({ compact }: { compact?: QuestionCompact }) {
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
 
-async function mount(compact?: QuestionCompact) {
+async function mount(compact?: QuestionCompact, doc?: string) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () => root!.render(<Card compact={compact} />));
+  await act(async () => root!.render(<Card compact={compact} doc={doc} />));
 }
 
 afterEach(async () => {
@@ -65,6 +65,11 @@ describe('QuestionBlock compact', () => {
     const buttons = Array.from(host!.querySelectorAll('button')).map((b) => b.textContent);
     expect(buttons).toEqual(['Go with Console', 'Answer differently']);
     expect(host!.querySelectorAll('input, textarea').length).toBe(0);
+
+    // A question that cannot be undone keeps its warning: the full card, never one tap.
+    await act(async () => root!.render(<Card compact={COMPACT} doc={DOC.replace('Why:', 'Reversible: no — it deletes the old logs\nWhy:')} />));
+    expect(host!.querySelector('[data-question-compact]')).toBeNull();
+    expect(host!.querySelector('[data-question-irreversible]')).not.toBeNull();
   });
 
   test.skipIf(!hasDom)('Go with saves the answer Accept recommended saves', async () => {
