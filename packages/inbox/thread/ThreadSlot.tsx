@@ -162,16 +162,16 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
               ? {
                   on: stepsRead,
                   subscribe: host.stepsBus.subscribe,
-                  // The checklist head's Board icon (part 4): the card that links this thread, while the Board is on.
-                  boardCard: (() => {
-                    const card = host.boardEnabled === true && host.cards ? threadBoardCard(host.cards.cards, thread.thread_id) : null;
+                  // The checklist head's Board icon (part 4): the card of the checklist's session that links this thread, while the Board is on.
+                  boardCard: (session: string | null) => {
+                    const card = host.boardEnabled === true && host.cards ? threadBoardCard(host.cards.cards, thread.thread_id, session) : null;
                     if (!card) return null;
                     return {
                       title: card.title,
                       onOpen: () =>
                         fromCard === card.id ? host.backToCard() : go({ page: 'board', project: null, thread: null, board: 'lanes', card: card.id }),
                     };
-                  })(),
+                  },
                 }
               : null
           }

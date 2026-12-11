@@ -107,7 +107,8 @@ export interface ThreadPaneProps {
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;
-  threadSteps?: { on: boolean; subscribe: StepsSubscribe; boardCard?: { title: string; onOpen: () => void } | null } | null;
+  /** `boardCard`: the card of the session that keeps a checklist (steps/model.ts `threadBoardCard`), or null. */
+  threadSteps?: { on: boolean; subscribe: StepsSubscribe; boardCard?: ((session: string | null) => { title: string; onOpen: () => void } | null) | null } | null;
   codeReview?: boolean;
   pullReview?: ThreadPullReview;
   phone?: boolean;

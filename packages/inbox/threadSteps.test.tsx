@@ -135,11 +135,26 @@ describe('the rules (steps/model.ts)', () => {
 
   test('the head\'s Board icon opens a card that links the thread, never a cancelled one', () => {
     const cards = [
-      { id: 'crd_dropped', column: 'dropped', threads: [M1] },
-      { id: 'crd_live', column: 'in_progress', threads: ['msg_other', M1] },
+      { id: 'crd_dropped', column: 'dropped', threads: [M1], heard_at: at(10, 0), agent: A },
+      { id: 'crd_live', column: 'in_progress', threads: ['msg_other', M1], heard_at: at(9, 0), agent: null },
     ];
-    expect(threadBoardCard(cards, M1)?.id).toBe('crd_live');
-    expect(threadBoardCard(cards.slice(0, 1), M1)).toBeNull();
+    expect(threadBoardCard(cards, M1, 'ses_a')?.id).toBe('crd_live');
+    expect(threadBoardCard(cards.slice(0, 1), M1, 'ses_a')).toBeNull();
+  });
+
+  // #3113: one thread linked to several cards; the icon opened the first card in the Board's order, another task's.
+  test('the head\'s Board icon opens the card of the checklist\'s session, never another task\'s card that links the thread', () => {
+    const herdr = { id: 'crd_herdr', column: 'your_review', threads: [M1], heard_at: at(9, 0), agent: B };
+    const handbook = { id: 'crd_handbook', column: 'done', threads: [M1], heard_at: at(8, 0), agent: A };
+    expect(threadBoardCard([herdr, handbook], M1, 'ses_a')?.id).toBe('crd_handbook');
+    expect(threadBoardCard([herdr, handbook], M1, 'ses_b')?.id).toBe('crd_herdr');
+    // One session with two cards on the thread: the one it wrote to last.
+    const older = { ...herdr, agent: A, heard_at: at(7, 0) };
+    expect(threadBoardCard([older, handbook], M1, 'ses_a')?.id).toBe('crd_handbook');
+    // No card of the checklist's session: the only card on the thread, else none (no guessing between tasks).
+    expect(threadBoardCard([herdr], M1, 'ses_c')?.id).toBe('crd_herdr');
+    expect(threadBoardCard([herdr, handbook], M1, 'ses_c')).toBeNull();
+    expect(threadBoardCard([herdr, handbook], M1, null)).toBeNull();
   });
 
   // Review of #2571, finding 2: two sessions of one agent must not read the same.
@@ -300,7 +315,7 @@ async function until(check: () => boolean, what: string) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-async function render(options: { on?: boolean; phone?: boolean; bus?: ReturnType<typeof createStepsBus>; boardCard?: { title: string; onOpen: () => void } | null; thread?: InboxThread; onAck?: () => void } = {}) {
+async function render(options: { on?: boolean; phone?: boolean; bus?: ReturnType<typeof createStepsBus>; boardCard?: ((session: string | null) => { title: string; onOpen: () => void } | null) | null; thread?: InboxThread; onAck?: () => void } = {}) {
   const bus = options.bus ?? createStepsBus();
   host = document.createElement('div');
   host.className = 'pn-inbox';
@@ -553,7 +568,7 @@ test.skipIf(!hasDom)('the head\'s Board icon: there only when a card links the t
   document.querySelectorAll('[data-steps-panel]').forEach((n) => n.closest('.ib-st-pos')?.remove());
 
   const opened: string[] = [];
-  await render({ boardCard: { title: 'Stripe retry worker', onOpen: () => opened.push('crd_stripe') } });
+  await render({ boardCard: () => ({ title: 'Stripe retry worker', onOpen: () => opened.push('crd_stripe') }) });
   await until(() => !!button(), 'the steps button');
   await openPanel();
   const icon = panel()!.querySelector<HTMLButtonElement>('[data-steps-card]')!;
@@ -562,6 +577,23 @@ test.skipIf(!hasDom)('the head\'s Board icon: there only when a card links the t
   await act(async () => icon.click());
   await until(() => !panel(), 'the panel to close');
   expect(opened).toEqual(['crd_stripe']);
+});
+
+// #3113: the icon sits in the first list's head, so it opens that list's session's card, even while the button shows
+// another session's list (the one waiting on the person).
+test.skipIf(!hasDom)('the head\'s Board icon opens the card of the session whose list it heads', async () => {
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [{ ...list('idle', B), steps: list('idle', B).steps.slice(0, 2) }, list('working')] });
+  const opened: string[] = [];
+  const cards: Record<string, string> = { ses_a: 'Retry worker', ses_b: 'Region rollout' };
+  await render({ boardCard: (session) => (session && cards[session] ? { title: cards[session]!, onOpen: () => opened.push(session) } : null) });
+  await until(() => !!button(), 'the steps button');
+  await openPanel();
+  const icon = panel()!.querySelector<HTMLButtonElement>('[data-steps-card]')!;
+  expect(icon.closest('[data-steps-group]')!.getAttribute('data-steps-group')).toBe('ses_b');
+  expect(icon.getAttribute('aria-label')).toBe('Open “Region rollout” on the Board');
+  await act(async () => icon.click());
+  await until(() => !panel(), 'the panel to close');
+  expect(opened).toEqual(['ses_b']);
 });
 
 test.skipIf(!hasDom)('a phone: the sheet over a scrim, with a close', async () => {
