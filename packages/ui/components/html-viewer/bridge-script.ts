@@ -1848,6 +1848,7 @@ ${SANDBOX_SHIM_SCRIPT}
   var MARKER_SPREAD_EDGE = 28.5;   // effective edge clamp while spreading
   var MARKER_ASSOC_TOLERANCE = 16; // clamped point must stay this close to the visible target
   var MARKER_ABOVE_LIFT = 13;      // markersAbove: the bubble's tail just over the element's top edge
+  var MARKER_HALF_WIDTH = 12.5;    // a text highlight's marker starts where its last line ends, never over its words
   // The host's opt-in (set-markers-above): an element's marker sits on its
   // top edge, above it, at the clicked x, so it never covers a small element
   // (a chart's bar). Where that is not shown, the clicked point, as always.
@@ -3359,9 +3360,11 @@ ${SANDBOX_SHIM_SCRIPT}
           if (!target.markerless) {
             var rangePlaced = null;
             if (geometry.last && geometry.vis) {
+              // Beside the highlight's end on its last line, not centred on it: centred, the bubble's
+              // left half hid the last characters of the highlighted words.
               rangePlaced = markerViewportPoint(
                 geometry.vis,
-                rectRight(geometry.last),
+                rectRight(geometry.last) + MARKER_HALF_WIDTH,
                 geometry.last.top + (geometry.last.height || 0) / 2
               );
             }
