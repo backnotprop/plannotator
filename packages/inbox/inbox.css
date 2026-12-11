@@ -3502,11 +3502,16 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* The middle fold opens in steps (approval "inbox-thread-fold-steps"): its pill is the step, "Show all" quiet text beside it. */
 .ib-mfold-row { position: relative; display: flex; align-items: center; justify-content: center; gap: 4px; }
 .ib-mfold-row::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
-.pn-inbox .ib-mfold-steps .ib-mfold-step { width: auto; padding: 0 2px; }
+.pn-inbox .ib-mfold-steps .ib-mfold-step { width: auto; min-width: 0; padding: 0 2px; }
 .ib-mfold-steps .ib-mfold-step::before { content: none; }
-.ib-mfold-when { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* One line at any width: short of room, the date range gives way first, then "· N hidden"; the count and Show all stay whole. */
+.pn-inbox .ib-mfold-step > span { gap: 0; min-width: 0; white-space: nowrap; }
+.ib-mfold-n { flex-shrink: 0; margin-left: 6px; }
+.ib-mfold-range, .ib-mfold-when { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-mfold-range { flex-shrink: 1000000; }
+.ib-mfold-when { margin-left: 6px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .pn-inbox .ib-mfold-b:hover .ib-mfold-when { color: inherit; }
-.pn-inbox .ib-mfold-all { position: relative; height: 34px; padding: 0 10px; border-radius: 999px; background: var(--card); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
+.pn-inbox .ib-mfold-all { position: relative; flex-shrink: 0; white-space: nowrap; height: 34px; padding: 0 10px; border-radius: 999px; background: var(--card); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
 .pn-inbox .ib-mfold-all:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-mfold-all:focus-visible { outline-offset: -2px; }
 /* The messages a step brought in fade in where the fold was, once; nothing moves. "Show all" does not animate. */

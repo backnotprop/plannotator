@@ -34,8 +34,8 @@ export function runEnded(message: InboxMessageWire, messages: readonly InboxMess
 export const startedWords = (root: InboxMessageWire | undefined) =>
   root?.scheduled_run || root?.scheduled_change ? 'Routine · ' : root?.coordinator_note?.kind === 'start' ? `${root.coordinator_note.name || 'Coordinator'} started ` : 'You started ';
 
-/** The fold over earlier runs: "6 earlier runs, Nov 2 to Nov 9", or null when it hides no run. */
-export function earlierRunsLabel(ids: readonly string[], messages: readonly InboxMessageWire[]): string | null {
+/** The fold over earlier runs: "6 earlier runs" and ", Nov 2 to Nov 9", or null when it hides no run. */
+export function earlierRunsLabel(ids: readonly string[], messages: readonly InboxMessageWire[]): [count: string, range: string] | null {
   const hidden = new Set(ids);
   const due = messages.filter((m) => hidden.has(m.id) && isRun(m)).map((m) => m.scheduled_run!.due_at);
   return due.length > 0 ? earlierRunsWords(due) : null;
