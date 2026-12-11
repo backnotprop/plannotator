@@ -85,10 +85,10 @@ index d05e433..09a1b97 100644
  		const endpoints = this.currentSelectionEnds();
  		if (endpoints == null) return false;
 diff --git a/dist/renderers/DiffHunksRenderer.js b/dist/renderers/DiffHunksRenderer.js
-index e530d6c..4239555 100644
+index e530d6c..6733253 100644
 --- a/dist/renderers/DiffHunksRenderer.js
 +++ b/dist/renderers/DiffHunksRenderer.js
-@@ -456,6 +456,9 @@ var DiffHunksRenderer = class {
+@@ -456,6 +456,9 @@
  	}
  	getLineCutLength(options = this.options) {
  		if (this.editSessionActive) return Infinity;
@@ -98,6 +98,29 @@ index e530d6c..4239555 100644
  		const { tokenizeMaxLineLength = 1e3 } = this.getEffectiveCodeOptions(options);
  		return tokenizeMaxLineLength > 0 ? tokenizeMaxLineLength : Infinity;
  	}
+@@ -519,7 +522,9 @@
+ 		if (renderCache == null || areDiffTargetsEqual(renderCache.diff, diff)) return true;
+ 		if (forcePlainText) return renderCache.result == null && renderCache.hydrated !== true || this.workerManager?.isWorkingPool() === true && !this.workerManager.shouldHighlightOnMainThread(diff) || getHighlighterIfLoaded({ theme: options.theme }) != null;
+ 		if (renderCache.result == null && renderCache.hydrated !== true) return true;
+-		if (this.getHighlightWorkerManager(diff) != null) return !renderCache.highlighted;
++		// Plannotator patch: new content must be able to replace a highlighted
++		// cache; the teardown paint after a restore would otherwise keep stale rows.
++		if (this.getHighlightWorkerManager(diff) != null) return !renderCache.highlighted || !areDiffTargetsEqual(renderCache.diff, diff);
+ 		return getHighlighterIfLoaded({ theme: options.theme }) != null;
+ 	}
+ 	renderCollapsed(diff) {
+@@ -579,7 +584,10 @@
+ 		const workerManager = this.getHighlightWorkerManager(diff);
+ 		if (workerManager != null) {
+ 			const preserveHydratedContent = this.renderCache.result == null && this.renderCache.highlighted && !forcePlainText && !newContent && isDefaultRenderRange(renderRange);
+-			if (canRenderDiff && !preserveHydratedContent && (forcePlainText || this.renderCache.result == null || !this.renderCache.highlighted && (newContent || newRenderRange))) {
++			// Plannotator patch: new content takes the cold path even when the cache
++			// is highlighted, so plaintext rows paint synchronously before the async
++			// worker highlight (the same UX as any diff switch).
++			if (canRenderDiff && !preserveHydratedContent && (forcePlainText || this.renderCache.result == null || newContent || !this.renderCache.highlighted && newRenderRange)) {
+ 				this.renderCache.diff = diff;
+ 				this.renderCache.options = options;
+ 				this.renderCache.highlighted = false;
 diff --git a/dist/renderers/FileRenderer.js b/dist/renderers/FileRenderer.js
 index a996eba..a4f1e3e 100644
 --- a/dist/renderers/FileRenderer.js
