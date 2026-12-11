@@ -196,6 +196,72 @@ describe('plan review', () => {
     expect(launches(host)).toHaveLength(1)
   })
 
+  test('"Approve in Claude Code\'s dialog" is offered on the launch\'s stdin only where the session says a person sees that dialog', async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    await new PlannotatorMod(host, SESSION).onPlanCall({ tool_use_id: 't1', plan: PLAN })
+    await new PlannotatorMod(host, { ...SESSION, sessionId: 'session-2', planHostDialog: true }).onPlanCall({ tool_use_id: 't1', plan: PLAN })
+
+    const [plain, offered] = launches(host).map((call) => JSON.parse(host.files.get(`${launchDirOf(call)}/stdin`) ?? '{}'))
+    expect(plain.hostDialog).toBeUndefined()
+    expect(offered.hostDialog).toBe(true)
+  })
+
+  test("approved in Claude Code's dialog: the approved call is passed on, never allowed by the mod; keep planning there, and the next call opens a fresh review", async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    const mod = new PlannotatorMod(host, { ...SESSION, planHostDialog: true })
+    await mod.onPlanCall({ tool_use_id: 't1', plan: PLAN })
+    decide(host, launches(host)[0]!, { surface: 'plan', decision: 'approved', message: 'The whole message for this row.', noop: false, approvedPlan: PLAN, hostDialog: true })
+    await host.tick()
+    // The CLI's message is whole (PLAN_APPROVED_IN_HOST_DIALOG_MESSAGE): nothing is added under it.
+    expect(host.submits[0]).toEndWith('The whole message for this row.')
+    expect(host.submits[0]).not.toContain(PLAN_APPROVAL_NEXT_STEP)
+
+    expect(await mod.onPlanCall({ tool_use_id: 'toolu_02', plan: PLAN })).toEqual({ pass: true })
+    // No allow, with or without the call's id: the classic hook gets it and stays silent (its record says so).
+    expect(mod.onPlanPermission('toolu_02', { plan: PLAN })).toBeNull()
+    expect(mod.onPlanPermission(undefined, { plan: PLAN })).toBeNull()
+    const record = JSON.parse(host.files.get('/data/claude-code-mod/session-1/plan-approvals/toolu_02.json') ?? '{}')
+    expect(record).toMatchObject({ plan: PLAN, hostDialog: true })
+    // The Inbox hears the session waits on a prompt in its terminal (the existing state), not that it works.
+    mod.onToolRan('an-earlier-call')
+    await host.tick()
+    expect(mod.prompts.kind(host.clock + 2_000)).toBe('permission')
+
+    // The person keeps planning in Claude Code's dialog: the call ends denied, and nothing waits any more.
+    await mod.onPlanCallSettled('toolu_02')
+    expect(mod.prompts.kind(host.clock + 2_000)).toBeNull()
+    const again = await mod.onPlanCall({ tool_use_id: 'toolu_03', plan: PLAN })
+    expect('deny' in again && again.deny).toContain('NOT approved')
+    expect(launches(host)).toHaveLength(2)
+  })
+
+  test("approved in Claude Code's dialog survives a store reload (a module reload or a new process)", async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    await new PlannotatorMod(host, { ...SESSION, planHostDialog: true }).onPlanCall({ tool_use_id: 't1', plan: PLAN })
+    decide(host, launches(host)[0]!, { surface: 'plan', decision: 'approved', message: 'm', noop: false, approvedPlan: PLAN, hostDialog: true })
+    await host.tick()
+
+    const reloaded = new PlannotatorMod(host, { ...SESSION, planHostDialog: true })
+    expect(await reloaded.onPlanCall({ tool_use_id: 'toolu_02', plan: PLAN })).toEqual({ pass: true })
+    expect(reloaded.onPlanPermission('toolu_02', { plan: PLAN })).toBeNull()
+    expect(JSON.parse(host.files.get('/data/claude-code-mod/session-1/plan-approvals/toolu_02.json') ?? '{}').hostDialog).toBe(true)
+  })
+
+  test("approved in Claude Code's dialog, resumed where no one sees that dialog (an Inbox-launched background session): the plain allow", async () => {
+    const host = fakeHost()
+    serveOnLaunch(host)
+    await new PlannotatorMod(host, { ...SESSION, planHostDialog: true }).onPlanCall({ tool_use_id: 't1', plan: PLAN })
+    decide(host, launches(host)[0]!, { surface: 'plan', decision: 'approved', message: 'm', noop: false, approvedPlan: PLAN, hostDialog: true })
+    await host.tick()
+
+    const background = new PlannotatorMod(host, SESSION)
+    expect(await background.onPlanCall({ tool_use_id: 'toolu_02', plan: PLAN })).toEqual({ pass: true })
+    expect(background.onPlanPermission('toolu_02', { plan: PLAN })).toMatchObject({ behavior: 'allow' })
+  })
+
   test('approved, then a different plan: a new review instead of passing', async () => {
     const host = fakeHost()
     serveOnLaunch(host)

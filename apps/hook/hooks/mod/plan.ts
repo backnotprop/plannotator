@@ -32,6 +32,12 @@ export interface PendingApproval {
   plan: string
   permissionMode?: string
   version: number
+  /**
+   * "Approve in Claude Code's dialog": the approved call is passed on (no
+   * allow from the mod, the classic hook stays silent), so Claude Code shows
+   * its own plan dialog for it.
+   */
+  hostDialog?: true
 }
 
 /** The open review of this session, if any. */
@@ -80,6 +86,8 @@ export interface PlanApprovalRecord {
   plan: string
   permissionMode?: string
   at: number
+  /** The command hook gives no decision for it: Claude Code's own plan dialog asks. */
+  hostDialog?: true
 }
 
 export function planApprovalRecord(approval: PendingApproval, at: number): PlanApprovalRecord {
@@ -89,6 +97,7 @@ export function planApprovalRecord(approval: PendingApproval, at: number): PlanA
     plan: approval.plan,
     ...(approval.permissionMode ? { permissionMode: approval.permissionMode } : {}),
     at,
+    ...(approval.hostDialog ? { hostDialog: true as const } : {}),
   }
 }
 

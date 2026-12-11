@@ -24,6 +24,14 @@ export interface ModPlanInput {
    * cwd's project. An older mod sends none: the cwd alone, as before.
    */
   projectRoot?: string;
+  /**
+   * The mod can leave an approval to Claude Code's own plan dialog: it passes
+   * the approved call on and the classic hook stays silent. Sent only from a
+   * session where a person sees that dialog (register.ts `planHostDialog`);
+   * an older mod sends none, so the tab never offers "Approve in Claude
+   * Code's dialog" to a mod that would allow the call itself.
+   */
+  hostDialog?: boolean;
 }
 
 export function parseModPlanInput(raw: string): ModPlanInput | null {
@@ -43,6 +51,7 @@ export function parseModPlanInput(raw: string): ModPlanInput | null {
     permissionMode: text("permissionMode"),
     revisionFile: text("revisionFile"),
     ...(text("projectRoot") ? { projectRoot: text("projectRoot") } : {}),
+    ...(record.hostDialog === true ? { hostDialog: true } : {}),
   };
 }
 

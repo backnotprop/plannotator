@@ -11,6 +11,7 @@ import { cn } from '../lib/utils';
 import { isCommentSubmitKey, isImeCompositionKey } from '../utils/commentSubmitKey';
 import type {
   DecisionActionId,
+  DecisionExtraActionId,
   DecisionComposer,
   DecisionMenuItem,
   DecisionSpec,
@@ -45,7 +46,8 @@ export type DecisionHandler = (note?: string) => void;
 
 export interface DecisionControlProps {
   spec: DecisionSpec;
-  handlers: Record<DecisionActionId, DecisionHandler>;
+  /** Every shared id; a host-only row's id (`DecisionExtraActionId`) only where that host offers it. */
+  handlers: Record<DecisionActionId, DecisionHandler> & Partial<Record<DecisionExtraActionId, DecisionHandler>>;
   /** isSubmitting || isExiting || isApproving — disables both segments and
    *  closes an open popover. */
   busy: boolean;
