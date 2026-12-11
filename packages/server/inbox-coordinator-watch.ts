@@ -85,6 +85,12 @@ export interface CoordinatorWatchDeps<L = unknown> {
    * start it again (coordinator-wake.ts). Absent: never woken, nothing said (its news waits, as before).
    */
   chatRun?: (c: InboxCoordinator) => InboxRun | null;
+  /**
+   * The chat's root carries a launch (the Inbox started its agent and can start it again). False: a session already
+   * running or an agent's own thread: never woken by a note; ended with urgent news, it reads `agent_ended`, and its
+   * news waits until the same session is live again. Absent: every chat reads as launched.
+   */
+  launched?: (c: InboxCoordinator) => boolean;
   /** A watch note to the chat's session still waits untaken (a wake that did not start it). Absent: never. */
   wakePending?: (c: InboxCoordinator, session: string) => boolean;
   /** What a coordinator's `notRunning` says changed: the windows read the record again. */
@@ -512,7 +518,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const last = kept(c, lastWake.get(c.id), "wake_at");
       const gapLeft = last === undefined ? 0 : Math.max(0, COORDINATOR_WATCH_GAP_MS - (at - last));
       const step = coordinatorWakeStep({
-        chat: deps.chatRun ? coordinatorChatWake(run) : "unknown",
+        chat: deps.launched?.(c) === false ? "agent_ended" : deps.chatRun ? coordinatorChatWake(run) : "unknown",
         run,
         urgent: urgentThreads(news),
         due: due.length,
