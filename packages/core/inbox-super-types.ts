@@ -70,7 +70,22 @@ export interface InboxSuperComposioTrigger {
   poll_seconds?: number;
 }
 
-export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger;
+/**
+ * "Check on a schedule": an agent looks every `every_minutes` with whatever it has (the app's tools when it has them,
+ * the person's own computer) and posts into the super thread only what is new or strange (inbox-super-watch.ts).
+ * For any app, triggers or not; `toolkit` names the app, none is "anything".
+ */
+export interface InboxSuperWatchTrigger {
+  kind: "watch";
+  /** The one thing to watch, in the person's words (up to 4,000 characters, newlines kept). */
+  what: string;
+  /** Minutes between checks (5 to 1,440; default 10). */
+  every_minutes: number;
+  toolkit?: string;
+  toolkit_name?: string;
+}
+
+export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger | InboxSuperWatchTrigger;
 
 /**
  * Who reads incoming events when `reach === "needs_me"` ("An agent curates", window contract):
@@ -234,8 +249,13 @@ export interface InboxSuperCountEntry {
   today: number;
   /** Quietly filed events counted for the current local calendar day. */
   quiet_today: number;
-  /** Events queued behind the 60/hour curation cap or next 1-minute batch window (shown as "Waiting · N"). */
+  /** Events queued for the reading agent: behind the hourly curation cap, or about to go with the next batch. */
   waiting: number;
+  /**
+   * Of `waiting`, the events held back by the hourly cap alone (the window's "N events wait for <agent>"); 0 while
+   * "Read them now" lifted it. Sent by every read and `super-counts`. Additive: an older server leaves it out.
+   */
+  capped?: number;
   /** Events currently with the reading agent awaiting a bring/quiet verdict. */
   curating?: number;
   last_event_at: string | null;

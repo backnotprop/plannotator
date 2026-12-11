@@ -1216,6 +1216,7 @@ export function useRefHoverCards(
   const body = (
     <div
       ref={cardRef}
+      data-pn-portal=""
       id={cardId}
       role="dialog"
       aria-label={label}
@@ -1279,7 +1280,7 @@ export function useRefHoverCards(
   return createPortal(
     sheet ? (
       <>
-        <div className="fixed inset-0 z-[119] bg-black/30" data-ref-card-scrim="" onClick={() => close(true)} />
+        <div className="fixed inset-0 z-[119] bg-black/30" data-ref-card-scrim="" data-pn-portal="" onClick={() => close(true)} />
         {body}
       </>
     ) : (

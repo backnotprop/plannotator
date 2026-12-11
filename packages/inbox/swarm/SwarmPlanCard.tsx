@@ -10,7 +10,7 @@ import { GhostGlyph } from './GhostGlyph';
 import { useSharedThreadSwarm } from './swarmThreadShare';
 import { SWARM_PLAN_FOLD_AFTER, SWARM_PLAN_FOLD_SHOWN, swarmPlanCountWords, swarmPlanRows, swarmPlanStatusWords, type SwarmPlanRow } from './swarmPlanModel';
 import { swarmMemberComputer } from './swarmModel';
-import { PlanCardFrame } from '../plan/PlanCardFrame';
+import { PlanCardFrame } from '@plannotator/ui/components/plan-card/PlanCardFrame';
 
 /**
  * The body of the agent reply `swarm propose` wrote (`InboxMessage.swarm_plan`): the swarm's plan card while Swarm is

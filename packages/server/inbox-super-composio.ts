@@ -1543,6 +1543,16 @@ const READ_ONLY_SCOPE_FETCHERS: Readonly<Record<string, ReadOnlyScopeFetcher>> =
   },
 };
 
+/** One of an app's tools, as a scheduled watch's agent is shown it (`listTools`). */
+export interface ComposioTool {
+  slug: string;
+  description: string;
+  tags: string[];
+  required: string[];
+}
+const TOOL_PAGE_SIZE = 200;
+const MAX_TOOL_PAGES = 5;
+
 export function createComposioClient(options: {
   dataDir: string;
   apiKey: () => Promise<string | null> | string | null;
@@ -2107,6 +2117,55 @@ export function createComposioClient(options: {
     return { ok: true, data: payload };
   };
 
+  /**
+   * One app's tools (`GET /api/v3.1/tools`, docs.composio.dev "List available tools"): slug, the first line of its
+   * description, its tags and the names its input schema requires. `query` is Composio's soft full-text filter;
+   * `toolSlugs` asks for named tools only. Rows of another toolkit are dropped whatever Composio returns.
+   */
+  const listTools = async (toolkit: string, opts: { query?: string; toolSlugs?: readonly string[] } = {}): Promise<ComposioCallResult<ComposioTool[]>> => {
+    const slug = toolkit.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug)) return { ok: false, errorCode: "invalid_toolkit", error: "Invalid toolkit slug." };
+    const tools: ComposioTool[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < MAX_TOOL_PAGES; page++) {
+      const params = new URLSearchParams({ toolkit_slug: slug, limit: String(TOOL_PAGE_SIZE) });
+      if (opts.query?.trim()) params.set("query", opts.query.trim().slice(0, 200));
+      if (opts.toolSlugs?.length) params.set("tool_slugs", opts.toolSlugs.join(","));
+      if (cursor) params.set("cursor", cursor);
+      const res = await requestJson("GET", `/api/v3.1/tools?${params.toString()}`);
+      if (!res.ok) return res as ComposioCallResult<ComposioTool[]>;
+      const root = asObj(res.data);
+      const list = Array.isArray(root.items) ? root.items : Array.isArray(res.data) ? res.data : null;
+      if (!list) return { ok: false, errorCode: "bad_shape", error: "Composio returned an unexpected tools shape." };
+      for (const entry of list) {
+        const row = asObj(entry);
+        const toolSlug = firstStr(row.slug);
+        if (!/^[A-Z0-9][A-Z0-9_]{1,159}$/.test(toolSlug)) continue;
+        if (firstStr(asObj(row.toolkit).slug).toLowerCase() !== slug) continue;
+        if (row.is_deprecated === true) continue;
+        const input = asObj(row.input_parameters);
+        const required = Array.isArray(input.required) ? input.required.filter((r): r is string => typeof r === "string").map((r) => sanitizePlainText(r, 60)) : [];
+        const description = sanitizePlainText((firstStr(row.description, row.human_description, row.name).split("\n").find((l) => l.trim()) ?? "").trim(), 160);
+        const tags = Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [];
+        tools.push({ slug: toolSlug, description, tags, required });
+      }
+      cursor = typeof root.next_cursor === "string" && root.next_cursor ? root.next_cursor : null;
+      if (!cursor || opts.toolSlugs?.length) break;
+    }
+    return { ok: true, data: tools };
+  };
+
+  /**
+   * Run one tool on the person's own connected account (`POST /api/v3.1/tools/execute/{tool_slug}`, docs.composio.dev
+   * "Execute tool"; v3.1 runs the latest version, as `listTools` lists). Composio's own `{ data, error, successful }`.
+   */
+  const executeTool = async (toolSlug: string, connectedAccountId: string, args: Record<string, unknown>): Promise<ComposioCallResult<unknown>> =>
+    requestJson("POST", `/api/v3.1/tools/execute/${encodeURIComponent(toolSlug)}`, {
+      connected_account_id: connectedAccountId,
+      user_id: loadState().user_id,
+      arguments: args,
+    });
+
   const ensureManagedAuthConfig = async (slug: string): Promise<ComposioCallResult<string>> => {
     const existing = await requestJson("GET", `/api/v3.1/auth_configs?toolkit_slug=${encodeURIComponent(slug)}`);
     if (!existing.ok) return existing as ComposioCallResult<string>;
@@ -2549,6 +2608,8 @@ export function createComposioClient(options: {
     listToolkits,
     listTriggerTypes,
     listToolkitScopeOptions,
+    listTools,
+    executeTool,
     createConnectLink,
     disconnectAccount,
     ensureTriggerInstances,

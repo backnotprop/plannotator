@@ -20,21 +20,13 @@ name: Inbox window e2e
 # draft storage they share (annotate-*.spec.ts, plan-linked-doc-drafts.spec.ts)
 # have specs here too.
 #
-# When it runs (the owner, 2026-11-08 and 2026-12-01: "A short smoke run on
-# every push, and the full 16 parts only when a PR is marked ready to merge"):
-#  - On main, every two hours (`schedule`), only when main's head has had no
-#    full run yet: the head job (scripts/ci-e2e-main.ts head) skips the run
-#    quietly otherwise. A release dispatches it on its bump commit.
-#  - By hand (`workflow_dispatch`), on main or on a PR's branch.
-#  - On a PR, only once it is marked ready to merge: the `ci:e2e` label (or
-#    `ci:e2e-all`). A push alone never starts it. Adding the label starts a run;
-#    each later push to the still-labelled PR starts a new one and cancels the
-#    older (only the newest head's run survives); removing the label cancels
-#    the run in progress and starts nothing. Draft or not, the label decides.
-#    And only when the Inbox, the ui and the guide viewer it composes, the
-#    plan editor, the plan and annotate servers, the binary entry or the build
-#    could have changed. Every push to a PR runs the short smoke instead
-#    (browser-smoke.yml, which reads this path list, and e2e-slice.yml).
+# When it runs (the owner, 2026-12-10: "we need to merge direct to main
+# without heavy test loads. Those can run at interval on main and before
+# release"): only in the heavy run (heavy.yml), which calls it on main every 3
+# hours when main's head has had no heavy run yet, by hand (`gh workflow run
+# heavy.yml --ref <branch>`, also on a PR's branch), and which a release
+# requires green on its tagged commit. It never runs on a PR or a push, and no
+# label starts it. A manual run of this workflow alone still works.
 # The Pi servers are not listed: these specs drive only the compiled Bun
 # binary, and test.yml runs the Pi mirrors of the same scenarios.
 #
@@ -53,142 +45,30 @@ name: Inbox window e2e
 # full-size screenshots), so pictures loaded at full size, a JS heap or
 # listener count over budget, or a copy of the thread kept per read fails it.
 #
-# On a PR, a run whose own change is the same as an earlier run's (a merge of
-# main to pick up a fix or a quarantine after a red run, or a run cancelled
-# half way) leaves out the specs that passed there, at the same blob, and runs
-# the rest on as many shards as they need (the plan job,
-# scripts/ci-e2e-reuse.ts). A pass counts for a day from the run that really
-# ran the spec, and only with the same quarantine entries. The runs on main,
-# manual runs, PRs from forks and a PR with the `ci:e2e-all` label always run
-# every spec.
+# Every run runs every spec: the plan job (scripts/ci-e2e-reuse.ts) leaves
+# out specs that passed earlier only on a pull_request event, and this workflow
+# no longer runs on one.
 
 on:
+  # The heavy run (heavy.yml) calls it, with every other heavy suite: every
+  # spec, and on main the blame job when a shard fails.
+  workflow_call:
   # Manual runs on a branch, e.g. a stacked PR whose base is not main.
   workflow_dispatch:
-  pull_request:
-    branches:
-      - main
-    # `unlabeled`: removing `ci:e2e` cancels the PR's run (concurrency below).
-    types: [opened, synchronize, reopened, labeled, unlabeled]
-    paths:
-      - 'packages/inbox/**'
-      - 'apps/inbox/**'
-      - 'packages/server/inbox*'
-      - 'packages/server/ref-cards*'
-      - 'packages/shared/ref-cards*'
-      - 'packages/editor/**'
-      - 'packages/core/forge-ref*'
-      - 'packages/shared/inbox/**'
-      - 'packages/core/inbox*'
-      - 'packages/shared/config.ts'
-      - 'packages/shared/update-check.ts'
-      - 'packages/server/auto-update.ts'
-      - 'packages/server/html-assets.ts'
-      - 'packages/server/tailscale-serve.ts'
-      - 'packages/server/request-host-guard.ts'
-      - 'packages/server/index.ts'
-      - 'packages/server/annotate.ts'
-      - 'packages/shared/annotate*'
-      - 'packages/shared/draft.ts'
-      - 'packages/shared/review-draft.ts'
-      - 'packages/shared/doc-resolve.ts'
-      - 'packages/shared/tailscale.ts'
-      - 'packages/shared/html-assets.ts'
-      - 'packages/shared/html-assets-node.ts'
-      - 'packages/ui/**'
-      - 'packages/editor/**'
-      - 'packages/guide-viewer/**'
-      - 'packages/review-editor/**'
-      - 'packages/shared/repo-files.ts'
-      - 'packages/server/review*.ts'
-      - 'packages/server/guide/**'
-      - 'packages/core/guide*'
-      - 'apps/hook/server/index.ts'
-      - 'apps/hook/package.json'
-      - 'apps/hook/server/inbox*'
-      - 'build/**'
-      - 'packages/shared/packed-app.ts'
-      - 'build/pack-app.ts'
-      - 'apps/hook/vite.config.ts'
-      - 'apps/review/**'
-      - 'package.json'
-      - 'bun.lock'
-      - 'tests/e2e/**'
-      - 'tests/helpers/inbox-world.ts'
-      - 'tests/helpers/inbox-process.ts'
-      - 'tests/helpers/inbox-sweep.ts'
-      - 'tests/helpers/real-data-dir.ts'
-      - 'tests/helpers/hook-dist-stub.ts'
-      - 'tests/setup/sandbox-data-dir.ts'
-      - 'packages/shared/data-dir.ts'
-      - 'tests/helpers/pinned-phone.ts'
-      - 'scripts/inbox-sim.ts'
-      - 'scripts/inbox-large-store.ts'
-      - 'scripts/ci-e2e-shard.ts'
-      - 'scripts/ci-e2e-reuse.ts'
-      - 'apps/vscode-extension/src/guides/webview/**'
-      - 'apps/vscode-extension/src/guides/core/**'
-      - 'apps/vscode-extension/src/guides/webview-csp.ts'
-      - 'apps/vscode-extension/scripts/esbuild.config.ts'
-      - 'apps/vscode-extension/package.json'
-      - '.github/workflows/inbox-e2e.yml'
-  # Main is not run after every merge: every two hours, when its head moved
-  # (the head job), and a release dispatches it on main before the tag.
-  schedule:
-    - cron: "17 */2 * * *"
 
 permissions:
   contents: read
 
-# One run per PR: a newer push cancels the older run. Adding `ci:e2e` or
-# `ci:e2e-all` to a PR starts a run in the PR's group. Removing one of them,
-# when the PR has neither left, starts a run in the PR's group that skips every
-# job: it cancels the run in progress. Adding or removing any other label (or
-# removing one of the two while the other stays) starts a run that skips every
-# job; it gets a group of its own so it cannot cancel the real one. Scheduled
-# and manual runs each get a group of their own.
+# Each run (a heavy run's call or a manual run) has a group of its own.
 concurrency:
-  group: inbox-e2e-${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && (github.event.label.name != 'ci:e2e' && github.event.label.name != 'ci:e2e-all' || github.event.action == 'unlabeled' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all'))) && format('run-{0}', github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: inbox-e2e-run-${{ github.run_id }}
   cancel-in-progress: true
 
 jobs:
-  # A scheduled run only: has main's head had a full run yet (an earlier
-  # scheduled or manual run on it that ran its specs, or one still going)?
-  head:
-    name: Inbox window (has main's head had a full run?)
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      run: ${{ steps.head.outputs.run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-
-      - name: Look for a full run of main's head
-        id: head
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bun run scripts/ci-e2e-main.ts head
-
   # The apps are built once and shared with the shards; each shard compiles
   # the binary from them (a few seconds) with the flags release.yml uses.
   build:
     name: Inbox window (build the apps)
-    needs: [head]
-    # A scheduled run goes on unless the head job says main's head already had
-    # a full run (a failed lookup lets it go on); a manual run always; a PR only
-    # with `ci:e2e` or `ci:e2e-all`; on a label event only when one of those two
-    # was added, never when a label was removed.
-    if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.head.outputs.run != 'false' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.action == 'labeled' && (github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -230,9 +110,6 @@ jobs:
   # failure here gives a full run, never a red one.
   plan:
     name: Inbox window (plan the shards)
-    needs: [head]
-    # The build job's condition.
-    if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.head.outputs.run != 'false' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.action == 'labeled' && (github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -257,7 +134,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: bun run scripts/ci-e2e-reuse.ts plan
 
       - name: Keep the plan for the shards
@@ -299,17 +175,14 @@ jobs:
   inbox-window-e2e:
     name: Inbox window (Playwright against the compiled binary, ${{ matrix.shard }}/${{ needs.plan.outputs.count }})
     needs: [build, plan]
-    # Explicit: the head job is skipped on PRs and manual runs, and a skipped
-    # job further up the chain would skip this one by default.
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.result == 'success' }}
     # The repo variable E2E_RUNNER picks the machine for the shards (e.g. a
     # Namespace label); unset, they run on GitHub's own ubuntu-24.04. Setting
-    # it moves them without a PR, and deleting it moves them back. A PR from a
-    # fork stays on ubuntu-24.04 whatever it says: a self-hosted runner must
-    # never run a fork's code, and once a fork PR has the `ci:e2e` label, every
-    # later push from its author would run there unreviewed. A PR a bot opened
-    # (the PR author's account type is Bot) stays on ubuntu-24.04 too: its freshly
-    # bumped packages run their install scripts unreviewed.
+    # it moves them without a PR, and deleting it moves them back. Only a heavy
+    # run or a manual run (both need write access) uses it; the pull_request
+    # terms below (a fork or a bot's PR stays on ubuntu-24.04: a self-hosted
+    # runner must never run unreviewed code) apply only if a PR trigger is
+    # ever added back.
     runs-on: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.E2E_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     container:
@@ -542,21 +415,3 @@ jobs:
           path: .local/e2e-blame/blame.json
           if-no-files-found: warn
           retention-days: 30
-
-  # On a PR marked ready to merge (`ci:e2e`, `ci:e2e-all`). A skipped job
-  # counts as passed elsewhere, so this job passes only when every PR job above
-  # ran and succeeded. On a PR without the label it is skipped, never pending
-  # (main has no branch protection or required check, 2026-12-01).
-  full-ci:
-    name: Full CI (all green)
-    needs: [build, plan, inbox-window-e2e]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.action == 'labeled' && (github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all')) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Every job above succeeded
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-          jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null

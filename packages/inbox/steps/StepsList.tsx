@@ -8,7 +8,7 @@ import { useRef } from 'react';
 import type { InboxStepsWire } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { STEP_STATUS_WORDS, presenceClass, stepMeta, stepsAsOf, stepsCount, stepsListFolds, stepsListLabels, stepsName } from './model';
-import { StepGlyph, StepsPie } from './StepsMarks';
+import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 
 export function StepsList({ list, onWaiting, now }: { list: InboxStepsWire; onWaiting?: (() => void) | null; now?: Date }) {
   return (

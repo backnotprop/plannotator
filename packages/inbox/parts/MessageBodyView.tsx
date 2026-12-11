@@ -14,8 +14,9 @@ import { ReviewAnchorLine } from '../components/ReviewAnchorLine';
 import type { MessageActsRef } from './messageActs';
 import { farChangeMessage } from '../scheduled/farLinks';
 import { SwarmPlanSlot } from '../swarm/SwarmPlanCard';
+import { BroughtLine } from '../super/BroughtLine';
 import { planCardFor } from '../plan/PlanCard';
-import { hasPlanBlock } from '../plan/planModel';
+import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 import { skillReactionShownBody } from '@plannotator/core/inbox-folding';
 import { inboxPlanShownWords } from '@plannotator/core/inbox-actions';
 import type { SentComments } from '../thread/useSentReplies';
@@ -165,6 +166,8 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
             : undefined
         }
       />
+      {/* A super thread's event its agent brought to the person: one quiet line of why (super/BroughtLine.tsx). */}
+      {message.super_event && !d.only && <BroughtLine event={message.super_event} />}
     </DontAskCards>
   );
 }

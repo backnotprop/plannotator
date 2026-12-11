@@ -106,17 +106,56 @@ describe("a Claude reader starts as an ordinary launch, plus the two verdict com
       const extra = full ? { full_permissions: true, bypass_available: true } : {};
       expect(await w.host.start(w.launch("lch_plain", extra), { name: "Harbor", login: w.login })).toMatchObject({ ok: true });
       expect(await w.host.start(w.launch("lch_reader", extra), { name: "Harbor", login: w.login, superReader: true })).toMatchObject({ ok: true });
+      expect(await w.host.start(w.launch("lch_assistant", extra), { name: "Inbox assistant", login: w.login, superReader: "assistant" })).toMatchObject({ ok: true });
       const [plainArgv, readerArgv] = w.bgCalls();
       expect(readerArgv).toEqual(plainArgv!.map((arg) => arg.replace("lch_plain", "lch_reader")));
       const plain = w.settingsOf("lch_plain");
       const reader = w.settingsOf("lch_reader");
+      // A reader reads outside content: it gets only its two verdicts, never the Inbox assistant's command or notes.
       expect(reader.permissions.allow).toEqual([...plain.permissions.allow, ...CLAUDE_VERDICT_ALLOW]);
+      expect(JSON.stringify(reader.permissions)).not.toMatch(/inbox assistant|inbox call|router-workspace/);
+      // Nor does an ordinary launch get the assistant's lookups.
+      expect(JSON.stringify(plain.permissions)).not.toMatch(/inbox call/);
+      // The Inbox assistant's own run: its command, its two read-only lookups, and reading and editing its notes outside
+      // its scratch folder; no verdicts, and no other `inbox call` action.
+      const assistant = w.settingsOf("lch_assistant").permissions.allow;
+      expect(assistant).toEqual([
+        ...plain.permissions.allow,
+        "Bash(plannotator inbox assistant:*)",
+        "Bash(plannotator inbox call read_thread:*)",
+        "Bash(plannotator inbox call search:*)",
+        expect.stringMatching(/^Read\(\/\/.*\/inbox\/router-workspace\/\*\*\)$/),
+        expect.stringMatching(/^Edit\(\/\/.*\/inbox\/router-workspace\/\*\*\)$/),
+      ]);
       expect(reader.permissions.allow).toContain("Bash(git status)");
       expect(reader.enabledPlugins).toEqual({ "plannotator@plannotator": true });
       const { permissions: _p, ...readerRest } = withoutLaunchKeys(reader);
       const { permissions: _q, ...plainRest } = withoutLaunchKeys(plain);
       expect(readerRest).toEqual(plainRest);
       expect({ ...reader.permissions, allow: [] }).toEqual({ ...plain.permissions, allow: [] });
+    }
+  });
+
+  test("a scheduled watch's check is also allowed its app's tools and its own notes folder; no other launch is", async () => {
+    const w = world(true);
+    const notes = join(w.dataDir, "inbox", "super", "sth_watch1", "watch");
+    expect(await w.host.start(w.launch("lch_plain"), { name: "Harbor", login: w.login })).toMatchObject({ ok: true });
+    expect(await w.host.start(w.launch("lch_reader"), { name: "Harbor", login: w.login, superReader: true })).toMatchObject({ ok: true });
+    expect(await w.host.start(w.launch("lch_watch"), { name: "checkout-api incidents", login: w.login, superReader: { watch: notes } })).toMatchObject({ ok: true });
+    expect(await w.host.start(w.launch("lch_assistant"), { name: "Inbox assistant", login: w.login, superReader: "assistant" })).toMatchObject({ ok: true });
+    const plain = w.settingsOf("lch_plain").permissions.allow;
+    // Its notes sit outside the folder it runs in: read and edit them without a question, that one watch's folder only.
+    expect(w.settingsOf("lch_watch").permissions.allow).toEqual([
+      ...plain,
+      ...CLAUDE_VERDICT_ALLOW,
+      "Bash(plannotator inbox composio:*)",
+      `Read(/${notes}/**)`,
+      `Edit(/${notes}/**)`,
+    ]);
+    for (const id of ["lch_plain", "lch_reader", "lch_assistant"]) {
+      const allowed = JSON.stringify(w.settingsOf(id).permissions);
+      expect(allowed).not.toContain("inbox composio");
+      expect(allowed).not.toContain(`${join("inbox", "super")}`);
     }
   });
 

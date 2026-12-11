@@ -1,6 +1,25 @@
-/* A plan an agent proposes (plan/PlanCard.tsx): the Swarm plan's frame (swarm/swarmPlan.css: band, summary, foot), its
-   files as compact tiles, its numbered steps with their detail, and a foot that says what the person can do. No left
-   accents, no outlined rows, no inset wells: the tiles are the Inbox's file tiles, small. */
+/* A plan an agent proposes (PlanCardView.tsx): the plan cards' frame (PlanCardFrame.tsx: band, summary, foot; the
+   Inbox's Swarm plan draws in it too), its files as compact tiles, its numbered steps with their detail, and a foot that
+   says what the person can do. No left accents, no outlined rows, no inset wells: the tiles are the Inbox's file tiles,
+   small. The Inbox imports this sheet after its own; a host without the Inbox's sheet gets the last section too. */
+
+/* ── The frame ── */
+.ib-swarm-plan { container-type: inline-size; margin: 4px 0 2px; border-radius: 12px; overflow: hidden; background: var(--card);
+  box-shadow: 0 0 0 1px color-mix(in oklch, oklch(0.62 0.13 285) 30%, var(--border)); }
+/* Dark is the window's default; light is `:root.light` (ThemeProvider), or a light island's `.ib-lightscope.light`. */
+.ib-sp-band { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 2px; padding: 11px 16px;
+  background: linear-gradient(115deg, oklch(0.34 0.075 305), oklch(0.33 0.065 255) 38%, oklch(0.33 0.055 190) 68%, oklch(0.34 0.05 105));
+  color: oklch(0.91 0.06 290); }
+:root.light .ib-sp-band, .ib-lightscope.light .ib-sp-band {
+  background: linear-gradient(115deg, oklch(0.95 0.045 305), oklch(0.955 0.04 255) 38%, oklch(0.965 0.045 185) 68%, oklch(0.97 0.055 100));
+  color: oklch(0.32 0.15 285); }
+.ib-sp-mark { display: inline-flex; align-self: center; }
+.ib-sp-title { font-size: var(--ib-fs-15, 15px); font-weight: 650; white-space: nowrap; }
+.ib-sp-status { min-width: 0; font-size: var(--ib-fs-13, 13px); font-weight: 500; }
+.ib-sp-count { margin-left: auto; font-size: var(--ib-fs-13, 13px); white-space: nowrap; opacity: 0.8; }
+.ib-sp-sum { margin: 12px 16px 0; font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--foreground); }
+.ib-sp-foot { display: flex; justify-content: flex-end; padding: 6px 8px; border-top: 1px solid var(--border); }
+
 .ib-pc { margin: 4px 0 2px; }
 .ib-pc .ib-swarm-plan { margin: 0; }
 .ib-plan-card .ib-sp-status [data-plan-card-focus]:focus { outline: none; }
@@ -102,6 +121,39 @@
 .ib-pc-qo > svg { flex: none; color: oklch(0.5 0.14 285); }
 .ib-pc-qo-w { flex: 1 1 auto; min-width: 0; }
 
+/* ── Goal and key decisions (plan/PlanDecisions.tsx): the goal under the summary; the decisions folded into one line
+   where the steps begin, opened in the steps' own grid; no icons, no badges, one left edge ── */
+.ib-pd-goal { margin: 4px 16px 0; font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-pd-k { font-weight: 500; color: var(--foreground); }
+.ib-pd-head { margin: 0; padding: 0; list-style: none; }
+.ib-pd-head::before, .ib-pd-head::marker, .ib-pd-row::before, .ib-pd-not::before { content: none; }
+.ib-pd-head-b { display: flex; align-items: center; width: 100%; min-height: 28px; margin: 0; padding: 0; border: 0; background: none; font: inherit;
+  font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--muted-foreground); text-align: left; cursor: pointer; }
+.ib-pd-head-w { flex: 1 1 auto; min-width: 0; }
+.ib-pd-head-c { display: inline-flex; align-items: center; gap: 4px; margin: 0 -6px 0 8px; padding: 3px 6px; border-radius: 6px; }
+@media (hover: hover) { .ib-pd-head-b:hover { color: var(--foreground); } .ib-pd-head-b:hover .ib-pd-head-c { background: color-mix(in oklch, var(--muted) 60%, transparent); } }
+.pn-inbox .ib-pd-head-b:focus-visible, .pn-inbox .ib-pd-use:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+/* At rest the line and the first phase caption read as one quiet group. */
+.ib-pd-head + .ib-pc-cap { margin-top: 8px; }
+.ib-pd-row[data-plan-step-open="false"] .ib-pc-body { cursor: pointer; }
+.ib-pd-line { font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--foreground); overflow-wrap: anywhere; }
+.ib-pd-row[data-plan-step-open="false"] .ib-pd-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-pd-topic { color: var(--muted-foreground); }
+.ib-pd-pick { font-weight: 600; }
+.ib-pd-changed { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: oklch(0.5 0.14 285); white-space: nowrap; }
+:root:not(.light) .ib-pd-changed, :root:not(.light) .ib-pd-use { color: oklch(0.78 0.1 285); }
+.ib-pd-detail.ib-pc-detail > :where(:not(:first-child)) { margin-top: 4px; }
+.ib-pd-use { margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: oklch(0.5 0.14 285); cursor: pointer; white-space: nowrap; }
+@media (hover: hover) { .ib-pd-use:hover { text-decoration: underline; text-underline-offset: 3px; } }
+.ib-pd-not-w { font-size: var(--ib-fs-14, 14px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-pd-text { margin-top: 8px; margin-bottom: 0; }
+/* The plan's own words before step 1 (no goal, no decision): under the goal, on its left edge, in its muted look. */
+.ib-pd-intro { margin: 6px 16px 0; }
+.ib-pd-intro [data-rich-list-level] > span:last-child { color: inherit; }
+/* The foot's line with comments and switches: each its own mark and words, wrapping as one line. */
+.ib-pc-where { flex-wrap: wrap; column-gap: 14px; row-gap: 2px; }
+.ib-pc-where-i { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+
 /* A tile's comment count: its own span, so a narrow card can show it alone. */
 .ib-pc-fc { color: var(--foreground); }
 
@@ -115,3 +167,32 @@
   .ib-pc-foot > .ib-pc-where { flex-basis: 100%; margin-bottom: 2px; }
   .ib-pc-foot > .ib-btn:first-of-type { margin-left: auto; }
 }
+
+/* ── Outside the Inbox (no `.pn-inbox` around the card): what the Inbox's own sheet gives the card there ── */
+:is(.ib-pc, .ib-pc-fold):not(.pn-inbox *) {
+  --ib-st-mut: color-mix(in oklch, var(--muted-foreground) 88%, var(--card));
+  --ib-st-ring: color-mix(in oklch, var(--muted-foreground) 70%, var(--card));
+  --ib-st-amber: color-mix(in oklab, var(--warning) 80%, var(--foreground));
+}
+:is(.ib-pc, .ib-pc-fold):not(.pn-inbox *) svg.ib-ic { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+:is(.ib-pc, .ib-pc-fold):not(.pn-inbox *) .ib-sp-mark { width: 16px; flex: none; justify-content: center; margin-top: 2px; color: var(--muted-foreground); }
+.ib-pc:not(.pn-inbox *) .ib-btn { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--card); color: var(--foreground); font: inherit; font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.ib-pc:not(.pn-inbox *) .ib-btn.ib-pri { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.ib-pc:not(.pn-inbox *) .ib-btn.ib-ghost { border-color: transparent; background: transparent; color: var(--muted-foreground); }
+@media (hover: hover) { .ib-pc:not(.pn-inbox *) .ib-btn.ib-ghost:hover:not(:disabled) { color: var(--foreground); } }
+.ib-pc:not(.pn-inbox *) .ib-btn:disabled { opacity: 0.5; cursor: default; }
+.ib-pc:not(.pn-inbox *) .ib-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ib-pc:not(.pn-inbox *) :is(.ib-pc-tog, .ib-pc-all, .ib-pc-back, .ib-pc-file, .ib-pd-head-b, .ib-pd-use, .ib-btn):focus-visible,
+.ib-pc-fold:not(.pn-inbox *):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-pc:not(.pn-inbox *) .ib-pc-md [data-print-region="article"] > .mt-4:first-child { margin-top: 0; }
+/* The rendered paragraph carries its own 15px class: take the detail's size. */
+.ib-pc:not(.pn-inbox *) .ib-pc-detail p { font-size: inherit; }
+:where(.ib-pc:not(.pn-inbox *)) .ib-stg { display: block; flex: none; overflow: visible; }
+.ib-pc:not(.pn-inbox *) :is(.ib-stg circle, .ib-stg path) { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ib-pc:not(.pn-inbox *) .ib-stg-done path { stroke: var(--ib-st-mut); stroke-width: 1.6; }
+.ib-pc:not(.pn-inbox *) .ib-stg-wait circle { stroke: var(--ib-st-amber); }
+.ib-pc:not(.pn-inbox *) .ib-stg-wait path { stroke: var(--ib-st-amber); stroke-width: 1.4; }
+.ib-pc:not(.pn-inbox *) .ib-stg-drop path { stroke: var(--ib-st-ring); stroke-width: 1.4; }
+.ib-pc:not(.pn-inbox *) .ib-stpie .o { fill: none; stroke: color-mix(in oklch, var(--foreground) 30%, transparent); stroke-width: 1.3; }
+.ib-pc:not(.pn-inbox *) .ib-stpie .w { fill: color-mix(in oklch, var(--foreground) 55%, transparent); }

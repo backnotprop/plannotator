@@ -189,6 +189,22 @@ function hexOf(bytes: Uint8Array): string {
   return out
 }
 
+/** Folders seen there (the data dir and its own folders are not removed while the mod runs). */
+const foldersThere = new Set<string>()
+/**
+ * The cwd for one of the mod's own scripts that needs none of its own: `folder` once it exists, else none (the engine's
+ * default, the session's working folder). Never left to that folder when another is known: the agent may have `cd`'d
+ * into a worktree that was removed since, and a process cannot start in a folder that is gone.
+ */
+async function cwdIn($: Engine, folder: string | null): Promise<{ cwd?: string }> {
+  if (!folder) return {}
+  if (!foldersThere.has(folder)) {
+    if (!(await Promise.resolve($.fs.exists(folder)).catch(() => false))) return {}
+    foldersThere.add(folder)
+  }
+  return { cwd: folder }
+}
+
 /** Debug lines waiting to be appended; at most this many are kept while an append runs. */
 const DEBUG_PENDING_MAX = 500
 let debugPending: { at: string; text: string }[] = []
@@ -201,10 +217,10 @@ let debugTag: string | null = null
  * when the answers differ or there is none (Git Bash).
  */
 let debugPid: Promise<string> | null = null
-function debugPidOf($: Engine): Promise<string> {
+function debugPidOf($: Engine, folder: string | null): Promise<string> {
   debugPid ??= (async () => {
     const ask = async () => {
-      const result = await $.process.run(hostPidArgv(), { timeoutMs: 5_000 }).catch(() => null)
+      const result = await $.process.run(hostPidArgv(), { ...(await cwdIn($, folder)), timeoutMs: 5_000 }).catch(() => null)
       const text = result && result.exitCode === 0 ? String(result.stdout).trim() : ''
       return /^\d+$/.test(text) && text !== '1' ? text : null
     }
@@ -274,13 +290,14 @@ async function readContextPercent($: Engine): Promise<number | null> {
   return typeof percent === 'number' && Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : null
 }
 
-/** Every closure over `$` the logic uses. `debugPath` set: lines go to that file. */
-function hostOf($: Engine, debugPath: string | null): Host {
+/** Every closure over `$` the logic uses. `debugPath` set: lines go to that file. `dataDir`: the cwd of its waits. */
+function hostOf($: Engine, debugPath: string | null, dataDir: string | null = null): Host {
+  const debugFolder = debugPath ? debugPath.replace(/[\\/][^\\/]*$/, '') : null
   return {
     now: () => $.clock.now(),
     sleep: (ms, signal) => $.clock.sleep(ms, signal ? { signal } : undefined),
     waitForAny: async (paths, timeoutMs) => {
-      await $.process.run(waitArgv(paths, timeoutMs), { timeoutMs: timeoutMs + 5_000 }).catch(() => undefined)
+      await $.process.run(waitArgv(paths, timeoutMs), { ...(await cwdIn($, dataDir)), timeoutMs: timeoutMs + 5_000 }).catch(() => undefined)
     },
     every: (ms, fn) => $.clock.every(ms, fn),
     run: (argv, init) => $.process.run(argv, init),
@@ -354,11 +371,12 @@ function hostOf($: Engine, debugPath: string | null): Host {
       debugAppending = true
       void (async () => {
         try {
-          const tag = `[${debugTag} pid ${await debugPidOf($).catch(() => '?')}]`
+          const tag = `[${debugTag} pid ${await debugPidOf($, debugFolder).catch(() => '?')}]`
           while (debugPending.length > 0) {
             const batch = debugPending.map(({ at, text }) => `${at} ${tag} ${text}`)
             debugPending = []
-            await $.process.run(debugAppendArgv(debugPath), { stdin: `${batch.join('\n')}\n`, timeoutMs: 5_000 }).catch(() => undefined)
+            const cwd = await cwdIn($, debugFolder)
+            await $.process.run(debugAppendArgv(debugPath), { ...cwd, stdin: `${batch.join('\n')}\n`, timeoutMs: 5_000 }).catch(() => undefined)
           }
         } finally {
           debugAppending = false
@@ -764,7 +782,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
     await $.env.set('PLANNOTATOR_SESSION_TAG', settings.t3Thread ? `t3:${settings.t3Thread}` : `claude-code:${sessionId}`)
     // The switch's marker follows the session id (`/clear`, a resume): a binary honors a marked `0` only in its session's hook.
     if (settings.planSwitch === 'set') await Promise.resolve($.env.set('PLANNOTATOR_PLAN_REVIEW_SET_BY', `claude-code:${sessionId}`)).catch(() => undefined)
-    const host = hostOf($, settings.debugPath)
+    const host = hostOf($, settings.debugPath, settings.dataDir)
     // Auto reload off (`autoReload`): a host that cannot run the reload never reloads itself.
     if (!settings.autoReload) delete host.runReload
     const title = sessionTitleOf($, host, String(sessionId))
@@ -1024,11 +1042,11 @@ async function pickShellOf($: Engine, dataDir: string): Promise<ModShell | null>
       writePin: async (shell) => {
         if (!(await $.fs.exists(sessionDir))) {
           useShell(shell)
-          await $.process.run(privateDirArgv(sessionDir), { timeoutMs: 5_000 })
+          await $.process.run(privateDirArgv(sessionDir), { ...(await cwdIn($, dataDir)), timeoutMs: 5_000 })
         }
         await $.fs.write(pinPath, `${shell.name}\n`)
       },
-      run: (argv) => $.process.run(argv, { timeoutMs: 5_000 }),
+      run: async (argv) => $.process.run(argv, { ...(await cwdIn($, dataDir)), timeoutMs: 5_000 }),
     },
   )
 }
@@ -1215,7 +1233,7 @@ async function registerTool($: Engine): Promise<void> {
  * with the mod (the first call starts the Inbox).
  */
 async function registerInboxTool($: Engine, settings: Allowed): Promise<void> {
-  const host = hostOf($, settings.debugPath)
+  const host = hostOf($, settings.debugPath, settings.dataDir)
   // The reminder speaks only for an Inbox that has run here; the tool is there either way.
   inboxRanHere = await host.exists(inboxRegistryPathOf(settings.dataDir)).catch(() => false)
   const tools = await discoverInboxTools(host, settings.dataDir).catch(() => INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool })))

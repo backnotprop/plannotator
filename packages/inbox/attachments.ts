@@ -29,6 +29,7 @@ import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExpo
 import { agentWhenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
 import type { PrototypeNames } from './prototypes';
+import { planDecisionCommentLine } from '@plannotator/ui/components/plan-card/planDecisionsModel';
 
 /** Plannotator's blocks for a file: one diagram block for a diagram source, one code block for code, the markdown pipeline for text, none for HTML or a binary kind. */
 export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: string, name: string): Block[] {
@@ -893,7 +894,8 @@ export function messageFeedback(
       out += `## ${messageFeedbackLabel({ message_id: id, message: { at: entry.at } })}\n\n`;
       out += `I've reviewed this message and have ${list.length} piece${list.length === 1 ? '' : 's'} of feedback:\n\n`;
       list.forEach((annotation, index) => {
-        out += messageCommentEntry(annotation, index + 1, { question: body === undefined ? null : questionCommentLine(annotation, body) });
+        // A comment on a plan's key decision names the decision, as one in a question names the question.
+        out += messageCommentEntry(annotation, index + 1, { question: body === undefined ? null : (questionCommentLine(annotation, body) ?? planDecisionCommentLine(annotation, body)) });
       });
     }
     sections.push(`${out}---`);

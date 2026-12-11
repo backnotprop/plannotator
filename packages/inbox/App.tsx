@@ -115,7 +115,7 @@ import { UsagePeek } from './components/Usage';
 import { ActivityChart } from './components/ActivityChart';
 import { AccountsProvider, useAccounts } from './useAccounts';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
-import { SidebarShell } from './shell/SidebarShell';
+import { SidebarShell } from './shell/sidebar';
 import { InboxList } from './components/InboxList';
 import { useTidy } from './components/Tidy';
 import { openPaneUnsaved } from './components/AttachmentPane';
@@ -155,7 +155,7 @@ import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
 import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { PlansRoute, usePlansOn } from './plans/PlansPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
-import { isFirstRun, SuperDialogHost, useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
+import { isFirstRun, QuietPane, SuperDialogHost, useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
 import { SettingsPage } from './components/Settings';
 import { createStepsBus } from './steps/useThreadSteps';
@@ -3510,7 +3510,7 @@ function Inbox() {
   const scheduledOn = useScheduledOn(settings, settingsReadFailed);
   const plansOn = usePlansOn(settings, showToast);
   const gridOn = useGridOn(settings, refreshList);
-  useExperimentalSwitches(settings);
+  const { quietOpen } = useExperimentalSwitches(settings); // A super thread's quiet entry open in the pane (super/QuietPane.tsx).
   const projects = latest?.projects ?? [];
   /**
    * This Inbox's own projects, not a linked machine's: Settings → Activity reads its own store, and the Board's cards
@@ -5264,7 +5264,7 @@ function Inbox() {
           hideAway={hideAway}
           onHideAway={setHideAway}
           // A stacked thread covers the list, which keeps its own width (and scroll) under it.
-          narrow={(route.thread !== null || panelView) && !stack.thread}
+          narrow={(route.thread !== null || panelView || quietOpen) && !stack.thread}
           onHide={route.thread !== null && !stack.thread ? () => setThreadFull(true) : undefined}
           threadPanel={phone ? undefined : { on: threadPanelOn, onChange: setThreadPanelOn }}
           onCustomizeRows={() => go({ page: 'settings', project: null, thread: null, section: 'rows' })}
@@ -5360,11 +5360,11 @@ function Inbox() {
           }
         />
         )}
-        {panelView && !route.thread && (
+        {(panelView || quietOpen) && !route.thread && (quietOpen ? <QuietPane /> : (
           <div className="ib-pane ib-pempty" data-thread-panel-empty="">
             <EmptyThreadPanel onOpen={(thread_id) => openRow({ thread_id })} />
           </div>
-        )}
+        ))}
         <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
             route, routeRef, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
             phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,

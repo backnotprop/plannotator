@@ -216,10 +216,12 @@ import { handleCodeNavResolve, handleCodeNavHover, extractChangedFiles } from ".
 import { readRepoFile, repoFileErrorBody, REPO_FILE_ERROR_STATUS } from "@plannotator/shared/repo-file";
 import { readRepoWorkingTreeFile } from "@plannotator/shared/repo-files-node";
 import { decodeBunText } from "./git";
-import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill } from "./review-skill-loader";
+import { describeEnableSkillError, resolveRequestedReviewProfile, listAllSkills, listReviewProfiles, enableReviewSkill, repoKeyOf } from "./review-skill-loader";
+import { decodeSkillId, NO_REVIEW_SUBJECT, type ReviewSubject } from "@plannotator/shared/skill-sources";
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
 import {
   BUILTIN_DEFAULT_PROFILE,
+  profileHasCustomSection,
   type ReviewProfilesResponse,
 } from "@plannotator/shared/review-profiles";
 
@@ -272,6 +274,8 @@ export interface ReviewServerOptions {
   gitRef: string;
   /** Error message if git diff failed */
   error?: string;
+  /** `--patch-file` only: the directory the review was started from, scoping its durable viewed marks. */
+  patchCwd?: string;
   /** The caller's `--title` (#2289): the whole tab title, in place of `<repo> · Code Review`. Absent: unchanged. */
   title?: string;
   /** HTML content to serve for the UI */
@@ -808,7 +812,7 @@ export async function startReviewServer(
     fileIdentities: currentFileIdentities,
     diffType: currentDiffType,
     base: currentBase,
-    cwd: gitContext ? gitContext.cwd ?? process.cwd() : undefined,
+    cwd: gitContext ? gitContext.cwd ?? process.cwd() : options.patchCwd,
     vcsType: sessionVcsType,
     prUrl: prMetadata?.url,
     prScope: currentPRDiffScope,
@@ -1156,6 +1160,13 @@ export async function startReviewServer(
     if (workspace) return workspace.root;
     return resolveVcsCwd(currentDiffType as DiffType, gitContext?.cwd) ?? gitContext?.cwd ?? undefined;
   };
+  const skillSubject = (): ReviewSubject => {
+    if (isPRMode || isStaticPatchMode || workspace || !gitContext) return NO_REVIEW_SUBJECT;
+    const tree = resolveVcsCwd(currentDiffType as DiffType, gitContext.cwd);
+    if (!tree) return NO_REVIEW_SUBJECT;
+    const repo = tree === gitContext.cwd ? gitContext.root ?? tree : tree;
+    return { kind: "local", repo, key: repoKeyOf(repo) };
+  };
   const resolveAgentCwd = (): string => {
     if (workspace) return workspace.root;
     if (options.worktreePool && prMetadata) {
@@ -1440,7 +1451,7 @@ export async function startReviewServer(
       // non-default id (renamed/removed skill, stale cookie, malformed request)
       // never silently downgrades to the default — explicit selection is
       // authoritative at this boundary.
-      const reviewProfile = resolveRequestedReviewProfile(requestedProfileId);
+      const reviewProfile = resolveRequestedReviewProfile(requestedProfileId, skillSubject());
 
       // Agents run inside the PR checkout — wait out the background warmup so
       // the spawn-time getCwd() below resolves to a path that exists.
@@ -1681,7 +1692,7 @@ export async function startReviewServer(
       // A custom review skill carries its own instructions and becomes the whole
       // prompt; strip the default framing prose from the user message so only the
       // git/PR context remains. The default review keeps today's message verbatim.
-      const isCustomReview = reviewProfile.source === "user";
+      const isCustomReview = profileHasCustomSection(reviewProfile);
       const userMessage = workspacePrompt
         ? buildAgentReviewUserMessageForTarget({
             kind: "workspace",
@@ -4236,50 +4247,32 @@ export async function startReviewServer(
           if (url.pathname === "/api/agents/review-profiles" && req.method === "GET") {
             // Catalog only — directory listing, no SKILL.md bodies read here.
             // Bodies are read at launch, for the one selected skill.
-            const body: ReviewProfilesResponse = {
-              profiles: [
-                {
-                  id: BUILTIN_DEFAULT_PROFILE.id,
-                  label: BUILTIN_DEFAULT_PROFILE.label,
-                  source: BUILTIN_DEFAULT_PROFILE.source,
-                  default: BUILTIN_DEFAULT_PROFILE.default,
-                },
-                ...discoverCuratedSkills().map((s) => ({
-                  id: `skill:${s.name}`,
-                  label: s.name,
-                  source: "user" as const,
-                  sourcePath: s.sourcePath,
-                })),
-              ],
-            };
+            const body: ReviewProfilesResponse = { profiles: listReviewProfiles(skillSubject()) };
             return Response.json(body);
           }
 
           // API: All discovered skills, for the "add a review" picker. Each is
           // flagged with whether it is already enabled as a review.
           if (url.pathname === "/api/agents/skills" && req.method === "GET") {
-            return Response.json({ skills: listAllSkills() });
+            return Response.json({ skills: listAllSkills(skillSubject()) });
           }
 
           // API: Enable a skill as a review (curation write to review-skills.json).
           if (url.pathname === "/api/agents/review-skills" && req.method === "POST") {
-            let name: unknown;
+            let id: unknown;
             try {
-              ({ name } = (await req.json()) as { name?: unknown });
+              ({ id } = (await req.json()) as { id?: unknown });
             } catch {
               return Response.json({ error: "Invalid JSON" }, { status: 400 });
             }
-            if (typeof name !== "string" || name.length === 0) {
-              return Response.json({ error: "`name` is required." }, { status: 400 });
+            const decoded = typeof id === "string" ? decodeSkillId(id) : null;
+            if (!decoded?.ok) {
+              return Response.json({ error: "`id` must be a skill id from /api/agents/skills." }, { status: 400 });
             }
-            try {
-              return Response.json(enableReviewSkill(name));
-            } catch (err) {
-              return Response.json(
-                { error: err instanceof Error ? err.message : "Could not enable review." },
-                { status: 400 },
-              );
-            }
+            const result = enableReviewSkill(decoded.id, skillSubject());
+            return result.ok
+              ? Response.json({ enabled: result.enabled })
+              : Response.json({ error: describeEnableSkillError(result.error) }, { status: 400 });
           }
 
           // API: Guided Review standing instructions (#1265) — server-owned,

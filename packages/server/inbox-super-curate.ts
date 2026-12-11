@@ -135,6 +135,11 @@ export interface SuperCurateLauncher {
     curator: Extract<InboxSuperCurator, { kind: "launch" }>;
     promptText: string;
     command: InboxReplyCommand;
+    /**
+     * A scheduled watch's check (inbox-super-watch.ts), with its notes folder: its host may also pre-allow
+     * `plannotator inbox composio` and reading and editing that folder.
+     */
+    watch?: string;
   }): Promise<SuperCurateLaunchStartResult>;
   stopEphemeral?(launchId: string): Promise<void> | void;
 }
@@ -912,6 +917,18 @@ export function createSuperCurator(deps: SuperCurateDeps) {
     return { ok: true };
   };
 
+  /**
+   * The waiting events held back by the hourly cap alone (`counts.capped`, the window's "N events wait for …"): not
+   * the ones about to go with the next batch. 0 while "Read them now" lifted the cap, or with no cap (production).
+   */
+  const capped = (superThreadId: string): number => {
+    const waiting = ledger.getWaitingCurate(superThreadId).length;
+    if (waiting === 0 || (capBypassUntilMs.get(superThreadId) ?? 0) > now()) return 0;
+    const cutoff = now() - SUPER_CURATE_HOUR_MS;
+    const used = ledger.getCuratedHourMs(superThreadId).filter((ts) => ts > cutoff).length;
+    return Math.max(0, waiting - Math.max(0, maxPerHour - used));
+  };
+
   /** Periodic tick: sweep 10-min fail-safe timeouts and drain any waiting queues as hourly slots free up. */
   const tick = async (): Promise<void> => {
     if (!deps.on()) return;
@@ -955,6 +972,7 @@ export function createSuperCurator(deps: SuperCurateDeps) {
     applyVerdict,
     promoteQuiet,
     readNow,
+    capped,
     tick,
     clearSuper,
     stop,

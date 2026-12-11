@@ -40,6 +40,12 @@ interface PlanDiffViewerProps {
   mode?: EditorMode;
   onOpenVscodeDiff?: (baseVersion: number) => Promise<{ ok?: boolean; error?: string }>;
   /**
+   * The folder file this diff belongs to, as the page names it to
+   * /api/plan/version. The default VS Code action sends it as `path` so the
+   * annotate server opens that file's versions. Absent: the session's own file.
+   */
+  vscodeDiffPath?: string | null;
+  /**
    * Grow the diff card to the full height the parent gives it, like Viewer's
    * `fillHeight`, so a short diff's card still runs to the bottom of the view.
    * Default false: the card sizes to its content.
@@ -54,14 +60,15 @@ interface PlanDiffViewerProps {
 }
 
 const defaultOpenVscodeDiff = async (
-  baseVersion: number
+  baseVersion: number,
+  path?: string | null
 ): Promise<{ ok?: boolean; error?: string }> => {
   try {
     const res = await fetch("/api/plan/vscode-diff", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       // The stale-tab guard (a no-op for a host that never adopted a session).
-      body: JSON.stringify(withServerSession({ baseVersion })),
+      body: JSON.stringify(withServerSession(path ? { baseVersion, path } : { baseVersion })),
     });
     if (await noteServerSessionMismatch(res)) {
       return { error: "This review was replaced. Reload the page." };
@@ -92,6 +99,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
   selectedAnnotationId,
   mode,
   onOpenVscodeDiff,
+  vscodeDiffPath,
   fillHeight = false,
   codeDocument,
 }) => {
@@ -106,7 +114,9 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
     setVscodeDiffLoading(true);
     setVscodeDiffError(null);
     try {
-      const result = await (onOpenVscodeDiff ?? defaultOpenVscodeDiff)(baseVersion);
+      const result = onOpenVscodeDiff
+        ? await onOpenVscodeDiff(baseVersion)
+        : await defaultOpenVscodeDiff(baseVersion, vscodeDiffPath);
       if (result.error) {
         setVscodeDiffError(result.error);
       }

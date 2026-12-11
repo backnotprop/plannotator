@@ -12,13 +12,15 @@
 import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { useEndedSessions } from '../components/ReplyRoute';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
-import { planCommentPlaces, planFiles } from './planModel';
+import { planCommentPlaces, planFiles } from '@plannotator/ui/components/plan-card/planModel';
+import { planPressWord } from '@plannotator/ui/components/plan-card/planDecisionsModel';
+import { planMarkNow } from './planSwitches';
 import { isInboxNote, type InboxAnnotationRecord, type InboxAttachmentState, type InboxMessageWire, type InboxStepsWire } from '@plannotator/core/inbox-types';
 import { sameSession, type SendTarget } from '../sendTargets';
 import { usePlanShare, type PlanSendMark } from './planShare';
 
 export { usePlanWaiting, PlanWaitingChip } from './PlanWaiting';
-export { planHoldsFiles } from './planModel';
+export { planHoldsFiles } from '@plannotator/ui/components/plan-card/planModel';
 export type { PlanSendMark } from './planShare';
 
 export interface PlanThreadInput {
@@ -123,8 +125,8 @@ export function usePlanThread(input: PlanThreadInput): PlanThread {
     steps: input.steps,
     openId: input.openId,
     open: input.open,
-    start: (id) => input.send({ message_id: id, outcome: 'start' }),
-    sendWith: (id, outcome) => input.send({ message_id: id, outcome }),
+    start: (id, decisions) => input.send({ message_id: id, outcome: 'start', ...(decisions?.length ? { decisions } : {}) }),
+    sendWith: (id, outcome, decisions) => input.send({ message_id: id, outcome, ...(decisions?.length ? { decisions } : {}) }),
     change: (message) => {
       held.current = undefined;
       input.change(message);
@@ -155,7 +157,8 @@ export function usePlanThread(input: PlanThreadInput): PlanThread {
       if (options.plan && !options.endedChecked && !(again && kept?.via === 'list')) pressed();
       if (options.plan) return options.plan;
       const mark = options.routed ? (kept?.via === 'route' && kept.thread === thread.thread_id ? kept.mark : undefined) : nextOf(kept);
-      return mark && inboxPlanStates(thread.messages, isInboxNote).get(mark.message_id)?.state === 'open' ? mark : undefined;
+      // A held press goes with the card's switches as they are now, not as they were when its list opened.
+      return mark && inboxPlanStates(thread.messages, isInboxNote).get(mark.message_id)?.state === 'open' ? planMarkNow(mark) : undefined;
     },
     hold: (mark, via) => {
       held.current = mark ? { thread: thread.thread_id, mark, via, box: input.box(), picked: input.picked } : undefined;
@@ -171,19 +174,19 @@ export function usePlanThread(input: PlanThreadInput): PlanThread {
       await new Promise((resolve) => setTimeout(resolve, 0));
       return found;
     },
-    sendWord: pending ? planSendWord(pending, thread.messages, input.files, input.records) : undefined,
+    sendWord: pending ? planSendWord(planMarkNow(pending), thread.messages, input.files, input.records) : undefined,
   };
 }
 
-/** The label of the card's button that made the press: "Start", "Start anyway", "Send back 2 comments". */
+/** The label of the card's button that made the press: "Start", "Start anyway", "Send back 2 comments", "Start with 1 change". */
 function planSendWord(mark: PlanSendMark, messages: readonly InboxMessageWire[], files: readonly InboxAttachmentState[], records: readonly InboxAnnotationRecord[]): string {
-  if (mark.outcome === 'start') return 'Start';
-  if (mark.outcome === 'start_anyway') return 'Start anyway';
+  const changes = mark.decisions?.length ?? 0;
+  if (mark.outcome !== 'send_back') return planPressWord(mark.outcome, 0, changes);
   const message = messages.find((m) => m.id === mark.message_id);
   const plan = message ? parseInboxPlanBlock(message.body) : null;
   const own = plan ? planFiles(plan, files.filter((f) => f.message_id === mark.message_id)).files : [];
   const total = plan ? planCommentPlaces({ messageId: mark.message_id, plan, fileIds: own.map((f) => f.id), records }).total : 0;
-  return `Send back ${total} ${total === 1 ? 'comment' : 'comments'}`;
+  return planPressWord('send_back', total, changes);
 }
 
 /** The plan message a Send's answer names, or null. */

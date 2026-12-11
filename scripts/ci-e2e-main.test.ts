@@ -9,21 +9,26 @@
  * blames a merge for a flaky spec, or guesses past a commit it could not build.
  */
 import { describe, expect, test } from 'bun:test';
-import { BUILD_JOB, blameOf, failedSpecs, findCulprits, headCovered, lastGreen, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
+import { HEAVY_GATE } from './ci-heavy';
+import { BUILD_JOB, SHARD_JOB, blameOf, failedSpecs, findCulprits, headCovered, lastGreen, prOfSubject, type Job, type ProbeResult, type Run } from './ci-e2e-main';
 import { repoRoot } from './ci-e2e-shard';
 
 const run = (id: number, sha: string, over: Partial<Run> = {}): Run => ({ id, event: 'schedule', head_branch: 'main', head_sha: sha, status: 'completed', conclusion: 'success', ...over });
-const ran: Job[] = [{ name: BUILD_JOB, status: 'completed', conclusion: 'success' }];
-const skipped: Job[] = [{ name: BUILD_JOB, status: 'completed', conclusion: 'skipped' }];
+/** The jobs of a heavy run, named as the jobs API names a called workflow's (`<caller job> / <job>`). */
+const e2e = (name: string, conclusion: string): Job => ({ name: `Inbox window e2e / ${name}`, status: 'completed', conclusion });
+const shards = (conclusion: string, ...more: string[]) => [conclusion, ...more].map((c, i) => e2e(`${SHARD_JOB}${i + 1}/16)`, c));
+const ran: Job[] = [e2e(BUILD_JOB, 'success'), ...shards('success', 'success')];
+const skipped: Job[] = [e2e(BUILD_JOB, 'skipped')];
 
 describe("the head check of a scheduled run", () => {
-  test("goes on when main's head had no run that ran its specs, and skips when it had", () => {
-    const jobs: Record<number, Job[]> = { 10: skipped, 11: ran };
+  test("goes on when main's head had no green or running heavy run, and skips when it had", () => {
+    const gate = (conclusion: string): Job => ({ name: HEAVY_GATE, status: 'completed', conclusion });
+    const jobs: Record<number, Job[]> = { 10: [...skipped, gate('skipped')], 11: [...ran, gate('success')], 15: [...ran, gate('failure')] };
     const jobsOf = (id: number) => jobs[id] ?? [];
-    // A run that skipped its specs, a cancelled one and a PR run do not count.
-    const runs = [run(10, 'A'), run(12, 'A', { conclusion: 'cancelled' }), run(13, 'A', { event: 'pull_request', head_branch: 'feat' })];
+    // A run that skipped, a cancelled one, a PR run and a red one do not count: a red head is tried again.
+    const runs = [run(10, 'A'), run(12, 'A', { conclusion: 'cancelled' }), run(13, 'A', { event: 'pull_request', head_branch: 'feat' }), run(15, 'A', { conclusion: 'failure' })];
     expect(headCovered(runs, 'A', 99, jobsOf)).toBeNull();
-    // A manual run that ran them (a release's) counts; so does one still going.
+    // A manual run that passed (a release's) counts; so does one still going.
     expect(headCovered([...runs, run(11, 'A', { event: 'workflow_dispatch' })], 'A', 99, jobsOf)?.id).toBe(11);
     expect(headCovered([run(14, 'A', { status: 'in_progress', conclusion: null })], 'A', 99, jobsOf)?.id).toBe(14);
     // Not itself, and not another commit's run.
@@ -42,8 +47,25 @@ describe('the green run a blame starts from', () => {
       run(6, 'C'), // green, but it skipped its specs
       run(5, 'B', { event: 'workflow_dispatch' }),
     ];
-    expect(lastGreen(runs, 9, jobsOf, (sha) => sha !== 'X')?.id).toBe(5);
+    // Run 7 failed and its specs did not pass: with no shard job it is not green either.
+    expect(lastGreen(runs, 9, (id) => (id === 7 ? [e2e(BUILD_JOB, 'success'), ...shards('success', 'failure')] : jobsOf(id)), (sha) => sha !== 'X')?.id).toBe(5);
     expect(lastGreen(runs, 5, jobsOf, () => true)).toBeNull();
+  });
+
+  test('a heavy run whose browser suite passed counts, whatever another suite did; one whose specs did not all pass does not', () => {
+    // Run 7 is red because ZAP DAST failed; its e2e build and every shard passed.
+    const runs = [run(9, 'R', { conclusion: 'failure' }), run(7, 'D', { conclusion: 'failure' }), run(5, 'B')];
+    const jobs: Record<number, Job[]> = {
+      7: [...ran, { name: 'ZAP DAST / Passive baseline', status: 'completed', conclusion: 'failure' }],
+      5: ran,
+    };
+    expect(lastGreen(runs, 9, (id) => jobs[id] ?? [], () => true)?.id).toBe(7);
+    // A failed or skipped shard, or a run with no shard at all, is not a green e2e run.
+    for (const bad of [[e2e(BUILD_JOB, 'success'), ...shards('success', 'failure')], [e2e(BUILD_JOB, 'success'), ...shards('skipped')], [e2e(BUILD_JOB, 'success')]]) {
+      expect(lastGreen(runs, 9, (id) => (id === 7 ? bad : jobs[id] ?? []), () => true)?.id).toBe(5);
+    }
+    // Still going: not green yet.
+    expect(lastGreen([run(9, 'R'), run(7, 'D', { status: 'in_progress', conclusion: null }), run(5, 'B')], 9, (id) => jobs[id] ?? [], () => true)?.id).toBe(5);
   });
 });
 

@@ -51,7 +51,7 @@ interface Shape {
 
 function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"))) {
   if (!dirs.includes(dir)) dirs.push(dir);
-  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0 };
+  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true };
   const notes: string[] = [];
   const logs: string[] = [];
   /** The times a digest's "since" named. */
@@ -120,6 +120,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
         return true;
       },
       chatRun: () => runOf("msg_chat"),
+      launched: () => state.launched,
       wakePending: () => state.wakePending,
       onNotRunning: () => void (state.notRunningMoved += 1),
       log: (line) => logs.push(line),
@@ -784,6 +785,44 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     later(v, 2 * COORDINATOR_WATCH_GAP_MS);
     expect(v.watch.check()).toBe(1);
     expect(v.notes[0]).toContain('Stopped: "Thread msg_fern"');
+  });
+
+  test("an agent the Inbox did not launch: live, told by the normal note; ended, never woken, said `agent_ended`; the same session back, its news goes and the warning with it", () => {
+    const w = setup();
+    w.state.launched = false;
+    // Live: a question is news, written to its session as to a launched one.
+    asks(w, "msg_q1");
+    later(w, 2 * COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[0]).toContain('Needs the person: "Thread msg_fern"');
+    // Its session ended (no run line: the Inbox runs none there). A new question: no note (nothing could start it), the warning instead.
+    w.state.chatLive = false;
+    shape(w, "msg_quill", { agent: "idle", questions: [{ id: "msg_q2", prompt: "Which branch?", at: T0 + 40 * MIN }] });
+    later(w, 2 * COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+    expect(w.notes).toHaveLength(1);
+    expect(w.watch.notRunning(w.id)).toMatchObject({ why: "agent_ended", threads: 1, reminders: 0, cause: null });
+    expect(w.coordinators.get(w.id)!.watched?.woke ?? null).toBeNull();
+    // Still gone on later looks: still said, still nothing written.
+    later(w, 2 * COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+    expect(w.watch.notRunning(w.id)?.why).toBe("agent_ended");
+    // The same session reconnects: the question it missed goes now, once, and the warning goes.
+    w.state.chatLive = true;
+    later(w, 2 * COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[1]).toContain('Needs the person: "Thread msg_quill" (Codex in ledger, msg_quill). Asks: "Which branch?"');
+    expect(w.watch.notRunning(w.id)).toBeNull();
+    later(w, 2 * COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+    // Gone with nothing urgent: nothing said.
+    const v = setup();
+    v.state.launched = false;
+    v.state.chatLive = false;
+    shape(v, "msg_fern", { agentAt: T0 + 5 * MIN });
+    later(v, 2 * COORDINATOR_WATCH_GAP_MS);
+    expect(v.watch.check()).toBe(0);
+    expect(v.watch.notRunning(v.id)).toBeNull();
   });
 
   test("a reminder that comes due wakes it", () => {

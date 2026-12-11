@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxSuperThreads } from "./inbox-super";
 import { superThreadsRoute } from "./inbox-super-routes";
+import { memoryVault } from "./inbox-secret-vault";
 
 const SESSION = "srv_try_test";
 const HOST = "127.0.0.1:4321";
@@ -89,6 +90,45 @@ test("a token without the notifications scope (403) reads as signed out, the sta
   expect((await engine.pollNow(row.id)).error_code).toBe("forbidden");
   expect(await engine.githubStatus()).toMatchObject({ state: "signed_out", connected: false, via: "gh" });
   expect(await engine.githubStatus(true)).toMatchObject({ state: "signed_out" });
+});
+
+// "An agent curates"'s step 2 shows Try it for a Composio app too (NewSuperRows.tsx): unsaved triggers are tried
+// against the app's recent trigger events, through the injected Composio fetch (never a real call or key).
+test("Try it with a Composio app's triggers reads that app's recent events, matches only the picked ones, and saves nothing", async () => {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-super-try-composio-")));
+  restore.push(() => rmSync(dataDir, { recursive: true, force: true }));
+  const store = InboxStore.open(dataDir);
+  const vault = memoryVault("keychain");
+  let userId = "";
+  const engine = createInboxSuperThreads({
+    dataDir,
+    store,
+    on: () => true,
+    resolveProject: async (p) => store.ensureProject({ name: "app", root: p }),
+    githubToken: async () => null,
+    composioVault: vault,
+    composioApiBase: "https://composio.test",
+    composioFetch: async (url, init) => {
+      if (url.includes("/api/v3/connected_accounts") && (init.method ?? "GET") === "GET") {
+        userId = new URL(url).searchParams.get("user_ids") ?? userId;
+        return Response.json({ items: [{ id: "ca_linear", toolkit: { slug: "linear" }, status: "ACTIVE", created_at: "2026-12-09T10:00:00Z" }] });
+      }
+      if (url.includes("/api/v3/internal/trigger/logs")) {
+        const log = (id: string, slug: string, title: string) => ({ id, trigger_slug: slug, toolkit_slug: "linear", user_id: userId, connected_account_id: "ca_linear", timestamp: "2026-12-09T11:30:00.000Z", payload: { id, title } });
+        return Response.json({ data: [log("ev_1", "LINEAR_ISSUE_CREATED_TRIGGER", "Uploads stall on big files"), log("ev_2", "LINEAR_COMMENT_EVENT_TRIGGER", "A comment")] });
+      }
+      return Response.json({});
+    },
+    now: () => NOW,
+  });
+  await engine.saveComposioKey("ak_sandbox_not_a_key_1234");
+  const result = await engine.tryTriggers({ triggers: [{ kind: "composio", toolkit: "linear", toolkit_name: "Linear", triggers: ["LINEAR_ISSUE_CREATED_TRIGGER"] }] });
+  expect(result.error).toBeNull();
+  expect(result.total_fetched).toBe(2);
+  expect(result.matched).toBe(1);
+  expect(result.sample.map((s) => s.title)).toEqual(["Uploads stall on big files"]);
+  expect(engine.list()).toEqual([]);
+  expect(store.scheduledThreads()).toEqual([]);
 });
 
 test("a saved super thread's check still reads only the unread notifications", async () => {
