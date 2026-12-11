@@ -13,7 +13,7 @@
  *
  * Requires DOM (happy-dom) — runs under DOM_TESTS=1.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import React from 'react';
 import { act } from 'react';
 import { applyHighlight } from '../utils/codeHighlight';
@@ -93,7 +93,7 @@ async function mount(): Promise<React.RefObject<ViewerHandle | null>> {
   return ref;
 }
 
-afterEach(async () => {
+async function unmount(): Promise<void> {
   if (root) {
     await act(async () => { root!.unmount(); });
     root = null;
@@ -101,7 +101,17 @@ afterEach(async () => {
   host?.remove();
   host = null;
   if (hasDom) document.body.innerHTML = '';
+}
+
+// The fence grammar's first load swaps the code's contents; load it before any test starts.
+beforeAll(async () => {
+  if (!hasDom) return;
+  await mount();
+  await coloured(elementWith('code', 'hotel'));
+  await unmount();
 });
+
+afterEach(unmount);
 
 const articleRoot = (): HTMLElement => {
   const article = document.querySelector<HTMLElement>('article[data-print-region="article"]');
