@@ -31,6 +31,9 @@ const NOTE = 'LAZY_NOTE: keep this comment on screen';
 const PLAN = ['# Lazy chunk plan', '', 'Prose before the diagram.', ''].join('\n');
 const FENCE = '\n```mermaid\nflowchart LR\n  Kept-->Source\n```\n';
 const MERMAID_CHUNK = /\/assets\/MermaidBlock-[^/]*\.js$/;
+// The Markdown editor (CodeMirror) is a chunk too since the share portal's
+// entry was split: Edit asks for it the first time.
+const EDITOR_CHUNK = /\/assets\/MarkdownEditor-[^/]*\.js$/;
 
 /** Plan review (`plannotator` reading a PermissionRequest on stdin) in a scratch project. */
 async function startPlanReview(): Promise<{ url: string; close: () => Promise<void> }> {
@@ -89,8 +92,8 @@ async function startPlanReview(): Promise<{ url: string; close: () => Promise<vo
   return { url, close };
 }
 
-/** The plan page, with the chunk requests for the Mermaid block sent to `onChunk`. */
-async function openReview(browser: Browser, url: string, onChunk: (route: Route) => Promise<void>): Promise<{ page: Page; pageErrors: string[] }> {
+/** The plan page, with the chunk requests for the Mermaid block (or `chunk`) sent to `onChunk`. */
+async function openReview(browser: Browser, url: string, onChunk: (route: Route) => Promise<void>, chunk: RegExp = MERMAID_CHUNK): Promise<{ page: Page; pageErrors: string[] }> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addCookies(
     [
@@ -103,7 +106,7 @@ async function openReview(browser: Browser, url: string, onChunk: (route: Route)
       ['plannotator-permission-mode-configured', 'true'],
     ].map(([name, value]) => ({ name: name!, value: value!, url })),
   );
-  await context.route(MERMAID_CHUNK, onChunk);
+  await context.route(chunk, onChunk);
   const page = await context.newPage();
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(String(error)));
@@ -170,6 +173,40 @@ test('plan review: a diagram chunk the server no longer has (404) says the page 
     );
     await commentThenAddDiagram(page);
     await expectAppKeptWithFallback(page, pageErrors, 'This page was updated.', 'Reload to see this');
+  } finally {
+    await session.close();
+  }
+});
+
+test('plan review: an aborted editor chunk shows the plan text with Reload and keeps the app and its comment', async ({ browser }) => {
+  const session = await startPlanReview();
+  try {
+    let aborted = 0;
+    const { page, pageErrors } = await openReview(
+      browser,
+      session.url,
+      async (route) => {
+        if (aborted++ === 0) await route.abort('connectionreset');
+        else await route.continue();
+      },
+      EDITOR_CHUNK,
+    );
+    await page.getByRole('button', { name: 'Global comment', exact: true }).click();
+    const composer = page.locator('[data-comment-popover]');
+    await composer.getByPlaceholder('Add a global comment...').fill(NOTE);
+    await composer.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(page.getByText(NOTE).first()).toBeVisible();
+
+    await page.getByText(/^Edit$/).first().click();
+    const notice = page.locator('[data-lazy-load-failed]');
+    await expect(notice).toContainText("Couldn't load this view.");
+    await expect(notice.getByRole('button', { name: 'Reload', exact: true })).toBeVisible();
+    // The plan's text stands in for the editor; the comment and the page's controls stay.
+    await expect(page.locator('pre').filter({ hasText: '# Lazy chunk plan' })).toContainText('Prose before the diagram.');
+    await expect(page.getByText(NOTE).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Options/ })).toBeVisible();
+    expect(aborted).toBeGreaterThanOrEqual(1);
+    expect(pageErrors).toEqual([]);
   } finally {
     await session.close();
   }

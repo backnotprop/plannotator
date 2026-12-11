@@ -20,7 +20,7 @@ import { PlanDiffBadge } from './plan-diff/PlanDiffBadge';
 import type { PlanDiffStats } from '../utils/planDiffEngine';
 import { hostnameOrFallback } from '@plannotator/core/project';
 import { basenameFromPath } from '@plannotator/core/source-save';
-import { OpenInAppButton } from './OpenInAppButton';
+import { OpenInAppButton } from './viewerLazyParts';
 import { HostTitle } from './HostTitle';
 import { useConfigValue } from '../config';
 import { repoLabel } from '../utils/repoLabel';

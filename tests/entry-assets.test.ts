@@ -74,13 +74,23 @@ describe('review entry assets', () => {
   // paint TeX for a frame in every runtime and identities would come from the
   // 16-word fallback pool, with no error anywhere. Both apps must carry both.
   test.each(['packages/editor/App.tsx', 'packages/review-editor/App.tsx'])(
-    '%s registers the eager math renderer and identity dictionary',
+    '%s registers the identity dictionary',
     (path) => {
-      const source = read(path);
-      expect(source).toContain("import '@plannotator/ui/utils/math-eager';");
-      expect(source).toContain("import '@plannotator/ui/utils/identity-tater';");
+      expect(read(path)).toContain("import '@plannotator/ui/utils/identity-tater';");
     },
   );
+  // The plan editor's KaTeX registration lives in the local page's entry, so
+  // the share portal (same App) loads KaTeX only on a document's first math.
+  test.each(['apps/hook/index.tsx', 'packages/review-editor/App.tsx'])(
+    '%s registers the eager math renderer',
+    (path) => {
+      expect(read(path)).toContain("import '@plannotator/ui/utils/math-eager';");
+    },
+  );
+  test('the share portal leaves KaTeX to the lazy loader', () => {
+    expect(read('apps/portal/index.tsx')).not.toContain('math-eager');
+    expect(read('packages/editor/App.tsx')).not.toContain('math-eager');
+  });
 
   // Mermaid is LAZY in both apps by policy since Mermaid 12: the runtime (ELK
   // layout by default, ~1.8 MB more than 11) loads on the first diagram

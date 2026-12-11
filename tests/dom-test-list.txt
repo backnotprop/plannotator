@@ -27,6 +27,7 @@ packages/ui/components/html-viewer/bridgeTouchSelection.test.tsx
 packages/ui/components/html-viewer/bridgeCollapsedRange.test.ts
 packages/ui/components/html-embed/HtmlEmbedBlock.test.tsx
 packages/ui/components/LazyBlockBoundary.test.tsx
+packages/ui/components/lazyPart.test.tsx
 packages/ui/components/RegionBoundary.test.tsx
 packages/ui/components/inbox-thread/SnoozeMenu.test.tsx
 packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.test.tsx

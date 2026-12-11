@@ -344,7 +344,7 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
 export const JOB_MAP: Record<string, Record<string, string>> = {
   'test.yml': {
     plan: 'always', checks: 'code', unit: 'lanes', dom: 'lanes', site: 'site',
-    'opencode-v2': 'heavy', 'claude-code-mod': 'heavy', 'guides-show': 'heavy',
+    'opencode-v2': 'heavy', 'claude-code-mod': 'heavy', 'guides-show': 'heavy', 'portal-budget': 'heavy',
   },
   'browser-smoke.yml': { gate: 'always', smoke: 'gate:smoke' },
   'security.yml': { changes: 'always', gitleaks: 'always', semgrep: 'gate:semgrep', trivy: 'gate:trivy', zizmor: 'gate:zizmor' },

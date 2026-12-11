@@ -760,3 +760,27 @@ jobs:
         run: |
           bun run --cwd apps/guides-show sync:manifest
           cd packages/core && bunx tsc --noEmit -p tsconfig.json
+
+  portal-budget:
+    name: share portal (first-load budget)
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # What a shared plan downloads before its first word (apps/portal/check-budgets.ts).
+      - name: Build the share portal
+        run: bun run build:portal
+
+      - name: First-load budget
+        run: bun run --cwd apps/portal check:budgets

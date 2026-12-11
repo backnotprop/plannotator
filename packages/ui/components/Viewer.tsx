@@ -2,7 +2,11 @@ import { generateId } from '../utils/generateId';
 import { countToolbarAction } from '../utils/usageCount';
 import React, { useRef, useState, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle, useCallback, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
-import { collectDocumentImages, ImageLightbox, type LightboxImage, type LightboxRegionComments } from './ImageLightbox';
+import type { LightboxRegionComments } from './ImageLightbox';
+import { collectDocumentImages, type LightboxImage } from './lightboxImages';
+// The comment box, the lightbox and the vim overlay load on first use (./viewerLazyParts).
+import { CommentPopover, ImageLightbox, VimModeOverlay } from './viewerLazyParts';
+import { commentBoxDrafts } from '../utils/commentDraftStore';
 import { imageReferenceIndex, imageSourceLine, regionOf } from './ImageRegions';
 import { AnnotationType, type Block, type Annotation, type EditorMode, type InputMethod, type ImageAttachment, type ActionsLabelMode, type HostDraft } from '../types';
 import { applyHighlight, codeBlockClassName, onCodeHighlightSwap } from '../utils/codeHighlight';
@@ -24,7 +28,6 @@ import { resolveQuestionAnswers } from '../utils/questionAnswers';
 import { CodeBlock } from './blocks/CodeBlock';
 import { TableBlock } from './blocks/TableBlock';
 import { TableToolbar } from './blocks/TableToolbar';
-import { TablePopout } from './blocks/TablePopout';
 import { useTablePopoutMarks } from './blocks/tablePopoutMarks';
 import { CodePathValidationContext } from './CodePathValidationContext';
 import { LocalLinkContext, type LocalLinkResolver } from './LocalLinkContext';
@@ -52,6 +55,8 @@ const ExcalidrawBlock = lazy(async () => ({ default: (await import('./Excalidraw
 /** ```html and ```svg fences drawn, for a host that opts in (`htmlEmbeds`); loaded only then. */
 const HtmlEmbedBlock = lazy(async () => ({ default: (await import('./html-embed/HtmlEmbedBlock')).HtmlEmbedBlock }));
 const SvgFenceBlock = lazy(async () => ({ default: (await import('./html-embed/SvgFenceBlock')).SvgFenceBlock }));
+/** The full-screen table (with its sorting and filtering engine), loaded the first time a table is opened. */
+const TablePopout = lazy(async () => ({ default: (await import('./blocks/TablePopout')).TablePopout }));
 /**
  * Each lazy block sits in a `LazyBlockBoundary`: when its chunk cannot load,
  * the block shows its source and a Reload notice, and the document stays.
@@ -81,7 +86,7 @@ class ToolbarErrorBoundary extends React.Component<
   }
 }
 
-import { CommentPopover, hasCommentDraft, type CommentAskAIHandler } from './CommentPopover';
+import type { CommentAskAIHandler } from './CommentPopover';
 import { TaterSittingSlot } from './TaterSpriteSlots';
 import { AttachmentsButton } from './AttachmentsButton';
 import { MessagesIcon } from './icons/MessagesIcon';
@@ -122,7 +127,6 @@ import {
   useScrollViewport,
 } from '../hooks/useScrollViewport';
 import { decodeAnchorHash } from '../utils/anchors';
-import { VimModeOverlay } from './VimModeOverlay';
 import { AnnotationToolstrip } from './AnnotationToolstrip';
 import { globalCommentLabel, hasGlobalCommentLabel } from '../utils/globalCommentLabels';
 import {
@@ -1320,7 +1324,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const [visibleDrafts] = useState(getVisibleCommentDrafts);
   const draftScopeRef = useRef('');
   const commentDraftShelf = useMemo<CommentDraftShelf>(() => {
-    const waits = (draftKey: string) => hasCommentDraft(`plan:${draftScopeRef.current}:${draftKey}`);
+    const waits = (draftKey: string) => commentBoxDrafts.has(`plan:${draftScopeRef.current}:${draftKey}`);
     return {
       keeps: (popover) => waits(popover.draftKey),
       put: (draft) => shelveCommentDraft(draftScopeRef.current, draft),
@@ -2674,6 +2678,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         {/* Table popout dialog — portaled into containerRef so annotations */}
         {/* can walk into its text nodes the same way they do the inline table. */}
         {popoutTable && (
+          <LazyBlockBoundary key={popoutTable.id} fallback={(notice) => <div className="fixed inset-x-0 bottom-4 z-[100] flex justify-center"><div className="rounded-md bg-popover px-3 py-1.5 shadow-md">{notice}</div></div>}>
+          <Suspense fallback={null}>
           <TablePopout
             block={popoutTable}
             open={!!popoutTable}
@@ -2687,6 +2693,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             repoHost={linkRepo?.host}
             onNavigateAnchor={scrollToAnchor}
           />
+          </Suspense>
+          </LazyBlockBoundary>
         )}
 
         {/* Pinpoint hover overlay */}
