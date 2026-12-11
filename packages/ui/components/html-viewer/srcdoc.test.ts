@@ -4574,11 +4574,77 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
         // 48th rect mid-selection.
         const longMarkers = markersFor("long-ann");
         expect(longMarkers.length).toBe(1);
-        expect(longMarkers[0]!.style.left).toBe("110px");
-        expect(longMarkers[0]!.style.top).toBe("307.5px");
+        // Above the tail's line (top 305), its tail's tip on the tail's end (110).
+        expect(longMarkers[0]!.style.left).toBe("117px");
+        expect(longMarkers[0]!.style.top).toBe("294px");
       } finally {
         (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects =
           originalGetClientRects;
+      }
+    });
+    postBridge({ type: "plannotator-bridge-clear-marks" });
+    document.body.replaceChildren();
+  });
+
+  test("a text highlight's marker sits above its last line at its end, hiding neither its words nor the next word", async () => {
+    const originalGetClientRects = Range.prototype.getClientRects;
+    const px = (v: string) => Number.parseFloat(v);
+    // [id, the highlight's line rects, the next word's rect on its last line]
+    const cases: [string, DOMRect[], DOMRect][] = [
+      // Ends mid-line: "Tide window number 40" in a sentence.
+      ["one-line", [rectOf(224, 300, 157, 18)], rectOf(386, 300, 40, 18)],
+      // Wraps: runs to the line's end, then ends mid-line on the next.
+      ["wrapped", [rectOf(500, 300, 200, 18), rectOf(100, 323, 120, 18)], rectOf(225, 323, 40, 18)],
+    ];
+    await withLayout(async () => {
+      for (const [id, rects, next] of cases) {
+        document.body.innerHTML = "<p>Tide window number 40 opens two hours before high water</p>";
+        (Range.prototype as unknown as { getClientRects: () => DOMRect[] }).getClientRects = () => rects;
+        try {
+          postBridge({ type: "plannotator-bridge-find-and-mark", id, originalText: "Tide window number 40", annotationType: "comment" });
+          await flushOverlay();
+          const [marker] = markersFor(id);
+          expect(marker).toBeDefined();
+          // The 25 px bubble is centred on its point (translate(-50%, -50%)).
+          const box = { left: px(marker!.style.left) - 12.5, right: px(marker!.style.left) + 12.5, top: px(marker!.style.top) - 12.5, bottom: px(marker!.style.top) + 12.5 };
+          const last = rects[rects.length - 1]!;
+          const end = last.left + last.width;
+          // Above the last line: at most its tail's tip reaches the top of the line's box,
+          // where no glyph is drawn; so neither the highlighted words nor the next word are covered.
+          expect({ id, bottom: box.bottom <= last.top + 2 }).toEqual({ id, bottom: true });
+          expect({ id, nextWord: box.bottom <= next.top + 2 }).toEqual({ id, nextWord: true });
+          // Still at the highlight's end: the bubble spans it, so the tail points at it.
+          expect({ id, atEnd: box.left < end && box.right > end }).toEqual({ id, atEnd: true });
+          // And clear of every earlier line of the highlight.
+          for (const r of rects.slice(0, -1)) {
+            const overlaps = box.left < r.left + r.width && box.right > r.left && box.top < r.top + r.height && box.bottom > r.top;
+            expect({ id, overlaps }).toEqual({ id, overlaps: false });
+          }
+        } finally {
+          (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects = originalGetClientRects;
+        }
+        postBridge({ type: "plannotator-bridge-clear-marks" });
+        document.body.replaceChildren();
+      }
+    });
+  });
+
+  test("a text highlight on the window's first line keeps its marker on its line, beside its end, not over its words", async () => {
+    const originalGetClientRects = Range.prototype.getClientRects;
+    const px = (v: string) => Number.parseFloat(v);
+    const line = rectOf(40, 10, 150, 18);
+    await withLayout(async () => {
+      document.body.innerHTML = "<p>Tide window number 40 opens two hours before high water</p>";
+      (Range.prototype as unknown as { getClientRects: () => DOMRect[] }).getClientRects = () => [line];
+      try {
+        postBridge({ type: "plannotator-bridge-find-and-mark", id: "top-line", originalText: "Tide window number 40", annotationType: "comment" });
+        await flushOverlay();
+        const [marker] = markersFor("top-line");
+        expect(marker).toBeDefined();
+        // No room above (it would leave the window): the bubble starts where the highlight ends.
+        expect(px(marker!.style.left) - 12.5).toBeGreaterThanOrEqual(line.left + line.width);
+      } finally {
+        (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects = originalGetClientRects;
       }
     });
     postBridge({ type: "plannotator-bridge-clear-marks" });
@@ -4668,8 +4734,9 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
         // True tail: rects[59] (top 300, height 5) — not the 48th entry.
         const hugeMarkers = markersFor("huge-ann");
         expect(hugeMarkers.length).toBe(1);
-        expect(hugeMarkers[0]!.style.left).toBe("110px");
-        expect(hugeMarkers[0]!.style.top).toBe("302.5px");
+        // Above the tail's line (top 300), its tail's tip on the tail's end (110).
+        expect(hugeMarkers[0]!.style.left).toBe("117px");
+        expect(hugeMarkers[0]!.style.top).toBe("289px");
       } finally {
         (Range.prototype as { getClientRects: typeof originalGetClientRects }).getClientRects =
           originalGetClientRects;
