@@ -135,7 +135,7 @@ Write the draft to `RELEASE_NOTES_v<VERSION>.md` in the repo root and tell the u
 
 ## Phase 2: Version Bump
 
-Bump the version string in these **13 files** (and only these — other package.json files use stub versions). `scripts/check-release-version.mjs` (run in CI and on the tag) fails if any of them disagrees:
+Bump the version string in the **files listed below** (and only these — other package.json files use stub versions). `scripts/check-release-version.mjs` (run in CI and on the tag) fails if any of them disagrees:
 
 | File | Field |
 |------|-------|
@@ -154,9 +154,9 @@ Bump the version string in these **13 files** (and only these — other package.
 | `openpackage.yml` (root) | `version:` |
 | `packages/server/package.json` | `"version"` |
 
-Read each file, confirm the current version matches expectations, then update all 13 atomically.
+Read each file, confirm the current version matches expectations, then update them atomically.
 
-`node scripts/check-release-version.mjs` (also `bun run check:release-version`) checks exactly these 13 files and fails the release when one differs; `apps/dsh-plugin/package.json` (`@plannotator/dsh`), `apps/cline-plugin/package.json` (`@plannotator/cline`) and `apps/openclaw-plugin/package.json` (`@plannotator/openclaw`) are among them.
+`node scripts/check-release-version.mjs` (also `bun run check:release-version`) checks these files and fails the release when one differs; `apps/dsh-plugin/package.json` (`@plannotator/dsh`), `apps/cline-plugin/package.json` (`@plannotator/cline`) and `apps/openclaw-plugin/package.json` (`@plannotator/openclaw`) are among them.
 
 `@plannotator/openclaw` (`apps/openclaw-plugin`) goes to npm like `@plannotator/cline`, in a publish step allowed to fail until its first version is on npm and its trusted publisher is set up. Its ClawHub release is not automated yet: see "OpenClaw on npm and ClawHub" in `docs/agent-guides/project-and-development.md`.
 
@@ -219,7 +219,7 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    ```
    chore: bump version to X.Y.Z
    ```
-   Stage only the 13 version-bumped files and `packages/inbox/feedbackSearch.data.json`. Do not stage the release notes file (it's untracked by design).
+   Stage only the listed version-bumped files and `packages/inbox/feedbackSearch.data.json`. Do not stage the release notes file (it's untracked by design).
 
 2. **Push the bump, then run the heavy run on main and wait for it.** A push to main runs only the light tier (Test's plan, Checks, the tree-wide lane and the tests the change affects; Security). Every heavy suite (Test in full, Inbox window e2e, Browser smoke, Windows, Inbox Pi, Inbox Claude Code, relay, Inbox login session, DAST) runs in one workflow, `heavy.yml`, on main every 3 hours, so start it on the bump commit by hand. Find the run by its commit and event, never with `--limit 1`: a new run takes a few seconds to appear, and the newest one listed may be an older run. Run this block as ONE shell command: shell variables do not carry over between separate shell calls. It prints `TAG_SHA=<sha>` only when the run passed; write that SHA down for step 3.
    ```bash
@@ -333,7 +333,7 @@ Never type `npm publish` in a package folder: a folder can be at an old version.
 ## Checklist
 
 Before tagging, verify:
-- [ ] All 13 version files bumped consistently, `.github/plugin/marketplace.json` included (`bun run check:release-version` passes)
+- [ ] All listed version files bumped consistently, `.github/plugin/marketplace.json` included (`bun run check:release-version` passes)
 - [ ] `bun scripts/feedback-search-index.ts` run, and `packages/inbox/feedbackSearch.data.json` in the release commit
 - [ ] The published-package floor guard is green (`bun test tests/published-package-floors.test.ts`), and no `engines.node`/`npm`/`opencode`/`vscode`/`bun`, `os`, `cpu`, `libc` or host peer was added or changed on a published package without an `ALLOWED` entry the owner signed off (`engines.vscode` is pinned at `^1.85.0`: a raise stops updates for Cursor, Windsurf and older VS Code). npm silently installs an older version for anyone whose runtime misses such a field: 0.28.32's Pi Node floor kept older-Node users on 0.28.31
 - [ ] Sibling dependencies resolve: `bun run check:sibling-deps @plannotator/opencode @plannotator/pi-extension` passes (it reads npm). When `@plannotator/core` and `@plannotator/ui` ship, the owner runs `scripts/publish-by-hand.sh` (see "Publishing by hand"): it publishes core before ui and runs this check with every package going out; ui pins an exact core, and a ui published first fails to install with ETARGET
