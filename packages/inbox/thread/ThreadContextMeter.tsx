@@ -1,0 +1,64 @@
+import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
+import { contextLevel, threadContext } from '../agents/model';
+import { useInboxAgents } from '../agentsList';
+import type { MachinesModel } from '../machines';
+import { Tip } from '../components/Tip';
+
+const NO_MACHINES: MachinesModel = { self: null, all: [], linked: [], names: new Map(), away: new Set() };
+const NO_ROWS: readonly InboxListRow[] = [];
+
+/** The ring's radius in the 16 px box. */
+const R = 6;
+const CIRCLE = 2 * Math.PI * R;
+
+/**
+ * How full the context window of the thread's live agent is, in the thread's bar after the title (`◔ 63%`): what the
+ * agent reports on each Inbox poll (`InboxAgent.context`; Claude Code's mod sends it). Several agents: the fullest
+ * one's figure, each one's in the tooltip. Muted below 70%, amber from 70%, red from 90% (`contextLevel`); the number
+ * always shows, so color is never the only signal. Nothing drawn while no live agent of the thread reports one.
+ *
+ * A leaf: it reads the list's agents itself, so a poll draws only this, never the thread (the pane reads who the
+ * agents are, never what moves on each poll).
+ */
+export function ThreadContextMeter({
+  participants,
+  agentContext,
+  machine,
+}: {
+  participants: readonly InboxParticipant[];
+  agentContext: { rows: readonly InboxListRow[]; machines: MachinesModel } | null;
+  /** The thread's machine; null: this one. */
+  machine: string | null;
+}) {
+  const groups = useInboxAgents();
+  const agents = threadContext(participants, groups, agentContext?.machines ?? NO_MACHINES, agentContext?.rows ?? NO_ROWS, machine);
+  if (agents.length === 0) return null;
+  const fullest = agents.reduce((a, b) => (b.context > a.context ? b : a));
+  const n = fullest.context;
+  const label = agents.length > 1 ? `Context ${n}% used: ${agents.map((a) => `${a.name} ${a.context}%`).join(', ')}` : `Context ${n}% used`;
+  const tip =
+    agents.length > 1 ? (
+      <span className="ib-ctxm-tip">
+        {agents.map((a) => (
+          <span key={a.session}>
+            <bdi>{a.name}</bdi> · {a.context}% context used
+          </span>
+        ))}
+      </span>
+    ) : (
+      `${agents[0]!.name} · ${n}% context used`
+    );
+  return (
+    <Tip content={tip}>
+      <span className="ib-ctxm" role="img" aria-label={label} data-thread-context={n} data-level={contextLevel(n)}>
+        <svg className="ib-ctxm-ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <circle className="ib-ctxm-track" cx="8" cy="8" r={R} />
+          <circle className="ib-ctxm-fill" cx="8" cy="8" r={R} strokeDasharray={`${(CIRCLE * n) / 100} ${CIRCLE}`} transform="rotate(-90 8 8)" />
+        </svg>
+        <span className="ib-ctxm-n" aria-hidden="true">
+          {n}%
+        </span>
+      </span>
+    </Tip>
+  );
+}
