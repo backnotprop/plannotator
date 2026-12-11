@@ -75,14 +75,14 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.9.0",
-    "@joplin/turndown-plugin-gfm": "^1.0.68",
+    "@joplin/turndown-plugin-gfm": "^1.0.71",
     "@pierre/diffs": "1.7.2",
     "@plannotator/webtui": "0.1.0",
     "chokidar": "^5.0.0",
     "diff": "^8.0.4",
     "parse5": "^7.3.0",
     "picomatch": "4.0.7",
-    "turndown": "^7.2.4",
+    "turndown": "^7.2.5",
     "zod": "4.6.7"
   },
   "peerDependencies": {

@@ -11,9 +11,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261129.1",
+    "@cloudflare/workers-types": "^5.20261202.1",
     "@plannotator/core": "workspace:*",
     "typescript": "~5.8.2",
-    "wrangler": "^4.151.2"
+    "wrangler": "^4.171.0"
   }
 }

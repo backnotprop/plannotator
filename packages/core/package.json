@@ -166,7 +166,7 @@
     "prepack": "bun run --cwd ../.. build:viewer-pin"
   },
   "dependencies": {
-    "croner": "11.0.0",
+    "croner": "11.0.1",
     "diff": "^8.0.4"
   },
   "devDependencies": {
