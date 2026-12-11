@@ -1,0 +1,34 @@
+{
+  "name": "plannotator",
+  "version": "0.29.29",
+  "description": "Interactive plan and code review for Codex: annotate plans, diffs, and markdown in the browser, then send structured feedback back to the agent. Ships the core Plannotator skills, which need the plannotator command installed.",
+  "author": {
+    "name": "backnotprop",
+    "url": "https://github.com/backnotprop"
+  },
+  "homepage": "https://plannotator.ai",
+  "repository": "https://github.com/backnotprop/plannotator",
+  "license": "MIT OR Apache-2.0",
+  "keywords": [
+    "planning",
+    "review",
+    "annotations",
+    "collaboration"
+  ],
+  "skills": "./core/",
+  "interface": {
+    "displayName": "Plannotator",
+    "shortDescription": "Browser-based plan and code review for Codex",
+    "longDescription": "Open plans, git diffs, and documents in Plannotator's annotation UI. Approve, request changes, or send structured feedback back to Codex. Includes $plannotator-review, $plannotator-annotate, $plannotator-last, $plannotator-inbox, $diagram, and the plannotator reference skill. The skills run the plannotator command: install it first with the Plannotator install script, which also sets up plan review for Codex.",
+    "category": "Productivity",
+    "developerName": "backnotprop",
+    "websiteUrl": "https://plannotator.ai",
+    "privacyPolicyUrl": "https://plannotator.ai/privacy",
+    "logo": "./.codex-plugin/logo.png",
+    "defaultPrompt": [
+      "Open Plannotator code review for my current changes",
+      "Annotate this markdown file with Plannotator",
+      "Review the last reply in Plannotator"
+    ]
+  }
+}
