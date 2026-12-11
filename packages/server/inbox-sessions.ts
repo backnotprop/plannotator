@@ -39,9 +39,8 @@ import { homedir } from "node:os";
 import { basename } from "node:path";
 import { INBOX_AUTO_SEND_AFTER_MS, INBOX_SENDING_FOR_MS, inboxAgentRuntimeOf, type InboxAgentRuntime, type InboxHostSessions, type InboxMessage, type InboxOpenSession, type InboxProject, type InboxRestartAgents, type InboxSentFrom, type InboxSessionOutdated, type InboxTag, type InboxToolHostId } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, INBOX_TURN_END_FIELD, parseInboxBlocked, parseInboxTurnEnd, type InboxBlockedKind, type InboxTurnEnd } from "@plannotator/shared/inbox/connection";
-import type { InboxSessionStuckKind } from "@plannotator/core/inbox-session-stuck";
-import { inboxSessionStuckOf } from "./inbox-session-stuck";
+import { INBOX_BLOCKED_AT_FIELD, INBOX_BLOCKED_FIELD, INBOX_BLOCKED_STALE_MS, INBOX_REFUSED_AT_FIELD, parseInboxBlocked, parseInboxRefusedAt, type InboxBlockedKind } from "@plannotator/shared/inbox/connection";
+import { INBOX_STUCK_REFUSED_MS, type InboxSessionStuckKind } from "@plannotator/core/inbox-session-stuck";
 import { INBOX_ASK_POLL_FIELD, INBOX_AUTO_RELOAD_POLL_FIELD, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_LEVELS, INBOX_EFFORT_POLL_FIELD, INBOX_MODEL_POLL_FIELD, INBOX_PLACE_POLL_FIELD, parseInboxPlace, type InboxPlace, INBOX_ORCA_CHAT_POLL_FIELD, parseInboxOrcaChat, INBOX_FIRST_STARTED_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_HELD_POLL_FIELD, INBOX_OFF_POLL_FIELD, INBOX_RELOAD_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_SESSION_LABEL_INPUT_MAX, INBOX_SESSION_LIVE_MS, INBOX_TAGS_POLL_FIELD, INBOX_TITLE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
@@ -268,7 +267,7 @@ interface SeenSession {
    * latest poll or `state` event stands: one without it clears it. Read only while said in the last
    * INBOX_BLOCKED_STALE_MS. Absent: none said.
    */
-  blocked?: { kind: InboxBlockedKind; at: number; since?: number } | null;
+  blocked?: { kind: InboxBlockedKind; at: number } | null;
   /** When, by its connection's clock, the word above last changed (INBOX_BLOCKED_AT_FIELD); absent from an older connection. */
   blockedSaid?: number;
   /**
@@ -277,10 +276,8 @@ interface SeenSession {
    * Absent: the busy word carried none.
    */
   busySaid?: { idleSince: number; at: number };
-  /** The `idle_since` its latest idle word carried (its connection's own idle start); absent or null: not said. */
-  saidIdleSince?: number | null;
-  /** How its last turn ended, when early (INBOX_TURN_END_FIELD); the latest idle word stands, a busy word clears it. */
-  turnEnd?: InboxTurnEnd | null;
+  /** When a safety classifier stopped its last turn (INBOX_REFUSED_AT_FIELD); the latest idle word stands, a busy word clears it. */
+  refusedAt?: number | null;
   /**
    * A session the Inbox wakes itself, with no connection that polls (Codex:
    * `codex queue`; packages/server/inbox-codex-wake.ts): seen from its MCP
@@ -589,7 +586,7 @@ export function createInboxLiveSessions(options: {
     if (said !== null) entry.blockedSaid = said;
     const kind = parseInboxBlocked(body[INBOX_BLOCKED_FIELD]);
     if ((entry.blocked?.kind ?? null) !== kind) agentChanges += 1;
-    entry.blocked = kind ? { kind, at, since: entry.blocked?.kind === kind ? (entry.blocked.since ?? at) : at } : null;
+    entry.blocked = kind ? { kind, at } : null;
   };
   /** What a session waits on in its terminal now: said in the last INBOX_BLOCKED_STALE_MS, else none. */
   const blockedOf = (entry: SeenSession): InboxBlockedKind | null =>
@@ -601,7 +598,7 @@ export function createInboxLiveSessions(options: {
     if (body.busy) {
       entry.busySaid = said === null ? undefined : { idleSince: said, at };
       if (entry.busy !== true) entry.busySince = at;
-      entry.turnEnd = null;
+      entry.refusedAt = null;
       setDeliveryFlags(entry, true, entry.sendNow);
       entry.idleSince = null;
     } else {
@@ -610,8 +607,7 @@ export function createInboxLiveSessions(options: {
       const mark = entry.busy === true ? entry.busySaid : undefined;
       if (said !== null && mark && said === mark.idleSince && Math.abs(at - mark.at) < STALE_IDLE_MS) return;
       entry.idleSince = entry.busy === false && entry.idleSince !== null ? entry.idleSince : (said ?? at);
-      entry.saidIdleSince = said;
-      entry.turnEnd = parseInboxTurnEnd(body[INBOX_TURN_END_FIELD]);
+      entry.refusedAt = parseInboxRefusedAt(body[INBOX_REFUSED_AT_FIELD]);
       entry.lastIdleSince = entry.idleSince;
       entry.idleAt = at;
       setDeliveryFlags(entry, false, entry.sendNow);
@@ -1030,29 +1026,16 @@ export function createInboxLiveSessions(options: {
   };
 
   /**
-   * Whether the session a reply was delivered to at `deliveredAt` (ms) is stuck (core inbox-session-stuck.ts), by what
-   * its connection says now: only a session with a connection that polls (a wake-only or MCP-only session says nothing
-   * of its turns). Null: it is not, or this Inbox cannot tell (never heard from it since it started).
+   * Whether the session a reply was delivered to at `deliveredAt` (ms) is stuck (core inbox-session-stuck.ts): it
+   * still polls and rests, and a safety classifier stopped its last turn, which no turn followed. A delivery to a
+   * resting session starts a turn within seconds (and clears it), so it reads stuck only INBOX_STUCK_REFUSED_MS after
+   * both the stop and the delivery. Null: it is not, or this Inbox cannot tell.
    */
   const sessionStuck = (session: string, deliveredAt: number): { kind: InboxSessionStuckKind; since: number } | null => {
     const entry = sessions.get(session);
-    if (!entry || entry.wakeOnly !== undefined || (entry.polls ?? 0) === 0) return null;
-    const t = now();
-    const blocked = blockedOf(entry);
-    return inboxSessionStuckOf(
-      {
-        live: isLive(entry),
-        withinGrace: askerLive(session),
-        lastSeen: entry.lastSeen,
-        busy: entry.busy,
-        busySince: entry.busySince ?? null,
-        idleSince: entry.saidIdleSince ?? entry.idleSince,
-        blocked: blocked && entry.blocked ? { kind: blocked, since: entry.blocked.since ?? entry.blocked.at } : null,
-        turnEnd: entry.turnEnd ?? null,
-      },
-      deliveredAt,
-      t,
-    );
+    if (!entry || !isLive(entry) || entry.busy !== false || entry.refusedAt == null) return null;
+    const since = Math.max(entry.refusedAt, deliveredAt);
+    return now() - since >= INBOX_STUCK_REFUSED_MS ? { kind: "refused", since: entry.refusedAt } : null;
   };
 
   /**

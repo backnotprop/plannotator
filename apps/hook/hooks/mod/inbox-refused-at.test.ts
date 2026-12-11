@@ -1,13 +1,12 @@
 /**
- * The link tells the Inbox how the session's last turn ended when it ended early (INBOX_TURN_END_FIELD): a safety
- * classifier's stop (the stream's stop reason `refusal`) or an interrupt. The Inbox reads it to say why a reply
- * delivered here has no answer. The failures these guard: a classifier's stop never said (the owner waited on a
- * session that would not answer); a normal end, or a new turn, still saying the old stop; a subagent's or an earlier
- * turn's stop taken for the main turn's.
+ * The link tells the Inbox when a safety classifier stopped the session's last turn (INBOX_REFUSED_AT_FIELD: the
+ * stream's stop reason `refusal`). The Inbox reads it to say a reply delivered here will get no answer. The failures
+ * these guard: a classifier's stop never said (the owner waited on a session that would not answer); a normal or
+ * interrupted end, or a new turn, saying it; another turn's stop taken for the main turn's.
  */
 import { expect, test } from 'bun:test'
 import { InboxLink, inboxRegistryPathOf } from './inbox'
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_TURN_END_FIELD } from './inbox-contract'
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_REFUSED_AT_FIELD } from './inbox-contract'
 import { fakeHost } from './testing/fake-host'
 
 const DATA = '/data'
@@ -37,14 +36,14 @@ async function run(steps: ((link: InboxLink, busy: { now: boolean }) => void)[])
   return { events: events.filter((body) => body.type === 'state'), polls }
 }
 
-const turn = (id: string, stop: string | null, aborted = false) => [
+const turn = (id: string, stop: string | null) => [
   (link: InboxLink, busy: { now: boolean }) => {
     link.onMainTurnStart()
     busy.now = true
   },
   (link: InboxLink, busy: { now: boolean }) => {
     link.onMainStepStop(id, stop)
-    link.onMainTurnComplete(id, aborted)
+    link.onMainTurnComplete(id)
     busy.now = false
   },
 ]
@@ -53,22 +52,21 @@ test("a turn a safety classifier stopped: the idle word says so, with when it en
   const { events, polls } = await run(turn('t1', 'refusal'))
   const idle = events.at(-1)!
   expect(idle.busy).toBe(false)
-  expect(idle[INBOX_TURN_END_FIELD]).toEqual({ reason: 'refusal', at: idle.idle_since })
-  expect(polls.at(-1)?.[INBOX_TURN_END_FIELD]).toEqual({ reason: 'refusal', at: idle.idle_since })
+  expect(idle[INBOX_REFUSED_AT_FIELD]).toBe(idle.idle_since)
+  expect(polls.at(-1)?.[INBOX_REFUSED_AT_FIELD]).toBe(idle.idle_since)
 })
 
-test('an interrupted turn says aborted; a normal end says nothing', async () => {
-  expect((await run(turn('t1', 'end_turn', true))).events.at(-1)?.[INBOX_TURN_END_FIELD]).toMatchObject({ reason: 'aborted' })
+test('a normal end says nothing', async () => {
   const normal = await run(turn('t1', 'end_turn'))
-  expect(INBOX_TURN_END_FIELD in normal.events.at(-1)!).toBe(false)
+  expect(INBOX_REFUSED_AT_FIELD in normal.events.at(-1)!).toBe(false)
 })
 
 test("the next turn clears it: busy says nothing, and a normal end after it says nothing", async () => {
   const { events, polls } = await run([...turn('t1', 'refusal'), ...turn('t2', 'end_turn')])
   const busyWord = events.filter((body) => body.busy === true).at(-1)!
-  expect(INBOX_TURN_END_FIELD in busyWord).toBe(false)
-  expect(INBOX_TURN_END_FIELD in events.at(-1)!).toBe(false)
-  expect(INBOX_TURN_END_FIELD in polls.at(-1)!).toBe(false)
+  expect(INBOX_REFUSED_AT_FIELD in busyWord).toBe(false)
+  expect(INBOX_REFUSED_AT_FIELD in events.at(-1)!).toBe(false)
+  expect(INBOX_REFUSED_AT_FIELD in polls.at(-1)!).toBe(false)
 })
 
 test("another turn's refusal is not this turn's end", async () => {
@@ -83,5 +81,5 @@ test("another turn's refusal is not this turn's end", async () => {
       busy.now = false
     },
   ])
-  expect(INBOX_TURN_END_FIELD in events.at(-1)!).toBe(false)
+  expect(INBOX_REFUSED_AT_FIELD in events.at(-1)!).toBe(false)
 })

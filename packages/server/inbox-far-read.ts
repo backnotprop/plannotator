@@ -168,7 +168,7 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
     // The files the person is asked to approve, read on this computer (it owns the bytes).
     const approvals = approvalReadLines(store, threadId);
     // The person's reply waits on a session here that will not answer on its own (inbox-mcp-stuck.ts).
-    const stuck = threadStuckRead(store, threadId, null, Date.now(), host.sessionName);
+    const stuck = threadStuckRead(store, threadId, null, host.sessionName);
     const answer: FarReadAnswer = {
       thread_id: threadId,
       result,

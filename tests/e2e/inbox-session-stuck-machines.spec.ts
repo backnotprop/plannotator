@@ -6,7 +6,7 @@
  *
  * The session and its thread live on MacBook; the person works in Studio's window. The session's connection is the
  * bridge's real doors driven as the mod drives them: polls saying idle or busy, `delivered` once the reply is in, and
- * `turn_end` after the classifier's stop. MacBook decides it; Studio's list row and the thread show it, and an agent's
+ * `refused_at` after the classifier's stop. MacBook decides it; Studio's list row and the thread show it, and an agent's
  * read_thread from Studio carries it.
  *
  * PNGs (light and dark) land in .local/proof/session-stuck/, or in PLANNOTATOR_SESSION_STUCK_SHOTS.
@@ -17,8 +17,8 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_TURN_END_FIELD, parseInboxBridgeCommands, type InboxReplyCommand } from '../../packages/shared/inbox/connection';
-import { INBOX_STUCK_TURN_END_MS } from '../../packages/core/inbox-session-stuck';
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_REFUSED_AT_FIELD, parseInboxBridgeCommands, type InboxReplyCommand } from '../../packages/shared/inbox/connection';
+import { INBOX_STUCK_REFUSED_MS } from '../../packages/core/inbox-session-stuck';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -209,12 +209,12 @@ test("a safety check stops the turn that took the reply, on the other computer: 
   await connection.state({ busy: true, idle_since: idleFrom });
   await page.waitForTimeout(3_000);
   const stoppedAt = Date.now();
-  await connection.state({ busy: false, idle_since: stoppedAt, [INBOX_TURN_END_FIELD]: { reason: 'refusal', at: stoppedAt } });
+  await connection.state({ busy: false, idle_since: stoppedAt, [INBOX_REFUSED_AT_FIELD]: stoppedAt });
   const line = pane.locator('[data-delivery="delivered"]');
   await expect(line).toContainText(/^Delivered to Claude Code/);
 
   // After the turn-end wait, Studio's row and thread say why, with no reload.
-  await page.waitForTimeout(INBOX_STUCK_TURN_END_MS);
+  await page.waitForTimeout(INBOX_STUCK_REFUSED_MS);
   const row = page.locator(`.ib-lbody [data-thread-id="${threadId}"]`).first();
   const stuck = pane.locator('.ib-stuck');
   // The picture first, so the same run against an older build shows what that build drew.

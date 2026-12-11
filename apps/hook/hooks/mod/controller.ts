@@ -2052,7 +2052,7 @@ export class PlannotatorMod {
     this.host.debug(`turn.complete ${turnId}${aborted ? ' (aborted)' : ''}: ${answer.length} chars`)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
-    this.inbox?.onMainTurnComplete(turnId, aborted)
+    this.inbox?.onMainTurnComplete(turnId)
     this.pushBridgeStatus()
   }
 

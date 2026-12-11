@@ -8255,7 +8255,8 @@
       "type": "object",
       "properties": {
         "kind": {
-          "$ref": "#/$defs/InboxSessionStuckKind"
+          "type": "string",
+          "const": "refused"
         },
         "message_id": {
           "type": "string"
@@ -8278,20 +8279,6 @@
         "since"
       ],
       "additionalProperties": true,
-      "x-source": "packages/core/inbox-session-stuck.ts"
-    },
-    "InboxSessionStuckKind": {
-      "type": "string",
-      "enum": [
-        "busy",
-        "ended",
-        "no_turn",
-        "permission",
-        "question",
-        "refused",
-        "stopped"
-      ],
-      "x-open": true,
       "x-source": "packages/core/inbox-session-stuck.ts"
     },
     "InboxSkillReaction": {

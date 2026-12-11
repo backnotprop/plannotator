@@ -1303,7 +1303,6 @@ export interface InboxAgentThreadRow {
   stuck?: InboxAgentStuck;
 }
 
-
 /**
  * Whether the person wrote in the thread for `caller` and no agent read it:
  * a reply after the thread's agent-read mark, a message addressed to the
@@ -1390,7 +1389,7 @@ export function agentThreadRow(store: InboxStore, row: InboxListRow, caller: str
     last_person_message_id: person.last?.id ?? null,
     unread: person.unread,
     ...(row.resolved_at ? { resolved_at: row.resolved_at } : {}),
-    ...(row.session_stuck ? { stuck: agentStuck(row.session_stuck, Date.now()) } : {}),
+    ...(row.session_stuck ? { stuck: agentStuck(row.session_stuck) } : {}),
   };
 }
 
@@ -1715,7 +1714,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // The files the person is asked to approve that wait, or whose approval is out of date (inbox-attachment-approval.ts).
           const approvals = approvalReadLines(store, threadId);
           // The person's reply waits on a session that will not answer on its own (another session's read: a script, a coordinator).
-          const stuck = threadStuckRead(store, threadId, reader, clock(), context.sessionName);
+          const stuck = threadStuckRead(store, threadId, reader, context.sessionName);
           return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...(stuck ? [stuck.line] : []), ...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs, ...(stuck ? { stuck: stuck.stuck } : {}) });
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {

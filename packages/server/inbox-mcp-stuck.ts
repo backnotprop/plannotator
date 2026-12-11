@@ -15,18 +15,18 @@ export interface InboxAgentStuck {
   session: string;
   since: string;
   text: string;
-  hint: string | null;
+  hint: string;
 }
 
-export function agentStuck(stuck: InboxSessionStuck | undefined, now: number, nameOf?: (session: string) => string | null): InboxAgentStuck | undefined {
+export function agentStuck(stuck: InboxSessionStuck | undefined, nameOf?: (session: string) => string | null): InboxAgentStuck | undefined {
   if (!stuck) return undefined;
-  const words = inboxStuckWords(stuck, nameOf?.(stuck.session) ?? inboxHostName(stuck.host), now);
+  const words = inboxStuckWords(nameOf?.(stuck.session) ?? inboxHostName(stuck.host));
   return { ...stuck, text: words.text, hint: words.hint };
 }
 
 /** A thread read's `stuck` and its line, for a reader other than the stuck session; nothing otherwise. */
-export function threadStuckRead(store: InboxStore, threadId: string, reader: string | null, now: number, nameOf?: (session: string) => string | null): { stuck: InboxAgentStuck; line: string } | null {
-  const stuck = agentStuck(store.listRow(threadId)?.session_stuck, now, nameOf);
+export function threadStuckRead(store: InboxStore, threadId: string, reader: string | null, nameOf?: (session: string) => string | null): { stuck: InboxAgentStuck; line: string } | null {
+  const stuck = agentStuck(store.listRow(threadId)?.session_stuck, nameOf);
   if (!stuck || stuck.session === reader) return null;
-  return { stuck, line: `Not answering: ${stuck.text}${stuck.hint ? ` ${stuck.hint}` : ""} (${stuck.kind}, session ${stuck.session}, since ${shortTime(stuck.since)})` };
+  return { stuck, line: `Not answering: ${stuck.text} ${stuck.hint} (${stuck.kind}, session ${stuck.session}, since ${shortTime(stuck.since)})` };
 }
