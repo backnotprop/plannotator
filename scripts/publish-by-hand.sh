@@ -17,7 +17,8 @@
 # prints what it would publish.
 #
 # Order and sources (see .agents/skills/release/SKILL.md, "Publishing by hand"):
-#   core, diagrams, ui, references   from the chosen commit (default origin/main)
+#   core, diagrams, ui, references   from the chosen commit (default: origin's newest
+#                                    release tag vX.Y.Z, the one guides.show is deployed for)
 #   dsh, cline, openclaw             from the release tag v<their version>: release.yml
 #                                    packs them, but its publish fails until their npm
 #                                    trusted publisher is set up.
@@ -46,7 +47,7 @@ Run it from inside any clone of backnotprop/plannotator (any branch):
   $START --dry-run
 
   --dry-run          build, pack and check everything; publish nothing
-  --ref <tag|sha>    publish from a release tag or a commit on origin (default origin/main)
+  --ref <ref>        a tag, branch (main) or commit on origin (default: its newest release tag vX.Y.Z)
   --only <pkg>       one package (ui, @plannotator/ui, ...)
   --remote <name>    the remote that points to github.com/backnotprop/plannotator (default origin)
 EOF
@@ -135,16 +136,23 @@ refuse_ref() {
 	echo "Not publishing: --ref $REF is not a tag, branch or pushed commit on $REMOTE." >&2
 	exit 1
 }
+USER_REF="$REF"
 if [ -z "$REF" ]; then
-	SPEC="$REMOTE/main"
-	SHA=$(git -C "$REPO" rev-parse --verify --quiet "refs/remotes/$REMOTE/main^{commit}") || { echo "$REMOTE has no main branch" >&2; exit 1; }
+	# Default: origin's newest release tag. guides.show is deployed at release tags only,
+	# so the guide viewer a core built there pins is live; main's may not be yet.
+	REF=$(cut -f1 "$TMP/origin-tags.tsv" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -1)
+	[ -n "$REF" ] || { echo "$REMOTE has no release tag vX.Y.Z; name a ref with --ref" >&2; exit 1; }
+	SPEC="$REF (the newest release tag on $REMOTE)"
+	SHA=$(origin_tag "$REF")
+	git -C "$REPO" cat-file -e "$SHA^{commit}" 2>/dev/null || { echo "could not read $REF after fetching $REMOTE" >&2; exit 1; }
 else
 	SPEC="$REF"
 	REF_TAG="${REF#refs/tags/}"
+	REF_BRANCH="${REF#"$REMOTE"/}"
 	SHA=$(origin_tag "$REF_TAG")
 	if [ -n "$SHA" ]; then
 		git -C "$REPO" cat-file -e "$SHA^{commit}" 2>/dev/null || refuse_ref
-	elif [ "$REF" != HEAD ] && SHA=$(git -C "$REPO" rev-parse --verify --quiet "refs/remotes/$REMOTE/$REF^{commit}"); then
+	elif [ "$REF_BRANCH" != HEAD ] && SHA=$(git -C "$REPO" rev-parse --verify --quiet "refs/remotes/$REMOTE/$REF_BRANCH^{commit}"); then
 		:
 	elif printf '%s' "$REF" | grep -Eq '^[0-9a-f]{7,40}$' && SHA=$(git -C "$REPO" rev-parse --verify --quiet "$REF^{commit}"); then
 		# A commit counts only when a branch on the remote contains it, or a tag there names it.
@@ -227,7 +235,7 @@ for (const line of PACKAGES.split("\n")) {
 		const c = tagCommit(tag);
 		if (!c) { rows.push({ name, version: atRef.version, npm: highest(npmVersions(name)) ?? "none", action: `waits for the ${tag} release tag` }); continue; }
 		commit = c;
-		from = tag;
+		from = c === SHA ? "" : tag; // named in the plan only when it is not the commit above
 		manifest = manifestAt(c, dir) ?? atRef;
 	}
 	if (manifest.private) { rows.push({ name, version: manifest.version, npm: "-", action: "private, never published" }); continue; }
@@ -297,7 +305,7 @@ if [ "$DRY_RUN" -eq 0 ]; then
 	if [ -n "$WHY" ]; then
 		say "Would publish the $COUNT package(s) marked publish above. Not publishing: $WHY."
 		say "To publish, run this in your own terminal, inside this clone:"
-		say "  $START${REF:+ --ref $REF}${ONLY:+ --only $ONLY}"
+		say "  $START${USER_REF:+ --ref $USER_REF}${ONLY:+ --only $ONLY}"
 		say "To build and check everything without publishing, add --dry-run."
 		exit 0
 	fi

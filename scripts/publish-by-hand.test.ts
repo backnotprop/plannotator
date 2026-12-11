@@ -131,8 +131,9 @@ beforeAll(() => {
 		},
 	});
 
-	// origin/main: core 1.2.0, ui 2.0.0 (pins core 1.2.0), cline 0.9.0 tagged v0.9.0.
-	// One commit earlier: core 1.1.0 and ui 1.9.0, the "old checkout" a person may start from.
+	// Release tag v1.10.0: core 1.2.0, ui 2.0.0 (pins core 1.2.0), cline 0.9.0 (tagged v0.9.0
+	// one commit earlier). One commit earlier: core 1.1.0 and ui 1.9.0, the "old checkout" a
+	// person may start from. main, after v1.10.0: core 1.3.0 and ui 2.1.0.
 	const src = join(root, "src");
 	mkdirSync(src);
 	sh(src, "git", "init", "-q", "-b", "main");
@@ -142,10 +143,19 @@ beforeAll(() => {
 	sh(src, "git", "commit", "-q", "-m", "old versions");
 	oldSha = sh(src, "git", "rev-parse", "HEAD");
 	sh(src, "git", "tag", "v0.9.0");
+	sh(src, "git", "tag", "v1.9.0");
 	writeRepo(src, { core: "1.2.0", ui: "2.0.0", cline: "0.9.0" });
 	sh(src, "bun", "install");
 	sh(src, "git", "add", "-A");
 	sh(src, "git", "commit", "-q", "-m", "bump core and ui");
+	// The newest release tag by version order (v1.10.0 > v1.9.0, which sorts higher as text).
+	sh(src, "git", "tag", "-a", "-m", "release", "v1.10.0");
+	// main moves on after the release; a prerelease tag there is not a release tag.
+	writeRepo(src, { core: "1.3.0", ui: "2.1.0", cline: "0.9.0" });
+	sh(src, "bun", "install");
+	sh(src, "git", "add", "-A");
+	sh(src, "git", "commit", "-q", "-m", "after the release");
+	sh(src, "git", "tag", "v2.0.0-rc.1");
 	originDir = join(root, "origin.git");
 	sh(root, "git", "clone", "-q", "--bare", src, originDir);
 }, 60_000);
@@ -243,10 +253,12 @@ async function run(
 const T = 60_000;
 
 describe("publish-by-hand.sh", () => {
-	test("without a terminal it prints the plan from origin/main and publishes nothing", async () => {
+	test("without a terminal it prints the plan from the newest release tag and publishes nothing", async () => {
 		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
 		const r = await run(w, []);
 		expect(r.code).toBe(0);
+		const tagged = sh(originDir, "git", "rev-parse", "v1.10.0^{commit}");
+		expect(r.out).toContain(`Publishing from v1.10.0 (the newest release tag on origin) at ${tagged}`);
 		expect(r.out).toContain("1.1.0 -> 1.2.0");
 		expect(r.out).toMatch(/@plannotator\/diagrams\s+0\.1\.0 -> 0\.1\.0\s+already on npm/);
 		expect(r.out).toMatch(/@plannotator\/cline\s+none -> 0\.9\.0\s+publish \(first publish\), from tag v0\.9\.0/);
@@ -277,7 +289,7 @@ describe("publish-by-hand.sh", () => {
 		expect(sh(w.start, "git", "worktree", "list").split("\n")).toHaveLength(1);
 	}, T);
 
-	test("publishes in order from origin/main, never the old folder, skipping what npm has", async () => {
+	test("publishes in order from the newest release tag, never the old folder, skipping what npm has", async () => {
 		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
 		const r = await run(w, [], { tty: true });
 		expect(r.code).toBe(0);
@@ -333,9 +345,14 @@ describe("publish-by-hand.sh", () => {
 			expect(r.code).toBe(1);
 			expect(r.out).toContain(`--ref ${ref} is not a tag, branch or pushed commit on origin`);
 		}
-		// A tag origin has is fine.
+		// A tag origin has is fine, and so is origin/main (for someone who deployed guides.show).
 		const ok = await run(w, ["--dry-run", "--ref", "v0.9.0"]);
 		expect(ok.out).toContain(`Publishing from v0.9.0 at ${oldSha}`);
+		const main = await run(w, ["--ref", "origin/main"]);
+		expect(main.code).toBe(0);
+		expect(main.out).toContain(`Publishing from origin/main at ${sh(originDir, "git", "rev-parse", "main")}`);
+		expect(main.out).toContain("1.1.0 -> 1.3.0");
+		expect(main.out).toContain("--ref origin/main");
 		expect(w.npmCalls().filter((a) => a[0] === "publish")).toEqual([]);
 	}, 2 * T);
 
