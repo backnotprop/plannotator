@@ -28,6 +28,7 @@
     "utils/parser.ts",
     "components/BlockRenderer.tsx",
     "components/blocks/QuestionBlock.tsx",
+    "components/plan-card/index.ts",
     "utils/questionAnswers.ts",
     "components/QuestionProgressChip.tsx",
     "components/QuestionsPanelSection.tsx",

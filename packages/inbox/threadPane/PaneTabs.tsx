@@ -10,7 +10,7 @@ import { AuthorMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { shownCount } from '../components/RowBadge';
 import { presenceClass, stepsListLabels } from '../steps/model';
-import { StepGlyph } from '../steps/StepsMarks';
+import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 
 type Jump = (target: ThreadPaneCardTarget) => void;
 

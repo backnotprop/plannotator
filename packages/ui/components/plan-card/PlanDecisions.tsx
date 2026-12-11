@@ -8,7 +8,7 @@
  */
 import { useState } from 'react';
 import { inboxPlanDecisionPick, INBOX_PLAN_DECISIONS_MAX, type InboxPlanDecision, type ParsedInboxPlan } from '@plannotator/core/inbox-actions';
-import { Icon } from '../icons';
+import { Icon } from '../inbox-thread/icons';
 import { planDecisionsWords, type PlanSwitches } from './planDecisionsModel';
 
 /** The note on a card whose agent wrote more decisions than a plan holds (the rest follow as written). */
