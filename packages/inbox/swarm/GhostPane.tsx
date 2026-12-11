@@ -3,7 +3,8 @@ import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
 import { inboxAgentName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { useThreadAuthorName } from '../thread/authorNameContext';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
-import { InlineMarkdown, SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
+import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
+import { ContextMarkdown } from '../components/ContextMarkdown';
 import { AuthorMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import { Tip } from '../components/Tip';
@@ -166,7 +167,6 @@ function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: 
   const shared = nameOf(message as InboxMessageWire);
   const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
   const to = ghostToWords(message, nameOf);
-  const paragraphs = message.body.split(/\n{2,}/).filter((p) => p.trim() !== '');
   return (
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>
       <span className="ib-ghost-mk" aria-hidden="true">
@@ -189,14 +189,9 @@ function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: 
             {whenTime(message.created_at)}
           </time>
         </div>
+        {/* The thread's read-only markdown (lists, code, tables, links), as a question's context draws it. */}
         <SoftLineBreaksContext.Provider value={true}>
-          <div className="ib-ghost-words" dir="auto">
-            {paragraphs.map((p, i) => (
-              <p key={i}>
-                <InlineMarkdown text={p} />
-              </p>
-            ))}
-          </div>
+          <ContextMarkdown className="ib-body ib-ghost-words" markdown={message.body} messageId={message.id} />
         </SoftLineBreaksContext.Provider>
       </div>
     </article>

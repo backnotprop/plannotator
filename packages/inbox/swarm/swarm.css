@@ -167,7 +167,15 @@
 .ib-ghost-line .ib-sp { flex: 1; }
 .ib-ghost-tm { flex: none; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .ib-ghost-words { font-size: var(--ib-fs-14, 14px); line-height: 1.5; color: var(--foreground); overflow-wrap: anywhere; }
-.ib-ghost-words p { margin: 2px 0 0; }
+/* Its markdown (ContextMarkdown) kept compact, as an action item's why (inbox.css `.ib-chk-why`). */
+.pn-inbox .ib-ghost-words { margin-top: 2px; }
+.pn-inbox .ib-ghost-words :is(p, li, blockquote, [data-rich-list-level], [data-rich-list-level] > span) { font-size: inherit; line-height: inherit; color: inherit; }
+.pn-inbox .ib-ghost-words article > * { margin-top: 0; margin-bottom: 6px; }
+.pn-inbox .ib-ghost-words article > :last-child { margin-bottom: 0; }
+.pn-inbox .ib-ghost-words [data-pinpoint-group="list"] { padding-top: 0; padding-bottom: 0; }
+.pn-inbox .ib-ghost-words [data-rich-list-level] { margin-top: 2px; margin-bottom: 2px; gap: 8px; }
+.pn-inbox .ib-ghost-words pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+.pn-inbox .ib-ghost-words [data-block-id] > button[title] + pre > code { padding-right: 40px; }
 .ib-ghost-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 32px 24px; text-align: center; }
 .ib-ghost-empty .ib-ghost-g { margin-bottom: 14px; }
 .ib-ghost-empty-t { margin: 0; font-size: var(--ib-fs-15, 15px); font-weight: 600; color: var(--foreground); }
