@@ -1273,9 +1273,10 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // @mention — only at word boundary. GitHub-style handle pattern.
+    // @mention — only at word boundary. GitHub-style handle pattern. It never ends mid-word: "@René" (or "@Rene"
+    // with a combining accent) stays plain text, not blue up to the first non-ASCII letter.
     if (!linkLabel && !/\w/.test(previousChar)) {
-      match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?!\w)/);
+      match = remaining.match(/^@([a-zA-Z][a-zA-Z0-9_-]{0,38})(?![\w\p{L}\p{M}])/u);
       if (match) {
         const handle = match[1];
         const href = typeof refUserLinks === "function" ? refUserLinks(handle) : refUserLinks ? refLinks?.user(handle) ?? null : null;
