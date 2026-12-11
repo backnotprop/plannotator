@@ -53,6 +53,8 @@ const CODE: Record<string, string> = {
   "inbox-list": "inboxListSections",
   "inbox-agent-relay-client": "callInboxThroughRelay",
   "markdown-blocks": "parseMarkdownToBlocks",
+  "inbox-plan-block": "parseInboxPlanBlock",
+  "inbox-plan-decisions": "readInboxPlanPreamble",
 };
 
 /** Each data path on the phone's list, with one key it reads. */

@@ -88,6 +88,8 @@
     "./inbox-file-question-twin": "./inbox-file-question-twin.ts",
     "./inbox-choice-twins": "./inbox-choice-twins.ts",
     "./inbox-actions": "./inbox-actions.ts",
+    "./inbox-plan-block": "./inbox-plan-block.ts",
+    "./inbox-plan-decisions": "./inbox-plan-decisions.ts",
     "./inbox-run-blocks": "./inbox-run-blocks.ts",
     "./inbox-run-guide": "./inbox-run-guide.ts",
     "./inbox-search": "./inbox-search.ts",

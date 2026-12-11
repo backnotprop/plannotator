@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ParsedInboxPlan } from '@plannotator/core/inbox-actions';
 import { commentDrafts, type ReasonStore } from '../decisions/reasonDrafts';
-import { NO_SWITCHES, planChanges, planSwitchesText, readPlanSwitches, type PlanSwitches } from './planDecisionsModel';
+import { NO_SWITCHES, planChanges, planSwitchesText, readPlanSwitches, type PlanSwitches } from '@plannotator/ui/components/plan-card/planDecisionsModel';
 import type { PlanDecisionSwitch, PlanSendMark } from './planShare';
 
 /** The comment-draft key of a plan's switches. */

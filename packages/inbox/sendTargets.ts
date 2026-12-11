@@ -3,7 +3,7 @@
  * answers, and which reply each waiting annotation rides.
  */
 import { parseDiagramAnchor } from '@plannotator/core/diagram-anchor';
-import { planHoldsFiles } from './plan/planModel';
+import { planHoldsFiles } from '@plannotator/ui/components/plan-card/planModel';
 import { inboxActionInDraft, inboxTookOverReply, inboxWordsMessage, type InboxAnnotationRecord, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
 
 /**
