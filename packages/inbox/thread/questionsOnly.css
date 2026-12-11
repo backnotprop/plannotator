@@ -1,0 +1,28 @@
+/* Only the questions (thread/QuestionsOnly.tsx): the thread's cards together, each message's under a one-line head. */
+.ib-qo-group + .ib-qo-group { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+.ib-qo-head { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-qo-head > .ib-mk { flex: none; }
+.ib-qo-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ib-qo-tm { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-qo-jump { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; height: 28px; padding: 0 8px; border-radius: var(--ib-lr-xs, 6px); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.pn-inbox .ib-qo-jump:hover { color: var(--foreground); background: var(--muted); }
+.ib-qo-cards { padding-left: 34px; }
+.ib-qo-card + .ib-qo-card, .ib-qo-file + .ib-qo-card, .ib-qo-card + .ib-qo-file { margin-top: 12px; }
+.ib-qo-file { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: var(--ib-fs-14, 14px); }
+.ib-qo-empty { display: flex; align-items: center; gap: 8px; margin: 6px 0 14px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
+.ib-qo-fold { margin-top: 18px; }
+.ib-qo-group + .ib-qo-fold { margin-top: 22px; }
+.ib-qo-fold + .ib-qo-group { border-top: 0; margin-top: 10px; padding-top: 0; }
+.ib-pane.ib-withfile .ib-qo-cards { padding-left: 0; }
+/* A phone's bar short of room gives the switch away to the ⋯ sheet (headFit.ts `questions`, QuestionsOnlyMenuItem.tsx):
+   the bar is drawn as it was without it, the next button without the gap it keeps after it. */
+.pn-inbox .ib-phead[data-fit~="questions"] .ib-iconbtn.ib-qo-switch { display: none; }
+.pn-inbox .ib-phead[data-fit~="questions"] .ib-iconbtn.ib-qo-switch + .ib-iconbtn { margin-left: 0; }
+/* The sheet's item while the view is on: its check at the end. */
+.ib-pmi .ib-qo-mi-on { margin-left: auto; color: var(--primary); }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-qo-cards { padding-left: 0; }
+  /* A phone keeps the name: the way to the message is its arrow alone (its name says where), a thumb's size. */
+  .pn-inbox .ib-qo-jump { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .ib-qo-jump-w { display: none; }
+}

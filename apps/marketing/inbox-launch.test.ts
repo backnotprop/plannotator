@@ -82,7 +82,7 @@ describe('Plannotator Inbox launch switch', () => {
   });
 
   test('on: the page, the post and the images are built and linked', async () => {
-    expect(files(join(dist.on, 'assets/inbox')).length).toBe(63);
+    expect(files(join(dist.on, 'assets/inbox')).length).toBe(64);
     const home = inboxLinks(await read(dist.on, 'index.html')).map(text);
     // Nav, the announcement bar (src/components/landing/AnnounceBar.astro), Footer.
     expect(home).toHaveLength(3);
@@ -101,6 +101,10 @@ describe('Plannotator Inbox launch switch', () => {
     expect(sitemap).toContain('<loc>https://plannotator.ai/blog/the-age-of-the-inbox/</loc>');
     expect(sitemap).toContain('<loc>https://plannotator.ai/inbox/review/</loc>');
     expect(await read(dist.on, reviewPath)).toContain('<title>Plannotator Inbox for code review</title>');
+    // The review page has its own share image; /inbox/ and the post keep theirs.
+    expect(await read(dist.on, reviewPath)).toContain(
+      '<meta property="og:image" content="https://plannotator.ai/assets/inbox/inbox-review-og.jpg">',
+    );
   });
 
   test('on: no comma in any h1 h2 h3 or button on the page and the post', async () => {
@@ -258,6 +262,15 @@ describe('Plannotator Inbox launch switch', () => {
     for (const file of ['icon-cline-bot-light.svg', 'icon-cline-bot-dark.svg']) {
       const svg = await readFile(join(assets, file), 'utf8');
       for (const d of CLINE_BOT_PATHS) expect(svg, file).toContain(`d="${d}"`);
+    }
+  });
+
+  // A ChatGPT dot's face is the line path the Inbox draws for host cloud-dot,
+  // on the overview and on its own page, never the initial a markless agent gets.
+  test('the ChatGPT dot mark is the Inbox app\'s and its pages show it', async () => {
+    const { CHATGPT_DOT_FACE_PATH } = await import('../../packages/ui/components/icons/AgentIcons');
+    for (const page of [agentsPath, 'inbox/agents/chatgpt-dot/index.html']) {
+      expect(await read(dist.on, page), page).toContain(`d="${CHATGPT_DOT_FACE_PATH}"`);
     }
   });
 

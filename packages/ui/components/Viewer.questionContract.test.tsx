@@ -89,7 +89,10 @@ describe('Viewer question props', () => {
     expect(card.querySelector('[data-question-part="stakes"]')!.textContent).toBe('ships Thursday.');
     expect(card.querySelector('[data-question-part="why"]')!.textContent).toBe('Why B: it keeps the total next to Pay.');
     expect(card.querySelector('[data-question-irreversible]')).not.toBeNull();
-    expect(card.textContent).not.toContain('Stakes:');
+    // The line's label is not drawn as text (a badge names the row; "Stakes:" is only said to a screen reader).
+    const seen = card.cloneNode(true) as HTMLElement;
+    for (const hidden of seen.querySelectorAll('.sr-only')) hidden.remove();
+    expect(seen.textContent).not.toContain('Stakes:');
   });
 
   test.skipIf(!hasDom)('questionPictureChoices={false}: text rows with plain labels', async () => {

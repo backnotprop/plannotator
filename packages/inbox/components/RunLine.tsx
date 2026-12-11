@@ -9,6 +9,7 @@ import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
 import { Tip } from './Tip';
+import { OwnRunLine } from './OwnRunLine';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
 
@@ -50,7 +51,12 @@ const STOP_TIP = 'Stops the session. Commands it started in the background keep 
  * network) and keeps the message, with Try again (and Copy clone command, or Change the URL); a cancelled one says
  * nothing was kept; a repo that brings hooks, MCP servers or settings waits for Trust and start.
  */
-export function RunLine({
+export function RunLine(props: Parameters<typeof AgentRunLine>[0]) {
+  // Started by the person's own start command (config.json `inboxStarts`): its own short line (OwnRunLine.tsx).
+  return props.run.own ? <OwnRunLine run={props.run} own={props.run.own} machine={props.machine ?? null} onChanged={props.onChanged} /> : <AgentRunLine {...props} />;
+}
+
+function AgentRunLine({
   run,
   canOpen,
   canReaddress = false,
@@ -350,9 +356,11 @@ export function RunLine({
               `${name} is still running. Your reply waits for it.`
             : run.stopped_by_person && run.since
               ? `You stopped ${name} at ${whenTime(run.since)}. Your reply starts it again.`
-              : run.cause
-                ? `${name} stopped. ${run.cause}`
-                : `${name} stopped. Your reply starts it again.`;
+              : run.held === 'may_run'
+                ? `${name} may still be running. Your reply waits for it to connect, or starts it again in a minute or two.`
+                : run.cause
+                  ? `${name} stopped. ${run.cause}`
+                  : `${name} stopped. Your reply starts it again.`;
       break;
     case 'failed':
       icon = 'warn';
@@ -366,7 +374,8 @@ export function RunLine({
             {kept}
           </>
         );
-        actions = retry('Try again');
+        // A turn for nothing Try again may send again (a Ship note, another thread's item, a refusal): no button.
+        actions = run.no_retry ? null : retry('Try again');
         break;
       }
       // E10: a cloned repo that brings hooks, MCP servers or settings starts once the person trusts it (decision 4a).

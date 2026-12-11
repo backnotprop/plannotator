@@ -112,6 +112,11 @@ export interface FullViewBarProps {
   exitCloses?: boolean;
   /** The Hide / Show tools chord (`Mod+Shift+X`, HTML only), shown in the tooltips. */
   chord: string | null;
+  /**
+   * The file is still being read (thread/filePending.tsx): the bar is drawn where and as it will be, and only the way
+   * out answers; the file's own controls wait, inert, until the file comes.
+   */
+  pending?: boolean;
 }
 
 export interface FullViewBarHandle {
@@ -315,6 +320,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
               onClick={props.onToggleArmed}
               aria-pressed={props.armed}
               aria-label={props.armed ? 'Annotate mode' : 'Interact mode'}
+              inert={props.pending || undefined}
               data-full-view-pen=""
             >
               <Icon name="pen" size={phone ? 18 : 16} />
@@ -340,6 +346,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
               aria-expanded={comments.open}
               aria-controls={comments.controls}
               aria-label={commentsLabel(comments.count, comments.earlier ?? 0)}
+              inert={props.pending || undefined}
               data-full-view-comments=""
             >
               <Icon name="comment" size={iconSize} />
@@ -348,7 +355,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
           </Tip>
         )}
         {position && (
-          <span className="ib-fvpos">
+          <span className="ib-fvpos" inert={props.pending || undefined}>
             <button
               type="button"
               ref={posRef}
@@ -410,6 +417,7 @@ export const FullViewBar = forwardRef<FullViewBarHandle, FullViewBarProps>(funct
             className="ib-fvb ib-fvhide"
             onClick={() => set('tucked', 'handle', HIDDEN_SAYING)}
             aria-label="Hide tools"
+            inert={props.pending || undefined}
             aria-description={props.chord ? `Shortcut: ${formatShortcutBindingText(props.chord)}` : undefined}
             data-full-view-hide="hide"
           >

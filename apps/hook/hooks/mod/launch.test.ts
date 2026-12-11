@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLAIM_EXIT, claimArgv, cleanupArgv, DEBUG_LOG_MAX_BYTES, debugAppendArgv, pruneArgv, SCOPED_WORKER, STOP_EXIT, stopArgv } from './launch'
+import { CLAIM_EXIT, claimArgv, cleanupArgv, DEBUG_LOG_MAX_BYTES, debugAppendArgv, OWN_SESSION_PERL, PLAIN_WORKER, pruneArgv, SCOPED_WORKER, STOP_EXIT, stopArgv } from './launch'
 
 // The TERM fallback for an older CLI runs this script for real. The failures
 // it guards: signalling a pid that no longer belongs to Plannotator (reused
@@ -207,5 +207,15 @@ describe('the worker systemd-run starts on Linux', () => {
     expect(SCOPED_WORKER).not.toContain('${')
     expect(SCOPED_WORKER).not.toContain('$$')
     expect(SCOPED_WORKER.startsWith('$')).toBe(false)
+  })
+})
+
+// The plain launch's own-session worker and perl's code are single-quoted words
+// in LAUNCH_SCRIPT: a quote in either would end the word and break every plain
+// launch on a Mac (or on Linux without systemd).
+describe('what the plain launch starts in a session of its own', () => {
+  test('survives single quoting unchanged', () => {
+    expect(PLAIN_WORKER).not.toContain("'")
+    expect(OWN_SESSION_PERL).not.toContain("'")
   })
 })

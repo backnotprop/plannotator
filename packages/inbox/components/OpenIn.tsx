@@ -665,18 +665,24 @@ export function useOpenInCodeRegion(scope: OpenInFileScope, on: boolean): { hand
 
 function CodeRegionWindow({ anchor, ...words }: CodeHoverWords & { anchor: HTMLElement }) {
   // Over a floating window (Ask AI's), so drawn above it.
-  const { hover, touch, enter, leave, element } = useCodeHover(words, true);
+  const { hover, touch, enter, leave, windowEl, element } = useCodeHover(words, true);
   useEffect(() => {
     hover.anchorRef.current = anchor;
     const open = touch ? () => hover.onEnter() : enter;
     // It came on the pointer's arrival or the tap, which started this.
     open();
     const type = touch ? 'click' : 'mouseenter';
+    // Straight from the span into its window (a quick move skips the gap): the browser's mouseleave comes after
+    // React's enter on the window, so leaving here would close the window under the pointer.
+    const away = (event: MouseEvent) => {
+      if (event.relatedTarget instanceof Node && windowEl.current?.contains(event.relatedTarget)) return;
+      leave();
+    };
     anchor.addEventListener(type, open);
-    if (!touch) anchor.addEventListener('mouseleave', leave);
+    if (!touch) anchor.addEventListener('mouseleave', away);
     return () => {
       anchor.removeEventListener(type, open);
-      anchor.removeEventListener('mouseleave', leave);
+      anchor.removeEventListener('mouseleave', away);
     };
     // One span for this window's life (`key` in OpenInCodeRegion); its handlers read only refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -811,7 +817,7 @@ function TileMenuItems({
 
 /** The ⋯ menu's look (ui's DropdownMenuContent), for the right-click one: Base UI's context menu has its own positioner, at the pointer. */
 const TILE_CONTEXT_POPUP =
-  'z-50 min-w-[12rem] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md origin-[var(--transform-origin)] transition-[opacity,scale] duration-150 data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95';
+  'z-50 min-w-[12rem] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md origin-[var(--transform-origin)] transition-[opacity,scale] duration-150 ease-out data-[starting-style]:opacity-0 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:scale-95';
 /** The tile's own control inside what `render` draws: a tile's button or download link, an Artifacts card, a gallery picture. */
 const TILE_CONTROL = '[data-attachment-id], [data-artifact-tile], [data-gallery-image]';
 const NO_SLOT = { order: [], fallback: () => null };
@@ -984,6 +990,8 @@ interface FullScreenMoreProps {
    * or null: the toolbar draws the pin, or there is none (the tour).
    */
   pin?: { threadId: string; key: string; name: string } | null;
+  /** Add to your reply as a menu item, after Pin (a phone's file waiting for approval: Approve took its bar's room). */
+  reuse?: boolean;
 }
 
 /**
@@ -1048,6 +1056,7 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side={props.phone ? 'top' : 'bottom'} sideOffset={8} className="min-w-[14rem]" data-full-view-menu={attachment.id}>
         {props.pin && <ArtifactPinMenuItem threadId={props.pin.threadId} artifactKey={props.pin.key} name={props.pin.name} />}
+        {props.reuse && <ReuseMenuItem file={attachment} version={version} />}
         {props.openIn}
         {tab && (
           <DropdownMenuItem className="text-xs" render={<a href={tab} target="_blank" rel="noopener noreferrer" />} data-open-in-tab="">

@@ -36,12 +36,15 @@ describe("parse", () => {
     expect(call(["restart", "msg_01LEDGER"])).toEqual({ verb: "restart", thread: "msg_01LEDGER" });
     expect(call(["restart", "msg_01LEDGER", "Fix", "only", "totals.ts."])).toEqual({ verb: "restart", thread: "msg_01LEDGER", text: "Fix only totals.ts." });
     expect(call(["restart", "msg_01LEDGER", "-"])).toEqual({ verb: "restart", thread: "msg_01LEDGER", stdin: true });
+    expect(call(["agents", "--json"])).toEqual({ verb: "agents", json: true });
+    expect(call(["send", "cloud.3f9a1c2b7d4e", "--name", "Weekly changelog", "--body", "Draft it."])).toEqual({ verb: "send", to: "cloud.3f9a1c2b7d4e", name: "Weekly changelog", body: "Draft it." });
+    expect(call(["send", "ses_ledger", "--name", "Weekly changelog", "--body", "-"])).toEqual({ verb: "send", to: "ses_ledger", name: "Weekly changelog", stdin: true });
     expect(call(["pass", "start"])).toEqual({ verb: "pass", pass: "start" });
     expect(call(["pass", "done", "--json"])).toEqual({ verb: "pass", pass: "done", json: true });
   });
 
   test("bad usage is refused with words", () => {
-    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"]]) {
+    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
   });
@@ -70,6 +73,36 @@ describe("run", () => {
     };
     return { deps, sent, out, err };
   }
+
+  test("remind, forget and wait: each way to be woken parses; wait exits 3 once the chat is no longer a coordinator", async () => {
+    expect(parseCoordinatorCommand(["remind", "--thread", "msg_1", "--on", "pr_merged", "--note", "tell Charlie"])).toMatchObject({ ok: true, call: { verb: "remind", thread: "msg_1", on: "pr_merged", note: "tell Charlie" } });
+    expect(parseCoordinatorCommand(["remind", "--in", "45m", "--at", "2026-12-04T09:00"]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["remind", "--on", "asked"]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["forget", "--all"])).toMatchObject({ ok: true, call: { verb: "forget", all: true } });
+    expect(parseCoordinatorCommand(["wait", "--any", "--timeout", "30m", "--json"])).toMatchObject({ ok: true, call: { verb: "wait", any: true, timeout: "30m" } });
+    expect(parseCoordinatorCommand(["wait", "--thread", "msg_1"]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["wait", "--any", "--timeout", "soon"]).ok).toBe(false);
+    const ended = harness({ status: 409, json: { code: "coordinator_ended", error: "Stop waiting." } });
+    expect(await runInboxCoordinatorCommand(["wait", "--any", "--session", "claude-code:ses_coord"], ended.deps)).toBe(3);
+    // Pushed out by newer waits: the loop it ran in ends by itself too.
+    const replaced = harness({ status: 409, json: { code: "wait_replaced", error: "More than 4 of your waits were open." } });
+    expect(await runInboxCoordinatorCommand(["wait", "--any", "--session", "claude-code:ses_coord"], replaced.deps)).toBe(3);
+    const refused = harness({ status: 409, json: { code: "coordinator_ended", error: "That coordinator has ended." } });
+    expect(await runInboxCoordinatorCommand(["remind", "--in", "45m", "--session", "claude-code:ses_coord"], refused.deps)).toBe(1);
+  });
+
+  test("wait exits 4, never 3, when the Inbox shut down or went away while it waited: a watch loop runs it again", async () => {
+    const interrupted = harness({ status: 503, json: { code: "wait_interrupted", error: "The Inbox restarted. Run the same wait again." } });
+    expect(await runInboxCoordinatorCommand(["wait", "--any", "--session", "claude-code:ses_coord"], interrupted.deps)).toBe(4);
+    expect(interrupted.err.join("")).toBe("wait_interrupted: The Inbox restarted. Run the same wait again.\n");
+    const gone = harness();
+    gone.deps.fetchRoute = async () => {
+      throw new Error("socket closed");
+    };
+    expect(await runInboxCoordinatorCommand(["wait", "--any", "--session", "claude-code:ses_coord"], gone.deps)).toBe(4);
+    // Any other verb whose Inbox did not answer is refused as before.
+    expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], gone.deps)).toBe(1);
+  });
 
   test("a call sends the verb and who is calling; plain text, or one JSON value with --json; exit 0", async () => {
     const h = harness();

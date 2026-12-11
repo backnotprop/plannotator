@@ -725,6 +725,26 @@ ${SANDBOX_SHIM_SCRIPT}
     return text.slice(0, cut);
   }
 
+  var displayedContextAttributes = [];
+
+  function postWithDisplayedContext(message) {
+    // The parent validates the allowlist and validates the snapshot again.
+    // Cap at the source too, so a long attribute never crosses the frame boundary.
+    if (displayedContextAttributes.length && document.documentElement) {
+      var entries = [];
+      for (var i = 0; i < displayedContextAttributes.length; i++) {
+        var pair = displayedContextAttributes[i];
+        var value = document.documentElement.getAttribute(pair.attribute);
+        if (!value) continue;
+        if (value.length > 160) return postToParent(message);
+        entries.push({ key: pair.key, value: value });
+      }
+      var snapshot = { entries: entries };
+      if (entries.length && ctxBytes(snapshot) <= 2048) message.displayedContext = snapshot;
+    }
+    postToParent(message);
+  }
+
   function handleSelection(modeOverride, extras) {
     var sel = window.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount) {
@@ -761,7 +781,7 @@ ${SANDBOX_SHIM_SCRIPT}
       endOffset: range.endOffset
     };
 
-    postToParent({
+    postWithDisplayedContext({
       type: PREFIX + 'selection',
       text: text,
       modeOverride: modeOverride || undefined,
@@ -830,6 +850,19 @@ ${SANDBOX_SHIM_SCRIPT}
     // keep their own print behavior; no parent DOM access or sandbox change.
     if (!LIVE && type === PREFIX + 'print') {
       window.print();
+      return;
+    }
+
+    if (type === PREFIX + 'set-displayed-context') {
+      var attributes = e.data.attributes;
+      displayedContextAttributes = Array.isArray(attributes) && attributes.length <= 8 ? attributes : [];
+      return;
+    }
+    if (type === PREFIX + 'displayed-context-request') {
+      var contextId = e.data.id;
+      if (typeof contextId === 'string' && contextId.length > 0 && contextId.length <= 64) {
+        postWithDisplayedContext({ type: PREFIX + 'displayed-context', id: contextId });
+      }
       return;
     }
 
@@ -2116,6 +2149,15 @@ ${SANDBOX_SHIM_SCRIPT}
   function findTextRange(text, root) {
     var scope = root || document.body;
     if (!text || !scope) return null;
+    var index = indexPageText(scope);
+    var idx = index.buffer.indexOf(text);
+    if (idx === -1) return null;
+    return rangeInPageText(index, idx, idx + text.length);
+  }
+
+  // The scope's text nodes, overlay text skipped, as one string plus where
+  // each node starts in it.
+  function indexPageText(scope) {
     var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null);
     var buffer = '';
     var nodes = [];
@@ -2125,9 +2167,11 @@ ${SANDBOX_SHIM_SCRIPT}
       nodes.push({ node: current, start: buffer.length });
       buffer += current.textContent;
     }
-    var idx = buffer.indexOf(text);
-    if (idx === -1) return null;
-    var endIdx = idx + text.length;
+    return { buffer: buffer, nodes: nodes };
+  }
+
+  function rangeInPageText(index, idx, endIdx) {
+    var nodes = index.nodes;
     var startEntry = null;
     var endEntry = null;
     for (var i = 0; i < nodes.length; i++) {
@@ -2145,6 +2189,205 @@ ${SANDBOX_SHIM_SCRIPT}
     } catch (ex) {
       return null;
     }
+  }
+
+  // --- A lost highlight coming back on rebuilt text ---
+  // Pages that build only what is near the screen (virtualized lists, docs
+  // such as Feishu) throw a row's nodes away when it scrolls off and build new
+  // ones when it comes back. The words are the same but the nodes are not, so
+  // identity (rangeAtPlace) cannot bring the highlight back. While in place a
+  // highlight therefore notes where its words sit: the whitespace-free text of
+  // the nearest block around them (widened while that block holds little more
+  // than the quote) as a digest, and the quote's offset in it. Once lost, it
+  // comes back on new nodes only where an occurrence of its words sits at the
+  // same offset in a block with the same text, and only when exactly one
+  // occurrence in the page does: two rows that share the words differ in
+  // their block's text, and two identical rows on the page are ambiguous and
+  // leave it unanchored. The search runs only when a page change added text
+  // containing the quote (noteRevivals), never per scroll frame.
+  var QUOTE_BLOCK_TAGS = /^(P|DIV|LI|SECTION|ARTICLE|MAIN|ASIDE|HEADER|FOOTER|NAV|TD|TH|TR|TABLE|TBODY|THEAD|UL|OL|DL|DT|DD|H1|H2|H3|H4|H5|H6|PRE|BLOCKQUOTE|FIGURE|FIGCAPTION|FORM|FIELDSET|DETAILS|SUMMARY)$/;
+  var QUOTE_CONTEXT_EXTRA = 24; // whitespace-free characters around the quote before the block is wide enough
+  var QUOTE_CONTEXT_LEVELS = 4; // blocks climbed at most
+  var QUOTE_CONTEXT_MAX_TEXT = 20000; // a block wider than this gives no context
+  var QUOTE_CONTEXT_MAX_RAW = 80000; // raw characters past which a block is too wide without reading its words
+  var QUOTE_CANDIDATES_MAX = 64; // occurrences checked; more than this is ambiguous
+
+  function wordsOnly(value) {
+    return String(value).replace(/\\s+/g, '');
+  }
+
+  // A block's whitespace-free text, or null when it is far too wide to give
+  // context (decided on its raw length, before any regex). cache: a Map for
+  // one search, so blocks the candidates share are read once.
+  function blockWords(el, cache) {
+    if (cache && cache.has(el)) return cache.get(el);
+    var raw = el.textContent || '';
+    var words = raw.length > QUOTE_CONTEXT_MAX_RAW ? null : wordsOnly(raw);
+    if (cache) cache.set(el, words);
+    return words;
+  }
+
+  function quoteBlock(node) {
+    var el = node && (node.nodeType === 1 ? node : node.parentElement);
+    var body = document.body;
+    var root = document.documentElement;
+    while (el && el !== body && el !== root && !QUOTE_BLOCK_TAGS.test(el.tagName)) el = el.parentElement;
+    return el && el !== body && el !== root ? el : null;
+  }
+
+  function quoteContext(range, quote, cache) {
+    try {
+      var quoteLength = wordsOnly(quote).length;
+      var block = quoteBlock(range.commonAncestorContainer);
+      if (!block || !quoteLength) return null;
+      var text = blockWords(block, cache);
+      if (text === null) return null;
+      for (var level = 1; level < QUOTE_CONTEXT_LEVELS && text.length - quoteLength < QUOTE_CONTEXT_EXTRA; level++) {
+        var wider = quoteBlock(block.parentElement);
+        if (!wider) break;
+        var widerText = blockWords(wider, cache);
+        if (widerText === null || widerText.length > QUOTE_CONTEXT_MAX_TEXT) break;
+        block = wider;
+        text = widerText;
+      }
+      if (text.length > QUOTE_CONTEXT_MAX_TEXT) return null;
+      var before = document.createRange();
+      before.setStart(block, 0);
+      before.setEnd(range.startContainer, range.startOffset);
+      return { digest: anchorDigest(text), length: text.length, offset: wordsOnly(before.toString()).length };
+    } catch (ex) {
+      return null;
+    }
+  }
+
+  function findQuoteInContext(quote, context) {
+    if (!quote || !context || !document.body) return null;
+    var index = indexPageText(document.body);
+    // Count the occurrences in the page text first: past the cap it is
+    // ambiguous, and no block around any of them is read.
+    var positions = [];
+    var from = 0;
+    for (;;) {
+      var idx = index.buffer.indexOf(quote, from);
+      if (idx === -1) break;
+      if (positions.length === QUOTE_CANDIDATES_MAX) return null;
+      positions.push(idx);
+      from = idx + 1;
+    }
+    // Each block's words, read once for this search and dropped with it.
+    var blocks = typeof Map === 'function' ? new Map() : null;
+    var match = null;
+    for (var n = 0; n < positions.length; n++) {
+      var range = rangeInPageText(index, positions[n], positions[n] + quote.length);
+      var found = range && quoteContext(range, quote, blocks);
+      if (found && found.digest === context.digest && found.length === context.length && found.offset === context.offset) {
+        if (match) {
+          match = null;
+          break;
+        }
+        match = range;
+      }
+    }
+    if (blocks) blocks.clear();
+    return match;
+  }
+
+  // Called with each batch of page mutations: a text target without a live
+  // highlight is marked for one search when the batch added (or rewrote) text
+  // that contains its quote. Per batch that is one textContent read per
+  // mutation (up to REVIVE_TEXT_BUDGET characters) and one indexOf per waiting
+  // target; a quote whose text never comes back costs only those failed
+  // lookups. Whole-document mutations (on <body> or the root) are left to the
+  // existing backoff-gated search.
+  var REVIVE_TEXT_BUDGET = 65536;
+  function noteRevivals(mutations, records) {
+    var waiting = null;
+    for (var r = 0; r < records.length; r++) {
+      var targets = records[r].targets;
+      for (var t = 0; t < targets.length; t++) {
+        var target = targets[t];
+        if (target.kind === 'range' && target.text && !target.revive && !rangeAlive(target.range)) {
+          (waiting || (waiting = [])).push(target);
+        }
+      }
+    }
+    if (!waiting) return;
+    var budget = REVIVE_TEXT_BUDGET;
+    for (var i = 0; i < mutations.length && waiting.length && budget > 0; i++) {
+      var mutation = mutations[i];
+      var host = null;
+      if (mutation.type === 'characterData') host = mutation.target.parentNode || mutation.target;
+      else if (mutation.type === 'childList' && mutation.addedNodes && mutation.addedNodes.length) {
+        // One added element: its own text. Several nodes, or one text node, may
+        // each hold only part of the quote: their parent's text.
+        host = mutation.addedNodes.length === 1 && mutation.addedNodes[0].nodeType === 1
+          ? mutation.addedNodes[0]
+          : mutation.target;
+      }
+      if (!host || host === document.body || host === document.documentElement || isViewerOverlayNode(host)) continue;
+      var text = host.textContent || '';
+      budget -= text.length;
+      for (var w = waiting.length - 1; w >= 0; w--) {
+        if (text.indexOf(waiting[w].text) !== -1) {
+          waiting[w].revive = true;
+          waiting.splice(w, 1);
+        }
+      }
+    }
+  }
+
+  // A search a page change asked for (revive) skips the dead-search gates
+  // and still spends the pass's budget. The first one after the words come
+  // back runs at once; after one fails (text that keeps changing, such as a
+  // ticking "CPU 43%" cell, adds the words in a block that no longer says
+  // the same) the target waits for its own revive backoff and a later page
+  // change (noteReviveResult), and a pass refused only by the backoff asks
+  // for one more pass when it ends.
+  function reviveSearchAllowed(target) {
+    if (!target.revive) return deadSearchAllowed(target);
+    if (target.reviveBackoffUntil) {
+      if (target.reviveFailedGeneration === domGeneration) return false;
+      var wait = target.reviveBackoffUntil - monotonicNow();
+      if (wait > 0) {
+        scheduleReviveRetry(wait);
+        return false;
+      }
+    }
+    if (deadSearchBudget <= 0) {
+      deadSearchSkipped = true;
+      return false;
+    }
+    target.revive = false;
+    return true;
+  }
+
+  // After a revive search: found resets the revive backoff; not found keeps
+  // revive set (a later page change may bring the words back as they were)
+  // and backs off 300ms, doubling to 5s (the dead-search values).
+  function noteReviveResult(target, found) {
+    if (found) {
+      target.revive = false;
+      target.reviveBackoffMs = 0;
+      target.reviveBackoffUntil = 0;
+      return;
+    }
+    target.revive = true;
+    target.reviveFailedGeneration = domGeneration;
+    target.reviveBackoffMs = target.reviveBackoffMs
+      ? Math.min(target.reviveBackoffMs * 2, DEAD_SEARCH_BACKOFF_MAX_MS)
+      : DEAD_SEARCH_BACKOFF_MS;
+    target.reviveBackoffUntil = monotonicNow() + target.reviveBackoffMs;
+  }
+
+  // One timer for all waiting targets: a pass when the backoff that asked
+  // first ends; a target still waiting then asks again.
+  var reviveRetryTimer = 0;
+  function scheduleReviveRetry(wait) {
+    if (reviveRetryTimer) return;
+    reviveRetryTimer = setTimeout(function() {
+      reviveRetryTimer = 0;
+      schedulePinpointReconcile();
+    }, Math.ceil(wait) + 1);
   }
 
   /**
@@ -2197,13 +2440,13 @@ ${SANDBOX_SHIM_SCRIPT}
         }
       }
     }
-    if (!record.targets.length && LIVE) {
-      // Live pages render late (lazy routes, data-dependent trees): a
-      // restore that resolves nothing keeps its record, seeded with
-      // unresolved placeholder targets built from the durable params, so
-      // the mutation-driven reconcile re-acquires them when the elements
-      // appear. Srcdoc documents are static (nothing would ever
-      // re-resolve), so the record is dropped below exactly as before.
+    if (!record.targets.length) {
+      // Pages render late (lazy routes, data-dependent trees) and build
+      // only what is near the screen (virtualized lists, live apps and
+      // HTML files alike): a restore that resolves nothing keeps its
+      // record, seeded with unresolved placeholder targets built from the
+      // durable params, so the mutation-driven reconcile re-acquires them
+      // when their text or elements appear.
       if (anchor) {
         record.targets.push({
           kind: 'element',
@@ -2236,8 +2479,8 @@ ${SANDBOX_SHIM_SCRIPT}
     if (!record.targets.length) {
       // The record is removed (nothing to retry), so the per-pass dead scan
       // cannot see this id: track it separately for the unanchored report.
-      // Live sessions only reach here when the durable params seeded no
-      // placeholder targets at all (nothing will ever re-resolve).
+      // Only reached when the durable params seeded no placeholder targets
+      // at all (nothing will ever re-resolve).
       removeAnnRecord(id);
       restoreFailedIds.add(id);
     }
@@ -2325,14 +2568,15 @@ ${SANDBOX_SHIM_SCRIPT}
   // the text they held while it was in place, get the very same offsets back.
   // That covers pages that detach and re-attach the same nodes (keyed
   // reordering, a moved subtree, show/hide by removal). Its words found
-  // anywhere else never re-anchor it: two rows can share them, and a
-  // highlight on the other row would point at words the person did not
-  // comment on. It stays unanchored and is reported so until a reload
-  // restores it from its stored text. While in place each pass notes where
+  // anywhere else re-anchor it only where they sit in a block with the same
+  // text at the same offset (quoteContext), the one occurrence in the page
+  // that does: two rows can share the words, and a highlight on the other
+  // row would point at words the person did not comment on. Until then it
+  // stays unanchored and is reported so. While in place each pass notes where
   // it is (notePlace); while lost each pass costs two isConnected reads and
   // two string compares (rangeAtPlace). After LOST_PLACE_KEEP_MS lost, the
   // node references are dropped so nodes the page threw away are not kept
-  // alive, and the target stays unanchored.
+  // alive; the context, which holds no nodes, is kept.
   var LOST_PLACE_KEEP_MS = 300000;
 
   // anchored: the record has an anchor; its place only marks that the
@@ -2340,8 +2584,23 @@ ${SANDBOX_SHIM_SCRIPT}
   // the anchor element), so no nodes are kept for it.
   function notePlace(target, anchored) {
     var place = target.place || (target.place = {
-      startNode: null, startOffset: 0, startText: '', endNode: null, endOffset: 0, endText: '', lostSince: -1
+      startNode: null, startOffset: 0, startText: '', endNode: null, endOffset: 0, endText: '', lostSince: -1,
+      context: null, contextNode: null, contextOffset: -1, contextText: ''
     });
+    // Where its words sit, worked out again only when the highlight's start
+    // or its node's text changed (not on every pass).
+    if (!anchored) {
+      try {
+        var at = target.range.startContainer;
+        var atText = at.nodeType === 3 ? at.data : '';
+        if (place.contextNode !== at || place.contextOffset !== target.range.startOffset || place.contextText !== atText) {
+          place.context = quoteContext(target.range, target.text);
+          place.contextNode = at;
+          place.contextOffset = target.range.startOffset;
+          place.contextText = atText;
+        }
+      } catch (exContext) {}
+    }
     place.lostSince = -1;
     place.startNode = null;
     place.endNode = null;
@@ -2438,9 +2697,22 @@ ${SANDBOX_SHIM_SCRIPT}
         if (target.place && target.range && !rangeCollapsed(target.range)) target.place = null;
         target.range = null;
         if (target.place && !anchored) {
+          target.place.contextNode = null;
           target.range = rangeAtPlace(target.place, target.text);
+          if (target.range) {
+            noteReviveResult(target, true);
+          } else if (!target.place.context) {
+            target.revive = false;
+          } else if (target.revive && reviveSearchAllowed(target)) {
+            // Its words came back in new nodes (a rebuilt row): back only
+            // where they sit as they did.
+            deadSearchBudget -= 1;
+            target.range = findQuoteInContext(target.text, target.place.context);
+            noteReviveResult(target, !!target.range);
+          }
         } else if (target.text) {
-          if (!deadSearchAllowed(target)) continue;
+          var reviving = !!target.revive;
+          if (!reviveSearchAllowed(target)) continue;
           var scopeEl = record.params && record.params.anchor
             ? resolveAnchorElement(record.params.anchor)
             : null;
@@ -2449,6 +2721,7 @@ ${SANDBOX_SHIM_SCRIPT}
           target.range = (scopeEl && findTextRange(target.text, scopeEl))
             || (target.place ? null : findTextRange(target.text, null));
           noteDeadSearchResult(target, !!target.range);
+          if (reviving) noteReviveResult(target, !!target.range);
         }
       } else {
         notePlace(target, anchored);
@@ -3151,6 +3424,12 @@ ${SANDBOX_SHIM_SCRIPT}
     var record = findAnnRecord(id);
     if (!record) return;
     beginDeadSearchPass(Infinity); // user-initiated one-shot: never budget-starved
+    // A highlight lost with its text looks for its words now, wherever the
+    // page put them back; when they are not built, nothing scrolls.
+    for (var lostIndex = 0; lostIndex < record.targets.length; lostIndex++) {
+      var lost = record.targets[lostIndex];
+      if (lost.kind === 'range' && lost.text && !rangeAlive(lost.range)) lost.revive = true;
+    }
     refreshRecordTargets(record);
     var scrollEl = null;
     var box = null;
@@ -4407,7 +4686,7 @@ ${SANDBOX_SHIM_SCRIPT}
     var box = createMultiTargetBox(el);
     pendingMultiTargets.push({ key: key, el: el, anchor: anchor, label: label, text: text, point: point, context: context, box: box });
     schedulePinpointReconcile();
-    postToParent({
+    postWithDisplayedContext({
       type: PREFIX + 'multi-target-added',
       key: key,
       label: label,
@@ -4596,7 +4875,7 @@ ${SANDBOX_SHIM_SCRIPT}
     pendingSelection = { element: true };
     pendingRange = null;
     skipNextClear = true; // don't let this click's mouseup clear the toolbar we just opened
-    postToParent({ type: PREFIX + 'selection', text: elText,
+    postWithDisplayedContext({ type: PREFIX + 'selection', text: elText,
       modeOverride: modeOverride || undefined,
       anchor: pendingPinAnchor || undefined,
       pinpoint: !!viaPinpoint || undefined,
@@ -6558,7 +6837,10 @@ ${SANDBOX_SHIM_SCRIPT}
       for (var i = 0; i < mutations.length; i++) {
         if (!isOverlayOnlyMutation(mutations[i])) {
           domGeneration += 1; // page text may have changed: unlock dead-target re-search
-          if (reconcileHasWork()) schedulePinpointReconcile();
+          if (reconcileHasWork()) {
+            if (annRecords.length) noteRevivals(mutations, annRecords);
+            schedulePinpointReconcile();
+          }
           return;
         }
       }

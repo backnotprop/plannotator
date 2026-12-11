@@ -18,6 +18,7 @@ import {
   HEARTBEAT_INTERVAL_MS,
   validateReplyTarget,
   validateAnnotationPatch,
+  validateContextPatch,
   type AnnotationStore,
   type StorableAnnotation,
   type ExternalAnnotationEvent,
@@ -217,6 +218,11 @@ export function createExternalAnnotationHandler(
         if ("error" in patch) {
           return Response.json({ error: patch.error }, { status: 400 });
         }
+        const contextProblem = validateContextPatch(
+          store.getAll().find((a) => a.id === id),
+          patch.fields,
+        );
+        if (contextProblem) return Response.json({ error: contextProblem }, { status: 400 });
         // A reply must point at an existing, different annotation and must
         // not close a cycle: the export and the panel treat cycle members as
         // roots, but the invalid state should not be creatable in the first

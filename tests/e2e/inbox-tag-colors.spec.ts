@@ -1,7 +1,7 @@
 /**
  * Tag colors, the picker (approval "inbox-tag-colors-picker") in a real browser against the compiled binary:
  *
- *  - two tags made from the row menu get colors by themselves, vivid then calm (Green, then Indigo);
+ *  - two tags get colors by themselves, vivid then calm (Green, then Indigo), and the row menu ticks rows into them;
  *  - the tag menu has Highlight rows (a checkbox: off leaves the rows plain and keeps the color, on brings it back) and
  *    Color, which shows the twelve quick swatches, the square, the hue strip and Hex;
  *  - the arrows pass the square by (last swatch, strip, Hex and back) and Tab reaches it, writing nothing;
@@ -96,6 +96,12 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
+  // Headless Chromium blocks notifications, so the Inbox draws its "blocks notifications" line above the list. It
+  // waits for the load's one-time offers to settle and can arrive at any moment, pushing every row down about 124 px
+  // under a pointer at rest: a hover then leaves the row (the tag comes back), a click lands beside it (no thread
+  // opens). Dismissed up front, as a person who pressed Hide: nothing arrives above the list during a pointer action.
+  const dismissed = await fetch(new URL('/api/inbox/settings', started.stdout.trim()), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
+  expect(dismissed.ok, `dismiss the notification line: ${dismissed.status}`).toBe(true);
   const project = scratchProject(join(root, 'src'), 'web-app');
   const claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   const calm = await claude.send({ project_path: project, subject: 'Token rotation', body: 'Keys rotate every 30 days now.' });
@@ -121,7 +127,15 @@ test('a vivid pick on the square gives a row clearly stronger than a calm tag’
   const { page, threads } = world;
   await page.goto(world.url);
   await expect(rowButton(page, threads.vivid)).toBeVisible();
-  // The first new tag is vivid Green, the second calm Indigo.
+  // The first new tag is vivid Green, the second calm Indigo. The first is made as the Board's Tags dialog makes one:
+  // until the person has a tag the row menu offers no Add tag (it waits in the thread's ⋯, and opening a thread would
+  // read it, changing the rows this test compares).
+  await page.evaluate(async () => {
+    const res = await fetch('/api/inbox/initiatives', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Onboarding' }) });
+    if (!res.ok) throw new Error(`make Onboarding: ${res.status}`);
+  });
+  await page.reload();
+  await expect(rowButton(page, threads.vivid)).toBeVisible();
   await tagFromRowMenu(page, threads.vivid, 'Onboarding');
   await tagFromRowMenu(page, threads.calm, 'Security');
   await expect(rowButton(page, threads.vivid)).toHaveAttribute('data-tint', '#14cc61');
@@ -226,11 +240,26 @@ test('beside an open thread, a tagged row’s hover buttons cut no word: the tag
   const { page, threads } = world;
   await page.emulateMedia({ colorScheme: 'light' });
   await rowButton(page, threads.calm).click();
+  // The thread is open beside the list (its row is the current one), so the list is the narrow column.
+  await expect(rowButton(page, threads.calm)).toHaveAttribute('aria-current', 'true');
   const row = rowButton(page, threads.vivid);
   // Three lines beside the thread: the tag's name sits on line 1, just before the time.
   const tag = row.locator('.ib-l1 > .ib-rtag');
   await expect(tag).toHaveText('Onboarding');
-  const before = { tag: (await tag.boundingBox())!, row: (await row.boundingBox())! };
+  await expect(row.locator('.ib-l1 > .ib-rtag + .ib-t')).toBeVisible();
+  // Where the tag sits in its row, and the row in its group, never on the page. A hover moving anything changes these.
+  const place = () =>
+    page.evaluate((id) => {
+      const rw = document.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`)!;
+      const r = rw.getBoundingClientRect();
+      const t = rw.querySelector('.ib-l1 > .ib-rtag')!.getBoundingClientRect();
+      const group = rw.closest('[role="group"]')!.getBoundingClientRect();
+      return {
+        tag: { x: t.x - r.x, y: t.y - r.y, width: t.width, height: t.height },
+        row: { x: r.x, y: r.y - group.y, width: r.width, height: r.height },
+      };
+    }, threads.vivid);
+  const before = await place();
   await row.hover();
   const buttons = page.locator(`[data-row="${threads.vivid}"] > .ib-racts`);
   await expect(buttons.locator('[data-row-archive]')).toBeVisible();
@@ -246,10 +275,11 @@ test('beside an open thread, a tagged row’s hover buttons cut no word: the tag
       .map((el) => el.className);
   }, threads.vivid);
   expect(cut, 'line 1 pieces drawn under the buttons').toEqual([]);
+  // Still under the pointer (nothing above the list moved it away), and its tag gone whole.
+  expect(await page.evaluate((id) => document.querySelector(`.ib-lbody [data-row="${id}"]`)!.matches(':hover'), threads.vivid), 'the pointer is still on the row').toBe(true);
   await expect(tag).toHaveCSS('opacity', '0');
   // Nothing moved, and the row still says its tag.
-  expect(await tag.boundingBox()).toEqual(before.tag);
-  expect(await row.boundingBox()).toEqual(before.row);
+  expect(await place()).toEqual(before);
   await expect(row).toHaveAccessibleName(/Onboarding/);
   // The pointer leaves: the buttons go and the tag and the time are back.
   await page.mouse.move(5, 890);

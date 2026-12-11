@@ -436,3 +436,21 @@ describe("createGuideSession with Copilot CLI (#3798)", () => {
     expect(built.command.join(" ").length).toBeLessThan(2_000);
   });
 });
+
+// Antigravity (an ACP engine) runs code reviews only. A guide job naming it,
+// sent straight to the API, must never be built (it would run through agy).
+// guide-review.ts is vendored into the Pi server, so this covers both runtimes.
+describe("createGuideSession refuses an ACP engine", () => {
+  for (const repair of [undefined, { payload: '{"sections": [' }]) {
+    it(repair ? "for a repair" : "for a guide", async () => {
+      const session = createGuideSession();
+      await expect(session.buildCommand({
+        cwd: "/tmp",
+        patch: "diff --git a/small.ts b/small.ts\n+const line = 1;\n",
+        diffType: "uncommitted" as DiffType,
+        config: { engine: "antigravity" },
+        ...(repair && { repair }),
+      })).rejects.toThrow("code reviews only");
+    });
+  }
+});

@@ -15,7 +15,7 @@ import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient } from '@tanstack/react-query';
-import type { InboxListRow, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxListRow, InboxMessageWire, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { ListModel, ThreadModel } from '../api';
 import { putThread, staleThread } from '../data/queries/thread';
 import { rememberMachine } from '../inboxUrl';
@@ -49,6 +49,10 @@ function threadOf(id: string, extra: Partial<InboxMessageWire> = {}): InboxThrea
   return { thread_id: id, project: PROJECT, subject: id, thread_name: null, resolved_at: null, messages: [message] };
 }
 
+/** A thread the person's own start command began (inbox-own-start.ts): to its cloud agent, no `launch` on any message. */
+const OWN_STARTED = threadOf('thr_b', { author: { kind: 'person' }, started_by_person: true, to: { host: 'cloud', session: 'cloud.0123456789ab' } });
+const OWN_RUN: InboxRun = { state: 'starting', launch_id: 'own_0123456789abcdef', agent: 'claude-code', project: 'billing', folder: '/work/billing', since: '2026-10-12T17:10:00.000Z', again: false, stopped_by_person: false, cause: null, untrusted: false, no_retry: true, attach_command: null, own: { name: 'boxd', link: 'starting', stop_command: true } };
+
 const row = (threadId: string) => ({ thread_id: threadId, priority: null, snoozed: false, resolved_at: null }) as unknown as InboxListRow;
 const listOf = (...threads: string[]) => ({ sections: [{ id: 'new', title: 'New', threads: threads.map(row) }] }) as unknown as ListModel;
 
@@ -60,9 +64,9 @@ afterEach(() => {
 });
 
 /** Two panes open on `a` (active) and `b`, both read; then every read the test makes is counted in `asked`. */
-async function mountTwo(a: string, b: string, list: ListModel, threads: Record<string, InboxThread> = {}) {
+async function mountTwo(a: string, b: string, list: ListModel, threads: Record<string, InboxThread> = {}, runs: Record<string, InboxRun> = {}) {
   const panes = focusPane(split(singlePane(a), 'main', { id: 'p2', thread: b }, 'right'), 'main');
-  const w = await mountWith(panes, true, { thread: a }, list, threads);
+  const w = await mountWith(panes, true, { thread: a }, list, threads, runs);
   expect(w.asked.sort()).toEqual([a, b].sort());
   w.asked.length = 0;
   return w;
@@ -75,7 +79,7 @@ async function mountOne(address: { thread: string | null }, list: ListModel) {
   return w;
 }
 
-async function mountWith(panes: PaneSet, splitOn: boolean, address: { thread: string | null }, list: ListModel, threads: Record<string, InboxThread>) {
+async function mountWith(panes: PaneSet, splitOn: boolean, address: { thread: string | null }, list: ListModel, threads: Record<string, InboxThread>, runs: Record<string, InboxRun> = {}) {
   const client = new QueryClient();
   const asked: string[] = [];
   const out: { reads: PaneReads | null; shown: ShownReads | null } = { reads: null, shown: null };
@@ -83,7 +87,7 @@ async function mountWith(panes: PaneSet, splitOn: boolean, address: { thread: st
     client,
     read: async (threadId: string): Promise<ThreadModel> => {
       asked.push(threadId);
-      return { serverSession: 's', cursor: 1, thread: threads[threadId] ?? threadOf(threadId) };
+      return { serverSession: 's', cursor: 1, thread: threads[threadId] ?? threadOf(threadId), ...(runs[threadId] ? { run: runs[threadId] } : {}) };
     },
     drawReady: async () => {},
     latest: () => list,
@@ -146,6 +150,40 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     expect(w.asked).toEqual(['thr_far']);
   });
 
+  test("a linked machine's record that names a thread reads only that thread on screen; one that names none reads them all", async () => {
+    rememberMachine(['thr_far', 'thr_far2'], MACHINE);
+    const w = await mountTwo('thr_far', 'thr_far2', listOf('thr_far', 'thr_far2'));
+    jest.useFakeTimers();
+    w.shown().machineFrame(MACHINE, { seq: 4, kind: 'steps', id: 'stp_1', thread_id: 'thr_far2' } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual(['thr_far2']);
+    w.asked.length = 0;
+    // A thread of that machine no pane shows: nothing is read.
+    w.shown().machineFrame(MACHINE, { seq: 5, kind: 'steps', id: 'stp_2', thread_id: 'thr_elsewhere' } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual([]);
+    // A project record names no thread, nor does a kind this build does not know: every thread of that machine on screen.
+    for (const record of [{ seq: 6, kind: 'project', id: 'prj_1', project: {} }, { seq: 7, kind: 'from_a_newer_build', id: 'x_1', thread_id: 'thr_far' }]) {
+      w.shown().machineFrame(MACHINE, record as never);
+      await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+      expect(w.asked.sort()).toEqual(['thr_far', 'thr_far2']);
+      w.asked.length = 0;
+    }
+  });
+
+  test("main's open thread of a linked machine is not read for a record of that machine's other thread", async () => {
+    rememberMachine(['thr_far', 'thr_far2'], MACHINE);
+    const address = { thread: 'thr_far' as string | null };
+    const w = await mountOne(address, listOf('thr_far', 'thr_far2'));
+    jest.useFakeTimers();
+    w.shown().machineFrame(MACHINE, { seq: 4, kind: 'swarm', id: 'swm_1', thread_id: 'thr_far2' } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual([]);
+    w.shown().machineFrame(MACHINE, { seq: 5, kind: 'swarm', id: 'swm_2', thread_id: 'thr_far' } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual(['thr_far']);
+  });
+
   test('the live sessions moving read the launched thread on screen, not the other', async () => {
     const launched = threadOf('thr_b', { launch: { id: 'lch_1' } as never });
     const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'), { thr_b: launched });
@@ -158,6 +196,20 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'), { thr_a: swarm });
     await settle(() => w.shown().launched());
     expect(w.asked).toEqual(['thr_a']);
+  });
+
+  // PR #4830's e2e: "Starting on boxd…" stayed after its agent connected; the thread was read before it called in.
+  test("an own start's thread (run.own, no launch on any message) is read again when the live sessions move, not the other", async () => {
+    const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'), { thr_b: OWN_STARTED }, { thr_b: OWN_RUN });
+    await settle(() => w.shown().launched());
+    expect(w.asked).toEqual(['thr_b']);
+  });
+
+  test("without the switch, an own start's open thread is read again when the live sessions move", async () => {
+    const w = await mountWith(singlePane('thr_b'), false, { thread: 'thr_b' }, listOf('thr_b'), { thr_b: OWN_STARTED }, { thr_b: OWN_RUN });
+    w.asked.length = 0;
+    await settle(() => w.shown().launched());
+    expect(w.asked).toEqual(['thr_b']);
   });
 
   test('a thread whose reply started (or resumed) the session is a launched one too: its run line is read again', async () => {

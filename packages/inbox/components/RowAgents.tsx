@@ -1,4 +1,5 @@
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
 import { labelOf, shortLabel, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { agentName } from '../tags';
@@ -9,8 +10,11 @@ import { rowIsScript, SCRIPT_AUTHOR_NAME } from '../scriptAuthor';
 /** A script's row (scriptAuthor.ts `rowIsScript`): the project it posted in, for the tooltip. */
 export type RowScript = { project: string };
 
+/** The row's one agent (`rowAgent`): the author, or the addressee of a thread the person started. */
+type RowAgent = { kind: string; host?: string | null; session?: string | null; name?: string | null };
+
 /** A list row's script, when its tiles stand for one (`rowIsScript`). */
-export function rowScriptOf(row: Pick<InboxListRow, 'participants'>, agent: { kind: string; host?: string | null; session?: string | null; name?: string | null }, project: string): RowScript | undefined {
+export function rowScriptOf(row: Pick<InboxListRow, 'participants'>, agent: RowAgent, project: string): RowScript | undefined {
   return rowIsScript(row, agent) ? { project } : undefined;
 }
 
@@ -41,6 +45,8 @@ export const ROW_LABEL_MAX = 32;
 /** One host in the row: its tile, and how many of its sessions are in the thread. */
 export interface RowAgentGroup {
   host: string | null;
+  /** The mark its tile draws (`inboxMarkHost`): `oh-my-pi` for a `pi` session named "Oh My Pi", after it left the agents list too. */
+  mark?: string | null;
   name: string;
   sessions: number;
   /** Its first session: its tile shows that agent's chosen face (agents/agentFaces.ts). */
@@ -55,17 +61,19 @@ export interface RowAgentGroup {
  * The row's agents by host, first to join first. `participants` holds every session when the thread has two or
  * more (the server's `participants`); otherwise the row's one agent (`rowAgent`: the author, or the addressee of
  * a thread the person started). Hosts are told apart by their names, so two spellings of one host
- * (`claude`, `claude-code`) are one tile.
+ * (`claude`, `claude-code`) are one tile. A one-agent row's name is its agent's, else its latest reply's (`last_agent`).
  */
 export function rowAgentGroups(
   participants: readonly InboxParticipant[] | undefined,
-  agent: { kind: string; host?: string | null; session?: string | null },
+  agent: RowAgent,
   labels: SessionLabels = {},
   script = false,
+  lastAgent?: InboxListRow['last_agent'],
 ): RowAgentGroup[] {
   if (script) return [{ host: null, name: SCRIPT_AUTHOR_NAME, sessions: 1, script: true }];
-  const sessions: readonly { host: string | null; session?: string | null }[] =
-    participants && participants.length > 0 ? participants : [{ host: agent.kind === 'agent' ? (agent.host ?? null) : null, session: agent.kind === 'agent' ? (agent.session ?? null) : null }];
+  const own = agent.kind === 'agent';
+  const sessions: readonly { host: string | null; session?: string | null; name?: string | null }[] =
+    participants && participants.length > 0 ? participants : [{ host: own ? (agent.host ?? null) : null, session: own ? (agent.session ?? null) : null, name: own ? (agent.name ?? lastAgent?.name) : null }];
   const groups: RowAgentGroup[] = [];
   for (const session of sessions) {
     const name = agentName(session.host);
@@ -74,7 +82,7 @@ export function rowAgentGroups(
     if (group) {
       group.sessions++;
       if (label) group.labels = [...(group.labels ?? []), label];
-    } else groups.push({ host: session.host, name, sessions: 1, ...(session.session ? { session: session.session } : {}), ...(label ? { labels: [label] } : {}) });
+    } else groups.push({ host: session.host, mark: inboxMarkHost(session.host, undefined, session.name), name, sessions: 1, ...(session.session ? { session: session.session } : {}), ...(label ? { labels: [label] } : {}) });
   }
   return groups;
 }
@@ -109,7 +117,7 @@ export function rowAgentWords(groups: readonly RowAgentGroup[]): string {
  * A wide row's tiles and "+N", one image named by every agent. `tip`: the words in a tooltip too (not on a phone,
  * where a hover is a first tap).
  */
-type RowAgentsProps = { participants: readonly InboxParticipant[] | undefined; agent: { kind: string; host?: string | null; session?: string | null }; tip?: boolean; script?: RowScript };
+type RowAgentsProps = { participants: readonly InboxParticipant[] | undefined; agent: RowAgent; tip?: boolean; script?: RowScript; lastAgent?: InboxListRow['last_agent'] };
 
 /**
  * In a list's rows the labels are the list's, read once for every row (RowSlot.tsx `RowSlotNames`): a store
@@ -125,8 +133,8 @@ function OwnRowAgents(props: RowAgentsProps) {
   return drawRowAgents(props, useSessionLabels());
 }
 
-function drawRowAgents({ participants, agent, tip = true, script }: RowAgentsProps, labels: SessionLabels) {
-  const groups = rowAgentGroups(participants, agent, labels, !!script);
+function drawRowAgents({ participants, agent, tip = true, script, lastAgent }: RowAgentsProps, labels: SessionLabels) {
+  const groups = rowAgentGroups(participants, agent, labels, !!script, lastAgent);
   const { shown, more } = shownAgentGroups(groups);
   const words = rowAgentWords(groups);
   const marks = (
@@ -134,7 +142,7 @@ function drawRowAgents({ participants, agent, tip = true, script }: RowAgentsPro
       <span className="ib-atiles" aria-hidden="true">
         {shown.map((g) => (
           <span className="ib-atile" key={g.name} data-agent-host={g.host ?? ''}>
-            <HostMark host={g.host} agent={g.session} script={g.script} />
+            <HostMark host={g.mark ?? g.host} agent={g.session} script={g.script} />
           </span>
         ))}
       </span>
@@ -175,15 +183,15 @@ function OwnRowAgentTiles(props: RowAgentsProps) {
   return drawRowAgentTiles(props, useSessionLabels());
 }
 
-function drawRowAgentTiles({ participants, agent, tip = true, script }: RowAgentsProps, labels: SessionLabels) {
-  const groups = rowAgentGroups(participants, agent, labels, !!script);
+function drawRowAgentTiles({ participants, agent, tip = true, script, lastAgent }: RowAgentsProps, labels: SessionLabels) {
+  const groups = rowAgentGroups(participants, agent, labels, !!script, lastAgent);
   const words = rowAgentWords(groups);
   const { shown, more } = rowAgentTiles(groups);
   const tiles = (
     <span className="ib-atiles" role="img" aria-label={words} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)}>
       {shown.map((g) => (
         <span className="ib-atile" key={g.name} aria-hidden="true" data-agent-host={g.host ?? ''}>
-          <HostMark host={g.host} agent={g.session} script={g.script} />
+          <HostMark host={g.mark ?? g.host} agent={g.session} script={g.script} />
         </span>
       ))}
       {more > 0 && (

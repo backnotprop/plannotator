@@ -27,7 +27,7 @@ import { QUESTION_AUTHORING_GUIDE } from "@plannotator/core/question-block";
 import { INBOX_SET_ASIDE_HEADING, inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
 import { INBOX_SNOOZE_MAX_DAYS } from "@plannotator/core/inbox-snooze";
 import { SHIP_HELP_LINE } from "@plannotator/core/inbox-pull-handoff";
-import { INBOX_ACTION_EXAMPLE, INBOX_ACTION_GUIDE, INBOX_ACTIONS_HEADING } from "@plannotator/core/inbox-actions";
+import { INBOX_ACTION_EXAMPLE, INBOX_ACTION_GUIDE, INBOX_ACTIONS_HEADING, INBOX_PLAN_HELP } from "@plannotator/core/inbox-actions";
 import { INBOX_RUN_EXAMPLE, INBOX_RUN_GUIDE, INBOX_RUN_REPORT_HEADING, INBOX_SECRET_EXAMPLE } from "@plannotator/core/inbox-run-guide";
 import { HARNESSES, harnessPanel, shellLine, type ConnectContext, type Harness } from "@plannotator/inbox/harnesses";
 import { HERMES_PLUGIN_INSTALL, HERMES_WAKE_GRANT_LINE } from "@plannotator/core/inbox-hermes";
@@ -41,7 +41,8 @@ import { INBOX_REVIEW_FIELD_DESCRIPTION, INBOX_WALKTHROUGH_FIELD_DESCRIPTION } f
 import { INBOX_BRANCH_FIELD_DESCRIPTION } from "@plannotator/core/inbox-branch-reports";
 import { INBOX_CAPABILITY_AGENT_IDS } from "@plannotator/core/inbox-types";
 import { INBOX_HELP_TOPICS_LINES } from "./inbox-help-before-after";
-import { INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ANSWERS_WAKE_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_FILLED_ARGUMENTS, INBOX_FOLLOW_THROUGH_RULE, INBOX_PICTURES_RULE, INBOX_PROTOTYPE_TRY_RULE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SEARCH_FIRST_RULE, INBOX_SHOWING_RULE, INBOX_SUBAGENT_RULE, INBOX_TAGGED_INSTRUCTION, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_THREAD_RULE, INBOX_TOOL_NAME, inboxReaskInstruction } from "@plannotator/shared/inbox/connection";
+import { INBOX_ADD_RULE_DESCRIPTION } from "@plannotator/shared/inbox/dont-ask";
+import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_DETAILS_RULE, INBOX_GOAL_ASSUMES_RULE, INBOX_SHOWS_CLAUSE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ANSWERS_WAKE_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_PROACTIVE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_FILLED_ARGUMENTS, inboxFollowThroughRule,INBOX_PICTURES_RULE, INBOX_PROTOTYPE_TRY_RULE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SEARCH_FIRST_RULE, INBOX_SHOWING_RULE, INBOX_SUBAGENT_RULE, INBOX_TAGGED_INSTRUCTION, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_THREAD_RULE, INBOX_TOOL_NAME, inboxReaskInstruction } from "@plannotator/shared/inbox/connection";
 import { INBOX_CALL_ACTIONS, INBOX_COMMAND_USAGE } from "./cli";
 import { createAgentEnvironment, displayPath, type AgentEnvironment } from "@plannotator/server/inbox-agents";
 import { noteTarget } from "@plannotator/server/inbox-agent-notes";
@@ -127,7 +128,7 @@ export const INBOX_HELP_CODE_EXAMPLES = ["run.sh", "build.mjs", "app.ts", "main.
 /** One block per MCP tool, in INBOX_MCP_TOOLS order. */
 export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
   send_message: {
-    args: ["body", "subject", "thread", "reply_to", "supersedes", "done", "answered_in_reply", "attachments", "pulls", "priority", "idempotency_key"],
+    args: ["body", "subject", "thread", "reply_to", "supersedes", "done", "answered_in_reply", "attachments", "approval", "pulls", "priority", "idempotency_key"],
     lines: [
       "Post a markdown message to the person. `body` is required; question blocks in it render as answerable cards (see \"Asking the reviewer questions\").",
       "- `subject`: used when the message starts a thread; one line of plain text (a line break or leaked tool-call text such as `</subject>` is refused with `validation_error`). Default: the first question's prompt, else the first line.",
@@ -137,6 +138,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- `done`: your own action items (`:::action` blocks, see \"Action items only the person can do\") in the thread this message lands in that you saw done yourself, e.g. the deployment you were watching is Ready: `\"<message id>/<key>\"` (the key starts with `a-`; read_thread gives it) or `\"<message id>\"` for every open action item of that message. The card then says you saw it done; nothing is sent to the person. An id that names no open action item of the thread refuses the whole send with `invalid_done: …`, which lists the thread's open action items. The result's `done` lists what it marked. Never mark done what you did not see happen.",
       "- `answered_in_reply`: your own open questions the person answered in their reply's words instead of on the card: `[{\"question\": \"<message id>/<key>\", \"quote\": \"<the exact part of their reply that answers it>\"}]`; give `\"quote\"` or `\"reply\"` (a message id) when more than one of their replies reached you since you asked. The card shows their words, never yours; they can reopen it, and a note tells you.",
       `- \`attachments\`: files to show the person beside your message, e.g. \`["docs/plan.md", "proto/admin.html", "/tmp/demo.mp4"]\`: absolute (anywhere you can read) or relative to \`project_path\`. ${INBOX_ATTACHMENTS_PICTURES_LINE} Any regular file, of any size. Markdown, plain text, config and data files, Mermaid and Graphviz sources and HTML open in Plannotator's viewers; images (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO) show below the message; videos (MP4, MOV, WebM) play beside it, and the person comments at moments (each comment comes back with its time, \`At 1:42 (102.4 s of 7:41)\`, and the path of the paused frame, which you can read); source code, scripts (${INBOX_HELP_CODE_EXAMPLES.map(code).join(", ")} and the like) and any other text open as code with line comments (text over 16 MB is offered as a download); PDFs and every other file are offered as a download. The kind is read from the bytes, so an image, video or PDF needs no particular name. Folders and \`.env\` files are refused, and one refused file refuses the whole send. The Inbox keeps the version you sent and shows the file as it is now; the person's annotations, including comments on images and code lines, come back in their reply. Each attachment in the result has a \`kind\` (\`markdown\`, \`text\`, \`html\`, \`mermaid\`, \`graphviz\`, \`code\`, \`image\`, \`video\`, \`pdf\`, \`file\`); treat a kind you do not know as \`file\`.`,
+      `- \`approval\`: ${INBOX_APPROVAL_FIELD_DESCRIPTION} A path not in \`attachments\` is added to it; a refused path refuses the send.`,
       `- \`pulls\`: ${INBOX_PULLS_FIELD_DESCRIPTION}`,
       `- \`priority\`: ${INBOX_PRIORITY_FIELD_DESCRIPTION}`,
       "- `idempotency_key`: any unique string. Sending again with the same key returns the first message instead of posting twice; the same key with another body, thread, `reply_to`, `supersedes`, `done` or `answered_in_reply` is refused.",
@@ -147,6 +149,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       "- Images in `body` (`![alt](path)`, `<img src=\"path\">`) show in the message from anywhere you can read: a path relative to `project_path`, or absolute (`/tmp/shot.png` works). PNG, JPEG, GIF, WebP, SVG, AVIF, BMP and ICO, up to 10 MB and 50 megapixels. Not shown: a dotenv-named file; anything in a hidden folder of a home folder (`~/.ssh`, `~/.config`, `~/.cache`) or of `/` (`/.x`) outside your project and the folder you send from, even when the project is the home folder itself (any other hidden folder shows, `.walkthrough/` or `../.ops/` say, as an attachment from it would); and web images (`https://…`, `//host/…`). The message is still sent, and the result's `images_not_shown` (`[{ ref, reason, not_yet? }]`, at most 10, with `images_not_shown_more` counting the rest, and a line in the text) names each image that will not show (`media_not_shown`, the same shape, each sound or video that will not play); copy it to a plain folder and link that path, or attach it with `attachments`. An image not written yet (`not_yet: true`) shows once the file exists. The person's own replies show images from the project only.",
       "- Fenced blocks in `body` that draw: a block fenced as `mermaid` or `dot` draws as a diagram, and one fenced as `html` draws as a live page in the message (a chart, an SVG drawing, a small mock). The page runs in a sandbox: its scripts run and it may load libraries, data, images and fonts over https, but it cannot reach the Inbox, the person's files or a path beside you (give images as https or data: URLs). Leave its background transparent so it sits in the message, and use the theme's variables: `var(--foreground)`, `var(--muted-foreground)`, `var(--border)`, `var(--chart-1)` to `var(--chart-5)`, `var(--font-sans)`. Let content set its height: do not use vh units or `height:100%` on html or body (the frame takes the page's height, so the page would grow without end). It shows up to 480 px tall, then Show more; the person can open it full screen or read its code. A block fenced as `svg` shows as an image.",
       `- Issue and PR refs in \`body\`: ${INBOX_REF_LINK_RULE}`,
+      "- Another thread in `body`: to send the person to another thread, paste that thread's `url` (from send_message or read_thread) as it is, on a line of its own when that thread is the point of the message; the window draws it as the thread, with its current name and state.",
       `- ${INBOX_REREAD_RULE}`,
       "- Returns `message_id`, `thread_id`, `new_thread`, `cursor` and the thread's `url`, and `actions` (each action item's `key` and what to do) when the body has `:::action` blocks, and `attached_images_not_in_body` (with a line in the text) when a picture is attached that the body does not show: advice for your next message; the send went through.",
     ],
@@ -184,6 +187,16 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
       `Only when the person asks. Snoozes a thread until \`until\` (ISO 8601 with zone, within ${INBOX_SNOOZE_MAX_DAYS} days); it then returns by itself. \`null\` ends it. Sends nothing.`,
       "- A linked machine's thread works the same, by its thread id. If that machine is away, it applies when it is back. One too old answers `machine_needs_update`.",
     ],
+  },
+  rename_thread: {
+    args: ["thread_id", "name", "subject"],
+    lines: [
+      "Rename an existing thread or update its one-line subject (`thread_id` may be any message id in the thread). A linked machine's thread: by its thread id. Pass `name` (1–120 characters, one line), `subject` (one line), or both. A thread that routes by name keeps answering to its old names, and another open thread's name is refused with `thread_name_taken`. Sends nothing.",
+    ],
+  },
+  add_rule: {
+    args: ["rule", "reply_to"],
+    lines: [`${INBOX_ADD_RULE_DESCRIPTION} \`rule\`: one line, in your words. \`reply_to\`: the id of the person's reply that asked for it. Anything else is refused.`],
   },
   // A thread's PRs (approval "inbox-pr-binding"): always on.
   thread_pulls: {
@@ -237,7 +250,7 @@ export const TOOL_GUIDE: Record<InboxMcpToolName, InboxToolGuide> = {
     lines: [
       "A routine in the Plannotator Inbox: a saved prompt that an agent on this computer runs on a schedule; every run replies in the routine's own Inbox thread, made at its first run, and the person replies there to that run. Make one only when the person asks for work to run on its own, on a schedule (\"every weekday at 9, triage new issues\").",
       "- `op`: `create`, `list`, `get`, `update`, `on`, `off`, `run` or `delete`. Every op but create and list takes `id` (`sch_…`). `update` changes only the fields you pass.",
-      "- create: `name` (a few words), `prompt` (what each run is asked, whole), `schedule`, and optionally `if_missed`, `folder` (`{ \"path\": … }`, run in that folder itself, never home, `/` or a hidden folder; default: your project folder; `{ \"scratch\": true }` for a new one), `agent` (`claude-code`, `codex`, `opencode` or `pi`; default your own), `model`, `effort`, `attachments` (full paths). `schedule`: `{ \"cron\": \"0 9 * * 1-5\", \"tz\": \"America/New_York\" }` (5-field cron), `{ \"at\": \"<YYYY-MM-DDTHH:MM>\" }` for once, or `null` (it runs only when someone runs it); `tz` is optional: this computer's zone. A schedule's runs are at least 15 minutes apart; a closer schedule is refused with `schedule_too_frequent`. `if_missed`: `run_once` (default: one run when the computer wakes) or `skip`.",
+      "- create: `name` (a few words), `prompt` (what each run is asked, whole), `schedule`, and optionally `if_missed`, `folder` (`{ \"path\": … }`, run in that folder itself, never home, `/` or a hidden folder; default: your project folder; `{ \"scratch\": true }` for a new one), `agent` (`claude-code`, `codex`, `opencode`, `pi`, `oh-my-pi` or `mistral-vibe`; default your own), `model`, `effort`, `attachments` (full paths). `schedule`: `{ \"cron\": \"0 9 * * 1-5\", \"tz\": \"America/New_York\" }` (5-field cron), `{ \"at\": \"<YYYY-MM-DDTHH:MM>\" }` for once, or `null` (it runs only when someone runs it); `tz` is optional: this computer's zone. A schedule's runs are at least 15 minutes apart; a closer schedule is refused with `schedule_too_frequent`. `if_missed`: `run_once` (default: one run when the computer wakes) or `skip`.",
       "- One you create arrives off, unless the person asked you for it with `/create-routine` in the thread you pass as `thread_id`: then it is on, and the result says so. Off, the person turns it on the first time, in the Inbox; before that, `on` and `run` answer `routine_not_approved` and change nothing. After that you may `update`, turn it `on` or `off`, `run` it and `delete` it. Changing its folder or its agent turns it off again until the person turns it back on.",
       "- Every change posts one line for the person, with a link to the routine and, for an edit, what it was and what it is now: in `thread_id`, the thread you are working in, when you pass it, else in the routine's own thread. Runs never reply in `thread_id`.",
       "- Each run starts the agent the way New message in the Inbox does, in the person's own permission mode. Starting agents from the Inbox must be on (Settings → Agents).",
@@ -421,7 +434,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     INBOX_THREAD_RULE,
     "",
-    INBOX_FOLLOW_THROUGH_RULE,
+    inboxFollowThroughRule(steps),
     "",
     INBOX_SUBAGENT_RULE,
     "",
@@ -504,7 +517,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     QUESTION_AUTHORING_GUIDE.trimEnd(),
     "",
     // Here, not in the guide: the guide is send_message's description, which Claude Code cuts at 2,048 characters.
-    "Keep choice labels plain; mark the pick only with the `Recommended:` line, never \"(Recommended)\" in a label. Keep the choices in their natural order and never move your recommendation first. " + INBOX_ASK_RECOGNISE_RULE,
+    "Keep choice labels plain; mark the pick only with the `Recommended:` line, never \"(Recommended)\" in a label. Keep the choices in their natural order and never move your recommendation first. " + INBOX_PROACTIVE_RULE + " " + INBOX_ASK_RECOGNISE_RULE,
     "",
     "(In the Inbox the person's words come before the answers.)",
     "",
@@ -531,9 +544,11 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "Optional lines after the question, for a decision that needs them. Most questions need none of these. Write each at the block's own indent (an indented one under a choice is that choice's text); each is read once, is never context, and does not change the question's key:",
     "",
     "- `Stakes: <one sentence>`: what the choice affects, in product terms. The card shows it under the question. Give one whenever you write `Stopped:` or `Holds up:`; the send result reminds you when you did not.",
-    "- `Shows: ![alt](path)` or `Shows: [name](file)`: the one picture or file the decision is about. Put long detail in that file, not in the block (context stays one to three sentences).",
-    "- `Why: <one line>`: why you recommend your answer, on its own line. Shown under the choices.",
+    `- ${INBOX_SHOWS_CLAUSE}. Put a long list under \`Details:\`, or in that file (context stays one to three sentences).`,
+    "- `Why: <one line>`: why you recommend your answer, on its own line. Shown under the recommended choice.",
     "- `Reversible: no — <why>`: only when the answer cannot be taken back. `yes`, or no line, means it can.",
+    `- ${INBOX_GOAL_ASSUMES_RULE}`,
+    `- ${INBOX_DETAILS_RULE}`,
     "- A picture choice: `- [ ] Label — ![alt](path) consequence` (or a plain `- Label — ![alt](path)` bullet), on `:::question` and `:::question-multi`. The card draws the choices as pictures the person picks; the label stays required and is the answer you get back, the rest is the choice's description. Pictures are captured like the message's other images, and the send result names any that will not show.",
     "",
     "```markdown",
@@ -574,6 +589,8 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     "The first line is the action item; every other line that is not `Where:`, `Run:`, `Stopped:`, `Holds up:`, `Watching:` or `Replaces:` is the why. An action item counts like an open question in the person's list (`Stopped:` puts the thread under \"" + SECTION_LABEL("stopped") + "\"), and its key starts with `a-`.",
     "",
+    // A plan's Start makes its steps the agent's checklist: not while code review only, which lists no steps.
+    ...(steps ? ["### A plan to start", "", INBOX_PLAN_HELP, ""] : []),
     "### Commands the person runs, and secrets",
     "",
     INBOX_RUN_GUIDE,
@@ -587,6 +604,16 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "Each block draws as a card in the window and on the person's phone. Their reply after a run starts with \"" + INBOX_RUN_REPORT_HEADING + "\"; after a save, it names the secret only. In a viewer that does not know these blocks, each still reads as its title, its why and its command in a code block.",
     "",
     "Attach the files a question points to (send_message's `attachments`, here `[\"load-test.html\"]`) and link them from its context, as above: the link opens the file beside the thread; " + INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE + " A link to a file you did not attach shows as \"Not attached\". Add a screenshot (`![alt](path)`) when the question is about something visual.",
+    "",
+    "### Approval of a file",
+    "",
+    "Only when the person asked to sign off a file before you go on (a spec, a plan, a migration), name it in `approval`. Never add it on your own:",
+    "",
+    "```json",
+    '{ "body": "The spec is ready. I build once you approve it.", "attachments": ["docs/spec.md", "src/draft.ts"], "approval": "docs/spec.md" }',
+    "```",
+    "",
+    "The thread waits on the person like an open question. Their verdict comes back as a reply: \"I approved spec.md.\" or \"I reviewed spec.md and I am asking for changes\", with their comments. After a change, send the new version with `approval` again: an earlier approval does not cover it. One file per message.",
     "",
     "## Connecting other agents",
     "",

@@ -336,53 +336,111 @@ if ($found.Success) { Write-Line $found.Value }
 exit 0`,
 
   /**
-   * For each `.jsonl` file in the folder `argv[0]` (the `argv[2]` most recently
-   * written), looks in its last `argv[1]` bytes and prints its last 4
-   * `continued-in` lines (each cut to 1,024 characters), each right after a
-   * `turn-after` line when a `user` or `assistant` row comes after it; about
-   * 400 lines at most, nothing for a folder that is not there. A file is read
-   * a line at a time, never held whole.
+   * The POSIX script's protocol (TRANSCRIPT_CONTINUED_IN_SCRIPT): the folder
+   * `argv[0]`'s `argv[2]` most recently written transcripts, each compared with
+   * the line stdin has for it (`<file> <id> <size> <time> <next> <mode>`; the id
+   * is the creation time, the time the last write's, both in ticks): `same`
+   * when unchanged, else a `file` block for the bytes from where the last read
+   * stopped (grown under the same id) or of its last `argv[1]` bytes, with its
+   * last 4 records (`rec <offset> <line>`), its last real turn (`turn`) and
+   * where the next read starts (`next`), or `later` once `argv[3]` bytes or
+   * `argv[4]` seconds are spent; then `spent`. Read as Latin-1, one character a
+   * byte, with no byte order mark taken for another encoding, and split at
+   * each `\n` only (`ReadLine` would also eat a `\r` and count it nowhere), so
+   * offsets are byte offsets, CRLF files included; a last line with no newline
+   * that ends at the file's end is read as well, as the POSIX script does. A
+   * chunk at a time, never a file held whole.
    */
-  'transcript-continued-in': String.raw`$length = [int64]$argv[1]
-$most = [int]$argv[2]
-try {
-  $paths = @([IO.Directory]::GetFiles($argv[0], '*.jsonl') | Sort-Object { [IO.File]::GetLastWriteTimeUtc($_) } -Descending | Select-Object -First $most)
-} catch { exit 0 }
-$shown = 0
-foreach ($path in $paths) {
-  if ($shown -ge 400) { break }
-  $found = New-Object 'System.Collections.Generic.List[string]'
-  $after = New-Object 'System.Collections.Generic.List[bool]'
-  try {
-    $file = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite, Delete')
-    try {
-      $take = [Math]::Min($length, $file.Length)
-      $null = $file.Seek(-$take, 'End')
-      $reader = New-Object IO.StreamReader($file, [Text.Encoding]::UTF8)
-      while ($null -ne ($line = $reader.ReadLine())) {
-        if ($line.Contains('"type":"continued-in"')) {
-          $found.Add($line.Substring(0, [Math]::Min($line.Length, 1024)))
-          $after.Add($false)
-          if ($found.Count -gt 4) { $found.RemoveAt(0); $after.RemoveAt(0) }
-        } elseif ($found.Count -gt 0 -and ($line.Contains('"type":"user"') -or $line.Contains('"type":"assistant"'))) {
-          for ($i = 0; $i -lt $after.Count; $i += 1) { $after[$i] = $true }
-        }
-      }
-    } finally {
-      $file.Close()
-    }
-  } catch {
-    continue
-  }
-  for ($i = 0; $i -lt $found.Count; $i += 1) {
-    if ($after[$i]) {
-      Write-Line 'turn-after'
-      $shown += 1
-    }
-    Write-Line $found[$i]
-    $shown += 1
-  }
+  'transcript-continued-in': String.raw`$w = [int64]$argv[1]
+$budget = [int64]$argv[3]
+$end = [DateTime]::UtcNow.AddSeconds([int]$argv[4])
+$known = @{}
+foreach ($k in [Console]::In.ReadToEnd().Split([char]10)) {
+  $f = $k.Trim().Split(' ')
+  if ($f.Count -eq 7) { $known[$f[0]] = $f }
 }
+$sha = [Security.Cryptography.SHA256]::Create()
+function Get-Check($file, [int64]$at) {
+  $from = [Math]::Max([int64]0, $at - 64)
+  $buf = New-Object byte[] ([int]($at - $from))
+  $null = $file.Seek($from, 'Begin')
+  $got = 0
+  while ($got -lt $buf.Length) {
+    $r = $file.Read($buf, $got, $buf.Length - $got)
+    if ($r -le 0) { break }
+    $got += $r
+  }
+  ([BitConverter]::ToString($sha.ComputeHash($buf, 0, $got)) -replace '-', '') + "-$got"
+}
+try {
+  $files = @([IO.Directory]::GetFiles($argv[0], '*.jsonl') | ForEach-Object { New-Object IO.FileInfo $_ } | Where-Object { $_.Name -cmatch '^[A-Za-z0-9][A-Za-z0-9._-]*[.]jsonl$' } | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First ([int]$argv[2]))
+} catch { exit 0 }
+$latin = [Text.Encoding]::GetEncoding(28591)
+$spent = [int64]0
+foreach ($fi in $files) {
+  $name = $fi.Name
+  $id = [string]$fi.CreationTimeUtc.Ticks
+  $size = [int64]$fi.Length
+  $time = [string]$fi.LastWriteTimeUtc.Ticks
+  $k = $known[$name]
+  if ($k -and $k[1] -eq $id -and [int64]$k[2] -eq $size -and $k[3] -eq $time) { Write-Line "same $name"; continue }
+  try {
+    $file = [IO.File]::Open($fi.FullName, 'Open', 'Read', 'ReadWrite, Delete')
+  } catch { continue }
+  $s = [Math]::Max([int64]0, $size - $w)
+  $how = 'fresh'
+  $recs = New-Object 'System.Collections.Generic.List[string]'
+  $turn = [int64]-1
+  $next = $null
+  try {
+    if ($k -and $k[1] -eq $id -and $size -gt [int64]$k[2] -and (Get-Check $file ([int64]$k[4])) -eq $k[6]) { $s = [Math]::Max($s, [int64]$k[4]); $how = 'more' }
+    if ($spent -gt 0 -and (($spent + $size - $s) -gt $budget -or [DateTime]::UtcNow -ge $end)) { Write-Line "later $name"; continue }
+    $spent += $size - $s
+    $null = $file.Seek($s, 'Begin')
+    $reader = New-Object IO.StreamReader($file, $latin, $false)
+    $chunk = New-Object char[] 65536
+    $part = New-Object Text.StringBuilder
+    $o = $s
+    $done = $false
+    while (-not $done) {
+      $lines = New-Object 'System.Collections.Generic.List[string]'
+      $got = $reader.Read($chunk, 0, $chunk.Length)
+      if ($got -le 0) {
+        $done = $true
+        if ($part.Length -gt 0) { $lines.Add($part.ToString()) }
+      }
+      $at = 0
+      while ($at -lt $got) {
+        $nl = [Array]::IndexOf($chunk, [char]10, $at, $got - $at)
+        if ($nl -lt 0) { $null = $part.Append($chunk, $at, $got - $at); break }
+        $null = $part.Append($chunk, $at, $nl - $at)
+        $lines.Add($part.ToString())
+        $null = $part.Clear()
+        $at = $nl + 1
+      }
+      foreach ($line in $lines) {
+        $st = $o
+        $o += $line.Length + 1
+        if ($o -gt $size -and $null -eq $next) { $next = $st }
+        if ($o -gt $size + 1) { $done = $true; break }
+        if ($line.Contains('"type":"continued-in"')) {
+          $recs.Add("rec $st " + $line.Substring(0, [Math]::Min($line.Length, 1024)))
+          if ($recs.Count -gt 4) { $recs.RemoveAt(0) }
+        } elseif ($line.Contains('"type":"user"') -or $line.Contains('"type":"assistant"')) { $turn = $st }
+      }
+    }
+    if ($null -eq $next) { $next = [Math]::Min($o, $size) }
+    $check = Get-Check $file $next
+  } finally {
+    $file.Close()
+  }
+  Write-Line "file $name $id $size $time $how"
+  foreach ($r in $recs) { Write-Line $r }
+  if ($turn -ge 0) { Write-Line "turn $turn" }
+  Write-Line "next $next"
+  Write-Line "fp $check"
+}
+Write-Line "spent $spent"
 exit 0`,
 
   /**
@@ -460,17 +518,6 @@ if ($holder -ne $me) { exit 0 }
 if ((Test-Path -LiteralPath (Join-Child $dir 'delivered')) -or (Test-Path -LiteralPath (Join-Child $dir 'reported'))) { exit 0 }
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 exit 0`,
-
-  /** Prints the folder `argv[1]` names (absolute, or relative to the session folder `argv[0]`; empty for the session folder itself) as a full Windows path; exit 3 when it is not a folder. */
-  'inbox-project': String.raw`$cwd = $argv[0]
-$given = $argv[1]
-try {
-  if ($given -eq '') { $folder = $cwd }
-  elseif ($given -match '^([A-Za-z]:[\\/]|[\\/])') { $folder = $given }
-  else { $folder = Join-Path $cwd $given }
-  if (-not [IO.Directory]::Exists($folder)) { exit 3 }
-  Write-Line (Resolve-Path -LiteralPath $folder).ProviderPath
-} catch { exit 3 }`,
 }
 
 /** `text` as PowerShell's `-EncodedCommand` wants it: UTF-16LE, base64. Built by hand: a hooks module has no Buffer. */

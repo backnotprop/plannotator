@@ -32,7 +32,7 @@ import { isAnnotateAgentTerminalSide, type AnnotateAgentTerminalSide } from './a
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
-import { parseAnnotateView, type AnnotateView } from '@plannotator/core/config-types';
+import { mergeFirstRunSeen, parseAnnotateView, parseFirstRunSeen, parsePermissionMode, type AnnotateView, type FirstRunSeen, type PermissionMode } from '@plannotator/core/config-types';
 export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig, FaviconStyle };
 
 /** Single conventional comment label entry stored in config.json */
@@ -66,7 +66,8 @@ export type PromptRuntime =
   | "oh-my-pi"
   | "mistral-vibe"
   | "qwen-code"
-  | "dsh";
+  | "dsh"
+  | "zcode";
 
 interface PromptSectionConfig {
   [key: string]: string | Partial<Record<PromptRuntime, PromptSectionOverrides>> | undefined;
@@ -177,9 +178,29 @@ function mergeInboxPromptConfig(current: unknown, partial: unknown): PromptConfi
   return withoutUndefined(merged) as PromptConfig["inbox"];
 }
 
+/**
+ * An external presenter (packages/shared/presenter.ts): an executable that
+ * shows a session URL in its own surface (a terminal host's browser pane)
+ * instead of the default browser.
+ */
+export interface PresenterConfig {
+  /** Executable implementing Plannotator's JSON presenter protocol. */
+  command: string;
+  /**
+   * "herdr" (the default) only enables the presenter inside a Herdr pane.
+   * "always" enables it in every environment.
+   */
+  when?: "herdr" | "always";
+}
+
 export interface PlannotatorConfig {
   displayName?: string;
   diffOptions?: DiffOptions;
+  /**
+   * Optional external presenter. The executable receives one JSON request on
+   * stdin and returns one JSON response on stdout. Hand-edited only.
+   */
+  presenter?: PresenterConfig;
   /** The plan / annotate Display settings and the markdown selection mode. */
   displayOptions?: DisplayOptions;
   /** Saved review defaults for a VCS other than Git (today: `jj`). Unknown keys are kept. */
@@ -203,6 +224,14 @@ export interface PlannotatorConfig {
   conventionalLabels?: CCLabelConfig[] | null;
   /** null = explicitly cleared (use defaults), undefined = not set */
   quickLabels?: QuickLabelConfig[] | null;
+  /** The one-time dialogs seen (#1052; machine state, in state.json): saveFirstRunSeen, packages/ui/utils/firstRunSeen.ts. */
+  firstRunSeen?: FirstRunSeen;
+  /**
+   * The permission mode last chosen on this computer for after a plan is approved (#1052; Settings → Permission Mode
+   * or its first-run setup, through the plan server's POST /api/config). A browser that never chose one uses it; a
+   * browser's own choice (its cookie) still wins there. packages/ui/utils/permissionMode.ts.
+   */
+  permissionMode?: PermissionMode;
   /**
    * Where the annotate-mode Agent TUI docks: "left" (the historic default),
    * "right", or "hidden" to keep it out of the layout until the user opens it
@@ -551,7 +580,7 @@ export interface PlannotatorConfig {
    * own (docs/agent-guides/inbox-coordinator.md), never shared with a linked one. `threadPane`: the thread's side
    * pane, "Work and decisions" (docs/agent-guides/inbox-window.md), named `thread-pane` in PLANNOTATOR_EXPERIMENTAL.
    */
-  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean };
+  experimental?: { decisionMode?: boolean; grid?: boolean; swarm?: boolean; coordinator?: boolean; threadPane?: boolean; super?: boolean };
   /**
    * Decision mode (the owner, 2026-11-24: "default on, switch off in capabilities, no longer experimental"): on
    * unless false. On: a thread's open questions offer "Decide", one question at a time in a focused dialog, answers
@@ -597,6 +626,11 @@ export interface PlannotatorConfig {
    */
   inboxPriorityIntro?: { usedAt?: string };
   /**
+   * The person used tags (packages/server/inbox-tags-used.ts): `usedAt`, written once, by their first tag write or the
+   * first list read that finds their tags. From then on the window offers Add tag everywhere, as the list's `tags_used`.
+   */
+  inboxTagsUsed?: { usedAt?: string };
+  /**
    * The Board (approval "inbox-board", 2026-10-26 amendment): something the
    * person turns on. On: the sidebar's Board row and page, and the Inbox
    * serves the agents' `card` tool. Off: neither, every card kept. Written by
@@ -621,12 +655,18 @@ export interface PlannotatorConfig {
    */
   inboxSteps?: boolean;
   /**
-   * Bro mode (approval "bro-mode", 2026-11-05): something the person turns on, off by default. On: send_message's
-   * `body` field carries the owner's line, so agents write to the Inbox in plain words. Off or unset: agent text as
-   * before. Unset is also "not decided", the only state the one-time offer opens in. Written by Settings →
-   * Capabilities and the offer (`POST /api/inbox/settings` `{ bro: { on } }`), read on every request.
+   * Bro mode's old switch (approval "bro-mode", 2026-11-05), read only to migrate to `inboxWritingStyle` (the owner,
+   * 2026-12-08): `false` (the person turned it off) keeps the writing style off while `inboxWritingStyle` is unset.
+   * Nothing writes it any more.
    */
   inboxBro?: boolean;
+  /**
+   * How agents write to you (Settings → Prompts; packages/shared/inbox/writing-style.ts): the person's text, carried in
+   * send_message's `body` field right after "The message, markdown.". An empty string is off. Unset: the default
+   * sentence (on for everyone), unless `inboxBro` is false. Written by `POST /api/inbox/settings`
+   * `{ prompts: { writing_style } }`, read on every request.
+   */
+  inboxWritingStyle?: string;
   /**
    * Agent status (owner, 2026-11-18; off by default): the status mark on every agent's icon in the Inbox (working,
    * waiting on you in the Inbox or in the agent; no idle mark). Off or unset: only agents in a Rex pane
@@ -818,7 +858,7 @@ export interface PlannotatorConfig {
     notNowAt?: string;
     shownLoad?: string;
     agentNote?: { shownFor?: string[] };
-    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string };
+    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
     /**
      * Code review's one-time offer (approval "inbox-code-review-offer"), decided as the tab icon's: `dueAt` for someone
      * who used an earlier Inbox, `freshAt` for a fresh install (never due), both written at the first release start that
@@ -842,6 +882,10 @@ export interface PlannotatorConfig {
     bro?: { shownAt?: string; key?: string };
     /** The Routines intro (reveals.ts `routines`): claimed once, as the Board's; its "Turn on" writes `inboxScheduledThreads`. */
     routines?: { shownAt?: string; key?: string };
+    /** Grid's removal notice (reveals.ts `grid_notice`, held back by `GRID_REMOVAL_NOTICE_ON`): claimed once; nothing to turn on. */
+    grid_notice?: { shownAt?: string; key?: string };
+    /** The Work and decisions offer (reveals.ts `thread_pane`): claimed once; its "Turn it on" writes `experimental.threadPane`. */
+    thread_pane?: { shownAt?: string; key?: string };
     /** The grill-me tip (shared/inbox/grill-me-tip.ts): claimed once, as the Board's; nothing to turn on. */
     grill_me_tip?: { shownAt?: string; key?: string };
     /** The "Star the repo" ask's claim in the line (config.json `starAsk` is its record across surfaces). */
@@ -990,6 +1034,11 @@ export interface PlannotatorConfig {
    * the background.
    */
   inboxLaunch?: { enabled?: boolean; fullPermissions?: boolean; model?: string; settingsFile?: string; scratchDir?: string; startIn?: "inbox" | "rex" | "t3" | "orca" };
+  /**
+   * New message's own start commands (issue #4209, config only): `[{ name, start, stop? }]`, each command a list of
+   * strings run without a shell. Read and checked by packages/server/inbox-own-start.ts `readInboxStarts`.
+   */
+  inboxStarts?: unknown;
   /**
    * Inject a Plannotator Flavored Markdown reminder into every EnterPlanMode
    * call so the agent is aware it can enrich plans with code-file links,
@@ -1248,8 +1297,8 @@ function getStatePath(): string {
  */
 const MACHINE_STATE_KEYS = [
   "inboxAgentNotes", "inboxTour", "inboxBoardIntro", "inboxListIntro", "inboxVoiceIntro", "inboxSnoozeIntro",
-  "inboxReveals", "starAsk", "inboxThemeChooser", "inboxPriorityIntro", "launch", "inboxReviewWelcome", "inboxReviewOnlyNotes",
-  "inboxNoteSectionsKept", "inboxSidebarConnectOff", "inboxCloudflareAccess",
+  "inboxReveals", "starAsk", "inboxThemeChooser", "inboxPriorityIntro", "inboxTagsUsed", "launch", "inboxReviewWelcome", "inboxReviewOnlyNotes",
+  "inboxNoteSectionsKept", "inboxSidebarConnectOff", "inboxCloudflareAccess", "firstRunSeen",
 ] as const;
 type MachineStateKey = (typeof MACHINE_STATE_KEYS)[number];
 /** Machine-state fields inside a key whose other fields are settings (`inboxSound.enabled` / `volume`, `inboxNotifications.enabled` / `dismissed`). */
@@ -1369,11 +1418,12 @@ const starAskTime = (record: Record<string, unknown>) => String(record.answeredA
  * | inboxSnoozeIntro                        | stamps, earliest `firstUseAt`                                           |
  * | inboxBoardIntro, inboxVoiceIntro,       | stamps: shown, skipped, used or not-needed anywhere stays so            |
  * | inboxThemeChooser, inboxPriorityIntro,  |                                                                         |
- * | inboxSidebarConnectOff                  |                                                                         |
+ * | inboxSidebarConnectOff, inboxTagsUsed   |                                                                         |
  * | launch                                  | stamps per campaign: shown anywhere stays shown                         |
  * | inboxSound dialog fields                | newer `dialogShownFor` and `dialogDueFor`; due only while the due       |
  * |                                         | version is newer than the shown one (soundDialog)                       |
  * | inboxCloudflareAccess                   | state.json wins (one machine's tunnel/app/zone)                         |
+ * | firstRunSeen                            | per dialog: the higher counted version, else state.json's               |
  */
 function mergeMachineRecord(key: MachineStateKey, fromConfig: unknown, fromState: unknown): unknown {
   const a = plainRecord(fromConfig);
@@ -1392,6 +1442,7 @@ function mergeMachineRecord(key: MachineStateKey, fromConfig: unknown, fromState
   if (key === "inboxCloudflareAccess") {
     return Object.keys(b).length > 0 ? b : a;
   }
+  if (key === "firstRunSeen") return mergeFirstRunSeen(parseFirstRunSeen(a) ?? {}, parseFirstRunSeen(b) ?? {});
   const merged = mergeStamps(a, b) as Record<string, unknown>;
   if (key === "inboxTour") merged.notify_again = b.notify_again;
   if (key === "inboxAgentNotes") merged.auto = b.auto;
@@ -1889,6 +1940,36 @@ export function saveConfigIf(decide: (current: PlannotatorConfig) => Partial<Pla
   return saveConfigLocked(decide);
 }
 
+/**
+ * `POST /api/config`'s `permissionMode` on the plan servers (#1052): a known mode, saved to config.json with the other
+ * settings; anything else is left out and never fails the request (the store batches settings into one write).
+ */
+export function permissionModeToSave(body: unknown): PermissionMode | undefined {
+  return body && typeof body === "object" ? parsePermissionMode((body as { permissionMode?: unknown }).permissionMode) : undefined;
+}
+
+/**
+ * `POST /api/config`'s `firstRunSeen` (#1052): the one-time dialogs a browser saw, added to the ones kept (never
+ * replacing them: another browser's stay). Nothing well-formed, or nothing new: nothing is written. False only when a
+ * write did not land.
+ */
+export function saveFirstRunSeen(value: unknown): boolean {
+  const incoming = parseFirstRunSeen(value);
+  if (!incoming) return true;
+  try {
+    return saveConfigIf((current) => {
+      const kept = parseFirstRunSeen(current.firstRunSeen) ?? {};
+      // Per dialog the higher version seen stays (mergeFirstRunSeen): an older install never undoes a newer one's.
+      const next = mergeFirstRunSeen(kept, incoming);
+      if (Object.entries(next).every(([key, seen]) => kept[key] === seen)) return null;
+      return { firstRunSeen: next };
+    }) !== "failed";
+  } catch (e) {
+    process.stderr.write(`[plannotator] Warning: could not save the dialogs seen: ${e}\n`);
+    return false;
+  }
+}
+
 function saveConfigLocked(input: Partial<PlannotatorConfig> | ((current: PlannotatorConfig) => Partial<PlannotatorConfig> | null)): "saved" | "declined" | "failed" {
   let lockPath: string | null = null;
   let locked = false;
@@ -2021,6 +2102,8 @@ export function getServerConfig(
   conventionalComments?: boolean;
   conventionalLabels?: CCLabelConfig[] | null;
   quickLabels?: QuickLabelConfig[] | null;
+  firstRunSeen?: FirstRunSeen;
+  permissionMode?: PermissionMode;
   agentTerminalSide?: PlannotatorConfig["agentTerminalSide"];
   agentTerminalDefaultAgent?: string;
   agentSwitch?: AgentSwitchConfigValue;
@@ -2044,6 +2127,8 @@ export function getServerConfig(
   const agentToolEnv = parseAgentToolEnv();
   const agentToolHost = agentToolHostOf(agentToolIntegration);
   const annotateView = parseAnnotateView(cfg.annotateView);
+  const firstRunSeen = parseFirstRunSeen(cfg.firstRunSeen);
+  const permissionMode = parsePermissionMode(cfg.permissionMode);
   return {
     displayName: cfg.displayName,
     diffOptions: cfg.diffOptions,
@@ -2062,6 +2147,8 @@ export function getServerConfig(
     ...(cfg.conventionalComments !== undefined && { conventionalComments: cfg.conventionalComments }),
     ...(cfg.conventionalLabels !== undefined && { conventionalLabels: cfg.conventionalLabels }),
     ...(cfg.quickLabels !== undefined && { quickLabels: cfg.quickLabels }),
+    ...(firstRunSeen && { firstRunSeen }),
+    ...(permissionMode && { permissionMode }),
     ...(isAgentTerminalSide(cfg.agentTerminalSide) && { agentTerminalSide: cfg.agentTerminalSide }),
     ...(typeof cfg.agentTerminalDefaultAgent === "string" &&
       cfg.agentTerminalDefaultAgent !== "" && {
@@ -2730,13 +2817,23 @@ export function resolveInboxTool(
   return parseInboxToolEnv(env) ?? configuredInboxTool(config, host) ?? INBOX_TOOL_DEFAULTS[host];
 }
 
-/** config.inboxReminder for one host: the shared boolean, the host's own entry, or undefined. */
-export function configuredInboxReminder(config: PlannotatorConfig, host: InboxToolHost): boolean | undefined {
+/**
+ * config.inboxReminder for any host name: the shared boolean, the host's own
+ * entry, or undefined. ZCode's SessionStart hook is not an Inbox tool host but
+ * honors the same setting, so it reads the shared or `runtimes.zcode` value
+ * through here.
+ */
+export function configuredInboxReminderForHost(config: PlannotatorConfig, host: string): boolean | undefined {
   const value = config.inboxReminder;
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return parseConfigBoolean((value as Record<string, unknown>)[host]);
   }
   return parseConfigBoolean(value);
+}
+
+/** config.inboxReminder for one Inbox tool host. */
+export function configuredInboxReminder(config: PlannotatorConfig, host: InboxToolHost): boolean | undefined {
+  return configuredInboxReminderForHost(config, host);
 }
 
 /**
@@ -2990,6 +3087,9 @@ export const EXPERIMENTAL_FEATURES = {
   swarm: "swarm",
   coordinator: "coordinator",
   "thread-pane": "threadPane",
+  super: "super",
+  // The Inbox assistant (docs/agent-guides/inbox-assistant.md): Settings → Capabilities → Experimental, this computer's own.
+  assistant: "assistant",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

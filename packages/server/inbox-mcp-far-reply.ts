@@ -33,6 +33,7 @@ import { inboxUploadAttachments } from "@plannotator/shared/inbox/uploads";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
 import { notSentFileRefusal } from "./inbox-no-local-reads";
 import { contentOnlyPrototypeApps } from "./inbox-prototypes";
+import { withApprovalPath } from "./inbox-attachment-approval";
 
 /** How long send_message waits for the other computer's answer while it is online. */
 const FAR_REPLY_WAIT_MS = 6_000;
@@ -181,7 +182,10 @@ export async function farAgentReply(
   const cloud = sent !== undefined || isInboxCloudAuthor({ kind: "agent", host: input.agent_host, session: input.agent_session });
   const here = cloud ? undefined : workingFolder && isAbsolute(workingFolder) ? workingFolder : input.project_path && isAbsolute(input.project_path) ? input.project_path : undefined;
   // Files and the pictures the body shows from this disk: read here, sent there, named as the body names them.
-  const given = Array.isArray(input.attachments) ? (input.attachments as unknown[]).filter((item): item is string => typeof item === "string") : [];
+  const named = Array.isArray(input.attachments) ? (input.attachments as unknown[]).filter((item): item is string => typeof item === "string") : [];
+  // The file the person approves (`approval`) goes with the files, and is named there by its place among them.
+  const gated = withApprovalPath(named, input.approval, here);
+  const given = gated.attachments ?? [];
   const ownFiles = cloud ? cloudReplyFiles(input.body, given, sent ?? []) : null;
   const pictures = here ? planAgentBodyPictures(input.body, given, here, (path) => existsSync(path) && statSync(path).isFile()) : { body: input.body, files: [] };
   const files = ownFiles ?? [...given.map((path) => ({ path, name: null as string | null })), ...pictures.files.map((file) => ({ path: file.path, name: file.name as string | null }))];
@@ -212,14 +216,18 @@ export async function farAgentReply(
     const read = ownFiles ? await deps.sentFiles!(given) : await deps.readFiles(files.map((file) => file.path), here);
     keptFiles = await deps.holdFiles(read.map((attachment, i) => ({ attachment, name: files[i]!.name ?? attachment.name })));
   }
-  const { agent_session: _session, agent_name: _name, agent_host: _host, project_path: _path, attachments: _attachments, ...rest } = input;
-  const args: Record<string, unknown> = { ...rest, body: pictures.body, reply_to: replyTo, idempotency_key: `far:${scoped(session, key)}` };
+  // The person's assistant (the agent door's `assistant_name`): the thread's computer passes its words on by its owner (inbox-assistant-relay.ts).
+  const { agent_session: _session, agent_name: _name, agent_host: _host, project_path: _path, attachments: _attachments, approval: _approval, assistant_name: assistantName, ...rest } = input;
+  // Never the path itself (that computer would resolve it in its own folders): its place among the files sent. An
+  // older Plannotator there drops the field it does not know (FAR_SEND_FIELDS) and shows an ordinary file.
+  const gate = gated.index !== null ? { approval_index: gated.index } : {};
+  const args: Record<string, unknown> = { ...rest, ...gate, body: pictures.body, reply_to: replyTo, idempotency_key: `far:${scoped(session, key)}` };
   if (args.branch !== undefined) args.branch = branchHere(args.branch, here);
   const withFiles = (before?.files?.length ?? keptFiles.length) > 0;
   const held = deps.holdWrite(
     place.machine,
     FAR_AGENT_REPLY_ROUTE,
-    before?.body ?? { idempotency_key: heldKey, session, ...(input.agent_host ? { host: input.agent_host } : {}), ...(input.agent_name ? { name: input.agent_name } : {}), args },
+    before?.body ?? { idempotency_key: heldKey, session, ...(input.agent_host ? { host: input.agent_host } : {}), ...(input.agent_name ? { name: input.agent_name } : {}), ...(typeof assistantName === "string" ? { assistant: { name: assistantName } } : {}), args },
     place.thread_id,
     withFiles ? Math.max(0, FAR_FILES_WAIT_MS - (Date.now() - started)) : FAR_REPLY_WAIT_MS,
     // Refused after the agent was told it waits: the person sees it under that thread.

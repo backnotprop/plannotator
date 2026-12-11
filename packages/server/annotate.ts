@@ -33,6 +33,8 @@ import { isReferenceReadPath, referenceReadRefusal } from "@plannotator/shared/r
 import { getPlanVersion, getVersionCount, listVersions } from "@plannotator/shared/storage";
 import { computeAnnotateHistory, deriveAnnotateHistorySlug, persistAnnotateSubmission, type AnnotateHistoryResult } from "@plannotator/shared/annotate-history";
 import { ANNOTATE_LIVE_VERSION_PATH, annotateLiveVersionFilePath, saveAnnotateLiveVersion } from "@plannotator/shared/annotate-live-version";
+import { annotateVscodeDiffFiles } from "@plannotator/shared/annotate-vscode-diff";
+import { openEditorDiff } from "./ide";
 import { htmlDiff } from "@plannotator/shared/html-diff";
 import {
   disabledSourceSave,
@@ -62,7 +64,7 @@ import {
   type AnnotateClientLeaseStreamSession,
 } from "@plannotator/shared/annotate-client-lease";
 import { createAnnotateDecisionSettler, isNothingToSendFeedbackBody } from "@plannotator/shared/annotate-decision";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract } from "./config";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, isAgentTerminalSide, loadConfig, resolveAIEnabled, resolveAnnotateHistory, resolveFeedbackHistory, resolveHtmlStartsInInteract } from "./config";
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, type FeedbackDecision, type FeedbackSurface } from "@plannotator/shared/feedback-archive";
 import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
@@ -70,6 +72,8 @@ import { existsSync } from "fs";
 import { dirname, resolve as resolvePath } from "path";
 import { htmlAssetFileState } from "@plannotator/shared/html-assets-node";
 import { isWSL } from "./browser";
+import { takePresentation } from "@plannotator/shared/presenter";
+import type { ServerReadyOptions } from "./shared-handlers";
 import { isNotionAvailable } from "./integrations";
 import { handleOpenInApps, handleOpenIn } from "./open-in";
 import { agentToolHostForServer, createAIRuntime } from "./ai-runtime";
@@ -100,7 +104,15 @@ import { readFileSync } from "fs";
 // Re-export utilities
 export { isRemoteSession, getServerPort } from "./remote";
 export { openBrowser } from "./browser";
-export { handleServerReady as handleAnnotateServerReady } from "./shared-handlers";
+/** handleServerReady for an annotate session: an external presenter is told `kind: "annotate"`. */
+export function handleAnnotateServerReady(
+  url: string,
+  isRemote: boolean,
+  port: number,
+  options: ServerReadyOptions = {},
+): Promise<void> {
+  return handleServerReady(url, isRemote, port, { ...options, kind: "annotate" });
+}
 
 // --- Types ---
 
@@ -245,8 +257,8 @@ export interface AnnotateServerResult {
     /** With `closedBy`: the reviewer's unsent comments kept in the draft. */
     unsentAnnotations?: number;
   }>;
-  /** Stop the server */
-  stop: () => void;
+  /** Stop the server; resolves once an external presentation is dismissed. */
+  stop: () => Promise<void>;
   /** Host-only status and close, called in-process by a host that runs this server itself. */
   hostControl: HostControl;
 }
@@ -1161,6 +1173,37 @@ export async function startAnnotateServer(
             });
           }
 
+          // API: open the version diff in VS Code (#4853): the stored base
+          // version against the newest stored version. Same `path`/`base`
+          // parameterization as /api/plan/version above, in the JSON body.
+          if (url.pathname === "/api/plan/vscode-diff" && req.method === "POST") {
+            // Opens an editor on this machine: another site's page and a stale tab are refused.
+            if (!isSameOriginRequest(req)) return Response.json(crossOriginRefusalBody(), { status: 403 });
+            let body: { baseVersion?: unknown; path?: unknown; base?: unknown; serverSession?: unknown };
+            try {
+              body = (await req.json()) as typeof body;
+            } catch {
+              body = {};
+            }
+            if (checkServerSession(body, serverSession) === "mismatch") return sessionMismatch();
+            let slug: string | null = annotateHistory?.slug ?? null;
+            if (typeof body.path === "string") {
+              const resolved = resolveAllowedDocPath(body.path, typeof body.base === "string" ? body.base : null, {
+                rootPaths: getReferenceRootPaths(),
+                anyPath: isThisMachineRequest(req),
+              });
+              if (resolved.kind === "denied") {
+                return Response.json({ error: "Access denied: path is outside project root" }, { status: 403 });
+              }
+              slug = deriveAnnotateHistorySlug(resolved.path);
+            }
+            const files = annotateVscodeDiffFiles(annotateProjectName, slug, body.baseVersion);
+            if (!files.ok) return Response.json({ error: files.error }, { status: files.status });
+            const result = await openEditorDiff(files.basePath, files.currentPath);
+            if ("error" in result) return Response.json({ error: result.error }, { status: 500 });
+            return Response.json({ ok: true });
+          }
+
           // API: save the file as it is on disk now as a version (#2037).
           // The editor posts here once an agent's edit to the open file has
           // settled, naming the source hash of the text it shows; the server
@@ -1269,6 +1312,8 @@ export async function startAnnotateServer(
               if (cookieHostWrite && cookieHostWrite.status !== 200) return Response.json(cookieHostWrite.body, { status: cookieHostWrite.status });
               if (Object.keys(toSave).length > 0 && !saveConfig(toSave as Parameters<typeof saveConfig>[0])) return Response.json({ error: "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it." }, { status: 500 });
               if (agentToolSaveFailed(toSave)) return Response.json({ error: "Could not save the setting to config.json." }, { status: 500 });
+              // The one-time dialogs seen (#1052), after the settings: a failure only warns, never fails the request.
+              saveFirstRunSeen((body as { firstRunSeen?: unknown }).firstRunSeen);
               return Response.json(cookieHostWrite ? cookieHostWrite.body : { ok: true });
             } catch {
               return Response.json({ error: "Invalid request" }, { status: 400 });
@@ -1743,7 +1788,12 @@ export async function startAnnotateServer(
   // walk yields between directories while requests remain serviceable.
   void warmFileListCache(process.cwd(), "code");
 
-  const stop = () => {
+  let stopPromise: Promise<void> | undefined;
+  const stop = (): Promise<void> => {
+    if (stopPromise) return stopPromise;
+    // Taken synchronously, before the port is released: a later server on the
+    // same URL must not have its presentation dismissed by this stop.
+    const presentation = takePresentation(serverUrl);
     // Every disposal step is guarded individually (runGuardedShutdown):
     // agent-terminal teardown is historically fragile (#1314), and in a flat
     // sequence one throwing step would skip everything after it — notably
@@ -1763,6 +1813,10 @@ export async function startAnnotateServer(
       ],
       () => server.stop(),
     );
+    // The external presentation (if any) closes last; awaiting stop() waits
+    // for it, a caller that does not await loses nothing else.
+    stopPromise = presentation ? presentation.dismiss().then(() => {}) : Promise.resolve();
+    return stopPromise;
   };
 
   if (liveApp) {

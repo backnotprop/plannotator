@@ -13,11 +13,11 @@ import { reloadSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import type { InboxEventHandlers, InboxExperimentalSettings, SettingsModel } from './api';
 
 /** The switches of Settings → Capabilities → Experimental that a row turns (`POST /api/inbox/settings` `{ experimental: { <name> } }`). */
-export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane';
+export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane' | 'coordinator' | 'assistant';
 
 export type InboxCapabilities = Parameters<NonNullable<InboxEventHandlers['onCapabilities']>>[0];
 
-type CapabilitySettings = Pick<SettingsModel, 'board' | 'decision_mode' | 'steps' | 'bro' | 'float_drafts' | 'mark_read_warning' | 'code_review' | 'full_inbox' | 'system' | 'chapter_diagrams' | 'scheduled_threads' | 'plans' | 'experimental' | 'canvas'>;
+type CapabilitySettings = Pick<SettingsModel, 'board' | 'decision_mode' | 'steps' | 'float_drafts' | 'mark_read_warning' | 'code_review' | 'full_inbox' | 'system' | 'chapter_diagrams' | 'scheduled_threads' | 'plans' | 'experimental' | 'canvas'>;
 
 /**
  * A frame's `experimental` (Decision mode, Grid, Swarm and Work and decisions), which it carries only when one of them was the change: saved
@@ -25,7 +25,7 @@ type CapabilitySettings = Pick<SettingsModel, 'board' | 'decision_mode' | 'steps
  * server). Read by name; anything else is none.
  */
 export function experimentalOfFrame(value: unknown): InboxExperimentalSettings | undefined {
-  const v = value && typeof value === 'object' ? (value as { decision_mode?: unknown; grid?: unknown; swarm?: unknown; thread_pane?: unknown; coordinator?: unknown }) : null;
+  const v = value && typeof value === 'object' ? (value as { decision_mode?: unknown; grid?: unknown; swarm?: unknown; thread_pane?: unknown; coordinator?: unknown; assistant?: unknown }) : null;
   const one = (s: unknown) => {
     const x = s && typeof s === 'object' ? (s as { on?: unknown; env?: unknown }) : null;
     return x && typeof x.on === 'boolean' ? { on: x.on, env: typeof x.env === 'boolean' ? x.env : null } : null;
@@ -35,19 +35,21 @@ export function experimentalOfFrame(value: unknown): InboxExperimentalSettings |
   const grid = one(v?.grid);
   const swarm = one(v?.swarm);
   const threadPane = one(v?.thread_pane);
-  // The `coordinator` switch: carried only while on, so a frame without it turns it off here.
+  // The `coordinator` switch: carried on or off; an older Inbox carried it only while on, so a frame without it is off here.
   const coordinator = one(v?.coordinator);
-  return { decision_mode: decisionMode, ...(grid ? { grid } : {}), ...(swarm ? { swarm } : {}), ...(threadPane ? { thread_pane: threadPane } : {}), ...(coordinator ? { coordinator } : {}) };
+  // The Inbox assistant's switch (assistant/AssistantSwitchRow.tsx): absent, it is off here.
+  const assistant = one(v?.assistant);
+  return { decision_mode: decisionMode, ...(grid ? { grid } : {}), ...(swarm ? { swarm } : {}), ...(threadPane ? { thread_pane: threadPane } : {}), ...(coordinator ? { coordinator } : {}), ...(assistant ? { assistant } : {}) };
 }
 
 /** True when the frame names any switch (an empty one: the window reads the settings again instead). */
 export function namesCapability(capabilities: InboxCapabilities): boolean {
-  return Boolean(capabilities.board || capabilities.decision_mode || capabilities.steps || capabilities.bro || capabilities.float_drafts || capabilities.mark_read_warning || capabilities.split_view || capabilities.thread_ticks || capabilities.code_review || capabilities.full_inbox || capabilities.system || capabilities.chapter_diagrams || capabilities.scheduled_threads || capabilities.plans || capabilities.experimental || capabilities.canvas);
+  return Boolean(capabilities.board || capabilities.decision_mode || capabilities.steps || capabilities.float_drafts || capabilities.mark_read_warning || capabilities.split_view || capabilities.thread_ticks || capabilities.code_review || capabilities.full_inbox || capabilities.system || capabilities.chapter_diagrams || capabilities.scheduled_threads || capabilities.plans || capabilities.experimental || capabilities.canvas);
 }
 
 export function withCapabilities<S extends CapabilitySettings>(current: S, capabilities: InboxCapabilities): S {
-  const { board, decision_mode: decisionMode, steps, bro, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: codeReview, full_inbox: fullInbox, system, chapter_diagrams: chapterDiagrams, scheduled_threads: scheduled, plans, experimental, canvas } = capabilities;
-  return { ...current, ...(board ? { board } : {}), ...(decisionMode ? { decision_mode: { ...current.decision_mode, ...decisionMode } } : {}), ...(steps ? { steps } : {}), ...(bro ? { bro } : {}), ...(floatDrafts ? { float_drafts: floatDrafts } : {}), ...(markReadWarning ? { mark_read_warning: markReadWarning } : {}), ...(splitView ? { split_view: splitView } : {}), ...(threadTicks ? { thread_ticks: threadTicks } : {}), ...(codeReview ? { code_review: codeReview } : {}), ...(fullInbox ? { full_inbox: fullInbox } : {}), ...(system ? { system } : {}), ...(chapterDiagrams ? { chapter_diagrams: chapterDiagrams } : {}), ...(scheduled ? { scheduled_threads: { ...current.scheduled_threads, on: scheduled.on } } : {}), ...(plans ? { plans } : {}), ...(experimental ? { experimental } : {}), ...(canvas ? { canvas } : {}) };
+  const { board, decision_mode: decisionMode, steps, float_drafts: floatDrafts, mark_read_warning: markReadWarning, split_view: splitView, thread_ticks: threadTicks, code_review: codeReview, full_inbox: fullInbox, system, chapter_diagrams: chapterDiagrams, scheduled_threads: scheduled, plans, experimental, canvas } = capabilities;
+  return { ...current, ...(board ? { board } : {}), ...(decisionMode ? { decision_mode: { ...current.decision_mode, ...decisionMode } } : {}), ...(steps ? { steps } : {}),...(floatDrafts ? { float_drafts: floatDrafts } : {}), ...(markReadWarning ? { mark_read_warning: markReadWarning } : {}), ...(splitView ? { split_view: splitView } : {}), ...(threadTicks ? { thread_ticks: threadTicks } : {}), ...(codeReview ? { code_review: codeReview } : {}), ...(fullInbox ? { full_inbox: fullInbox } : {}), ...(system ? { system } : {}), ...(chapterDiagrams ? { chapter_diagrams: chapterDiagrams } : {}), ...(scheduled ? { scheduled_threads: { ...current.scheduled_threads, on: scheduled.on } } : {}), ...(plans ? { plans } : {}), ...(experimental ? { experimental } : {}), ...(canvas ? { canvas } : {}) };
 }
 
 export function capabilityListener(setSettings: Dispatch<SetStateAction<SettingsModel | null>>, refresh: () => Promise<unknown>) {

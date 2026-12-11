@@ -10,32 +10,8 @@ name: Inbox Pi connection
 # Inbox server, its store or the connection contract could have changed.
 
 on:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - 'apps/pi-extension/**'
-      - 'packages/server/inbox*'
-      - 'packages/shared/inbox/**'
-      - 'packages/core/inbox*'
-      - 'packages/shared/config.ts'
-      - 'apps/hook/server/index.ts'
-      - 'apps/hook/server/inbox*'
-      - 'tests/helpers/inbox-world.ts'
-      - 'tests/helpers/inbox-process.ts'
-      - 'tests/helpers/real-data-dir.ts'
-      - 'tests/helpers/hook-dist-stub.ts'
-      - 'tests/setup/sandbox-data-dir.ts'
-      - 'packages/shared/data-dir.ts'
-      - 'tests/helpers/scripted-model.ts'
-      - 'package.json'
-      - 'bun.lock'
-      - '.github/workflows/inbox-pi.yml'
-  # On a PR it runs when one of these paths changes, with no label. Main is
-  # not run after every merge: a nightly run on main catches what a PR did not
-  # touch here, and a release dispatches it on main before the tag.
-  schedule:
-    - cron: "27 7 * * *"
+  # The heavy run (heavy.yml) calls it: main every 3 hours, by hand, before a release.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -54,7 +30,7 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -96,7 +72,7 @@ jobs:
 
       - name: Keep the transcripts
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: inbox-pi-proof
           path: .local/proof/

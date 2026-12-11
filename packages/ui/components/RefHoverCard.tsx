@@ -750,7 +750,7 @@ export function RefCardView({ target, href, result, pinned, onClose, sheet, tigh
           {d.bodyCut ? <p className="mt-1 text-[11px] text-muted-foreground">The rest is on {forge}.</p> : null}
           {d.linked.length > 0 ? (
             <div className="mt-2.5 space-y-1">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">{d.kind === 'pull' ? 'Closes' : 'Closed by'}</div>
+              <div data-ref-card-linked-label="" className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">{d.kind === 'pull' ? 'Closes' : 'Closed by'}</div>
               {d.linked.map((l) => (
                 <div key={l.number} className="flex items-center gap-1.5 text-[12px]">
                   <StateIcon kind={d.kind === 'pull' ? 'issue' : 'pull'} tone={l.state === 'open' ? 'open' : l.state === 'merged' || d.kind === 'pull' ? 'merged' : 'closed'} />
@@ -1216,6 +1216,7 @@ export function useRefHoverCards(
   const body = (
     <div
       ref={cardRef}
+      data-pn-portal=""
       id={cardId}
       role="dialog"
       aria-label={label}
@@ -1279,7 +1280,7 @@ export function useRefHoverCards(
   return createPortal(
     sheet ? (
       <>
-        <div className="fixed inset-0 z-[119] bg-black/30" data-ref-card-scrim="" onClick={() => close(true)} />
+        <div className="fixed inset-0 z-[119] bg-black/30" data-ref-card-scrim="" data-pn-portal="" onClick={() => close(true)} />
         {body}
       </>
     ) : (

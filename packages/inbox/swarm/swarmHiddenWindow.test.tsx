@@ -239,6 +239,22 @@ test.skipIf(!hasDom)('Swarm off: a thread with two agents, still carrying its sw
   }
 });
 
+test.skipIf(!hasDom)('Swarm off: a thread with two agents that is not a swarm offers no Make this a swarm in its opened "N sessions" list', async () => {
+  surface = 'thread';
+  for (const phone of [false, true]) {
+    mount(<ThreadPane thread={{ ...twoAgents(), swarm: undefined }} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={phone} />);
+    await settle();
+    await tap(document.querySelector('.ib-ss-tog'));
+    expect(document.querySelector('.ib-ss-band')).not.toBeNull();
+    expect([phone, 'sessions open', swarmShown()]).toEqual([phone, 'sessions open', []]);
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+    host = null;
+    for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await settle(10);
+  }
+});
+
 const SETTINGS = {
   serverSession: 's',
   version: '0.29.4',

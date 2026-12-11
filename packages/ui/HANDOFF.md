@@ -106,6 +106,7 @@ Pass any subset of these to `configurePlannotatorUI({ ... })`. Anything omitted 
 | `crossRepoRefsWithoutRepo` | `boolean \| { host: string }` | Link an `owner/repo#123` ref where `InlineMarkdown` has no `githubRepo`: `true` on github.com, `{ host }` on that host, both by `forgeRefLinks`' rule (GitLab's `/-/issues/N`; a host it cannot form a link for leaves the ref plain). A caller that passes `githubRepo` is unchanged (its forge host decides, an unknown self-hosted host still leaves refs plain), and bare `#123` still needs `githubRepo`. It may be set again at any time: every mounted `InlineMarkdown` subscribes and re-renders with the new value. Also `setCrossRepoRefsWithoutRepo` / `resetCrossRepoRefsWithoutRepo` / `getCrossRepoRefsWithoutRepo` and the `CrossRepoRefsWithoutRepo` type on `components/InlineMarkdown` | false: such refs stay plain text, exactly as before |
 | `richCopy` | `boolean` | The selection toolbar's Copy button (`Viewer`, `HtmlViewer`) copies rich text: one clipboard item, `text/html` plus `text/plain` (#1972). Also `setRichCopyEnabled` / `resetRichCopyEnabled` / `getRichCopyEnabled` on `utils/richCopyPolicy` for tests | false: Copy copies plain text, the toolbar exactly as before |
 | `touchSelectionToolbar` | `boolean` | Where the main pointer is a finger (`(pointer: coarse)`), `AnnotationToolbar` goes 30px below the whole selection (iOS Safari draws its own edit menu above it), stays inside the visible screen with an 8px margin plus the safe-area insets (above the selection only when there is no room below), hides while its selection is scrolled away, and its buttons are 44px targets. Hosts pass the whole selection's rect as `touchAnchorRect`. Also `setTouchSelectionToolbar` / `resetTouchSelectionToolbar` / `getTouchSelectionToolbar` and the pure `placeTouchToolbar` on `utils/touchToolbarPlacement` | false: the toolbar placed and sized exactly as before, on every screen |
+| `touchSelectionAddressSwitch` | `boolean` | Hidden trial, off by default: the host reads `?touch-select=new` (on, remembered for the browser through the storage seam) and `?touch-select=today` (off, forgotten) from the page's address. On, `Viewer` uses `useAnnotationHighlighterTouchOffer` instead of `useAnnotationHighlighter` (the one seam: `hooks/pickAnnotationHighlighter`, decided once per page): a finger's selection is never painted while it is made; a resting selection gets `TouchSelectionToolbar` (`AnnotationToolbar` with the new optional `unpainted` prop), and a button paints it. Also `setTouchSelectionAddressSwitch` / `resetTouchSelectionAddressSwitch` / `touchSelectionOfferOn` on `utils/touchSelectionSwitch` | false: the address is never read; `Viewer` calls `useAnnotationHighlighter` exactly as before |
 | `pageMarks` | `boolean` | Page marks for a host that rewrites ui's `:has()` rules anchored on the page root (a whole-document style pass on every DOM change in Chromium) to attributes: `<body data-pn-popout>` while a `PopoutDialog`'s dialog (`[data-popout="true"]`) is in the page, `<html data-pn-selection-chooser>` while review-editor's `SelectionChooser` carries `[data-selection-chooser]`. The sheets keep their `:has()` rules. Also `setPageMarks` / `resetPageMarks` / `getPageMarks`, and the refcounted `holdPageMark` / `holdPageMarkAbove`, on `utils/pageMarks` | false: no attribute is set |
 | `clickAWord` | `boolean` | Click a word: in a `Viewer`'s Select input method, one click on a word highlights it (see "Click a word" below). `false` turns it off for every Viewer; the `Viewer` prop `clickAWord` wins over this. Also `setClickAWord` / `resetClickAWord` / `getClickAWord` on `utils/clickAWordPolicy` | true: a click on a word highlights it |
 | `diagramRemoteLoads` | `boolean` | Whether a rendered diagram may load anything from another host. `false`, for a host that must never let a diagram call another host (a signed-in hosted app): see "Diagrams that load nothing from another host" below for what it stops and what still needs the page's CSP. Read at each render, so a late call applies to the next diagram. Also `setDiagramRemoteLoads` / `resetDiagramRemoteLoads` / `getDiagramRemoteLoads` on `utils/diagramRemoteLoadsPolicy` | true: as before, the page's own policy decides |
@@ -186,6 +187,10 @@ What each seam asks of a host, and how much adapter work it usually takes. The h
 | `externalAnnotationTransport` | **The transport kind may differ.** A host whose realtime is a WebSocket channel, or whose comments are REST with no live push, adapts its comment events onto `subscribe` (or adds an SSE endpoint). | biggest adapter |
 | `aiTransport` | Only if the host has an AI backend. Leave at default/off until it does. | new infra (later) |
 | `serverSync` | An endpoint that persists the settings delta. | thin adapter |
+
+A host that installs its own `serverSync` also receives a `firstRunSeen` object (`{ [dialog storage key]: version seen }`) when one of Plannotator's one-time dialogs is dismissed; it may ignore it, as the dialog's cookie still records it.
+
+It also receives `permissionMode` (one of `acceptEdits`, `auto`, `bypassPermissions`, `default`) when a person picks a Claude Code permission mode in the plan review's first-run setup or Settings; it may ignore it, as the browser's own cookies still record the choice. A host whose `serverConfig` carries `permissionMode` makes the setup skip in a browser that has not chosen one.
 
 **Backend follow-up (host side, not a UI change):** readable author names instead of raw user ids in comments need the host's user and annotation data to carry a display-name field.
 
@@ -581,7 +586,7 @@ import bridgeScriptUrl from "@plannotator/ui/components/html-viewer/bridge-scrip
 
 With the prop set, `buildSrcdocInjection` emits `<script src="…"></script>` in the exact position the inline `<script>` occupied (there is one injection point, `buildBridgeScriptTag` in `srcdoc.ts`, for both paths), so placement is unchanged: at the end of `<head>`, before the body, on both paths (the page's head scripts run before the bridge, its body scripts after). The URL is resolved against the PARENT document (`resolveBridgeScriptUrl(url, document.baseURI)`) before it is written into the srcdoc, never against the framed page: the injection follows any `<base href>` the page declares, so a relative URL left unresolved would let a hostile document point the viewer at an attacker-served bridge and defeat the version check. The srcdoc is rebuilt on `rawHtml`, theme and diff changes and the browser then re-fetches the asset from cache, so serve it with normal immutable-asset cache headers. An empty string counts as absent (inline). The prop is ignored in live (`src`) mode, where the proxy injects the bridge.
 
-**CSP.** Confirmed by grep and pinned by test: the package never writes a CSP `<meta>` into the srcdoc document (the injection is one `<style>` and one `<script>`; an author-written CSP meta is still neutralized as before), and the bridge sets none at runtime. The srcdoc frame is an opaque origin, and a classic `<script src>` executes without CORS; no `crossorigin` attribute is set, so do not expect one. A `Content-Security-Policy` HTTP header on the host page IS inherited by the srcdoc document: a host with its own CSP must allow `script-src` for the origin the asset is served from (same-origin `'self'` in the wiring above). Note the asset form is easier under CSP than the inline form, which would need `'unsafe-inline'` or a nonce. One more header to check: an asset served with `Cross-Origin-Resource-Policy: same-origin` (common with COEP) is blocked for the opaque-origin frame; serve the bridge asset with a CORP that admits cross-origin loads (`cross-origin`) or without CORP.
+**CSP.** Author CSP meta tags are still removed. In the external bridge path, the viewer adds no CSP meta unless the server marked the page for `connect-src 'none'`. The opt-in self-contained policy requires the inline bridge. The srcdoc frame is an opaque origin, and a classic `<script src>` executes without CORS; no `crossorigin` attribute is set, so do not expect one. A `Content-Security-Policy` HTTP header on the host page IS inherited by the srcdoc document: a host with its own CSP must allow `script-src` for the origin the asset is served from (same-origin `'self'` in the wiring above). Note the asset form is easier under CSP than the inline form, which would need `'unsafe-inline'` or a nonce. One more header to check: an asset served with `Cross-Origin-Resource-Policy: same-origin` (common with COEP) is blocked for the opaque-origin frame; serve the bridge asset with a CORP that admits cross-origin loads (`cross-origin`) or without CORP.
 
 **Protocol version.** `BRIDGE_PROTOCOL_VERSION` (exported from `components/html-viewer/bridge-script` and re-exported from `components/html-viewer`) is embedded in the bridge text and stamped on its `ready` message as `protocolVersion`. Note for the design record's "current state": `BRIDGE_SCRIPT` now carries its first `${}` interpolation (that constant, evaluated at module load); it remains a plain string export with no per-session values, so the CLI, Pi and the live proxy consume it exactly as before. The parent (`checkBridgeProtocolVersion`, `HtmlViewer`'s ready branch) compares it: on the inline path and in live sessions the two sides come from one bundle and always match; on the URL path a cached asset from a previous package version answers with an older stamp, or none, and the viewer logs one console warning naming both versions, shows a dismissible error banner over the top of the frame (`[data-bridge-error="version-mismatch"]`, `role="alert"`, a `[data-bridge-error-dismiss]` button; the page stays visible) and calls `onBridgeUnavailable` once. The ready is still honored (an older bridge answers every message shape it knows), so this is a loud diagnostic, not a refusal. Bump the constant whenever a bridge message shape changes in a way an older bridge or parent would misread; a bump forces a warning against any not-yet-redeployed asset, which is the point.
 
@@ -756,6 +761,93 @@ Mermaid diagrams used to render from one static config in every palette and both
 Behavior is pinned by `../core/html-anchor.test.ts` (the wire fingerprint of a context-less row, the shed order, and the projection) and the element-context cases in `utils/parser.test.ts`.
 
 ---
+
+## Displayed context through the host seam
+
+`HtmlViewer` accepts an optional `displayedContextAttributes` list of `{ key,
+attribute }` pairs. These pairs select labels from `document.documentElement`
+(the framed page's `<html>` element), not from the selected element. The page
+owns the label values. No form fields, descendant attributes, or nested state
+are read. With no prop, capture is off and a `displayedContext` field is
+ignored everywhere, including on a reopened annotation and on a snapshot the
+bridge sends anyway. Plannotator's own hosts do not pass it.
+
+```tsx
+import { HtmlViewer, type HtmlDisplayedContextAttribute } from '@plannotator/ui/components/html-viewer';
+import type { Annotation } from '@plannotator/ui/types';
+
+const labels = [
+  { key: 'screen', attribute: 'data-demo-screen' },
+  { key: 'state', attribute: 'data-demo-state' },
+] satisfies readonly HtmlDisplayedContextAttribute[];
+
+function CartReview({ annotations, onAdd }: {
+  annotations: Annotation[];
+  onAdd: (annotation: Annotation) => void;
+}) {
+  return (
+    <HtmlViewer
+      rawHtml={'<!doctype html><html data-demo-screen="cart" data-demo-state="empty"><body><p>No items</p></body></html>'}
+      displayedContextAttributes={labels}
+      annotations={annotations}
+      onAddAnnotation={onAdd}
+      onSelectAnnotation={() => {}}
+      selectedAnnotationId={null}
+      mode="selection"
+      inputMethod="pinpoint"
+    />
+  );
+}
+```
+
+A comment in this frame can carry `displayedContext: { entries: [{ key: 'screen',
+value: 'cart' }, { key: 'state', value: 'empty' }] }`. Use the same attribute
+names as the page when it updates those values.
+
+- **Timing.** Text selections and pins capture when the bridge reports the
+  selection. Each shift-clicked target captures separately. Removing the primary
+  target promotes the next target and its snapshot. A reopened target draft
+  keeps the saved annotation's snapshot, including its absence. Global comments
+  capture at each composer opening, even when the composer restores kept words.
+  A missing or stale bridge reply does not delay Save and adds no context.
+- **Limits.** Up to eight pairs. Keys are unique, start with a letter, and use
+  1–40 letters, digits, `_`, `-`, or `.`. Attribute names are unique lowercase
+  `data-*` names of up to 64 characters. Values are non-empty strings of up to
+  160 UTF-16 units. Missing or empty attributes are omitted. If no labels
+  remain, the annotation has no snapshot. A malformed or over-limit snapshot, including one whose UTF-8 JSON exceeds 2 KiB, is dropped
+  whole. Values are never cut. Invalid configuration turns capture off and logs
+  one warning per viewer. Configuration is sent after each bridge `ready` for
+  inline HTML, a script URL, or a live frame. Older bridges ignore these
+  messages; there is no protocol version change.
+- **Persistence.** With `{ displayedContext: true }` in their options,
+  `buildPersistedHtmlAnchor` and `projectHostThreads` preserve
+  `displayedContext` on the primary annotation and each extra target
+  (`parseHtmlAdditionalTargets` takes the same option as its third argument).
+  Without it they ignore the field and return exactly what they returned
+  before this feature, for any input. The new
+  fields serialize after the existing fields. If the row exceeds the 16 KiB
+  default byte budget, the helper trims the quote to its 400-unit floor, sheds extra-target
+  element context from the end, then primary element context, extra-target
+  displayed context from the end, then primary displayed context. It then drops
+  targets from the end and only then cuts the rest of the quote. Shedding
+  metadata is silent and does not change the target-drop counts.
+- **Export and trust.** With `includeDisplayedContext: true` in the options of
+  `exportAnnotationEntry` or `exportAnnotations` (or the second argument of
+  `additionalTargetsExportBlock`), feedback prints an escaped line for each
+  snapshot, including on global comments. Without it the field is ignored and
+  the export is byte-identical to before. Plannotator's own exports never pass
+  it. Labels are descriptions, not proof of state,
+  permission, or revision. They do not replay state. The external annotations
+  API does not author them; PATCH preserves an existing value. The feedback
+  archive keeps them only in exported text. The Inbox store passes annotations
+  through. Share URLs and WebMCP replies do not include the field.
+
+`@plannotator/core/html-anchor` owns `HtmlDisplayedContext`,
+`HtmlDisplayedContextAttribute`, `parseHtmlDisplayedContext`,
+`parseHtmlDisplayedContextAttributes`, and the `MAX_DISPLAYED_CONTEXT_*` limits.
+`@plannotator/ui/components/html-viewer` re-exports all of these unchanged;
+`@plannotator/ui/types` re-exports the two types only. **Publish core before UI**, and update UI's exact core
+dependency to that release before packing UI.
 
 ## Mermaid 12 (0.40.0)
 
@@ -1702,7 +1794,7 @@ As shipped in 0.50.0 the bridge sat beside the SDK providers: an explicit saved 
 - **`components/ai/SessionAskNotice`:** `SessionAskActions` keeps the busy actions ("Ask when it finishes" / "Interrupt and ask now", rendered only with `onAction`); for a gone or blocked session it renders a plain note (`[data-session-ask-unreachable]`, with or without `onAction`) instead of a fallback button.
 - **Pickers:** with a bridge in the list, `AIProviderBar` renders only the bridge label (`[data-ai-provider-session-bridge]`, no `<select>`), and `AISettingsTab` shows the bridge read-only and writes nothing.
 - **`hooks/useAIProviderActivation`:** additive. New optional `providers?: ReadonlyArray<{ id }>` option, the Ask AI providers the server currently lists: an id not in it is never activated (at page load a saved id such as `codex-sdk` can sit in the selection for one render before the resolver moves it to the bridge, and activating it would start model discovery Ask AI does not offer). Omitted keeps the old behavior.
-- **`hooks/useModelCatalogs`:** additive. The launchers' catalog loader also reads `catalogProviders` from `/api/ai/capabilities?activate=<id>`, which a bridged Plannotator server uses to report the Claude / Codex catalogs without listing those providers for Ask AI. A backend that never sends the field behaves as before.
+- **`hooks/useModelCatalogs`:** additive. The launchers' catalog loader also reads `catalogProviders` from `/api/ai/capabilities?activate=<id>`. Plannotator's own servers no longer send it (a bridged server now lists the Claude / Codex providers under `providers` beside the bridge, #4693); the read stays for a backend that still sends it. A backend that never sends the field behaves as before.
 
 **Removed (BREAKING for consumers of 0.50.0):**
 
@@ -1882,7 +1974,24 @@ Everything below is opt-in and byte-identical when a host passes none of it.
 
 ## Publishing & versioning
 
-- **ui 0.71.2 + core 0.25.41: not yet published. Publish core first, then ui.** ui pins `@plannotator/core` `0.25.41` and `@plannotator/diagrams` `0.1.0` exactly. This pair carries what merged after the v0.29.18 tag, the commit core 0.25.40 and ui 0.71.1 were packed from. core must move: main added the subpath `./inbox-scheduled-words`, so the package smoke (`bun run --cwd packages/ui smoke:package`) failed against the published core 0.25.40, and ui now imports names from `./inbox-format` that core 0.25.40 does not have. A ui published first fails to install with ETARGET. Nothing under `packages/diagrams` changed, so diagrams stays at 0.1.0. The guide viewer's pin: built at Bun 1.4.4 from main at this bump, core 0.25.41 pins `viewer.CoXCkR8Q.js` and `viewer.CF9rR6Bn.css`; read the pin from the packed core and check guides.show answers 200 for both before publishing (see "guides.show before a core publish" below).
+- **How to publish: `git fetch origin && bash <(git show origin/main:scripts/publish-by-hand.sh)`, never `npm publish` in a package folder.** One command from inside any clone, on any branch, even one without the script: it builds core, diagrams and ui (and the other hand-published packages) in a fresh checkout of origin's newest release tag (or `--ref`, e.g. `origin/main` once guides.show is deployed for it), skips versions npm has, runs the viewer pin `curl -I` check and `check:sibling-deps`, and publishes core before ui. The order notes below still say why. See "Publishing by hand" in `.agents/skills/release/SKILL.md`.
+- **Unreleased: ui (directive cards that take comments, #4844).** Additive, nothing removed or renamed. `Viewer` gains **`directiveBlockTextComments?: (block: Block) => boolean`**: with `textComments`, a host card from `renderDirectiveBlock` for which it returns true is drawn without the `annotation-exclude` wrapper, so its words take comments like the rest of the document; the card marks its own chrome `annotation-exclude`. The Inbox's plan card (`:::plan`) uses it for its steps. Absent, or false: every host card is excluded, exactly as before. No core change this PR needs published (`./inbox-actions` re-exports the new `inbox-plan-block` names).
+- **Unreleased: ui (code review draft context, #2588).** Hosts can pass `contextNotes` to `useCodeAnnotationDraft`, including an empty list before live notes arrive. Pass the active target's notes with `role: "context"`. The draft transport stores them in a separate optional `contextNotes` field. `onRestoreContextNotes` receives the saved notes and `patchChanged` on initial load and after a target switch. The recovery dialog and autosave pause apply to the reviewer's saved comments and viewed state.
+- **Unreleased: ui and core (plugin skills).** Additive, nothing removed or renamed. `SkillRootId` (core `skill-references-render`, ui `skillCatalog`) gains `opencode`, `gemini` and `qwen` beside `claude`, `codex`, `universal` and `plannotator`, with the menu labels OpenCode, Gemini and Qwen. An unknown root still normalizes to `universal`, so a host with an exhaustive `switch` or root-to-label map on `SkillRootId` must add the three. A skill name may now contain `:` (`writing:writing`): `findSkillTrigger` and `findSkillReferenceTokens` accept it inside a name and trim a trailing run of `.` and `:` as punctuation ("try /review:" still names `review`).
+- **Unreleased: core (code-path fences).** No name added, removed or renamed; results change for ordinary input. `withoutCodeBlocksAndComments` and `extractCandidateCodePaths` (`./extract-code-paths`) now take a fenced code block out exactly where the document renderer ends it (`codeFenceCloseIndex` in `./markdown-structure`): a fence opened with N backticks closes only at a line starting with at least N backticks (any indent, words after it go too), a fence nobody closes runs to the end, and `~~~` blocks are kept as text. Before, any ``` line closed a fence, `~~~` blocks were taken out and an unclosed fence was kept. So a path after a four-backtick fence that holds a ``` line is a candidate again, and the result no longer starts with the line break a removed block left.
+- **ui 0.71.5 + core 0.25.44: not yet published. Publish core first, then ui.** ui pins `@plannotator/core` `0.25.44` and `@plannotator/diagrams` `0.1.0` exactly. The previous published pair is ui 0.71.4 + core 0.25.43. Additive, nothing removed or renamed. A consumer gets:
+  - core `./html-diff`: `htmlDiff(oldHtml, newHtml)`, the tag-aware HTML diff (the new page with `<ins>`/`<del class="plannotator-diff">`), so a host can compute what `HtmlViewer`'s `diffActive` shows. It moved from `@plannotator/shared/html-diff`, which re-exports it. core now depends on `diff` (`^8.0.4`, already a ui dependency).
+- **Published 2026-12-11: ui 0.71.4 + core 0.25.43** (npm: core at 13:16 UTC, ui at 13:17 UTC). The entry below was written at the bump. ui pins `@plannotator/core` `0.25.43` and `@plannotator/diagrams` `0.1.0` exactly. The previous published pair is ui 0.71.3 + core 0.25.42 (2026-12-11). Additive, nothing removed or renamed. A consumer gets:
+  - core `./inbox-plan-block`: the plan card's block parser (`parseInboxPlanBlock`).
+  - core `./inbox-plan-decisions`: the plan card's decision rules (`inboxPlanDecisionChanges`, `inboxPlanChangesLine`).
+  - ui `./components/shell` and `./sidebar-shell.css`: the sidebar shell (#4898).
+  - ui `./components/plan-card`, `./components/plan-card/planModel`, `./components/plan-card/planDecisionsModel` and `./plan-card.css`: the plan card (#4899).
+  - ui `./styles.scoped.css`: the package sheet scoped for a host page (#4900).
+  - ui `QuestionBlock` `compact` and `Viewer` `questionCompact` (#4901).
+  - ui `Viewer` `hideDocumentActions`; `code-block.css` is now part of the package sheet (#4902).
+- **Published 2026-12-11: ui 0.71.3 + core 0.25.42** (npm: core at 05:01 UTC, ui at 05:13 UTC). The entry below was written at the bump. ui pins `@plannotator/core` `0.25.42` and `@plannotator/diagrams` `0.1.0` exactly. core must move: ui imports names from core that 0.25.41 does not have. A ui published first fails to install with ETARGET.
+  - **core 0.25.42 is a patch.** No `exports` subpath added, removed or renamed, and no exported name removed. `./inbox-cloud` gains the assistant fence helpers, `InboxCloudRole`, `inboxCloudPresetRole`, the `chatgpt-dot` preset and `relayed`. `./inbox-types` gains `isInboxAssistantRelay`, `coordinator_note.kind: "assistant"` and the `cloud-dot` host. `lastNonNote` no longer reads past a passed-on note.
+- **Published 2026-12-08: ui 0.71.2 + core 0.25.41** (npm: core at 16:07 UTC, ui at 19:03 UTC). The entry below was written at the bump. ui pins `@plannotator/core` `0.25.41` and `@plannotator/diagrams` `0.1.0` exactly. This pair carries what merged after the v0.29.18 tag, the commit core 0.25.40 and ui 0.71.1 were packed from. core must move: main added the subpath `./inbox-scheduled-words`, so the package smoke (`bun run --cwd packages/ui smoke:package`) failed against the published core 0.25.40, and ui now imports names from `./inbox-format` that core 0.25.40 does not have. A ui published first fails to install with ETARGET. Nothing under `packages/diagrams` changed, so diagrams stays at 0.1.0. The guide viewer's pin: built at Bun 1.4.4 from main at this bump, core 0.25.41 pins `viewer.CoXCkR8Q.js` and `viewer.CF9rR6Bn.css`; read the pin from the packed core and check guides.show answers 200 for both before publishing (see "guides.show before a core publish" below).
   - **ui 0.71.2 is a patch.** No `exports` subpath added or removed; nothing removed or renamed. The dates and times drawn by `AnnotationCardParts`, `MenuVersionSection`, `RefHoverCard`, the frame's `Card` and `lib/formatTime`, and `VersionsPanel` now come from core's `./inbox-format` helpers (`dayDate`, `monthDayClock`, `monthDayYear`, `mediumDateTime`, `weekdayName`). One change a host sees without doing anything: the frame's `formatTime` ("Oct 26, 9:14 AM") was always en-US and now follows the person's locale; the others already used the person's locale. `dompurify` moves from `^3.4.17` to `^3.5.0`.
   - **core 0.25.41 is a patch.** One `exports` subpath added, none removed or renamed, and no exported name removed. `./inbox-scheduled-words` holds `inboxScheduleWords` (moved from `./inbox-scheduled`, which still re-exports it) and the new `inboxScheduleWordsForPerson(schedule, locale?)`. `./inbox-format` gains `AGENT_DATE_LOCALE`, the type `DateInput`, `dateFormat`, `isEnglishDateLocale`, `monthDayTime`, `agentWhenTime`, `agentClockTime`, `dayDate`, `monthDay`, `monthDayYear`, `monthDayClock`, `weekdayMonthDay`, `weekdayName`, `dayOfMonth`, `hourOfDay` and `mediumDateTime`. `shortTime`, `whenTime`, `fullTime`, `dayWords` and `dateTime` take an optional `locale`; `clockTime` now takes a string, number or `Date` and an optional `locale` and `timeZone`; `./inbox-ship`'s `shipRowWords` and `shipTimeWords` take an optional `locale`. Results change for ordinary input: without a `locale`, these functions format in the runtime's locale, where core 0.25.40 always used en-US; under an en-US runtime the words are the same. Text an agent reads uses `agentWhenTime` and `agentClockTime`, which stay en-US. `./inbox-types` gains the optional `InboxMessage.coordinator_note`, and `isInboxNote` is true for a coordinator's `tell` note.
 - **Published 2026-12-04: ui 0.71.1 + core 0.25.40, packed from the v0.29.18 tag.** Their numbers were set for v0.29.11 and the "ui 0.71.1 + core 0.25.40" entry below was written then, but the pair was published only on 2026-12-04, from v0.29.18. So it carries everything merged up to v0.29.18: that entry, the four lines that follow this one (they were marked "Unreleased, after 0.25.40 / 0.71.1" until this publish), and five core subpaths that no entry named, all added between v0.29.11 and v0.29.18: `./usage-metrics` (the usage report's facts, buckets and `parseUsageReport`), `./inbox-last-sent` (`inboxLastSent`, `inboxLastSentText`, `isInboxPersonSend`, `inboxBeforeSendSections`), `./inbox-diagram-part-quote` (`inboxDiagramPartQuote`, `inboxDiagramPartQuoteShown`), `./inbox-start-place` (`startPlaceOf`, `startPlaceKey`, `startPlaceRuntime`, `startPlaceBranchOk`) and `./excalidraw-file` (`parseExcalidrawFile`, `isExcalidrawDrawable`, `excalidrawPartKey`, `excalidrawElementLine`; ui's `utils/excalidraw` imports it). None was removed or renamed.
@@ -2607,6 +2716,8 @@ Both forms of **`ImageLightbox`** now zoom and pan (`components/ImageZoomStage`,
 
 **`ImageZoomStage`** itself gains optional host seams (additive; the lightbox passes none, so it is unchanged): **`fitAxis?: 'contain' | 'width' | 'height'`** (Fit fills the width, a tall screenshot read from the top, or the height, a panorama read from the left; the smallest scale stays the whole image, and a gesture reports `fit` at that Fit scale), **`padding?: number`** (Fit leaves that many CSS pixels on every side, measured with the stage; wins over `inset`), **`overlay?: ReactNode`** (drawn over the image at its own size in the image's own transform, so a marked-up copy stays aligned at any zoom and pan; `data-zoom-overlay`), **`onImageLoad?: (size) => void`** and **`onImageError?: () => void`** (the host shows its own failure; the stage then shows none). `imageZoom.ts` adds `FitAxis`, `fitScale(…, axis)`, `fitViewport(…, axis)`, `paddingInset(stage, padding)`, and `atFit(view, limitsOrScale)`. The Plannotator Inbox's file viewer uses all five.
 
+**`ImageZoomStage` `preview?: ZoomPreview`** (additive; unreleased): `{ src, width, size, ratio }`, a smaller copy of `src` drawn instead while it is sharp enough, laid out at `size` (the original's), so scales, Actual size and drawn boxes stay in the original's pixels; once a zoom needs more pixels than the copy has (`previewNeedsOriginal`), the original loads over it and replaces it only once decoded. A copy that fails to load, or loads in another shape than `size` (`previewFits`, within 1%), is dropped and `src` draws at its own size (no `onImageError` for the copy). Absent: unchanged.
+
 ## `Tooltip` `shouldOpen` (ui 0.53.0; additive, no core change)
 
 **`Tooltip`** (`components/Tooltip`) gains **`shouldOpen?: (trigger: Element) => boolean`**, asked each time the tooltip would open; `false` keeps it closed that time (Base UI's `onOpenChange` with `cancel()`). Unset, it always opens, as before. The Inbox passes a check that the trigger's text is cut (`isTextCut` in `utils/textCut.ts`: any whole pixel of `scrollWidth` over `clientWidth`, or the text's Range width over the box's content width by a hundredth of a pixel, since Chrome draws an ellipsis for a 0.06 px overflow that the integer widths hide), so a cut label shows its whole text only while it is cut.
@@ -3038,7 +3149,7 @@ Pinned by the Inbox's `packages/inbox/ask/sideCommand.test.tsx`.
 - **`findSkillReferenceTokens`**: the `/`-prose check walks back from the trigger instead of matching a regex over all the text before it (same results; a pass over the text per `/name` before). **`uniqueSkillReferences(tokens)`**: `extractSkillReferences` from tokens already found. `useSkillReferenceAutocomplete` scans the text once a change (it scanned twice).
 - **`quietOnDelete?: boolean`** on `useSkillReferenceAutocomplete` and `useMentionAutocomplete`, with **`onEdit(inputType)`** on their results (call it from the textarea's onChange in place of `onSelect`): a list opens when the person types, never because a deletion brought the caret into a `/name`, `$name` or `@name`; the list of a name being typed (open, or shut for a moment by a typo) stays through a Backspace. Absent: a deletion opens a list as a caret move does, as before. The Inbox's composers turn it on; CommentPopover does not.
 - **`useShortcutScope`** (every host, no opt-in): looking for sequences to start (`G I`), a key runs a handler's `when` only if one of its sequence bindings starts with that key; it ran every handler's `when` on every key. What fires is unchanged: a guard that says no still holds back its key and its sequence. A guard may read the whole page, so a scope with many handlers made every key typed anywhere cost that many page reads.
-- **`foldSnippet(message, messages, words?)`** (core; optional third argument, default `firstWords`): a host that draws many folded lines on every render can pass a `firstWords` that keeps its answers. The Inbox passes `keptFirstWords`.
+- **`foldSnippet(message, messages, words?)`** (core; optional third argument, default `firstWords`): a host that draws many folded lines on every render can pass a `firstWords` that keeps its answers. The Inbox passes `keptFirstWords`. Unreleased: an optional fourth, `comments(replyId)` (core's `sentCommentWords(records, replyId)`), the words a comments-only reply shows; without it such a reply reads "Sent comments". `replyWords` now stops at the Send's own feedback sections (`inboxBeforeSendSections`, moved to `./inbox-folding`, still exported from `./inbox-last-sent`); `inboxRowPreview` takes an optional `comments`.
 
 Pinned by `components/ComposerTokenTextarea.perKey.test.tsx`, `utils/skillReferences.test.ts` ("the prose check finds what the whole-text regex found"), `shortcuts/runtime.guardCalls.test.tsx` and the Inbox's `packages/inbox/pickerOpensOnTyping.test.tsx`.
 
@@ -3264,7 +3375,43 @@ So a hostile page can use a person's click to do what a link it drew could do, i
 On the inline path the guard is placed without scanning the page, so no script of the page runs before it, whatever the page contains. On `bridgeScriptUrl` the asset runs the guard at the end of `<head>`, so a script the page puts earlier in `<head>` runs first there and can take the guard's place.
 
 - **Protocol 2.** A host serving `bridge-script.asset.js` must serve the asset of the same package version: an older cached asset reports 1, gets the version-mismatch banner, and its link clicks are not followed.
-- **`<meta name="plannotator-network" content="none">`** in `rawHtml` (Plannotator's servers add it to a document opened outside the session's roots) makes the viewer put `<meta http-equiv="Content-Security-Policy" content="connect-src 'none'">` right after the doctype. It names no `script-src`. A page without the tag gets no policy from the viewer, as before.
+- **`<meta name="plannotator-network" content="none">`** in `rawHtml` (Plannotator's servers add it to a document opened outside the session's roots) makes the viewer put `<meta http-equiv="Content-Security-Policy" content="connect-src 'none'">` right after the doctype. It names no `script-src`. A page without the tag gets no policy from the viewer unless the host opts into `resourcePolicy`.
+
+## `HtmlViewer` `resourcePolicy`: a self-contained resource policy (unreleased; additive, opt-in, no core change)
+
+Pass `resourcePolicy="self-contained"` to restrict resource loading in a single-file document. The exported `HtmlResourcePolicy` type is `"self-contained"`. With no option, the current sandbox, link guard, and server-marked `connect-src` policy are unchanged.
+
+```tsx
+import { HtmlViewer, type HtmlResourcePolicy } from "@plannotator/ui/components/html-viewer";
+
+const policy: HtmlResourcePolicy = "self-contained";
+// Keep the usual annotation state and callbacks in viewerProps.
+<HtmlViewer {...viewerProps} rawHtml={html} resourcePolicy={policy} />;
+```
+
+The viewer puts this host CSP before author markup, after a leading doctype when present:
+
+```text
+default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'
+```
+
+Inline scripts (including event handlers and eval-based libraries), inline styles, and embedded `data:` images and fonts work. Remote and sibling-file resources, nested frames, workers, and data requests are blocked; `blob:` images are blocked too. The viewer locks `window.__plannotatorLiveConfig` to `null` before author scripts, so the page cannot select live bridge mode. The iframe sandbox is exactly `allow-scripts`. Changing the policy remounts the iframe and reloads its document.
+
+Conflicting props throw during render; the viewer does not fall back to unrestricted rendering:
+
+| Prop | Rejected value |
+| --- | --- |
+| `src`, `liveSession`, `liveSandbox` | Any supplied value |
+| `bridgeScriptUrl` | Any supplied value; only the inline bridge is supported |
+| `frameUrl` | Any supplied value |
+| `hostNavigates` | `true` |
+| `sandbox` | Any supplied value other than `"allow-scripts"` |
+
+A stricter host page CSP is inherited and intersects this policy. If it forbids inline scripts, it blocks the inline bridge and annotation cannot start. The inline path has no ready timeout or failure banner. A host that aliases the bridge to the lite module has no inline bridge and gets the existing missing-bridge error.
+
+`base-uri 'none'` makes the browser ignore `<base href>`; link relaying still reports the raw `href`. **Navigation is not blocked.** A page can navigate its own frame with `location`, meta refresh, or a link the bridge does not catch, and that request can reach the network. This is not a no-network guarantee. The sandbox still blocks top-level navigation and popups. Author code shares the bridge's realm: this option does not prevent bridge tampering or forged annotation text.
+
+Browser check: `tests/e2e/html-viewer-resource-policy.spec.ts` (Chromium, through `bun run test:sandbox`) starts `tests/e2e/html-viewer-resource-policy-harness.ts`, which bundles the real viewer, builds the package CSS into a temp folder (the checkout is left unchanged), and serves both on two loopback ports. It checks working control endpoints, zero restricted resource requests, CSP events, inline interaction, the live-config lock, text/pinpoint annotation payloads and restore, and the inherited-host-CSP limit.
 
 ## Contents rail: `minHeadings` (unreleased; additive, opt-in, no core change)
 
@@ -3718,3 +3865,32 @@ Pinned by `components/GlobalCommentLabels.test.tsx` (each place with the host's 
 - **Words.** The canvas's `aria-label` under `always` no longer says the wheel zooms ("pinch or plus and minus to zoom"); the native viewer's says "Drag, scroll or use arrow keys to pan. Pinch or use plus and minus to zoom." outside a page.
 
 Pinned by `components/diagram/diagramCamera.test.ts`, `components/diagram/DiagramCanvas.motion.test.tsx` and `components/DiagramBlock.anchor.test.tsx` (the wheel). Tests that check where a Fit or zoom step lands ask for reduced motion (happy-dom's `settings.device.prefersReducedMotion`).
+
+## `CodeAnnotation.guideProse`: comments on a Guided Review's prose (next ui release; additive, no core change)
+
+- **`CodeAnnotation.guideProse?: GuideProseAnchor`** (`types`): code review sets it on a global comment (`scope: 'general'`) made by selecting words in a Guided Review's overview or chapter text: `originalText`, optional `chapterIndex` (the chapter's 0-based place in reading order; absent for the overview) and `chapter` (its title, for headings), optional web-highlighter positions. Hosts that never set it see no change.
+
+## Ask AI: the session or a separate provider (next ui release; additive, no core change)
+
+Plannotator's servers now list the SDK providers after the `session-bridge` provider instead of hiding them (#4693); code review (not in this package) offers them as a per-review choice. A host whose backend lists no bridge sees no change.
+
+- **`AIResponse.providerId?` / `model?`** (`types`): `useAIChat` records the provider id (and model) each question was asked of; `aiChatPersistence` keeps them across a reload.
+- **`useAIProviderConfig({ pagePickKey })`**: optional `sessionStorage` key for a provider picked with `applyConfigChange(..., { persist: false })`, so a reload keeps it. A model pick on such a provider saves only that provider's preferred model, never the provider as the default. Absent: as before.
+- **`useAIProviderActivation`**: the returned function takes an optional `{ picked: true }`. When the `providers` option lists a bridge, a non-bridge id is activated only with it. Hosts whose list has no bridge see no change.
+- **`useAIChat().resetSession()`** (a provider or model switch) also settles every busy "Ask this session" answer still offering its choice: its `error` becomes `NOT_SENT_TO_SESSION` ("Not sent to the session", exported) and its `errorCode` `SESSION_ASK_ERROR_CODES.notSent` (`'not_sent'`, new, panel-only), so `SessionAskActions` shows no Wait / Interrupt for it and `sessionAskErrorTone` reads it muted. Nothing is sent to the server for it. `hasPendingBusyChoice` is then false.
+- **`OptionPicker`**: new optional `disabled`; a menu open when it becomes disabled closes and stays closed.
+
+## Questions: `Goal:`, `Assumes:` and "Not true?" (next ui release; additive, core's export map unchanged)
+
+- **Two optional contract lines** (`@plannotator/core/question-block`): `Goal: <one line>` (`ParsedQuestion.goal`, cut at `MAX_QUESTION_GOAL_CHARS`, 300) and `Assumes: a; b; c` (`ParsedQuestion.assumes`: split on `;` outside inline code and web addresses, trimmed, empties and repeats dropped, the first `MAX_QUESTION_ASSUMPTIONS` (3) kept, each cut at `MAX_QUESTION_ASSUMPTION_CHARS`, 200). Read only with contract lines on (the Inbox); with them off (plan review, annotate) both stay context as before. Neither changes a question's key. A block without them parses exactly as before.
+- **The card** (`QuestionBlock`): a Goal badge row (first of the badge rows, under the question and its context) when the block has `Goal:`; no row without one. Under Why ("Assumes:" for screen readers), each assumption with a "Not true?" control: pressing it adds the line `Not true: <assumption>` to the question's note (and opens the note); pressing again takes that one line out (the last matching one). The note is the only record: a line deleted by hand un-presses the control. The control's accessible name is "Not true" pressed or not (`aria-pressed` carries the state, `aria-describedby` names the assumption). With no pick, the control makes the same note-only answer that typing the line into Add note makes. A read-only card shows the assumptions as text, marking the ones its sent note names.
+- **No "You asked"** (the owner, 2026-12-09): the card draws no line quoting the person's first message, and there is no seam for one (the unreleased `QuestionAskedContext`, `youAskedLine`, `plainWords` and `questionIsWeighty` are gone before any release). `components/blocks/QuestionGoal` exports the "Not true?" note helpers (`notTrueLine`, `isMarkedNotTrue`, `toggleNotTrue`) and the assumptions list.
+
+Pinned by `components/blocks/QuestionGoal.test.tsx` and core's `question-block.goal-assumes.test.ts`.
+
+## Questions: the grouped card and `Details:` (next ui release; the owner's layout, 2026-12-09)
+
+- **`QuestionBlock`** draws a question with Goal, Stakes, `Stopped:`, `Holds up:`, `Shows:` or `Details:` as: the question; its context (under the question, as before); badge rows (`components/blocks/QuestionGroups`: Goal only when the block has `Goal:`, Stakes with "Can't be undone" at its end, Stopped, Holds up; each a raised badge with an icon, `QUESTION_BADGE_ICONS`, Stakes a target; a card under 30rem wide puts each badge above its text); "Your options" and the choices, with Why and the assumptions under the one recommended choice (a bulb); "Based on" at the bottom only when there are previews (`Shows:`) or a `Details:` fold. A question with none of these draws as before. The icons are Pierre path data in `components/blocks/questionIcons` (`@plannotator/ui` does not depend on `@pierre/icons`).
+- **core `ParsedQuestion`** gains optional `details { summary, body }` and `waits` (`Stopped:` / `Holds up:`), both additive: the lines stay in `context` for readers that do not draw them.
+
+Pinned by `components/blocks/QuestionGroups.test.tsx` and core's `question-block.details.test.ts`.

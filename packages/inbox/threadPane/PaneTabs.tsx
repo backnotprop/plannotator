@@ -8,8 +8,9 @@ import type { ThreadPaneAgent, ThreadPaneAnswer, ThreadPaneCardTarget, ThreadPan
 import { agentName, clockTime, dayWords, fullTime, plural, shortTime, whenTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { stepsListLabels } from '../steps/model';
-import { StepGlyph } from '../steps/StepsMarks';
+import { shownCount } from '../components/RowBadge';
+import { presenceClass, stepsListLabels } from '../steps/model';
+import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 
 type Jump = (target: ThreadPaneCardTarget) => void;
 
@@ -47,6 +48,7 @@ export function WorkingTab({ lists }: { lists: readonly ThreadPaneChecklist[] })
   );
 }
 
+/** One session's list. Its presence class (as on the thread's checklist) is what turns the spinner of its step in progress. */
 function WorkingList({ list, label }: { list: ThreadPaneChecklist; label: string }) {
   const [doneOpen, setDoneOpen] = useState(false);
   const open = list.steps.filter((s) => s.status === 'doing' || s.status === 'waiting' || s.status === 'todo');
@@ -55,7 +57,7 @@ function WorkingList({ list, label }: { list: ThreadPaneChecklist; label: string
   const doneWords = [list.done > 0 || dropped === 0 ? `${list.done} done` : null, dropped > 0 ? `${dropped} dropped` : null].filter(Boolean).join(', ');
   const last = list.lastDoneAt ? shortTime(list.lastDoneAt) : '';
   return (
-    <section className="ib-tp-group" aria-label={`${label}'s checklist`} data-thread-pane-checklist={list.id}>
+    <section className={`ib-tp-group ${presenceClass(list.presence)}`} aria-label={`${label}'s checklist`} data-thread-pane-checklist={list.id}>
       <div className="ib-tp-item ib-tp-agent">
         <span className="ib-tp-mark ib-tp-agentmark">
           <AuthorMark author={list.agent} />
@@ -232,9 +234,9 @@ export function DecidedTab({ items, onJump }: { items: readonly ThreadPaneDecisi
   );
 }
 
-/** A tab's count as the tab shows it: none for zero. */
+/** A tab's count as the tab shows it: none for zero, "99+" past 99 (a row's count's rule); its name keeps the exact count. */
 export function tabCount(n: number): string {
-  return n > 0 ? String(n) : '';
+  return n > 0 ? shownCount(n) : '';
 }
 
 export const TAB_LABEL = { working: 'Working on', waiting: 'Waiting on you', decided: 'Decided' } as const;

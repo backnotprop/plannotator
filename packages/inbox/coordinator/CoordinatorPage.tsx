@@ -2,13 +2,13 @@
  * A coordinator's own page, "Instructions and setup" (docs/agent-guides/inbox-coordinator.md; the owner's yes on the
  * drawn page, 2026-12-03): the person's own instructions (kept in the Inbox, edited in place), how it runs (the agent
  * it starts threads with, how many at once, what it looks after), its recent
- * activity, and Stop being a coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
+ * activity, and Stop coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
  * chat. Reminders are not drawn yet: nothing sets one.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorSettings } from '../../shared/inbox/coordinator-types';
-import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, COORDINATOR_START_AGENTS } from '../../shared/inbox/coordinator-fields';
+import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorStartAgents } from '../../shared/inbox/coordinator-fields';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
 import { hostName } from '../components/NewMessage';
@@ -17,7 +17,9 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorPick } from './CoordinatorPick';
+import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
+import { STOP_COORDINATOR, stopCoordinator } from './stopCoordinator';
 import type { CoordinatorLines } from './useCoordinatorLines';
 
 const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof Icon>[0]['name']> = {
@@ -98,6 +100,9 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
     return [...seen].sort((a, b) => a[1].localeCompare(b[1]));
   }, [list?.sections]);
   const scope = s.looks_after === 'all' ? 'all' : (s.looks_after[0] ?? 'all');
+  // The kinds `start` takes: Antigravity only while New message offers it (as the chat's `@` last read it).
+  const offered = useCoordinatorOffered();
+  const startAgents = coordinatorStartAgents((agent) => offered.includes(agent));
   return (
     <section className="ib-co-sec" aria-labelledby="ib-co-runs-h">
       <h3 id="ib-co-runs-h">How it runs</h3>
@@ -106,7 +111,7 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
         <CoordinatorPick
           label="Starts new threads with"
           value={s.starts_with ?? ''}
-          options={[{ value: '', label: "The chat's agent" }, ...COORDINATOR_START_AGENTS.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
+          options={[{ value: '', label: "The chat's agent" }, ...startAgents.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
           onChange={(next) => change({ starts_with: next || null })}
         />
       </div>
@@ -217,8 +222,8 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
           <Instructions coordinator={coordinator} />
           <Settings coordinator={coordinator} />
           <div className="ib-co-stop">
-            <button type="button" className="ib-co-stopbtn" onClick={() => void coordinatorWrites.end(coordinator.id).then(close).catch(() => {})} data-co-stop="">
-              Stop being a coordinator
+            <button type="button" className="ib-co-stopbtn" onClick={() => void stopCoordinator(coordinator)} data-co-stop="">
+              {STOP_COORDINATOR}
             </button>
             <span className="ib-co-hint">The chat and its threads stay.</span>
           </div>

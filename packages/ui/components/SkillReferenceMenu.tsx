@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SkillCatalogEntry } from '../utils/skillReferences';
 
-/** Which skill root a row came from, shown as the right-aligned source column. */
-const ROOT_LABELS: Record<SkillCatalogEntry['root'], string> = {
+/** Which skill root a row came from, shown as the right-aligned source column (and the review skill tags). */
+export const ROOT_LABELS: Record<SkillCatalogEntry['root'], string> = {
   claude: 'Claude',
   codex: 'Codex',
+  opencode: 'OpenCode',
+  gemini: 'Gemini',
+  qwen: 'Qwen',
   universal: 'Agents',
   plannotator: 'Plannotator',
 };
@@ -44,8 +47,8 @@ interface SkillReferenceMenuProps {
 
 /** Vertical gap between the composer wrapper and the menu (mb-1.5 / mt-1.5 = 6px). */
 const MENU_GAP = 6;
-/** Breathing room kept between the menu and the viewport edge. */
-const MENU_VIEWPORT_MARGIN = 8;
+/** Breathing room kept between the menu and the viewport edge (OptionPicker's menu keeps the same). */
+export const MENU_VIEWPORT_MARGIN = 8;
 /** Upper bound on the scrollable list height — the former fixed `max-h-64`. */
 const MAX_LIST_HEIGHT = 256;
 

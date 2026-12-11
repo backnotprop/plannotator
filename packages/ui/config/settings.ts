@@ -13,7 +13,7 @@ import {
   isAnnotateAgentTerminalSide,
   type AnnotateAgentTerminalSide,
 } from '@plannotator/core/agent-terminal';
-import type { DiffLineBgIntensity, ReviewDefaults } from '@plannotator/core/config-types';
+import { parseFirstRunSeen, parsePermissionMode, type DiffLineBgIntensity, type FirstRunSeen, type PermissionMode, type ReviewDefaults } from '@plannotator/core/config-types';
 import { DEFAULT_FAVICON_STYLE, isFaviconStyle, type FaviconStyle } from '@plannotator/core/favicon-style';
 import {
   agentSwitchConfigValue,
@@ -1111,6 +1111,31 @@ export const SETTINGS = {
         ? sc.agentTerminalDefaultAgent
         : undefined,
     toServer: (v: string) => ({ agentTerminalDefaultAgent: v }),
+  },
+  /**
+   * The permission mode last chosen on this computer (#1052; config.json `permissionMode`), or '' when none was. No
+   * cookie of its own: the browser's own choice keeps its cookies, and it wins in that browser
+   * (utils/permissionMode.ts). Written only when a person chooses a mode (the first-run setup or Settings).
+   */
+  savedPermissionMode: {
+    defaultValue: '' as PermissionMode | '',
+    fromCookie: (): PermissionMode | '' | undefined => undefined,
+    toCookie: (_v: PermissionMode | '') => {},
+    serverKey: 'permissionMode',
+    fromServer: (sc: Record<string, unknown>) => parsePermissionMode(sc.permissionMode),
+    toServer: (v: PermissionMode | '') => ({ permissionMode: v }),
+  },
+  /**
+   * The one-time dialogs seen, as the server keeps them (#1052; utils/firstRunSeen.ts). No cookie of its own: each
+   * dialog keeps its own cookie, and either one saying "seen" is enough. Server writes add to the kept ones.
+   */
+  firstRunSeen: {
+    defaultValue: {} as FirstRunSeen,
+    fromCookie: (): FirstRunSeen | undefined => undefined,
+    toCookie: (_v: FirstRunSeen) => {},
+    serverKey: 'firstRunSeen',
+    fromServer: (sc: Record<string, unknown>) => parseFirstRunSeen(sc.firstRunSeen),
+    toServer: (v: FirstRunSeen) => ({ firstRunSeen: v }),
   },
   /* SettingDef<any>, not <unknown>: consumers compile this shipped source under
      their own strictFunctionTypes, where a narrow `toCookie: (v: string) => void`

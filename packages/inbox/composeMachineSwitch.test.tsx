@@ -180,8 +180,10 @@ test.skipIf(!hasDom)("picking Atlas's running agent: To reads as for any agent, 
   click(inDialog('[data-compose-session="ses_certs"]'));
   const to = inDialog('button[data-compose-to]')!;
   expect(to.getAttribute('data-compose-to')).toBe('ses_certs');
-  expect(to.textContent).toBe('Claude Code· Staging certs · kiln-render · Atlas');
-  expect(to.getAttribute('aria-label')).toBe('To: Claude Code, Staging certs, in kiln-render, on Atlas. Change');
+  // Name first (the owner, 2026-12-07): the session's name, its project, its computer; its mark says the agent.
+  expect(to.textContent).toBe('Staging certs· kiln-render · Atlas');
+  // Said as it is shown: the name first.
+  expect(to.getAttribute('aria-label')).toBe('To: Staging certs, Claude Code in kiln-render, on Atlas. Change');
   write('Rotate the staging certs.');
   click(inDialog('[data-compose-send]'));
   await until(() => sent.length === 1, 'the send');
@@ -230,7 +232,29 @@ test.skipIf(!hasDom)('an asleep machine: a moon and no count, since when, its ag
   expect(inDialog('[data-compose-start="claude-code"]')!.textContent).toContain("starts when it's back");
 });
 
-test.skipIf(!hasDom)('more than four running: four, then "N more running", which opens the rest', async () => {
+test.skipIf(!hasDom)("Swarm on, the other agents only on an asleep machine: Add an agent is disabled and says why (it would open a list with nothing to pick)", async () => {
+  const { adoptSwarmOn } = await import('./swarm/swarmOn');
+  adoptSwarmOn(true);
+  restore.push(() => adoptSwarmOn(false));
+  machines = [SELF_VIEW, view(ATLAS, 'Atlas')];
+  await open();
+  await until(atlasRead, "Atlas's read");
+  click(inDialog('button[data-compose-to]'));
+  await until(() => inDialog('[data-compose-session="ses_colour"]') !== null, "this computer's agent");
+  click(inDialog('[data-compose-session="ses_colour"]'));
+  const add = () => inDialog('[data-compose-add-agent]');
+  // Atlas awake: its agents can be added.
+  expect(add()!.getAttribute('aria-disabled')).toBeNull();
+  machines = [SELF_VIEW, view(ATLAS, 'Atlas', { state: 'offline' })];
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  await until(() => add()?.getAttribute('aria-disabled') === 'true', 'Add an agent disabled');
+  expect(add()!.getAttribute('aria-label')).toBe('Add an agent. No other agent is running.');
+});
+
+test.skipIf(!hasDom)('eight running on a machine: all eight listed straight away, no "N more running" to press', async () => {
   const many = Array.from({ length: 6 }, (_, i) => live(`ses_m${i}`, 'claude-code', `Task ${i + 1}`, false));
   ATLAS_LIVE.push({ project: { id: 'prj_tp', name: 'tidepool', root: '/Users/atlas/tidepool' }, sessions: many });
   restore.push(() => void ATLAS_LIVE.pop());
@@ -241,11 +265,10 @@ test.skipIf(!hasDom)('more than four running: four, then "N more running", which
   await until(() => inDialog(`[data-compose-switch="${ATLAS}"]`) !== null, 'the switch');
   expect(inDialog(`[data-compose-switch="${ATLAS}"]`)!.textContent).toBe('Atlas8');
   click(inDialog(`[data-compose-switch="${ATLAS}"]`));
-  expect(all('[data-compose-session]')).toHaveLength(4);
-  expect(inDialog('[data-compose-more-running]')!.textContent).toBe('4 more running');
-  expect(caps()).toEqual(['Running', 'Start new']);
-  click(inDialog('[data-compose-more-running]'));
+  // The owner, 2026-12-08: "half the time I am clicking more to see more". The list scrolls instead.
   expect(all('[data-compose-session]')).toHaveLength(8);
+  expect(all('[role="option"]').filter((row) => /more running/.test(row.textContent ?? ''))).toEqual([]);
+  expect(caps()).toEqual(['Running', 'Start new']);
 });
 
 test.skipIf(!hasDom)('five machines with long names: this computer and the chosen one keep buttons, the rest are under "3 more", and one picked there swaps in', async () => {

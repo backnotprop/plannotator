@@ -73,9 +73,9 @@ export function threadName(t: Pick<CoordinatorThreadIn, "row" | "thread" | "entr
 
 const words = (m: InboxMessageWire) => !isInboxNote(m);
 const agentMessages = (t: CoordinatorThreadIn) => (t.thread?.messages ?? []).filter((m) => m.author.kind === "agent" && words(m));
-const questionsOf = (t: CoordinatorThreadIn): InboxQuestion[] => (t.thread?.messages ?? []).flatMap((m) => m.questions ?? []);
+export const questionsOf = (t: CoordinatorThreadIn): InboxQuestion[] => (t.thread?.messages ?? []).flatMap((m) => m.questions ?? []);
 export const questionId = (q: Pick<InboxQuestion, "message_id" | "key">) => `${q.message_id}/${q.key}`;
-const waiting = (q: InboxQuestion) => q.state === "open" || q.state === "picked";
+export const waiting = (q: InboxQuestion) => q.state === "open" || q.state === "picked";
 
 /** The thread as Grid reads it, from the server's row (the window's `gridThreads`, for this computer's own thread). */
 function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
@@ -135,7 +135,7 @@ const labelOf = (key: string) => {
   return match ? `${match[2] ? "!" : "#"}${match[1]}` : key;
 };
 const prWords = (p: PullIn) => `${p.label} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}`;
-const activePulls = (t: Pick<CoordinatorThreadIn, "row">): PullIn[] => {
+export const activePulls = (t: Pick<CoordinatorThreadIn, "row">): PullIn[] => {
   const summary = t.row?.pulls;
   if (!summary) return [];
   const items = summary.items ?? [{ key: summary.headline.key, state: summary.headline.state, added_at: "", read_at: null, checks: null, review: null }];
@@ -183,7 +183,7 @@ function sinceAsked(t: CoordinatorThreadIn, askedAt: number) {
   return { steps_done: steps, prs, messages };
 }
 
-function answeredAt(t: CoordinatorThreadIn, q: InboxQuestion): string | null {
+export function answeredAt(t: CoordinatorThreadIn, q: InboxQuestion): string | null {
   if (q.answered_in_reply) return q.answered_in_reply.at;
   if (q.sent_reply_id) return messageOf(t, q.sent_reply_id)?.created_at ?? q.picked_at;
   return q.picked_at;
@@ -332,7 +332,7 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
     return [];
   });
   const neverOpened = seen.seq === 0;
-  if (t.entry.how === "started" && neverOpened && (state === "needs_person" || questionsOf(t).some(waiting))) wonder.push("They have never opened this thread.");
+  if (t.entry.how !== "adopted" && neverOpened && (state === "needs_person" || questionsOf(t).some(waiting))) wonder.push("They have never opened this thread.");
   return {
     id: t.entry.thread_id,
     name: threadName(t),

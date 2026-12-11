@@ -44,6 +44,15 @@ describe('withAgentKinds', () => {
     expect(coordinatorTagList([], COORDINATOR_START_AGENTS.map((agent) => ({ agent, name: agent }))).map((r) => r.id.slice(KIND_TAG_PREFIX.length))).toEqual([...COORDINATOR_START_AGENTS]);
   });
 
+  test("Antigravity is offered exactly when New message offers it (its testing switch), as the server's start takes it", () => {
+    const six = COORDINATOR_START_AGENTS.map((agent) => ({ agent, name: agent }));
+    // Switch off: New message's kinds have no Antigravity, so neither has the chat's `@`.
+    expect(coordinatorTagList([], six).map((r) => r.id.slice(KIND_TAG_PREFIX.length))).toEqual([...COORDINATOR_START_AGENTS]);
+    // Switch on: New message offers it, so the chat's `@` does too.
+    const on = [...six, { agent: 'antigravity', name: 'Antigravity' }];
+    expect(coordinatorTagList([], on).map((r) => r.id.slice(KIND_TAG_PREFIX.length))).toEqual([...COORDINATOR_START_AGENTS, 'antigravity']);
+  });
+
   test('no kinds (launch off, or not read yet): the live sessions as they are', () => {
     expect(withAgentKinds([live], [])).toEqual([live]);
   });

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { asciiRegExpLiteral, asciiRegExps as escapeWith, INBOX_ENTRY_GONE_SCRIPT } from "./pack-inbox";
+import { openPackedApp } from "../packages/shared/packed-app";
+import { INBOX_WINDOW_CSP } from "../packages/server/inbox";
+import { PHONE_QUERY } from "../packages/ui/components/inbox-thread/field/phone";
+import { asciiRegExpLiteral, asciiRegExps as escapeWith, INBOX_ENTRY_GONE_SCRIPT, packedInboxApp } from "./pack-inbox";
 
 // Rollup's parser, the one the build hands in (`this.parse`), through the Inbox app's Vite.
 const { parseAst } = (await import(Bun.resolveSync("vite", join(import.meta.dir, "../apps/inbox")))) as { parseAst: (code: string) => unknown };
@@ -161,5 +164,100 @@ describe("a page whose entry script cannot load", () => {
   test("another element's error is not the page's, and with no storage to keep the mark it never reloads", async () => {
     expect((await run({ target: { src: "x" } })).calls).toEqual([]);
     expect((await run({ storage: "throws" })).calls).toEqual([head]);
+  });
+});
+
+// The window's fonts and pictures are packed files, not data URLs in its page (they were ~730 KB of it). Run the
+// plugin over a small build: the page must name only files the pack answers, with their type, and preload the
+// first screen's fonts with `crossorigin` (without it the browser downloads the font twice).
+describe("packedInboxApp packs fonts and pictures as files", () => {
+  const FONT = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0xff]);
+  const build = (extra: Record<string, unknown> = {}) => {
+    const asset = (fileName: string, source: string | Uint8Array) => ({ type: "asset", fileName, source });
+    const bundle: Record<string, unknown> = {
+      "index.html": asset(
+        "index.html",
+        '<!doctype html><html><head><meta charset="UTF-8" /><title>Inbox</title><script type="module" crossorigin src="/assets/index-AAAAAAAA.js"></script><link rel="stylesheet" crossorigin href="/assets/index-BBBBBBBB.css"></head><body><div id="root"></div></body></html>',
+      ),
+      "assets/index-AAAAAAAA.js": { type: "chunk", fileName: "assets/index-AAAAAAAA.js", code: 'export const mascot="/assets/tater-sidebar-2H6kayZj.webp";' },
+      "assets/index-BBBBBBBB.css": asset(
+        "assets/index-BBBBBBBB.css",
+        '@font-face{font-family:"Inter Variable";font-display:swap;src:url(/assets/inter-latin-wght-normal-Dx4kXJAl.woff2) format("woff2-variations")}@font-face{font-family:"Geist Mono Variable";src:url(/assets/geist-mono-latin-wght-normal-XN7g48iV.woff2) format("woff2")}.mark{background:url(/assets/mark-CCCCCCCC.svg)}',
+      ),
+      "assets/inter-latin-wght-normal-Dx4kXJAl.woff2": asset("assets/inter-latin-wght-normal-Dx4kXJAl.woff2", FONT),
+      "assets/geist-mono-latin-wght-normal-XN7g48iV.woff2": asset("assets/geist-mono-latin-wght-normal-XN7g48iV.woff2", FONT),
+      "assets/tater-sidebar-2H6kayZj.webp": asset("assets/tater-sidebar-2H6kayZj.webp", new Uint8Array([0x52, 0x49])),
+      "assets/mark-CCCCCCCC.svg": asset("assets/mark-CCCCCCCC.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>"),
+      ...extra,
+    };
+    for (const [name, value] of Object.entries(bundle)) if (value === null) delete bundle[name];
+    const plugin = packedInboxApp() as unknown as { generateBundle: { handler: (this: unknown, options: unknown, bundle: Record<string, unknown>) => void } };
+    plugin.generateBundle.handler.call({ parse: parseAst }, {}, bundle);
+    return (bundle["index.html"] as { source: string }).source;
+  };
+
+  test("every file the page names is in the pack with its type; binary as built, SVG compressed", async () => {
+    const app = openPackedApp(build());
+    expect(app.html).not.toContain("data:");
+    const named = [...new Set([...app.html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"|url\((\/assets\/[^)]+)\)/g)].map((m) => m[1] ?? m[2]!))].sort();
+    const answers: Record<string, unknown> = {};
+    for (const path of named) {
+      const a = await app.answer(path, "GET", "br, gzip", true);
+      answers[path] = [a.status, a.headers["Content-Type"], a.headers["Content-Encoding"] ?? "none", a.headers["Cache-Control"]];
+    }
+    const immutable = "public, max-age=31536000, immutable";
+    expect(answers).toEqual({
+      "/assets/geist-mono-latin-wght-normal-XN7g48iV.woff2": [200, "font/woff2", "none", immutable],
+      "/assets/index-AAAAAAAA.js": [200, "text/javascript; charset=utf-8", "br", immutable],
+      "/assets/inter-latin-wght-normal-Dx4kXJAl.woff2": [200, "font/woff2", "none", immutable],
+      "/assets/mark-CCCCCCCC.svg": [200, "image/svg+xml", "br", immutable],
+      "/assets/tater-sidebar-2H6kayZj.webp": [200, "image/webp", "none", immutable],
+    });
+    expect(new Uint8Array((await app.answer("/assets/inter-latin-wght-normal-Dx4kXJAl.woff2", "GET", null, false)).body as Buffer)).toEqual(FONT);
+  });
+
+  test("the head preloads the first screen's two fonts (crossorigin) and, where the sidebar shows, the brand mark, before the stylesheet", () => {
+    const html = openPackedApp(build()).html;
+    const head = html.slice(0, html.indexOf("<style"));
+    expect([...head.matchAll(/<link rel="preload"[^>]*>/g)].map((m) => m[0])).toEqual([
+      '<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/inter-latin-wght-normal-Dx4kXJAl.woff2">',
+      '<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/geist-mono-latin-wght-normal-XN7g48iV.woff2">',
+      `<link rel="preload" as="image" href="/assets/tater-sidebar-2H6kayZj.webp" media="${head.match(/tater-sidebar[^>]*media="([^"]+)"/)?.[1]}">`,
+    ]);
+  });
+
+  // A phone draws no sidebar (PHONE_QUERY), held upright or sideways, so it must not fetch the 105 KB sprite; every
+  // other window draws it at once and must. The brand mark's media and PHONE_QUERY are read over the same windows.
+  test("the brand mark is preloaded exactly where the window is not a phone", () => {
+    const head = openPackedApp(build()).html;
+    const media = head.match(/tater-sidebar[^>]*media="([^"]+)"/)?.[1] ?? "";
+    type View = { width: number; height: number; pointer: string };
+    const feature = (f: string, v: View) => {
+      const m = /^\((min|max)-(width|height): (\d+)px\)$|^\(pointer: (\w+)\)$/.exec(f.trim());
+      if (!m) throw new Error(`unread media feature ${f}`);
+      if (m[4]) return v.pointer === m[4];
+      const size = v[m[2] as "width" | "height"];
+      return m[1] === "min" ? size >= Number(m[3]) : size <= Number(m[3]);
+    };
+    const matches = (query: string, v: View) => query.split(",").some((q) => q.split(" and ").every((f) => feature(f, v)));
+    const disagree: string[] = [];
+    for (const width of [320, 500, 767, 768, 900, 1023, 1024, 1440])
+      for (const height of [360, 500, 501, 800])
+        for (const pointer of ["coarse", "fine", "none"]) {
+          const v = { width, height, pointer };
+          if (matches(media, v) === matches(PHONE_QUERY, v)) disagree.push(`${width}x${height} ${pointer}`);
+        }
+    expect({ media: media.length > 0, disagree }).toEqual({ media: true, disagree: [] });
+  });
+
+  test("a file of a type it cannot name, or a missing first-screen font, fails the build", () => {
+    expect(() => build({ "assets/clip-DDDDDDDD.mp3": { type: "asset", fileName: "assets/clip-DDDDDDDD.mp3", source: new Uint8Array([1]) } })).toThrow("no content type");
+    expect(() => build({ "assets/inter-latin-wght-normal-Dx4kXJAl.woff2": null })).toThrow("no file matching");
+  });
+
+  test("the window's CSP takes fonts and pictures from its own origin", () => {
+    const directive = (name: string) => INBOX_WINDOW_CSP.split(";").map((d) => d.trim().split(/\s+/)).find(([n]) => n === name) ?? [];
+    expect(directive("font-src")).toContain("'self'");
+    expect(directive("img-src")).toContain("'self'");
   });
 });

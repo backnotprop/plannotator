@@ -161,9 +161,9 @@ describe("one set of switches across linked computers", () => {
 
   test("first contact, two choices that disagree with no flip time: on wins, so nothing in use on one computer goes away", async () => {
     const laptop = computer(LAPTOP, { scheduled_threads: true, grid: true });
-    const studio = computer(STUDIO, { bro: true, scheduled_threads: false, grid: false });
+    const studio = computer(STUDIO, { thread_pane:true, scheduled_threads: false, grid: false });
     await meet(laptop, studio);
-    for (const key of ["scheduled_threads", "grid", "bro"] as const) expect([key, laptop.on[key], studio.on[key]]).toEqual([key, true, true]);
+    for (const key of ["scheduled_threads", "grid", "thread_pane"] as const) expect([key, laptop.on[key], studio.on[key]]).toEqual([key, true, true]);
     expect([laptop.on.board, studio.on.board]).toEqual([false, false]);
     // Neither person flipped it since: a choice, with no time.
     expect(studio.set.wire().scheduled_threads).toEqual({ on: true, at: 0, by: null });
@@ -171,12 +171,12 @@ describe("one set of switches across linked computers", () => {
   });
 
   test("a recorded flip beats a choice with no time, either way", async () => {
-    const laptop = computer(LAPTOP, { steps: true, bro: false });
+    const laptop = computer(LAPTOP, { steps: true, thread_pane:false });
     const studio = computer(STUDIO);
     studio.flip("steps", false, 500);
-    studio.flip("bro", true, 500);
+    studio.flip("thread_pane", true, 500);
     await meet(laptop, studio);
-    expect([laptop.on.steps, studio.on.steps, laptop.on.bro, studio.on.bro]).toEqual([false, false, true, true]);
+    expect([laptop.on.steps, studio.on.steps, laptop.on.thread_pane, studio.on.thread_pane]).toEqual([false, false, true, true]);
   });
 
   test("a side with a recorded flip beats a side without, even off over on", async () => {
@@ -239,7 +239,7 @@ describe("one set of switches across linked computers", () => {
   test("a take that turns something tells the linked computers (so a third one hears); one that turns nothing does not", async () => {
     const laptop = computer(LAPTOP);
     const studio = computer(STUDIO);
-    laptop.flip("bro", true, 1_000);
+    laptop.flip("thread_pane", true, 1_000);
     expect(laptop.state.told).toBe(1);
     await studio.set.take(laptop.set.wire());
     expect(studio.state.told).toBe(1);
@@ -250,15 +250,15 @@ describe("one set of switches across linked computers", () => {
 
   test("a time copied with nothing to turn is told too, so a third computer hears it; the next exchange sends nothing", async () => {
     const laptop = computer(LAPTOP);
-    const studio = computer(STUDIO, { bro: true });
-    const mini = computer(MINI, { bro: true });
-    laptop.flip("bro", true, 1_000);
+    const studio = computer(STUDIO, { thread_pane:true });
+    const mini = computer(MINI, { thread_pane:true });
+    laptop.flip("thread_pane", true, 1_000);
     // Studio, linked to both, already had it on: only the time is stored, and its links are told.
     await studio.set.take(laptop.set.wire());
-    expect([studio.applied, studio.set.wire().bro, studio.state.told]).toEqual([[], { on: true, at: 1_000, by: LAPTOP }, 1]);
+    expect([studio.applied, studio.set.wire().thread_pane, studio.state.told]).toEqual([[], { on: true, at: 1_000, by: LAPTOP }, 1]);
     // Mini, linked to Studio only, reads Studio's list on that event and takes the time.
     await mini.set.take(studio.set.wire());
-    expect([mini.set.wire().bro, mini.state.told]).toEqual([{ on: true, at: 1_000, by: LAPTOP }, 1]);
+    expect([mini.set.wire().thread_pane, mini.state.told]).toEqual([{ on: true, at: 1_000, by: LAPTOP }, 1]);
     // Every exchange after that compares equal: nothing is stored or told, so nothing loops.
     const told = [laptop.state.told, studio.state.told, mini.state.told];
     for (const [a, b] of [[laptop, studio], [studio, mini], [mini, studio], [studio, laptop]] as const) await a.set.take(b.set.wire());
@@ -267,23 +267,23 @@ describe("one set of switches across linked computers", () => {
 
   test("the person's flip here while a take waits (Routines' login item) stands: not turned back, its time kept", async () => {
     const laptop = computer(LAPTOP);
-    const studio = computer(STUDIO, { bro: true }, { slow: ["scheduled_threads"] });
+    const studio = computer(STUDIO, { thread_pane:true }, { slow: ["scheduled_threads"] });
     studio.flip("board", false, 500);
     laptop.flip("scheduled_threads", true, 1_000);
-    laptop.flip("bro", true, 1_000);
+    laptop.flip("thread_pane", true, 1_000);
     const taking = studio.set.take(laptop.set.wire());
     await Bun.sleep(5);
     expect(studio.applied).toEqual(["scheduled_threads true"]);
-    // Meanwhile, in Studio's Settings: Bro mode off, Board on.
-    studio.flip("bro", false, 2_000);
+    // Meanwhile, in Studio's Settings: Work and decisions off, Board on.
+    studio.flip("thread_pane", false, 2_000);
     studio.flip("board", true, 2_000);
     studio.release();
     await taking;
-    expect([studio.on.scheduled_threads, studio.on.bro, studio.on.board]).toEqual([true, false, true]);
-    expect(studio.flips()).toEqual({ board: { at: 2_000, by: STUDIO }, bro: { at: 2_000, by: STUDIO }, scheduled_threads: { at: 1_000, by: LAPTOP } });
+    expect([studio.on.scheduled_threads, studio.on.thread_pane, studio.on.board]).toEqual([true, false, true]);
+    expect(studio.flips()).toEqual({ board: { at: 2_000, by: STUDIO }, thread_pane:{ at: 2_000, by: STUDIO }, scheduled_threads: { at: 1_000, by: LAPTOP } });
     // And the person's flips go on to Laptop.
     await laptop.set.take(studio.set.wire());
-    expect([laptop.on.bro, laptop.on.board]).toEqual([false, true]);
+    expect([laptop.on.thread_pane, laptop.on.board]).toEqual([false, true]);
   });
 
   test("a computer whose clock runs two days ahead: its flip is taken once, a later click here wins and stays, and reads after it change nothing", async () => {
@@ -401,11 +401,11 @@ describe("one set of switches across linked computers", () => {
   });
 
   test("a linked computer's set is read by name: an unknown switch, a bad time or a foreign id is dropped", () => {
-    expect(readCapabilitySet({ board: { on: true, at: 5, by: STUDIO }, steps: { on: "yes" }, plans: { on: true }, bro: { on: false, at: -1, by: STUDIO }, grid: { on: true, at: 7, by: "laptop" }, float_drafts: { on: false, at: 0, by: null } })).toEqual({
+    expect(readCapabilitySet({ board: { on: true, at: 5, by: STUDIO }, steps: { on: "yes" }, plans: { on: true }, thread_pane:{ on: false, at: -1, by: STUDIO }, grid: { on: true, at: 7, by: "laptop" }, float_drafts: { on: false, at: 0, by: null } })).toEqual({
       board: { on: true, at: 5, by: STUDIO },
       // A choice made before flips were kept stays one across the wire.
       float_drafts: { on: false, at: 0, by: null },
-      bro: { on: false, at: null, by: null },
+      thread_pane:{ on: false, at: null, by: null },
       grid: { on: true, at: 7, by: null },
     });
     expect(readCapabilitySet(undefined)).toBeNull();

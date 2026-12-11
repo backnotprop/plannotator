@@ -143,7 +143,7 @@ function cacheKey(request: CodeNavRequest): string {
  * is noise, and an empty card flashing on every hover is worse than no card.
  */
 function meetsRenderThreshold(data: CodeNavHoverResponse): boolean {
-  if (data.backend !== 'search') return false;
+  if (data.backend === 'unavailable') return false;
   return data.definition != null || data.references.length >= 2;
 }
 

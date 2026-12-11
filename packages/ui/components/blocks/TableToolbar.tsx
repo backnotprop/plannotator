@@ -85,6 +85,7 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
   return createPortal(
     <div
       ref={toolbarRef}
+      data-pn-portal=""
       data-table-toolbar=""
       className="fixed z-[100] bg-popover border border-border rounded-md shadow-md"
       style={style}

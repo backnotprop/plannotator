@@ -206,11 +206,12 @@ test.skipIf(!hasDom)('#settings opens General; the nav moves between sections by
   // Machines' comes with the first list read, its own read a moment after the settings'.
   await until(() => navLink(el, 'machines') !== null, 'the Machines row');
   const links = [...el.querySelectorAll<HTMLAnchorElement>('.ib-snav a')];
-  // Machines right after Devices, then Capabilities (the owner, 2026-10-27), with Voice between them (inbox-voice); Experimental is a group inside it, not a row of its own.
-  expect(links.map((a) => a.textContent?.trim())).toEqual(['General', 'Appearance', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Capabilities', 'Activity', 'Archived', 'Storage', 'About']);
+  // Capabilities right under Appearance, a core setting (the owner, 2026-12-05); Machines right after Devices; Experimental is a group inside Capabilities, not a row of its own.
+  expect(links.map((a) => a.textContent?.trim())).toEqual(['General', 'Appearance', 'Capabilities', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Activity', 'Archived', 'Storage', 'About']);
   expect(links.map((a) => a.getAttribute('href'))).toEqual([
     '#settings/general',
     '#settings/appearance',
+    '#settings/capabilities',
     '#settings/rows',
     '#settings/agents',
     '#settings/prompts',
@@ -218,7 +219,6 @@ test.skipIf(!hasDom)('#settings opens General; the nav moves between sections by
     '#settings/machines',
     '#settings/accounts',
     '#settings/voice',
-    '#settings/capabilities',
     '#settings/activity',
     '#settings/archived',
     '#settings/storage',
@@ -365,9 +365,9 @@ test.skipIf(!hasDom)('every control lands in the section the design puts it in',
   expect(el.querySelector('[data-settings-steps]')!.compareDocumentPosition(decision) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(switchNamed(el, 'Decision mode')!.getAttribute('aria-checked')).toBe('true');
   expect(switchNamed(el, 'Decision mode')!.disabled).toBe(false);
-  // Bro mode is in the Experimental group (the owner, 2026-11-08), not among the main capabilities.
-  expect(experimental.contains(switchNamed(el, 'Bro mode'))).toBe(true);
-  expect(el.querySelector('[data-settings-capabilities]')!.contains(switchNamed(el, 'Bro mode'))).toBe(false);
+  // Float reply drafts is in the Experimental group, not among the main capabilities (Bro mode, once there, is gone).
+  expect(experimental.contains(switchNamed(el, 'Float reply drafts'))).toBe(true);
+  expect(el.querySelector('[data-settings-capabilities]')!.contains(switchNamed(el, 'Float reply drafts'))).toBe(false);
 });
 
 test.skipIf(!hasDom)('Storage asks for its sizes only when shown: the card holds its place, "Counting what is stored…" only after 0.4 s, then the numbers; a second visit shows them at once', async () => {
@@ -502,21 +502,34 @@ test.skipIf(!hasDom)('Capabilities: the Checklist switch, on by default under th
   }
 });
 
-test.skipIf(!hasDom)('Capabilities → Experimental: Bro mode is off by default; its switch saves config.json inboxBro both ways', async () => {
-  const el = await renderApp('#settings/capabilities');
-  await until(() => switchNamed(el, 'Bro mode') !== null, 'the Bro mode switch');
-  expect(readConfig(current!).inboxBro).toBeUndefined();
-  expect(switchNamed(el, 'Bro mode')!.getAttribute('aria-checked')).toBe('false');
+test.skipIf(!hasDom)('Capabilities has no Bro mode row; Prompts has how agents write to you: the default, cleared to off, back to the default', async () => {
+  const caps = await renderApp('#settings/capabilities');
+  await until(() => switchNamed(caps, 'Float reply drafts') !== null, 'the Experimental group');
+  expect(switchNamed(caps, 'Bro mode')).toBeNull();
+  expect(caps.querySelector('[data-settings-bro]')).toBeNull();
+
+  const el = await renderApp('#settings/prompts');
+  await until(() => el.querySelector('[data-prompts-writing-style]') !== null, 'the writing style box');
+  expect(el.querySelector('[data-writing-style-text]')!.textContent).toContain("Don't use jargon");
+  expect(el.querySelector('[data-writing-style-state]')!.textContent).toBe('Default');
   try {
-    act(() => switchNamed(el, 'Bro mode')!.click());
-    await until(() => readConfig(current!).inboxBro === true, 'config.json inboxBro true');
-    await until(() => switchNamed(el, 'Bro mode')!.getAttribute('aria-checked') === 'true', 'the switch on');
-    act(() => switchNamed(el, 'Bro mode')!.click());
-    await until(() => readConfig(current!).inboxBro === false, 'config.json inboxBro false');
-    await until(() => switchNamed(el, 'Bro mode')!.getAttribute('aria-checked') === 'false', 'the switch off');
+    act(() => (el.querySelector('[data-writing-style-edit]') as HTMLButtonElement).click());
+    await until(() => el.querySelector('[data-writing-style-field]') !== null, 'the field');
+    const field = el.querySelector('[data-writing-style-field]') as HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => (el.querySelector('[data-writing-style-save]') as HTMLButtonElement).click());
+    await until(() => readConfig(current!).inboxWritingStyle === '', 'config.json inboxWritingStyle off');
+    await until(() => el.querySelector('[data-writing-style-state]')?.textContent === 'Off', 'the box off');
+    expect(el.querySelector('[data-writing-style-text]')).toBeNull();
+    act(() => (el.querySelector('[data-writing-style-reset]') as HTMLButtonElement).click());
+    await until(() => !('inboxWritingStyle' in readConfig(current!)), 'config.json back to the default');
+    await until(() => el.querySelector('[data-writing-style-state]')?.textContent === 'Default', 'the box back to the default');
   } finally {
     // The world is shared across this file's tests: back to never set.
-    const { inboxBro: _bro, ...rest } = readConfig(current!);
+    const { inboxWritingStyle: _style, ...rest } = readConfig(current!);
     writeFileSync(join(current!.dataDir, 'config.json'), JSON.stringify(rest));
   }
 });
@@ -727,15 +740,17 @@ test.skipIf(!hasDom)('Capabilities: no row for an Inbox with nothing to switch (
   expect(value({ ...off, board: { on: true } })).toBe('Board');
   expect(value({ ...off, decision_mode: { on: true } })).toBe('Decision mode');
   expect(value({ ...off, board: { on: true }, decision_mode: { on: true } })).toBe('2 on');
-  // Decision mode's row is in the main card, never in the Experimental group (here holding Grid alone)...
+  // Decision mode's row is in the main card, never in the Experimental group, nor in Deprecated (here holding Grid alone)...
   act(() => root!.render(page('capabilities', false, { ...off, decision_mode: { on: true } })));
   expect(host.querySelector('[data-settings-capabilities] [data-settings-decision-mode] [role="switch"]')?.getAttribute('aria-checked')).toBe('true');
-  expect(host.querySelector('[data-settings-experimental] [data-settings-grid]')).not.toBeNull();
-  expect(host.querySelector('[data-settings-experimental] [data-settings-decision-mode]')).toBeNull();
-  // ...and with no Grid, Bro or Float here, the Experimental group is not drawn for it.
+  expect(host.querySelector('[data-settings-deprecated] [data-settings-grid]')).not.toBeNull();
+  expect(host.querySelector('[data-settings-experimental]')).toBeNull();
+  expect(host.querySelector('[data-settings-deprecated] [data-settings-decision-mode]')).toBeNull();
+  // ...and with no Grid, Bro or Float here, neither the Experimental group nor the Deprecated one is drawn for it.
   act(() => root!.render(page('capabilities', false, { ...off, experimental: {}, decision_mode: { on: true } })));
   expect(host.querySelector('[data-settings-capabilities] [data-settings-decision-mode] [role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   expect(host.querySelector('[data-settings-experimental]')).toBeNull();
+  expect(host.querySelector('[data-settings-deprecated]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('Pair a phone: step 1 first; no code until a way is on; the code with its address; what reached the door; Paired; Done back to Devices with the phone', async () => {
@@ -880,11 +895,11 @@ test.skipIf(!hasDom)('on a phone: #settings is the list of sections; a section o
   await until(() => el.querySelector('[data-settings-list] [data-settings-link="capabilities"]') !== null, 'the Capabilities row');
   await until(() => el.querySelector('[data-settings-list] [data-settings-link="machines"]') !== null, 'the Machines row');
   const links = [...el.querySelectorAll<HTMLAnchorElement>('[data-settings-list] a')];
-  expect(links.map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities', 'activity', 'archived', 'storage', 'about']);
-  // Capabilities is the last row of the first group, above Activity, Archived, Storage and About; no Experimental row or group.
+  expect(links.map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'capabilities', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'activity', 'archived', 'storage', 'about']);
+  // Capabilities sits under Appearance in the first group, which keeps every settings row down to Voice; Activity, Archived, Storage and About below; no Experimental row or group.
   const groups = [...el.querySelectorAll<HTMLUListElement>('[data-settings-list] ul')];
   expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(['Settings', 'Your data and Plannotator']);
-  expect([...groups[0]!.querySelectorAll('a')].map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities']);
+  expect([...groups[0]!.querySelectorAll('a')].map((a) => a.getAttribute('data-settings-link'))).toEqual(['general', 'appearance', 'capabilities', 'rows', 'agents', 'prompts', 'devices', 'machines', 'accounts', 'voice']);
   // Appearance's row names the theme, as General's did before it had a page of its own.
   expect(groups[0]!.querySelector('[data-settings-link="appearance"] .ib-v')?.textContent).toMatch(/^(Light|Dark|Match system)( · .+)?$/);
   expect(groups[0]!.querySelector('[data-settings-link="general"] .ib-v')?.textContent).toBe('');
@@ -897,7 +912,7 @@ test.skipIf(!hasDom)('on a phone: #settings is the list of sections; a section o
   expect(window.location.hash).toBe('#settings/capabilities');
   expect(switchNamed(el, 'Board')).not.toBeNull();
   // The Experimental group is on the same page, under the Board.
-  expect(el.querySelector('[data-settings-experimental]')?.contains(switchNamed(el, 'Bro mode'))).toBe(true);
+  expect(el.querySelector('[data-settings-experimental]')?.contains(switchNamed(el, 'Float reply drafts'))).toBe(true);
   expect(el.querySelector('[data-settings-capabilities]')?.contains(switchNamed(el, 'Decision mode'))).toBe(true);
   act(() => (el.querySelector('.ib-sphead .ib-pback') as HTMLAnchorElement).click());
   await until(() => document.activeElement === el.querySelector('[data-settings-list] [data-settings-link="capabilities"]'), 'focus on the Capabilities row');

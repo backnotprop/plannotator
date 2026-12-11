@@ -5,7 +5,7 @@ import { inboxApi, type ReplyResult } from '../../api';
 import { sendReadMs } from '../../apiWrite';
 import { threadDrawReady } from '../../threadDrawReady';
 import { inboxKeys } from '../keys';
-import { putThread } from '../queries/thread';
+import { putThread, readMark } from '../queries/thread';
 import { sendOverSameAnswers } from './sendSameAnswers';
 
 export type ReplyInput = Parameters<typeof inboxApi.reply>[1];
@@ -22,9 +22,11 @@ export function useSendReply() {
         if (answer.thread_read) await threadDrawReady(answer.thread_read.thread);
         return answer;
       },
-      onSuccess: (answer) => {
+      // The reply's own read of the thread is as old as the reply: a mark since (a gap, that machine away) lands it stale.
+      onMutate: () => ({ sentAt: readMark() }),
+      onSuccess: (answer, _input, sent) => {
         const read = answer.thread_read;
-        if (read) putThread(client, read.thread.thread_id, read);
+        if (read) putThread(client, read.thread.thread_id, read, sent.sentAt);
       },
     },
     client,

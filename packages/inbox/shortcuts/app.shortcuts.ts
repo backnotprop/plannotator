@@ -53,7 +53,7 @@ export function buildInboxAppShortcuts(extras: InboxShortcutExtras = INBOX_SHORT
         displayOrder: 4.6,
       },
       toggleSidebar: {
-        // Wired in shell/sidebar.tsx (the sidebar primitive's own listener, unchanged); listed here for the map.
+        // Wired by the sidebar shell's own listener (shell/sidebar.tsx passes it "b"); listed here for the map.
         description: 'Show or hide the sidebar',
         bindings: ['Mod+B'],
         section: 'Everywhere',

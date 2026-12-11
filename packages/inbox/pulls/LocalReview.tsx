@@ -30,8 +30,9 @@ import type { ReviewBoxComments } from '../compose/reviewBox';
 import { RailFilesHead } from './RailFilesHead';
 import { ReviewRail, useReviewRail } from './ReviewRail';
 import { reviewFiles } from './reviewFiles';
-import { readLocalDiff } from './localWork';
-import { anchoredComment, localCommentHere, localReviewFeedback, localReviewWorkOf, patchStamp, placeLocalComments } from './localReviewComments';
+import { readLocalDiffOf } from './localWork';
+import { inboxLocalFolderName } from '@plannotator/core/inbox-types';
+import { anchoredComment, localCommentHere, localReviewFeedback, localReviewWorkKey, localReviewWorkOf, patchStamp, placeLocalComments } from './localReviewComments';
 import { createLocalReviewKeeper, dropComments, notKeptWords, placedComments, putComment, type LocalCommentsChange } from './localReviewKeep';
 import type { LocalOpen } from './localRoute';
 
@@ -60,7 +61,7 @@ export function LocalReview(props: LocalReviewProps) {
 }
 
 function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalReviewProps) {
-  const work = useMemo(() => localReviewWorkOf(open), [open.project, open.branch, open.changes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const work = useMemo(() => localReviewWorkOf(open), [open.project, open.branch, open.changes, open.folder, open.base]); // eslint-disable-line react-hooks/exhaustive-deps
   const [diff, setDiff] = useState<InboxLocalDiffAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The kept comments (localReviewKeep.ts): read, then placed on the diff read now (lines gone: marked, never dropped).
@@ -73,7 +74,8 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
   const [saveError, setSaveError] = useState<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    readLocalDiff(work.project, work.branch, controller.signal, null, work.changes === 'last').then(setDiff, (cause: unknown) => {
+    // The address as it is: a row's work, or what New review's Branch row picked (a worktree's changes, a base).
+    readLocalDiffOf(open, controller.signal).then(setDiff, (cause: unknown) => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'The diff could not be read.');
     });
     keeper.read(controller.signal).then(
@@ -177,7 +179,7 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
     if (phone) setSheet(false);
   };
   const readerComments = placed
-    ? { annotations: here, selectedId, onSelect: setSelectedId, onSave: save, onDelete: remove, scrollTarget, draftScope: `local:${work.project}:${work.changes}:${work.branch ?? ''}`, onShowGlobalComment: (id: string) => (setSelectedId(id), setSheet(true)) }
+    ? { annotations: here, selectedId, onSelect: setSelectedId, onSave: save, onDelete: remove, scrollTarget, draftScope: `local:${localReviewWorkKey(work)}`, onShowGlobalComment: (id: string) => (setSelectedId(id), setSheet(true)) }
     : undefined;
 
   const snapshot = useMemo(
@@ -199,6 +201,7 @@ function LocalReviewPage({ open, projectName, phone, onClose, onSend }: LocalRev
   const facts = (
     <>
       {projectName && <span className="ib-lr-fact">{projectName}</span>}
+      {open.folder && <span className="ib-lr-fact" data-local-folder="">{inboxLocalFolderName(open.folder)}</span>}
       {diff?.kind === 'branch' && typeof diff.ahead === 'number' && diff.ahead > 0 && <span className="ib-lr-fact" data-local-ahead="">{`${plural(diff.ahead, 'commit')} not on ${diff.base}`}</span>}
       {size && (
         <span className="ib-lr-fact">

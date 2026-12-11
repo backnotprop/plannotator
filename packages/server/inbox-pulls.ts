@@ -93,7 +93,7 @@ import { forgeCliSpawn } from "@plannotator/shared/cli-lookup";
 import { killGitTree, runtime as gitRuntime, trackIsolatedGitGroup } from "./git";
 import { createBunRefCliRunner, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, readCliHosts, refCliRunner, refErrorOf, refRunnerKill, type RefCli, type RefCommandResult, type RefRunner } from "./ref-cards";
 import { backoffAllows, failureKind, freshHealth, healthLogLine, noteFailure, noteSuccess, reportedAnswerAt, reportedError, type ReadHealth } from "./inbox-pulls-health";
-import { createDetailsKeep, githubPagedQuery, githubPager, hasGithubDetails, nodeIdOf, readGithubDetails, type GithubPager, type PagedSearch, type SearchPages } from "./inbox-pulls-github-pages";
+import { createDetailsKeep, githubPagedQuery, githubPager, hasGithubDetails, nodeIdOf, readGithubDetails, readGithubPullsByNumber, type GithubPager, type PagedSearch, type SearchPages } from "./inbox-pulls-github-pages";
 import { createSavedPullLists, SAVED_MAX_AGE_MS } from "./inbox-pulls-saved";
 import { cliAnsweredPlainly, createSignedKeep } from "./inbox-pull-signed-keep";
 import { createDepartedPulls } from "./inbox-pull-departed";
@@ -404,6 +404,38 @@ export function githubOthersSearches(repos: readonly string[]): { searches: stri
   return { searches: groups.map((g) => `${bare} ${g}`), covered };
 }
 
+/**
+ * The person's reviews in the repositories read through their own lists only (inbox-pull-upstream.ts): GitHub
+ * drops a review request once the review is in, so `review-requested:@me` alone loses a PR they approved. And the PRs
+ * there they took part in (`involves:@me`: commented on, mentioned in), a search of its own: qualifiers in one search
+ * all apply. Both open PRs of those repositories only.
+ */
+export function githubReviewedSearches(repos: readonly string[]): string[] {
+  const names = [...new Set(repos.map((r) => r.toLowerCase()))].sort();
+  return ["reviewed-by:@me", "involves:@me"].flatMap((who) => {
+    const bare = `is:pr is:open archived:false ${who} sort:updated-desc`;
+    return repoGroups(names, bare.length, INBOX_PULLS_OWN_GROUPS_MAX).groups.map((g) => `${bare} ${g}`);
+  });
+}
+
+/** What a scoped list reads of the repositories it reads through the person's own lists only, on one host. */
+export interface MineOnlyReads {
+  /** `owner/repo`: searched for the person's reviews too (`githubReviewedSearches`). */
+  repos: readonly string[];
+  /** The PRs there the person chose (docketed, handed to a review thread), read by number. */
+  kept: readonly { repo: string; number: number }[];
+}
+
+const NO_MINE_ONLY: MineOnlyReads = { repos: [], kept: [] };
+
+/** The part of an own answer's `repos` key that names its mine-only reads: empty when there are none. */
+const mineOnlyKeyOf = (mine: MineOnlyReads): string =>
+  mine.repos.length === 0 ? "" : ` ~mine:${mine.repos.map((r) => r.toLowerCase()).sort().join(",")}~kept:${mine.kept.map((k) => `${k.repo.toLowerCase()}#${k.number}`).sort().join(",")}`;
+const mineOnlyPartOf = (key: string): string => {
+  const at = key.indexOf(" ~mine:");
+  return at < 0 ? "" : key.slice(at);
+};
+
 // --- reading the answers ---
 
 type Json = Record<string, unknown>;
@@ -573,6 +605,9 @@ export function parseGithubPulls(stdout: string, host: string, part: PullsPart =
   read(list("merged"), null);
   read(list("assigned"), "assigned");
   read(list("requested"), "requested");
+  // Scoped to the repositories read through the person's own lists only, so the same rows serve both parts.
+  read(data.reviewed, null);
+  read(data.kept, null);
   const capped = cappedOf([list("requested"), list("authored"), list("assigned")], "issueCount");
   return { login, pulls: [...out.values()], avatars, ...(capped ? { capped } : {}), ...budget };
 }
@@ -693,6 +728,8 @@ export interface InboxPullRepo {
   /** `owner/repo` (GitLab: the full path). */
   repo: string;
   project_id: string;
+  /** Read through the person's own lists only: no Others search names it (inbox-pull-upstream.ts). */
+  mine_only?: true;
 }
 
 interface HostAnswer {
@@ -766,7 +803,7 @@ interface HostState extends OwnState {
   /** The answer on screen has no earlier rows standing in for the later pages: the window asks again until they land. */
   moreTail?: boolean;
   /** A read asked while `more` ran: it starts when they are in (with the newest repositories asked). */
-  again?: { cli: RefCli; repos: readonly string[] };
+  again?: { cli: RefCli; repos: readonly string[]; mine: MineOnlyReads };
   /** GitLab: each of `GITLAB_PULLS_QUERIES`' last good answer and when it was read, in their order. */
   gitlabParts?: ({ stdout: string; at: number } | undefined)[];
   others: OthersState;
@@ -808,7 +845,10 @@ export interface InboxPulls {
      */
     options?: { refresh?: boolean; others?: boolean; everywhere?: boolean; wait?: boolean; hosts?: readonly string[] },
   ): Promise<{ fetched_at: string | null; hosts: InboxPullHost[]; pulls: InboxPull[]; clis: Partial<Record<RefCli, InboxPullCliState>>; unsigned: string[] }>;
-  /** The projects' repositories (`host/owner/repo`, lowercased) whose every open PR that list answer holds, Others' included. */
+  /**
+   * The projects' repositories (`host/owner/repo`, lowercased) whose every open PR that list answer holds, Others'
+   * included; one read through the person's own lists only (`mine_only`) when it holds every one listed for them.
+   */
   othersCovered(listed: object): readonly string[];
   /** A PR the last list named, by key. */
   find(key: string): InboxPull | null;
@@ -1145,15 +1185,16 @@ function cappedDiffRunner(run: RefRunner): PullDiffRunner {
  * One host's list: the person's own PRs first (they say what a PR is to them), then Others' (every open PR of the
  * projects' repositories) that the own lists did not find, each PR once. Scoped (the Reviews page) keeps only the
  * projects' repositories; `everywhere` (the Pull requests page) keeps the person's own PRs in any repository, and
- * Others only in the projects' (Others never reads anything else).
+ * Others only in the projects' repositories it still searches (`othersWanted`, Others never reads anything else): not
+ * one read through the person's own lists only, whose rows an earlier Others answer may still hold.
  */
-export function mergeListedPulls(own: readonly InboxPull[], others: readonly InboxPull[], wanted: ReadonlySet<string>, everywhere = false): InboxPull[] {
+export function mergeListedPulls(own: readonly InboxPull[], others: readonly InboxPull[], wanted: ReadonlySet<string>, everywhere = false, othersWanted: ReadonlySet<string> = wanted): InboxPull[] {
   const out = new Map<string, InboxPull>();
   for (const pull of own) {
     if ((everywhere || wanted.has(inboxPullRepoKey(pull.host, pull.repo))) && !out.has(pull.key)) out.set(pull.key, pull);
   }
   for (const pull of others) {
-    if (wanted.has(inboxPullRepoKey(pull.host, pull.repo)) && !out.has(pull.key)) out.set(pull.key, pull);
+    if (othersWanted.has(inboxPullRepoKey(pull.host, pull.repo)) && !out.has(pull.key)) out.set(pull.key, pull);
   }
   return [...out.values()];
 }
@@ -1189,19 +1230,21 @@ function searchRepos(search: { query: string }): string[] {
  * The rows of an earlier answer in the repositories whose searches failed this time (`lost`, from `searchRepos`) that
  * the new rows do not hold: they stay as last read, so one search GitHub refuses (a renamed or deleted repository)
  * never empties the others' repositories or reads as "nothing open" in its own. Not for ever: a row last read longer
- * ago than a kept answer lives (`SAVED_MAX_AGE_MS`) goes. `carried`: when each kept row was last read.
+ * ago than a kept answer lives (`SAVED_MAX_AGE_MS`) goes. `carried`: when each kept row was last read. `lostKeys`
+ * (lowercased): single PRs whose read failed (the read by number, `MineOnlyReads.kept`), kept the same way.
  */
 function keptForFailed(
   before: { at: number; pulls: readonly InboxPull[]; carried?: Record<string, number> } | null | undefined,
   rows: readonly InboxPull[],
   lost: ReadonlySet<string>,
   at: number,
+  lostKeys: ReadonlySet<string> = new Set(),
 ): { rows: InboxPull[]; carried: Record<string, number> } {
   const carried: Record<string, number> = {};
-  if (!before || lost.size === 0) return { rows: [], carried };
+  if (!before || (lost.size === 0 && lostKeys.size === 0)) return { rows: [], carried };
   const have = new Set(rows.map((p) => p.key));
   const kept = before.pulls.filter((p) => {
-    if (have.has(p.key) || !(lost.has("*") || lost.has(p.repo.toLowerCase()))) return false;
+    if (have.has(p.key) || !(lost.has("*") || lost.has(p.repo.toLowerCase()) || lostKeys.has(p.key.toLowerCase()))) return false;
     const read = before.carried?.[p.key] ?? before.at;
     if (at - read > SAVED_MAX_AGE_MS) return false;
     carried[p.key] = read;
@@ -1290,6 +1333,11 @@ export function createInboxPulls(
     dir?: string;
     /** Whether the lists may be kept on disk now (Code review is on): asked before each write, so a read still running when it is turned off never writes them back. */
     keepOn?: () => boolean;
+    /**
+     * The PRs the person chose (docketed, handed to a review thread), by key: in a repository read through their own
+     * lists only (`mine_only`), each is read by number, so it stays listed (inbox-pull-upstream.ts).
+     */
+    kept?: () => Iterable<string>;
   } = {},
 ): InboxPulls {
   const run = options.run ?? refCliRunner;
@@ -1713,17 +1761,17 @@ export function createInboxPulls(
    * searches (`GITHUB_PULLS_BOTH_QUERY`), or one set when the repositories don't fit the scope (the searches are the
    * same then). GitLab: its own lists are never scoped, so one answer serves both.
    */
-  const read = (host: string, cli: RefCli, state: HostState, repos: readonly string[]): Promise<void> => {
+  const read = (host: string, cli: RefCli, state: HostState, repos: readonly string[], mine: MineOnlyReads = NO_MINE_ONLY): Promise<void> => {
     if (state.pending) return state.pending;
     // The last read's later pages still run: a new read now would be overwritten by them (an older answer landing on a
     // newer one), so one is queued to start when they are in (`again`), and the window is told to ask again meanwhile.
     // A caller that waits gets the queued read.
     if (state.more) {
-      state.again = { cli, repos };
+      state.again = { cli, repos, mine };
       return state.more.then(() => state.pending ?? undefined);
     }
     const wide = state.wide;
-    const reposKey = [...repos].map((r) => r.toLowerCase()).sort().join(" ");
+    const reposKey = [...repos].map((r) => r.toLowerCase()).sort().join(" ") + mineOnlyKeyOf(mine);
     const started = performance.now();
     const job = (async () => {
       if (listHeld(host)) {
@@ -1745,7 +1793,7 @@ export function createInboxPulls(
         keep(host, state);
         return;
       }
-      await readGithubOwn(host, state, repos, reposKey, started);
+      await readGithubOwn(host, state, repos, reposKey, started, mine);
     })()
       .catch(() => fail(host, state.health, cli, null, "own", performance.now() - started))
       .finally(() => {
@@ -1806,14 +1854,15 @@ export function createInboxPulls(
    * query always was; one more per further group), their details, and the answer; the later pages and theirs after it
    * is on screen (`state.more`), rows an earlier answer had past the first page kept until then.
    */
-  const readGithubOwn = async (host: string, state: HostState, repos: readonly string[], reposKey: string, started: number): Promise<void> => {
+  const readGithubOwn = async (host: string, state: HostState, repos: readonly string[], reposKey: string, started: number, mine: MineOnlyReads): Promise<void> => {
     const wide = state.wide;
     const groups = githubPullSearches(now(), repos);
     const scoped = repos.length > 0;
     const every = scoped ? githubPullSearches(now(), [])[0]! : null;
     const ceiling = (kind: string) => (kind === "merged" ? INBOX_PULLS_MERGED_CEILING : INBOX_PULLS_OWN_CEILING);
     const searchesOf = (set: GithubPersonalSearches, alias: (kind: string) => string): PagedSearch[] => OWN_KINDS.map((kind) => ({ alias: alias(kind), query: set[kind], ceiling: ceiling(kind) }));
-    const searches = [...searchesOf(groups[0]!, (k) => k), ...(every ? searchesOf(every, everyAlias) : []), ...groups.slice(1).flatMap((g, i) => searchesOf(g, (k) => `${k}${i + 1}`))];
+    const reviewed = githubReviewedSearches(mine.repos).map((query, i): PagedSearch => ({ alias: i === 0 ? "reviewed" : `reviewed${i}`, query, ceiling: INBOX_PULLS_OWN_CEILING }));
+    const searches = [...searchesOf(groups[0]!, (k) => k), ...(every ? searchesOf(every, everyAlias) : []), ...groups.slice(1).flatMap((g, i) => searchesOf(g, (k) => `${k}${i + 1}`)), ...reviewed];
     const pages = githubPager({ call: listCall("gh"), host, name: "InboxPulls", searches, perCall: OWN_SEARCHES_PER_CALL });
     // Whether the answer on screen has earlier rows to stand in for the later pages (`moreTail`).
     const hadAnswer = !!state.answer && !!wide.answer;
@@ -1828,11 +1877,20 @@ export function createInboxPulls(
     }
     const unanswered = pages.searches.filter((s) => s.failed);
     if (first.failed) log(healthLogLine({ list: "own", host, kind: failureKind(first.failed, "unavailable"), ms: performance.now() - started, health: state.health, groups: unanswered.length }));
-    const lostOf = (mine: (s: SearchPages) => boolean) => new Set(unanswered.filter(mine).flatMap(searchRepos));
+    const lostOf = (pick: (s: SearchPages) => boolean) => new Set(unanswered.filter(pick).flatMap(searchRepos));
+    // The PRs the person chose in a repository read through their own lists only: no search reads them, so they are
+    // read by number and laid in beside the searches, as one more answered search (`kept`). That read failing keeps
+    // their last rows, as a failed search keeps its repositories' (`keptLost`).
+    let keptLost: ReadonlySet<string> = new Set();
+    if (mine.kept.length > 0) {
+      const kept = await readGithubPullsByNumber(listCall("gh"), host, mine.kept);
+      pages.searches.push({ alias: "kept", query: "", ceiling: kept.nodes.length, issueCount: kept.nodes.length, nodes: kept.nodes, hasNext: false, cursor: null, paged: true, failed: kept.failed !== null });
+      if (kept.failed) keptLost = new Set(mine.kept.map(({ repo, number }) => `${host}/${repo}#${number}`.toLowerCase()));
+    }
     const undetailed = new Set<string>();
     await layDetails(host, "gh", pages, "own", state.health, undefined, undetailed);
     const isEvery = (alias: string) => alias.startsWith("every");
-    const kindOf = (alias: string) => OWN_KINDS.find((k) => alias.replace(/\d+$/, "").toLowerCase().endsWith(k)) ?? "merged";
+    const kindOf = (alias: string) => (alias.startsWith("reviewed") ? "reviewed" : alias === "kept" ? "kept" : (OWN_KINDS.find((k) => alias.replace(/\d+$/, "").toLowerCase().endsWith(k)) ?? "merged"));
     /** The searches as one answer, each kind's groups together, for the parser: its rows, flags and counts as ever. */
     const answerOf = () => {
       const data: Record<string, unknown> = { viewer: { login: pages.viewer() }, ...(pages.rate() ? { rateLimit: pages.rate() } : {}) };
@@ -1862,8 +1920,8 @@ export function createInboxPulls(
       const scopedRows = carryDetails(every ? [...parsed.pulls, ...parsedWide.pulls.filter((p) => !parsed.pulls.some((q) => q.key === p.key))] : parsed.pulls, unknown, state.answer?.pulls);
       const wideFresh = carryDetails(parsedWide.pulls, unknown, wide.answer?.pulls);
       const wideOf = (s: SearchPages) => (every ? isEvery(s.alias) : true);
-      const ownKept = keptForFailed(state.answer, scopedRows, lostOf(() => true), at);
-      const wideKept = keptForFailed(wide.answer, wideFresh, lostOf(wideOf), at);
+      const ownKept = keptForFailed(state.answer, scopedRows, lostOf(() => true), at, keptLost);
+      const wideKept = keptForFailed(wide.answer, wideFresh, lostOf(wideOf), at, keptLost);
       const ownRows = oncePerKey([...scopedRows, ...notReachedYet(state.answer?.pulls, scopedRows, tailOf(() => true)), ...ownKept.rows]);
       const wideRows = oncePerKey([...wideFresh, ...notReachedYet(wide.answer?.pulls, wideFresh, tailOf(wideOf)), ...wideKept.rows]);
       // A search GitHub refused: its rows are the last read, and the list says not every PR was read.
@@ -1899,7 +1957,7 @@ export function createInboxPulls(
         // A read asked while these pages ran (a refresh, a merge on the board): it starts now, on what GitHub says now.
         const again = state.again;
         state.again = undefined;
-        if (again) void read(host, again.cli, state, again.repos);
+        if (again) void read(host, again.cli, state, again.repos, again.mine);
       });
     state.more = background;
   };
@@ -2089,13 +2147,14 @@ export function createInboxPulls(
   return {
     async list(repos, { refresh = false, others: eager = false, everywhere = false, wait = false, hosts: alsoHosts = [] } = {}) {
       const wanted = new Set(repos.map((r) => inboxPullRepoKey(r.host, r.repo)));
+      const othersWanted = new Set(repos.filter((r) => !r.mine_only).map((r) => inboxPullRepoKey(r.host, r.repo)));
       const byHost = new Map<string, InboxPullRepo[]>();
       for (const repo of repos) {
         const host = repo.host.toLowerCase();
         byHost.set(host, [...(byHost.get(host) ?? []), repo]);
       }
       for (const host of alsoHosts) if (!byHost.has(host.toLowerCase())) byHost.set(host.toLowerCase(), []);
-      const asked: { host: string; state: HostState; own: OwnState; reposKey: string }[] = [];
+      const asked: { host: string; state: HostState; own: OwnState; reposKey: string; othersKey: string }[] = [];
       const unsigned: string[] = [];
       const cliStates: Partial<Record<RefCli, InboxPullCliState>> = {};
       if (everywhere) {
@@ -2133,8 +2192,18 @@ export function createInboxPulls(
             hosts.set(host, state);
           }
           const repoNames = byHost.get(host)!.map((r) => r.repo);
-          // The searches are scoped to the projects' repositories: a new set of them reads again.
-          const reposKey = [...repoNames].map((r) => r.toLowerCase()).sort().join(" ");
+          const mineNames = byHost.get(host)!.filter((r) => r.mine_only).map((r) => r.repo);
+          const mineSet = new Set(mineNames.map((r) => r.toLowerCase()));
+          const kept = mineSet.size === 0 ? [] : [...(options.kept?.() ?? [])].flatMap((key) => {
+            const ref = inboxPullRefOfKey(key);
+            return ref && ref.platform === "github" && ref.host === host && mineSet.has(ref.repo.toLowerCase()) ? [{ repo: ref.repo, number: ref.number }] : [];
+          });
+          const mine: MineOnlyReads = { repos: mineNames, kept };
+          // The searches are scoped to the projects' repositories (and what is read of the mine-only ones): a new set
+          // of them reads again.
+          const reposKey = [...repoNames].map((r) => r.toLowerCase()).sort().join(" ") + mineOnlyKeyOf(mine);
+          const othersNames = byHost.get(host)!.filter((r) => !r.mine_only).map((r) => r.repo);
+          const othersKey = othersNames.map((r) => r.toLowerCase()).sort().join(" ");
           const own: OwnState = everywhere ? state.wide : state;
           // One read serves both lists (`read`). A read in its backoff is not tried (the last answer stands). An answer to
           // show (this Inbox's, or one kept from before a restart) is served at once and the read lands on a later list
@@ -2142,22 +2211,26 @@ export function createInboxPulls(
           // to show waits for its read.
           // An answer that read no details of a repository hidden then, shown again now, is read again too.
           const shownAgain = (answer: HostAnswer | null) => !!answer?.undetailed?.some((repo) => !options.repoHidden?.(repo));
+          // What is read of the mine-only repositories changed (a fork found, a docketing): the board reads again too.
+          const mineChanged = !!state.answer && mineOnlyPartOf(state.answer.repos) !== mineOnlyKeyOf(mine);
           const ownDue = everywhere
-            ? due(own.answer, state.health, refresh) || (shownAgain(own.answer) && backoffAllows(state.health, now(), false))
+            ? due(own.answer, state.health, refresh) || ((shownAgain(own.answer) || mineChanged) && backoffAllows(state.health, now(), false))
             : due(state.answer, state.health, refresh) || (!!state.answer && (state.answer.repos !== reposKey || shownAgain(state.answer)) && backoffAllows(state.health, now(), false));
           if (ownDue) {
-            const job = read(host, cli, state, repoNames);
-            if (!own.answer || wait) await job;
+            const job = read(host, cli, state, repoNames, mine);
+            // A change of what is read of the mine-only repositories is waited for: the answer before it lacks the
+            // person's reviews there, which Others no longer brings.
+            if (!own.answer || wait || mineChanged) await job;
           }
           // Others after the person's own lists (its order follows their activity), on its own path and clock, and never
           // waited for: this answer carries its last answer (and `others_pending`); a new one lands on the next list.
-          if (othersDue(state.others, reposKey, refresh, eager)) void readOthers(host, state, repoNames);
-          asked.push({ host, state, own, reposKey });
+          if (othersDue(state.others, othersKey, refresh, eager)) void readOthers(host, state, othersNames);
+          asked.push({ host, state, own, reposKey, othersKey });
         }),
       );
       asked.sort((a, b) => a.host.localeCompare(b.host));
       const listed: InboxPull[] = [];
-      for (const { state, own } of asked) listed.push(...mergeListedPulls(own.answer?.pulls ?? [], state.others.answer?.pulls ?? [], wanted, everywhere));
+      for (const { state, own } of asked) listed.push(...mergeListedPulls(own.answer?.pulls ?? [], state.others.answer?.pulls ?? [], wanted, everywhere, othersWanted));
       const pulls = withMergedHere(listed);
       // What this read no longer names stays readable for a page still open on it (inbox-pull-departed.ts).
       // A host not asked this time (its sign-in check failed) drops none of them: only their age does.
@@ -2201,9 +2274,9 @@ export function createInboxPulls(
        * repositories counts nothing: no count from the old set until Others answers for this one.
        */
       // An Others answer still being paged counts nothing yet: its first pages are not the whole.
-      const cappedOfHost = (host: string, state: HostState, own: OwnState, reposKey: string): InboxPullHost["capped"] | undefined => {
+      const cappedOfHost = (host: string, state: HostState, own: OwnState, othersKey: string): InboxPullHost["capped"] | undefined => {
         const { answer } = own;
-        const others = state.others.answer?.repos === reposKey && !state.others.answer.paging ? state.others.answer : null;
+        const others = state.others.answer?.repos === othersKey && !state.others.answer.paging ? state.others.answer : null;
         const shown = pulls.filter((p) => p.host.toLowerCase() === host && (p.state === "open" || p.state === "draft")).length;
         // GitHub refused a search by name (a renamed or deleted repository): its rows are the last read, kept a while, so
         // the list says not every PR was read (`partly`: of the person's own lists too, not only Others).
@@ -2226,14 +2299,14 @@ export function createInboxPulls(
       const times = asked.map((a) => a.own.answer?.at).filter((t): t is number => typeof t === "number");
       const result = {
         fetched_at: times.length > 0 ? new Date(Math.min(...times)).toISOString() : null,
-        hosts: asked.map(({ host, state, own, reposKey }): InboxPullHost => {
-          const capped = cappedOfHost(host, state, own, reposKey);
+        hosts: asked.map(({ host, state, own, reposKey, othersKey }): InboxPullHost => {
+          const capped = cappedOfHost(host, state, own, othersKey);
           const others = state.others;
           // Said only when sustained, or when there is nothing at all to show (inbox-pulls-health.ts): a recent good
           // answer is shown with no word of a failure since. An answer of another set of repositories (a new project's
           // PRs are not in it), or one kept from before a restart and no longer recent, is told at the first failure.
           const ownError = reportedError(state.health, reportedAnswerAt(own.answer, everywhere ? "" : reposKey, now()), now());
-          const othersError = reportedError(others.health, reportedAnswerAt(others.answer, reposKey, now()), now());
+          const othersError = reportedError(others.health, reportedAnswerAt(others.answer, othersKey, now()), now());
           return {
             cli: state.cli,
             host,
@@ -2256,7 +2329,15 @@ export function createInboxPulls(
       // Covered: read whole by this Inbox. An answer kept from before a restart misses what opened since, and the
       // risk pick's watermark (inbox-pull-risk-auto.ts) would take those PRs for new ones and start agents unasked.
       const coveredNow = (answer: OthersAnswer | null) => (answer && !answer.restored ? answer.covered : []);
-      coveredOf.set(result, asked.flatMap(({ host, state }) => coveredNow(state.others.answer).filter((repo) => wanted.has(inboxPullRepoKey(host, repo))).map((repo) => inboxPullRepoKey(host, repo))));
+      // A repository read through the person's own lists only is covered by their own answer, read whole by this Inbox
+      // for its present set (no later pages still to come, none cut, refused or carried): the automatic agents consider
+      // exactly the PRs listed for the person there (inbox-pull-upstream.ts), as they did when Others read it.
+      const mineCovered = (host: string, state: HostState, reposKey: string) => {
+        const answer = state.answer;
+        if (!answer || answer.restored || answer.repos !== reposKey || state.more || answer.capped || answer.refused_url || answer.carried) return [];
+        return byHost.get(host)!.filter((r) => r.mine_only).map((r) => inboxPullRepoKey(host, r.repo));
+      };
+      coveredOf.set(result, asked.flatMap(({ host, state, reposKey }) => [...coveredNow(state.others.answer).filter((repo) => othersWanted.has(inboxPullRepoKey(host, repo))).map((repo) => inboxPullRepoKey(host, repo)), ...mineCovered(host, state, reposKey)]));
       return result;
     },
     othersCovered(listed) {

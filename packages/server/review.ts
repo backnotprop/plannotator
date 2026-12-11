@@ -82,6 +82,7 @@ import {
   handleReviewImageRequest,
   handleReviewImageSizesRequest,
   readPRImageSide,
+  createLocalLfsImageReader,
   reviewImageSizesAdvert,
 } from "@plannotator/shared/review-image";
 import {
@@ -89,7 +90,7 @@ import {
   handleReviewMarkdownImageRequest,
 } from "@plannotator/shared/review-markdown-image";
 import type { DiffSide, FileBytesRead } from "@plannotator/shared/review-core";
-import { listGitSideFiles, readDiffSideBytes, compareRepoPaths, type RepoFileListing } from "@plannotator/shared/review-core";
+import { listGitSideFiles, readDiffSideBytes, resolveDiffSideSources, compareRepoPaths, type RepoFileListing } from "@plannotator/shared/review-core";
 import {
   REPO_FILE_ENDPOINT,
   REPO_FILES_ENDPOINT,
@@ -179,7 +180,7 @@ import {
   extractMarkerNonce,
   type MarkerEngineId,
 } from "./marker-review";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGitRemoteCheck, resolveReviewProgress } from "./config";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGitRemoteCheck, resolveReviewProgress } from "./config";
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "@plannotator/shared/feedback-archive";
 import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
@@ -202,10 +203,12 @@ import { createReviewLiveRoute } from "./review-live-route";
 import type { ReviewLiveTarget } from "@plannotator/shared/review-live";
 import { refuseTailnetPeer, sessionTailnetAudience, sessionTailnetGate } from "./session-tailnet";
 import { countUnsentDraftComments, hostSessionClosedEvent } from "@plannotator/shared/host-control";
-import { agentRefusal, type AgentPresence } from "@plannotator/shared/review-agent-gone";
+import { agentRefusal, oneReviveAtATime, type AgentPresence, type ReviveAgent } from "@plannotator/shared/review-agent-gone";
 import { checkServerSession, createServerSessionNonce, serverSessionMismatchBody } from "@plannotator/shared/server-session";
 import { isAIEndpointPath, isLongLivedAIEndpointPath, type AIEndpoints, type SessionBridge } from "@plannotator/ai";
 import { isWSL } from "./browser";
+import { takePresentation } from "@plannotator/shared/presenter";
+import type { ServerReadyOptions } from "./shared-handlers";
 import { getExtraMarkdownExtensions } from "@plannotator/shared/resolve-file";
 import { handleOpenInApps, handleOpenIn } from "./open-in";
 import { resolveWorkspaceFilePath, type LocalWorkspaceReview, type WorkspaceDiffType } from "./review-workspace";
@@ -213,10 +216,12 @@ import { handleCodeNavResolve, handleCodeNavHover, extractChangedFiles } from ".
 import { readRepoFile, repoFileErrorBody, REPO_FILE_ERROR_STATUS } from "@plannotator/shared/repo-file";
 import { readRepoWorkingTreeFile } from "@plannotator/shared/repo-files-node";
 import { decodeBunText } from "./git";
-import { discoverCuratedSkills, resolveRequestedReviewProfile, listAllSkills, enableReviewSkill } from "./review-skill-loader";
+import { describeEnableSkillError, resolveRequestedReviewProfile, listAllSkills, listReviewProfiles, enableReviewSkill, repoKeyOf } from "./review-skill-loader";
+import { decodeSkillId, NO_REVIEW_SUBJECT, type ReviewSubject } from "@plannotator/shared/skill-sources";
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
 import {
   BUILTIN_DEFAULT_PROFILE,
+  profileHasCustomSection,
   type ReviewProfilesResponse,
 } from "@plannotator/shared/review-profiles";
 
@@ -228,7 +233,15 @@ export { isRemoteSession, getServerPort } from "./remote";
 export { openBrowser } from "./browser";
 export { type DiffType, type DiffOption, type GitContext, type WorktreeInfo } from "./vcs";
 export { type PRMetadata } from "./pr";
-export { handleServerReady as handleReviewServerReady } from "./shared-handlers";
+/** handleServerReady for a code review: an external presenter is told `kind: "review"`. */
+export function handleReviewServerReady(
+  url: string,
+  isRemote: boolean,
+  port: number,
+  options: ServerReadyOptions = {},
+): Promise<void> {
+  return handleServerReady(url, isRemote, port, { ...options, kind: "review" });
+}
 
 // --- Types ---
 
@@ -261,6 +274,8 @@ export interface ReviewServerOptions {
   gitRef: string;
   /** Error message if git diff failed */
   error?: string;
+  /** `--patch-file` only: the directory the review was started from, scoping its durable viewed marks. */
+  patchCwd?: string;
   /** The caller's `--title` (#2289): the whole tab title, in place of `<repo> · Code Review`. Absent: unchanged. */
   title?: string;
   /** HTML content to serve for the UI */
@@ -381,6 +396,12 @@ export interface ReviewServerOptions {
    * Absent: the host cannot tell, and every decision is taken as before.
    */
   agentPresence?: () => AgentPresence;
+  /**
+   * A host that can bring its stopped agent back (a T3 Code thread whose
+   * Claude T3 stopped): asked once before Send or Approve is refused, then
+   * `agentPresence` is asked again (packages/shared/review-agent-gone.ts).
+   */
+  reviveAgent?: ReviveAgent;
 }
 
 export interface ReviewServerResult {
@@ -412,8 +433,8 @@ export interface ReviewServerResult {
      */
     target?: string;
   }>;
-  /** Stop the server */
-  stop: () => void;
+  /** Stop the server; resolves once an external presentation is dismissed. */
+  stop: () => Promise<void>;
   /** Host-only status and close, called in-process by a host that runs this server itself. */
   hostControl: HostControl;
   /**
@@ -472,6 +493,7 @@ export async function startReviewServer(
   // cannot list, a listing that failed); the tree then says why.
   const repoFilesSupported = !isStaticPatchMode && gitContext?.vcsType !== "p4";
   const runImageRead = createConcurrencyLimiter(REVIEW_IMAGE_READ_CONCURRENCY);
+  const readLocalLfsImage = createLocalLfsImageReader(gitRuntime);
   const sourceKindAdvert = isStaticPatchMode
     ? ({ sourceKind: "patch" } as const)
     : ({} as Record<string, never>);
@@ -484,6 +506,10 @@ export async function startReviewServer(
   const isWorkspaceMode = !!workspace;
   const hasLocalAccess = !!gitContext;
   const sessionVcsType = gitContext?.vcsType;
+  // Git LFS previews read the local LFS object store: a PR checkout and a
+  // workspace's child repositories are always git, even when the launch repo
+  // is jj. Same condition as the Pi server.
+  const lfsImagePreviewSupported = imagePreviewSupported && (isPRMode || !!workspace || !sessionVcsType || sessionVcsType === "git");
   let clientGitContext = gitContext;
   const liveRoute = createReviewLiveRoute({
     ...(options.liveReviewDataDir ? { dataDir: options.liveReviewDataDir } : {}),
@@ -786,7 +812,7 @@ export async function startReviewServer(
     fileIdentities: currentFileIdentities,
     diffType: currentDiffType,
     base: currentBase,
-    cwd: gitContext ? gitContext.cwd ?? process.cwd() : undefined,
+    cwd: gitContext ? gitContext.cwd ?? process.cwd() : options.patchCwd,
     vcsType: sessionVcsType,
     prUrl: prMetadata?.url,
     prScope: currentPRDiffScope,
@@ -1134,6 +1160,13 @@ export async function startReviewServer(
     if (workspace) return workspace.root;
     return resolveVcsCwd(currentDiffType as DiffType, gitContext?.cwd) ?? gitContext?.cwd ?? undefined;
   };
+  const skillSubject = (): ReviewSubject => {
+    if (isPRMode || isStaticPatchMode || workspace || !gitContext) return NO_REVIEW_SUBJECT;
+    const tree = resolveVcsCwd(currentDiffType as DiffType, gitContext.cwd);
+    if (!tree) return NO_REVIEW_SUBJECT;
+    const repo = tree === gitContext.cwd ? gitContext.root ?? tree : tree;
+    return { kind: "local", repo, key: repoKeyOf(repo) };
+  };
   const resolveAgentCwd = (): string => {
     if (workspace) return workspace.root;
     if (options.worktreePool && prMetadata) {
@@ -1418,7 +1451,7 @@ export async function startReviewServer(
       // non-default id (renamed/removed skill, stale cookie, malformed request)
       // never silently downgrades to the default — explicit selection is
       // authoritative at this boundary.
-      const reviewProfile = resolveRequestedReviewProfile(requestedProfileId);
+      const reviewProfile = resolveRequestedReviewProfile(requestedProfileId, skillSubject());
 
       // Agents run inside the PR checkout — wait out the background warmup so
       // the spawn-time getCwd() below resolves to a path that exists.
@@ -1659,7 +1692,7 @@ export async function startReviewServer(
       // A custom review skill carries its own instructions and becomes the whole
       // prompt; strip the default framing prose from the user message so only the
       // git/PR context remains. The default review keeps today's message verbatim.
-      const isCustomReview = reviewProfile.source === "user";
+      const isCustomReview = profileHasCustomSection(reviewProfile);
       const userMessage = workspacePrompt
         ? buildAgentReviewUserMessageForTarget({
             kind: "workspace",
@@ -1988,6 +2021,7 @@ export async function startReviewServer(
 
   // Decision promise
   let reviewDecided = false;
+  const reviveAgent = options.reviveAgent ? oneReviveAtATime(options.reviveAgent) : undefined;
   let resolveDecision: (result: {
     approved: boolean;
     feedback: string;
@@ -2185,11 +2219,31 @@ export async function startReviewServer(
     }
     return { kind: "unavailable" };
   };
+  const readReviewLfs: NonNullable<Parameters<typeof handleReviewImageRequest>[0]["readLfsSide"]> = async (pointer, side, filePath, oldPath, signal) => {
+    if (workspace) {
+      const target = workspace.resolveFileTarget(filePath, oldPath);
+      const sources = await resolveDiffSideSources(gitRuntime, target.diffType, target.defaultBranch, target.filePath, target.oldPath, target.cwd);
+      return readLocalLfsImage({ cwd: sources?.cwd ?? target.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
+    }
+    if (isPRMode) {
+      const cwd = resolvePRLocalCwd();
+      if (!cwd) return { kind: "missing" };
+      const head = side === "new" ? await gitRuntime.runGit(["rev-parse", "HEAD"], { cwd }) : null;
+      return readLocalLfsImage({ cwd, pointer, worktreePath: head?.stdout.trim() === prMetadata?.headSha ? filePath : undefined, signal });
+    }
+    const sources = await resolveDiffSideSources(gitRuntime, currentDiffType as DiffType, currentBase, filePath, oldPath, gitContext?.cwd);
+    return readLocalLfsImage({ cwd: sources?.cwd ?? gitContext?.cwd, pointer, worktreePath: sources?.[side]?.kind === "worktree" ? sources[side]!.path : undefined, signal });
+  };
+  // One function for the session: the image sizes keep the LFS objects it verified by it.
+  const readLfsSide: Parameters<typeof handleReviewImageRequest>[0]["readLfsSide"] = lfsImagePreviewSupported
+    ? (pointer, side, path, oldPath, signal) => runImageRead(() => readReviewLfs(pointer, side, path, oldPath, signal), signal)
+    : undefined;
   const imageSizesAdvert = (patch: string) =>
     reviewImageSizesAdvert({
       available: imagePreviewSupported,
       patch,
       readSide: (side, filePath, oldPath, maxBytes, signal) => runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
+      readLfsSide,
     });
 
   // Package changes under package.json and lockfile diffs. The server reads
@@ -2611,6 +2665,7 @@ export async function startReviewServer(
 
               serverSession,
               imagePreviewSupported,
+              lfsImagePreviewSupported,
               ...(await imageSizesAdvert(servedPatch)),
               markdownPreviewSupported,
               repoFilesSupported,
@@ -3030,6 +3085,7 @@ export async function startReviewServer(
 
                   serverSession,
                   imagePreviewSupported,
+                  lfsImagePreviewSupported,
                   ...(await imageSizesAdvert(currentPatch)),
                   markdownPreviewSupported,
                   repoFilesSupported,
@@ -3210,6 +3266,7 @@ export async function startReviewServer(
 
                 serverSession,
                 imagePreviewSupported,
+                lfsImagePreviewSupported,
                 ...(await imageSizesAdvert(currentPatch)),
                 markdownPreviewSupported,
                 repoFilesSupported,
@@ -3279,6 +3336,7 @@ export async function startReviewServer(
 
                   serverSession,
                   imagePreviewSupported,
+                  lfsImagePreviewSupported,
                   ...(await imageSizesAdvert(currentPatch)),
                   markdownPreviewSupported,
                   repoFilesSupported,
@@ -3344,6 +3402,7 @@ export async function startReviewServer(
 
                   serverSession,
                   imagePreviewSupported,
+                  lfsImagePreviewSupported,
                   ...(await imageSizesAdvert(currentPatch)),
                   markdownPreviewSupported,
                   repoFilesSupported,
@@ -3400,6 +3459,7 @@ export async function startReviewServer(
 
                 serverSession,
                 imagePreviewSupported,
+                lfsImagePreviewSupported,
                 ...(await imageSizesAdvert(currentPatch)),
                 markdownPreviewSupported,
                 repoFilesSupported,
@@ -3537,6 +3597,7 @@ export async function startReviewServer(
 
                 serverSession,
                 imagePreviewSupported,
+                lfsImagePreviewSupported,
                 ...(await imageSizesAdvert(currentPatch)),
                 markdownPreviewSupported,
                 repoFilesSupported,
@@ -3686,6 +3747,7 @@ export async function startReviewServer(
               patch: currentPatch,
               isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
               signal: req.signal,
+              readLfsSide,
               readSide: (side, filePath, oldPath, maxBytes, signal) =>
                 runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
             });
@@ -3700,6 +3762,7 @@ export async function startReviewServer(
               patch: currentPatch,
               isCurrentSnapshot: (snapshot) => snapshot === currentSnapshotId(),
               signal: req.signal,
+              readLfsSide,
               readSide: (side, filePath, oldPath, maxBytes, signal) =>
                 runImageRead(() => readReviewSide(side, filePath, oldPath, maxBytes, signal), signal),
             });
@@ -4130,6 +4193,8 @@ export async function startReviewServer(
               if (cookieHostWrite && cookieHostWrite.status !== 200) return Response.json(cookieHostWrite.body, { status: cookieHostWrite.status });
               if (Object.keys(toSave).length > 0 && !saveConfig(toSave as Parameters<typeof saveConfig>[0])) return Response.json({ error: "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it." }, { status: 500 });
               if (agentToolSaveFailed(toSave)) return Response.json({ error: "Could not save the setting to config.json." }, { status: 500 });
+              // The one-time dialogs seen (#1052), after the settings: a failure only warns, never fails the request.
+              saveFirstRunSeen((body as { firstRunSeen?: unknown }).firstRunSeen);
               return Response.json(cookieHostWrite ? cookieHostWrite.body : { ok: true });
             } catch {
               return Response.json({ error: "Invalid request" }, { status: 400 });
@@ -4182,50 +4247,32 @@ export async function startReviewServer(
           if (url.pathname === "/api/agents/review-profiles" && req.method === "GET") {
             // Catalog only — directory listing, no SKILL.md bodies read here.
             // Bodies are read at launch, for the one selected skill.
-            const body: ReviewProfilesResponse = {
-              profiles: [
-                {
-                  id: BUILTIN_DEFAULT_PROFILE.id,
-                  label: BUILTIN_DEFAULT_PROFILE.label,
-                  source: BUILTIN_DEFAULT_PROFILE.source,
-                  default: BUILTIN_DEFAULT_PROFILE.default,
-                },
-                ...discoverCuratedSkills().map((s) => ({
-                  id: `skill:${s.name}`,
-                  label: s.name,
-                  source: "user" as const,
-                  sourcePath: s.sourcePath,
-                })),
-              ],
-            };
+            const body: ReviewProfilesResponse = { profiles: listReviewProfiles(skillSubject()) };
             return Response.json(body);
           }
 
           // API: All discovered skills, for the "add a review" picker. Each is
           // flagged with whether it is already enabled as a review.
           if (url.pathname === "/api/agents/skills" && req.method === "GET") {
-            return Response.json({ skills: listAllSkills() });
+            return Response.json({ skills: listAllSkills(skillSubject()) });
           }
 
           // API: Enable a skill as a review (curation write to review-skills.json).
           if (url.pathname === "/api/agents/review-skills" && req.method === "POST") {
-            let name: unknown;
+            let id: unknown;
             try {
-              ({ name } = (await req.json()) as { name?: unknown });
+              ({ id } = (await req.json()) as { id?: unknown });
             } catch {
               return Response.json({ error: "Invalid JSON" }, { status: 400 });
             }
-            if (typeof name !== "string" || name.length === 0) {
-              return Response.json({ error: "`name` is required." }, { status: 400 });
+            const decoded = typeof id === "string" ? decodeSkillId(id) : null;
+            if (!decoded?.ok) {
+              return Response.json({ error: "`id` must be a skill id from /api/agents/skills." }, { status: 400 });
             }
-            try {
-              return Response.json(enableReviewSkill(name));
-            } catch (err) {
-              return Response.json(
-                { error: err instanceof Error ? err.message : "Could not enable review." },
-                { status: 400 },
-              );
-            }
+            const result = enableReviewSkill(decoded.id, skillSubject());
+            return result.ok
+              ? Response.json({ enabled: result.enabled })
+              : Response.json({ error: describeEnableSkillError(result.error) }, { status: 400 });
           }
 
           // API: Guided Review standing instructions (#1265) — server-owned,
@@ -4417,7 +4464,13 @@ export async function startReviewServer(
               // draft, or answer ok for feedback nobody will receive.
               if (reviewDecided) return reviewAlreadyDecided();
               // Nobody left to receive it: keep the draft, archive nothing.
-              const refusal = agentRefusal(body, options.agentPresence);
+              // A host that can bring it back tries first, once at a time.
+              let refusal = agentRefusal(body, options.agentPresence);
+              if (refusal && reviveAgent) {
+                await reviveAgent();
+                if (reviewDecided) return reviewAlreadyDecided();
+                refusal = agentRefusal(body, options.agentPresence);
+              }
               if (refusal) return Response.json(refusal.body, { status: refusal.status });
 
               // Archive BEFORE the draft delete: a failed write keeps the
@@ -4652,7 +4705,12 @@ export async function startReviewServer(
   const exitHandler = () => agentJobs.killAll();
   process.once("exit", exitHandler);
 
-  const stop = () => {
+  let stopPromise: Promise<void> | undefined;
+  const stop = (): Promise<void> => {
+    if (stopPromise) return stopPromise;
+    // Taken synchronously, before the port is released: a later server on the
+    // same URL must not have its presentation dismissed by this stop.
+    const presentation = takePresentation(serverUrl);
     process.removeListener("exit", exitHandler);
     agentJobs.killAll();
     callFlowService.cancelAll();
@@ -4666,6 +4724,10 @@ export async function startReviewServer(
         if (result instanceof Promise) result.catch(() => {});
       } catch { /* best effort */ }
     }
+    // The external presentation (if any) closes last; awaiting stop() waits
+    // for it, a caller that does not await loses nothing else.
+    stopPromise = presentation ? presentation.dismiss().then(() => {}) : Promise.resolve();
+    return stopPromise;
   };
 
   // Start the likely encoding now (gzip for plain-http remote mode, brotli

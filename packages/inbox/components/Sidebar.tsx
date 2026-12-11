@@ -12,10 +12,11 @@ import { formatCount } from '../format';
 import { CoordinatorNav, useCoordinatorChatOpen } from '../coordinator/CoordinatorNav';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
-import { starPopping } from '../starPop';
+import { useStarPop } from '../starPop';
 import type { MachinesModel } from '../machines';
 import { AgentsSection, GogglesMark } from '../agents/AgentsSection';
 import { TagsSection, type TagsSectionProps } from './TagsSection';
+import { SuperSection } from '../super/SuperSection';
 import { TagIcon } from './InitiativePeek';
 import { useInboxAgents } from '../agentsList';
 import { useSidebarSections, type SidebarSection } from '../sidebarSections';
@@ -49,7 +50,7 @@ import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
   page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'plans' | 'grid';
-  /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Experimental → Grid is on. */
+  /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Deprecated → Grid is on. */
   onGrid?: () => void;
   /** Plans: the row second under Inbox, only while Plans is on (config.json `inboxPlans`); no row, menu item or Customize entry while off. */
   onPlans?: () => void;
@@ -294,6 +295,8 @@ export function Sidebar(props: SidebarProps) {
     [props.projects, props.projectNames, held, projectSort, activity],
   );
   const pins = props.pins ?? [];
+  // The Starred section's star pops once a star from this window is saved (starPop.ts).
+  const starPop = useStarPop();
   // Pinned and Projects close like folders; closed, a section still shows where the person is (the open pinned thread, the project the list shows).
   const sections = useSidebarSections(props.rememberSections !== false);
   // "Keep starred above the list" (starredPills.ts): on, the starred threads are the list's pills and no section here.
@@ -736,7 +739,7 @@ export function Sidebar(props: SidebarProps) {
               label="Starred"
               icon="star"
               iconClass="ib-star-on"
-              pop={starPopping()}
+              pop={starPop}
               open={!pinnedClosed}
               count={pinsWaiting}
               total={phone ? pins.length : undefined}
@@ -807,8 +810,11 @@ export function Sidebar(props: SidebarProps) {
             // Delete asks in a dialog over the list: on a phone the sheet closes for it.
             onDelete={props.onAgentDelete && ((agent, machine) => pick(() => props.onAgentDelete?.(agent, machine))())}
             announce={props.announce}
+            rememberFolds={props.rememberSections !== false}
           />
         )}
+        {/* Super threads (super/SuperSection.tsx), folded under Agents: nothing while its switch is off. */}
+        <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />
         {tagsShown && props.tags && sheetSection('tags',
           <TagsSection
             tags={props.tags.tags}

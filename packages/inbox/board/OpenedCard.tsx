@@ -24,6 +24,7 @@ export function OpenedCard({
   rowOf,
   onClose,
   onMove,
+  onLane,
   dropAsk,
   onSend,
   onChanged,
@@ -50,6 +51,8 @@ export function OpenedCard({
   onClose: () => void;
   /** `fromMenu`: a Drop… the card's right-click menu started (its toast). */
   onMove: (move: BoardMove, fromMenu?: boolean) => Promise<void>;
+  /** The Move menu: one of the person's Board columns (its state, and the column on this Inbox's own card). */
+  onLane: (lane: string) => void;
   /** Drop… from the card's right-click menu (a new number each time): the reason field opens, focused. */
   dropAsk: number;
   onSend: () => void;
@@ -142,14 +145,14 @@ export function OpenedCard({
       canAsk={askTarget !== null}
       askNote={
         askTarget && agentSession && askTarget.session !== agentSession
-          ? `Its agent's session ended; this asks another ${hostLabel(askTarget.host)} session in ${askTarget.project.name}.`
+          ? `Its agent's session ended; this asks another ${hostLabel(askTarget.host, askTarget.runtime)} session in ${askTarget.project.name}.`
           : null
       }
       rowOf={rowOf}
       phone={phone}
       now={now}
       onClose={onClose}
-      onColumn={(column) => onMove({ op: 'move', column })}
+      onColumn={onLane}
       onShip={() => onMove({ op: 'move', column: 'done' })}
       onRestore={() => onMove({ op: 'restore' })}
       onDrop={(reason, fromMenu) => onMove({ op: 'drop', reason }, fromMenu)}

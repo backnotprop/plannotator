@@ -1,4 +1,9 @@
 
+import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "./inbox-assistant-fence";
+
+// The fence is reached through this export (the package adds no export of its own for it).
+export { ASSISTANT_RELAY_FENCE_END_ROOM, assistantRelayFenced, assistantRelayFenceEnd, assistantRelayFenceStart, assistantRelayFenceTag, closeAssistantRelayFence, hasAssistantRelayFence } from "./inbox-assistant-fence";
+
 export const INBOX_CLOUD_HOST = "cloud";
 
 export const INBOX_CLOUD_HOSTS = {
@@ -7,6 +12,7 @@ export const INBOX_CLOUD_HOSTS = {
   muse: "cloud-muse",
   hermes: "cloud-hermes",
   openclaw: "cloud-openclaw",
+  "chatgpt-dot": "cloud-dot",
   other: INBOX_CLOUD_HOST,
 } as const;
 
@@ -20,7 +26,7 @@ export const INBOX_CLOUD_WAKE_TIMEOUT_MS = 15_000;
 
 export const INBOX_CLOUD_TEXT_MAX = 60_000;
 
-export const INBOX_CLOUD_PRESETS = ["claude-routine", "grok-bot", "muse", "hermes", "openclaw", "other"] as const;
+export const INBOX_CLOUD_PRESETS = ["claude-routine", "grok-bot", "muse", "hermes", "openclaw", "chatgpt-dot", "other"] as const;
 export type InboxCloudPreset = (typeof INBOX_CLOUD_PRESETS)[number];
 
 export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>> = {
@@ -29,6 +35,7 @@ export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>
   muse: "Muse by Meta",
   hermes: "Hermes Agent",
   openclaw: "OpenClaw",
+  "chatgpt-dot": "ChatGPT dot",
   other: "Other",
 };
 
@@ -38,8 +45,21 @@ export const INBOX_CLOUD_PRESET_LABELS: Readonly<Record<InboxCloudPreset, string
   muse: "Muse by Meta",
   hermes: "Hermes Agent",
   openclaw: "OpenClaw",
+  "chatgpt-dot": "ChatGPT dot",
   other: "Other",
 };
+
+/**
+ * What a pairing is to the person, beside being an agent (server inbox-cloud-agents.ts keeps it on the pairing):
+ * `assistant`, the person's own assistant, whose message in a thread another session owns is passed on to that
+ * session as the person's reply is (server inbox-assistant-relay.ts), marked as the assistant's. A property of the
+ * pairing, given by its kind when it is made; only a ChatGPT dot has one today.
+ */
+export type InboxCloudRole = "assistant";
+
+export function inboxCloudPresetRole(preset: InboxCloudPreset): InboxCloudRole | null {
+  return preset === "chatgpt-dot" ? "assistant" : null;
+}
 
 export function inboxCloudPresetWakes(preset: InboxCloudPreset): boolean {
   return preset !== "muse";
@@ -57,6 +77,20 @@ export const INBOX_CLOUD_SESSION_PATTERN = /^cloud\.[0-9a-f]{12}$/;
 
 export function isInboxCloudSession(session: unknown): session is string {
   return typeof session === "string" && INBOX_CLOUD_SESSION_PATTERN.test(session);
+}
+
+/** The folder under the Inbox's own folder that holds each paired cloud agent's own place (server inbox-cloud-agents.ts). */
+export const INBOX_CLOUD_PLACES_DIR = "cloud-agents";
+
+/**
+ * Whether a project's root is the cloud agent's own place (`<inbox>/cloud-agents/<session>/<its name>`, server
+ * inbox-cloud-agents.ts `placeRoot`), the home a pairing gets when no project was chosen for it; never a project the
+ * person chose.
+ */
+export function isInboxCloudOwnPlace(root: string, session: string): boolean {
+  if (!isInboxCloudSession(session)) return false;
+  const parts = root.split(/[\\/]+/).filter(Boolean);
+  return parts.length >= 3 && parts[parts.length - 3] === INBOX_CLOUD_PLACES_DIR && parts[parts.length - 2] === session;
 }
 
 /**
@@ -108,6 +142,16 @@ export interface InboxCloudWakeItem {
   at: string;
   body: string;
   files: number;
+  /**
+   * The person's coordinator wrote it, not the person (experimental `coordinator`): its approved notice
+   * (shared inbox/coordinator-words.ts, set by the server), said before its words. Absent: the person's own.
+   */
+  coordinator?: string;
+  /**
+   * With `coordinator` (its notice): the person's assistant passed it on (server inbox-assistant-relay.ts). It speaks
+   * for the person, so it never makes the wake read as all the coordinator's.
+   */
+  relayed?: boolean;
 }
 
 export interface InboxCloudWakeInput {
@@ -119,7 +163,23 @@ export interface InboxCloudWakeInput {
 
 export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   const lines: string[] = [];
-  lines.push(`Plannotator Inbox: the person wrote to you (${input.name}).`);
+  // Words the coordinator wrote are never passed off as the person's: all of them its, its first line and heading;
+  // mixed, the person's, with each of its items marked by its notice.
+  const coordinator = input.items.length > 0 && input.items.every((item) => item.coordinator && !item.relayed);
+  // All of them passed on by the person's assistant: never "the person wrote" (DRAFT words, the owner approves them).
+  const relayed = input.items.length > 0 && input.items.every((item) => item.relayed);
+  // "The person wrote" only when some item is the person's own: coordinator tells with passed-on notes are neither's alone.
+  const persons = input.items.some((item) => !item.coordinator);
+  const n = input.items.length;
+  lines.push(
+    coordinator
+      ? `Plannotator Inbox: the person's coordinator wrote to you (${input.name}).`
+      : relayed
+        ? `Plannotator Inbox: the person's assistant passed on ${n === 1 ? "a message" : `${n} messages`} for you (${input.name}).`
+        : persons
+          ? `Plannotator Inbox: the person wrote to you (${input.name}).`
+          : `Plannotator Inbox: the person's coordinator and assistant wrote to you (${input.name}).`,
+  );
   lines.push(`Thread: ${input.thread.subject.replace(/\s+/g, " ").trim() || "(no subject)"}`);
   lines.push(`Thread id: ${input.thread.id}`);
   lines.push(`Thread link (opens only on the person's computer): ${input.thread.url}`);
@@ -129,16 +189,20 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
   ].filter(Boolean);
   lines.push(`Still open in the thread: ${open.length > 0 ? open.join(", ") : "nothing"}.`);
   lines.push("");
-  lines.push(input.items.length === 1 ? "Their message:" : `Their ${input.items.length} messages, oldest first:`);
+  const whose = coordinator ? "The coordinator's" : relayed ? "The assistant's" : persons ? "Their" : "The";
+  lines.push(input.items.length === 1 ? `${whose} message:` : `${whose} ${input.items.length} messages, oldest first:`);
   input.items.forEach((item, index) => {
     if (index > 0) lines.push("", "---");
+    if (item.coordinator) lines.push("", item.coordinator);
     lines.push("", item.body.trim() || "(no words)");
     if (item.files > 0) lines.push("", `(${item.files} file${item.files === 1 ? "" : "s"} attached in the Inbox; files are not sent with a wake.)`);
   });
   const text = lines.join("\n");
   if (text.length <= INBOX_CLOUD_TEXT_MAX) return text;
   const note = "\n\n(Cut here: the rest is in the Inbox thread.)";
-  return text.slice(0, INBOX_CLOUD_TEXT_MAX - note.length) + note;
+  // Cut inside the assistant's passed-on words: the words are cut and their fence closed before the note (inbox-assistant-fence.ts).
+  const room = INBOX_CLOUD_TEXT_MAX - note.length - (hasAssistantRelayFence(text) ? ASSISTANT_RELAY_FENCE_END_ROOM : 0);
+  return closeAssistantRelayFence(text.slice(0, room)) + note;
 }
 
 export function inboxCloudWakeBody(preset: InboxCloudPreset, input: InboxCloudWakeInput): Record<string, unknown> {
@@ -150,7 +214,7 @@ export function inboxCloudWakeBody(preset: InboxCloudPreset, input: InboxCloudWa
     agent: input.name,
     thread: { id: input.thread.id, subject: input.thread.subject, url: input.thread.url },
     still_open: { questions: input.open.questions, actions: input.open.actions },
-    messages: input.items.map((item) => ({ id: item.id, at: item.at, body: item.body, files: item.files })),
+    messages: input.items.map((item) => ({ id: item.id, at: item.at, body: item.body, files: item.files, ...(item.coordinator ? { coordinator: item.coordinator } : {}) })),
   };
 }
 

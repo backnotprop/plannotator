@@ -9,6 +9,7 @@ import { childEnv } from "@plannotator/shared/child-env";
 import { forgeCliSpawn } from "@plannotator/shared/cli-lookup";
 import { refRunnerKill } from "@plannotator/shared/ref-cards";
 import { loadConfig, resolveForgejoToken } from "@plannotator/shared/config";
+import { writeInputAndClose } from "./child-input";
 import type {
   PRRef,
   PRMetadata,
@@ -95,8 +96,7 @@ const bunCommandRuntime: PRRuntime = {
       windowsHide: true,
     });
 
-    proc.stdin.write(input);
-    proc.stdin.end();
+    writeInputAndClose(proc.stdin, input);
 
     const [stdout, stderr, exitCode] = await Promise.all([
       new Response(proc.stdout).text(),

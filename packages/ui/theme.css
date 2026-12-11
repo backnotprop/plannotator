@@ -70,9 +70,9 @@
  * readable through it. During IME composition `.pn-ref-composing` restores
  * the native text so composition underlines render normally.
  *
- * No transition: the overlay's `visibility` flips instantly, so the global
- * `*` 150ms color transition would fade the textarea's glyphs in (blank text
- * at every composition start) and out (doubled text at every end). With
+ * No transition: the overlay's `visibility` flips instantly, so a colour
+ * transition here would fade the textarea's glyphs in (blank text at every
+ * composition start) and out (doubled text at every end). With
  * Korean/Japanese/Chinese IMEs that swap happens on nearly every keystroke,
  * and the whole field flickers. */
 .pn-ref-input {
@@ -1129,6 +1129,25 @@ html:has([data-pn-compact-touch-layout='true'])
   ) 0;
 }
 
+/* Pinpoint on a touch screen (hooks/usePinpoint): a tap on a link opens it and
+ * a press-and-hold pins it, as in the HTML viewer's bridge. The platform's link
+ * callout would take that hold, so it is off on links while Pinpoint is armed
+ * on a screen without hover. Only while a hold on a link is in progress is its
+ * text unselectable too, so the long press starts no native selection under
+ * the finger; a drag across a link still quotes its words otherwise. */
+@media (hover: none) {
+  [data-pinpoint-armed] :is(a, area),
+  [data-pinpoint-armed] :is(a, area) * {
+    -webkit-touch-callout: none;
+  }
+}
+[data-pinpoint-link-hold],
+[data-pinpoint-link-hold] * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* The selection toolbar on a touch screen, for hosts that opt in
  * (configurePlannotatorUI({ touchSelectionToolbar: true }); the attribute is
  * absent otherwise, so these rules are inert for every other host and on a
@@ -1425,30 +1444,41 @@ diffs-container {
   background: oklch(from var(--primary) l c h / 0.3);
 }
 
-/* Suppress all color transitions until the app has mounted and the theme
-   is stable. Without this, the global * transition below fires on initial
-   load — className reassignments during React mount trigger a 150ms
-   transition from browser-default black to themed white, causing a visible
-   flash. ThemeProvider adds .transitions-ready after mount. */
+/* No transition runs until the app has mounted and the theme is stable:
+   className reassignments during React mount would otherwise fade a part's
+   own colour transition from browser-default black to the theme's colours.
+   ThemeProvider adds .transitions-ready after mount. */
 html:not(.transitions-ready) * {
   transition-duration: 0s !important;
 }
 
-/* Smooth transitions for theme switching and hover states.
-   Only color properties — transform/opacity are handled per-component
-   to avoid interfering with scroll compositing. */
+/* A hover lands in the frame it happens. Nothing fades or moves on its own:
+   the fill a row, button, tab or menu item takes under the pointer, a
+   selection and a focus ring show at once (people point at these all day; a
+   fade there reads as lag). This rule is unlayered, so it outranks Tailwind's
+   transition utilities (@layer utilities): `transition-colors`, `transition`,
+   `transition-all` and a `transition-opacity` that reveals a row's actions on
+   hover run no transition. A part's own class rule or inline style still sets
+   its own (it out-specifies `*`).
+   A surface that says how it enters and leaves (a menu, popover, tooltip,
+   picker, dialog, backdrop or sheet carrying `data-starting-style:` /
+   `data-[ending-style]:` variants) keeps the motion its utilities give it:
+   revert-layer hands the property back to them. Reduced motion: see the
+   `prefers-reduced-motion` block for those surfaces near the end of this file. */
 * {
-  transition-property: color, background-color, border-color, box-shadow;
-  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  transition-duration: 150ms;
+  transition-property: none;
+}
+[class*="starting-style"],
+[class*="ending-style"] {
+  transition-property: revert-layer;
 }
 
 /* A theme switch lands in one frame. ThemeProvider holds .pn-theme-switching
    on <html> from the moment it swaps the theme classes until two frames after
-   the redraw commits. Without it, the rule above starts a colour transition on
-   every element at once, which froze the page before it faded. Only timing
+   the redraw commits. Without it, every part with its own colour transition
+   would fade at once, which froze the page before it faded. Only timing
    changes here: a transition already running (a sheet sliding, a menu fading)
-   keeps going, and hover fades come back with the class gone. */
+   keeps going. */
 html.pn-theme-switching,
 html.pn-theme-switching *,
 html.pn-theme-switching *::before,
@@ -1780,28 +1810,29 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
   z-index: -1;
 }
 
-/* GitHub-style alerts: > [!NOTE] / [!TIP] / [!WARNING] / [!CAUTION] / [!IMPORTANT] */
-.alert-note      { border-left-color: #0969da; }
+/* GitHub-style alerts: > [!NOTE] / [!TIP] / [!WARNING] / [!CAUTION] / [!IMPORTANT]
+   The bar is on the alert's starting side (AlertBlock's dir="auto": the right for Hebrew or Arabic). */
+.alert-note      { border-inline-start-color: #0969da; }
 .alert-note      .alert-title { color: #0969da; }
-.alert-tip       { border-left-color: #1a7f37; }
+.alert-tip       { border-inline-start-color: #1a7f37; }
 .alert-tip       .alert-title { color: #1a7f37; }
-.alert-warning   { border-left-color: #9a6700; }
+.alert-warning   { border-inline-start-color: #9a6700; }
 .alert-warning   .alert-title { color: #9a6700; }
-.alert-caution   { border-left-color: #cf222e; }
+.alert-caution   { border-inline-start-color: #cf222e; }
 .alert-caution   .alert-title { color: #cf222e; }
-.alert-important { border-left-color: #8250df; }
+.alert-important { border-inline-start-color: #8250df; }
 .alert-important .alert-title { color: #8250df; }
 
 @media (prefers-color-scheme: dark) {
-  .alert-note      { border-left-color: #4493f8; }
+  .alert-note      { border-inline-start-color: #4493f8; }
   .alert-note      .alert-title { color: #4493f8; }
-  .alert-tip       { border-left-color: #3fb950; }
+  .alert-tip       { border-inline-start-color: #3fb950; }
   .alert-tip       .alert-title { color: #3fb950; }
-  .alert-warning   { border-left-color: #d29922; }
+  .alert-warning   { border-inline-start-color: #d29922; }
   .alert-warning   .alert-title { color: #d29922; }
-  .alert-caution   { border-left-color: #f85149; }
+  .alert-caution   { border-inline-start-color: #f85149; }
   .alert-caution   .alert-title { color: #f85149; }
-  .alert-important { border-left-color: #ab7df8; }
+  .alert-important { border-inline-start-color: #ab7df8; }
   .alert-important .alert-title { color: #ab7df8; }
 }
 
@@ -2133,10 +2164,19 @@ body:has([data-popout="true"]) [data-sidebar-tabs="true"] {
    open/close instant without touching any other transition in the app. Base UI
    detects the absence of a running transition and unmounts immediately.
    The doubled .popover-enter selector out-specifies the app-level keyframe
-   rule without !important. */
+   rule without !important. A surface opening (the transition runs after
+   data-starting-style is gone) only fades in: no scale, no slide. A tooltip
+   Base UI marks [data-instant] (the pointer moved on from another tooltip,
+   focus, a dismiss) shows and hides at once: its own data-[instant]:transition-none is layered, so the opacity
+   rule above would otherwise win. */
 @media (prefers-reduced-motion: reduce) {
+  [class*="starting-style"],
+  [class*="ending-style"] {
+    transition-property: opacity;
+  }
   [data-starting-style],
-  [data-ending-style] {
+  [data-ending-style],
+  [data-instant] {
     transition: none;
   }
   .popover-enter.popover-enter {

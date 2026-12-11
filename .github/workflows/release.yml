@@ -50,7 +50,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -70,17 +70,55 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/check-release-version.mjs --tag "$RELEASE_TAG"
 
+  # The heavy run (heavy.yml) passed on the tagged commit: the full unit and
+  # DOM lanes, the browser suites, Windows, the connection suites and DAST no
+  # longer run on a PR or a push to main, so a release requires them here.
+  # attest (so release) and npm-publish wait for it: without a green heavy run
+  # at this commit (on main, or dispatched on this tag) nothing is attested,
+  # released or published. A heavy run on the commit that is still going is
+  # waited for, up to an hour. Recovery: `gh workflow run heavy.yml --ref
+  # vX.Y.Z` (the tag itself, so it works when main has moved on), wait for it
+  # to pass, then "Re-run failed jobs" (scripts/ci-heavy.ts gate).
+  heavy-gate:
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
+    runs-on: ubuntu-24.04
+    # The wait (60 minutes) and its last check.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Bun 1.4.4 (authenticated download)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-install-bun.sh 1.4.4
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+
+      - name: A heavy run passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun run scripts/ci-heavy.ts gate
+
   test:
     runs-on: ubuntu-24.04
-    # actions: read lists the Test runs on main for the reuse check below.
+    # actions: read lists the heavy runs on main for the reuse check below.
     permissions:
       contents: read
       actions: read
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The reuse check walks the tag's history to main's passed Test runs.
+          # The reuse check walks the tag's history to main's passed heavy runs.
           fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
           persist-credentials: false
 
@@ -104,14 +142,14 @@ jobs:
       - name: Generate Pi extension shared copies
         run: bash apps/pi-extension/vendor.sh
 
-      # A release tag is the version bump on top of a main commit that the Test
-      # workflow already passed in full. When the nearest such commit in the
-      # tag's history differs from the tag only in the bump files (the version
-      # fields and the Feedback search index), the 40-minute `bun test` below
-      # is skipped and the reused run is linked in the log and the summary.
-      # Anything else, or any failure here, runs the full tests
-      # (scripts/release-test-reuse.ts).
-      - name: Reuse main's Test run for a version-only tag?
+      # A release tag is the version bump, on which a heavy run (heavy.yml:
+      # every unit and DOM lane in full) has passed. When the nearest commit
+      # in the tag's history with a passed heavy run on main differs from the
+      # tag only in the bump files (the version fields and the Feedback search
+      # index), the 40-minute `bun test` below is skipped and the reused run is
+      # linked in the log and the summary. Anything else, or any failure here,
+      # runs the full tests (scripts/release-test-reuse.ts).
+      - name: Reuse main's heavy run for a version-only tag?
         id: reuse
         if: github.event_name != 'pull_request'
         continue-on-error: true
@@ -122,10 +160,11 @@ jobs:
       - name: Type check
         run: bun run typecheck
 
-      # On a PR the Test workflow runs this same sweep (split into lanes), so
-      # the dry run skips its own copy and goes straight to the build. Tags and
-      # manual runs still test here before building, unless the step above
-      # reused main's passed Test run.
+      # On a PR the dry run skips its own copy and goes straight to the build:
+      # the PR's light Test run covers what the change affects, and the heavy
+      # run on main runs this whole sweep (split into lanes). Tags and manual
+      # runs still test here before building, unless the step above reused
+      # main's passed heavy run.
       - name: Run tests
         if: github.event_name != 'pull_request' && steps.reuse.outputs.reuse != 'true'
         run: bun test
@@ -153,7 +192,7 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -269,7 +308,7 @@ jobs:
           bun scripts/check-bun-runtime-trust.ts "${binaries[@]}"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binaries
           path: |
@@ -283,7 +322,7 @@ jobs:
         run: bun scripts/page-digests.ts apps/hook/dist/index.html apps/hook/dist/review.html apps/hook/dist/inbox.html apps/hook/dist/diagram-engine/*.js | tee page-digests.txt
 
       - name: Upload embedded page digests
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: page-digests
           path: page-digests.txt
@@ -309,18 +348,18 @@ jobs:
             binary: plannotator-darwin-arm64
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           path: artifacts
 
       - name: Download embedded page digests
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: page-digests
           path: page-digests
@@ -1081,7 +1120,7 @@ jobs:
     name: Pi extension AI runtime (Windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -1130,12 +1169,12 @@ jobs:
             artifact: plannotator-linux-x64
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           path: artifacts
@@ -1286,6 +1325,7 @@ jobs:
     # and adds the release-wide CycloneDX predicate for every shipped subject.
     needs:
       - release-eligibility
+      - heavy-gate
       - build
       - smoke-binaries
       - pi-extension-ai-runtime-windows
@@ -1301,27 +1341,27 @@ jobs:
 
     steps:
       - name: Download binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           digest-mismatch: error
 
       - name: Download npm package subjects
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-packages
           path: npm-packages
           digest-mismatch: error
 
       - name: Download validated subject evidence
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-security-subjects
           path: release-security-subjects
           digest-mismatch: error
 
       - name: Download public release SBOM
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-sbom
           path: release-sbom
@@ -1331,7 +1371,7 @@ jobs:
         run: sha256sum --check --strict release-security-subjects/subject-checksums.sha256
 
       - name: Generate SLSA build provenance attestation
-        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             plannotator-darwin-arm64
@@ -1412,7 +1452,7 @@ jobs:
             exit 1
           fi
           # One wait of about 35 minutes for both files, every 30 s, ending as
-          # soon as they answer. A tag that reuses main's Test run gets here
+          # soon as they answer. A tag that reuses main's heavy run gets here
           # about 10 minutes after the tag, and guides-show-deploy.yml can sit
           # in the runner queue longer than that before its ~6-minute deploy.
           deadline=$(( $(date +%s) + 35 * 60 ))
@@ -1452,18 +1492,18 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           path: artifacts
 
       - name: Download release SBOM
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-sbom
           path: artifacts
@@ -1499,7 +1539,7 @@ jobs:
         # zizmor: ignore[superfluous-actions] The pinned action preserves the
         # existing release behavior. Owner: maintainers; reassess replacement
         # with gh by 2027-08-11.
-        uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: artifacts/*
           generate_release_notes: true
@@ -1520,7 +1560,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -1604,7 +1644,7 @@ jobs:
         run: bun pm pack --filename "$GITHUB_WORKSPACE/npm-packages/plannotator-openclaw.tgz"
 
       - name: Upload npm package artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-packages
           path: npm-packages/*.tgz
@@ -1625,7 +1665,7 @@ jobs:
       version: ${{ steps.release-metadata.outputs.version }}
       sbom-name: ${{ steps.release-metadata.outputs.sbom-name }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -1644,14 +1684,14 @@ jobs:
           no-cache: true
 
       - name: Download binary subjects
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           path: release-subjects
           digest-mismatch: error
 
       - name: Download npm package subjects
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-packages
           path: release-subjects/npm-packages
@@ -1672,7 +1712,7 @@ jobs:
         run: scripts/release-security/run-release-security.sh
 
       - name: Upload public release SBOM
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-sbom
           path: ${{ runner.temp }}/plannotator-release-security/public/*
@@ -1680,7 +1720,7 @@ jobs:
           retention-days: 7
 
       - name: Upload validated subject evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-security-subjects
           path: |
@@ -1691,7 +1731,7 @@ jobs:
 
       - name: Preserve private scanner evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-security-evidence
           path: ${{ runner.temp }}/plannotator-release-security/evidence
@@ -1705,6 +1745,7 @@ jobs:
   npm-publish:
     needs:
       - release-eligibility
+      - heavy-gate
       - npm-package
       - release-security
       - viewer-pin-live
@@ -1725,7 +1766,7 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - name: Download npm package artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-packages
           path: npm-packages

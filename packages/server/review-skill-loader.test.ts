@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUILTIN_DEFAULT_ID } from "@plannotator/shared/review-profiles";
+import { NO_REVIEW_SUBJECT, repoKey, type SkillId } from "@plannotator/shared/skill-sources";
 import {
   BUILTIN_DEFAULT_PROFILE,
   type ResolvedReviewProfile,
@@ -17,8 +19,8 @@ import {
   MAX_INJECTED_SKILL_CONTENT_LEN,
   MAX_REFERENCE_SKILLS,
   parseSkillFrontmatterMeta,
-  readCuratedSkillNames,
   readReferenceSkillContent,
+  repoKeyOf,
   resolveRequestedReviewProfile,
   SKILL_CONTENT_HEAD_BYTES,
   resolveGlobalSkillRoots,
@@ -28,7 +30,10 @@ import { checkoutIsScratch, makeOutsideScratch } from "../../tests/helpers/outsi
 
 // Launch-time resolution used by review.ts / serverReview.ts. Tested directly so
 // both runtimes' resolution stays pinned without standing up a full review server.
-const resolveLaunchProfile = resolveRequestedReviewProfile;
+const resolveLaunchProfile = (id: string | undefined) => resolveRequestedReviewProfile(id, NO_REVIEW_SUBJECT);
+const own = (name: string): SkillId => ({ origin: "personal", name });
+const OWN_PR_REVIEW = own("pr-review");
+const REPO_PR_REVIEW: SkillId = { origin: "repo", name: "pr-review" };
 
 // ---------------------------------------------------------------------------
 // Test 1 — Body extraction (no frontmatter parsing)
@@ -83,11 +88,15 @@ function writeSkill(root: string, name: string, body = `# ${name}\n\ninstruction
   return dir;
 }
 
-function writeCuration(enabled: unknown, version: unknown = 1) {
+function writeCuration(enabled: unknown, version: unknown = 1, repos?: unknown) {
   writeFileSync(
     join(dataDir, "review-skills.json"),
-    JSON.stringify({ version, enabled }),
+    JSON.stringify({ version, enabled, ...(repos !== undefined && { repos }) }),
   );
+}
+
+function readCuration(): unknown {
+  return JSON.parse(readFileSync(join(dataDir, "review-skills.json"), "utf-8"));
 }
 
 beforeEach(() => {
@@ -126,7 +135,7 @@ describe("discoverSkills — root resolution", () => {
     writeSkill(join(home, ".codex", "skills"), "codex-skill");
     writeSkill(join(home, ".config", "agents", "skills"), "universal-skill");
 
-    const names = discoverSkills().map((s) => s.name).sort();
+    const names = discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name).sort();
     expect(names).toEqual(["claude-skill", "codex-skill", "universal-skill"]);
   });
 
@@ -134,7 +143,7 @@ describe("discoverSkills — root resolution", () => {
     const claude = join(home, ".claude", "skills");
     writeSkill(join(claude, "category"), "nested-skill");
 
-    const found = discoverSkills().find((s) => s.name === "nested-skill");
+    const found = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === "nested-skill");
     expect(found).toBeDefined();
     expect(found!.sourcePath).toBe(join(claude, "category", "nested-skill"));
   });
@@ -143,7 +152,7 @@ describe("discoverSkills — root resolution", () => {
     writeSkill(join(home, ".claude", "skills"), "dup", "# claude version");
     writeSkill(join(home, ".codex", "skills"), "dup", "# codex version");
 
-    const dups = discoverSkills().filter((s) => s.name === "dup");
+    const dups = discoverSkills(NO_REVIEW_SUBJECT).filter((s) => s.name === "dup");
     expect(dups).toHaveLength(1);
     expect(dups[0].root).toBe("claude");
   });
@@ -156,7 +165,7 @@ describe("discoverSkills — root resolution", () => {
     symlinkSync(join(home, ".claude"), join(home, ".codex-link"));
     setEnv("CODEX_HOME", join(home, ".codex-link"));
 
-    const matches = discoverSkills().filter((s) => s.name === "shared-skill");
+    const matches = discoverSkills(NO_REVIEW_SUBJECT).filter((s) => s.name === "shared-skill");
     expect(matches).toHaveLength(1);
   });
 });
@@ -171,20 +180,35 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
   const seedEveryDefaultRoot = (at: string) => {
     writeSkill(join(at, ".claude", "skills"), "in-claude");
     writeSkill(join(at, ".codex", "skills"), "in-codex");
+    writeSkill(join(at, ".config", "opencode", "skills"), "in-opencode");
+    writeSkill(join(at, ".config", "opencode", "skill"), "in-opencode-singular");
     writeSkill(join(at, ".agents", "skills"), "in-agents");
     writeSkill(join(at, ".config", "agents", "skills"), "in-config");
+    writeSkill(join(at, ".claude", "skills", "synced", "account-1"), "in-synced");
+    const installPath = join(at, ".claude", "plugins", "cache", "market", "seed", "v1");
+    writeSkill(join(installPath, "skills"), "in-plugin");
+    writeFileSync(
+      join(at, ".claude", "plugins", "installed_plugins.json"),
+      JSON.stringify({ plugins: { "seed@market": [{ scope: "user", installPath }] } }),
+    );
+    writeFileSync(join(at, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "seed@market": true } }));
   };
   const everyDefaultRoot = (at: string) => [
     { dir: join(at, ".claude", "skills"), root: "claude" },
     { dir: join(at, ".codex", "skills"), root: "codex" },
+    { dir: join(at, ".config", "opencode", "skills"), root: "opencode" },
+    { dir: join(at, ".config", "opencode", "skill"), root: "opencode" },
     { dir: join(at, ".agents", "skills"), root: "universal" },
     { dir: join(at, ".config", "agents", "skills"), root: "universal" },
+    { dir: join(at, ".claude", "skills", "synced", "account-1"), root: "claude" },
   ];
   const useDefaultRootsOf = (at: string) => {
     setEnv("HOME", at);
     setEnv("CLAUDE_CONFIG_DIR", undefined);
     setEnv("CODEX_HOME", undefined);
+    setEnv("OPENCODE_CONFIG_DIR", undefined);
     setEnv("XDG_CONFIG_HOME", undefined);
+    setEnv("QWEN_HOME", undefined);
   };
 
   beforeEach(() => {
@@ -196,21 +220,24 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
   });
 
   for (const [label, value] of [["unset", undefined], ["empty", ""]] as const) {
-    test(`sandbox ${label}: the same four folders as ever, scratch or not`, () => {
+    test(`sandbox ${label}: every default folder, scratch or not`, () => {
       setEnv("PLANNOTATOR_TEST_SANDBOX", value);
       seedEveryDefaultRoot(outside);
       useDefaultRootsOf(outside);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(outside));
-      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-agents", "in-config"]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
 
       // The env overrides, too. Folders that do not exist yet are still listed.
       setEnv("CLAUDE_CONFIG_DIR", join(outside, "c"));
       setEnv("CODEX_HOME", join(outside, "x"));
       setEnv("XDG_CONFIG_HOME", join(outside, "g"));
+      setEnv("OPENCODE_CONFIG_DIR", join(outside, "o"));
       expect(resolveGlobalSkillRoots()).toEqual([
         { dir: join(outside, "c", "skills"), root: "claude" },
         { dir: join(outside, "x", "skills"), root: "codex" },
+        { dir: join(outside, "o", "skills"), root: "opencode" },
+        { dir: join(outside, "o", "skill"), root: "opencode" },
         { dir: join(outside, ".agents", "skills"), root: "universal" },
         { dir: join(outside, "g", "agents", "skills"), root: "universal" },
       ]);
@@ -225,7 +252,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(outside);
 
       expect(resolveGlobalSkillRoots()).toEqual([]);
-      expect(discoverSkills()).toEqual([]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT)).toEqual([]);
       expect(listReferenceSkills()).toEqual([]);
     });
 
@@ -235,7 +262,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       useDefaultRootsOf(home);
 
       expect(resolveGlobalSkillRoots()).toEqual(everyDefaultRoot(home));
-      expect(discoverSkills().map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-agents", "in-config"]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["in-claude", "in-codex", "in-opencode", "in-opencode-singular", "in-agents", "in-config", "in-synced", "seed:in-plugin"]);
     });
 
     test(`sandbox ${value}: judged folder by folder, as for a runner's HOME with scratch overrides`, () => {
@@ -245,7 +272,7 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       setEnv("HOME", outside);
       // CLAUDE_CONFIG_DIR, CODEX_HOME and XDG_CONFIG_HOME stay in the scratch home (beforeEach).
 
-      expect(discoverSkills().map((s) => s.name)).toEqual(["scratch-skill"]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["scratch-skill"]);
     });
 
     test(`sandbox ${value}: a scratch link to a folder that is not scratch is not read`, () => {
@@ -254,9 +281,30 @@ describe.skipIf(checkoutIsScratch)("resolveGlobalSkillRoots — test sandbox", (
       symlinkSync(join(outside, ".claude"), join(home, "claude-link"));
       setEnv("CLAUDE_CONFIG_DIR", join(home, "claude-link"));
 
-      expect(discoverSkills()).toEqual([]);
+      expect(discoverSkills(NO_REVIEW_SUBJECT)).toEqual([]);
     });
   }
+});
+
+describe("Claude Code's claude.ai-synced skills", () => {
+  const claudeHome = () => join(home, ".claude");
+
+  test("a skill synced from claude.ai (skills/synced/<account>/<skill>) is discovered", () => {
+    writeSkill(join(claudeHome(), "skills", "synced", "account-1"), "synced-skill");
+
+    const found = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === "synced-skill");
+    expect(found?.root).toBe("claude");
+    expect(found?.sourcePath).toBe(join(claudeHome(), "skills", "synced", "account-1", "synced-skill"));
+  });
+
+  test("a global skill wins a name clash with a synced skill", () => {
+    writeSkill(join(home, ".agents", "skills"), "code-review", "# global version");
+    writeSkill(join(claudeHome(), "skills", "synced", "account-1"), "code-review", "# synced version");
+
+    const dups = discoverSkills(NO_REVIEW_SUBJECT).filter((s) => s.name === "code-review");
+    expect(dups).toHaveLength(1);
+    expect(dups[0].sourcePath).toBe(join(home, ".agents", "skills", "code-review"));
+  });
 });
 
 describe("discoverSkills — symlinked skill directories", () => {
@@ -269,7 +317,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     mkdirSync(root, { recursive: true });
     symlinkSync(target, join(root, "linked-skill"));
 
-    const found = discoverSkills().find((s) => s.name === "linked-skill");
+    const found = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === "linked-skill");
     expect(found).toBeDefined();
     expect(found!.root).toBe("claude");
     // And it flows through to the reference catalog / picker.
@@ -283,7 +331,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     mkdirSync(root, { recursive: true });
     symlinkSync(category, join(root, "category-link"));
 
-    const found = discoverSkills().find((s) => s.name === "nested-linked");
+    const found = discoverSkills(NO_REVIEW_SUBJECT).find((s) => s.name === "nested-linked");
     expect(found).toBeDefined();
   });
 
@@ -292,7 +340,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     writeSkill(root, "real-skill");
     symlinkSync(join(home, "does-not-exist"), join(root, "dangling"));
 
-    const names = discoverSkills().map((s) => s.name);
+    const names = discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name);
     expect(names).toContain("real-skill");
     expect(names).not.toContain("dangling");
   });
@@ -303,7 +351,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     writeFileSync(join(home, "some-file.md"), "not a dir");
     symlinkSync(join(home, "some-file.md"), join(root, "file-link"));
 
-    expect(discoverSkills().map((s) => s.name)).not.toContain("file-link");
+    expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).not.toContain("file-link");
   });
 
   test("a symlink cycle neither hangs nor throws (depth-2 walk bounds it)", () => {
@@ -313,7 +361,7 @@ describe("discoverSkills — symlinked skill directories", () => {
     symlinkSync(join(root, "loop"), join(root, "loop"));
     symlinkSync(root, join(root, "up-link"));
 
-    const names = discoverSkills().map((s) => s.name);
+    const names = discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name);
     expect(names).toContain("real-skill");
     expect(names).not.toContain("loop");
   });
@@ -330,7 +378,7 @@ describe("loadReviewProfiles — curation filter", () => {
     writeSkill(root, "not-curated");
     writeCuration(["security-review"]);
 
-    const profiles = loadReviewProfiles();
+    const profiles = loadReviewProfiles(NO_REVIEW_SUBJECT);
     const ids = profiles.map((p) => p.id);
     expect(ids).toContain(BUILTIN_DEFAULT_ID);
     expect(ids).toContain("skill:security-review");
@@ -347,14 +395,14 @@ describe("loadReviewProfiles — curation filter", () => {
     writeSkill(join(home, ".claude", "skills"), "present");
     writeCuration(["present", "ghost"]);
 
-    const ids = loadReviewProfiles().map((p) => p.id);
+    const ids = loadReviewProfiles(NO_REVIEW_SUBJECT).map((p) => p.id);
     expect(ids).toContain("skill:present");
     expect(ids).not.toContain("skill:ghost");
   });
 
   test("absent curation → only builtin:default", () => {
     writeSkill(join(home, ".claude", "skills"), "available");
-    const profiles = loadReviewProfiles();
+    const profiles = loadReviewProfiles(NO_REVIEW_SUBJECT);
     expect(profiles).toHaveLength(1);
     expect(profiles[0].id).toBe(BUILTIN_DEFAULT_ID);
   });
@@ -362,7 +410,7 @@ describe("loadReviewProfiles — curation filter", () => {
   test("malformed curation (bad version) → only builtin:default", () => {
     writeSkill(join(home, ".claude", "skills"), "available");
     writeCuration(["available"], 2);
-    const profiles = loadReviewProfiles();
+    const profiles = loadReviewProfiles(NO_REVIEW_SUBJECT);
     expect(profiles).toHaveLength(1);
     expect(profiles[0].id).toBe(BUILTIN_DEFAULT_ID);
   });
@@ -370,7 +418,7 @@ describe("loadReviewProfiles — curation filter", () => {
   test("empty enabled array → only builtin:default", () => {
     writeSkill(join(home, ".claude", "skills"), "available");
     writeCuration([]);
-    const profiles = loadReviewProfiles();
+    const profiles = loadReviewProfiles(NO_REVIEW_SUBJECT);
     expect(profiles).toHaveLength(1);
     expect(profiles[0].id).toBe(BUILTIN_DEFAULT_ID);
   });
@@ -418,7 +466,7 @@ describe("launch resolution", () => {
   test("a skill too long for the prompt is kept and listed: the agent is told to read its SKILL.md whole", () => {
     const dir = writeSkill(join(home, ".claude", "skills"), "long-review", `# Long\n\n${"check every line. ".repeat(2_000)}`);
     writeCuration(["long-review"]);
-    expect(loadReviewProfiles().map((p) => p.id)).toContain("skill:long-review");
+    expect(loadReviewProfiles(NO_REVIEW_SUBJECT).map((p) => p.id)).toContain("skill:long-review");
     const profile = resolveLaunchProfile("skill:long-review");
     expect(profile.id).toBe("skill:long-review");
     expect(profile.instructions).toContain(`read all of ${join(dir, "SKILL.md")}`);
@@ -461,17 +509,139 @@ describe("skill files pointer (point at the real folder, no copy)", () => {
   });
 });
 
-describe("trust gating — global roots only", () => {
-  test("a repo-local .claude/skills/<name>/SKILL.md is not discovered", () => {
-    // A project checkout living somewhere under the fake home, with its own
-    // .claude/skills — must never be scanned (global-only).
+describe("trust gating — which reviews read a repository's skills", () => {
+  test("a review of no repository never reads a repo-local .claude/skills", () => {
     const repo = join(home, "work", "some-repo");
     writeSkill(join(repo, ".claude", "skills"), "repo-only-skill");
     writeCuration(["repo-only-skill"]);
 
-    const ids = loadReviewProfiles().map((p) => p.id);
-    expect(ids).not.toContain("skill:repo-only-skill");
-    expect(ids).toEqual([BUILTIN_DEFAULT_ID]);
+    expect(loadReviewProfiles(NO_REVIEW_SUBJECT).map((p) => p.id)).toEqual([BUILTIN_DEFAULT_ID]);
+  });
+
+  test("a pull request reads none of the repository's skills", () => {
+    const repo = join(home, "work", "some-repo");
+    writeSkill(join(repo, ".agents", "skills"), "repo-agents-skill");
+    writeSkill(join(repo, ".claude", "skills"), "repo-claude-skill");
+    writeSkill(join(home, ".claude", "skills"), "global-skill");
+
+    const pullRequest = { kind: "pr", repo, base: "origin/main" } as const;
+    expect(discoverSkills(pullRequest).map((s) => s.name)).toEqual(["global-skill"]);
+  });
+});
+
+describe("a local review reads the repository's skills from its working tree", () => {
+  const repoOf = () => join(home, "work", "some-repo");
+  const local = () => ({ kind: "local", repo: repoOf(), key: repoKey(repoOf()) }) as const;
+
+  test("skills in .claude/skills and .agents/skills come before the person's own, labelled repo", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    writeSkill(join(repoOf(), ".claude", "skills"), "style-review");
+    writeSkill(join(home, ".claude", "skills"), "global-skill");
+
+    expect(listAllSkills(local()).map(({ name, root, origin }) => ({ name, root, origin }))).toEqual([
+      { name: "style-review", root: "claude", origin: "repo" },
+      { name: "pr-review", root: "universal", origin: "repo" },
+      { name: "global-skill", root: "claude", origin: "personal" },
+    ]);
+  });
+
+  test("the repository's skill and the person's own of the same name are both listed, each with its own id", () => {
+    const ownDir = writeSkill(join(home, ".agents", "skills"), "pr-review");
+    const repoDir = writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+
+    expect(listAllSkills(local()).map(({ id, origin, sourcePath }) => ({ id, origin, sourcePath }))).toEqual([
+      { id: "repo-skill:pr-review", origin: "repo", sourcePath: repoDir },
+      { id: "skill:pr-review", origin: "personal", sourcePath: ownDir },
+    ]);
+  });
+
+  test("of two same-named skills, each is enabled on its own and launches with its own body", () => {
+    writeSkill(join(home, ".agents", "skills"), "pr-review", "# Mine");
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review", "# Team review");
+
+    expect(enableReviewSkill(REPO_PR_REVIEW, local())).toEqual({ ok: true, enabled: ["repo-skill:pr-review"] });
+    expect(listAllSkills(local()).map(({ id, enabled }) => ({ id, enabled }))).toEqual([
+      { id: "repo-skill:pr-review", enabled: true },
+      { id: "skill:pr-review", enabled: false },
+    ]);
+    expect(enableReviewSkill(OWN_PR_REVIEW, local())).toEqual({ ok: true, enabled: ["repo-skill:pr-review", "skill:pr-review"] });
+    expect(loadReviewProfiles(local()).map(({ id, source, instructions }) => ({ id, source, instructions }))).toEqual([
+      { id: BUILTIN_DEFAULT_ID, source: "builtin", instructions: expect.any(String) },
+      { id: "repo-skill:pr-review", source: "repo", instructions: "# Team review" },
+      { id: "skill:pr-review", source: "user", instructions: "# Mine" },
+    ]);
+  });
+
+  test("a .claude/skills that links to .agents/skills lists each skill once", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    mkdirSync(join(repoOf(), ".claude"));
+    symlinkSync("../.agents/skills", join(repoOf(), ".claude", "skills"));
+
+    expect(discoverSkills(local()).map((s) => s.name)).toEqual(["pr-review"]);
+  });
+
+  test("a repository skill can be enabled and launched, with the working tree's body", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review", "# Team review\n\nour rules");
+
+    expect(enableReviewSkill(REPO_PR_REVIEW, local())).toEqual({ ok: true, enabled: ["repo-skill:pr-review"] });
+    expect(resolveRequestedReviewProfile("repo-skill:pr-review", local()).instructions).toBe("# Team review\n\nour rules");
+  });
+
+  test("enabling a repository skill records it under its clone, leaving the person's own list alone", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    writeSkill(join(home, ".claude", "skills"), "my-review");
+    writeCuration(["my-review"]);
+
+    expect(enableReviewSkill(REPO_PR_REVIEW, local())).toEqual({ ok: true, enabled: ["repo-skill:pr-review", "skill:my-review"] });
+    expect(readCuration()).toEqual({ version: 1, enabled: ["my-review"], repos: { [repoOf()]: ["pr-review"] } });
+  });
+
+  test("a personal name in the enabled list does not enable the repository skill of the same name", () => {
+    writeSkill(join(home, ".agents", "skills"), "pr-review");
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    writeCuration(["pr-review"]);
+
+    expect(listAllSkills(local()).map(({ origin, enabled }) => ({ origin, enabled }))).toEqual([
+      { origin: "repo", enabled: false },
+      { origin: "personal", enabled: true },
+    ]);
+    expect(discoverCuratedSkills(local()).map((s) => s.origin.kind)).toEqual(["personal"]);
+  });
+
+  test("a review-skills.json whose repos is not a map of name lists is ignored, with one log line", () => {
+    writeSkill(join(home, ".claude", "skills"), "my-review");
+    writeCuration(["my-review"], 1, { [repoOf()]: "pr-review" });
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(listAllSkills(local()).find((s) => s.name === "my-review")?.enabled).toBe(false);
+      expect(logged.mock.calls.flat().join(" ")).toContain("`repos` must map each repository folder");
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  test("an enabled repository skill is not available to a review of another repository", () => {
+    writeSkill(join(repoOf(), ".agents", "skills"), "pr-review");
+    writeCuration([], 1, { [repoOf()]: ["pr-review"] });
+    const otherRepoDir = join(home, "work", "other-repo");
+    const otherRepo = { kind: "local", repo: otherRepoDir, key: repoKey(otherRepoDir) } as const;
+
+    expect(() => resolveRequestedReviewProfile("repo-skill:pr-review", otherRepo)).toThrow("not available");
+    expect(enableReviewSkill(REPO_PR_REVIEW, NO_REVIEW_SUBJECT)).toEqual({ ok: false, error: { kind: "not-available", id: REPO_PR_REVIEW } });
+  });
+});
+
+describe("repoKeyOf — which clone a working tree belongs to", () => {
+  test("a folder git cannot place is keyed by itself, and logged once however often it is asked", () => {
+    const notARepo = join(home, "not-a-repo");
+    mkdirSync(notARepo);
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect([repoKeyOf(notARepo), repoKeyOf(notARepo), repoKeyOf(notARepo)]).toEqual(Array(3).fill(repoKey(notARepo)));
+      expect(logged).toHaveBeenCalledTimes(1);
+    } finally {
+      logged.mockRestore();
+    }
   });
 });
 
@@ -479,7 +649,7 @@ describe("the documented ~/.agents/skills root is scanned", () => {
   test("a skill in ~/.agents/skills is discovered and loadable", () => {
     writeSkill(join(home, ".agents", "skills"), "agents-review");
     writeCuration(["agents-review"]);
-    expect(loadReviewProfiles().map((p) => p.id)).toContain("skill:agents-review");
+    expect(loadReviewProfiles(NO_REVIEW_SUBJECT).map((p) => p.id)).toContain("skill:agents-review");
   });
 });
 
@@ -490,7 +660,7 @@ describe("listAllSkills — the add-a-review picker source", () => {
     writeSkill(root, "perf-review");
     writeCuration(["security-review"]);
 
-    const all = listAllSkills();
+    const all = listAllSkills(NO_REVIEW_SUBJECT);
     const byName = new Map(all.map((s) => [s.name, s.enabled]));
     expect(byName.get("security-review")).toBe(true);
     expect(byName.get("perf-review")).toBe(false);
@@ -498,16 +668,15 @@ describe("listAllSkills — the add-a-review picker source", () => {
 
   test("no curation file → everything is not-enabled", () => {
     writeSkill(join(home, ".claude", "skills"), "perf-review");
-    expect(listAllSkills().every((s) => !s.enabled)).toBe(true);
+    expect(listAllSkills(NO_REVIEW_SUBJECT).every((s) => !s.enabled)).toBe(true);
   });
 });
 
 describe("enableReviewSkill — curation write", () => {
   test("adds a real skill name to review-skills.json (creates the file)", () => {
     writeSkill(join(home, ".claude", "skills"), "security-review");
-    const { enabled } = enableReviewSkill("security-review");
-    expect(enabled).toEqual(["security-review"]);
-    expect([...(readCuratedSkillNames() ?? [])]).toEqual(["security-review"]);
+    expect(enableReviewSkill(own("security-review"), NO_REVIEW_SUBJECT)).toEqual({ ok: true, enabled: ["skill:security-review"] });
+    expect(readCuration()).toEqual({ version: 1, enabled: ["security-review"] });
   });
 
   test("dedupes and preserves existing enabled names", () => {
@@ -516,13 +685,14 @@ describe("enableReviewSkill — curation write", () => {
     writeSkill(root, "perf-review");
     writeCuration(["security-review"]);
 
-    enableReviewSkill("security-review"); // already enabled → no duplicate
-    const { enabled } = enableReviewSkill("perf-review");
-    expect(enabled.sort()).toEqual(["perf-review", "security-review"]);
+    enableReviewSkill(own("security-review"), NO_REVIEW_SUBJECT); // already enabled → no duplicate
+    expect(enableReviewSkill(own("perf-review"), NO_REVIEW_SUBJECT)).toEqual({
+      ok: true, enabled: ["skill:security-review", "skill:perf-review"],
+    });
   });
 
   test("rejects a name with no matching discovered skill", () => {
-    expect(() => enableReviewSkill("does-not-exist")).toThrow();
+    expect(enableReviewSkill(own("does-not-exist"), NO_REVIEW_SUBJECT).ok).toBe(false);
   });
 });
 
@@ -942,5 +1112,81 @@ describe("readReferenceSkillContent — human-only skill injection source", () =
     writeFileSync(join(dir, "SKILL.md"), "---\nname: unterminated\n# not closed");
     const result = readReferenceSkillContent("unterminated")!;
     expect(result.content).toBe("---\nname: unterminated\n# not closed");
+  });
+});
+
+describe("plugin skills in the catalog", () => {
+  function installClaudePlugin(plugin: string, skills: Array<{ name: string; humanOnly?: boolean }>) {
+    const claude = join(home, ".claude");
+    const installPath = join(claude, "plugins", "cache", "market", plugin, "v1");
+    for (const skill of skills) {
+      const dir = join(installPath, "skills", skill.name);
+      mkdirSync(dir, { recursive: true });
+      const fm = skill.humanOnly ? "disable-model-invocation: true\n" : "";
+      writeFileSync(join(dir, "SKILL.md"), `---\nname: ${skill.name}\n${fm}---\n${plugin} ${skill.name} body\n`);
+    }
+    mkdirSync(join(claude, "plugins"), { recursive: true });
+    writeFileSync(
+      join(claude, "plugins", "installed_plugins.json"),
+      JSON.stringify({ version: 2, plugins: { [`${plugin}@market`]: [{ scope: "user", installPath }] } }),
+    );
+    writeFileSync(join(claude, "settings.json"), JSON.stringify({ enabledPlugins: { [`${plugin}@market`]: true } }));
+  }
+
+  test("listReferenceSkills includes a Claude plugin skill under its namespaced name", () => {
+    installClaudePlugin("writing", [{ name: "writing" }]);
+    writeSkill(join(home, ".claude", "skills"), "writing");
+    const skills = listReferenceSkills();
+    expect(skills.map((s) => [s.name, s.root])).toEqual([
+      ["writing", "claude"],
+      ["writing:writing", "claude"],
+    ]);
+  });
+
+  test("a user skill hides a Gemini extension skill of the same name", () => {
+    writeSkill(join(home, ".agents", "skills"), "shared", "user copy");
+    const ext = join(home, ".gemini", "extensions", "ext", "skills", "shared");
+    mkdirSync(ext, { recursive: true });
+    writeFileSync(join(ext, "SKILL.md"), "extension copy");
+    const shared = discoverSkills(NO_REVIEW_SUBJECT).filter((s) => s.name === "shared");
+    expect(shared).toHaveLength(1);
+    expect(shared[0]).toMatchObject({ root: "universal" });
+  });
+
+  test("readReferenceSkillContent reads a plugin skill and its humanOnly flag", () => {
+    installClaudePlugin("plug", [{ name: "human-only", humanOnly: true }]);
+    expect(readReferenceSkillContent("plug:human-only")).toMatchObject({
+      name: "plug:human-only",
+      content: "plug human-only body",
+      humanOnly: true,
+    });
+  });
+
+  test("a plugin source that throws is skipped: global skills and the other plugin skills still list", () => {
+    writeSkill(join(home, ".claude", "skills"), "mine");
+    installClaudePlugin("plug", [{ name: "audit" }]);
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    writeFileSync(join(home, ".codex", "config.toml"), "");
+    // Only the Codex source reads a config.toml; make that read throw.
+    const realExists = fs.existsSync;
+    const exists = spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) => {
+      if (String(p).endsWith("config.toml")) throw new Error("codex exploded");
+      return realExists(p);
+    });
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(discoverSkills(NO_REVIEW_SUBJECT).map((s) => s.name)).toEqual(["mine", "plug:audit"]);
+      expect(errors.mock.calls.some((call) => String(call[0]).includes("codex exploded"))).toBe(true);
+    } finally {
+      exists.mockRestore();
+      errors.mockRestore();
+    }
+  });
+
+  test("listAllSkills lists a plugin skill for the add-a-review picker", () => {
+    installClaudePlugin("plug", [{ name: "audit" }]);
+    expect(listAllSkills(NO_REVIEW_SUBJECT)).toContainEqual(
+      expect.objectContaining({ name: "plug:audit", root: "claude", enabled: false }),
+    );
   });
 });

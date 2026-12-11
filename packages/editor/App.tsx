@@ -140,6 +140,7 @@ import {
   agentToolOfferHostOf,
   markAgentToolAnnouncementSeen,
 } from '@plannotator/ui/utils/agentToolAnnouncement';
+import { shareFirstRunSeen } from '@plannotator/ui/utils/firstRunSeen';
 import { useAgentToolSetting } from '@plannotator/ui/hooks/useAgentToolSetting';
 import { useLatchedTrue } from '@plannotator/ui/hooks/useLatchedTrue';
 import { buildDefaultPrompt, draftAnnotationsToSend, useAIChat } from '@plannotator/ui/hooks/useAIChat';
@@ -397,7 +398,8 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 // (clear of iOS's edit menu), inside the screen, with thumb-sized buttons;
 // @plannotator/ui hosts keep both unchanged unless they opt in.
 // A click on a #12 or a pasted PR / issue URL in the text opens its card pinned (utils/refCardClick).
-configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true });
+// The hidden `?touch-select=new|today` switch (off by default) is read here too (utils/touchSelectionSwitch).
+configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, touchSelectionAddressSwitch: true, refCardClick: true });
 
 type NoteAutoSaveResults = {
   obsidian?: boolean;
@@ -532,6 +534,9 @@ type DocumentHistoryAction =
 
 const itemId = (item: { id: string }): string => item.id;
 
+
+/** How long the first Edit's scroll restore waits for an editor that loads on first use (the share portal). */
+const EDITOR_ARRIVAL_WAIT_MS = 15_000;
 
 /** Hint shown following the cursor while hovering a sidebar/panel resize handle. */
 const RESIZE_HANDLE_TOOLTIP = 'Click to close · Drag to resize';
@@ -722,9 +727,11 @@ const App: React.FC = () => {
   const [autoUpdateNotice, setAutoUpdateNotice] = useState<AutoUpdateNotice | undefined>();
   const [autoUpdateSetting, setAutoUpdateSetting] = useState<{ env?: boolean } | undefined>();
   useEffect(() => {
-    if (!autoUpdateNotice || !claimAutoUpdateNotice(autoUpdateNotice)) return;
+    if (!autoUpdateNotice) return;
     const { title, description } = describeAutoUpdateNotice(autoUpdateNotice);
     const t = setTimeout(() => {
+      // Claimed as it shows: a page closed before then has not seen it.
+      if (!claimAutoUpdateNotice(autoUpdateNotice)) return;
       toast(title, {
         description,
         duration: autoUpdateNotice.kind === 'failed' ? 10000 : 6000,
@@ -941,6 +948,7 @@ const App: React.FC = () => {
     prompt: lookAndFeelPrompt,
     open: showLookAndFeelAnnouncement,
     dismiss: dismissLookAndFeelAnnouncement,
+    takeSavedLook,
   } = usePlanLookDialog(gridEnabled);
   // One-time terminal-tools announcement (Plannotator TUI + Herdr Annotate),
   // shared with the code review editor through one cookie. Latched at mount:
@@ -968,6 +976,10 @@ const App: React.FC = () => {
   const isMobile = useIsMobile();
   const isBelowAgentTerminalBreakpoint = useIsMobile(AGENT_TERMINAL_LG_BREAKPOINT);
   const isCompactTouchLayout = useCompactTouchLayout();
+  // The desktop rail is `lg`-only (SidebarContainer), so a narrow window with
+  // a mouse has no rail. The compact navigator (Contents, Files, ...) stands in
+  // there, opened from the collapsed tab flags; the rest stays the desktop shell.
+  const usesCompactNavigator = isCompactTouchLayout || isBelowAgentTerminalBreakpoint;
   const usesDocumentScroll = isCompactTouchLayout;
   const effectiveEditorMode: EditorMode = isCompactTouchLayout ? 'selection' : editorMode;
   const effectiveInputMethod = isCompactTouchLayout ? compactInputMethod : inputMethod;
@@ -977,7 +989,7 @@ const App: React.FC = () => {
   const navigationScrollPositions = useRef(new Map<string, number>());
   const [compactPendingFilePath, setCompactPendingFilePath] = useState<string | null>(null);
   const compactPendingFileRef = useRef<string | null>(null);
-  const isCompactNavigatorOpen = isCompactTouchLayout && compactPlanSurface.type === 'navigator';
+  const isCompactNavigatorOpen = usesCompactNavigator && compactPlanSurface.type === 'navigator';
   const isCompactFilesSurfaceOpen =
     isCompactNavigatorOpen && compactPlanSurface.type === 'navigator' && compactPlanSurface.tab === 'files';
   const isCompactContentsSurfaceOpen =
@@ -990,7 +1002,7 @@ const App: React.FC = () => {
     selector: navigatorSelector,
     onClose: () => closeCompactNavigator(),
   });
-  const navigatorPresence = usePanelPresence(isCompactNavigatorOpen, isCompactTouchLayout);
+  const navigatorPresence = usePanelPresence(isCompactNavigatorOpen, usesCompactNavigator);
   const annotationsPresence = usePanelPresence(isCompactAnnotationsOpen, isCompactTouchLayout);
   const aiPresence = usePanelPresence(isCompactAIOpen, isCompactTouchLayout);
   usePanelScrollLock(isCompactTouchLayout && (
@@ -1033,14 +1045,16 @@ const App: React.FC = () => {
   // transient foreground surface and reveals the incumbent desktop layout.
   useEffect(() => {
     if (isCompactTouchLayout) return;
+    // Keep the session-only compact method ready to inherit the latest
+    // explicit desktop choice without letting compact changes write it back.
+    setCompactInputMethod(inputMethod);
+    // A narrow desktop window keeps its open navigator.
+    if (usesCompactNavigator) return;
     setCompactPlanSurface(COMPACT_PLAN_ARTIFACT);
     compactPlanSurfaceTriggerRef.current = null;
     compactPendingFileRef.current = null;
     setCompactPendingFilePath(null);
-    // Keep the session-only compact method ready to inherit the latest
-    // explicit desktop choice without letting compact changes write it back.
-    setCompactInputMethod(inputMethod);
-  }, [inputMethod, isCompactTouchLayout]);
+  }, [inputMethod, isCompactTouchLayout, usesCompactNavigator]);
   const viewerRef = useRef<ViewerHandle>(null);
   const historyContext = [
     annotateSource ?? 'plan',
@@ -1224,7 +1238,7 @@ const App: React.FC = () => {
   }, [wideModeType, sidebar.close, sidebar.open]);
 
   const openSidebarTab = useCallback((tab: SidebarTab) => {
-    if (isCompactTouchLayout) {
+    if (usesCompactNavigator) {
       setCompactNavigatorTab(tab);
       setCompactPlanSurface(openCompactPlanNavigator(tab));
       return;
@@ -1234,10 +1248,10 @@ const App: React.FC = () => {
       return;
     }
     sidebar.open(tab);
-  }, [exitWideMode, isCompactTouchLayout, wideModeType, sidebar.open]);
+  }, [exitWideMode, usesCompactNavigator, wideModeType, sidebar.open]);
 
   const toggleSidebarTab = useCallback((tab: SidebarTab) => {
-    if (isCompactTouchLayout) {
+    if (usesCompactNavigator) {
       setCompactNavigatorTab(tab);
       setCompactPlanSurface((surface) => toggleCompactPlanNavigator(surface, tab));
       return;
@@ -1247,7 +1261,7 @@ const App: React.FC = () => {
       return;
     }
     sidebar.toggleTab(tab);
-  }, [exitWideMode, isCompactTouchLayout, wideModeType, sidebar.toggleTab]);
+  }, [exitWideMode, usesCompactNavigator, wideModeType, sidebar.toggleTab]);
 
   const closeCompactNavigator = useCallback((restoreFocus = true) => {
     setCompactPlanSurface(COMPACT_PLAN_ARTIFACT);
@@ -1499,12 +1513,12 @@ const App: React.FC = () => {
     // Compact navigation is a foreground task instead: selecting a destination
     // closes it, and the later async document activation must not resurrect it.
     open: (tab?: SidebarTab) => {
-      if (isCompactTouchLayout) return;
+      if (usesCompactNavigator) return;
       openSidebarTab(tab ?? 'toc');
     },
     toggleTab: toggleSidebarTab,
   }), [
-    isCompactTouchLayout,
+    usesCompactNavigator,
     openSidebarTab,
     sidebar.activeTab,
     sidebar.close,
@@ -2427,7 +2441,7 @@ const App: React.FC = () => {
     const filePaths = new Set(allAnnotationCounts.keys());
     if (filePaths.size === 0) return;
     // Open sidebar to the files tab so the flash is visible
-    if (isCompactTouchLayout
+    if (usesCompactNavigator
       ? !isCompactFilesSurfaceOpen
       : (!sidebar.isOpen || sidebar.activeTab !== 'files')) {
       openSidebarTab('files');
@@ -2440,7 +2454,7 @@ const App: React.FC = () => {
       setHighlightedFiles(filePaths);
       flashTimerRef.current = setTimeout(() => setHighlightedFiles(undefined), 1200);
     });
-  }, [allAnnotationCounts, isCompactFilesSurfaceOpen, isCompactTouchLayout, openSidebarTab, sidebar]);
+  }, [allAnnotationCounts, isCompactFilesSurfaceOpen, usesCompactNavigator, openSidebarTab, sidebar]);
 
   // Context-aware back label for linked doc navigation
   const backLabel = bundleBackPath ? annotateBundleBaseName(bundleBackPath)
@@ -3465,7 +3479,25 @@ const App: React.FC = () => {
       if (editorScroller) editorScroller.scrollTop = target;
     };
     apply();
-    const frame = requestAnimationFrame(apply);
+    // In the share portal the editor loads on its first use (./lazyParts):
+    // until it has replaced the text standing in for it there is no handle,
+    // and that replacement clamps the scroll to the top again. Wait for the
+    // handle, then write once more and again after CodeMirror has measured.
+    // Every other app mounts the editor in this commit: one frame, as before.
+    const waitUntil = Date.now() + EDITOR_ARRIVAL_WAIT_MS;
+    let waited = false;
+    let frame = requestAnimationFrame(function settle() {
+      if (isEditingMarkdown && !markdownEditorHandleRef.current && Date.now() < waitUntil) {
+        waited = true;
+        frame = requestAnimationFrame(settle);
+        return;
+      }
+      apply();
+      if (waited) {
+        waited = false;
+        frame = requestAnimationFrame(apply);
+      }
+    });
     return () => cancelAnimationFrame(frame);
   }, [isEditingMarkdown, usesDocumentScroll]);
 
@@ -4061,6 +4093,15 @@ const App: React.FC = () => {
       .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; agentTerminal?: AgentTerminalCapability; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
         // Initialize config store with server-provided values (config file > cookie > default)
         configStore.init(data.serverConfig);
+        // The one-time dialogs another browser saw (#1052, firstRunSeen.ts): read the gates again now, before any can
+        // open (they wait for the load), and give the server the ones only this browser's cookies know.
+        shareFirstRunSeen();
+        // A plan look saved on this computer answers the first-run chooser in a browser with no record of choosing.
+        takeSavedLook(data.serverConfig as Record<string, unknown> | undefined);
+        setTerminalToolsIntroPending(needsTerminalToolsAnnouncement());
+        setInboxIntroPending(needsInboxAnnouncement());
+        setAskSessionIntroPending(askSessionAnnouncementPendingThisLoad());
+        setAgentToolIntroPending(agentToolAnnouncementPendingThisLoad());
         // Save to Notion: offered only when the server has NOTION_TOKEN and the session is local.
         setNotionAvailable(data.notion === true);
         // Stale-tab guard: every decision echoes this server's nonce.
@@ -5193,6 +5234,18 @@ const App: React.FC = () => {
     if (id && isMobile && !isCompactTouchLayout && wideModeType === null) setIsPanelOpen(true);
   }, [isCompactTouchLayout, isMobile, wideModeType, linkedDocHook.cancelScrollRestore]);
 
+  const handleSelectDocumentAnnotation = useCallback((id: string | null) => {
+    handleSelectAnnotation(id);
+    if (!id || isCompactTouchLayout || wideModeType !== null) return;
+
+    if (agentTerminalPlacement === 'right' && isAgentTerminalVisible) {
+      replaceRightAgentTerminalWithPanel('annotations');
+      return;
+    }
+    setRightSidebarTab('annotations');
+    setIsPanelOpen(true);
+  }, [agentTerminalPlacement, handleSelectAnnotation, isAgentTerminalVisible, isCompactTouchLayout, replaceRightAgentTerminalWithPanel, wideModeType]);
+
   const handleAddCodeAnnotation = React.useCallback((input: CodeFileAnnotationInput) => {
     if (documentReadOnly) return;
     const annotation: CodeAnnotation = {
@@ -5906,8 +5959,9 @@ const App: React.FC = () => {
   }, [activateAIProvider, applyConfigChange, resetAISession]);
 
   // "Ask this session": the busy choice re-asks the same question with a busy
-  // policy. There is no fallback to another provider: a server with a bridge
-  // offers nothing else. Undefined unless the server offers a bridge, so hosts
+  // policy. There is no fallback to another provider: with a bridge, this
+  // panel offers only the session (only code review's Ask AI offers a separate
+  // provider beside it). Undefined unless the server offers a bridge, so hosts
   // without one render exactly what they did before.
   const retryAI = aiChat.retry;
   const hasSessionBridge = useMemo(() => aiProviders.some(isSessionBridgeProvider), [aiProviders]);
@@ -7200,7 +7254,8 @@ const App: React.FC = () => {
   const canShowCollapsedSidebarTabs =
     !isCompactTouchLayout &&
     wideModeType === null &&
-    !sidebar.isOpen &&
+    // Below `lg` the rail never shows, so its flags are the way in.
+    (!sidebar.isOpen || isBelowAgentTerminalBreakpoint) &&
     !goalSetupMode &&
     !(isHtmlSurface && htmlToolsHidden);
   // Beside a left-docked Agent TUI the rail sits 2px off the terminal's edge
@@ -7214,8 +7269,10 @@ const App: React.FC = () => {
   // Only greet in a normal authoring context — not on a read-only shared session
   // (a viewer would also be able to flip the owner's gridEnabled), nor over the
   // goal-setup / permission-mode flows. Deferred (not marked seen) until then.
+  // It also waits for the page's first answer, which may hold a look saved on this computer (takeSavedLook).
   const shouldShowLookAndFeelAnnouncement =
     showLookAndFeelAnnouncement &&
+    !isLoading &&
     !isSharedSession &&
     !goalSetupMode &&
     !showPermissionModeSetup;
@@ -7390,7 +7447,7 @@ const App: React.FC = () => {
   }, [closeCompactNavigator, compactNavigatorAvailable, isCompactNavigatorOpen]);
 
   const handleNavigatorTabChange = (tab: SidebarTab) => {
-    if (isCompactTouchLayout) openSidebarTab(tab);
+    if (usesCompactNavigator) openSidebarTab(tab);
     else toggleSidebarTab(tab);
     if (tab === 'archive' && !archive.archiveMode) archive.fetchPlans();
   };
@@ -7408,7 +7465,7 @@ const App: React.FC = () => {
       toast('Finish editing first', { description: 'Use "Done editing" before opening non-editable files.' });
       return;
     }
-    if (!isCompactTouchLayout) {
+    if (!usesCompactNavigator) {
       void handleFileBrowserSelect(...args);
       return;
     }
@@ -7436,17 +7493,17 @@ const App: React.FC = () => {
       return;
     }
     archive.select(...args);
-    if (isCompactTouchLayout) closeCompactNavigator();
+    if (usesCompactNavigator) closeCompactNavigator();
   };
 
   const handleNavigatorMessageSelect = (messageId: string) => {
     handleSelectMessage(messageId);
-    if (isCompactTouchLayout) closeCompactNavigator();
+    if (usesCompactNavigator) closeCompactNavigator();
   };
 
   const handleNavigatorDiffActivate = () => {
     handleActivatePlanDiff();
-    if (isCompactTouchLayout && !isEditingMarkdown) closeCompactNavigator();
+    if (usesCompactNavigator && !isEditingMarkdown) closeCompactNavigator();
   };
 
   const renderPlanSidebar = (presentation: 'desktop' | 'overlay') => {
@@ -7880,7 +7937,7 @@ const App: React.FC = () => {
               onToggleAgentTerminal={toggleAgentTerminal}
               hasMessageAnnotations={activeMessageAnnotationCounts.size > 0}
               hasFileAnnotations={hasFileAnnotations}
-              className={`hidden lg:flex absolute left-0 top-0 ${isLeftAgentTerminalVisible ? 'z-[56]' : 'z-20'}`}
+              className={`flex absolute left-0 top-0 ${isLeftAgentTerminalVisible ? 'z-[56]' : 'z-20'}`}
               style={collapsedSidebarTabsStyle}
             />
           )}
@@ -7997,6 +8054,7 @@ const App: React.FC = () => {
                     repoInfo={repoInfo}
                     baseVersionLabel={planDiff.diffBaseVersion != null ? `v${planDiff.diffBaseVersion}` : undefined}
                     baseVersion={planDiff.diffBaseVersion ?? undefined}
+                    vscodeDiffPath={activeDocFilepath}
                     maxWidth={planMaxWidth}
                     annotations={diffAnnotations}
                     onAddAnnotation={handleAddAnnotation}
@@ -8011,7 +8069,7 @@ const App: React.FC = () => {
               {/* Folder annotation empty state — shown before user picks a file */}
               {annotateSource === 'folder' && !markdown && !linkedDocHook.isActive && !goalSetupMode && (
                 <FolderAnnotationEmptyState
-                  compactTouchLayout={isCompactTouchLayout}
+                  compactTouchLayout={usesCompactNavigator}
                   onChooseFile={() => openSidebarTab('files')}
                 />
               )}
@@ -8222,7 +8280,7 @@ const App: React.FC = () => {
                     frontmatter={frontmatter}
                     annotations={viewerAnnotations}
                     onAddAnnotation={handleAddAnnotation}
-                    onSelectAnnotation={handleSelectAnnotation}
+                    onSelectAnnotation={handleSelectDocumentAnnotation}
                     selectedAnnotationId={selectedAnnotationId}
                     mode={effectiveEditorMode}
                     inputMethod={effectiveInputMethod}

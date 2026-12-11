@@ -76,6 +76,23 @@ The sidebar/panel resize handle exposes seams for hosts that want different edge
 
 Building your own tooltip and removing the built-in double-click reset are host-side concerns (override `onDoubleClick` where you render the handle).
 
+### Sidebar shell (`components/shell`, `sidebar-shell.css`)
+
+The Inbox's sidebar: the open and close spring, drag to resize (click the edge to collapse), the hover peek on a closed sidebar, and the sheet on a phone. Screen code only: no request, no Inbox store.
+
+```tsx
+import { SidebarShell, SidebarTrigger } from "@plannotator/ui/components/shell";
+import "@plannotator/ui/sidebar-shell.css"; // outside any cascade layer
+
+<SidebarShell navigation={<MyNav />}>
+  <main><SidebarTrigger />…</main>
+</SidebarShell>
+```
+
+- **Props.** `navigation` (drawn docked, in the peek and in the sheet) and `children` (the page beside it). Optional: `open` / `onOpenChange` (uncontrolled from `defaultOpen`, true, without them), `widthStorageKey` (the dragged width is saved under it through the `storageBackend` seam; none: nothing is remembered), `toggleShortcut` (a key toggled with ⌘/Ctrl, e.g. `"b"`; none by default, so the shell takes no key), `toggleNotice` (a dot on the trigger while closed), `className`.
+- **Parts.** `SidebarProvider`, `Sidebar`, `SidebarTrigger`, `useSidebar` for a host that lays it out itself; `CollapsibleEdge`, `ResizeHandle`, `useResizablePanel` for another resizable edge; `shellSpring` and `useShellProgress` for motion on the same spring.
+- **Styles.** The parts use the Inbox's `ib-sb-*`, `ib-peek*`, `ib-edge*` and `ib-handle*` classes. `sidebar-shell.css` is their bare structure on the theme's tokens (`--sidebar`, `--background`, `--foreground`, `--muted`, `--muted-foreground`, `--primary`, `--popover`, `--ring`), each with a fallback; your navigation brings its own look. It uses no Tailwind class, so it needs no `@source`. The Inbox does not load it: `inbox.css` draws the same classes in its skin, and `packages/inbox/shell/sidebar.tsx` passes the Inbox's ⌘B and width cookie.
+
 ### Page frame (`components/frame`, `frame.css`)
 
 The rail, edges, versions panel, reading line and phone sheets around a document, with host words, storage and colours passed in. See [`components/frame/README.md`](components/frame/README.md).
@@ -144,6 +161,27 @@ Hover cards beyond GitHub and GitLab, added for the Inbox's Linear cards (#3063)
 
 Requires `@plannotator/markdown-editor ^0.4.0` and `@plannotator/atomic-editor ^0.8.0` (which adds a `@codemirror/merge` peer — declared by this package). See HANDOFF.md § "Frozen markdown diff (0.28.0)".
 
+### Displayed context on HTML comments
+
+Pass `HtmlViewer` a `displayedContextAttributes` list to capture labels from the
+framed page's `<html>` element. For example, pass
+`[{ key: "state", attribute: "data-demo-state" }]` for a page that sets
+`<html data-demo-state="empty">`. The annotation includes
+`displayedContext: { entries: [{ key: "state", value: "empty" }] }`. The page
+updates the attribute when its state changes. Plannotator does not infer state.
+
+A selection or pin captures its labels when made, including each shift-clicked
+target. A reopened target draft keeps its original snapshot. A global comment
+captures when its composer opens, even when it restores kept words. Saving never
+waits for a snapshot. The same prop works on inline HTML, a `bridgeScriptUrl`
+asset, and a live frame. Omit the prop to keep capture off. The persistence
+helpers and the feedback export keep or print the field only when asked
+(`{ displayedContext: true }`, `includeDisplayedContext: true`).
+
+Labels are page-controlled descriptions, not proof of state. See [Displayed
+context through the host seam](HANDOFF.md#displayed-context-through-the-host-seam)
+for the host example, validation limits, and persistence rules.
+
 ### Raw-HTML annotation viewer (`HtmlViewer`)
 
 `components/html-viewer` is supported host surface as of 0.29.0: the overlay-projection annotation viewer for raw HTML (placed comment markers, pinpoint element anchors, shift-click multi-target comments). Its contract is **props plus the validated iframe message protocol** — not `configurePlannotatorUI()`, which only governs the backend surfaces around it. Drive the `annotations` prop (marker numbering derives from its array order); `readOnly` keeps markers painted and clickable while disabling all authoring. **0.29.0 also carries a breaking migration:** highlight.js is gone and `.hljs` selectors are inert — style code via the exported `pn-code` class (`CODE_BLOCK_CLASS` in `utils/codeHighlight`). See HANDOFF.md § "Raw-HTML annotation viewer + syntax-highlighting migration (0.29.0)" before upgrading from 0.28.0.
@@ -174,6 +212,40 @@ htmlEmbeds={{
 ```
 
 Absent → no pen, and the block is the frame it always was. With it, a pen at the end of the block's caption turns on the viewer's pinpoint over the page: the block frames the page again through `HtmlViewer` (`inline`, `frameUrl`, `sandbox={EMBED_SANDBOX}`), from `buildEmbedDocument(html, { closeHead: true })` (core; `closeHead` ends our `<head>` before the page so the bridge lands in it; absent → the document as before). That second document, and the viewer's chunk, load only once the pen is first turned on or the block has a comment to show. The host must serve it under `EMBED_RESPONSE_CSP` and nothing wider: never `'self'`, never `allow-same-origin`. A comment carries `Annotation.htmlBlockAnchor` (`@plannotator/core/html-block-anchor`: `{ v: 1, index, id, sourceLine }`) beside `htmlAnchor` / `elementContext`; a block draws only the comments made on its place and its source, and reports the rest unanchored. The text highlighter skips rows with `htmlBlockAnchor`. `utils/parser` exports `additionalTargetsExportBlock` beside `elementContextExportBlock` for a host that writes its own feedback entry.
+
+#### Self-contained HTML (`resourcePolicy`)
+
+Pass `resourcePolicy="self-contained"` to restrict resource loading in a single-file document. The exported `HtmlResourcePolicy` type is `"self-contained"`. With no option, the current sandbox, link guard, and server-marked `connect-src` policy are unchanged.
+
+```tsx
+import { HtmlViewer, type HtmlResourcePolicy } from "@plannotator/ui/components/html-viewer";
+
+const policy: HtmlResourcePolicy = "self-contained";
+// Keep the usual annotation state and callbacks in viewerProps.
+<HtmlViewer {...viewerProps} rawHtml={html} resourcePolicy={policy} />;
+```
+
+The viewer puts this host CSP before author markup, after a leading doctype when present:
+
+```text
+default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'
+```
+
+Inline scripts (including event handlers and eval-based libraries), inline styles, and embedded `data:` images and fonts work. Remote and sibling-file resources, nested frames, workers, and data requests are blocked; `blob:` images are blocked too. The viewer locks `window.__plannotatorLiveConfig` to `null` before author scripts, so the page cannot select live bridge mode. The iframe sandbox is exactly `allow-scripts`. Changing the policy remounts the iframe and reloads its document.
+
+Conflicting props throw during render; the viewer does not fall back to unrestricted rendering:
+
+| Prop | Rejected value |
+| --- | --- |
+| `src`, `liveSession`, `liveSandbox` | Any supplied value |
+| `bridgeScriptUrl` | Any supplied value; only the inline bridge is supported |
+| `frameUrl` | Any supplied value |
+| `hostNavigates` | `true` |
+| `sandbox` | Any supplied value other than `"allow-scripts"` |
+
+A stricter host page CSP is inherited and intersects this policy. If it forbids inline scripts, it blocks the inline bridge and annotation cannot start. The inline path has no ready timeout or failure banner. A host that aliases the bridge to the lite module has no inline bridge and gets the existing missing-bridge error.
+
+`base-uri 'none'` makes the browser ignore `<base href>`; link relaying still reports the raw `href`. **Navigation is not blocked.** A page can navigate its own frame with `location`, meta refresh, or a link the bridge does not catch, and that request can reach the network. This is not a no-network guarantee. The sandbox still blocks top-level navigation and popups. Author code shares the bridge's realm: this option does not prevent bridge tampering or forged annotation text.
 
 #### HTML annotation parity seams (0.32.0)
 
@@ -695,6 +767,12 @@ An agent writes `:::question` (pick one), `:::question-multi` (pick any) or `:::
 
 See HANDOFF.md § "Questions in documents (0.48.0, core 0.25.8)".
 
+**Compact card (optional, `Viewer` `questionCompact` / `QuestionBlock` `compact`; Plannotator passes none).** The prompt and two buttons: one answers with the recommended choice, as Accept recommended does, and one opens the full card.
+
+- It is drawn only for an open question that recommends exactly one choice, with no picture choices, no `Reversible: no`, no `Stakes:` and no note yet; every other question is the full card.
+- Once either button is pressed the full card stays open.
+- Set `accept` (for example `(pick) => <>Go with {pick}</>`) or show the pick through `renderQuestionBelowPrompt`: the compact card hides the choices, so the default "Accept recommended" does not say which choice it takes.
+
 **A host that keeps answers itself (ui 0.49.0, core 0.25.9).** All optional on `Viewer`; Plannotator passes none of them:
 
 - `questionAnswers` (Map or object keyed by the de-duplicated question key): the cards read answers from here instead of from `annotations`.
@@ -969,6 +1047,8 @@ npm install @plannotator/ui @plannotator/core
    ```
    Or provide your own fonts and set `--font-sans` / `--font-mono` to match.
    The same policy covers math: KaTeX's stylesheet + fonts are deliberately not in `styles.css` — if you render math, load `katex/dist/katex.min.css` yourself (import, CDN tag, or self-hosted copy; see HANDOFF.md "Math rendering").
+
+   **Using the styles in a host with its own look.** `styles.css` is a whole page's sheet: Tailwind's preflight resets every `button`, heading, list, link and `box-sizing` on the page, `body` takes the UI's font and background, and `ThemeProvider`'s classes on `<html>` set `--background`, `--primary` and the other tokens for the whole page, so a host with its own tokens changes colour. Import `@plannotator/ui/styles.scoped.css` instead and wrap the UI in `<div className="pn-ui">…</div>` (inside `ThemeProvider`). It is the same sheet with all of that kept to `.pn-ui`: the resets, the page rules (they land on `.pn-ui`; the portals below take only their font and colour) and the tokens. Utilities are unchanged and every other rule (print rules too) matches only inside it, so the UI looks exactly as with `styles.css`. The UI's own portals into `<body>` (its Base UI dialogs, tooltips and menus, the selection toolbar, the comment popover, the attach popover and image annotator, the pickers, the table toolbar, the image lightbox, the reference hover card, the code snippet preview) carry `data-pn-portal` and are styled too; your own Base UI portals are left alone. Not marked yet, so unstyled under this sheet: Settings, the announcement dialogs, the permission mode setup, the code file picker, the Vim overlays and the ResizeHandle tip. A part you portal elsewhere needs `pn-ui` on its container. Your own unlayered element rules (say `button { border-radius: 8px }`) beat every layered rule, so they reach into the UI: put them in a cascade layer or keep them off `.pn-ui`. `@keyframes` (`spin`, `pulse`) stay global; a host's same-named ones loaded earlier are replaced. Not yet covered: Mermaid's colours and native diagrams' fonts are read off `<html>`, which holds no UI tokens under this sheet. `ThemeProvider` still sets its classes on `<html>`; the light/dark switch works inside `.pn-ui`.
 4. Import components: `import { Viewer } from "@plannotator/ui/components/Viewer";`
 5. Build with a bundler that compiles TS/TSX (Vite + React 19 + Tailwind v4). The packages ship **source**, so your bundler compiles them — set `moduleResolution: "bundler"`, `allowImportingTsExtensions`, `jsx: "react-jsx"`.
 6. **If you render the Inbox thread parts** (`components/inbox-thread`):
@@ -986,7 +1066,7 @@ npm install @plannotator/ui @plannotator/core
 - `@plannotator/core` — pure utils + types, zero deps, browser-safe (CI enforces no `node:` imports). Published.
 - `@plannotator/ui` — React components/hooks + theme + `configure()`. Depends on an exact published `@plannotator/core` version. Published.
 - `@plannotator/shared`, `@plannotator/ai` — stay private to the monorepo; `shared` re-exports `core`'s modules via shims so Plannotator's internals are untouched.
-- Currently `@plannotator/ui` 0.71.2 (not yet published) depends exactly on `@plannotator/core` 0.25.41 (not yet published). The newest on npm are ui 0.71.1 on core 0.25.40, published 2026-12-04 from the v0.29.18 tag. ui 0.71.2 also depends exactly on `@plannotator/diagrams` 0.1.0 (on npm). Publish `core` 0.25.41 before `ui` 0.71.2: a ui published first fails to install with ETARGET. `core` is bumped only when something under `packages/core` changes, so `ui` can advance alone. Keep the published core version exact in `packages/ui/package.json`; do not use a `workspace:` protocol there, because a directly published manifest must remain installable outside this monorepo. Bun still links the matching local workspace during development. When both packages change, publish `core` first, then build and publish the UI tarball. `bun run check:sibling-deps @plannotator/ui` (from the repo root; it reads npm) fails while the pinned core isn't on npm. See HANDOFF.md "Publishing & versioning" for the verification command.
+- Currently `@plannotator/ui` 0.71.5 (not yet published) depends exactly on `@plannotator/core` 0.25.44 (not yet published). The newest on npm are ui 0.71.4 on core 0.25.43, published 2026-12-11. ui 0.71.5 also depends exactly on `@plannotator/diagrams` 0.1.0 (on npm). Publish `core` 0.25.44 before `ui` 0.71.5: a ui published first fails to install with ETARGET. `core` is bumped only when something under `packages/core` changes, so `ui` can advance alone. Keep the published core version exact in `packages/ui/package.json`; do not use a `workspace:` protocol there, because a directly published manifest must remain installable outside this monorepo. Bun still links the matching local workspace during development. When both packages change, publish `core` first, then build and publish the UI tarball. `bun run check:sibling-deps @plannotator/ui` (from the repo root; it reads npm) fails while the pinned core isn't on npm. See HANDOFF.md "Publishing & versioning" for the verification command.
 
 ## The one rule
 

@@ -31,10 +31,15 @@ import { join, resolve } from 'node:path';
 
 export const repoRoot = resolve(import.meta.dir, '..');
 
-/** Files that run on their own, one lane per entry, one process per file. */
+/**
+ * Files that run on their own, one lane per entry, one process per file.
+ * scripts/install.test.ts runs the real installers (PowerShell included) and
+ * takes about 4.5 min alone: dealt into a unit shard it pushed the slowest
+ * shard past the lane's time limit whenever a new test file moved it there.
+ */
 export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
   'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts'],
-  'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts'],
+  'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts'],
 };
 /**
  * Bun's --shard deals files out one by one, not by time, so the lanes differ
@@ -43,7 +48,12 @@ export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
  * slowest near 11 min.
  */
 export const UNIT_SHARDS = 5;
-export const DOM_SHARDS = 4;
+/**
+ * At 4 a full DOM run (about 49 min of tests on 2026-12-10) put the two slowest
+ * Inbox files (about 2.3 min each) in one lane whenever two new files moved
+ * them there, and that lane hit the 18 min stop; 5 keeps the slowest near 11 min.
+ */
+export const DOM_SHARDS = 5;
 export const DOM_LIST = 'tests/dom-test-list.txt';
 
 /**
@@ -59,8 +69,8 @@ export const LANE_TIME_LIMIT_MS = 18 * 60_000;
 /** After the run exits, how long its output may still arrive (a process a test left behind can hold the pipes open). */
 export const PIPE_GRACE_MS = 5_000;
 
-/** The line Bun prints before a file's results: `path/to/x.test.ts:`. */
-const FILE_HEADING = /^(?:\.\/)?([\w@+.\-/]+\.(?:test|spec)\.[cm]?[jt]sx?):\s*$/;
+/** The line Bun prints before a file's results: `path/to/x.test.ts:`, or `::group::path/to/x.test.ts:` on GitHub Actions. */
+const FILE_HEADING = /^(?:::group::|##\[group\])?(?:\.\/)?([\w@+.\-/]+\.(?:test|spec)\.[cm]?[jt]sx?):\s*$/;
 
 export interface WatchedRun {
   exitCode: number;
