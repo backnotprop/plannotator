@@ -88,7 +88,7 @@
 import "./project-env-load";
 // Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
-import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "@plannotator/shared/review-live";
+import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode, takeReviewLiveKey } from "@plannotator/shared/review-live";
 import { childEnv, GIT_REPO_ENV, isAskAiChild } from "@plannotator/shared/child-env";
 import {
   startPlannotatorServer as startPlannotatorServerUnguarded,
@@ -1980,6 +1980,7 @@ if (args[0] === "sessions") {
 
   // Start review server (even if empty - user can switch diff types in local mode)
   const liveSession = reviewLiveSessionOf(process.env);
+  const liveReviewKey = takeReviewLiveKey(process.env, !!reviewArgs.patchFile);
   // Who reads the decision, and whether they are gone (review-agent-watch.ts).
   // A review the Inbox opened from a live thread answers into that thread:
   // no agent to lose.
@@ -1992,7 +1993,7 @@ if (args[0] === "sessions") {
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     reviveAgent: t3Wake?.revive,
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
-    liveReviewKey: liveSession ? { key: liveSession.key, title: liveSession.title } : null,
+    liveReviewKey,
     rawPatch,
     gitRef,
     patchCwd: reviewArgs.patchFile ? process.env.PLANNOTATOR_CWD || process.cwd() : undefined,
