@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { reviewLiveKeyOf, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "./review-live";
+import { reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode, takeReviewLiveKey } from "./review-live";
 
 describe("who opened the review, as each host says it", () => {
   test("Claude Code's session tag names the session; anything else names none", () => {
@@ -18,9 +18,23 @@ describe("who opened the review, as each host says it", () => {
     expect(reviewLiveSessionOf({ PLANNOTATOR_REVIEW_LIVE_THREAD: "../x", PLANNOTATOR_REVIEW_LIVE_KEY: "k" })).toBeNull();
   });
 
-  test("a named key keeps a review's threads without a thread to answer into (a --patch-file review)", () => {
-    expect(reviewLiveKeyOf({ PLANNOTATOR_REVIEW_LIVE_KEY: "branch:users/me/fix" })).toEqual({ key: "branch:users/me/fix", title: "branch:users/me/fix" });
-    expect(reviewLiveKeyOf({ PLANNOTATOR_REVIEW_LIVE_KEY: " branch:x ", PLANNOTATOR_REVIEW_LIVE_TITLE: "Fix" })).toEqual({ key: "branch:x", title: "Fix" });
-    for (const key of [undefined, "", "  "]) expect(reviewLiveKeyOf({ PLANNOTATOR_REVIEW_LIVE_KEY: key })).toBeNull();
+  test("a --patch-file review takes a caller-named patch: key and leaves none behind", () => {
+    const env: Record<string, string | undefined> = { PLANNOTATOR_REVIEW_LIVE_KEY: " patch:users/me/fix ", PLANNOTATOR_REVIEW_LIVE_TITLE: "Fix" };
+    expect(takeReviewLiveKey(env, true)).toEqual({ key: "patch:users/me/fix", title: "Fix" });
+    expect(env).toEqual({});
+  });
+
+  test("a hand-set key is ignored outside a --patch-file review, or when it is not patch:<name>", () => {
+    for (const [key, patchFile] of [["patch:x", false], ["branch:main", true], ["pr:https://github.com/o/r/pull/1", true], ["patch:", true], ["patch: ", true], ["  ", true]] as const) {
+      const env: Record<string, string | undefined> = { PLANNOTATOR_REVIEW_LIVE_KEY: key };
+      expect(takeReviewLiveKey(env, patchFile)).toBeNull();
+      expect(env).toEqual({});
+    }
+  });
+
+  test("an Inbox-reopened review keeps its key and its environment", () => {
+    const env: Record<string, string | undefined> = { PLANNOTATOR_REVIEW_LIVE_THREAD: "msg_01ABC", PLANNOTATOR_REVIEW_LIVE_KEY: "pr:https://github.com/o/r/pull/1", PLANNOTATOR_REVIEW_LIVE_TITLE: "Fix" };
+    expect(takeReviewLiveKey(env, false)).toEqual({ key: "pr:https://github.com/o/r/pull/1", title: "Fix" });
+    expect(env.PLANNOTATOR_REVIEW_LIVE_KEY).toBe("pr:https://github.com/o/r/pull/1");
   });
 });

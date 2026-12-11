@@ -133,16 +133,6 @@ export interface ReviewLiveSession {
   title: string;
 }
 
-/**
- * The key a review keeps its threads on when the caller names one: an Inbox reopen, or a review with no branch or
- * pull request of its own (a `--patch-file` diff from a VCS without a Plannotator provider). Wins over the detected one.
- */
-export function reviewLiveKeyOf(env: Record<string, string | undefined>): { key: string; title: string } | null {
-  const key = env.PLANNOTATOR_REVIEW_LIVE_KEY?.trim();
-  if (!key) return null;
-  return { key, title: env.PLANNOTATOR_REVIEW_LIVE_TITLE || key };
-}
-
 export function reviewLiveSessionOf(env: Record<string, string | undefined>): ReviewLiveSession | null {
   const thread = env.PLANNOTATOR_REVIEW_LIVE_THREAD;
   const key = env.PLANNOTATOR_REVIEW_LIVE_KEY;
@@ -170,4 +160,21 @@ export async function postReviewLiveDecision(dataDir: string, session: ReviewLiv
   } catch {
     return false;
   }
+}
+
+/**
+ * The key a review keeps its threads on, taken from the environment: an Inbox reopen's own key, or for a `--patch-file`
+ * review (no branch or pull request of its own) a caller-named `patch:<name>`. Other prefixes are the Inbox's (`pr:` is
+ * reopened as a URL, `branch:` is a real branch review's thread), so a hand-set one is ignored. Outside an Inbox reopen
+ * both variables are removed from `env`, so an agent or review started from this one never inherits the key.
+ */
+export function takeReviewLiveKey(env: Record<string, string | undefined>, patchFile: boolean): { key: string; title: string } | null {
+  const session = reviewLiveSessionOf(env);
+  if (session) return { key: session.key, title: session.title };
+  const key = env.PLANNOTATOR_REVIEW_LIVE_KEY?.trim();
+  const title = env.PLANNOTATOR_REVIEW_LIVE_TITLE?.trim();
+  delete env.PLANNOTATOR_REVIEW_LIVE_KEY;
+  delete env.PLANNOTATOR_REVIEW_LIVE_TITLE;
+  if (!patchFile || !key || !/^patch:\S/.test(key)) return null;
+  return { key, title: title || key };
 }
