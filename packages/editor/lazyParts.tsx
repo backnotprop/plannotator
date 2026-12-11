@@ -7,7 +7,7 @@
  * the plan diff, the goal setup surface, the Settings and Export dialogs and
  * the Ask AI panel were most of a 1.4 MB compressed entry script. Only the
  * portal's build uses this module: its `plannotator-lazy-parts` plugin
- * (apps/portal/vite.config.ts) points the plan page's imports of those parts
+ * (apps/portal/lazyImports.ts) points the plan page's imports of those parts
  * here. Every other app imports them with the page, unchanged.
  *
  * Each part keeps its name and props, and the page draws it exactly where it
@@ -20,7 +20,7 @@
  */
 import React, { lazy } from 'react';
 import { createPortal } from 'react-dom';
-import { floatingNotice, inlineNotice, lazyPart } from '@plannotator/ui/components/lazyPart';
+import { floatingNotice, inlineNotice, lazyPart, type Misfits, type StandsIn } from '@plannotator/ui/components/lazyPart';
 
 type MarkdownEditorModule = typeof import('@plannotator/ui/components/MarkdownEditor');
 type MarkdownEditorProps = React.ComponentProps<MarkdownEditorModule['MarkdownEditor']>;
@@ -107,3 +107,34 @@ export function ExportModal(props: ExportModalProps & { isOpen: boolean }) {
   if (props.isOpen && !wanted) setWanted(true);
   return wanted ? <ExportModalChunk {...props} /> : null;
 }
+
+/**
+ * Type-only (erased from the bundle): each part the plan page and its header
+ * take from the real modules, checked against this module. It fails to
+ * compile when a real component takes props a part here does not accept, or
+ * a part is missing here; tests/portal-lazy-parts.test.ts checks the names
+ * the importers take today.
+ */
+export type EditorPartsFit = StandsIn<
+  Misfits<
+    typeof import('./lazyParts'),
+    typeof import('@plannotator/ui/components/MarkdownEditor') &
+      typeof import('./components/AnnotateAgentTerminalPanel') &
+      typeof import('@plannotator/ui/components/html-viewer') &
+      typeof import('@plannotator/ui/components/goal-setup/GoalSetupSurface') &
+      typeof import('@plannotator/ui/components/plan-diff/PlanDiffViewer') &
+      typeof import('@plannotator/ui/components/ai/DocumentAIChatPanel') &
+      typeof import('@plannotator/ui/components/CodeFilePopout') &
+      typeof import('@plannotator/ui/components/Settings') &
+      typeof import('@plannotator/ui/components/ExportModal'),
+    | 'MarkdownEditor'
+    | 'AnnotateAgentTerminalPanel'
+    | 'HtmlViewer'
+    | 'GoalSetupSurface'
+    | 'PlanDiffViewer'
+    | 'DocumentAIChatPanel'
+    | 'CodeFilePopout'
+    | 'Settings'
+    | 'ExportModal'
+  >
+>;

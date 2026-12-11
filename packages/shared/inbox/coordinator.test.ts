@@ -26,20 +26,23 @@ describe("a chat", () => {
   const root = { id: "msg_a", thread_id: "msg_a", started_by_person: true as const, launch: { id: "lch_1" } };
 
   test("is a root on this computer the person started with a launched agent", () => {
-    expect(chatRefusal(root)).toBeNull();
+    expect(chatRefusal(root, true)).toBeNull();
+  });
+
+  test("a thread the person started to a running session, and an agent's own thread, with their agent: a chat", () => {
+    expect(chatRefusal({ ...root, launch: undefined }, true)).toBeNull();
+    expect(chatRefusal({ id: "msg_a", thread_id: "msg_a" }, true)).toBeNull();
   });
 
   test("not on this computer, or not a thread's root: thread_not_found", () => {
-    expect(chatRefusal(null)?.code).toBe("thread_not_found");
-    expect(chatRefusal({ ...root, id: "msg_b" })?.code).toBe("thread_not_found");
+    expect(chatRefusal(null, true)?.code).toBe("thread_not_found");
+    expect(chatRefusal({ ...root, id: "msg_b" }, true)?.code).toBe("thread_not_found");
   });
 
-  test("an agent's thread, one with no launch, a routine's run, a ghost thread: not_a_chat", () => {
-    expect(chatRefusal({ id: "msg_a", thread_id: "msg_a" })?.code).toBe("not_a_chat");
-    expect(chatRefusal({ ...root, started_by_person: undefined })?.code).toBe("not_a_chat");
-    expect(chatRefusal({ ...root, launch: undefined })?.code).toBe("not_a_chat");
-    expect(chatRefusal({ ...root, scheduled_run: { run: 1 } })?.code).toBe("not_a_chat");
-    expect(chatRefusal({ ...root, ghost_of: "msg_x" })?.code).toBe("not_a_chat");
+  test("no agent in it, a routine's run, a ghost thread: not_a_chat, each saying why", () => {
+    expect(chatRefusal({ id: "msg_a", thread_id: "msg_a" }, false)).toMatchObject({ code: "not_a_chat", message: "Only a thread with an agent in it can be one." });
+    expect(chatRefusal({ ...root, scheduled_run: { run: 1 } }, true)).toMatchObject({ code: "not_a_chat", message: "A routine's run or a Swarm copy of a thread can't be one." });
+    expect(chatRefusal({ ...root, ghost_of: "msg_x" }, true)?.code).toBe("not_a_chat");
   });
 });
 
@@ -57,6 +60,15 @@ describe("one coordinator per thread", () => {
     expect(addRefusal(two, "coo_2", "t_live")).toMatchObject({ code: "thread_held", coordinator_id: "coo_1" });
     for (const free of ["t_done", "t_gone", "t_old"]) expect(addRefusal(two, "coo_2", free)).toBeNull();
     expect(coordinatorHolding(two, "t_old")).toBeNull();
+  });
+
+  test("a session that is a live coordinator's agent is no second one's: its other thread is refused as held; another session's, or an ended one's, is free", () => {
+    const agents: Record<string, string> = { chat_1: "ses_one", chat_old: "ses_old" };
+    const of = (c: { thread_id: string }) => agents[c.thread_id];
+    expect(makeRefusal(all, "t_new", { session: "ses_one", of })).toMatchObject({ code: "thread_held", coordinator_id: "coo_1" });
+    expect(makeRefusal(all, "t_new", { session: "ses_two", of })).toBeNull();
+    expect(makeRefusal(all, "t_new", { session: "ses_old", of })).toBeNull();
+    expect(makeRefusal(all, "t_new", { session: null, of })).toBeNull();
   });
 
   test("a live chat is never held; its own coordinator may hold a thread again; an ended or unknown coordinator holds nothing", () => {
