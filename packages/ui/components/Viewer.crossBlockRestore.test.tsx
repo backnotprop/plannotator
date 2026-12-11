@@ -16,6 +16,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import React from 'react';
 import { act } from 'react';
+import { applyHighlight } from '../utils/codeHighlight';
 import { createRoot, type Root } from 'react-dom/client';
 import { AnnotationType, type Annotation } from '../types';
 import { parseMarkdownToBlocks } from '../utils/parser';
@@ -44,6 +45,10 @@ const MARKDOWN = [
   '```ts',
   'const hotel = 1;',
   '```',
+  '',
+  '```ts',
+  'const india = 2;',
+  '```',
 ].join('\n');
 
 /** What every real browser puts between two block elements in a selection
@@ -53,23 +58,27 @@ const BLOCK_BREAK = '\n\n';
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
+/** Render again with the host listing `annotations`, as an app lists what it restored. */
+let listAnnotations: (annotations: Annotation[]) => void = () => {};
 
 interface ViewerHandle {
   applySharedAnnotations: (annotations: Annotation[]) => void;
+  removeHighlight: (id: string) => void;
 }
 
 async function mount(): Promise<React.RefObject<ViewerHandle | null>> {
   host = document.createElement('div');
   document.body.appendChild(host);
   const ref = React.createRef<ViewerHandle>();
+  const blocks = parseMarkdownToBlocks(MARKDOWN);
   await act(async () => {
     root = createRoot(host!);
-    root.render(
+    listAnnotations = (annotations) => root!.render(
       <Viewer
         ref={ref as never}
-        blocks={parseMarkdownToBlocks(MARKDOWN)}
+        blocks={blocks}
         markdown={MARKDOWN}
-        annotations={[]}
+        annotations={annotations}
         onAddAnnotation={() => {}}
         onSelectAnnotation={() => {}}
         selectedAnnotationId={null}
@@ -78,6 +87,7 @@ async function mount(): Promise<React.RefObject<ViewerHandle | null>> {
         disableCodePathValidation
       />,
     );
+    listAnnotations([]);
   });
   return ref;
 }
@@ -269,6 +279,62 @@ describe('Viewer restore of a selection spanning two blocks', () => {
     const draft = crossBlockDraft('annDrift', first, second);
     draft.originalText = draft.originalText.replace('beta', 'gamma');
     await act(async () => { ref.current!.applySharedAnnotations([draft]); });
+
+    expect(paintedText(draft.id)).toBe('');
+  });
+});
+
+/** What the syntax colours arriving (or a palette change) do to a fence: replace its contents. */
+const swap = (code: HTMLElement) =>
+  act(() => { applyHighlight(code, code.textContent ?? '', undefined, ''); });
+
+/** Restore `draft` and have the host list it, as a share or draft restore does. */
+async function restoreListed(ref: React.RefObject<ViewerHandle | null>, draft: Annotation): Promise<void> {
+  await act(async () => {
+    listAnnotations([draft]);
+    ref.current!.applySharedAnnotations([draft]);
+  });
+}
+
+describe('a highlight crossing into code survives the fence being recoloured', () => {
+  test.skipIf(!hasDom)('paragraph into a fence, restored before the colours arrive', async () => {
+    const ref = await mount();
+    const paragraph = elementWith('p', 'golf');
+    const code = elementWith('code', 'hotel');
+    const draft = crossBlockDraft('annSwapCode', paragraph, code);
+    await restoreListed(ref, draft);
+    await swap(code);
+
+    expect(paintedText(draft.id)).toBe('Paragraph golf introduces the snippet.const hotel = 1;');
+    expect(code.querySelector(`[data-highlight-id="${draft.id}"]`)?.classList.contains('comment')).toBe(true);
+  });
+
+  test.skipIf(!hasDom)('across two fences, each repainted on its own swap', async () => {
+    const ref = await mount();
+    const hotel = elementWith('code', 'hotel');
+    const india = elementWith('code', 'india');
+    const draft = crossBlockDraft('annSwapFences', hotel, india);
+    await restoreListed(ref, draft);
+    await swap(hotel);
+    await swap(india);
+
+    expect(paintedText(draft.id)).toBe('const hotel = 1;const india = 2;');
+    expect(hotel.querySelector('mark')).not.toBeNull();
+    expect(india.querySelector('mark')).not.toBeNull();
+  });
+
+  test.skipIf(!hasDom)('a removed comment is not painted back by a later swap', async () => {
+    const ref = await mount();
+    const paragraph = elementWith('p', 'golf');
+    const code = elementWith('code', 'hotel');
+    const draft = crossBlockDraft('annSwapGone', paragraph, code);
+    await restoreListed(ref, draft);
+    await swap(code);
+    expect(code.querySelector('mark')).not.toBeNull();
+
+    // The host still lists it for a tick after the removal.
+    await act(async () => { ref.current!.removeHighlight(draft.id); });
+    await swap(code);
 
     expect(paintedText(draft.id)).toBe('');
   });
