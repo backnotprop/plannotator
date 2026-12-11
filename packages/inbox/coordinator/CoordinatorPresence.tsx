@@ -19,7 +19,7 @@ import { Icon } from '../icons';
 import { shortTime } from '../format';
 import { AgentMark } from '../agents/AgentMark';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
-import { StillFace, useChatAgent } from './CoordinatorStillFace';
+import { chatAgentHost, StillFace, useChatAgent } from './CoordinatorStillFace';
 import { presenceGreeting, presenceStateWords } from './presenceWords';
 import { useMinuteClock, type CoordinatorLines } from './useCoordinatorLines';
 import { summaryLinesShown } from '../../shared/inbox/coordinator-cleared';
@@ -105,7 +105,7 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone 
   const shown = summaryLinesShown(coordinator.summary, coordinator.cleared);
   // Every line cleared: the block is the face, the name and the greeting, without "Since you were last here".
   const summary = shown.length ? coordinator.summary : null;
-  const host = thread.messages[0]?.launch?.agent ?? null;
+  const host = chatAgentHost(coordinator, thread.messages[0]);
   return (
     <section className="ib-co-pres" aria-label={name} data-coordinator-since="" data-co-presence="" ref={block}>
       <CoordinatorFace chat={chat} host={host} name={name} size={48} checking={checkingNow(coordinator, now)} status="said" />
@@ -145,7 +145,7 @@ export function CoordinatorHead({ coordinator, thread }: { coordinator: InboxCoo
   const name = coordinatorName(coordinator, thread);
   return (
     <div className="ib-co-head" data-co-head="" data-fit-subject="">
-      <CoordinatorFace chat={coordinator.thread_id} host={thread.messages[0]?.launch?.agent ?? null} name={name} size={30} checking={checkingNow(coordinator, now)} status="unsaid" />
+      <CoordinatorFace chat={coordinator.thread_id} host={chatAgentHost(coordinator, thread.messages[0])} name={name} size={30} checking={checkingNow(coordinator, now)} status="unsaid" />
       <span className="ib-co-head-name" dir="auto">
         {name}
       </span>

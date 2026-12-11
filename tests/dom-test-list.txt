@@ -97,6 +97,7 @@ packages/ui/utils/peleSankeyHeader.test.ts
 packages/ui/components/DiagramBlock.copySource.test.tsx
 packages/ui/components/Viewer.askAISelectionLine.test.tsx
 packages/ui/components/Viewer.codeDocumentRepeatedLine.test.tsx
+packages/ui/components/Viewer.pendingSelectionHighlightSwap.test.tsx
 packages/ui/components/Viewer.textComments.test.tsx
 packages/ui/components/ImageLightbox.test.tsx
 packages/ui/components/ImageLightbox.single.test.tsx
@@ -957,6 +958,7 @@ packages/inbox/pulls/riskWaitingDialog.test.tsx
 packages/inbox/pulls/riskBarsCard.test.tsx
 packages/inbox/pulls/riskBarsHead.test.tsx
 packages/inbox/guide/pullChangesTreeRisk.test.tsx
+packages/inbox/guide/pullChangesTreeSamePath.test.tsx
 packages/review-editor/components/hostLineMarks.test.ts
 packages/inbox/pulls/pullReviewGlobalComments.test.tsx
 packages/inbox/pulls/pullReviewKept.test.tsx

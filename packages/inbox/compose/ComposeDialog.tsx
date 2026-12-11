@@ -790,7 +790,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError(anyLive || canStart ? 'Nothing sent: choose a live agent first.' : box ? 'Nothing sent: no live agent is chosen.' : NOTHING_SENT_NO_AGENT);
       return;
     }
-    if (co.refusal(start)) return void setError(co.refusal(start)); // New coordinator: a To that cannot be one, in the rules' words.
+    if (co.refusal(start ? start.machine : (targetOn ?? null), start ? null : target?.session)) return void setError(co.refusal(start ? start.machine : (targetOn ?? null), start ? null : target?.session)); // New coordinator: a To on another computer, or another coordinator's agent, in the rules' words.
     if (box && reviewKind === 'pr' && !boxPull && !linkOnly) {
       setError('Nothing sent: choose a pull request first.');
       return;

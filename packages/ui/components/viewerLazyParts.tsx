@@ -7,14 +7,14 @@
  * A document opened from a share link paints without them.
  *
  * Only the portal's build uses this module: its `plannotator-lazy-parts`
- * plugin (apps/portal/vite.config.ts) points the Viewer's and the plan page's
+ * plugin (apps/portal/lazyImports.ts) points the Viewer's and the plan page's
  * imports of those parts here. Every other app imports them with the Viewer,
  * unchanged. Each name the Viewer or the plan page takes from those modules is
  * exported here too.
  */
 import React, { lazy, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { floatingNotice, lazyPart } from './lazyPart';
+import { floatingNotice, lazyPart, type Misfits, type StandsIn } from './lazyPart';
 import { LazyBlockBoundary } from './LazyBlockBoundary';
 import { commentBoxDrafts } from '../utils/commentDraftStore';
 
@@ -110,3 +110,22 @@ export const OpenInAppButton = lazyPart(
   (notice) => notice,
 );
 export const TablePopout = lazyPart(lazy(async () => ({ default: (await import('./blocks/TablePopout')).TablePopout })));
+
+/**
+ * Type-only (erased from the bundle): each name the Viewer, the plan page and
+ * DocBadges take from the real modules, checked against this module. It fails
+ * to compile when a real component takes props a part here does not accept,
+ * or a name is missing here; tests/portal-lazy-parts.test.ts checks the names
+ * the importers take today.
+ */
+export type ViewerPartsFit = StandsIn<
+  Misfits<
+    typeof import('./viewerLazyParts'),
+    typeof import('./CommentPopover') &
+      typeof import('./ImageLightbox') &
+      typeof import('./VimModeOverlay') &
+      typeof import('./OpenInAppButton') &
+      typeof import('./blocks/TablePopout'),
+    'CommentPopover' | 'hasCommentDraft' | 'ImageLightbox' | 'collectDocumentImages' | 'VimModeOverlay' | 'OpenInAppButton' | 'TablePopout'
+  >
+>;
