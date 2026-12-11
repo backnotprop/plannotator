@@ -100,11 +100,18 @@ function mount(start: PaneSet) {
 
 const twoPanes = () => focusPane(split(singlePane('thr_a'), 'main', { id: 'p2', thread: 'thr_b' }, 'right'), 'main');
 const missing = () => new InboxApiError(404, 'thread_not_found', 'Not found');
-const collect = async () => {
-  for (let i = 0; i < 4; i += 1) {
+const went = new Set<string>();
+const finalized = new FinalizationRegistry<string>((name) => void went.add(name));
+/**
+ * Full collections until what was registered as `name` is gone (ten at most). Bun's collector also scans the stack
+ * conservatively, so a stale slot can keep the thread one more round: each round runs after a turn of the event loop.
+ */
+const collected = async (name: string) => {
+  for (let i = 0; i < 10 && !went.has(name); i += 1) {
     Bun.gc(true);
-    await Promise.resolve();
+    await new Promise((done) => setImmediate(done));
   }
+  return went.has(name);
 };
 
 describe.skipIf(!hasDom)('each pane opens its thread', () => {
@@ -144,18 +151,17 @@ describe.skipIf(!hasDom)('each pane opens its thread', () => {
   test('a pane closed after its thread landed keeps nothing of it', async () => {
     const w = mount(twoPanes());
     await w.land(() => w.take('thr_b').answer(threadOf('thr_b', [2])));
-    const kept = new WeakRef(w.reads().readOf('thr_b').loaded!);
+    finalized.register(w.reads().readOf('thr_b').loaded!, 'closed');
     w.draw(open(twoPanes(), null, 'p2'));
     w.client.clear();
-    await collect();
-    expect(kept.deref()).toBeUndefined();
+    expect(await collected('closed')).toBe(true);
   });
 
   test('removed panes give up their reads and keep nothing of their threads', async () => {
     const three = split(twoPanes(), 'p2', { id: 'p3', thread: 'thr_c' }, 'right');
     const w = mount(three);
     await w.land(() => w.take('thr_b').answer(threadOf('thr_b', [2])));
-    const kept = new WeakRef(w.reads().readOf('thr_b').loaded!);
+    finalized.register(w.reads().readOf('thr_b').loaded!, 'removed');
     const c = w.take('thr_c');
     w.draw(close(close(three, 'p3'), 'p2'));
     expect(c.signal?.aborted).toBe(true);
@@ -163,8 +169,7 @@ describe.skipIf(!hasDom)('each pane opens its thread', () => {
     expect(w.reads().view('p3')).toBe(NO_OPEN);
     // The cache is the window's; what is asked here is that the pane let go of its copy.
     w.client.clear();
-    await collect();
-    expect(kept.deref()).toBeUndefined();
+    expect(await collected('removed')).toBe(true);
   });
 
   test('the window going away gives up its reads, and none lands after', async () => {
