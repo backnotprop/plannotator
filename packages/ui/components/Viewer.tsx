@@ -368,6 +368,10 @@ export interface ViewerProps {
    * callers that don't measure plan-area width.
    */
   actionsLabelMode?: ActionsLabelMode;
+  /** Opt-in: leave out the Global comment and Copy buttons, for a host that
+   *  offers its own (`ViewerHandle.openGlobalComment` / `copyDocument` still
+   *  work). Nothing else changes. Absent → unchanged. */
+  hideDocumentActions?: boolean;
   archiveInfo?: { status: 'approved' | 'denied' | 'unknown'; timestamp: string; title: string } | null;
   /** Source attribution for HTML/URL annotations (e.g. URL or filename) */
   sourceInfo?: string;
@@ -1066,6 +1070,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onRestoreReport,
   copyLabel,
   actionsLabelMode = 'full',
+  hideDocumentActions = false,
   archiveInfo,
   sourceInfo,
   openInAppPath,
@@ -1969,7 +1974,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         />
       )}
 
-      {!authoringOff && (
+      {!authoringOff && !hideDocumentActions && (
         <button
           ref={globalCommentButtonRef}
           onClick={() => {
@@ -1994,7 +1999,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         </button>
       )}
 
-      <button
+      {!hideDocumentActions && <button
         onClick={handleCopyPlan}
         className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground bg-muted/50 hover:bg-muted rounded-md transition-colors"
         title={copied ? 'Copied!' : copyLabel || (linkedDocInfo ? 'Copy file' : 'Copy plan')}
@@ -2015,9 +2020,11 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             {actionsLabelMode === 'short' && <span>Copy</span>}
           </>
         )}
-      </button>
+      </button>}
     </>
   );
+  // With the two buttons hidden, an empty actions lane is not drawn at all.
+  const actionsLaneEmpty = hideDocumentActions && !messagePickerInfo && (authoringOff || !onAddGlobalAttachment || !onRemoveGlobalAttachment);
 
   // --- Comments on part of an image (#2100) ---------------------------------
   const regionHost = useMemo<LightboxRegionComments | undefined>(() => {
@@ -2267,7 +2274,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
           <>
             {badgeClearance > 0 && <div data-print-hide style={{ height: badgeClearance }} aria-hidden="true" />}
             {stickyActions && <div ref={stickySentinelRef} className="h-0 w-0 float-right" aria-hidden="true" />}
-            {answerOnly || hostComposes ? null : stickyActions ? (
+            {answerOnly || hostComposes || actionsLaneEmpty ? null : stickyActions ? (
               <StickyActionsLane className={`flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${isStuck ? 'bg-card/95 backdrop-blur-sm shadow-sm' : ''} ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
                 {documentActions}
               </StickyActionsLane>
