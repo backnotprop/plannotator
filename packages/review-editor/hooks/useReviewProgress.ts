@@ -11,50 +11,16 @@ interface ProgressData {
 
 type ProgressStatus = 'loading' | 'ready' | 'unsupported' | 'error';
 
-type ProgressChange = { path: string; viewed: boolean; fingerprint: string };
-type ProgressEdit = { viewed: boolean };
-
 const PROGRESS_TIMEOUT_MS = 5000;
 /** The server refuses more than 5000 changes per POST; stay well under it. */
 const MAX_CHANGES_PER_REQUEST = 1000;
-/** Browsers cap the bodies of ALL keepalive requests a page has in flight at
- * 64 KiB together, and Chromium refuses a request past it before sending it
- * (#4863). Only the flush on page hide uses keepalive, and its requests stay
- * within this share of the cap, leaving room for the page's other keepalive
- * requests (the annotation draft saves on the same events). */
-const KEEPALIVE_BUDGET_BYTES = 32 * 1024;
-
+/** keepalive lets a save already sent survive the tab closing, but browsers
+ * cap the bodies of all keepalive requests a page has in flight at 64 KiB
+ * together, and Chromium refuses a larger one before sending it (#4863). Only
+ * a body this small goes with keepalive; this hook sends one request at a
+ * time, and half the cap leaves room for the page's other keepalive users. */
+const KEEPALIVE_MAX_BYTES = 32 * 1024;
 const encoder = new TextEncoder();
-/** UTF-8 bytes, which is what the cap counts: a non-ASCII path is longer in
- * bytes than in characters. */
-const byteLength = (text: string) => encoder.encode(text).byteLength;
-
-function changesFor(data: ProgressData, edits: Map<string, ProgressEdit>): ProgressChange[] {
-  return [...edits].flatMap(([path, { viewed }]) =>
-    Object.hasOwn(data.fingerprints, path) ? [{ path, viewed, fingerprint: data.fingerprints[path] }] : []);
-}
-
-/** Split changes into request bodies of at most `maxBytes` UTF-8 bytes. A
- * change too large for any such body on its own is left out. */
-function bodiesWithin(key: string, changes: ProgressChange[], maxBytes: number) {
-  const empty = byteLength(JSON.stringify({ key, changes: [] }));
-  const chunks: ProgressChange[][] = [];
-  let chunk: ProgressChange[] = [];
-  let size = empty;
-  for (const change of changes) {
-    const bytes = byteLength(JSON.stringify(change));
-    if (empty + bytes > maxBytes) continue;
-    const added = chunk.length ? bytes + 1 : bytes;
-    if (size + added > maxBytes) {
-      chunks.push(chunk);
-      chunk = [];
-      size = empty + bytes;
-    } else size += added;
-    chunk.push(change);
-  }
-  if (chunk.length) chunks.push(chunk);
-  return chunks.map(chunk => ({ chunk, body: JSON.stringify({ key, changes: chunk }) }));
-}
 
 /** Persist explicit mutations, never hydrated state. Requests are serialized so
  * a quick check/uncheck cannot arrive in reverse order. Each captures its own
@@ -93,97 +59,41 @@ export function useReviewProgress({
   }, []);
   const recovered = useCallback(() => { warned.current = false; }, []);
 
-  /** One POST. An edit leaves `pending` only once saved (or refused as
-   * invalid), and only if no later edit of the same file replaced it. */
-  const post = useCallback(async (
-    target: typeof snapshot, chunk: ProgressChange[], edits: Map<string, ProgressEdit>,
-    body: string, keepalive: boolean,
-  ) => {
-    const settle = () => {
-      for (const { path } of chunk) {
-        if (target.pending.get(path) === edits.get(path)) target.pending.delete(path);
-      }
-    };
-    const response = await fetch(`/api/review-progress?snapshot=${encodeURIComponent(target.id!)}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive,
-      signal: AbortSignal.timeout(PROGRESS_TIMEOUT_MS),
-    });
-    if (response.status === 400) {
-      // The server rejected the update itself (not a transient failure):
-      // retrying the same edits could never succeed, so drop them.
-      settle();
-      throw new Error('Progress update rejected');
-    }
-    if (!response.ok) throw new Error('Progress save failed');
-    settle();
-    recovered();
-  }, [recovered]);
-
-  // Saves while the page is open go without keepalive: its 64 KiB cap would
-  // refuse a large "mark all viewed" outright, and the page is staying anyway.
   const save = useCallback((target: typeof snapshot, pending: typeof snapshot.pending) => {
     const data = target.data;
     if (!target.id || !data?.available) return;
     const edits = new Map(pending);
-    const changes = changesFor(data, edits);
+    const changes = [...edits].flatMap(([path, { viewed }]) =>
+      Object.hasOwn(data.fingerprints, path) ? [{ path, viewed, fingerprint: data.fingerprints[path] }] : []);
+    if (!changes.length) return;
+    const url = `/api/review-progress?snapshot=${encodeURIComponent(target.id)}`;
     for (let start = 0; start < changes.length; start += MAX_CHANGES_PER_REQUEST) {
       const chunk = changes.slice(start, start + MAX_CHANGES_PER_REQUEST);
       const body = JSON.stringify({ key: data.key, changes: chunk });
-      writes.current = writes.current
-        .then(() => post(target, chunk, edits, body, false))
-        .catch(warn);
-    }
-  }, [post, warn]);
-
-  // Bytes of this hook's keepalive bodies still in flight, and the edits they
-  // carry, so a second hide event (visibilitychange, then pagehide) neither
-  // sends them twice nor pushes the total past the budget.
-  const keepaliveBytes = useRef(0);
-  const inKeepalive = useRef(new WeakSet<ProgressEdit>());
-
-  /** The page is being hidden and may be closing: the queued saves would be
-   * cancelled with it, so send what is still unsaved now, with keepalive,
-   * straight away and within the budget. What does not fit is queued as an
-   * ordinary save, which completes if the page was only hidden. A keepalive
-   * request that fails is sent again without keepalive. */
-  const flushOnHide = useCallback(() => {
-    const target = active.current;
-    const data = target.data;
-    if (!target.id || !data?.available || !target.pending.size) return;
-    const edits = new Map([...target.pending].filter(([, edit]) => !inKeepalive.current.has(edit)));
-    const leftover = new Map(edits);
-    for (const { chunk, body } of bodiesWithin(data.key, changesFor(data, edits), KEEPALIVE_BUDGET_BYTES)) {
-      const bytes = byteLength(body);
-      if (keepaliveBytes.current + bytes > KEEPALIVE_BUDGET_BYTES) break;
-      keepaliveBytes.current += bytes;
-      const sent = chunk.map(({ path }) => edits.get(path)!);
-      for (const { path } of chunk) leftover.delete(path);
-      for (const edit of sent) inKeepalive.current.add(edit);
-      post(target, chunk, edits, body, true)
-        .catch(() => {
-          const unsaved = new Map(chunk.flatMap(({ path }) =>
-            target.pending.get(path) === edits.get(path) ? [[path, edits.get(path)!] as const] : []));
-          save(target, unsaved);
-        })
-        .finally(() => {
-          keepaliveBytes.current -= bytes;
-          for (const edit of sent) inKeepalive.current.delete(edit);
+      // UTF-8 bytes, which the cap counts: paths can be non-ASCII.
+      const keepalive = encoder.encode(body).byteLength <= KEEPALIVE_MAX_BYTES;
+      const settle = () => {
+        for (const { path } of chunk) {
+          if (target.pending.get(path) === edits.get(path)) target.pending.delete(path);
+        }
+      };
+      writes.current = writes.current.then(async () => {
+        const response = await fetch(url, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive,
+          signal: AbortSignal.timeout(PROGRESS_TIMEOUT_MS),
         });
+        if (response.status === 400) {
+          // The server rejected the update itself (not a transient failure):
+          // retrying the same edits could never succeed, so drop them.
+          settle();
+          throw new Error('Progress update rejected');
+        }
+        if (!response.ok) throw new Error('Progress save failed');
+        settle();
+        recovered();
+      }).catch(warn);
     }
-    save(target, leftover);
-  }, [post, save]);
-
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flushOnHide();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', flushOnHide);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', flushOnHide);
-    };
-  }, [flushOnHide]);
+  }, [warn, recovered]);
 
   const load = useCallback((target: typeof snapshot) => {
     if (!target.id) return;

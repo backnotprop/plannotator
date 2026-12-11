@@ -272,63 +272,44 @@ describe.if(hasDom)('durable review progress binding', () => {
     const hex = (i: number) => i.toString(16).padStart(64, '0');
 
     /** A fetch that behaves like the browser and a server that records what
-     * it saved. `hold` keeps matching POSTs in flight until `release()`. */
-    function browser(paths: string[], options: { hold?: (keepalive: boolean) => boolean; fail?: (keepalive: boolean, n: number) => boolean } = {}) {
-      if (!(globalThis.fetch as { emulated?: boolean }).emulated) originalFetch = globalThis.fetch;
+     * it saved. `fail` makes the nth POST answer 500. */
+    function browser(paths: string[], fail?: (n: number) => boolean) {
+      originalFetch = globalThis.fetch;
       const saved = new Map<string, boolean>();
-      const held: Array<() => void> = [];
-      const state = { saved, refused: 0, keepalives: 0, peak: 0, inFlight: 0, posts: 0 };
+      const state = { saved, refused: 0, inFlight: 0, posts: [] as Array<{ keepalive: boolean; bytes: number }> };
       globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
         if (init?.method !== 'POST') {
           return Response.json({ ...payload(), fingerprints: Object.fromEntries(paths.map((p, i) => [p, hex(i)])) });
         }
         const keepalive = init.keepalive === true;
-        const bytes = keepalive ? bytesOf(init.body) : 0;
-        if (keepalive) {
-          if (state.inFlight + bytes > CAP) {
-            state.refused++;
-            throw new TypeError('Failed to fetch');
-          }
-          state.keepalives++;
-          state.inFlight += bytes;
-          state.peak = Math.max(state.peak, state.inFlight);
+        const bytes = bytesOf(init.body);
+        const counted = keepalive ? bytes : 0;
+        if (state.inFlight + counted > CAP) {
+          state.refused++;
+          throw new TypeError('Failed to fetch');
         }
+        state.inFlight += counted;
         try {
-          const n = ++state.posts;
-          if (options.hold?.(keepalive)) await new Promise<void>(resolve => held.push(resolve));
-          if (options.fail?.(keepalive, n)) {
-            if (keepalive) throw new TypeError('Failed to fetch');
-            return new Response('{}', { status: 500 });
-          }
+          state.posts.push({ keepalive, bytes });
+          if (fail?.(state.posts.length)) return new Response('{}', { status: 500 });
           for (const change of JSON.parse(String(init.body)).changes) saved.set(change.path, change.viewed);
           return Response.json({ ok: true });
         } finally {
-          state.inFlight -= bytes;
+          state.inFlight -= counted;
         }
       }) as typeof fetch;
-      Object.assign(globalThis.fetch, { emulated: true });
-      const release = () => { for (const resolve of held.splice(0)) resolve(); };
-      return { state, release };
+      return state;
     }
 
     const settle = () => act(async () => {
       for (let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve, 0));
     });
-    const hide = () => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-      restoreMocks.push(() => { delete (document as { visibilityState?: unknown }).visibilityState; });
-      // Hidden, closing, and hidden again (a tab switch then a close, say):
-      // every event may flush while earlier keepalive requests are in flight.
-      document.dispatchEvent(new Event('visibilitychange'));
-      window.dispatchEvent(new Event('pagehide'));
-      document.dispatchEvent(new Event('visibilitychange'));
-    };
     const filePaths = (count: number) => Array.from({ length: count }, (_, i) => `packages/review-editor/components/file-${i}.tsx`);
 
     for (const count of [600, 1500]) {
       test(`marking ${count} files viewed while the page is open saves every mark`, async () => {
         const paths = filePaths(count);
-        const { state } = browser(paths);
+        const state = browser(paths);
         await render('one');
         await act(async () => { api.persistViewed(paths, true); await api.flush(); });
         expect(state.refused).toBe(0);
@@ -337,50 +318,33 @@ describe.if(hasDom)('durable review progress binding', () => {
       });
     }
 
-    test('the flush on page hide keeps every keepalive body, and their total in flight, under the cap', async () => {
+    test('a small save still survives a tab close (keepalive); a large one is not refused', async () => {
       const paths = filePaths(1500);
-      // Ordinary saves stall, so every mark is still unsaved when the page hides.
-      const { state, release } = browser(paths, { hold: keepalive => !keepalive });
+      const state = browser(paths);
       await render('one');
-      act(() => api.persistViewed(paths, true));
-      // Keepalive requests are still in flight when pagehide follows visibilitychange.
-      const stalled = browser(paths, { hold: keepalive => keepalive });
-      hide();
-      expect(stalled.state.keepalives).toBeGreaterThan(0);
-      expect(stalled.state.refused).toBe(0);
-      expect(stalled.state.peak).toBeLessThanOrEqual(CAP);
-      stalled.release();
-      release();
-      await settle();
-      await act(async () => { await api.flush(); });
-      expect(state.refused + stalled.state.refused).toBe(0);
-      // Every mark reached the server one way or the other.
-      expect(new Set([...state.saved.keys(), ...stalled.state.saved.keys()]).size).toBe(1500);
+      await act(async () => { api.persistViewed([paths[0]], true); await api.flush(); });
+      expect(state.posts).toEqual([{ keepalive: true, bytes: expect.any(Number) }]);
+      await act(async () => { api.persistViewed(paths, false); await api.flush(); });
+      expect(state.refused).toBe(0);
+      expect(state.posts.slice(1).map(post => post.keepalive)).toEqual([false, false]);
+      expect([...state.saved.values()].some(Boolean)).toBe(false);
     });
 
     test('a long non-ASCII path is counted in bytes, not characters', async () => {
-      // 3 bytes per character: counted as characters these bodies would look
-      // three times smaller than the cap sees them.
-      const paths = Array.from({ length: 120 }, (_, i) => `文档/${'评审进度'.repeat(60)}-${i}.md`);
-      const { state, release } = browser(paths, { hold: keepalive => !keepalive });
+      // 3 bytes per character: this body is under 32K characters but well
+      // over the 64 KiB the cap counts in bytes.
+      const paths = Array.from({ length: 75 }, (_, i) => `${'评审进度'.repeat(75)}-${i}.md`);
+      const state = browser(paths);
       await render('one');
-      act(() => api.persistViewed(paths, true));
-      const stalled = browser(paths, { hold: keepalive => keepalive });
-      hide();
-      expect(stalled.state.keepalives).toBeGreaterThan(0);
-      expect(stalled.state.refused).toBe(0);
-      expect(stalled.state.peak).toBeLessThanOrEqual(CAP);
-      stalled.release();
-      release();
-      await settle();
-      await act(async () => { await api.flush(); });
-      expect(new Set([...state.saved.keys(), ...stalled.state.saved.keys()]).size).toBe(120);
+      await act(async () => { api.persistViewed(paths, true); await api.flush(); });
+      expect(state.refused).toBe(0);
+      expect(state.saved.size).toBe(75);
     });
 
     test('a chunk that fails is retried and no mark is lost', async () => {
       const paths = filePaths(1500);
-      // The first ordinary POST fails once; the retry before leaving must save it.
-      const { state } = browser(paths, { fail: (keepalive, n) => !keepalive && n === 1 });
+      // The first POST fails once; the retry before leaving must save it.
+      const state = browser(paths, n => n === 1);
       await render('one');
       await act(async () => { api.persistViewed(paths, true); });
       await settle();
@@ -388,22 +352,6 @@ describe.if(hasDom)('durable review progress binding', () => {
       await act(async () => { await api.flush(); });
       expect(state.refused).toBe(0);
       expect(state.saved.size).toBe(1500);
-    });
-
-    test('a keepalive request that fails on hide is sent again without keepalive', async () => {
-      const paths = filePaths(100);
-      // The ordinary save in flight at hide fails; keepalive fails too; only
-      // the resend without keepalive can save the marks.
-      const { state, release } = browser(paths, { hold: keepalive => !keepalive, fail: () => true });
-      await render('one');
-      act(() => api.persistViewed(paths, true));
-      const page = browser(paths, { fail: keepalive => keepalive });
-      hide();
-      await settle();
-      release();
-      await settle();
-      expect(state.saved.size).toBe(0);
-      expect(page.state.saved.size).toBe(100);
     });
   });
 
