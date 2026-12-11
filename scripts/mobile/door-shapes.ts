@@ -13,6 +13,7 @@ import type { InboxAnnotationRecord, InboxAttachmentState } from '../../packages
 import type { InboxRowSnooze } from '../../packages/core/inbox-snooze';
 import type { InboxComposeProject, InboxDraft, InboxListRow, InboxMessageWire, InboxProject, InboxQuestion, InboxRecordKind, InboxReplyDraft, InboxUpload } from '../../packages/core/inbox-types';
 import type { QuestionAnswer } from '../../packages/core/question-block';
+import type { InboxAgentCommand } from '../../packages/shared/inbox/connection';
 import type { inboxPickBody } from '../../packages/core/inbox-answers';
 
 /** Every refusal: `{ error, code, ...details }`. Act on `code`, never the words (packages/server/inbox-devices.ts `refuse`). */
@@ -136,6 +137,8 @@ export interface DoorReplyBody {
   with_thread?: boolean;
   /** The `cursor` of the thread read the person saw (`409 thread_moved_on` when an agent wrote after it). */
   seen_through_seq?: number;
+  /** A `run` command picked in the `/` list, taken from the target session's `commands` (`409 command_unavailable` when its last list lacks it). */
+  command?: { name: string; args: string };
 }
 
 // The thread actions (packages/server/inbox.ts, inbox-pins.ts, inbox-snooze.ts, inbox-priority.ts): each body is the
@@ -273,6 +276,8 @@ export interface DoorThreadSession {
   /** It wrote in this thread. */
   wrote_thread: boolean;
   send_now: boolean;
+  /** The commands its connection offers for the `/` list (Inboxes with the linked mark `agent-commands`). */
+  commands?: InboxAgentCommand[];
 }
 
 /** `GET threads/:id/sessions[?asker=<session>]` answers (7.23): who a reply can go to (`to`), the thread's writers first. */

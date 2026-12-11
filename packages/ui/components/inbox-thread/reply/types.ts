@@ -251,6 +251,14 @@ export interface ComposerCommand {
   description: string;
   /** Gets the words left once the typed `/…` is taken out. */
   run: (words: string) => void;
+  /** `send`: picking it writes `/name ` into the words and `run` marks the reply, so Send posts it as a command. Default: an action. */
+  kind?: 'action' | 'send';
+  /** The row's source column ("Claude Code"), in place of "Plannotator". */
+  source?: string;
+  /** Listed only as the first word of the words. */
+  firstWordOnly?: boolean;
+  /** Why it cannot be picked now. The row shows it in place of its description. */
+  disabled?: string;
 }
 
 /** The Skills button and the list a `/` opens (Inbox `components/reply/replyBoxSeams.ts`). Absent: neither. */
@@ -263,6 +271,8 @@ export interface ReplyBoxSkills {
   filter?: (entry: SkillCatalogEntry) => boolean;
   /** The host's own commands, listed with the skills. Keep its identity stable. */
   commands?: readonly ComposerCommand[];
+  /** The recipient's own skills, listed and painted with the catalog's. The catalog's skill of the same name stays. */
+  extraSkills?: readonly SkillCatalogEntry[];
 }
 
 /** A voice session as the field and the voice parts get it: `session` keys the attach; the rest is the voice code's. */

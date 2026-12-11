@@ -74,6 +74,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/shape.ts',
   'packages/core/text-cut.ts',
   'packages/core/ulid.ts',
+  'packages/shared/inbox/connection.ts',
   'packages/shared/inbox/devices.ts',
   'packages/shared/inbox/schema.ts',
   'scripts/mobile/door-shapes.ts',

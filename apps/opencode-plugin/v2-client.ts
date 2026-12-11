@@ -24,6 +24,8 @@ export interface V2SessionDomain {
   generate?: (input: { sessionID: string; prompt: string }) => Promise<unknown>;
   /** Stops the session's whole current execution. */
   interrupt?: (input: { sessionID: string; resume?: boolean }) => Promise<unknown>;
+  /** Runs a prompt-template command: a turn starts and no text comes back. */
+  command?: (input: { sessionID: string; name: string; text: string }) => Promise<unknown>;
   /** Resolves once the session is idle (at once when it already is). */
   wait?: (input: { sessionID: string }) => Promise<unknown>;
   switchAgent?: (input: { sessionID: string; agent: string }) => Promise<unknown>;
@@ -85,6 +87,7 @@ export interface V2ContextLike {
   agent?: { list?: (input?: unknown) => Promise<unknown> };
   session?: V2SessionDomain;
   command?: V2CommandDomain;
+  skill?: { list?: (input?: unknown) => Promise<unknown> };
   event?: V2EventDomain;
   location?: { directory?: string };
 }

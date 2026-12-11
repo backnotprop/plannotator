@@ -71,6 +71,7 @@ function readOnDiskVersion(): string | null {
 	onDiskCache = { at: Date.now(), value };
 	return value;
 }
+import { piAgentCommands } from "./inbox-commands.ts";
 import { PI_INBOX_BRIEFING_CUSTOM_TYPE, PI_INBOX_REMINDER_CUSTOM_TYPE } from "./pi-session-bridge.ts";
 
 /**
@@ -91,6 +92,7 @@ const DELIVERY_WATCHDOG_MS = 15_000;
 const NOT_ACTIVE_ON_REGISTRATION = { defaultActive: false } as const;
 
 type InboxPi = Pick<ExtensionAPI, "registerTool" | "sendUserMessage" | "getActiveTools" | "setActiveTools"> & {
+	getCommands?: () => unknown;
 	on(event: string, handler: (event: any, ctx?: any) => unknown): unknown;
 };
 
@@ -674,6 +676,8 @@ export function registerPiInbox(
 			}
 			return { version, on_disk: onDisk, host: ohMyPi ? ("oh-my-pi" as const) : ("pi" as const) };
 		},
+		// Pi's skills, for the Inbox's `/` list. Never a `run` command, because Pi doesn't report a command's output.
+		commands: async () => piAgentCommands(pi.getCommands?.()),
 		// A handed-off session (#3539): the sessions it continues, so their replies come here while they are gone.
 		continues: () => continues,
 		// The session's working folder, so the Inbox lists it under its project from its first poll.

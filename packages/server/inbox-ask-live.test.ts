@@ -276,7 +276,7 @@ describe("a question and its answer", () => {
         headers: { Authorization: `Bearer ${server.token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ session: "session-a", host: "claude-code", project_path: project, waitMs, [INBOX_ASK_POLL_FIELD]: true }),
       }).then((response) => response.json() as Promise<Record<string, unknown>>);
-    expect(await poll(0)).toEqual({ commands: [] });
+    expect(await poll(0)).toEqual({ commands: [], commands_wanted: true });
 
     const started = Date.now();
     const held = poll(20_000);
@@ -292,7 +292,7 @@ describe("a question and its answer", () => {
       headers: { Authorization: `Bearer ${server.token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ status: "ready", waitMs: 0 }),
     });
-    expect(await poll(0)).toEqual({ commands: [] });
+    expect(await poll(0)).toEqual({ commands: [], commands_wanted: true });
     expect((await posted).provider_id).toBeString();
   });
 
