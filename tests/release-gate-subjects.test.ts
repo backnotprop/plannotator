@@ -16,7 +16,7 @@ const repoRoot = resolve(import.meta.dir, "..");
 const workflow = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8");
 
 const packed = [...workflow.matchAll(/bun pm pack --filename "\$GITHUB_WORKSPACE\/([^"]+)"/g)].map((m) => m[1]);
-const published = [...workflow.matchAll(/npm publish \.\/(\S+\.tgz)/g)].map((m) => m[1]);
+const published = [...workflow.matchAll(/(?:npm publish|npm-publish-once\.sh) \.\/(\S+\.tgz)/g)].map((m) => m[1]);
 const attestBlock = workflow.match(/- name: Generate release SBOM attestation[\s\S]*?sbom-path:/)?.[0] ?? "";
 
 describe("release.yml npm packages and the security gate", () => {
