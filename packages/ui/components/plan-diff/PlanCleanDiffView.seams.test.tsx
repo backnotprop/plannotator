@@ -184,7 +184,7 @@ describe.if(hasDom)('PlanCleanDiffView seams (DOM)', () => {
     }
   });
 
-  test('the Rendered mode draws an unchanged mermaid fence as a diagram; a changed one and Classic keep the source', async () => {
+  test('the Rendered mode sends an unchanged mermaid fence down the diagram path; a changed one and Classic keep the source', async () => {
     const fence = (body: string) => '```mermaid\n' + body + '\n```\n';
     const { blocks, stats } = computePlanDiff(
       `${fence('flowchart LR\n  A --> B')}\nOld step.\n\n${fence('flowchart LR\n  C --> D')}`,
