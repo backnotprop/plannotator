@@ -3508,7 +3508,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .pn-inbox .ib-mfold-step > span { gap: 0; min-width: 0; white-space: nowrap; }
 .ib-mfold-n { flex-shrink: 0; margin-left: 6px; }
 .ib-mfold-range, .ib-mfold-when { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-mfold-range { flex-shrink: 1000; }
+.ib-mfold-range { flex-shrink: 1000000; }
 .ib-mfold-when { margin-left: 6px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .pn-inbox .ib-mfold-b:hover .ib-mfold-when { color: inherit; }
 .pn-inbox .ib-mfold-all { position: relative; flex-shrink: 0; white-space: nowrap; height: 34px; padding: 0 10px; border-radius: 999px; background: var(--card); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
