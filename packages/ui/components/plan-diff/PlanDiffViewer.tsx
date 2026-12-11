@@ -63,6 +63,8 @@ interface PlanDiffViewerProps {
   imageBaseDir?: string;
   /** Opt-in: leave the "exp" badge off the Rendered tab. Absent → unchanged. */
   hideExperimentalBadge?: boolean;
+  /** Opt-in: the host exits compare mode itself; no Exit Diff button, and the +N/−N badge is not a button. Absent → unchanged. */
+  hideExit?: boolean;
 }
 
 const MermaidBlock = lazy(async () => ({ default: (await import("../MermaidBlock")).MermaidBlock }));
@@ -121,6 +123,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
   codeDocument,
   imageBaseDir,
   hideExperimentalBadge,
+  hideExit,
 }) => {
   const hideRepoOwner = useConfigValue('hideRepoOwner');
   const [vscodeDiffLoading, setVscodeDiffLoading] = useState(false);
@@ -185,13 +188,13 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
           <PlanDiffBadge
             stats={diffStats}
             isActive={true}
-            onToggle={onPlanDiffToggle}
+            onToggle={hideExit ? undefined : onPlanDiffToggle}
             hasPreviousVersion={true}
           />
         </div>
 
         {/* Top-right: back to plan view button */}
-        <div className="float-right -mr-4 -mt-4 md:-mr-5 md:-mt-5 lg:-mr-7 lg:-mt-7 xl:-mr-9 xl:-mt-9 p-2">
+        {!hideExit && <div className="float-right -mr-4 -mt-4 md:-mr-5 md:-mt-5 lg:-mr-7 lg:-mt-7 xl:-mr-9 xl:-mt-9 p-2">
           <button
             onClick={onPlanDiffToggle}
             className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
@@ -212,7 +215,7 @@ export const PlanDiffViewer: React.FC<PlanDiffViewerProps> = ({
               />
             </svg>
           </button>
-        </div>
+        </div>}
 
         {/* Diff mode switcher + version label + VS Code button */}
         <div className="mt-6 mb-6 flex items-center gap-3">
