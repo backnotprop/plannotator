@@ -302,6 +302,28 @@ describe('the real rules', () => {
     expect(real(['docs/agent-guides/inbox.md', 'README.md', 'apps/marketing/src/content/docs/x.md']).chosen).toEqual([]);
   });
 
+  test("#4878's change set picks inbox-code-review.spec.ts, and a shared UI change runs one smoke set per surface within one shard", () => {
+    // The app files #4878 changed (its tests and docs pick nothing): DecisionControl broke the Inbox's code review window.
+    const changed = [
+      'packages/editor/App.tsx',
+      'packages/editor/documentAreaLayout.tsx',
+      'packages/editor/hooks/useDocumentDrafts.ts',
+      'packages/server/annotate-draft.scenarios.ts',
+      'packages/server/linked-document-drafts.scenarios.ts',
+      'packages/shared/annotate-draft.ts',
+      'packages/ui/components/DecisionControl.tsx',
+      'packages/ui/hooks/useAnnotationDraft.ts',
+    ];
+    expect(real(changed).chosen.map((c) => c.spec)).toContain('tests/e2e/inbox-code-review.spec.ts');
+    // A closer rule (the question card) no longer hides the surfaces that render the part.
+    const question = real(['packages/ui/components/blocks/QuestionBlock.tsx']).chosen.map((c) => c.spec);
+    for (const app of Object.keys(DEFAULT_RULES.smoke)) expect(question, app).toContain(`tests/e2e/${DEFAULT_RULES.smoke[app]![0]}`);
+    // Bounded: the smoke sets of every surface fit in one shard's minutes.
+    const shared = real(['packages/ui/components/DecisionControl.tsx']);
+    expect(shared.chosen.every((c) => c.why.includes('smoke'))).toBe(true);
+    expect(shared.minutes).toBeLessThanOrEqual(SLICE_SHARD_MINUTES);
+  });
+
   test("#3448's change set picks inbox-ended-session.spec.ts, the spec that caught its regression", () => {
     // The Inbox files #3448 changed (its unit tests and docs pick nothing).
     const changed = [
