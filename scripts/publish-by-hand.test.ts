@@ -338,22 +338,23 @@ describe("publish-by-hand.sh", () => {
 		expect(w.published()).toEqual([]);
 	}, T);
 
-	test("a failed publish does not stop the rest: it publishes them, lists both, exits non-zero, and a second run finishes", async () => {
+	test("a failed publish skips what pins it, still publishes the rest, exits non-zero, and a second run finishes", async () => {
 		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
 		const first = await run(w, [], { env: { FAKE_NPM_FAIL: "@plannotator/core" } });
 		expect(first.code).toBe(1);
-		expect(first.out).toContain("Published: @plannotator/ui 2.0.0, @plannotator/cline 0.9.0");
-		expect(first.out).toContain("Not published: @plannotator/core 1.2.0");
-		expect(w.registry("@plannotator/ui")).toEqual(["1.9.0", "2.0.0"]);
+		expect(first.out).toContain("SKIPPED: @plannotator/ui 2.0.0 pins @plannotator/core 1.2.0");
+		expect(first.out).toContain("Published: @plannotator/cline 0.9.0");
+		expect(first.out).toMatch(/Not published: @plannotator\/core 1\.2\.0, @plannotator\/ui 2\.0\.0/);
+		expect(w.registry("@plannotator/ui")).toEqual(["1.9.0"]);
 		expect(w.registry("@plannotator/cline")).toEqual(["0.9.0"]);
 
 		const second = await run(w, []);
 		expect(second.code).toBe(0);
 		expect(w.published().map((a) => a.at(-1))).toEqual([
 			"@plannotator/core@1.2.0",
-			"@plannotator/ui@2.0.0",
 			"@plannotator/cline@0.9.0",
 			"@plannotator/core@1.2.0",
+			"@plannotator/ui@2.0.0",
 		]);
 		expect(w.registry("@plannotator/core")).toEqual(["1.1.0", "1.2.0"]);
 	}, 2 * T);

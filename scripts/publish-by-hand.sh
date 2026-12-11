@@ -363,7 +363,9 @@ while IFS="$(printf '\t')" read -r name dir version commit first from <&3; do
 	say "  packed $(basename "$tgz") ($(tar -tzf "$tgz" | grep -c .) files)"
 	if [ "$name" = "@plannotator/core" ]; then viewer_check "$tgz" || exit 1; fi
 	if [ "$commit" = "$SHA" ]; then SIBLING_ARGS="$SIBLING_ARGS $name"; fi
-	printf '%s\t%s\t%s\t%s\n' "$name" "$version" "$tgz" "$first" >> "$TMP/packed.tsv"
+	# Its exact @plannotator pins (name@version), so a failed sibling skips it below.
+	pins=$(node -e 'const d=require(process.argv[1]).dependencies||{};process.stdout.write(Object.entries(d).filter(([n,v])=>n.startsWith("@plannotator/")&&/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v)).map(([n,v])=>n+"@"+v).join(" "))' "$TMP/packed-manifest.json")
+	printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$version" "$tgz" "$first" "$pins" >> "$TMP/packed.tsv"
 done 3< "$PLAN"
 
 if [ -n "$SIBLING_ARGS" ]; then
@@ -391,11 +393,22 @@ say "Publishing as $(npm whoami). For each package npm prints a link and \"Press
 
 PUBLISHED=""
 FAILED=""
+NOT_OUT=" " # name@version of each failed or skipped package
 NEEDS_TRUSTED=""
 TOLD_PIPELINE=0
-while IFS="$(printf '\t')" read -r name version tgz first <&3; do
+while IFS="$(printf '\t')" read -r name version tgz first pins <&3; do
 	[ -n "$name" ] || continue
 	say ""
+	missing=""
+	for pin in $pins; do
+		case "$NOT_OUT" in *" $pin "*) missing="$pin" ;; esac
+	done
+	if [ -n "$missing" ]; then
+		say "SKIPPED: $name $version pins ${missing%@*} ${missing##*@}, which did not publish."
+		FAILED="${FAILED:+$FAILED, }$name $version (pins ${missing%@*} ${missing##*@})"
+		NOT_OUT="$NOT_OUT$name@$version "
+		continue
+	fi
 	case "$name" in
 		@plannotator/dsh|@plannotator/cline|@plannotator/openclaw)
 			if [ "$TOLD_PIPELINE" -eq 0 ]; then
@@ -408,6 +421,7 @@ while IFS="$(printf '\t')" read -r name version tgz first <&3; do
 	if ! npm publish "$tgz" --ignore-scripts --access public; then
 		say "FAILED: npm did not publish $name $version (its error is above). Going on to the next package."
 		FAILED="${FAILED:+$FAILED, }$name $version"
+		NOT_OUT="$NOT_OUT$name@$version "
 		continue
 	fi
 	PUBLISHED="${PUBLISHED:+$PUBLISHED, }$name $version"
