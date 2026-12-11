@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "./review-live";
+import { reviewLiveKeyOf, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode } from "./review-live";
 
 describe("who opened the review, as each host says it", () => {
   test("Claude Code's session tag names the session; anything else names none", () => {
@@ -16,5 +16,11 @@ describe("who opened the review, as each host says it", () => {
     expect(reviewLiveSessionOf({ PLANNOTATOR_REVIEW_LIVE_THREAD: "msg_01ABC", PLANNOTATOR_REVIEW_LIVE_KEY: "branch:fix/x" })).toEqual({ thread: "msg_01ABC", key: "branch:fix/x", title: "branch:fix/x" });
     expect(reviewLiveSessionOf({})).toBeNull();
     expect(reviewLiveSessionOf({ PLANNOTATOR_REVIEW_LIVE_THREAD: "../x", PLANNOTATOR_REVIEW_LIVE_KEY: "k" })).toBeNull();
+  });
+
+  test("a named key keeps a review's threads without a thread to answer into (a --patch-file review)", () => {
+    expect(reviewLiveKeyOf({ PLANNOTATOR_REVIEW_LIVE_KEY: "branch:users/me/fix" })).toEqual({ key: "branch:users/me/fix", title: "branch:users/me/fix" });
+    expect(reviewLiveKeyOf({ PLANNOTATOR_REVIEW_LIVE_KEY: " branch:x ", PLANNOTATOR_REVIEW_LIVE_TITLE: "Fix" })).toEqual({ key: "branch:x", title: "Fix" });
+    for (const key of [undefined, "", "  "]) expect(reviewLiveKeyOf({ PLANNOTATOR_REVIEW_LIVE_KEY: key })).toBeNull();
   });
 });

@@ -133,6 +133,16 @@ export interface ReviewLiveSession {
   title: string;
 }
 
+/**
+ * The key a review keeps its threads on when the caller names one: an Inbox reopen, or a review with no branch or
+ * pull request of its own (a `--patch-file` diff from a VCS without a Plannotator provider). Wins over the detected one.
+ */
+export function reviewLiveKeyOf(env: Record<string, string | undefined>): { key: string; title: string } | null {
+  const key = env.PLANNOTATOR_REVIEW_LIVE_KEY?.trim();
+  if (!key) return null;
+  return { key, title: env.PLANNOTATOR_REVIEW_LIVE_TITLE || key };
+}
+
 export function reviewLiveSessionOf(env: Record<string, string | undefined>): ReviewLiveSession | null {
   const thread = env.PLANNOTATOR_REVIEW_LIVE_THREAD;
   const key = env.PLANNOTATOR_REVIEW_LIVE_KEY;
