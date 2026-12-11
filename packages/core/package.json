@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/core",
-  "version": "0.25.43",
+  "version": "0.25.44",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -36,6 +36,7 @@
     "./crypto": "./crypto.ts",
     "./embed-insert": "./embed-insert.ts",
     "./html-embed": "./html-embed.ts",
+    "./html-diff": "./html-diff.ts",
     "./external-annotation": "./external-annotation.ts",
     "./extract-code-paths": "./extract-code-paths.ts",
     "./favicon": "./favicon.ts",
@@ -166,7 +167,8 @@
     "prepack": "bun run --cwd ../.. build:viewer-pin"
   },
   "dependencies": {
-    "croner": "11.0.0"
+    "croner": "11.0.0",
+    "diff": "^8.0.4"
   },
   "devDependencies": {
     "typescript": "~5.8.2"
