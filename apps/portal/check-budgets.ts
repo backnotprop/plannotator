@@ -11,14 +11,14 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import path from 'node:path';
+// Parts that load on first use (every lazy part of ./lazyImports.ts, and the diagram blocks); each must stay a chunk of its own.
+import { LAZY_CHUNKS } from './lazyImports';
 
 const BUDGETS = {
   // 592 KB gz when set (2026-12-11, was 1,412 KB before the split), plus a small margin.
   jsGzipBytes: 611 * 1024,
   cssGzipBytes: 60 * 1024,
 };
-/** Parts that load on first use; each must stay a chunk of its own. */
-const LAZY_CHUNKS = ['MarkdownEditor', 'AnnotateAgentTerminalPanel', 'CodeFilePopout', 'HtmlViewer', 'Settings', 'CommentPopover', 'ImageLightbox', 'katex', 'MermaidBlock'];
 
 const dist = path.resolve(import.meta.dirname, 'dist');
 const assets = path.join(dist, 'assets');

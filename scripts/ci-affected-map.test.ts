@@ -989,6 +989,20 @@ describe('the real graph', () => {
     expect(p.gates.find((d) => d.key === 'file_browser')!.run).toBe(true);
   });
 
+  test("a light run checks the share portal's lazy parts whenever a file they depend on changes", () => {
+    // The portal is built only by the heavy run and deploy; tests/portal-lazy-parts.test.ts is the light run's guard.
+    const guard = 'tests/portal-lazy-parts.test.ts';
+    const tests = testFiles(g);
+    const fixed = lightFixed(lightSmoke(), scannerTests(g, tests));
+    const files = ['packages/editor/App.tsx', 'packages/editor/components/AppHeader.tsx', 'packages/ui/components/Viewer.tsx', 'packages/ui/components/DocBadges.tsx',
+      'packages/editor/lazyParts.tsx', 'packages/ui/components/viewerLazyParts.tsx', 'apps/portal/vite.config.ts', 'apps/portal/lazyImports.ts', 'apps/portal/check-budgets.ts'];
+    for (const f of files) {
+      const changes = [ch(f)];
+      const planned = plan(g, { changes, docsOnly: false });
+      expect(lightPlan(planned, fixed, ownTests(g, changes, tests, planned.tests)).unit.files, f).toContain(guard);
+    }
+  });
+
   test.skipIf(!generated)("a change to vendored source reaches Pi's tests through the generated copy", () => {
     const copy = g.files.find((f) => f.startsWith('apps/pi-extension/generated/') && g.graph[f]?.vendored)!;
     const source = g.graph[copy]!.vendored!;
