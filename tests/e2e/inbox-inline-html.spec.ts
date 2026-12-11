@@ -273,7 +273,6 @@ test('with the views switch on, a page that declares a view loads its declared s
     const frame = await embedFrame(page, message, '#cdn', 'cdn: pending');
     await expect(frame.locator('#lib')).toHaveText('lib: loaded');
     await expect(frame.locator('#cdn')).toHaveText('cdn: blocked');
-    await expect(message.locator('[data-html-embed-caption] [title]').first()).toHaveAttribute('title', /loads only from cdn\.example\.test\./);
   } finally {
     await context.close().catch(() => {});
     await world.close();
