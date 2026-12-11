@@ -1151,7 +1151,8 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
     if (match) {
       const tag = match[1] as "ins" | "del";
       const className =
-        tag === "ins" ? "plan-diff-word-added" : "plan-diff-word-removed";
+        (tag === "ins" ? "plan-diff-word-added" : "plan-diff-word-removed") +
+        (/^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(match[2]) ? " plan-diff-word-image" : "");
       if (tag === "ins") {
         parts.push(
           <ins key={key++} className={className}>

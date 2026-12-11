@@ -179,6 +179,11 @@ describe.if(hasDom)('PlanCleanDiffView seams (DOM)', () => {
       const inline = await render(<PlanCleanDiffView blocks={changed} imageBaseDir="docs" />);
       expect(inline.querySelector('del img')!.getAttribute('src')).toBe('/host/docs/old.png');
       expect(inline.querySelector('ins img')!.getAttribute('src')).toBe('/host/docs/new.png');
+      // A mark that holds only an image drops its own tint (it would draw slivers around the block image); a word mark keeps it.
+      expect(inline.querySelectorAll('del.plan-diff-word-image img, ins.plan-diff-word-image img')).toHaveLength(2);
+      const words = await render(<PlanCleanDiffView blocks={computePlanDiff('Ship it today.\n', 'Ship it tomorrow.\n').blocks} />);
+      expect(words.querySelectorAll('ins, del').length).toBeGreaterThan(0);
+      expect(words.querySelector('.plan-diff-word-image')).toBeNull();
     } finally {
       resetImageSrcResolver();
     }

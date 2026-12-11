@@ -1628,6 +1628,12 @@ html.pn-theme-switching *::after {
   outline: 2px solid color-mix(in oklab, var(--destructive) 60%, transparent);
   outline-offset: 2px;
 }
+/* The image is a block, so the mark around it would draw as a sliver above and below it. */
+.plan-diff-word-image {
+  padding: 0;
+  background: none;
+  text-decoration: none;
+}
 
 /* Annotation highlights */
 .annotation-highlight {
