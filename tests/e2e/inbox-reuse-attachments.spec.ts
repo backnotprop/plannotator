@@ -835,7 +835,9 @@ async function bigChanged(name: string, tint: [number, number, number]) {
         const response = await route.fetch();
         await route.fulfill({ response, body: (await response.text()).replaceAll(`"sha256":"${hash}"`, `"sha256":"${stat}"`) });
       }),
-    notListedByStat: () => page.unroute(/\/api\/inbox\/threads\/[^/]+\/attachments/),
+    // A plain unroute hands a read still in the handler back to the network, and its fulfill then throws. This is the
+    // page's only route here, so wait for that read to land, then remove it.
+    notListedByStat: () => page.unrouteAll({ behavior: 'wait' }),
   };
 }
 
