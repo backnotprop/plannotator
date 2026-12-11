@@ -62,6 +62,15 @@ describe("one coordinator per thread", () => {
     expect(coordinatorHolding(two, "t_old")).toBeNull();
   });
 
+  test("a session that is a live coordinator's agent is no second one's: its other thread is refused as held; another session's, or an ended one's, is free", () => {
+    const agents: Record<string, string> = { chat_1: "ses_one", chat_old: "ses_old" };
+    const of = (c: { thread_id: string }) => agents[c.thread_id];
+    expect(makeRefusal(all, "t_new", { session: "ses_one", of })).toMatchObject({ code: "thread_held", coordinator_id: "coo_1" });
+    expect(makeRefusal(all, "t_new", { session: "ses_two", of })).toBeNull();
+    expect(makeRefusal(all, "t_new", { session: "ses_old", of })).toBeNull();
+    expect(makeRefusal(all, "t_new", { session: null, of })).toBeNull();
+  });
+
   test("a live chat is never held; its own coordinator may hold a thread again; an ended or unknown coordinator holds nothing", () => {
     const two = [...all, coordinator("coo_2", "chat_2")];
     expect(addRefusal(two, "coo_2", "chat_1")).toMatchObject({ code: "already_coordinator", coordinator_id: "coo_1" });

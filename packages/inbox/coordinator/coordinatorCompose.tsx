@@ -12,7 +12,8 @@
  * thread" (an old thread could not be made a coordinator by this Send).
  */
 import { useState } from 'react';
-import { chatRefusal } from '../../shared/inbox/coordinator';
+import { chatRefusal, makeRefusal } from '../../shared/inbox/coordinator';
+import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { Tip } from '../components/Tip';
 import { Icon } from '../icons';
 import { composerToast, openComposer } from '../compose/openComposer';
@@ -31,8 +32,10 @@ export const openNewCoordinator = (): void => openComposer({ body: '', to: 'new'
  * Why this Send cannot be made a coordinator (null: it can): its thread must be on this computer (`machine` null: a new
  * session it starts or a session already running here), as `chatRefusal` reads a chat's root; either has an agent.
  */
-export function coordinatorSendRefusal(machine: string | null): string | null {
-  return chatRefusal(machine ? null : { id: 'new', thread_id: 'new' }, true)?.message ?? null;
+export function coordinatorSendRefusal(machine: string | null, session: string | null = null, live: readonly InboxCoordinator[] = []): string | null {
+  const chat = chatRefusal(machine ? null : { id: 'new', thread_id: 'new' }, true);
+  // A session already running here that is a live coordinator's agent: one session is never two coordinators' agent.
+  return (chat ?? makeRefusal(live, 'new', { session, of: (c) => c.chat_agent?.session }))?.message ?? null;
 }
 
 /** Only this computer's projects (a linked machine's agent cannot be a coordinator's chat), while `on`. */
@@ -47,7 +50,7 @@ export function localStartsOf<L extends { projects: readonly object[] }>(launch:
  * draft's Send (`onSent`; New coordinator's own request makes it, composeRequestOf).
  */
 export function useCoordinatorCompose(asked: boolean | undefined, keptOnDraft = false) {
-  const switchOn = useCoordinators().on;
+  const { on: switchOn, live } = useCoordinators();
   const fromDraft = !asked && keptOnDraft && switchOn;
   const shown = !!asked || fromDraft;
   const [on, setOn] = useState(true);
@@ -58,7 +61,7 @@ export function useCoordinatorCompose(asked: boolean | undefined, keptOnDraft = 
     on: pressed,
     kept,
     draft: kept ? { coordinator: true as const } : {},
-    refusal: (machine: string | null) => (pressed ? coordinatorSendRefusal(machine) : null),
+    refusal: (machine: string | null, session?: string | null) => (pressed ? coordinatorSendRefusal(machine, session ?? null, live) : null),
     starts: <L extends { projects: readonly object[] }>(launch: L | undefined) => localStartsOf(launch, pressed),
     onSent: (sent: ComposeSent) => {
       if (fromDraft && sent.coordinator) void makeSentCoordinator(sent.threadId, composerToast);

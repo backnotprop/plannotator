@@ -23,7 +23,7 @@
  */
 import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
-import { chatRefusal, isLiveEntry, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
+import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_CAPS, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -176,6 +176,13 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const root = options.root(threadId);
     const refusal = chatRefusal(root, !!root?.launch || !!options.owner?.(threadId));
     if (refusal) throw new InboxError(refusal.code, refusal.message);
+    // Its agent already a live coordinator's agent: refused as held (makeRefusal), never a second chat for one session.
+    const owner = options.owner;
+    const twice = owner && makeRefusal(options.coordinators.list(), threadId, { session: owner(threadId)?.session, of: (c) => owner(c.thread_id)?.session });
+    if (twice) {
+      const { code, message, ...details } = twice;
+      throw new InboxError(code, message, details);
+    }
     const made = options.coordinators.make({ thread_id: threadId, name });
     // The record is saved: a note that cannot be written must not turn the make into a failure the window would retry.
     try {

@@ -34,6 +34,7 @@ const ROOTS: Record<string, Root> = {
   msg_dry: { id: "msg_dry", thread_id: "msg_dry" },
   msg_routine: { id: "msg_routine", thread_id: "msg_routine", scheduled_run: { run: 1 } },
   msg_ghost: { id: "msg_ghost", thread_id: "msg_ghost", ghost_of: "msg_agent" },
+  msg_agent2: { id: "msg_agent2", thread_id: "msg_agent2" },
   msg_a: { id: "msg_a", thread_id: "msg_a" },
   msg_b: { id: "msg_b", thread_id: "msg_b" },
 };
@@ -42,6 +43,8 @@ const PROJECTS = new Set(["prj_a", "prj_b"]);
 // running (`msg_typed`, no launch), a routine's run and a ghost; `msg_dry` and a launched chat still starting have none.
 const OWNERS: Record<string, { host: string | null; session: string }> = {
   msg_agent: { host: "claude-code", session: "ses_agent" },
+  // The same agent's second thread.
+  msg_agent2: { host: "claude-code", session: "ses_agent" },
   msg_typed: { host: "claude-code", session: "ses_running" },
   msg_routine: { host: "claude-code", session: "ses_routine" },
   msg_ghost: { host: "claude-code", session: "ses_ghost" },
@@ -175,6 +178,17 @@ describe("on", () => {
       ["msg_typed", "ses_running"],
       ["msg_agent", "ses_agent"],
     ]);
+  });
+
+  test("a session is one coordinator's agent at most: its second thread is refused as held, another session's thread is made", async () => {
+    const { call } = setup();
+    const first = await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent" } });
+    const second = await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent2" } });
+    expect(second).toMatchObject({ status: 409, json: { code: "thread_held", error: "Another coordinator holds that thread.", coordinator_id: first?.json.coordinator.id } });
+    expect(await call("/api/inbox/coordinators", { body: { thread_id: "msg_typed" } })).toMatchObject({ status: 200, json: { coordinator: { thread_id: "msg_typed" } } });
+    // Ended, its agent may be a new coordinator's.
+    await call(`/api/inbox/coordinators/${first?.json.coordinator.id}/end`, { body: {} });
+    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent2" } }))?.status).toBe(200);
   });
 
   test("the thread must be this computer's, with an agent in it; never a routine's run or a ghost thread", async () => {

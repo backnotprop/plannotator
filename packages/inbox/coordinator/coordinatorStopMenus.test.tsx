@@ -34,7 +34,7 @@ const coordinator = (n: number, thread = n === 1 ? CHAT : `msg_chat${n}`): Inbox
   id: `coo_01KBZ0000000000000000000A${n}`, thread_id: thread, name: n === 1 ? 'Release week' : `Bob Tully ${n}`, created_at: new Date().toISOString(), managed: [],
 });
 /** A chat as the window has it: the person's root, an agent the Inbox launched. */
-const chat = (id = CHAT) => ({ thread_id: id, subject: 'Release week', messages: [{ id, thread_id: id, started_by_person: true, launch: { agent: 'claude-code' } }] }) as unknown as InboxThread;
+const chat = (id = CHAT) => ({ thread_id: id, subject: 'Release week', messages: [{ id, thread_id: id, author: { kind: 'person' }, started_by_person: true, launch: { agent: 'claude-code' } }] }) as unknown as InboxThread;
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -193,6 +193,34 @@ test.skipIf(!hasDom)('"Make this a coordinator" on a thread to a session already
     mount(<Pane thread={thread} />);
     expect([thread.thread_id, coordinatorItems(await openChatMenu())]).toEqual([thread.thread_id, items]);
     unmount();
+  }
+});
+
+test.skipIf(!hasDom)('"Make this a coordinator" is not offered for another computer\'s thread, a live coordinator\'s agent\'s other thread, or a thread whose agents were all removed', async () => {
+  const { rememberMachine, resetMachineRoutes } = await import('../inboxUrl');
+  const agents = (id: string, session: string, root: Record<string, unknown> = {}) =>
+    ({ thread_id: id, subject: 'Harbor', messages: [{ id, thread_id: id, author: { kind: 'agent', host: 'codex', session }, ...root }] }) as unknown as InboxThread;
+  const items = async (thread: InboxThread, live: InboxCoordinator[] = []) => {
+    given(true, live);
+    mount(<Pane thread={thread} />);
+    const found = coordinatorItems(await openChatMenu());
+    unmount();
+    return found;
+  };
+  try {
+    // A linked computer's thread: absent; the same thread on this computer: present.
+    rememberMachine(['msg_far'], 'ibx_01JZ5Q7M9K2N4P6R8T0V1W3X5Y');
+    expect(await items(agents('msg_far', 'ses_far'))).toEqual([]);
+    expect(await items(agents('msg_near', 'ses_far'))).toEqual(['make']);
+    // Its agent is already a live coordinator's agent: absent; another session's thread: present.
+    const led = { ...coordinator(2), chat_agent: { session: 'ses_fern', host: 'codex' } };
+    expect(await items(agents('msg_second', 'ses_fern'), [led])).toEqual([]);
+    expect(await items(agents('msg_other', 'ses_oak'), [led])).toEqual(['make']);
+    // Its only agent removed by the person: no agent in it, as the server reads it.
+    const removed = [{ session: 'ses_gone', after: 'msg_rm', at: new Date().toISOString() }];
+    expect(await items(agents('msg_rm', 'ses_gone', { removed }))).toEqual([]);
+  } finally {
+    resetMachineRoutes();
   }
 });
 

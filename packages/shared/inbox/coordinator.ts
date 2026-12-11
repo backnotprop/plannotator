@@ -59,11 +59,20 @@ export function chatRefusal(root: CoordinatorChatRoot | null, agent: boolean): C
   return null;
 }
 
-/** Why a new coordinator cannot have this chat (null: it can). */
-export function makeRefusal(coordinators: readonly InboxCoordinator[], threadId: string): CoordinatorRefusal | null {
+/**
+ * Why a new coordinator cannot have this chat (null: it can). `agent`: the chat's agent's session, and how to read each
+ * coordinator's chat agent now. A session is the agent of one live coordinator at most: its commands could not tell
+ * two apart (inbox-coordinator-agent.ts `several_coordinators`), so its other threads are refused as held.
+ */
+export function makeRefusal(
+  coordinators: readonly InboxCoordinator[],
+  threadId: string,
+  agent?: { session: string | null | undefined; of: (coordinator: InboxCoordinator) => string | null | undefined },
+): CoordinatorRefusal | null {
   const there = coordinatorOfChat(coordinators, threadId);
   if (there) return { code: "already_coordinator", message: "That thread is a coordinator already.", coordinator_id: there.id };
-  const holder = coordinatorHolding(coordinators, threadId);
+  const session = agent?.session;
+  const holder = coordinatorHolding(coordinators, threadId) ?? (session ? coordinators.find((c) => isLiveCoordinator(c) && agent!.of(c) === session) : undefined);
   if (holder) return { code: "thread_held", message: "Another coordinator holds that thread.", coordinator_id: holder.id };
   return null;
 }

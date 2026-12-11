@@ -292,6 +292,19 @@ test.skipIf(!hasDom)('a session already running in To: the thread goes to it and
   await until(() => readRoute().thread === 'thr_1', 'its chat open');
 });
 
+test.skipIf(!hasDom)("a session already running in To that is a live coordinator's agent: nothing is sent or made, in the rules' words", async () => {
+  setCoordinatorsForTest(true, [{ ...coordinator(1), chat_agent: { session: 'ses_live', host: 'claude-code' } }]);
+  await compose({ ...composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), launch: null, session: 'ses_live' });
+  await until(() => inDialog('[data-compose-to]')?.textContent?.includes('Claude Code') === true, 'the running session in To');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => document.querySelector('dialog[data-compose] [role="alert"]') !== null, 'the refusal');
+  expect(document.querySelector('dialog[data-compose] [role="alert"]')?.textContent).toContain('Another coordinator holds that thread.');
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
+  expect(starts).toEqual([]);
+  expect(makes).toEqual([]);
+});
+
 test.skipIf(!hasDom)('a make refused after the Send: the thread stays and opens, and the toast says why', async () => {
   setCoordinatorsForTest(true, []);
   makeAnswer = () => json({ ok: false, code: 'not_a_chat', error: NOT_A_CHAT }, 409);
