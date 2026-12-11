@@ -26,6 +26,29 @@ Read from a project `.env` file (when not set in the real environment):
 
 Off words are read in any case, with spaces around them ignored. Only from the real environment: every other variable in this guide, and every variable that is not Plannotator's own (for example `PATH`, `HOME`, `NODE_ENV`, `SSH_TTY`, git and gh settings, proxy settings, API keys and tokens).
 
+### Managed settings (`managed-settings.json`)
+
+An organization can lock the settings that control calls out of the computer, for everyone on it, in a file only an administrator can write (#4804). A managed value wins over the environment variable, `config.json`, a CLI flag, a host's own setting (OpenCode's `share`) and the Settings page. Only these keys can be managed; anything else in the file is ignored.
+
+| Key | Values | Locks |
+| --- | --- | --- |
+| `share` | `"disabled"` / `"enabled"` | Every share link: plan, annotate and review links, short links, Guided Review links (`plannotator guide share`) and Share this space. Overrides `PLANNOTATOR_SHARE` and `config.json` `share`. |
+| `shareUrl` | an http(s) URL | The share portal. Overrides `PLANNOTATOR_SHARE_URL`. |
+| `pasteUrl` | an http(s) URL | The paste service short links are stored on. Overrides `PLANNOTATOR_PASTE_URL`. |
+| `guideShareUrl` | an http(s) URL | The Guided Review host. Overrides `PLANNOTATOR_GUIDE_SHARE_URL` and `config.json` `guideShareUrl`. |
+| `telemetry` | `false` only | The daily ping, the anonymous usage totals and the launch-switch check, which the ping's environment switches also stop. Settings → About → Privacy shows the usage switch locked, and `POST /api/inbox/usage` answers `403 { code: "managed" }`. `true` is ignored with a warning. |
+| `jina` | `true` / `false` | Whether URL annotation goes through Jina Reader. Overrides `--no-jina`, `PLANNOTATOR_JINA` and `config.json` `jina`. |
+
+| Platform | Path |
+| --- | --- |
+| macOS | `/Library/Application Support/Plannotator/managed-settings.json` |
+| Linux | `/etc/plannotator/managed-settings.json` |
+| Windows | `%ProgramData%\Plannotator\managed-settings.json` (normally `C:\ProgramData`) |
+
+The macOS and Linux paths are fixed; the Windows one follows `%ProgramData%`, as #4804 asked. Each process reads the file once; a missing, unreadable or invalid file locks nothing and never stops Plannotator from starting.
+
+Code: the file's path, parser, loader and every resolver are the "Managed settings" block in `packages/shared/config.ts`, shared by both server runtimes; the words a locked setting shows are `MANAGED_SETTING_WORDS` in `packages/core/managed-settings.ts`. Tests never read the real path: the test preload points the loader at a missing file, and a test that needs a file uses `__setManagedSettingsPathForTest` and puts the previous path back.
+
 ### All variables
 
 | Variable | Description |

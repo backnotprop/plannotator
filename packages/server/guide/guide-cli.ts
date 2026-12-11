@@ -96,7 +96,8 @@ export const GUIDE_CLI_USAGE = [
   "  --json             Print { id, url, deleteToken, expiresAt? } instead of the bare URL",
   "  --token <t>        (unshare) The delete token printed when the guide was shared",
   "",
-  "Sharing is refused while PLANNOTATOR_SHARE=disabled (or `share: \"disabled\"` in config.json).",
+  "Sharing is refused while PLANNOTATOR_SHARE=disabled (or `share: \"disabled\"` in config.json),",
+  "or while an organization's managed settings disable it.",
   "",
   "Exit codes: 0 done · 1 not found / not exportable / invalid guide, snapshot or PR URL / share service error / could not save · 2 usage",
 ].join("\n");
@@ -425,7 +426,7 @@ export async function runGuideShare(argv: string[], env: NodeJS.ProcessEnv = pro
   if (parsedSource.args.rest.length > 0) return { code: 2, stderr: `Unknown argument: ${parsedSource.args.rest[0]}\n\n${GUIDE_CLI_USAGE}\n` };
 
   if (!resolveSharingEnabled(loadConfig(), env)) {
-    return { code: 1, stderr: "Sharing is disabled (PLANNOTATOR_SHARE=disabled or share: \"disabled\" in the data dir's config.json). Use `plannotator guide export` for a local file instead.\n" };
+    return { code: 1, stderr: "Sharing is disabled (by an organization's managed settings, PLANNOTATOR_SHARE=disabled, or share: \"disabled\" in the data dir's config.json). Use `plannotator guide export` for a local file instead.\n" };
   }
   const source = loadSnapshotSource(parsedSource.args, cwd, io);
   if (!source.ok) return source.result;

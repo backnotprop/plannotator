@@ -40,6 +40,7 @@
     "./external-annotation": "./external-annotation.ts",
     "./extract-code-paths": "./extract-code-paths.ts",
     "./favicon": "./favicon.ts",
+    "./managed-settings": "./managed-settings.ts",
     "./theme-file": "./theme-file.ts",
     "./theme-import": "./theme-import.ts",
     "./favicon-style": "./favicon-style.ts",

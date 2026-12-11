@@ -2482,19 +2482,21 @@ export function resolveUpdateCheck(
   return coerceConfigBoolean(config.updateCheck, true);
 }
 
-/** What in the environment turns the daily ping off (it can only turn it off). */
-export type TelemetryEnvOff = "NO_ANON_PING" | "CI";
+/** What outside Settings turns the daily ping off (it can only turn it off): managed settings, or the environment. */
+export type TelemetryEnvOff = "managed" | "NO_ANON_PING" | "CI";
 
 /** The CI variables that turn the daily ping off when set (CI itself: unless "0" or "false"). */
 export const TELEMETRY_CI_VARS = ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "JENKINS_URL", "TF_BUILD", "CODEBUILD_BUILD_ID"] as const;
 
 /**
- * The environment's hard off for the daily ping, or undefined. In order:
- * NO_ANON_PING set to any non-empty value other than "0" (the NO_COLOR
- * convention); a CI variable. No value turns the ping on. DO_NOT_TRACK is not
- * read here: the ping's one off switch is NO_ANON_PING (see doNotTrackSet).
+ * The hard off for the daily ping, or undefined. In order: managed
+ * `telemetry: false`; NO_ANON_PING set to any non-empty value other than "0"
+ * (the NO_COLOR convention); a CI variable. Nothing here turns the ping on.
+ * DO_NOT_TRACK is not read here: the ping's one environment switch is
+ * NO_ANON_PING (see doNotTrackSet).
  */
 export function parseTelemetryEnvOff(env: NodeJS.ProcessEnv = process.env): TelemetryEnvOff | undefined {
+  if (loadManagedSettings().telemetry === false) return "managed";
   const noPing = env.NO_ANON_PING;
   if (noPing !== undefined && noPing !== "" && noPing.trim() !== "0") return "NO_ANON_PING";
   for (const name of TELEMETRY_CI_VARS) {
@@ -3272,8 +3274,161 @@ export function parseAutoUpdateEnv(env: NodeJS.ProcessEnv = process.env): boolea
   return undefined;
 }
 
+// --- Managed settings (#4804) -------------------------------------------------
+//
+// An organization's values for the settings that control calls out of the
+// computer, in a file only an administrator can write. Each resolver below asks
+// it first: a managed value wins over the environment, config.json, a CLI flag
+// and the Settings page. The words a locked setting shows a person:
+// packages/core/managed-settings.ts.
+//
+// Example file, and what each key locks:
+//
+//   {
+//     "share": "disabled",                           // every share link, Guided Review links and Share this space included (PLANNOTATOR_SHARE)
+//     "shareUrl": "https://share.example.com",       // the share portal (PLANNOTATOR_SHARE_URL)
+//     "pasteUrl": "https://paste.example.com",       // the paste service short links use (PLANNOTATOR_PASTE_URL)
+//     "guideShareUrl": "https://guides.example.com", // the Guided Review host (PLANNOTATOR_GUIDE_SHARE_URL)
+//     "telemetry": false,                            // the daily ping and usage totals (NO_ANON_PING, DO_NOT_TRACK)
+//     "jina": false                                  // Jina Reader for URL annotation (PLANNOTATOR_JINA)
+//   }
+
+export interface ManagedSettings {
+  share?: "disabled" | "enabled";
+  shareUrl?: string;
+  pasteUrl?: string;
+  guideShareUrl?: string;
+  /** Only `false` can be managed: an organization can turn the anonymous ping and usage totals off, never on. */
+  telemetry?: false;
+  jina?: boolean;
+}
+
+/**
+ * Parse the managed settings file. Never throws: invalid JSON, a value of the
+ * wrong type or an unknown key is left out and named in `problems`, for one
+ * warning, and what is valid still applies.
+ *
+ *   '{"share":"disabled","jina":false}'  → { settings: { share: "disabled", jina: false }, problems: [] }
+ *   '{"telemetry":true,"theme":"dark"}'  → { settings: {}, problems: ['"telemetry" can only be false', 'unknown key "theme"'] }
+ *   'not json'                           → { settings: {}, problems: ["not valid JSON"] }
+ */
+export function parseManagedSettings(text: string): { settings: ManagedSettings; problems: string[] } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { settings: {}, problems: ["not valid JSON"] };
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { settings: {}, problems: ["not a JSON object"] };
+
+  const settings: ManagedSettings = {};
+  const problems: string[] = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    switch (key) {
+      case "share":
+        if (value === "disabled" || value === "enabled") settings.share = value;
+        else problems.push('"share" must be "disabled" or "enabled"');
+        break;
+      case "shareUrl":
+      case "pasteUrl":
+      case "guideShareUrl": {
+        // The same rules as PLANNOTATOR_GUIDE_SHARE_URL: http(s), no credentials, query or fragment.
+        const url = typeof value === "string" ? normalizeGuideShareUrl(value) : null;
+        if (url) settings[key] = url;
+        else problems.push(`"${key}" must be an http(s) URL`);
+        break;
+      }
+      case "telemetry":
+        if (value === false) settings.telemetry = false;
+        else problems.push('"telemetry" can only be false');
+        break;
+      case "jina":
+        if (typeof value === "boolean") settings.jina = value;
+        else problems.push('"jina" must be true or false');
+        break;
+      default:
+        problems.push(`unknown key ${JSON.stringify(key)}`);
+    }
+  }
+  return { settings, problems };
+}
+
+/**
+ * Where the managed settings file lives on each platform, in a folder only an
+ * administrator can write. Windows follows `%ProgramData%` (normally
+ * `C:\\ProgramData`), so a Windows installed on another drive finds it there.
+ */
+export function managedSettingsPath(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  if (platform === "darwin") return "/Library/Application Support/Plannotator/managed-settings.json";
+  // Unset only in a stripped environment: Windows always sets it.
+  if (platform === "win32") return `${(env.ProgramData || "C:\\ProgramData").replace(/\\+$/, "")}\\Plannotator\\managed-settings.json`;
+  return "/etc/plannotator/managed-settings.json";
+}
+
+/**
+ * The test seam, on globalThis so the Pi extension's vendored copy of this
+ * module shares it: the test preload points it at a missing file, so no test
+ * reads the real system path, and a test points it at its own file.
+ */
+const MANAGED_SETTINGS_TEST_KEY = Symbol.for("plannotator.managedSettings.test");
+type ManagedSettingsTestState = { path?: string; cache?: ManagedSettings };
+function managedSettingsState(): ManagedSettingsTestState {
+  const g = globalThis as unknown as Record<symbol, ManagedSettingsTestState | undefined>;
+  return (g[MANAGED_SETTINGS_TEST_KEY] ??= {});
+}
+
+/**
+ * Tests only: read managed settings from `path` (null: the platform's path) and forget what was read.
+ * Returns the path it replaces, for the test to put back.
+ */
+export function __setManagedSettingsPathForTest(path: string | null): string | null {
+  const state = managedSettingsState();
+  const previous = state.path ?? null;
+  if (path === null) delete state.path;
+  else state.path = path;
+  delete state.cache;
+  return previous;
+}
+
+/**
+ * The managed settings, read once per process: a change takes effect at the
+ * next start. No file is the usual case and locks nothing, silently. An
+ * unreadable file or invalid JSON locks nothing either, and a value of the
+ * wrong type or an unknown key is ignored while the rest applies; each of those
+ * warns once on stderr. A broken file never stops Plannotator from starting.
+ */
+export function loadManagedSettings(): ManagedSettings {
+  const state = managedSettingsState();
+  if (state.cache) return state.cache;
+  const path = state.path ?? managedSettingsPath();
+  let settings: ManagedSettings = {};
+  try {
+    const parsed = parseManagedSettings(readFileSync(path, "utf-8"));
+    settings = parsed.settings;
+    if (parsed.problems.length > 0) {
+      process.stderr.write(`[plannotator] Warning: managed settings ${path}: ignored ${parsed.problems.join("; ")}\n`);
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") {
+      process.stderr.write(`[plannotator] Warning: could not read managed settings ${path} (${code ?? String(err)}); nothing is locked\n`);
+    }
+  }
+  state.cache = settings;
+  return settings;
+}
+
+/**
+ * Resolve whether URL annotation goes through Jina Reader.
+ *
+ * Priority (highest wins):
+ *   managed `jina`  →  --no-jina CLI flag  →  PLANNOTATOR_JINA env var  →  config.jina  →  default true
+ */
 export function resolveUseJina(cliNoJina: boolean, config: PlannotatorConfig): boolean {
-  // CLI flag has highest priority
+  const managed = loadManagedSettings().jina;
+  if (managed !== undefined) return managed;
+
+  // CLI flag
   if (cliNoJina) return false;
 
   // Environment variable
@@ -3290,13 +3445,38 @@ export function resolveUseJina(cliNoJina: boolean, config: PlannotatorConfig): b
  * Resolve whether URL sharing is enabled.
  *
  * Priority (highest wins):
- *   PLANNOTATOR_SHARE env var  →  config.share  →  default true
+ *   managed `share`  →  `requested` (a host's own share setting, e.g. OpenCode's)  →  PLANNOTATOR_SHARE env var  →  config.share  →  default true
  */
-export function resolveSharingEnabled(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+export function resolveSharingEnabled(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env, requested?: boolean): boolean {
+  const managed = loadManagedSettings().share;
+  if (managed !== undefined) return managed !== "disabled";
+  if (requested !== undefined) return requested;
   const envVal = env.PLANNOTATOR_SHARE;
   if (envVal !== undefined) return envVal !== "disabled";
   if (config.share !== undefined) return config.share !== "disabled";
   return true;
+}
+
+/**
+ * Resolve the share portal's base URL, or undefined for the default
+ * (share.plannotator.ai).
+ *
+ * Priority (highest wins):
+ *   managed `shareUrl`  →  `requested` (passed by a host or a bridge)  →  PLANNOTATOR_SHARE_URL env var
+ */
+export function resolveShareBaseUrl(requested?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return loadManagedSettings().shareUrl ?? (requested || env.PLANNOTATOR_SHARE_URL || undefined);
+}
+
+/**
+ * Resolve the paste service short links are stored on, or undefined for the
+ * default.
+ *
+ * Priority (highest wins):
+ *   managed `pasteUrl`  →  `requested` (passed by a host or a bridge)  →  PLANNOTATOR_PASTE_URL env var
+ */
+export function resolvePasteApiUrl(requested?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return loadManagedSettings().pasteUrl ?? (requested || env.PLANNOTATOR_PASTE_URL || undefined);
 }
 
 /** Where shared Guided Reviews are uploaded by default (guide share hosting contract, §7). */
@@ -3325,7 +3505,7 @@ const warnedInvalidGuideShareUrls = new Set<string>();
  * Resolve the guide host that guide share links are created on.
  *
  * Priority (highest wins):
- *   PLANNOTATOR_GUIDE_SHARE_URL env var  →  config.guideShareUrl  →  https://guides.show
+ *   managed `guideShareUrl`  →  PLANNOTATOR_GUIDE_SHARE_URL env var  →  config.guideShareUrl  →  https://guides.show
  *
  * An empty (but set) env var counts as unset. A value that is not an http(s)
  * URL warns once per value on stderr and falls back to the default: a share
@@ -3333,6 +3513,8 @@ const warnedInvalidGuideShareUrls = new Set<string>();
  * allowed at all is a separate question (`resolveSharingEnabled`).
  */
 export function resolveGuideShareUrl(config: PlannotatorConfig, env: NodeJS.ProcessEnv = process.env): string {
+  const managed = loadManagedSettings().guideShareUrl;
+  if (managed) return managed;
   const envVal = env.PLANNOTATOR_GUIDE_SHARE_URL;
   const raw = envVal !== undefined && envVal.trim() !== "" ? envVal : config.guideShareUrl;
   if (typeof raw !== "string" || raw.trim() === "") return DEFAULT_GUIDE_SHARE_URL;
