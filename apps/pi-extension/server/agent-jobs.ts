@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { spawn, execFileSync, execFile, type ChildProcess } from "node:child_process";
 import { resolve as resolvePath } from "node:path";
 import { promisify } from "node:util";
+import { StringDecoder } from "node:string_decoder";
 
 const execFileAsync = promisify(execFile);
 import {
@@ -471,8 +472,10 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 				// carry the trailing partial line until a later chunk completes it,
 				// otherwise records split across chunks are dropped from live logs.
 				let logLineCarry = "";
+				// A decoder keeps a UTF-8 character split across two chunks whole.
+				const stdoutText = new StringDecoder("utf8");
 				proc.stdout.on("data", (chunk: Buffer) => {
-					const text = chunk.toString();
+					const text = stdoutText.write(chunk);
 					stdoutBuf += text;
 					const lines = (logLineCarry + text).split('\n');
 					logLineCarry = lines.pop() ?? "";
@@ -489,8 +492,9 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 			if (proc.stderr) {
+				const stderrText = new StringDecoder("utf8");
 				proc.stderr.on("data", (chunk: Buffer) => {
-					const text = chunk.toString();
+					const text = stderrText.write(chunk);
 					stderrBuf = (stderrBuf + text).slice(-500);
 					logPending += text;
 

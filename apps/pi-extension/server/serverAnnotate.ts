@@ -140,14 +140,16 @@ export interface AnnotateServerResult {
 	hostControl: HostControl;
 }
 
-function parseOptionalApprovalBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+export function parseOptionalApprovalBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 	return new Promise((resolve, reject) => {
-		let data = "";
-		req.on("data", (chunk) => {
-			data += chunk;
+		// Bytes are joined before decoding: a UTF-8 character split across two chunks stays whole.
+		const chunks: Buffer[] = [];
+		req.on("data", (chunk: Buffer | string) => {
+			chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
 		});
 		req.on("error", reject);
 		req.on("end", () => {
+			const data = Buffer.concat(chunks).toString("utf-8");
 			if (!data.trim()) {
 				resolve({});
 				return;
