@@ -33,7 +33,7 @@ import {
 	PLANNOTATOR_TOOL_INPUT_SCHEMA,
 	PLANNOTATOR_TOOL_NAME,
 } from "./generated/plannotator-tool.ts";
-import type { PlanReviewDecision } from "./plannotator-browser.ts";
+import type { CodeReviewDecision, PlanReviewDecision } from "./plannotator-browser.ts";
 import { getProcessPiReviewRegistry } from "./plannotator-tool-host.ts";
 import { HISTORY_HOSTS, historyAnswer, type HistoryHost } from "../../tests/helpers/pi-session-history.ts";
 import { startAnnotateServer } from "./server/serverAnnotate.ts";
@@ -41,7 +41,8 @@ import { startReviewServer } from "./server/serverReview.ts";
 
 const MINIMAL_HTML = "<html><body>Plannotator</body></html>";
 const PATCH = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n";
-const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_PORT", "PLANNOTATOR_REMOTE", "PLANNOTATOR_FEEDBACK_HISTORY", "PLANNOTATOR_ANNOTATE_HISTORY", "PLANNOTATOR_AGENT_TOOL"] as const;
+const ENV_KEYS = ["PLANNOTATOR_DATA_DIR", "PLANNOTATOR_AI", "PLANNOTATOR_PORT", "PLANNOTATOR_REMOTE", "PLANNOTATOR_FEEDBACK_HISTORY", "PLANNOTATOR_ANNOTATE_HISTORY", "PLANNOTATOR_AGENT_TOOL", "PLANNOTATOR_REVIEW_WAIT"] as const;
+const REVIEW_WAIT_ENTRY = "plannotator-review-wait";
 
 const tempDirs: string[] = [];
 const servers: Array<{ stop: () => void }> = [];
@@ -58,6 +59,7 @@ beforeEach(() => {
 	process.env.PLANNOTATOR_ANNOTATE_HISTORY = "0";
 	// The tool is off by default on Pi; these tests are about the tool itself.
 	process.env.PLANNOTATOR_AGENT_TOOL = "1";
+	delete process.env.PLANNOTATOR_REVIEW_WAIT;
 	delete process.env.PLANNOTATOR_PORT;
 });
 
@@ -72,7 +74,7 @@ afterEach(() => {
 
 type ToolResult = { content: Array<{ type: string; text: string }>; details?: Record<string, unknown>; terminate?: boolean };
 type Tool = { name: string; description: string; parameters: unknown; executionMode?: string; execute: (...args: unknown[]) => Promise<ToolResult> };
-type BranchEntry = { id: string; type: string; message?: unknown };
+type BranchEntry = { id: string; type: string; message?: unknown; customType?: string; data?: unknown };
 
 interface Launch {
 	kind: "annotate" | "last" | "review";
@@ -102,6 +104,8 @@ function createHarness(options: { sessionId?: string; hasUI?: boolean; branch?: 
 	const notices: Array<{ message: string; type: string }> = [];
 	const launches: Launch[] = [];
 	const planReviews: Array<{ decide: (result: PlanReviewDecision) => void }> = [];
+	const branch = [...(options.branch ?? [])];
+	let aborts = 0;
 	let stale = false;
 
 	const pi = {
@@ -120,7 +124,7 @@ function createHarness(options: { sessionId?: string; hasUI?: boolean; branch?: 
 		setThinkingLevel: () => undefined,
 		setModel: async () => true,
 		getCommands: () => [],
-		appendEntry: () => undefined,
+		appendEntry: (customType: string, data: unknown) => branch.push({ id: `entry-${branch.length}`, type: "custom", customType, data }),
 		sendMessage: () => undefined,
 		sendUserMessage: (text: string, sendOptions: unknown) => {
 			if (stale) throw new Error("This extension ctx is stale after session replacement or reload.");
@@ -135,12 +139,12 @@ function createHarness(options: { sessionId?: string; hasUI?: boolean; branch?: 
 		isProjectTrusted: () => true,
 		isIdle: () => true,
 		hasPendingMessages: () => false,
-		abort: () => undefined,
+		abort: () => { aborts++; },
 		model: undefined,
 		modelRegistry: { find: () => undefined },
 		sessionManager: {
-			getBranch: () => historyAnswer(options.history ?? "sync", options.branch ?? []),
-			getEntries: () => historyAnswer(options.history ?? "sync", options.branch ?? []),
+			getBranch: () => historyAnswer(options.history ?? "sync", branch),
+			getEntries: () => historyAnswer(options.history ?? "sync", branch),
 			getSessionId: () => id,
 			getSessionFile: () => undefined,
 			getSessionName: () => undefined,
@@ -216,6 +220,11 @@ function createHarness(options: { sessionId?: string; hasUI?: boolean; branch?: 
 		notices,
 		launches,
 		tool,
+		get aborts() { return aborts; },
+		reviewWaitEntries: () => branch.filter((entry) => entry.customType === REVIEW_WAIT_ENTRY).map((entry) => entry.data),
+		async emit(name: string, event: unknown) {
+			for (const handler of handlers.get(name) ?? []) await handler(event, ctx);
+		},
 		call(params: unknown, callCtx: unknown = ctx, toolCallId = "call-1") {
 			return tool().execute(toolCallId, params, undefined, undefined, callCtx);
 		},
@@ -239,6 +248,294 @@ function createHarness(options: { sessionId?: string; hasUI?: boolean; branch?: 
 		},
 	};
 }
+
+describe("waiting for code review in the tool", () => {
+	const pendingReviews: Array<() => Promise<unknown>> = [];
+	afterEach(async () => {
+		await Promise.all(pendingReviews.splice(0).map(cleanup => cleanup()));
+	});
+
+	function waitingReview(controller = new AbortController()) {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		const decision = Promise.withResolvers<CodeReviewDecision>();
+		const progress = Promise.withResolvers<ToolResult>();
+		let stops = 0;
+		const url = "http://localhost:5000";
+		const harness = createHarness({ deps: {
+			startCodeReview: async () => ({ url, waitForDecision: () => decision.promise, stop: () => { stops++; } }),
+		} });
+		const result = harness.tool().execute("wait-review", { action: "review" }, controller.signal, progress.resolve, harness.ctx);
+		pendingReviews.push(() => {
+			controller.abort();
+			return result;
+		});
+		return { harness, url, progress: progress.promise, decision, result, get stops() { return stops; } };
+	}
+
+	test.each([
+		{ decision: { approved: true }, outcome: "Approved", state: "approved" },
+		{ decision: { approved: false, feedback: "Cover the empty patch case." }, outcome: "Changes requested", state: "changes-requested" },
+	])("returns $state in the same tool call without interrupting or sending follow-up", async ({ decision, outcome, state }) => {
+		writeFileSync(join(process.env.PLANNOTATOR_DATA_DIR!, "config.json"), JSON.stringify({ reviewWait: false }));
+		const review = waitingReview();
+		expect(review.harness.tool().description).toContain("code review waits for your decision");
+		expect((await review.progress).content[0]?.text).toBe(`Waiting for your decision: ${review.url}`);
+		const listed = await review.harness.call({ action: "list" });
+		expect(listed.content[0]?.text).toContain(review.url);
+		review.decision.resolve(decision);
+		const result = await review.result;
+		expect(result.terminate).toBeUndefined();
+		expect(result.content[0]?.text).toContain(`— ${outcome}.`);
+		if ("feedback" in decision) expect(result.content[0]?.text).toContain(decision.feedback!);
+		expect(review.harness.reviewWaitEntries()).toEqual([
+			{ reviewId: result.details?.session, state: "waiting" },
+			{ reviewId: result.details?.session, state },
+		]);
+		expect(review.harness.aborts).toBe(0);
+		expect(review.harness.sent).toEqual([]);
+		expect((await review.harness.call({ action: "list" })).content[0]?.text).not.toContain(review.url);
+	});
+
+	test.each(["exit", "platform", "server error", "Esc"] as const)("fails closed on %s and holds only until human input", async (reason) => {
+		const controller = new AbortController();
+		const review = waitingReview(controller);
+		await review.progress;
+		if (reason === "exit") review.decision.resolve({ approved: false, exit: true });
+		if (reason === "platform") review.decision.resolve({ approved: false, platform: true, feedback: "Posted to GitHub." });
+		if (reason === "server error") review.decision.reject(new Error("test server stopped"));
+		if (reason === "Esc") controller.abort();
+		const result = await review.result;
+		const { harness } = review;
+		const reviewId = result.details?.session;
+		expect(result.terminate).toBe(true);
+		expect(result.content[0]?.text).toContain("Nothing was approved");
+		expect(review.stops).toBe(1);
+		expect(harness.reviewWaitEntries()).toEqual([{ reviewId, state: "waiting" }, { reviewId, state: "unapproved" }]);
+		const turnAborts = reason === "Esc" ? 0 : 1;
+		expect(harness.aborts).toBe(turnAborts);
+		await harness.emit("input", { source: "extension" });
+		await harness.emit("context", { messages: [] });
+		await harness.emit("context", { messages: [] });
+		expect(harness.aborts).toBe(turnAborts + 2);
+		expect(harness.notices.filter(({ message }) => message.includes("stopped an automatic continuation"))).toHaveLength(1);
+		await harness.emit("input", { source: "interactive" });
+		await harness.emit("context", { messages: [] });
+		expect(harness.aborts).toBe(turnAborts + 2);
+		expect(harness.reviewWaitEntries().at(-1)).toEqual({ reviewId, state: "released" });
+		expect(harness.sent).toEqual([]);
+	});
+
+	test("human input submitted before close leaves no hold on the queued turn", async () => {
+		const review = waitingReview();
+		await review.progress;
+		await review.harness.emit("input", { source: "rpc" });
+		review.decision.resolve({ approved: false, exit: true });
+		const result = await review.result;
+		await review.harness.emit("context", { messages: [] });
+		expect(review.harness.aborts).toBe(1);
+		expect(review.harness.reviewWaitEntries().slice(-2)).toEqual([
+			{ reviewId: result.details?.session, state: "unapproved" },
+			{ reviewId: result.details?.session, state: "released" },
+		]);
+	});
+
+	test("an already-cancelled call never starts a review", async () => {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		const harness = createHarness({ deps: {
+			startCodeReview: async () => { throw new Error("cancelled call reached startup"); },
+		} });
+		await expect(harness.tool().execute("wait-review", { action: "review" }, AbortSignal.abort(), undefined, harness.ctx)).rejects.toThrow("the call was cancelled");
+		expect(harness.reviewWaitEntries()).toEqual([]);
+	});
+
+	test("Esc returns during startup and reaps a late launch without publishing its URL", async () => {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		const first = Promise.withResolvers<void>();
+		const firstStopped = Promise.withResolvers<void>();
+		const launching = Promise.withResolvers<AbortSignal | undefined>();
+		const controller = new AbortController();
+		let attempts = 0;
+		const harness = createHarness({ deps: {
+			startCodeReview: async (_ctx, options) => {
+				if (++attempts === 1) {
+					launching.resolve(options?.signal);
+					await first.promise;
+					return {
+						url: "http://localhost:5001",
+						waitForDecision: async () => { throw new Error("cancelled launch began waiting"); },
+						stop: firstStopped.resolve,
+					};
+				}
+				return { url: "http://localhost:5002", waitForDecision: async () => ({ approved: true }), stop: () => undefined };
+			},
+		} });
+		const updates: unknown[] = [];
+		const pending = harness.tool().execute("first", { action: "review" }, controller.signal, (update: unknown) => updates.push(update), harness.ctx);
+		try {
+			const startupSignal = await launching.promise;
+			controller.abort();
+			expect(startupSignal?.aborted).toBe(true);
+			expect((await pending).content[0]?.text).toContain("Nothing was approved");
+			expect(updates).toEqual([]);
+			await harness.emit("input", { source: "interactive" });
+			expect((await harness.call({ action: "review" })).content[0]?.text).toContain("— Approved.");
+			first.resolve();
+			await firstStopped.promise;
+			expect(updates).toEqual([]);
+			expect(harness.notices.some(({ message }) => message.includes(":5001"))).toBe(false);
+			expect((await harness.call({ action: "list" })).content[0]?.text).not.toContain(":5001");
+		} finally {
+			controller.abort();
+			first.resolve();
+			await pending;
+			if (attempts > 0) await firstStopped.promise;
+		}
+	});
+
+	test("replacing the session stops its wait and drops a late approval", async () => {
+		const review = waitingReview();
+		await review.progress;
+		await review.harness.shutdown();
+		const replacement = createHarness();
+		await replacement.startSession();
+		review.decision.resolve({ approved: true });
+		expect((await review.result).content[0]?.text).toContain("Nothing was approved");
+		expect(review.stops).toBe(1);
+		expect(review.harness.reviewWaitEntries()).toEqual([{ reviewId: expect.any(String), state: "waiting" }]);
+		expect(review.harness.sent).toEqual([]);
+		expect(replacement.sent).toEqual([]);
+		await replacement.emit("context", { messages: [] });
+		expect(replacement.aborts).toBe(0);
+	});
+
+	test.each(["before launch", "during cleanup"])("a throw %s cannot strand the wait slot", async (failure) => {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		let starts = 0;
+		const harness = createHarness({ deps: {
+			hasReviewBrowserHtml: () => {
+				if (failure === "before launch" && !starts++) throw new Error("cannot check review assets");
+				return true;
+			},
+			startCodeReview: async () => {
+				const fail = failure === "during cleanup" && !starts++;
+				return {
+					url: "http://localhost:5000",
+					waitForDecision: async () => fail ? { approved: false, exit: true } : { approved: true },
+					stop: () => { if (fail) throw new Error("cannot stop review server"); },
+				};
+			},
+		} });
+		const result = await harness.call({ action: "review" });
+		expect(result.terminate).toBe(true);
+		expect(result.content[0]?.text).toContain("Nothing was approved");
+		expect(harness.aborts).toBe(1);
+		await harness.emit("input", { source: "interactive" });
+		expect((await harness.call({ action: "review" })).content[0]?.text).toContain("— Approved.");
+	});
+
+	test.each(["waiting", "unapproved", "released", "approved", "changes-requested"])("restores the latest branch record (%s)", async (state) => {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		const reviewId = "pn-001122";
+		const branch = ["waiting", state].map((state, index) => ({
+			id: `entry-${index}`, type: "custom", customType: REVIEW_WAIT_ENTRY, data: { reviewId, state },
+		}));
+		const harness = createHarness({ branch });
+		await harness.startSession();
+		await harness.emit("context", { messages: [] });
+		expect(harness.aborts).toBe(state === "waiting" || state === "unapproved" ? 1 : 0);
+		expect(harness.reviewWaitEntries()).toHaveLength(state === "waiting" ? 3 : 2);
+		if (state === "waiting") expect(harness.reviewWaitEntries().at(-1)).toEqual({ reviewId, state: "unapproved" });
+	});
+
+	test("restores a waiting review on a host with asynchronous history", async () => {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		const reviewId = "pn-001122";
+		const harness = createHarness({ history: "async", branch: [
+			{ id: "entry-0", type: "custom", customType: REVIEW_WAIT_ENTRY, data: { reviewId, state: "waiting" } },
+		] });
+		await harness.startSession();
+		await harness.emit("context", { messages: [] });
+		expect(harness.aborts).toBe(1);
+		await harness.emit("input", { source: "interactive" });
+		await harness.emit("context", { messages: [] });
+		expect(harness.aborts).toBe(1);
+		expect(harness.reviewWaitEntries().at(-1)).toEqual({ reviewId, state: "released" });
+	});
+
+	test.each(["interactive", "rpc"])("%s input during asynchronous history prevents rearming the hold", async (source) => {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		const reviewId = "pn-001122";
+		const branch = [{ id: "entry-0", type: "custom", customType: REVIEW_WAIT_ENTRY, data: { reviewId, state: "waiting" } }];
+		const harness = createHarness({ branch });
+		const history = Promise.withResolvers<BranchEntry[]>();
+		const readStarted = Promise.withResolvers<void>();
+		harness.ctx.sessionManager.getBranch = () => {
+			readStarted.resolve();
+			return history.promise as unknown as BranchEntry[];
+		};
+		const startup = harness.startSession();
+		await readStarted.promise;
+		await harness.emit("input", { source });
+		history.resolve(branch);
+		await startup;
+		await harness.emit("context", { messages: [] });
+		expect(harness.aborts).toBe(0);
+		expect(harness.reviewWaitEntries().at(-1)).toEqual({ reviewId, state: "released" });
+	});
+
+	test("session_tree waits for review hold restoration before completing", async () => {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		const reviewId = "pn-001122";
+		const branch = [{ id: "entry-0", type: "custom", customType: REVIEW_WAIT_ENTRY, data: { reviewId, state: "waiting" } }];
+		const harness = createHarness({ branch });
+		const history = Promise.withResolvers<BranchEntry[]>();
+		const readStarted = Promise.withResolvers<void>();
+		let reads = 0;
+		harness.ctx.sessionManager.getBranch = () => {
+			// Only the hold's history read is deferred; phase restoration must not mask this race.
+			if (reads++) return branch;
+			readStarted.resolve();
+			return history.promise as unknown as BranchEntry[];
+		};
+		const tree = harness.emit("session_tree", {});
+		await readStarted.promise;
+		const finishedBeforeHistory = await Promise.race([tree.then(() => true), Bun.sleep(0).then(() => false)]);
+		history.resolve(branch);
+		await tree;
+		expect(finishedBeforeHistory).toBe(false);
+		await harness.emit("context", { messages: [] });
+		expect(harness.aborts).toBe(1);
+	});
+
+	test("a failed launch aborts without recording a decision", async () => {
+		process.env.PLANNOTATOR_REVIEW_WAIT = "1";
+		const harness = createHarness({ deps: { hasReviewBrowserHtml: () => false } });
+		const result = await harness.call({ action: "review" });
+		expect(result.terminate).toBe(true);
+		expect(result.content[0]?.text).toContain("Nothing was approved");
+		expect(harness.reviewWaitEntries()).toEqual([{ reviewId: result.details?.session, state: "unapproved" }]);
+		expect(harness.aborts).toBe(1);
+		expect(harness.notices[0]?.message).toContain("Code review UI not available");
+	});
+
+	test("the environment disables waiting even if enabled in config", async () => {
+		writeFileSync(join(process.env.PLANNOTATOR_DATA_DIR!, "config.json"), JSON.stringify({ reviewWait: true }));
+		process.env.PLANNOTATOR_REVIEW_WAIT = "0";
+		const harness = createHarness();
+		expect(harness.tool().description).toBe(PLANNOTATOR_TOOL_DESCRIPTION);
+		const result = await harness.call({ action: "review" });
+		expect(result.terminate).toBe(true);
+		const url = harness.launches[0]!.url;
+		expect(result.content[0]?.text).toContain(url);
+		const { snapshotId } = await (await fetch(`${url}/api/diff`)).json() as { snapshotId: string };
+		const approved = await postJson(`${url}/api/feedback`, { approved: true, snapshotId });
+		expect(approved.ok).toBe(true);
+		await until(() => harness.sent.length === 1);
+		expect(harness.sent[0]?.text).toContain("— Approved.");
+		expect(harness.reviewWaitEntries()).toEqual([]);
+		expect(harness.aborts).toBe(0);
+	});
+});
 
 async function until(check: () => boolean): Promise<void> {
 	for (let i = 0; i < 200 && !check(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
