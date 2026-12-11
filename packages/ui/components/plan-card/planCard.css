@@ -185,7 +185,8 @@
 .ib-pc:not(.pn-inbox *) .ib-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ib-pc:not(.pn-inbox *) :is(.ib-pc-tog, .ib-pc-all, .ib-pc-back, .ib-pc-file, .ib-pd-head-b, .ib-pd-use, .ib-btn):focus-visible,
 .ib-pc-fold:not(.pn-inbox *):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ib-pc:not(.pn-inbox *) .ib-stg { display: block; flex: none; overflow: visible; }
+.ib-pc:not(.pn-inbox *) .ib-pc-md [data-print-region="article"] > .mt-4:first-child { margin-top: 0; }
+:where(.ib-pc:not(.pn-inbox *)) .ib-stg { display: block; flex: none; overflow: visible; }
 .ib-pc:not(.pn-inbox *) :is(.ib-stg circle, .ib-stg path) { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .ib-pc:not(.pn-inbox *) .ib-stg-done path { stroke: var(--ib-st-mut); stroke-width: 1.6; }
 .ib-pc:not(.pn-inbox *) .ib-stg-wait circle { stroke: var(--ib-st-amber); }
