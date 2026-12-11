@@ -20,26 +20,14 @@ import type { MentionPerson } from '../utils/mentions';
 export const COMPOSER_TEXT_CLASSES = 'w-full bg-transparent text-sm px-1 py-0.5';
 
 /**
- * Keeps the textarea's text child empty. Given `value`, React 19 also sets the textarea's `defaultValue` (its text
- * child) to the words on every change: a write of the whole text and a DOM mutation per key, and in Chrome that
- * mutation ends the browser's undo step, so ⌘Z took back one character at a time. A `defaultValue` prop beside
- * `value` stopped that but made React warn about a textarea with both. Instead this element's own `defaultValue`
- * ignores writes (React's per-key one included), so the text child stays empty and the browser's undo groups a typing
- * run. The value is controlled as before. Words React wrote at mount (a draft brought back) are dropped first.
+ * The textareas' `defaultValue`, beside their `value`. Given `value` alone, React 19 also sets the textarea's
+ * `defaultValue` (its text child) to the words on every change: a write of the whole text and a DOM mutation per key,
+ * and in Chrome that mutation ends the browser's undo step, so ⌘Z took back one character at a time. With a
+ * `defaultValue` of its own React writes that instead, and an empty one changes nothing, so the text child stays
+ * empty and the browser's undo groups a typing run again. The value is controlled as before. (React's dev build
+ * warns once about a textarea with both props; the production build says nothing.)
  */
-function keepTextChildEmpty(el: HTMLTextAreaElement) {
-  if (Object.prototype.hasOwnProperty.call(el, 'defaultValue')) return;
-  let proto: object | null = Object.getPrototypeOf(el);
-  let native: PropertyDescriptor | undefined;
-  while (proto && !(native = Object.getOwnPropertyDescriptor(proto, 'defaultValue'))) proto = Object.getPrototypeOf(proto);
-  if (!native?.get || !native.set) return;
-  if (native.get.call(el) !== '') {
-    const words = el.value;
-    native.set.call(el, '');
-    if (el.value !== words) el.value = words;
-  }
-  Object.defineProperty(el, 'defaultValue', { configurable: true, get: native.get, set() {} });
-}
+const KEEP_TEXT_CHILD_EMPTY = '';
 
 /**
  * With `dir="auto"`, on the textarea and on its mirror alike: each line takes its own direction from its first
@@ -302,8 +290,14 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
   const attachRef = useCallback(
     (el: HTMLTextAreaElement | null) => {
       innerRef.current = el;
-      // Before the person types, so the first key is not its own undo step. See `keepTextChildEmpty`.
-      if (el) keepTextChildEmpty(el);
+      // See `defaultValue=""` on the textareas below: React wrote the first words (a draft brought back) as the
+      // textarea's text child when it made it. Dropped now, before the person types, rather than by React's first
+      // update, which would make the first key its own undo step. The value is the person's and stays.
+      if (el && el.defaultValue !== '') {
+        const words = el.value;
+        el.defaultValue = '';
+        if (el.value !== words) el.value = words;
+      }
       textareaRef(el);
     },
     [textareaRef],
@@ -381,6 +375,7 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         {...inputProps}
         ref={attachRef}
         value={value}
+        defaultValue={KEEP_TEXT_CHILD_EMPTY}
         onChange={onChange}
         onKeyDown={onKeyDown}
         onSelect={onSelectCaret}
@@ -462,6 +457,7 @@ export const ComposerTokenTextarea: React.FC<ComposerTokenTextareaProps> = ({
         aria-activedescendant={activeOptionId}
         ref={attachRef}
         value={value}
+        defaultValue={KEEP_TEXT_CHILD_EMPTY}
         onChange={onChange}
         onKeyDown={onKeyDown}
         onSelect={onSelectCaret}
