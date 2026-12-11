@@ -12,6 +12,7 @@ import { ConnectPicker } from './ConnectPicker';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { AccountsRefresh, AccountsSection } from './Accounts';
 import { LinearKeySettings } from './LinearKeySettings';
+import { PlannotatorAccountSettings } from './PlannotatorAccountSettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
 import { AppearanceSection } from './AppearanceSettings';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
@@ -41,11 +42,14 @@ import { ScheduledSettingsRow } from '../scheduled/SettingsRow';
 import { SwarmSettingsRow } from '../swarm/SwarmSettingsRow';
 import { ThreadPaneSettingsRow } from '../threadPane/ThreadPaneSettingsRow';
 import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
+import { AssistantSettings } from '../assistant/AssistantSettings';
+import { AssistantSwitchRow } from '../assistant/AssistantSwitchRow';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
 import { LoadError } from './SettingsLoadError';
 import { ReviewsSection, useReviewsShown } from '../reviewSettings/ReviewsSection';
+import { OldArchivedDelete } from './OldArchivedDelete';
 
 const TOOL_HOSTS: { host: AgentToolHost; name: string }[] = [
   { host: 'claude-code', name: 'Claude Code' },
@@ -617,7 +621,7 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator) && onToggleExperimental) || floatRow) && (
+      {(((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator || experimental?.assistant) && onToggleExperimental) || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
@@ -627,6 +631,7 @@ function CapabilitiesSection({
             <SwarmSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">
@@ -643,6 +648,8 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
+      {/* The Inbox assistant (assistant/AssistantSettings.tsx): only while its experimental switch is on. */}
+      <AssistantSettings />
       {gridRow && experimental?.grid && (
         // Deprecated (the owner, 2026-12-08: "Grid should move to a deprecated experimental column"): the switches of
         // features planned for removal, after Experimental. Grid works as before; only its row moved here.
@@ -1110,6 +1117,7 @@ export function SettingsPage(props: SettingsPageProps) {
           <>
             <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
+            <PlannotatorAccountSettings />
           </>
         );
         break;
@@ -1166,9 +1174,14 @@ export function SettingsPage(props: SettingsPageProps) {
                 )}
               </div>
             ) : store.projects.length > 0 ? (
-              <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
-                <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
-              </div>
+              <>
+                <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
+                  <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
+                </div>
+                <div className="ib-oldarc">
+                  <OldArchivedDelete phone={phone} storeKey={store} />
+                </div>
+              </>
             ) : (
               <div className={storeFade ? `ib-card ib-sempty ${storeFade}` : 'ib-card ib-sempty'}>
                 <Icon name="disk" />

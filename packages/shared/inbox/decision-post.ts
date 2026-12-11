@@ -18,6 +18,7 @@
  * it goes through the download's own `mdInline`.
  */
 import { DECISION_EXPORT_OTHER_STATES, DECISION_EXPORT_STATE_TITLES, type DecisionExportItem, type DecisionExportState, type DecisionExportV1 } from "./decision-export";
+import { decisionLookWords } from "@plannotator/core/inbox-decisions";
 import { decisionExportDesignDates } from "./decision-export-html";
 import { DECISION_EXPORT_MARKER, mdInline } from "./decision-export-md";
 import type { PRMarkedDestination } from "../pr-marked";
@@ -224,7 +225,8 @@ function folded(doc: DecisionExportV1, item: DecisionExportItem, level: Level, w
     if (item.why) facts.push(["Why", item.why]);
     if (item.reversible) facts.push(["Can't be undone", item.reversible.why ?? "yes"]);
     if (item.holds_up?.length) facts.push(["Held up", item.holds_up.join(", ")]);
-    if (item.shows) facts.push(["Shows", item.shows.label]);
+    if (item.looks?.length) for (const look of item.looks) facts.push(["Shows", decisionLookWords(look)]);
+    else if (item.shows) facts.push(["Shows", item.shows.label]);
     if (item.prototype) facts.push(["Prototype", item.prototype]);
     for (const old of item.replaces ?? []) {
       const kept = doc.others.find((x) => x.id === old.id);

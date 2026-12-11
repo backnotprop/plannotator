@@ -1,0 +1,85 @@
+/* The Board's columns as the person names them (board/boardColumns.tsx, board/EditColumnsDialog.tsx). */
+
+/* A column's colour: its status mark's, from a small palette of the marks' own colours and red. The five default
+   columns' colours are the marks' own, so a Board that never changed its columns looks as it did. */
+.ib-smark[data-tone="grey"] { color: var(--muted-foreground); }
+.ib-smark[data-tone="blue"] { color: var(--primary); }
+.ib-smark[data-tone="amber"] { color: var(--warning, oklch(0.75 0.15 85)); }
+.ib-smark[data-tone="green"] { color: var(--success, oklch(0.6 0.15 150)); }
+.ib-smark[data-tone="red"] { color: var(--destructive); }
+.ib-bcols-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; margin: 0 2px; }
+.ib-bcols-dot[data-tone="grey"] { background: var(--muted-foreground); }
+.ib-bcols-dot[data-tone="blue"] { background: var(--primary); }
+.ib-bcols-dot[data-tone="amber"] { background: var(--warning, oklch(0.75 0.15 85)); }
+.ib-bcols-dot[data-tone="green"] { background: var(--success, oklch(0.6 0.15 150)); }
+.ib-bcols-dot[data-tone="red"] { background: var(--destructive); }
+@media (forced-colors: active) { .ib-bcols-dot { background: CanvasText; } }
+
+/* A lane's heading: its name takes the room first (select mode's box, the mark and the count keep their size); a name
+   still cut shows whole in the heading's tooltip (BoardLanes.tsx). */
+.ib-lane-top > .ib-lane-h { min-width: 0; }
+.ib-lane-h > .ib-smark, .ib-lane-h > .ib-lane-n, .ib-lane-top > .ib-blane-box { flex: none; }
+.ib-lane-h > .ib-lane-l { flex: 0 1 auto; min-width: 0; }
+.ib-lane-top > .ib-blane-box + .ib-lane-h { padding-right: 8px; gap: 6px; }
+
+/* Edit columns: one row per column (order, colour, name, Counts as, delete), New column, then the foot. Its top stays
+   put (it grows downward), so adding or deleting a row, or the line under New column, moves nothing above it. A list
+   taller than the screen scrolls on its own: the heading (with ✕) above it and New column, the line and the foot
+   (Restore default columns, Done) under it stay in view. */
+.pn-inbox dialog.ib-bcols { width: min(600px, calc(100vw - 32px)); }
+.pn-inbox dialog.ib-dlg.ib-bcols, dialog.ib-dlg.ib-bcols { margin: min(12vh, 96px) auto auto; max-height: calc(100dvh - min(12vh, 96px) - 24px); overflow: hidden; }
+.pn-inbox dialog.ib-dlg.ib-bcols.ib-bcols-phone, dialog.ib-dlg.ib-bcols.ib-bcols-phone { margin-top: 12px; width: calc(100vw - 16px); max-width: none; max-height: calc(100dvh - 24px); }
+.pn-inbox dialog.ib-dlg.ib-bcols[open], dialog.ib-dlg.ib-bcols[open], .ib-bcols > .ib-dlg-in, .ib-bcols-in { display: flex; flex-direction: column; min-height: 0; }
+.ib-bcols > .ib-dlg-in, .ib-bcols-in { flex: 0 1 auto; }
+/* The read-only fieldset draws no box (its rows and New column are the column's own items); it still disables them. */
+.ib-bcols-lock, .ib-bcols-scroll { display: contents; }
+/* The side padding keeps a focus ring inside the scrolling list; the margin puts the rows back in line with the head. */
+.ib-bcols-list { list-style: none; margin: 14px -4px 6px; padding: 0 4px; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* A row never gives up height to the list's scroll: the list scrolls instead. */
+.ib-bcols-list > .ib-bcols-row { flex: none; }
+.ib-bcols-list > .ib-bcols-row:first-child { margin-top: 3px; }
+.ib-bcols-list > .ib-bcols-row:last-child { margin-bottom: 3px; }
+.ib-bcols-row { display: flex; align-items: center; gap: 4px; min-height: 38px; }
+.ib-bcols-order { flex: none; display: inline-flex; }
+.pn-inbox .ib-bcols-order .ib-iconbtn { width: 26px; height: 30px; }
+.pn-inbox .ib-bcols-order .ib-iconbtn:disabled { opacity: 0.35; cursor: default; }
+.pn-inbox .ib-bcols-swatch { flex: none; }
+.pn-inbox .ib-bcols-swatch:hover, .pn-inbox .ib-bcols-order .ib-iconbtn:not(:disabled):hover { background: var(--ib-hover); color: var(--foreground); }
+.pn-inbox .ib-bcols-name { flex: 1; }
+.ib-bcols-as { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; white-space: nowrap; }
+.ib-bcols-as:hover, .ib-bcols-as[data-popup-open] { background: var(--ib-hover); }
+.ib-bcols-as[aria-disabled="true"] { cursor: default; }
+.ib-bcols-as[aria-disabled="true"]:hover { background: none; }
+.ib-bcols-asl { color: var(--muted-foreground); }
+/* Every row's Counts as is as wide: the state's name has the longest's room, and a row without the arrow (the only
+   column of its state) keeps the arrow's room, so the labels and marks line up down the rows. */
+.ib-bcols-ass { min-width: 6.4em; text-align: start; }
+.ib-bcols-as > svg, .ib-bcols-arrow { flex: none; width: 13px; color: var(--muted-foreground); }
+.ib-bcols-as:focus-visible, .ib-bcols-swatch:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-inid-del[aria-disabled="true"] { opacity: 0.35; cursor: default; }
+.pn-inbox .ib-inid-del[aria-disabled="true"]:hover { color: inherit; background: none; }
+.pn-inbox .ib-bcols-new { margin-left: 52px; }
+.ib-bcols-note { margin: 10px 0 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-bcols-foot { display: flex; align-items: center; margin-top: 16px; }
+.pn-inbox .ib-bcols-foot .ib-lnk { margin-top: 0; }
+.pn-inbox .ib-bcols-foot .ib-lnk:disabled { color: var(--muted-foreground); opacity: 0.6; cursor: default; }
+.ib-bcols .ib-toast { position: fixed; }
+
+/* A phone (the dialog nearly the screen's width): each row is two lines, the name the whole width on the first, the
+   order, colour, Counts as and delete under it, every one a 44 px reach. Nothing is cut. The colour button already
+   shows the state's mark, so Counts as drops its own and reads "Counts as In progress", and delete goes to the end. */
+.pn-inbox .ib-bcols-phone > .ib-dlg-in { padding: 16px 12px 14px; }
+.ib-bcols-phone .ib-bcols-row { flex-wrap: wrap; gap: 2px 0; padding: 6px 0; }
+.pn-inbox .ib-bcols-phone .ib-bcols-name { flex: 1 1 100%; order: -1; min-width: 0; min-height: 44px; }
+.ib-bcols-phone .ib-bcols-as > .ib-smark { display: none; }
+.pn-inbox .ib-bcols-phone .ib-bcols-row .ib-iconbtn { width: 44px; height: 44px; }
+.ib-bcols-phone .ib-bcols-as { height: 44px; padding: 0 3px; gap: 3px; }
+.pn-inbox .ib-bcols-phone .ib-inid-del { margin-left: auto; }
+.ib-bcols-phone .ib-bcols-ass { min-width: 0; }
+.pn-inbox .ib-bcols-phone .ib-bcols-new { margin-left: 0; flex: none; }
+/* A phone's foot is one row: New column is the list's last row (it scrolls with the rows), and Restore default columns
+   and Done share the foot, Restore quiet at the left, Done at the right, not stacked as other phone dialogs stack. */
+.ib-bcols-phone .ib-bcols-scroll { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 14px -4px 0; padding: 0 4px 3px; }
+.ib-bcols-phone .ib-bcols-scroll > .ib-bcols-list { flex: none; overflow: visible; margin: 0 0 6px; padding: 0; }
+.pn-inbox .ib-dlg.ib-bcols-phone .ib-bcols-foot, .ib-dlg.ib-bcols-phone .ib-bcols-foot { flex-direction: row; flex-wrap: nowrap; align-items: center; }
+.pn-inbox .ib-bcols-phone .ib-bcols-foot .ib-lnk { min-height: 44px; }

@@ -363,6 +363,42 @@
       "relay": true
     },
     {
+      "name": "GET threads/:id/ghost",
+      "method": "GET",
+      "path": "threads/{thread}/ghost",
+      "params": [
+        "thread"
+      ],
+      "call": "getThreadGhost",
+      "window": "/api/inbox/threads/{thread}/ghost",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST threads/:id/ghost",
+      "method": "POST",
+      "path": "threads/{thread}/ghost",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadGhost",
+      "window": "/api/inbox/threads/{thread}/ghost",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST pins",
       "method": "POST",
       "path": "pins",
@@ -543,6 +579,22 @@
       ],
       "call": "postCard",
       "window": "/api/inbox/cards/{card}",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST cards/move",
+      "method": "POST",
+      "path": "cards/move",
+      "params": [],
+      "call": "postCardsMove",
+      "window": "/api/inbox/cards/move",
       "grant": "machine",
       "auth": "token",
       "kind": "hold",

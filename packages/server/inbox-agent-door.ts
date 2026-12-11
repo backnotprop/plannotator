@@ -24,6 +24,49 @@ export const INBOX_AGENT_DOOR_PATH = "/api/inbox/agent/call";
 export const INBOX_AGENT_ATTACHMENTS_MAX_BYTES = 16 * 1024 * 1024;
 
 const WHOAMI = "whoami";
+
+/** What an agent an own start made may do (inbox-own-start.ts): read and answer its one thread, and fetch its files. */
+const STARTED_TOOLS = new Set(["read_thread", "send_message", INBOX_AGENT_FETCH_FILE]);
+/** How a started agent answers: the same words in its whoami and in every refusal. */
+const STARTED_HOW = "Read it with read_thread. Answer with send_message and reply_to: the id of a message in it.";
+export const inboxStartedScopeWords = (threadId: string) => `You were started for one thread, ${threadId}, and can use only that one. ${STARTED_HOW}`;
+
+/** whoami for an agent started for one thread: that thread alone, never the Inbox's other projects. */
+export function startedWhoami(store: Pick<InboxStore, "thread">, agent: InboxCloudAgent & { started: { thread_id: string } }): ToolResult {
+  const id = agent.started.thread_id;
+  const thread = store.thread(id);
+  const subject = thread?.subject ?? null;
+  const project = thread?.project.name ?? null;
+  const about = `${subject ? ` ("${subject}")` : ""}${project ? ` in ${project}` : ""}`;
+  return okComplete(`You are ${agent.name}, started for one thread here: ${id}${about}. ${STARTED_HOW} The Inbox answered, so your setup works.`, {
+    name: agent.name,
+    thread_id: id,
+    subject,
+    project,
+  });
+}
+
+/**
+ * The call, checked for an agent started for one thread: only `STARTED_TOOLS`, and every thread or message it names in
+ * that thread. `read_thread` with no thread reads that thread; `send_message` must answer a message in it (`reply_to`).
+ */
+export function startedScope(store: Pick<InboxStore, "message">, threadId: string, tool: string, args: Record<string, unknown>): Record<string, unknown> {
+  const refuse = (): never => {
+    throw new DoorRefusal("out_of_scope", inboxStartedScopeWords(threadId));
+  };
+  if (!threadId || !STARTED_TOOLS.has(tool)) refuse();
+  for (const field of ["thread_id", "reply_to", "message_id"] as const) {
+    const value = args[field];
+    if (value === undefined) continue;
+    if (typeof value !== "string") refuse();
+    const id = (value as string).trim();
+    if (field === "thread_id" ? id !== threadId && store.message(id)?.thread_id !== threadId : store.message(id)?.thread_id !== threadId) refuse();
+  }
+  if (tool === "read_thread" && args.thread_id === undefined && args.message_id === undefined) return { ...args, thread_id: threadId };
+  // A send with no `reply_to` would start a new thread.
+  if (tool === "send_message" && args.reply_to === undefined) refuse();
+  return args;
+}
 const IDENTITY_FIELDS = ["agent_session", "agent_name", "agent_host"];
 const PROJECT_FIELD = "project";
 const EVERY_PROJECT = "\u0000every-project";
@@ -296,7 +339,8 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
         if (named) call.project_path = named.root;
         else call.all_projects ??= true;
       } else if (tool === "read_thread") {
-        if (typeof call.thread_id !== "string" && typeof call.message_id !== "string") call.project_path = named?.root ?? EVERY_PROJECT;
+        // `id` is read as thread_id (inbox-mcp-mend.ts): a read of one thread, not a list.
+        if (typeof call.thread_id !== "string" && typeof call.message_id !== "string" && typeof call.id !== "string") call.project_path = named?.root ?? EVERY_PROJECT;
       } else if (tool === "card") {
         call.project_path = named?.root ?? cardProjectRoot(agent, call);
       } else if (tool === "routine") {
@@ -319,10 +363,12 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     if (tool === WHOAMI) {
       const extra = Object.keys(args)[0];
       if (extra) throw new DoorRefusal("validation_error", `${extra}: whoami takes no fields.`);
-      return whoami(agent);
+      return agent.started ? startedWhoami(store, { ...agent, started: agent.started }) : whoami(agent);
     }
     const pieceResult = inboxAgentPieceAction(pieces, agent.session, tool, args);
     if (pieceResult) return pieceResult;
+    // Started by the person's own start command (inbox-own-start.ts): its pairing reaches its one thread only.
+    if (agent.started) args = startedScope(store, agent.started.thread_id, tool, args);
     // A file of a linked machine's thread: its pieces come from there, as this computer's own do (inbox-machine-agent-piece.ts).
     const far = tool === INBOX_AGENT_FETCH_FILE ? await farFetchAction(store, context.mcp, args, (read) => farTurns(agent.session, read), farCloudFile) : null;
     if (far) return far;

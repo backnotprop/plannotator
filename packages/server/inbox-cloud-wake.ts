@@ -54,7 +54,8 @@ export interface InboxCloudWaker {
 export function createInboxCloudWake(options: {
   store: InboxStore;
   agents: InboxCloudAgents;
-  pin: (session: string, root: string | null, name: string, host?: string) => void;
+  /** `unlisted`: an own start's agent (`InboxCloudAgent.started`), live for its one thread, never offered to pick. */
+  pin: (session: string, root: string | null, name: string, host?: string, unlisted?: boolean) => void;
   threadUrl: (threadId: string) => string;
   now?: () => number;
   fetch?: typeof fetch;
@@ -72,6 +73,8 @@ export function createInboxCloudWake(options: {
   let stopped = false;
   let first = true;
   const pinned = new Map<string, string>();
+  /** The pinned agents an own start made: when one goes, its thread's run line says so, never "Not sent: … was removed." */
+  const started = new Set<string>();
   const lastWake = new Map<string, number>();
   const backoff = new Map<string, number>();
   const limitedUntil = new Map<string, number>();
@@ -87,13 +90,15 @@ export function createInboxCloudWake(options: {
       // An environment is listed while a message to it starts a session.
       if (environment ? !cloudAgentLaunches(agent, wakers) : !cloudAgentRunning(agent, now())) continue;
       seen.add(agent.session);
-      options.pin(agent.session, agents.homeRoot(agent), environment ? `New session · ${agent.name}` : agent.name, inboxCloudHostOf(agent.preset));
+      options.pin(agent.session, agents.homeRoot(agent), environment ? `New session · ${agent.name}` : agent.name, inboxCloudHostOf(agent.preset), !!agent.started);
       pinned.set(agent.session, agent.name);
+      if (agent.started) started.add(agent.session);
     }
     for (const session of [...pinned.keys()]) {
       if (seen.has(session)) continue;
       options.pin(session, null, "");
       pinned.delete(session);
+      started.delete(session);
     }
   };
 
@@ -397,7 +402,7 @@ export function createInboxCloudWake(options: {
     status: (session) => (!isInboxCloudSession(session) ? null : agents.agent(session) && !agents.agent(session)!.ended_at ? "alive" : "dead"),
     agentsChanged: (list) => {
       const paired = new Set(list.map((agent) => agent.session));
-      const gone = new Set([...pinned.keys()].filter((session) => !paired.has(session)));
+      const gone = new Set([...pinned.keys()].filter((session) => !paired.has(session) && !started.has(session)));
       if (gone.size > 0) {
         for (const [session, items] of store.pendingRepliesFor(gone, { tags: true })) {
           for (const item of items) {

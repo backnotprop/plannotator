@@ -166,7 +166,8 @@ test('desktop, at the end of the thread: the arrival scrolls into view, the row 
     await world.agent.send({ project_path: world.projects.other.path, subject: 'Docs deploy', body: 'The docs deploy finished.', agent_session: 'ses_other' } as Parameters<SimAgent['send']>[0]);
     const article = page.locator(`[data-message-article="${arrived.message_id}"]`);
     await expect(article).toBeVisible();
-    await expect(page.locator('[data-fold-live]')).toHaveText('New message from Claude Code');
+    // The root went as ses_end and the reply as the shim's own session: two Claude Code sessions, named as the "to" list names them.
+    await expect(page.locator('[data-fold-live]')).toHaveText('New message from Claude Code 2');
     // In place and bold, before the dwell: the store still has it unseen.
     await expect.poll(() => isBold(page, id)).toBe(true);
     expect(await rowsOf(page)).toEqual(order);

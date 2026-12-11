@@ -1894,6 +1894,10 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 @media (prefers-reduced-motion: reduce) { .ib-store-wait-t, .ib-store-in { animation: none; } }
 .pn-inbox .ib-del-l { font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); font-weight: 500; }
 .pn-inbox .ib-del-l:disabled { opacity: 0.45; }
+/* Settings → Storage's "Delete old archived threads" (#4776): under the table; its ask reads in Delete's colour and wraps on a phone. */
+.ib-oldarc { margin-top: 10px; }
+.pn-inbox .ib-btn.ib-oldarc-ask { height: auto; min-height: 28px; padding-top: 4px; padding-bottom: 4px; white-space: normal; text-align: left; color: var(--destructive); font-weight: 600; }
+.pn-inbox .ib-btn.ib-oldarc-ask:disabled { opacity: 0.45; }
 /* Archived in Settings (owner ruling 2026-10-12): Settings' own rows, one per archived thread. */
 .ib-arclist { list-style: none; margin: 0; padding: 0; }
 .ib-arcrow { border-bottom: 1px solid color-mix(in oklch, var(--border) 45%, transparent); }
@@ -2028,9 +2032,6 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .ib-prow .ib-l { font-size: var(--ib-fs-14, 14px); font-weight: 500; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--foreground); }
 .ib-prow .ib-desc { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); line-height: 1.45; overflow-wrap: anywhere; }
 .ib-prow .ib-desc a { color: var(--primary); text-decoration: none; }
-/* Settings → About → Privacy → See what's sent: the usage report, as sent (AboutUsage.tsx). */
-[data-usage-report] { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
-.ib-usage-report { margin: 0; font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); line-height: 1.5; color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ib-prow .ib-desc a:hover { text-decoration: underline; }
 .ib-prow .ib-desc code, .ib-sframe code { font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); color: var(--foreground); }
 /* Bro mode's command (the owner, 2026-11-08) moves to the next line whole, never split at its hyphen. */
@@ -2151,8 +2152,10 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .ib-acct-mh { display: flex; align-items: center; gap: 8px; margin: 0; padding-bottom: 10px; border-bottom: 1px solid var(--ib-line); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-acct-mh svg { color: var(--muted-foreground); }
 .ib-acct-tool { padding: 14px 0 12px; border-bottom: 1px solid var(--ib-line); }
-.ib-acct-linear { border-bottom: 1px solid var(--ib-line); }
-.ib-acct-linear > .ib-prow { padding: 14px 0 12px; border-bottom: 0; }
+.ib-acct-linear, .ib-acct-plan { border-bottom: 1px solid var(--ib-line); }
+.ib-acct-linear > .ib-prow, .ib-acct-plan > .ib-prow { padding: 14px 0 12px; border-bottom: 0; }
+.ib-acct-plan .ib-acct-code { font-family: var(--font-mono, ui-monospace, monospace); font-size: inherit; font-weight: 600; }
+.ib-acct-fail.ib-acct-plan-note { margin: 8px 0 4px; }
 .ib-acct-linear .ib-prow .ib-vkeyctl { flex: 0 1 300px; min-width: 0; max-width: 100%; }
 .ib-acct-th { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; margin-bottom: 4px; }
 .ib-acct-tl { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); white-space: nowrap; }
@@ -3466,7 +3469,17 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-fl-nm[data-session-label] > .ib-fl-lbl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; }
 .ib-fl-lbl > .ib-fl-lsep { white-space: pre; }
 /* Under an open head's fold button the name takes the pointer (its hover shows the whole label; a click folds, Thread.tsx). */
-.ib-fline > .ib-fl-hit ~ .ib-fl-nm:is([data-session-label], [data-session-name]) { pointer-events: auto; cursor: pointer; }
+.ib-fline > .ib-fl-hit ~ .ib-fl-nm:is([data-session-label], [data-session-name]):not([data-author-named]) { pointer-events: auto; cursor: pointer; }
+/* An open head's name as its agent's menu (parts/AuthorNameMenu.tsx): the name as it was, a quiet fill on hover and
+   while its menu is open. On one line with the rest of the head; what gives way first is the model after it. */
+.pn-inbox .ib-fl-nm[data-author-named] { display: flex; align-items: baseline; min-width: 0; }
+.pn-inbox .ib-who-btn { min-width: 0; max-width: 100%; margin: 0 -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; line-height: inherit; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; }
+.pn-inbox .ib-who-btn:is(:hover, [data-popup-open]) { background: var(--muted); }
+.pn-inbox .ib-who-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* The name does not fold the message: the row's fold fill stays off while the pointer is on it or its menu is open. */
+.pn-inbox .ib-fline:has(> .ib-fl-hit):has(.ib-who-btn:is(:hover, [data-popup-open])) { background: none; }
+.ib-fl-nm[data-author-named]:not([data-session-label]) > .ib-who-btn { flex: 0 1 auto; }
+.pn-inbox .ib-who-field { display: block; min-width: 200px; font-weight: 400; }
 /* A thread a named session wrote in: the name column takes a label's room, on every folded head alike so their
    snippets line up (34% of the thread's width, about 191 px in a 561 px thread, at most 288 px); an open head's hugs
    its name up to that width. The narrow thread below has no such column. */
@@ -4679,6 +4692,10 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-fname[data-name]::after { content: attr(data-name); position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ib-fname.ib-fname-wrap { display: block; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .ib-fname-wrap > .ib-fname-h { white-space: normal; overflow: visible; }
+/* `ext` (a plan tile's name): the cut measured and drawn as one run, "credentials-mi….sql", over the two parts,
+   which still size the box (ui inbox-thread/fileNameFit.ts). Until it is measured the CSS cut shows. */
+.ib-fname[data-fit] > :is(.ib-fname-h, .ib-fname-t) { visibility: hidden; }
+.ib-fname-fit { position: absolute; inset: 0; overflow: hidden; white-space: pre; user-select: none; }
 /* The open file's one column never grows past the pane for a row's content (a 1,215 px button once
    scrolled the whole window sideways): its rows shrink their content instead. */
 .ib-view { grid-template-columns: minmax(0, 1fr); }
@@ -7242,6 +7259,40 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-stop { color: var(--ib-badge-stop-fg-soft, var(--destructive)); }
 .ib-dm-hold { color: var(--muted-foreground); }
 .ib-dm-excerpt { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
+/* A question's thing to look at, open beside it in the dialog (decisions/DecisionLook.tsx); above the card on a phone. */
+.ib-dm-look { position: relative; flex: 0 0 48%; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: color-mix(in oklab, var(--muted) 55%, var(--card)); }
+/* One first line for the bar: the kind, the name, "2 of 4" and the arrows sit on the arrows' row (--look-row), however far the reason wraps. */
+.ib-dm-look-bar { --look-row: 32px; flex: none; display: flex; align-items: flex-start; gap: 4px; min-height: 52px; padding: 6px 8px 6px 14px; box-sizing: border-box; }
+@media (pointer: coarse) { .ib-dm-look-bar { --look-row: 44px; } }
+.ib-dm-look-kind { flex: none; display: inline-grid; place-items: center; width: 20px; height: var(--look-row); color: var(--muted-foreground); }
+.ib-dm-look-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding-left: 4px; padding-top: calc((var(--look-row) - 1.35em) / 2); font-size: var(--ib-fs-13, 13px); line-height: 1.35; }
+.ib-dm-look-name b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The reason wraps: every word the asker wrote is read here, never cut (on a phone two lines: the row below has it in full). */
+.ib-dm-look-name span { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.ib-dm-look-count { font-size: var(--ib-fs-12, 12px); line-height: var(--look-row); color: var(--muted-foreground); white-space: nowrap; padding: 0 2px; font-variant-numeric: tabular-nums; }
+.ib-dm-look-btn { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.ib-dm-look-btn:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+.ib-dm-look-btn:disabled { opacity: 0.4; cursor: default; }
+.ib-dm-look-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (pointer: coarse) { .ib-dm-look-btn { width: 44px; height: 44px; } }
+.ib-dm-look-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 14px 14px; overflow: auto; }
+.ib-dm-look-media { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; }
+.ib-dm-look-img { max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; border-radius: 8px; }
+/* Text and Markdown on the viewer's own surface: one surface, never a box inside it. */
+.ib-dm-look-text { margin: 0; flex: 1 1 auto; min-width: 0; overflow: auto; padding: 4px 0 0; background: none; font: 12.5px/1.55 var(--font-mono, ui-monospace, monospace); white-space: pre; color: var(--foreground); }
+.ib-dm-look-doc { flex: 1 1 auto; overflow: auto; padding: 4px 2px 0; background: none; }
+.ib-dm-look-page { position: relative; flex: 1 1 auto; width: 100%; min-height: 0; border-radius: 8px; overflow: hidden; }
+.ib-dm-look-web { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); overflow-wrap: anywhere; text-align: center; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  dialog.ib-dm .ib-dm-card:has(> .ib-dm-look) { flex-direction: column; }
+  .ib-dm-card > .ib-dm-look { flex: 0 0 42%; min-height: 0; }
+  dialog.ib-dm .ib-dm-card:has(> .ib-dm-look) > .ib-dm-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .ib-dm-look-body { padding: 0 10px 10px; }
+  /* A long reason keeps the thing most of the pane: two lines here, the full words in its row just below. */
+  .ib-dm-look-name span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  /* A log wraps its lines on a phone: no sideways scroll inside the dialog's own scroll. */
+  .ib-dm-look-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
 .ib-dm-ctx { font-size: var(--ib-fs-15, 15px); max-height: 40vh; overflow-y: auto; }
 .ib-dm-ctx img { max-width: 100%; border-radius: 8px; cursor: zoom-in; }
 .ib-dm-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -13045,6 +13096,15 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 :is(.ib-nrow .ib-l3, .ib-m3):has(.ib-prc .ib-cnt) { overflow: visible; }
 :is(.ib-nrow .ib-l3, .ib-m3):has(.ib-prc .ib-cnt) > .ib-pv { overflow: hidden; }
 @media (pointer: coarse) { .ib-prmark::before { content: ''; position: absolute; inset: -14px -10px; } }
+/* The Done pile (DoneEnd.tsx): how a row ended, at the PR mark's place, quietly; a checklist's end muted. */
+.ib-done-end { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; color: var(--foreground); }
+.ib-row .ib-cw .ib-done-end { margin-left: 8px; }
+.ib-row .ib-cw .ib-done-end .ib-prmark { margin-left: 0; }
+.ib-done-end[data-done-end="steps"] { color: var(--muted-foreground); }
+/* A phone's bands are flush: the Done band keeps the desktop's gap under the Snoozed band, so the two never touch. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-lbody .ib-group[data-section-id="snoozed"] + .ib-group[data-section-id="done"] { margin-top: 12px; }
+}
 /* The thread's button, left of Artifacts, at its icon's size. */
 .pn-inbox .ib-iconbtn.ib-prbtn { flex: none; }
 .ib-prbtn .ib-prc:has(.ib-cnt) { margin-right: 3px; }
@@ -13431,3 +13491,14 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-sknf { position: relative; display: block; }
 .ib-sknf > .ib-namer-in { width: 100%; }
 .pn-inbox .ib-namer-in[data-skill] { color: var(--primary); }
+
+/* A file the agent asked to approve (AttachmentApproval.tsx): the tile's line says where it stands, the header has
+   the review's verdict control before ×, and a quiet Approved once it went. */
+.pn-inbox .ib-kd.ib-apv[data-approval="waiting"] { color: var(--primary); }
+.pn-inbox .ib-kd.ib-apv[data-approval="approved"] { color: var(--success); }
+.ib-apv-done { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--success); font-size: var(--ib-fs-13, 13px); white-space: nowrap; }
+/* A verdict held for the linked computer that owns the thread: its held line, not yet Approved. */
+.ib-apv-held { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 1; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-apv-err { flex-shrink: 1; min-width: 0; color: var(--destructive); font-size: var(--ib-fs-12, 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-apv-phone { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--success); color: var(--success-foreground, #fff); font-size: var(--ib-fs-15, 15px); font-weight: 500; }
+.pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }

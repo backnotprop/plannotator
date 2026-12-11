@@ -6,6 +6,7 @@ import { artifactAnchorLabel } from './artifactAnnotations';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
 import { isContextAnnotation } from '@plannotator/core/external-annotation';
 import { attachedLines } from '@plannotator/ui/utils/attachedLines';
+import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
 
 /**
  * Quoted code in a fence longer than any backtick run in it (CommonMark), so
@@ -16,6 +17,15 @@ import { attachedLines } from '@plannotator/ui/utils/attachedLines';
 function fenced(code: string): string {
   const fence = codeFenceFor(code);
   return `${fence}\n${code}\n${fence}\n`;
+}
+
+/**
+ * An emptied suggestion (#4797): remove the lines, quoted so the agent can
+ * check them against the file. The Inbox's guideCommentEntry writes the same.
+ */
+export function removalBlock(ann: Pick<CodeAnnotation, 'lineStart' | 'lineEnd' | 'originalCode'>): string {
+  const lines = ann.lineStart === ann.lineEnd ? `line ${ann.lineStart}` : `lines ${ann.lineStart}-${ann.lineEnd}`;
+  return `\n**Suggested change:** remove ${lines}:\n${fenced(ann.originalCode ?? '')}`;
 }
 
 /**
@@ -318,7 +328,7 @@ function formatFileAnnotations(fileAnnotations: CodeAnnotation[], headingLevel =
     output += formatSelectedTextBlock(ann);
     output += outsideDiffCodeBlock(ann);
     // The code block already quotes the lines; a suggestion still shows what it replaces.
-    output += ann.outsideDiff && !ann.suggestedCode ? '' : formatSuggestionBlocks(ann);
+    output += ann.outsideDiff && !hasSuggestion(ann) ? '' : formatSuggestionBlocks(ann);
     output += attachedLines(ann.images);
     output += '\n';
   }
@@ -352,9 +362,11 @@ function formatSelectedTextBlock(ann: CodeAnnotation): string {
  * `originalCode`, so both sources export through this one format. A
  * deletion-only suggestion (no suggestedCode; the annotation text describes
  * the removal) still emits its "Replaces:" block so the anchor stays
- * verifiable.
+ * verifiable. A suggestion the reviewer emptied over its lines (#4797,
+ * `suggestsRemoval`) asks to remove them and quotes them.
  */
 function formatSuggestionBlocks(ann: CodeAnnotation): string {
+  if (suggestsRemoval(ann)) return removalBlock(ann);
   let output = '';
   if ((ann.suggestedCode || ann.text) && ann.originalCode) {
     output += `\n**Replaces:**\n${fenced(ann.originalCode)}`;
@@ -385,6 +397,7 @@ function renderGeneralComment(ann: CodeAnnotation): string {
     output += `\n**Reasoning:** ${ann.reasoning}\n`;
   }
   output += formatCallFlowAnnotationTargets(ann);
+  output += attachedLines(ann.images);
   return output + '\n';
 }
 

@@ -59,7 +59,9 @@ import { byteRangeResponse, decideByteRange, handleRangeStream } from "./inbox-b
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { deleteOldArchived, oldArchivedPreview } from "./inbox-old-archived";
 import { createHtmlAssetRegistry } from "./html-assets";
+import { listingHash, withApprovalStates } from "./inbox-attachment-approval";
 import { MAX_REVIEW_IMAGE_PREVIEW_BYTES, MAX_REVIEW_IMAGE_PREVIEW_PIXELS } from "@plannotator/shared/diff-paths";
 
 const JSON_HEADERS = {
@@ -278,6 +280,8 @@ export interface InboxAttachmentRoutesContext {
   streamIdleMs?: number;
   /** Ask for the thread's uncaptured message images to be copied in the background (inbox-message-images.ts); a read never waits for it. */
   scheduleImageCapture?: (threadId: string) => void;
+  /** A thread or a project was deleted: what ran for its threads ends (an own start's command and pairing, inbox-own-start.ts). */
+  onThreadsGone?: () => void;
 }
 
 type Version = "current" | "sent";
@@ -341,8 +345,9 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const comments = store.threadAnnotationLists(threadId);
       return json({
         serverSession,
-        // A changed large file is judged by its stat here and hashed when it is opened.
-        attachments: await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
+        // A changed large file is judged by its stat here and hashed when it is opened; a file the agent asked to
+        // approve is hashed in full, and says where it stands (inbox-attachment-approval.ts).
+        attachments: withApprovalStates(store, threadId, await Promise.all(store.threadAttachments(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: listingHash(attachment) })))),
         // The images the messages show, captured as files (additive: a reader that does not know it draws nothing extra).
         inline_images: await Promise.all(store.threadInlineImages(threadId).map(({ attachment, message }) => inboxAttachmentState(attachment, message.id, { hash: "small" }))),
         annotations: comments.pending,
@@ -384,11 +389,15 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const { attachment, message } = attachmentOf(view[1]!);
       if (!isInboxTextKind(attachment.kind)) throw notText(attachment);
       const version = versionOf(url);
-      const text = (await readVersion(store, attachment, version)).toString("utf8");
+      const read = await readInboxAttachmentText(store.dir, attachment, version);
+      if (!read.ok) throw new InboxError(read.code, read.message);
+      const text = read.bytes.toString("utf8");
       return json({
         serverSession,
         attachment: await inboxAttachmentState(attachment, message.id),
         version: version === "sent" ? attachment.sent_sha256 : INBOX_ANNOTATION_CURRENT,
+        // The digest of exactly these bytes: a verdict on the file names what the person read (#4434).
+        content_sha256: read.sha256,
         text,
         // The page as annotate serves it: a <base href> at its own folder's asset route.
         html: attachment.kind === "html" ? htmlAssets.rewriteHtml(text, attachment.path, isInboxCloudAuthor(message.author)) : null,
@@ -707,6 +716,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
       store.deleteThread(deleteThread[1]!);
+      context.onThreadsGone?.();
       return json({ ok: true, store: store.diskUsage() });
     }
 
@@ -716,7 +726,24 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
       store.deleteProject(deleteProject[1]!);
+      context.onThreadsGone?.();
       return json({ ok: true, store: store.diskUsage() });
+    }
+
+    // Settings → Storage's "Delete old archived threads" (inbox-old-archived.ts): what each age would delete, then the delete.
+    if (path === "/api/inbox/settings/storage/old-archived") {
+      if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+      if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
+      return json(oldArchivedPreview(store, Date.now()));
+    }
+    if (path === "/api/inbox/settings/storage/old-archived/delete") {
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
+      const body = await guardedBody(req);
+      if (body instanceof Response) return body;
+      // A write that failed partway still answers what went (`error` says why the rest stayed), so the window shows the truth.
+      const done = deleteOldArchived(store, body.days, body.thread_ids, Date.now());
+      return json({ ok: done.error === undefined, ...done, store: store.diskUsage() });
     }
 
     return null;

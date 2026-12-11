@@ -1,7 +1,8 @@
 /**
  * Super Threads HTTP routes (`/api/inbox/super…`), gated behind `experimental.super`
  * (`PLANNOTATOR_EXPERIMENTAL=super`). Off: every route returns `404 super_threads_off`.
- * Mutations are window-only (`isWindowRequest`), matching Routines and `:::run`.
+ * Mutations are window-only (`isWindowRequest`), matching Routines and `:::run`; a local agent's two calls
+ * (`verdict`, and a watch's `watch/composio`) are from this computer only instead.
  */
 import type { InboxSuperVerdict } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -19,6 +20,7 @@ function composioHttpStatus(errorCode: string): number {
     case "key_missing":
     case "key_rejected":
     case "vault_locked":
+    case "connection_expired":
       // Never return 401 here: a phone or remote client can mistake 401 for its own Inbox auth failing.
       return 424;
     case "quota_exceeded":
@@ -91,6 +93,9 @@ export async function superThreadsRoute(
       if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "triggers") {
         return json(await superThreads.listComposioTriggerTypes(decodeURIComponent(parts[3]!), fresh));
       }
+      if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "options") {
+        return json(await superThreads.listComposioToolkitOptions(decodeURIComponent(parts[3]!), fresh));
+      }
       if (parts[2] === "toolkits" && parts.length === 5 && parts[4] === "logo") {
         const logo = await superThreads.fetchComposioToolkitLogo(decodeURIComponent(parts[3]!));
         if (!logo) return json({ error: "Logo not found.", code: "not_found" }, 404);
@@ -136,6 +141,15 @@ export async function superThreadsRoute(
     }
     const body = await deps.readBody(req);
     return json(superThreads.applyVerdict(body));
+  }
+
+  // A scheduled watch's app tools (`plannotator inbox composio <run> list|run`): the same local-agent rule as verdicts.
+  if (parts.join("/") === "watch/composio") {
+    if (deps.fromDeviceDoor) return json({ error: "Not found.", code: "not_found" }, 404);
+    if (!isSameOriginOrNoOrigin(req.headers.get("origin"), req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+      return json({ error: "Another site's page cannot run a watch's tools.", code: "cross_site_refused" }, 403);
+    }
+    return json(await superThreads.watchComposio(await deps.readBody(req)));
   }
 
   const body = await deps.readBody(req);

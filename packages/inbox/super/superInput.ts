@@ -61,8 +61,9 @@ export const SUPER_STARTERS: readonly { id: string; source: 'github'; name: stri
 
 /**
  * A refusal in the person's words, by the server's code (`{ error, code, field? }`): `super_threads_off`,
- * `super_thread_not_found`, `window_only`, and `validation_error` on `name`, and on `triggers` for the repos (the
- * same words the field says as the person types). Anything else says the server's own words.
+ * `super_thread_not_found`, `window_only`, and `validation_error` on `name`, on `reader` (a picked session that
+ * ended), and on `triggers` for the repos (the same words the field says as the person types). Anything else says the
+ * server's own words.
  */
 export function superErrorWords(error: unknown): string {
   if (error instanceof InboxApiError) {
@@ -70,6 +71,8 @@ export function superErrorWords(error: unknown): string {
     if (error.code === 'super_thread_not_found') return W.errGone;
     if (error.code === 'window_only') return W.errWindow;
     if (error.code === 'validation_error' && error.field === 'name') return W.errName;
+    // The running session picked in Runs as ended before Start watching: the words Runs as says for it.
+    if (error.code === 'validation_error' && error.field === 'reader') return W.readerEnded;
     if (error.code === 'validation_error' && error.field === 'triggers' && /repos/.test(error.message)) return /at most/.test(error.message) ? W.reposMany : W.repoForm;
   }
   return error instanceof Error ? error.message : String(error);

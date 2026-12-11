@@ -24,6 +24,7 @@ import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-typ
 import { inboxRowArchived } from '@plannotator/core/inbox-types';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { Icon } from '../icons';
+import { foldedBand } from '../held';
 import { TITLE_FILTER_NONE, TITLE_FILTER_PLACEHOLDER, filterRowsByTitle, filterSectionsByTitle, titleWords } from '../listTitleFilter';
 import { closeTitleFilter, freshTitleFilter, setTitleFilterText, settleTitleFilter, useTitleFilter } from '../listTitleFilterStore';
 import { foldField, reducedMotion, travelToField } from './titleFilterMotion';
@@ -34,8 +35,8 @@ import { scrollListTo } from './phoneRowMount';
 /** The ×'s name. */
 const CLOSE_WORDS = 'Close filter';
 
-/** The list holds a row a person would read: one outside the folded Snoozed band, not archived. */
-const holdsRows = (sections: readonly InboxListSection[]) => sections.some((section) => section.id !== 'snoozed' && section.threads.some((row) => !inboxRowArchived(row)));
+/** The list holds a row a person would read: one outside the folded Snoozed and Done bands, not archived. */
+const holdsRows = (sections: readonly InboxListSection[]) => sections.some((section) => !foldedBand(section.id) && section.threads.some((row) => !inboxRowArchived(row)));
 
 /**
  * The list's sections and Archived group narrowed by what is typed, with the field to draw under the header and what

@@ -12,6 +12,7 @@ import { diagramAnchorLocationLine, parseDiagramAnchor } from '@plannotator/core
 import { isExcalidrawDrawable } from '@plannotator/core/excalidraw-file';
 import { htmlBlockAnchorLines, parseHtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
+import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
 import { cutText, sliceText } from '@plannotator/core/inbox-questions';
 import {
   formatInboxVideoTime,
@@ -28,6 +29,7 @@ import { additionalTargetsExportBlock, diagramDocumentBlocks, elementContextExpo
 import { agentWhenTime } from './format';
 import { pictureLines, withPictureFiles } from './commentPictureFiles';
 import type { PrototypeNames } from './prototypes';
+import { planDecisionCommentLine } from './plan/planDecisionsModel';
 
 /** Plannotator's blocks for a file: one diagram block for a diagram source, one code block for code, the markdown pipeline for text, none for HTML or a binary kind. */
 export function attachmentBlocks(kindValue: InboxAttachmentKind | string, text: string, name: string): Block[] {
@@ -530,7 +532,9 @@ function guideCommentEntry(comment: CodeAnnotation, heading: string): string {
   const opened = comment.outsideDiff ? (comment.anchorText ?? comment.originalCode) : '';
   if (opened) output += `\n**Code:**\n${fenced(opened)}`;
   // The code block already quotes the lines; a suggestion still shows what it replaces.
-  if (comment.outsideDiff && !comment.suggestedCode) return `${output}\n`;
+  if (comment.outsideDiff && !hasSuggestion(comment)) return `${output}\n`;
+  // An emptied suggestion (#4797): remove the lines (the review app's removalBlock).
+  if (suggestsRemoval(comment)) return `${output}\n**Suggested change:** remove ${range.toLowerCase()}:\n${fenced(comment.originalCode!)}\n`;
   if ((comment.suggestedCode || comment.text) && comment.originalCode) output += `\n**Replaces:**\n${fenced(comment.originalCode)}`;
   if (comment.suggestedCode) output += `\n**Suggested code:**\n${fenced(comment.suggestedCode)}`;
   return `${output}\n`;
@@ -890,7 +894,8 @@ export function messageFeedback(
       out += `## ${messageFeedbackLabel({ message_id: id, message: { at: entry.at } })}\n\n`;
       out += `I've reviewed this message and have ${list.length} piece${list.length === 1 ? '' : 's'} of feedback:\n\n`;
       list.forEach((annotation, index) => {
-        out += messageCommentEntry(annotation, index + 1, { question: body === undefined ? null : questionCommentLine(annotation, body) });
+        // A comment on a plan's key decision names the decision, as one in a question names the question.
+        out += messageCommentEntry(annotation, index + 1, { question: body === undefined ? null : (questionCommentLine(annotation, body) ?? planDecisionCommentLine(annotation, body)) });
       });
     }
     sections.push(`${out}---`);

@@ -835,6 +835,8 @@ test('a phone at 390 px: one row of one height, and the same menu as a desktop h
     expect(new Set(boxes.map((box) => box.height))).toEqual(new Set([36]));
     expect(new Set(boxes.map((box) => box.y))).toEqual(new Set([boxes[0]!.y]));
     await expect(bar.getByText('Approve', { exact: true })).toBeVisible();
+    // Said once: the word on show is the button's name, with no hidden copy beside it ("Approve Approve").
+    await expect(bar.locator('[data-decision-primary]')).toHaveAccessibleName('Approve');
     await expectBarFits(page);
 
     // The menu names the review and where it comes from, switches the mode, and goes to a chapter.

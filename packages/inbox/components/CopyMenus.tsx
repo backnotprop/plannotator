@@ -32,6 +32,7 @@ import { MenuEmojiRow, offeredCells } from '../thread/ReactStrip';
 import { useSavedReactions } from '../reactions';
 import { canRenameThread } from '../data/actions/renameThread';
 import { startThreadRename, useThreadRenameHost } from '../thread/threadRename';
+import { useSharedAuthorName } from '../thread/authorNameContext';
 
 /**
  * Copy a message, copy a thread (design record "inbox-copy-message", option
@@ -59,15 +60,17 @@ export interface CopyMenuHost {
 }
 
 /** The message as the toast and the menu's name say it: "Claude Code, 7:34 PM" (`short`: a long agent name cut, for the toast). */
-function who(message: InboxMessageWire, short = false): string {
-  const name = copyAuthor(message);
+function who(message: InboxMessageWire, short = false, shared: (message: InboxMessageWire) => string | null = () => null): string {
+  const name = shared(message) ?? copyAuthor(message);
   return `${short ? shortAgentName(name) : name}, ${whenTime(message.created_at)}`;
 }
 
 function useCopies(host: () => CopyMenuHost) {
+  // In a thread with more than one agent, the author as the thread names it ("Claude Code 2"; thread/authorNames.tsx).
+  const shared = useSharedAuthorName();
   const say = (ok: boolean, lead: string, detail: string, speech?: string) =>
     host().onToast?.(ok ? { icon: 'check', lead, detail, ...(speech && speech !== `${lead}. ${detail}` ? { speech } : {}) } : { icon: 'warn', lead: "Couldn't copy" });
-  const named = (lead: string, message: InboxMessageWire) => say(true, lead, who(message, true), `${lead}. ${who(message)}`);
+  const named = (lead: string, message: InboxMessageWire) => say(true, lead, who(message, true, shared), `${lead}. ${who(message, false, shared)}`);
   const subject = () => `“${host().thread.subject ?? '(no subject)'}”`;
   return {
     message: (message: InboxMessageWire) => void copyMarkdown(messageMarkdown(message)).then((ok) => (ok ? named('Message copied', message) : say(false, '', ''))),
@@ -89,6 +92,7 @@ function useCopies(host: () => CopyMenuHost) {
  */
 export function MessageMenuItems({ message, newest, takeBack, live, phone }: { message: InboxMessageWire; newest: { readonly current: CopyMenuHost }; takeBack: (() => void) | null; live: boolean; phone: boolean }) {
   const copies = useCopies(() => newest.current);
+  const shared = useSharedAuthorName();
   const react = newest.current.react;
   const saved = useSavedReactions();
   const reacts = !!react && live && react.offered(message) && offeredCells(saved, react.plain()).length > 0;
@@ -98,7 +102,7 @@ export function MessageMenuItems({ message, newest, takeBack, live, phone }: { m
     <>
       {/* The popup is named already (aria-label): the title is for the eye only, on a phone's sheet. */}
       <div className="ib-pm-title" aria-hidden="true">
-        {copyAuthor(message)} · {whenTime(message.created_at)}
+        {shared(message) ?? copyAuthor(message)} · {whenTime(message.created_at)}
       </div>
       {reacts && (
         <>
@@ -183,7 +187,7 @@ export function MessageMenu(props: {
   const [open, setOpen] = useState(false);
   const onTakeBack = open ? (props.takeBackOf?.() ?? null) : null;
   const arm = useMessageArm();
-  const named = who(message);
+  const named = who(message, false, useSharedAuthorName());
   // Shift+F10 or the context-menu key on the message's head (approval "inbox-keyboard-keys-2026-11-07", item 6): its
   // ⋯ menu opens, focus on the first item, as a row's and a card's menus open by key.
   const menuPopup = useRef<HTMLDivElement>(null);

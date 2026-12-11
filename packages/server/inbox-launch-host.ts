@@ -321,6 +321,12 @@ export function launchSettingStartOf(ctx: Pick<LaunchHostContext, "config">): { 
   return { full: ctx.config().fullPermissions === true, ownMode: false, bypass: false };
 }
 
+/**
+ * Which background run a start is (see `LaunchHost.start`); absent: an ordinary start. A scheduled watch's check
+ * carries its notes folder (`<dataDir>/inbox/super/<id>/watch`), which sits outside the folder it runs in.
+ */
+export type LaunchSuperReader = true | "assistant" | { watch: string };
+
 export interface LaunchHost {
   /** `record.agent`, the root's `to.host`, its permission questions' author. T3 Code's (`t3`) and Orca's (`orca`) are only ever a session's host. */
   readonly agent: InboxLaunchAgent | typeof INBOX_T3_HOST | typeof INBOX_ORCA_HOST;
@@ -400,11 +406,13 @@ export interface LaunchHost {
    * `wrote`: the agent of an earlier, cut-short start already wrote in the launch's thread (T3 Code): take that session,
    * never start a second. `message`: the launched message's id (Orca: a Codex chat's first prompt names it).
    * `superReader`: a Super Thread reader (`startEphemeral`), otherwise an ordinary start; a host that can pre-allow
-   * commands (Claude Code) also allows the two verdict commands, on top of the person's own settings.
+   * commands (Claude Code) also allows the two verdict commands, on top of the person's own settings. `"assistant"`:
+   * the Inbox assistant's run instead, which is allowed its own command and its notes, and not the verdicts. `"watch"`:
+   * a scheduled watch's check, a reader that is also allowed `plannotator inbox composio`.
    */
   start(
     launch: InboxLaunchRecord,
-    input: { name: string; login: LaunchEnv; firstTurn?: string; wrote?: boolean; message?: string; superReader?: true },
+    input: { name: string; login: LaunchEnv; firstTurn?: string; wrote?: boolean; message?: string; superReader?: LaunchSuperReader },
   ): Promise<{ ok: true; session: string; ref: string; inner?: InboxLaunchInner; declined?: string; declined_effort?: string; notFull?: true } | ({ ok: false; away?: LaunchStartAway; why?: LaunchStartWhy; declined?: string; declined_effort?: string } & LaunchStartFailure)>;
   /**
    * Start in Rex (Settings → Agents' "Start new agents in"): the agent's ordinary interactive command, for a Rex tab
@@ -418,7 +426,7 @@ export interface LaunchHost {
    * agent itself runs only in the tab. No member: this agent always starts in the background (Codex: a Codex in a tab
    * never tells the Inbox between turns whether it runs, so its line could not say).
    */
-  rexCommand?(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: true }):Promise<{ ok: true; session: string; ref: string; command: string } | ({ ok: false } & LaunchStartFailure)>;
+  rexCommand?(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; resume: boolean; fresh?: boolean; superReader?: LaunchSuperReader }):Promise<{ ok: true; session: string; ref: string; command: string } | ({ ok: false } & LaunchStartFailure)>;
   /**
    * Start in Rex: whether a process on this computer runs `session`, by `listing` (`ps -A -o pid=,ppid=,command=`),
    * for an agent whose running process does not keep its argv (Pi sets `process.title`). No member: its argv names

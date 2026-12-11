@@ -20,7 +20,12 @@ import { deleteSuperThread, readSuperEvents, saveSuperThread, turnSuperThread, u
 import { superErrorWords } from './superInput';
 import { SuperGitHubLine } from './SuperGitHubLine';
 import { NewSuperThread } from './NewSuperThread';
-import { NewSuperRows, pendingProblem, SuperIconMenu, superInputOfDraft, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import { AppLine, useAppConnected } from './AppParts';
+import { SuperMark } from './rowLook';
+import { appHeld, curateHeld, NewSuperRows, pendingProblem, SuperIconMenu, watchHeld, withPendingAdded, type SuperDraft } from './NewSuperRows';
+import { samePick, settingsInputOf } from './settingsInput';
+import { readerPickOf, readerStateOf } from './curateApi';
+import { SuperLately } from './SuperLately';
 import { SUPER_WORDS as W } from './words';
 
 /** App mounts this once: nothing while the switch is off or no dialog is asked for. */
@@ -56,14 +61,39 @@ function SuperDialog({ id: superId, name }: { id: string; name?: string }) {
 
 const draftOf = (record: SuperRecord): SuperDraft => {
   const trigger = record.triggers?.find((t) => t.kind === 'github');
+  const app = record.triggers?.find((t) => t.kind === 'composio');
+  const watch = record.triggers?.find((t) => t.kind === 'watch');
+  if (watch) {
+    return {
+      name: record.name,
+      icon: record.icon ?? '',
+      app: watch.toolkit ? { slug: watch.toolkit, name: watch.toolkit_name ?? watch.toolkit } : null,
+      repos: [],
+      reasons: [],
+      grouping: record.grouping ?? 'rolling',
+      pending: '',
+      pendingProblem: null,
+      reach: 'every',
+      reader: { kind: 'new', agent: record.agent || 'claude-code', ...(record.model ? { model: record.model } : {}), ...(record.effort ? { effort: record.effort } : {}), folder: { scratch: true } },
+      prompt: '',
+      watch: { every: watch.every_minutes, what: watch.what },
+      // No app: something on this computer (gh included), with no GitHub line or kinds.
+      ...(watch.toolkit ? {} : { local: true as const }),
+    };
+  }
   return {
     name: record.name,
-    icon: record.icon ?? 'github',
+    icon: record.icon ?? (app ? '' : 'github'),
+    app: app ? { slug: app.toolkit, name: app.toolkit_name ?? app.toolkit } : null,
+    ...(app ? { appTrigger: app } : {}),
     repos: trigger?.repos ?? [],
-    reasons: trigger?.reasons ?? [],
+    reasons: app ? [...app.triggers] : (trigger?.reasons ?? []),
     grouping: record.grouping ?? 'per_item',
     pending: '',
     pendingProblem: null,
+    reach: record.reach === 'needs_me' ? 'needs_me' : 'every',
+    reader: readerPickOf(record),
+    prompt: record.prompt ?? '',
   };
 };
 
@@ -94,21 +124,28 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
   };
   // "Add a repo"'s text not added yet: a right one is added by Save, a wrong one holds Save back; a 422 on the repos
   // says the field's own words (superErrorWords).
-  const held = pendingProblem(draft) !== null;
+  const held = pendingProblem(draft) !== null || appHeld(draft) || watchHeld(draft) || curateHeld(draft);
+  // The reader's state is the saved one's: once another is picked, the line goes.
+  const saved = readerPickOf(record);
+  const readerState = samePick(draft.reader, saved) ? readerStateOf(record) : null;
+  const curated = draft.reach === 'needs_me';
+  // An app's line says what Composio says now (null while it reads: no line), never a "Connected" it has not checked.
+  const appConnected = useAppConnected(draft.app);
   const save = () => {
     const sent = withPendingAdded(draft);
     if (sent !== draft) setDraft(sent);
-    return run(() => saveSuperThread(record.id, superInputOfDraft(sent)), closeSuperDialog);
+    return run(() => saveSuperThread(record.id, settingsInputOf(sent, saved)), closeSuperDialog);
   };
   return (
     <>
       <div className="sp-nh sp-nh2">
         <div className="sp-nh-main">
           <div className="sp-nh-title">
-            <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />
+            {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} size={20} /></span> : draft.local && !draft.icon ? <span className="sp-icon sp-app-icon"><Icon name="terminal" size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
             <input id={titleId} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
           </div>
-          <SuperGitHubLine github={github} record={record} />
+          {/* A watch has no saved filters to try: the line says the connection only. */}
+          {draft.app ? <AppLine app={draft.app} connected={appConnected} /> : !draft.local && <SuperGitHubLine github={github} record={draft.watch ? null : record} />}
         </div>
         <Menu.Root>
           <Menu.Trigger className="ib-iconbtn sp-more" aria-label={W.moreLabel(record.name)} data-super-more="">
@@ -136,10 +173,12 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
         )}
       </div>
       <div className="sp-nb">
-        <NewSuperRows draft={draft} set={set} popup={{ portal, phone }} tryIt={false} />
-        <div className="sp-rows sp-rows-recent">
-          <SuperRecent id={record.id} />
-        </div>
+        <NewSuperRows draft={draft} set={set} popup={{ portal, phone }} tryIt={false} readerState={readerState} after={curated && record.reach === 'needs_me' ? <SuperLately id={record.id} /> : null} />
+        {!curated && (
+          <div className="sp-rows sp-rows-recent">
+            <SuperRecent id={record.id} />
+          </div>
+        )}
         {error && (
           <p className="sp-err" role="alert">
             {error}
