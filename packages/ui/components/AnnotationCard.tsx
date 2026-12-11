@@ -177,6 +177,8 @@ export interface AnnotationCardShownParts {
   images?: boolean;
   /** The comment's words. `false`: the stored text is the host's stand-in, not drawn, and the edit box starts empty. */
   text?: boolean;
+  /** The type word at the start of the header ("Comment", "Delete", …). */
+  type?: boolean;
 }
 
 export interface AnnotationCardProps {
@@ -345,7 +347,7 @@ const AnnotationCardView = forwardRef<HTMLDivElement, AnnotationCardProps>(funct
     >
       {/* Header: type word + author · time + actions */}
       <div className="mb-1.5 flex items-center gap-1.5">
-        <span className={cn('text-[11px] font-medium', typeColor)}>{typeLabel}</span>
+        {parts?.type !== false && <span className={cn('text-[11px] font-medium', typeColor)}>{typeLabel}</span>}
         {region && regionNumber !== undefined && <RegionNumber n={regionNumber} selected={isSelected} />}
         {region && (
           <span data-annotation-region="true" className="text-[9px] px-1.5 py-0.5 rounded font-medium bg-muted text-muted-foreground">
