@@ -681,3 +681,20 @@ describe("what tells the windows (`event: deliveries`' `agents`)", () => {
     expect(live.agentSessions(since()).map((entry) => [entry.session, entry.live])).toEqual([["ses-a", false]]);
   });
 });
+
+describe("cloud sessions", () => {
+  test("a cloud session carries its environment, repository and branch; any other session carries none, and a linked machine's malformed one is dropped", async () => {
+    const { live, clock } = liveSessions();
+    await poll(live, "cloud.aaaaaaaaaaaa", { label: "acme/api · fix-login" });
+    await poll(live, "ses-local");
+    const cloud = { environment: { id: "cloud.eeeeeeeeeeee", name: "Claude Code (Cloud)" }, repo: "acme/api", branch: "fix-login" };
+    const group = inboxAgentsGroup(evidence({ sessions: live.agentSessions(inboxStartOfDay(clock.t)), cloudSessionOf: (session) => (session === "cloud.aaaaaaaaaaaa" ? cloud : null) }));
+    expect(group.agents.find((agent) => agent.session === "cloud.aaaaaaaaaaaa")?.cloud_session).toEqual(cloud);
+    expect(group.agents.find((agent) => agent.session === "ses-local")?.cloud_session).toBeUndefined();
+
+    const sent = group.agents.map((agent) => (agent.session === "ses-local" ? { ...agent, cloud_session: { environment: { id: 7 }, repo: "x" } } : agent));
+    const far = inboxPeerAgentsGroup([{ ...group, agents: sent }], "ibx_far")!;
+    expect(far.agents.find((agent) => agent.session === "cloud.aaaaaaaaaaaa")?.cloud_session).toEqual(cloud);
+    expect(far.agents.find((agent) => agent.session === "ses-local")?.cloud_session).toBeUndefined();
+  });
+});

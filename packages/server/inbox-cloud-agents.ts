@@ -1,8 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import {
+  INBOX_CLOUD_SESSION_KINDS,
   INBOX_CLOUD_PRESET_NAMES,
+  inboxCloudPresetTakesWebhook,
+  inboxCloudSessionKindOf,
+  isInboxCloudSessionKind,
+  type InboxCloudSessionIdentity,
+  type InboxCloudSessionKindId,
+  inboxCloudSessionLabel,
+  inboxCloudTestText,
   inboxCloudAnswer,
   inboxCloudPresetRole,
   inboxCloudPresetWakes,
@@ -19,13 +27,15 @@ import {
   type InboxCloudRole,
   type InboxCloudSetup,
 } from "@plannotator/core/inbox-cloud";
+import { linkThroughText } from "@plannotator/core/inbox-link-through";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { encodeInboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import type { InboxDevice } from "@plannotator/shared/inbox/devices";
-import type { InboxProject } from "@plannotator/core/inbox-types";
+import type { InboxAgentCloudSession, InboxProject } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { writeAgentFileAtomic } from "./agent-files";
 import { postCloudWebhook } from "./inbox-cloud-post";
+import { defaultCloudSessionWakers, sendToCloudSession, type InboxCloudSessionWakers } from "./inbox-cloud-session-wakers";
 
 export const INBOX_CLOUD_AGENTS_FILE = "cloud-agents.json";
 // Each agent's own place: the window reads a thread's project as that place by the same name (core `isInboxCloudOwnPlace`).
@@ -52,6 +62,69 @@ export interface InboxCloudAgent {
   started?: { thread_id: string; start: string };
   /** What it is to the person, from its kind when paired (core `inboxCloudPresetRole`): `assistant` passes their words on. */
   role?: InboxCloudRole;
+  /** The session of its environment pairing, whose record stores the device. */
+  parent?: string;
+  /** The cloud session's own kind and id. */
+  remote?: { kind: InboxCloudSessionKindId; id: string };
+  repo?: string;
+  branch?: string;
+  /** When its cloud session was found archived or gone: it reads ended, and calls through it again open it again. */
+  ended_at?: string | null;
+  /** Still the label the Inbox gave it, so its first thread may name it. */
+  auto_named?: boolean;
+  /** When its cloud session last called, written at most once a minute. */
+  last_call_at?: string;
+  /** The checkout an environment pairing starts a session from when the thread's own project is not one. */
+  launch?: { root: string };
+  /** A session the Inbox started: the thread it was started for. Its `remote.id` is empty until the start answers. */
+  launched_for?: string;
+  /** The checkout its start runs from. */
+  launch_root?: string;
+  /** The reference in its start's message, until a call claims it. */
+  start_ref?: string;
+  /** When its start ran out of time. */
+  start_timed_out_at?: string;
+}
+
+/** How long a thread waits for the session a timed-out start may have made before it starts a new one. */
+export const INBOX_CLOUD_START_WAIT_MS = 30 * 60_000;
+
+/** A session reserved for a start that has not answered yet. */
+export function cloudSessionPending(agent: InboxCloudAgent): boolean {
+  return typeof agent.parent === "string" && agent.remote?.id === "";
+}
+
+/** Whether a message to an environment pairing starts a session now: its host's CLI can start one. */
+export function cloudAgentLaunches(agent: InboxCloudAgent, wakers: InboxCloudSessionWakers): boolean {
+  const kind = agent.parent ? undefined : inboxCloudSessionKindOf(agent.preset);
+  const waker = kind ? wakers[kind] : undefined;
+  return !!waker?.start && waker.blocked() === null;
+}
+
+const remoteKey = (kind: InboxCloudSessionKindId, id: string) => INBOX_CLOUD_SESSION_KINDS[kind].keyOf(id);
+
+/** How long after its last call a cloud session stays in the lists of running agents. A reply wakes it either way. */
+export const INBOX_CLOUD_SESSION_IDLE_MS = 7 * 24 * 60 * 60_000;
+const CALL_STAMP_MS = 60_000;
+
+/** False for a cloud session that ended or has not called within INBOX_CLOUD_SESSION_IDLE_MS. */
+export function cloudAgentRunning(agent: InboxCloudAgent, nowMs: number): boolean {
+  return !isCloudSessionChild(agent) || (!cloudSessionPending(agent) && !agent.ended_at && nowMs - Date.parse(agent.last_call_at ?? agent.created_at) < INBOX_CLOUD_SESSION_IDLE_MS);
+}
+
+/** The most cloud sessions one environment pairing keeps. Past it, one that ended or went idle goes, oldest first. A running one never does. */
+export const INBOX_CLOUD_SESSIONS_MAX = 500;
+/** The most new cloud sessions one environment pairing takes in a minute. */
+export const INBOX_CLOUD_SESSIONS_PER_MINUTE = 30;
+
+export function cloudAgentWakes(agent: InboxCloudAgent, wakers: InboxCloudSessionWakers): boolean {
+  return hasCloudWake(agent) || cloudAgentLaunches(agent, wakers) || (isCloudSessionChild(agent) && !cloudSessionPending(agent) && !agent.ended_at && wakers[agent.remote.kind]?.blocked() === null === true);
+}
+
+export type InboxCloudSessionAgent = InboxCloudAgent & { parent: string; remote: { kind: InboxCloudSessionKindId; id: string } };
+
+export function isCloudSessionChild(agent: InboxCloudAgent): agent is InboxCloudSessionAgent {
+  return typeof agent.parent === "string" && !!agent.remote && isInboxCloudSessionKind(agent.remote.kind) && typeof agent.remote.id === "string";
 }
 
 export type InboxCloudWakeAgent = InboxCloudAgent & { url: string; key: string };
@@ -138,6 +211,7 @@ export function createInboxCloudAgents(options: {
     seenAt?: (id: string) => string | null;
   } | null;
   relayUp?: () => boolean | null;
+  sessionWakers?: InboxCloudSessionWakers;
 }) {
   const { store, dataDir } = options;
   const now = options.now ?? (() => new Date());
@@ -154,6 +228,10 @@ export function createInboxCloudAgents(options: {
     return project ? { id: project.id, name: project.display_name ?? project.name } : null;
   };
 
+  const sessionKindOf = (agent: InboxCloudAgent) => agent.remote?.kind ?? inboxCloudSessionKindOf(agent.preset);
+  const wakers = options.sessionWakers ?? defaultCloudSessionWakers();
+  const wakes = (agent: InboxCloudAgent): boolean => cloudAgentWakes(agent, wakers);
+
   const link = (agent: InboxCloudAgent): InboxCloudLink => {
     const connected = agent.connected_at ?? null;
     const seen = agent.device_id ? (options.devices?.()?.seenAt?.(agent.device_id) ?? null) : null;
@@ -164,16 +242,36 @@ export function createInboxCloudAgents(options: {
     return { state: "waiting", last_seen_at: null };
   };
 
-  const view = (agent: InboxCloudAgent): InboxCloudAgentView => ({
-    session: agent.session,
-    name: agent.name,
-    preset: agent.preset,
-    project: projectName(agent.project_id),
-    created_at: agent.created_at,
-    wake: hasCloudWake(agent),
-    key_rejected_at: agent.key_rejected_at,
-    link: link(agent),
-  });
+  const view = (agent: InboxCloudAgent): InboxCloudAgentView => {
+    const shown: InboxCloudAgentView = {
+      session: agent.session,
+      name: agent.name,
+      preset: agent.preset,
+      project: projectName(agent.project_id),
+      created_at: agent.created_at,
+      wake: wakes(agent),
+      key_rejected_at: agent.key_rejected_at,
+      link: link(agent),
+    };
+    if (agent.repo) shown.repo = agent.repo;
+    if (agent.branch) shown.branch = agent.branch;
+    const kind = sessionKindOf(agent);
+    const waker = kind ? wakers[kind] : undefined;
+    const blocked = waker?.blocked();
+    if (blocked === null) shown.wakes_through = waker!.through;
+    else if (blocked) shown.wake_blocked = blocked;
+    if (agent.parent) {
+      shown.parent = agent.parent;
+      shown.ended_at = agent.ended_at ?? null;
+    } else if (kind) {
+      shown.sessions = agents.filter((candidate) => candidate.parent === agent.session).length;
+      if (waker?.start) shown.launch = { folder: agent.launch?.root ?? "", ready: cloudAgentLaunches(agent, wakers) };
+    }
+    return shown;
+  };
+
+  // A cloud session's threads go where its environment pairing's do.
+  const baseOf = (agent: InboxCloudAgent): InboxCloudAgent => (agent.parent ? (agents.find((candidate) => candidate.session === agent.parent) ?? agent) : agent);
 
   const chosen = (agent: InboxCloudAgent): InboxProject | null => (agent.project_id ? store.project(store.canonicalProjectId(agent.project_id)) : null);
 
@@ -184,13 +282,20 @@ export function createInboxCloudAgents(options: {
     return realpathSync(dir);
   };
 
-  const homeRoot = (agent: InboxCloudAgent): string => chosen(agent)?.root ?? placeRoot(agent);
+  const homeRoot = (agent: InboxCloudAgent): string => {
+    const base = baseOf(agent);
+    return chosen(base)?.root ?? placeRoot(base);
+  };
 
-  const home = (agent: InboxCloudAgent): InboxProject => chosen(agent) ?? store.ensureProject({ name: agent.name, root: placeRoot(agent) });
+  const home = (agent: InboxCloudAgent): InboxProject => {
+    const base = baseOf(agent);
+    return chosen(base) ?? store.ensureProject({ name: base.name, root: placeRoot(base) });
+  };
 
   const homeName = (agent: InboxCloudAgent): string => {
-    const project = chosen(agent) ?? store.projectByRoot(placeRoot(agent));
-    return project ? project.name : agent.name;
+    const base = baseOf(agent);
+    const project = chosen(base) ?? store.projectByRoot(placeRoot(base));
+    return project ? project.name : base.name;
   };
 
   const find = (session: string) => {
@@ -200,6 +305,8 @@ export function createInboxCloudAgents(options: {
   };
 
   const refuseWake = (preset: InboxCloudPreset): never => {
+    const kind = inboxCloudSessionKindOf(preset);
+    if (kind) throw new CloudAgentError("no_wake", `${INBOX_CLOUD_PRESET_NAMES[preset]} takes no wake address: its sessions are woken through ${wakers[kind]?.through ?? "their host"}.`, "url");
     throw new CloudAgentError("no_wake", `${INBOX_CLOUD_PRESET_NAMES[preset]} has no wake address: it checks for your messages itself.`, "url");
   };
 
@@ -219,15 +326,25 @@ export function createInboxCloudAgents(options: {
     if (!minted || !devices) return { relay: false, setup: null, pairing: null };
     const relay = await devices.relay(minted.device).catch(() => null);
     const pairing = encodeInboxAgentPairing({ device_id: minted.device.id, token: minted.token, secret: minted.secret, ...(relay ? { relay } : {}) });
-    return { device_id: minted.device.id, relay: relay !== null, setup: relay ? inboxCloudSetup(preset, pairing, inboxCloudRelayHost(relay.url)) : null, pairing };
+    return { device_id: minted.device.id, relay: relay !== null, setup: relay ? inboxCloudSetup(preset, pairing, inboxCloudRelayHost(relay.url), name) : null, pairing };
+  };
+
+  /** Each environment gets its own project name in the window. */
+  const unusedName = (base: string): string => {
+    const taken = new Set(agents.map((agent) => agent.name));
+    let n = 1;
+    while (taken.has(n === 1 ? base : `${base} ${n}`)) n += 1;
+    return n === 1 ? base : `${base} ${n}`;
   };
 
   const pair = async (body: Record<string, unknown>): Promise<{ agent: InboxCloudAgent; pairing: string | null; setup: InboxCloudSetup | null }> => {
-    const name = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim() : "";
-    if (!name || name.length > 60) throw new CloudAgentError("validation_error", "Give it a name (up to 60 characters).", "name");
     if (!isInboxCloudPreset(body.preset)) throw new CloudAgentError("validation_error", "Pick what kind of agent it is.", "preset");
     const preset = body.preset;
-    if (!inboxCloudPresetWakes(preset) && (body.url != null || body.key != null)) refuseWake(preset);
+    const given = typeof body.name === "string" ? body.name.replace(/\s+/g, " ").trim() : "";
+    const kind = inboxCloudSessionKindOf(preset);
+    const name = given || (kind ? unusedName(INBOX_CLOUD_SESSION_KINDS[kind].pairing) : "");
+    if (!name || name.length > 60) throw new CloudAgentError("validation_error", "Give it a name (up to 60 characters).", "name");
+    if (!inboxCloudPresetTakesWebhook(preset) && (body.url != null || body.key != null)) refuseWake(preset);
     const webhook = webhookOf(body, false);
     const at = now().toISOString();
     const minted = await mintPairing(name, preset);
@@ -281,6 +398,7 @@ export function createInboxCloudAgents(options: {
 
   const repair = async (session: string): Promise<{ agent: InboxCloudAgent; pairing: string | null; setup: InboxCloudSetup | null }> => {
     const agent = find(session);
+    if (isCloudSessionChild(agent)) throw new CloudAgentError("validation_error", "A cloud session has no pairing of its own: pair its environment again.");
     if (agent.device_id) options.devices?.()?.revoke(agent.device_id);
     const minted = await mintPairing(agent.name, agent.preset);
     const { device_id: _old, ...rest } = agent;
@@ -291,7 +409,7 @@ export function createInboxCloudAgents(options: {
 
   const setWake = (session: string, body: Record<string, unknown>): InboxCloudAgent => {
     const agent = find(session);
-    if (!inboxCloudPresetWakes(agent.preset)) refuseWake(agent.preset);
+    if (!inboxCloudPresetTakesWebhook(agent.preset) || isCloudSessionChild(agent)) refuseWake(agent.preset);
     const webhook = webhookOf(body, true)!;
     const next = { ...agent, url: webhook.url, key: webhook.key, key_set_at: now().toISOString(), key_rejected_at: null };
     save(agents.map((candidate) => (candidate.session === session ? next : candidate)));
@@ -302,6 +420,181 @@ export function createInboxCloudAgents(options: {
     const agent = agents.find((candidate) => candidate.device_id === deviceId);
     if (!agent || agent.connected_at) return;
     save(agents.map((candidate) => (candidate === agent ? { ...candidate, connected_at: now().toISOString() } : candidate)));
+  };
+
+  const lastCall = new Map<string, number>();
+  let latestCall = 0;
+  const madeAt = new Map<string, number[]>();
+  const lastCallOf = (agent: InboxCloudAgent) => lastCall.get(`${agent.parent} ${agent.remote?.kind} ${agent.remote?.id}`) ?? Date.parse(agent.last_call_at ?? agent.created_at);
+
+  /** A label another session of the pairing already has gets the end of this session's id added. */
+  const sessionName = (label: string, parent: string, id: string, self?: string): string => {
+    const taken = agents.some((candidate) => candidate.parent === parent && candidate.session !== self && !candidate.ended_at && candidate.name === label);
+    return taken ? `${label.slice(0, 53)} · ${id.slice(-4)}` : label;
+  };
+
+  const replace = (next: InboxCloudAgent) => save(agents.map((candidate) => (candidate.session === next.session ? next : candidate)));
+
+  const child = (parent: InboxCloudAgent, remote: InboxCloudSessionIdentity): InboxCloudAgent => {
+    // Calls in the same millisecond still have an order.
+    latestCall = Math.max(now().getTime(), latestCall + 1);
+    lastCall.set(`${parent.session} ${remote.kind} ${remote.id}`, latestCall);
+    const found = agents.find((candidate) => candidate.parent === parent.session && candidate.remote?.kind === remote.kind && candidate.remote.id !== "" && remoteKey(remote.kind, candidate.remote.id) === remoteKey(remote.kind, remote.id));
+    // A session the Inbox started is kept under the id its own environment gives.
+    if (found && (found.remote!.id !== remote.id || found.start_ref)) {
+      const { start_ref: _claimed, start_timed_out_at: _waited, ...rest } = found;
+      replace({ ...rest, remote: { kind: remote.kind, id: remote.id } });
+    }
+    // A call with a start's reference is from the session that start made, whatever id the start answered. One call claims it.
+    const reserved = !found && remote.started ? agents.find((candidate) => candidate.parent === parent.session && candidate.start_ref === remote.started) : undefined;
+    if (reserved) {
+      const { start_ref: _claimed, start_timed_out_at: _waited, ...rest } = reserved;
+      replace({ ...rest, remote: { kind: remote.kind, id: remote.id }, ended_at: null });
+    }
+    const known = found ?? reserved ? agents.find((candidate) => candidate.session === (found ?? reserved)!.session) : undefined;
+    const repo = linkThroughText(remote.repo, 200) || undefined;
+    const branch = linkThroughText(remote.branch, 200) || undefined;
+    if (known) {
+      // Sessions start on the default branch and switch to their own. Every call updates the repository and branch.
+      // A call from outside the checkout keeps the last ones.
+      const moved = repo !== undefined && (repo !== known.repo || branch !== known.branch);
+      if (moved) {
+        const { branch: _old, ...rest } = known;
+        const name = known.auto_named ? sessionName(inboxCloudSessionLabel({ kind: remote.kind, id: remote.id, repo, branch }), parent.session, remote.id, known.session) : known.name;
+        replace({ ...rest, repo, ...(branch ? { branch } : {}), name, ended_at: null, last_call_at: now().toISOString() });
+      } else if (known.ended_at || now().getTime() - Date.parse(known.last_call_at ?? known.created_at) > CALL_STAMP_MS) replace({ ...known, ended_at: null, last_call_at: now().toISOString() });
+      return agents.find((candidate) => candidate.session === known.session)!;
+    }
+    const nowMs = now().getTime();
+    const recent = (madeAt.get(parent.session) ?? []).filter((made) => nowMs - made < 60_000);
+    if (recent.length >= INBOX_CLOUD_SESSIONS_PER_MINUTE) throw new CloudAgentError("rate_limited", `${parent.name} added ${INBOX_CLOUD_SESSIONS_PER_MINUTE} new sessions in the last minute. Call again in a minute.`);
+    const at = now().toISOString();
+    const made: InboxCloudAgent = {
+      session: `cloud.${randomBytes(6).toString("hex")}`,
+      name: sessionName(inboxCloudSessionLabel({ kind: remote.kind, id: remote.id, repo, branch }), parent.session, remote.id),
+      preset: parent.preset,
+      url: null,
+      key: null,
+      project_id: null,
+      created_at: at,
+      key_set_at: null,
+      key_rejected_at: null,
+      relay: parent.relay,
+      connected_at: at,
+      parent: parent.session,
+      remote: { kind: remote.kind, id: remote.id },
+      ...(repo ? { repo } : {}),
+      ...(branch ? { branch } : {}),
+      ended_at: null,
+      auto_named: true,
+      last_call_at: at,
+    };
+    // A session being started is never dropped: its start is about to give it an id.
+    const siblings = agents.filter((candidate) => candidate.parent === parent.session && !cloudSessionPending(candidate) && !cloudAgentRunning(candidate, nowMs));
+    const over = agents.filter((candidate) => candidate.parent === parent.session).length + 1 - INBOX_CLOUD_SESSIONS_MAX;
+    const dropped = new Set(
+      over > 0
+        ? [...siblings]
+            .sort((x, y) => Number(!x.ended_at) - Number(!y.ended_at) || (x.last_call_at ?? x.created_at).localeCompare(y.last_call_at ?? y.created_at))
+            .slice(0, over)
+            .map((candidate) => candidate.session)
+        : [],
+    );
+    if (dropped.size < over) throw new CloudAgentError("cloud_sessions_full", `${parent.name} already has ${INBOX_CLOUD_SESSIONS_MAX} running sessions, so this one was not added. Tell the person.`);
+    madeAt.set(parent.session, [...recent, nowMs]);
+    save([...agents.filter((candidate) => !dropped.has(candidate.session)), made]);
+    return made;
+  };
+
+  const setLaunch = (session: string, body: Record<string, unknown>): InboxCloudAgent => {
+    const agent = find(session);
+    const kind = agent.parent ? undefined : inboxCloudSessionKindOf(agent.preset);
+    if (!kind || !wakers[kind]?.start) throw new CloudAgentError("no_launch", "The Inbox can't start sessions for this kind of agent.", "folder");
+    const folder = typeof body.folder === "string" ? body.folder.trim() : "";
+    if (!folder) {
+      const { launch: _launch, ...rest } = agent;
+      replace(rest);
+      return rest;
+    }
+    if (!isAbsolute(folder) || !existsSync(join(folder, ".git"))) throw new CloudAgentError("validation_error", "That folder is not a checkout on this computer. Give the full path of one.", "folder");
+    const next = { ...agent, launch: { root: realpathSync(folder) } };
+    replace(next);
+    return next;
+  };
+
+  /** The session an environment starts for a thread: the one it already reserved there, else a new one. */
+  const reserve = (parent: InboxCloudAgent, threadId: string, root: string, label: string): InboxCloudAgent => {
+    const kind = inboxCloudSessionKindOf(parent.preset)!;
+    const found = agents.find((candidate) => candidate.parent === parent.session && candidate.launched_for === threadId && !candidate.ended_at);
+    const lapsed = !!found?.start_timed_out_at && !found.remote?.id && now().getTime() - Date.parse(found.start_timed_out_at) >= INBOX_CLOUD_START_WAIT_MS;
+    if (lapsed) replace({ ...found!, ended_at: now().toISOString() });
+    const known = lapsed ? undefined : found;
+    if (known) {
+      // A start that has not made a session yet runs from the folder as it is now, which the person may have just fixed.
+      if (known.remote?.id || known.launch_root === root) return known;
+      const moved = { ...known, launch_root: root };
+      replace(moved);
+      return moved;
+    }
+    const at = now().toISOString();
+    const made: InboxCloudAgent = {
+      session: `cloud.${randomBytes(6).toString("hex")}`,
+      name: label.replace(/\s+/g, " ").trim().slice(0, 60) || `${parent.name} session`,
+      preset: parent.preset,
+      url: null,
+      key: null,
+      project_id: null,
+      created_at: at,
+      key_set_at: null,
+      key_rejected_at: null,
+      relay: parent.relay,
+      connected_at: at,
+      parent: parent.session,
+      remote: { kind, id: "" },
+      ended_at: null,
+      auto_named: true,
+      last_call_at: at,
+      launched_for: threadId,
+      launch_root: root,
+      start_ref: randomBytes(6).toString("hex"),
+    };
+    save([...agents, made]);
+    return made;
+  };
+
+  /**
+   * Gives a reserved session the id its start answered. A session that already called under that id is kept in its
+   * place, and an id the session already claimed (its first call came before the start answered) is kept.
+   */
+  const launched = (session: string, id: string): InboxCloudAgent => {
+    const agent = find(session);
+    if (agent.remote?.id) return agent;
+    const called = agents.find((candidate) => candidate.parent === agent.parent && candidate.session !== session && !!candidate.remote?.id && remoteKey(agent.remote!.kind, candidate.remote.id) === remoteKey(agent.remote!.kind, id));
+    if (called) {
+      save(agents.filter((candidate) => candidate.session !== session).map((candidate) => (candidate.session === called.session ? { ...candidate, launched_for: agent.launched_for } : candidate)));
+      return agents.find((candidate) => candidate.session === called.session)!;
+    }
+    const next = { ...agent, remote: { kind: agent.remote!.kind, id }, last_call_at: now().toISOString() };
+    replace(next);
+    return next;
+  };
+
+  const nameFromThread = (session: string, subject: string) => {
+    const agent = agents.find((candidate) => candidate.session === session);
+    const name = subject.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!agent || !agent.auto_named || agent.repo || !name) return;
+    replace({ ...agent, name: agent.parent && agent.remote ? sessionName(name, agent.parent, agent.remote.id, agent.session) : name, auto_named: false });
+  };
+
+  const startTimedOut = (session: string) => {
+    const agent = agents.find((candidate) => candidate.session === session);
+    if (agent && !agent.remote?.id) replace({ ...agent, start_timed_out_at: now().toISOString() });
+  };
+
+  const markEnded = (session: string) => {
+    const agent = agents.find((candidate) => candidate.session === session);
+    if (!agent || agent.ended_at) return;
+    replace({ ...agent, ended_at: now().toISOString() });
   };
 
   const rekey = (session: string, body: Record<string, unknown>): InboxCloudAgent => {
@@ -317,7 +610,7 @@ export function createInboxCloudAgents(options: {
     const agent = agents.find((candidate) => candidate.session === session);
     if (!agent) return false;
     if (agent.device_id) options.devices?.()?.revoke(agent.device_id);
-    save(agents.filter((candidate) => candidate.session !== session));
+    save(agents.filter((candidate) => candidate.session !== session && candidate.parent !== session));
     return true;
   };
 
@@ -327,8 +620,33 @@ export function createInboxCloudAgents(options: {
     save(agents.map((candidate) => (candidate.session === session ? { ...candidate, key_rejected_at: now().toISOString() } : candidate)));
   };
 
+  const testSession = async (agent: InboxCloudAgent): Promise<{ started: boolean; run_url?: string; words: string }> => {
+    const target = isCloudSessionChild(agent)
+      ? agent
+      : agents
+          .filter((candidate): candidate is InboxCloudSessionAgent => candidate.parent === agent.session && isCloudSessionChild(candidate) && !cloudSessionPending(candidate) && !candidate.ended_at)
+          .sort((x, y) => lastCallOf(y) - lastCallOf(x))[0];
+    if (!target) return { started: false, words: "No cloud session has called through this pairing yet." };
+    const waker = wakers[target.remote.kind];
+    const blocked = waker ? waker.blocked() : "This computer can't wake these sessions";
+    if (blocked !== null || !waker) return { started: false, words: `${blocked}. A session sees your replies only when it next reads its thread.` };
+    const sent = await sendToCloudSession(waker, { id: target.remote.id, ...(target.repo ? { repo: target.repo } : {}), ...(target.branch ? { branch: target.branch } : {}) }, inboxCloudTestText(target.name), options.timeoutMs);
+    switch (sent.kind) {
+      case "started":
+        return { started: true, ...(sent.run_url ? { run_url: sent.run_url } : {}), words: `Sent to ${target.name}.` };
+      case "gone":
+        markEnded(target.session);
+        return { started: false, words: `${target.name} was archived or ended. Nothing was sent.` };
+      case "timeout":
+        return { started: false, words: "No answer in time. The message may have arrived." };
+      case "failed":
+        return { started: false, words: `Nothing was sent: ${sent.words}` };
+    }
+  };
+
   const test = async (session: string): Promise<{ started: boolean; run_url?: string; words: string }> => {
     const agent = find(session);
+    if (sessionKindOf(agent)) return testSession(agent);
     if (!hasCloudWake(agent)) return { started: false, words: "Add its wake address first." };
     const sent = await postCloudWebhook(agent, inboxCloudTestBody(agent.preset, agent.name), { fetch: options.fetch, timeoutMs: options.timeoutMs });
     if (sent.kind === "timeout") return { started: false, words: "No answer in time. A run may have started; check the routine." };
@@ -359,7 +677,21 @@ export function createInboxCloudAgents(options: {
     pairStarted,
     startedFor,
     agent: (session: string) => agents.find((agent) => agent.session === session) ?? null,
+    sessionOf: (session: string): InboxAgentCloudSession | null => {
+      const agent = agents.find((candidate) => candidate.session === session);
+      const parent = agent?.parent ? agents.find((candidate) => candidate.session === agent.parent) : undefined;
+      if (!agent || !parent) return null;
+      return { environment: { id: parent.session, name: parent.name }, ...(agent.repo ? { repo: agent.repo } : {}), ...(agent.branch ? { branch: agent.branch } : {}) };
+    },
     byDevice: (deviceId: string) => agents.find((agent) => agent.device_id === deviceId) ?? null,
+    wakes,
+    setLaunch,
+    reserve,
+    launched,
+    startTimedOut,
+    child,
+    nameFromThread,
+    markEnded,
     view,
     home,
     homeRoot,

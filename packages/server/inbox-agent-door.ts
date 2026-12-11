@@ -1,5 +1,5 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { inboxCloudHostOf } from "@plannotator/core/inbox-cloud";
+import { INBOX_CLOUD_SESSION_KINDS, INBOX_CLOUD_STARTED_REF, INBOX_CLOUD_PRESET_NAMES, inboxCloudHostOf, inboxCloudSessionKindOf, type InboxCloudSessionIdentity, type InboxCloudSessionKindId } from "@plannotator/core/inbox-cloud";
 import type { InboxProject } from "@plannotator/core/inbox-types";
 import { INBOX_MAX_REQUEST_BYTES, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import type { InboxDevice } from "@plannotator/shared/inbox/devices";
@@ -12,7 +12,7 @@ import { inboxAgentFetchAction, inboxAgentFetchFields } from "./inbox-agent-file
 import { INBOX_AGENT_FETCH_FILE } from "@plannotator/shared/inbox/agent-pairing";
 import { bytesOfBase64, createInboxAgentPieces, inboxAgentPieceAction } from "./inbox-agent-pieces";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
-import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
+import { CloudAgentError, isCloudSessionChild, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
 import { createFarCloudFiles } from "./inbox-far-cloud-read";
 import { createTurns } from "./inbox-machine-agent-piece";
@@ -106,6 +106,24 @@ class DoorRefusal extends Error {
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+export interface InboxAgentDoorRequest {
+  tool?: unknown;
+  arguments?: unknown;
+  cloud_session?: unknown;
+}
+
+const hint = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, 200) : undefined);
+
+function cloudSessionOf(value: unknown, kind: InboxCloudSessionKindId): InboxCloudSessionIdentity | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const given: { kind?: unknown; id?: unknown; repo?: unknown; branch?: unknown; started?: unknown } = value;
+  if (given.kind !== kind || typeof given.id !== "string" || !INBOX_CLOUD_SESSION_KINDS[kind].id.test(given.id)) return null;
+  const repo = hint(given.repo);
+  const branch = hint(given.branch);
+  const started = typeof given.started === "string" && INBOX_CLOUD_STARTED_REF.test(given.started) ? given.started : undefined;
+  return { kind, id: given.id, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}), ...(started ? { started } : {}) };
+}
+
 /**
  * fetch_file of a message this store does not hold, while a machine is linked: that machine's piece, in the same
  * answer as one of this computer's (inbox-agent-files.ts `inboxAgentFetchAction`). Null: not a far message.
@@ -175,7 +193,7 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
       },
       // Branch reviews: a cloud agent's report is a branch that lives wherever it pushed it (inbox-mcp-branch.ts).
       cloudAgent: { homeRoot },
-      sessionWakes: async (_host, session) => session === agent.session && hasCloudWake(agent),
+      sessionWakes: async (_host, session) => session === agent.session && agents.wakes(agent),
       // The person's assistant (its pairing's role): its words into another session's thread are passed on, here or
       // on the thread's linked computer, which decides by its own owner (inbox-assistant-relay.ts).
       ...(agent.role === "assistant"
@@ -281,9 +299,11 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
   const whoami = (agent: InboxCloudAgent): ToolResult => {
     const home = agents.homeName(agent);
     const projects = projectNames();
+    const parent = agent.parent ? agents.agent(agent.parent) : null;
+    const many = parent ? ` This session is one of the Claude Code cloud sessions paired through ${parent.name}: each session is its own agent, with its own threads.` : "";
     return okComplete(
-      `You are ${agent.name}, a cloud agent paired with this Inbox. You can read, search and write in every thread of every project here. A new thread goes in ${home} unless you pass "project" with another project's name.${projects.length > 0 ? ` Projects: ${projects.join(", ")}.` : ""} The Inbox answered, so your setup works.`,
-      { name: agent.name, project: home, projects },
+      `You are ${agent.name}, a cloud agent paired with this Inbox.${many} You can read, search and write in every thread of every project here. A new thread goes in ${home} unless you pass "project" with another project's name.${projects.length > 0 ? ` Projects: ${projects.join(", ")}.` : ""} The Inbox answered, so your setup works.`,
+      { name: agent.name, project: home, projects, ...(parent ? { paired_as: parent.name } : {}) },
     );
   };
   /**
@@ -391,27 +411,46 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
       if (devices?.isOtherDevice(match[1]!)) return refuse(403, "device_not_an_agent", "A phone's or a linked machine's token opens the device door, not the agent door.");
       return refuse(401, "device_token_invalid", "This pairing does not belong to a paired cloud agent.");
     }
-    let request: { tool?: unknown; arguments?: unknown };
+    let request: InboxAgentDoorRequest | null;
     try {
-      request = (await req.json()) as typeof request;
+      request = (await req.json()) as InboxAgentDoorRequest | null;
     } catch {
-      request = null as unknown as typeof request;
+      request = null;
     }
     return serve(devices!, device, request, null);
   };
 
-  const serve = async (devices: InboxAgentDoorDevices, device: InboxDevice, request: { tool?: unknown; arguments?: unknown } | null, commandId: string | null): Promise<Response> => {
-    const agent = agents.byDevice(device.id);
-    if (device.revoked_at !== null || !agent) return refuse(401, "device_revoked", "This cloud agent was removed from the Inbox. Pair it again.");
+  const serve = async (devices: InboxAgentDoorDevices, device: InboxDevice, request: InboxAgentDoorRequest | null, commandId: string | null): Promise<Response> => {
+    const paired = agents.byDevice(device.id);
+    if (device.revoked_at !== null || !paired) return refuse(401, "device_revoked", "This cloud agent was removed from the Inbox. Pair it again.");
     devices.touch(device.id);
     if (!request || typeof request !== "object" || Array.isArray(request)) return refuse(422, "validation_error", "body: expected { tool, arguments }.");
     const tool = request.tool;
     if (typeof tool !== "string" || tool === "") return json({ result: fail("validation_error", "tool: the name of an Inbox action, such as read_thread.") });
     const args = request.arguments ?? {};
     if (typeof args !== "object" || Array.isArray(args) || args === null) return json({ result: fail("validation_error", "arguments: a JSON object.") });
+    // An environment pairing is many sessions: each call runs as the one that makes it, its own agent from here on.
+    const kind = inboxCloudSessionKindOf(paired.preset);
+    let agent = paired;
+    if (kind) {
+      const session = cloudSessionOf(request.cloud_session, kind);
+      if (!session) {
+        const variable = INBOX_CLOUD_SESSION_KINDS[kind].variable;
+        return json({ result: fail("cloud_session_needed", `This pairing is for ${INBOX_CLOUD_PRESET_NAMES[paired.preset]}: each call names the session making it. Run plannotator inbox call inside such a session, where it sends ${variable} itself (update plannotator if it does not).`) });
+      }
+      try {
+        agent = agents.child(paired, session);
+      } catch (error) {
+        if (error instanceof CloudAgentError) return json({ result: fail(error.code, error.message) });
+        throw error;
+      }
+    }
     try {
       const result = await call(agent, tool, args as Record<string, unknown>, commandId);
-      if (!result.isError) agents.seen(device.id);
+      if (!result.isError) {
+        agents.seen(device.id);
+        if (tool === "send_message" && isCloudSessionChild(agent)) nameFromFirstThread(agent, result);
+      }
       return json({ result });
     } catch (error) {
       if (error instanceof DoorRefusal || error instanceof InboxError) return json({ result: fail(error.code, error.message) });
@@ -419,16 +458,26 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     }
   };
 
-  const asAgent = async (deviceId: string, request: { tool: unknown; arguments: unknown }, commandId: string): Promise<Response> => {
+  /** A cloud session with no repository is named after the first thread it starts. */
+  const nameFromFirstThread = (agent: InboxCloudAgent, result: ToolResult) => {
+    const threadId = result.structuredContent?.thread_id;
+    const thread = typeof threadId === "string" ? store.thread(threadId) : null;
+    if (!thread || thread.messages[0]?.author.kind !== "agent" || thread.messages[0].author.session !== agent.session) return;
+    agents.nameFromThread(agent.session, thread.thread_name || thread.subject || "");
+  };
+
+  const asAgent = async (deviceId: string, request: InboxAgentDoorRequest, commandId: string): Promise<Response> => {
     const devices = context.devices();
     const device = devices?.byId(deviceId) ?? null;
     if (!devices || !device) return refuse(401, "device_token_invalid", "This pairing does not belong to a paired cloud agent.");
     return serve(devices, device, request, commandId);
   };
 
+  /** Whether a thread concerns the agent this device pairs, or any cloud session paired through it. */
   const inScopeOf = (threadId: string, deviceId: string): boolean => {
     const agent = agents.byDevice(deviceId);
-    return agent !== null && inScope(threadId, agent.session);
+    if (!agent) return false;
+    return inScope(threadId, agent.session) || agents.list().some((candidate) => candidate.parent === agent.session && inScope(threadId, candidate.session));
   };
 
   return { handle, asAgent, inScopeOf };

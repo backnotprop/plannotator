@@ -59,6 +59,8 @@ import { hasHelpFlag, INBOX_CALL_ACTIONS, INBOX_CALL_USAGE, INBOX_PAIRED_CALL_US
 import { fetchPairedFile, type PairedCall } from "./inbox-call-fetch";
 import { fetchFarFile } from "./inbox-call-far-fetch";
 import { pairedAttachments } from "./inbox-call-pieces";
+import { inboxCallCloudSession, type GitRead } from "./inbox-call-cloud-session";
+import { INBOX_CLOUD_STARTED_REF, type InboxCloudSessionIdentity } from "@plannotator/core/inbox-cloud";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { AUTHOR_TOOLS, fillInboxToolArguments, type InboxHostSession, INBOX_DSH_ROOT_FOR_ENV, INBOX_DSH_ROOT_SESSION_ENV, INBOX_SESSION_HOST_NAMES, inboxHostSessionFromEnv, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
 
@@ -170,12 +172,13 @@ export function inboxCallerOf(flag: string | null, env: Record<string, string | 
 const INBOX_LOCAL_CALL_ACTIONS: readonly string[] = [...INBOX_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE];
 
 export type ParsedCallCommand =
-  | { ok: true; action: string; json: string | null; stdin: boolean; session: string | null }
+  | { ok: true; action: string; json: string | null; stdin: boolean; session: string | null; started: string | null }
   | { ok: false; code: string; error: string };
 
 export function parseCallCommand(argv: readonly string[], actions: readonly string[] = INBOX_CALL_ACTIONS): ParsedCallCommand {
   const positional: string[] = [];
   let session: string | null = null;
+  let started: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--session") {
@@ -183,6 +186,10 @@ export function parseCallCommand(argv: readonly string[], actions: readonly stri
       if (value === undefined) return { ok: false, code: "invalid_session", error: "--session takes a value." };
       if (session !== null) return { ok: false, code: "invalid_session", error: "--session given twice." };
       session = value;
+    } else if (arg === "--started") {
+      const value = argv[++i];
+      if (value === undefined || !INBOX_CLOUD_STARTED_REF.test(value)) return { ok: false, code: "usage", error: "--started takes the reference from the message that started this session." };
+      started = value;
     } else if (arg.startsWith("--")) return { ok: false, code: "usage", error: `Unknown inbox call option: ${arg}. A flag and its value are separate words: --session <id>.` };
     else positional.push(arg);
   }
@@ -197,7 +204,7 @@ export function parseCallCommand(argv: readonly string[], actions: readonly stri
     return { ok: false, code: "unknown_action", error: `${action} is not an Inbox action. Actions: ${named.join(", ")}.` };
   }
   if (more.length > 0) return { ok: false, code: "usage", error: "inbox call takes one JSON argument (quote it), or - to read it from stdin." };
-  return { ok: true, action, json: json === "-" ? null : (json ?? null), stdin: json === "-", session };
+  return { ok: true, action, json: json === "-" ? null : (json ?? null), stdin: json === "-", session, started };
 }
 
 /** The tool's arguments from the JSON text, or why they are not. PowerShell's pipe may start with a BOM. */
@@ -234,7 +241,9 @@ export interface CallCommandDeps {
   /** Print the tool's lines of text instead of its structured result (`plannotator routine` without --json). */
   text?: boolean;
   /** Tests: a paired call's one request (the relay or the door), so it runs with no relay and no Inbox. */
-  pairedTransport?: (tool: string, body: Record<string, unknown>, waitMs?: number) => Promise<InboxAgentRelayOutcome>;
+  pairedTransport?: (tool: string, body: Record<string, unknown>, waitMs?: number, cloudSession?: InboxCloudSessionIdentity | null) => Promise<InboxAgentRelayOutcome>;
+  /** Tests: git in the working folder, for a cloud session's repository and branch labels. */
+  git?: GitRead;
 }
 
 /** Run `plannotator inbox call …`; resolves to the exit code. */
@@ -319,7 +328,7 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
 
 type CallResult = { content?: { text?: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
 
-type PairedDeps = Pick<CallCommandDeps, "env" | "timeoutMs" | "pairedTransport">;
+type PairedDeps = Pick<CallCommandDeps, "env" | "timeoutMs" | "pairedTransport" | "git"> & { cwd?: string; started?: string | null };
 type PairedLink = {
   ok: true;
   relayed: (InboxAgentPairing & { relay: NonNullable<InboxAgentPairing["relay"]> }) | null;
@@ -353,14 +362,16 @@ function pairedLink(deps: PairedDeps): PairedLink | { ok: false; code: string; m
     return { ok: false, exit: 1, code: "pairing_without_relay", message: "This pairing string was made before the person's Inbox could reach its relay, so it works only on their computer. Ask the person to remove this agent and pair it again." };
   }
   const relayed = !door && pairing.relay ? { ...pairing, relay: pairing.relay } : null;
+  // In a cloud session, every call names it: an environment pairing makes each session its own agent. Any other pairing ignores it.
+  const cloudSession = inboxCallCloudSession(deps.env, deps.cwd ?? process.cwd(), deps.git, deps.started);
   const transport = async (tool: string, body: Record<string, unknown>, waitMs?: number): Promise<InboxAgentRelayOutcome> => {
-    if (deps.pairedTransport) return deps.pairedTransport(tool, body, waitMs);
-    if (relayed) return callInboxThroughRelay(relayed, tool, body, waitMs ? { readWaitMs: waitMs } : {});
+    if (deps.pairedTransport) return deps.pairedTransport(tool, body, waitMs, cloudSession);
+    if (relayed) return callInboxThroughRelay(relayed, tool, body, { ...(waitMs ? { readWaitMs: waitMs } : {}), ...(cloudSession ? { cloudSession: { ...cloudSession } } : {}) });
     try {
       const response = await fetch(`${door}/api/inbox/agent/call`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${pairing.token}` },
-        body: JSON.stringify({ tool, arguments: body }),
+        body: JSON.stringify({ tool, arguments: body, ...(cloudSession ? { cloud_session: cloudSession } : {}) }),
         signal: AbortSignal.timeout(deps.timeoutMs ?? REQUEST_TIMEOUT_MS),
       });
       return { kind: "answer", status: response.status, body: await response.text() };
@@ -426,7 +437,7 @@ async function runPairedCall(
   err: (text: string) => void,
   refused: (code: string, message: string, exit?: number) => number,
 ): Promise<number> {
-  const link = pairedLink(deps);
+  const link = pairedLink({ ...deps, started: parsed.started });
   if (!link.ok) return refused(link.code, link.message, link.exit);
   if (parsed.session !== null) return refused("invalid_session", "--session is not taken with PLANNOTATOR_PAIRING: the pairing names the agent.", 2);
   let args: Record<string, unknown>;

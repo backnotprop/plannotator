@@ -534,6 +534,7 @@ export const INBOX_HOST_NAMES: Readonly<Record<string, string>> = {
   orca: "Orca",
   cloud: "Cloud agent",
   "cloud-claude": "Claude Code routine",
+  "cloud-claude-session": "Claude Code (Cloud)",
   "cloud-grok": "Grok Bot",
   "cloud-muse": "Muse by Meta",
   "cloud-hermes": "Hermes Agent server",
@@ -4515,6 +4516,11 @@ export interface InboxAgent {
   /** Its title as its connection last said it (the To picker's name). Absent when none. */
   label?: string;
   /**
+   * A cloud session under an environment pairing (inbox-cloud.ts `claude-environment`): the environment it calls
+   * through (the pairing's session id and name) and the repository and branch it said it works on. Additive.
+   */
+  cloud_session?: InboxAgentCloudSession;
+  /**
    * The title its host generated for the session (Claude Code's own session title; INBOX_TITLE_POLL_FIELD), the
    * last one its connection read. Its name when it has no `label`. Absent when none. Additive.
    */
@@ -4615,12 +4621,33 @@ export function inboxRexMarkChecked(value: unknown): InboxRexMark | null {
 /** The most agents a list names per machine; `total` says how many there are past that. */
 export const INBOX_AGENTS_LISTED_MAX = 40;
 
+export interface InboxAgentCloudSession {
+  environment: { id: string; name: string };
+  repo?: string;
+  branch?: string;
+}
+
+/** A cloud session's facts as another Inbox sent them: only well-formed strings, cut to the lengths a label takes. */
+export function inboxAgentCloudSessionChecked(value: unknown): InboxAgentCloudSession | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const env = raw.environment && typeof raw.environment === "object" ? (raw.environment as Record<string, unknown>) : null;
+  const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+  const id = text(env?.id, 64);
+  const name = text(env?.name, 60);
+  if (!id || !name) return null;
+  const repo = text(raw.repo, 120);
+  const branch = text(raw.branch, 200);
+  return { environment: { id, name }, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) };
+}
+
 /**
  * An agent as another machine (or an older or newer Inbox) sent it, with its names checked: a `label`, `title` or
  * `first_thread` that is not text is dropped, the rest of the agent kept.
  */
 export function inboxAgentNamesChecked(agent: InboxAgent, options: { show: boolean } = { show: false }): InboxAgent {
-  const { label, title, first_thread, place, rex_status, rex_mark, status_mark, turns_unknown, ...rest } = agent as InboxAgent & Record<string, unknown>;
+  const { label, title, first_thread, place, rex_status, rex_mark, status_mark, turns_unknown, cloud_session, ...rest } = agent as InboxAgent & Record<string, unknown>;
+  const cloud = inboxAgentCloudSessionChecked(cloud_session);
   const mark = inboxRexMarkChecked(rex_mark);
   const statusMark = inboxAgentMarkChecked(status_mark);
   const thread = first_thread as unknown as Record<string, unknown> | null | undefined;
@@ -4637,6 +4664,7 @@ export function inboxAgentNamesChecked(agent: InboxAgent, options: { show: boole
     ...(turns_unknown === true ? { turns_unknown: true as const } : {}),
     ...(typeof label === "string" ? { label } : {}),
     ...(typeof title === "string" ? { title } : {}),
+    ...(cloud ? { cloud_session: cloud } : {}),
     ...(thread && typeof thread === "object" && typeof thread.id === "string" && typeof thread.name === "string" ? { first_thread: { id: thread.id, name: thread.name } } : {}),
   } as InboxAgent;
 }

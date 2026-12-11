@@ -318,6 +318,7 @@ import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-an
 import { INBOX_ANTIGRAVITY_LINKS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
+import type { InboxCloudSessionWakers } from "./inbox-cloud-session-wakers";
 import { createInboxOwnStarts, readInboxStarts } from "./inbox-own-start";
 import { PERSONAL_AGENTS_BANNER_BASE } from "@plannotator/core/inbox-personal-agents";
 import { DIFF_FONT_SOURCES } from "@plannotator/shared/diff-fonts";
@@ -902,7 +903,7 @@ export interface InboxServerOptions {
   t3Wake?: { connect?: T3Connect; now?: () => number; log?: (line: string) => void; lookupTimeoutMs?: number; grantCheckMs?: number };
   /** The Orca wake (inbox-orca-chat-wake.ts): a test's clock, log and send limit. */
   orcaWake?: { now?: () => number; log?: (line: string) => void; sendTimeoutMs?: number };
-  cloudWake?: { now?: () => number; gapMs?: number; timeoutMs?: number; retryMs?: number; log?: (line: string) => void };
+  cloudWake?: { now?: () => number; gapMs?: number; timeoutMs?: number; retryMs?: number; log?: (line: string) => void; sessionWakers?: InboxCloudSessionWakers };
   /** The Antigravity wake (inbox-antigravity-wake.ts): tests shorten its time limits and log. */
   antigravityWake?: { now?: () => number; log?: (line: string) => void; sendTimeoutMs?: number; lookupTimeoutMs?: number; waitCheckMs?: number; appClients?: readonly string[] };
 }
@@ -2709,6 +2710,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // A started Antigravity session named by its own title (ACP's title update), as an agentapi one is.
       launchTitleOf: (l) => (l.host === INBOX_ANTIGRAVITY_HOST ? ((keptTitles ??= sessionLabelStore.titles())[l.session] ?? null) : null),
       kept: agentFirstSeen,
+      cloudSessionOf: (session) => (isInboxCloudSession(session) ? cloudAgents.sessionOf(session) : null),
       labels: true,
     });
     // The person's "Agent status" setting, for every window that reads this list (inbox-agent-status-setting.ts).
@@ -6036,6 +6038,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.cloudWake?.timeoutMs ? { timeoutMs: options.cloudWake.timeoutMs } : {}),
     devices: () => phones?.agentDevices ?? null,
     relayUp: () => relay?.reachable() ?? null,
+    ...(options.cloudWake?.sessionWakers ? { sessionWakers: options.cloudWake.sessionWakers } : {}),
   });
   // New message's own start commands (issue #4209, inbox-own-start.ts): config.json's `inboxStarts`, read live. A bad
   // entry is logged once per wording; a run line that moves tells the windows as a launch's does.
@@ -6063,7 +6066,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   const cloudPollsItself = (session: string): boolean => {
     const agent = cloudAgents.agent(session);
-    return agent !== null && !hasCloudWake(agent);
+    return agent !== null && !cloudAgents.wakes(agent);
   };
   store.setCloudPolling(cloudPollsItself);
   const cloudGate = createInboxCloudGate({ dataDir, relayUrl: () => readRelayFile(dataDir)?.url ?? defaultRelayUrl() });
@@ -6071,7 +6074,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Words in a ghost thread (Swarm, an agent's or the person's): only the members they wait for, never their author.
     if (line.kind === "message" && store.ghostParentOf(line.record.thread_id)) {
       const waits = line.at === line.record.created_at ? store.ghostWaitsFor(line.record) : [];
-      return cloudAgents.list().flatMap((agent) => (agent.device_id && waits.includes(agent.session) ? [agent.device_id] : []));
+      return [...new Set(cloudAgents.list().flatMap((agent) => {
+        const device = agent.device_id ?? (agent.parent ? cloudAgents.agent(agent.parent)?.device_id : undefined);
+        return device && waits.includes(agent.session) ? [device] : [];
+      }))];
     }
     if (line.kind !== "message" || line.record.author.kind !== "person" || line.at !== line.record.created_at) return [];
     const threadId = line.record.thread_id;
@@ -6226,7 +6232,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A cloud agent is tagged from a linked computer while it has a wake here (its webhook, inbox-far-host-wakes.ts).
     wokenHere: (session, host) => {
       const cloud = isInboxCloudSession(session) ? cloudAgents.agent(session) : null;
-      return FAR_WOKEN_HOSTS.has(host) || (cloud !== null && hasCloudWake(cloud));
+      return FAR_WOKEN_HOSTS.has(host) || (cloud !== null && cloudAgents.wakes(cloud));
     },
   });
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
@@ -8749,12 +8755,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             const paired = await cloudAgents.pair(body);
             return json({ agent: cloudAgents.view(paired.agent), pairing: paired.pairing, setup: paired.setup, ...cloudView() });
           }
-          const match = /^\/api\/inbox\/cloud-agents\/(cloud\.[0-9a-f]{12})\/(test|key|wake|pairing|remove)$/.exec(path);
+          const match = /^\/api\/inbox\/cloud-agents\/(cloud\.[0-9a-f]{12})\/(test|key|wake|launch|pairing|remove)$/.exec(path);
           if (!match) return json({ error: "Not found", code: "not_found" }, 404);
-          const [, session, action] = match as unknown as [string, string, "test" | "key" | "wake" | "pairing" | "remove"];
+          const [, session, action] = match as unknown as [string, string, "test" | "key" | "wake" | "launch" | "pairing" | "remove"];
           if (action === "test") return json({ test: await cloudAgents.test(session), ...cloudView() });
           if (action === "key") return json({ agent: cloudAgents.view(cloudAgents.rekey(session, body)), ...cloudView() });
           if (action === "wake") return json({ agent: cloudAgents.view(cloudAgents.setWake(session, body)), ...cloudView() });
+          if (action === "launch") return json({ agent: cloudAgents.view(cloudAgents.setLaunch(session, body)), ...cloudView() });
           if (action === "pairing") {
             const paired = await cloudAgents.repair(session);
             return json({ agent: cloudAgents.view(paired.agent), pairing: paired.pairing, setup: paired.setup, ...cloudView() });

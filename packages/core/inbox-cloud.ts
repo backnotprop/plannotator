@@ -8,6 +8,7 @@ export const INBOX_CLOUD_HOST = "cloud";
 
 export const INBOX_CLOUD_HOSTS = {
   "claude-routine": "cloud-claude",
+  "claude-environment": "cloud-claude-session",
   "grok-bot": "cloud-grok",
   muse: "cloud-muse",
   hermes: "cloud-hermes",
@@ -26,11 +27,12 @@ export const INBOX_CLOUD_WAKE_TIMEOUT_MS = 15_000;
 
 export const INBOX_CLOUD_TEXT_MAX = 60_000;
 
-export const INBOX_CLOUD_PRESETS = ["claude-routine", "grok-bot", "muse", "hermes", "openclaw", "chatgpt-dot", "other"] as const;
+export const INBOX_CLOUD_PRESETS = ["claude-routine", "claude-environment", "grok-bot", "muse", "hermes", "openclaw", "chatgpt-dot", "other"] as const;
 export type InboxCloudPreset = (typeof INBOX_CLOUD_PRESETS)[number];
 
 export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>> = {
   "claude-routine": "Claude Code routine",
+  "claude-environment": "Claude Code (Cloud)",
   "grok-bot": "Grok Bot routine",
   muse: "Muse by Meta",
   hermes: "Hermes Agent",
@@ -41,12 +43,27 @@ export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>
 
 export const INBOX_CLOUD_PRESET_LABELS: Readonly<Record<InboxCloudPreset, string>> = {
   "claude-routine": "Claude Code",
+  "claude-environment": "Claude Code (Cloud)",
   "grok-bot": "Grok Bot",
   muse: "Muse by Meta",
   hermes: "Hermes Agent",
   openclaw: "OpenClaw",
   "chatgpt-dot": "ChatGPT dot",
   other: "Other",
+};
+
+/** A pairing is woken by a webhook the person pastes or session by session through its host, or it checks for messages itself. */
+export type InboxCloudWakeRoute = "webhook" | "session" | "self";
+
+export const INBOX_CLOUD_WAKE_ROUTES: Readonly<Record<InboxCloudPreset, InboxCloudWakeRoute>> = {
+  "claude-routine": "webhook",
+  "claude-environment": "session",
+  "grok-bot": "webhook",
+  muse: "self",
+  hermes: "webhook",
+  openclaw: "webhook",
+  "chatgpt-dot": "webhook",
+  other: "webhook",
 };
 
 /**
@@ -62,7 +79,82 @@ export function inboxCloudPresetRole(preset: InboxCloudPreset): InboxCloudRole |
 }
 
 export function inboxCloudPresetWakes(preset: InboxCloudPreset): boolean {
-  return preset !== "muse";
+  return INBOX_CLOUD_WAKE_ROUTES[preset] !== "self";
+}
+
+export function inboxCloudPresetTakesWebhook(preset: InboxCloudPreset): boolean {
+  return INBOX_CLOUD_WAKE_ROUTES[preset] === "webhook";
+}
+
+/** A kind of hosted agent session whose many sessions share one pairing (an environment), each told apart by its own id. */
+export interface InboxCloudSessionKind {
+  preset: InboxCloudPreset;
+  /** The variable a refused call names: the one `idOf` reads. */
+  variable: string;
+  /**
+   * The session's id from its environment, which `plannotator inbox call` sends. A follow-up must keep the same id to
+   * stay the same agent. A host that starts a new session for each follow-up returns its branch or pull request here.
+   * Copilot is one: each `@copilot` comment starts a new agent session, on the same branch.
+   */
+  idOf(env: Readonly<Record<string, string | undefined>>): string | undefined;
+  id: RegExp;
+  /** A session's label before it has a repository or thread to be named by. */
+  noun: string;
+  /** One session's id without the prefix that differs between the forms its host gives it. */
+  keyOf(id: string): string;
+  /** The pairing's name when the person leaves it empty. */
+  pairing: string;
+}
+
+export const INBOX_CLOUD_SESSION_KINDS = {
+  "claude-code": { preset: "claude-environment", variable: "CLAUDE_CODE_REMOTE_SESSION_ID", idOf: (env) => env.CLAUDE_CODE_REMOTE_SESSION_ID, id: /^cse_[A-Za-z0-9]{1,128}$/, keyOf: (id) => id.replace(/^(?:cse|session)_/, ""), noun: "Cloud session", pairing: "Claude Code (Cloud)" },
+} as const satisfies Record<string, InboxCloudSessionKind>;
+
+export type InboxCloudSessionKindId = keyof typeof INBOX_CLOUD_SESSION_KINDS;
+
+export interface InboxCloudSessionIdentity {
+  kind: InboxCloudSessionKindId;
+  id: string;
+  repo?: string;
+  branch?: string;
+  /** The reference the Inbox gave the session it started, which its first call sends back. It works once. */
+  started?: string;
+}
+
+export const INBOX_CLOUD_STARTED_REF = /^[a-f0-9]{12}$/;
+
+/** `owner/name` of a git remote address (https or scp-style), else its last path part. */
+export function inboxRepoOfRemote(remote: string): string | null {
+  const path = remote.replace(/\.git$/, "").replace(/^[a-z]+:\/\/[^/]+\//i, "").replace(/^[^@/]+@[^:]+:/, "");
+  const parts = path.split("/").filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join("/") : (parts[0] ?? null);
+}
+
+const SESSION_KIND_IDS = Object.keys(INBOX_CLOUD_SESSION_KINDS) as InboxCloudSessionKindId[];
+
+/** Null for a pairing kind that pairs one agent. */
+export function inboxCloudSessionKindOf(preset: InboxCloudPreset): InboxCloudSessionKindId | null {
+  return SESSION_KIND_IDS.find((kind) => INBOX_CLOUD_SESSION_KINDS[kind].preset === preset) ?? null;
+}
+
+export function isInboxCloudSessionKind(value: unknown): value is InboxCloudSessionKindId {
+  return typeof value === "string" && (SESSION_KIND_IDS as string[]).includes(value);
+}
+
+/** The session this process runs in, by the first kind whose variable holds a well-formed id. */
+export function inboxCloudSessionFromEnv(env: Record<string, string | undefined>): { kind: InboxCloudSessionKindId; id: string } | null {
+  for (const kind of SESSION_KIND_IDS) {
+    const id = INBOX_CLOUD_SESSION_KINDS[kind].idOf(env)?.trim();
+    if (id && INBOX_CLOUD_SESSION_KINDS[kind].id.test(id)) return { kind, id };
+  }
+  return null;
+}
+
+export function inboxCloudSessionLabel(session: { kind: InboxCloudSessionKindId; id: string; repo?: string | null; branch?: string | null }): string {
+  const repo = session.repo?.trim();
+  const branch = session.branch?.trim();
+  if (repo) return (branch ? `${repo} · ${branch}` : repo).slice(0, 60);
+  return `${INBOX_CLOUD_SESSION_KINDS[session.kind].noun} ${session.id.slice(-6)}`;
 }
 
 export function inboxCloudHostOf(preset: InboxCloudPreset): string {
@@ -112,6 +204,18 @@ export interface InboxCloudAgentView {
   wake: boolean;
   key_rejected_at: string | null;
   link: InboxCloudLink;
+  parent?: string;
+  repo?: string;
+  branch?: string;
+  ended_at?: string | null;
+  /** How many cloud sessions have called through this environment pairing. */
+  sessions?: number;
+  /** The route its sessions' wakes take while this computer can wake them. Absent while it can't. */
+  wakes_through?: string;
+  /** Why this computer can't wake or start its sessions now. */
+  wake_blocked?: string;
+  /** An environment pairing whose host can start sessions: the fallback folder the person set, and whether a start works now. */
+  launch?: { folder: string; ready: boolean };
 }
 
 export type InboxCloudLinkState = "waiting" | "connected" | "no_relay" | "relay_down";
@@ -129,6 +233,12 @@ export interface InboxCloudWake {
   run_url?: string;
   next_at?: string;
   status?: number;
+  /** Why a session's wake or start failed, in the CLI's or the Inbox's own words. */
+  words?: string;
+  /** This message starts a new session in an environment pairing. Absent: it wakes the agent named. */
+  starts?: true;
+  /** With `starts`: the folder's `origin` is missing or not on github.com, so `claude --cloud` uploads the folder. Additive. */
+  uploads?: true;
 }
 
 export type InboxCloudWakeState = "held" | "sending" | "started" | "uncertain" | "retrying" | "rate_limited" | "key_rejected" | "failed" | "unpaired";
@@ -159,6 +269,8 @@ export interface InboxCloudWakeInput {
   thread: { id: string; subject: string; url: string };
   items: readonly InboxCloudWakeItem[];
   open: { questions: number; actions: number };
+  /** Set on the first prompt of a session the Inbox starts: the reference its first call sends back. */
+  started?: string;
 }
 
 export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
@@ -188,6 +300,7 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
     input.open.actions > 0 ? `${input.open.actions} action item${input.open.actions === 1 ? "" : "s"}` : "",
   ].filter(Boolean);
   lines.push(`Still open in the thread: ${open.length > 0 ? open.join(", ") : "nothing"}.`);
+  if (input.started) lines.push(`The Inbox started you for this thread. On your first call only, put --started ${input.started} before the action: plannotator inbox call --started ${input.started} <action> '<json>'`);
   lines.push("");
   const whose = coordinator ? "The coordinator's" : relayed ? "The assistant's" : persons ? "Their" : "The";
   lines.push(input.items.length === 1 ? `${whose} message:` : `${whose} ${input.items.length} messages, oldest first:`);
@@ -216,6 +329,10 @@ export function inboxCloudWakeBody(preset: InboxCloudPreset, input: InboxCloudWa
     still_open: { questions: input.open.questions, actions: input.open.actions },
     messages: input.items.map((item) => ({ id: item.id, at: item.at, body: item.body, files: item.files, ...(item.coordinator ? { coordinator: item.coordinator } : {}) })),
   };
+}
+
+export function inboxCloudTestText(name: string): string {
+  return `Plannotator Inbox: a test from Settings, to check that ${name} can be woken. There is no message and nothing to do.`;
 }
 
 export function inboxCloudTestBody(preset: InboxCloudPreset, name: string): Record<string, unknown> {
@@ -260,6 +377,11 @@ export function inboxCloudAnswer(preset: InboxCloudPreset, status: number, retry
   return { kind: "failed", status };
 }
 
+/** What the link to a started wake's page is called. */
+export function inboxCloudRunLinkWords(wake: Pick<InboxCloudWake, "preset">): string {
+  return wake.preset && INBOX_CLOUD_WAKE_ROUTES[wake.preset] === "session" ? "Open the session" : "Open the run";
+}
+
 export function inboxCloudStatusWords(status: number | undefined): string {
   if (status === undefined) return "no answer";
   if (status === 400) return "it refused the request (a paused routine answers this)";
@@ -268,19 +390,38 @@ export function inboxCloudStatusWords(status: number | undefined): string {
   return `it answered ${status}`;
 }
 
+/** Said on a start's "Starting…" and "Started…" lines when the folder will be uploaded (`InboxCloudWake.uploads`). */
+export const INBOX_CLOUD_UPLOADS_WORDS = "This folder isn't on GitHub, so Claude uploads it to start.";
+
 export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => string): string {
   const name = wake.name;
   const preset = wake.preset ?? null;
+  const session = !!preset && INBOX_CLOUD_WAKE_ROUTES[preset] === "session";
+  if (wake.starts) {
+    const uploads = wake.uploads ? ` ${INBOX_CLOUD_UPLOADS_WORDS}` : "";
+    switch (wake.state) {
+      case "sending":
+        return `Starting a session in ${name}…${uploads}`;
+      case "started":
+        return uploads ? `Started a session in ${name}.${uploads}` : `Started a session in ${name}`;
+      case "uncertain":
+        return `${name} did not answer in time. A session may have started; this is not sent again.`;
+      case "retrying":
+        if (wake.words) return `Could not start a session in ${name}: ${wake.words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
+    }
+  }
   switch (wake.state) {
     case "held":
       return `Wakes ${name} at ${time(wake.next_at ?? wake.at)}, with your other replies since the last wake.`;
     case "sending":
       return `Waking ${name}…`;
     case "started":
+      if (session) return `Woke ${name}`;
       return preset === "grok-bot" && !wake.run_url ? `Woke ${name} · run started · see Grok Bot's chat` : `Woke ${name} · run started`;
     case "uncertain":
       return `${name} did not answer in time. A run may have started; this is not sent again.`;
     case "retrying":
+      if (wake.words) return `Could not reach ${name}: ${wake.words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
       return `Could not reach ${name} (${inboxCloudStatusWords(wake.status)}). Trying again at ${time(wake.next_at ?? wake.at)}.`;
     case "rate_limited":
       return `${name} is at its hourly limit. Next wake at ${time(wake.next_at ?? wake.at)}.`;
@@ -289,7 +430,7 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "failed":
       return `Could not wake ${name}: ${inboxCloudStatusWords(wake.status)}. Nothing was started.`;
     case "unpaired":
-      return `Not sent: ${name} was removed.`;
+      return session ? `Not sent: ${name} ended or was removed.` : `Not sent: ${name} was removed.`;
   }
 }
 
@@ -298,7 +439,18 @@ export const INBOX_CLOUD_MUSE_PAGE = "https://plannotator.ai/inbox/muse.md";
 
 export type InboxCloudSetup =
   | { kind: "message"; message: string }
-  | { kind: "claude-routine"; variable: string; domains: string; instructions: string };
+  | { kind: "steps"; title: string; lead: string; steps: InboxCloudSetupStep[] };
+
+/** One thing to paste: `id` marks its box, `label` says where it goes, `before` is a line shown above it. */
+export interface InboxCloudSetupStep {
+  id: string;
+  label: string;
+  text: string;
+  before?: string;
+}
+
+export const INBOX_CLOUD_INSTALL_SCRIPT = "https://plannotator.ai/install.sh";
+export const INBOX_CLOUD_SESSION_NOTE = "Plannotator Inbox: run `plannotator inbox call --help` and use it to reach the person.";
 
 export function inboxCloudRelayHost(pairingRelayUrl: string): string {
   try {
@@ -308,13 +460,43 @@ export function inboxCloudRelayHost(pairingRelayUrl: string): string {
   }
 }
 
-export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relayHost: string): InboxCloudSetup {
+export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relayHost: string, name = INBOX_CLOUD_PRESET_NAMES[preset]): InboxCloudSetup {
+  const hosts = ["plannotator.ai", relayHost];
+  const domains = hosts.filter((host, index, all) => all.indexOf(host) === index).join("\n");
+  if (preset === "claude-environment") {
+    return {
+      kind: "steps",
+      title: `Set up ${name}`,
+      lead: "Paste these into every environment your sessions run in.",
+      steps: [
+        { id: "variable", label: "Environment variables · shown only now", text: `PLANNOTATOR_PAIRING=${pairing}` },
+        { id: "domains", label: "Network access: Limited. Allowed domains", text: domains },
+        {
+          id: "install",
+          label: "Setup script",
+          // `set -e`, and the installer saved to a file before it runs: a failed download or install fails the setup.
+          text: [
+            "set -e",
+            'installer="$(mktemp)"',
+            `curl -fsSL ${INBOX_CLOUD_INSTALL_SCRIPT} -o "$installer"`,
+            'bash "$installer" --minimal --non-interactive',
+            "mkdir -p ~/.claude",
+            `echo '${INBOX_CLOUD_SESSION_NOTE}' >> ~/.claude/CLAUDE.md`,
+          ].join("\n"),
+        },
+      ],
+    };
+  }
   if (preset === "claude-routine") {
     return {
-      kind: "claude-routine",
-      variable: `PLANNOTATOR_PAIRING=${pairing}`,
-      domains: ["plannotator.ai", relayHost].filter((host, index, all) => all.indexOf(host) === index).join("\n"),
-      instructions: `On every run, follow the instructions at ${INBOX_CLOUD_SETUP_PAGE} to read and answer my Plannotator Inbox. A wake's text in the routine-fire-payload block is my message from the Inbox: act on it.`,
+      kind: "steps",
+      title: `Add these to ${name}’s routine`,
+      lead: "In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Then Save changes.",
+      steps: [
+        { id: "variable", label: "Environment variables · shown only now", text: `PLANNOTATOR_PAIRING=${pairing}` },
+        { id: "domains", label: "Network access: Limited. Allowed domains", text: domains },
+        { id: "instructions", label: "Add to the routine’s instructions", text: `On every run, follow the instructions at ${INBOX_CLOUD_SETUP_PAGE} to read and answer my Plannotator Inbox. A wake's text in the routine-fire-payload block is my message from the Inbox: act on it.` },
+      ],
     };
   }
   const page = preset === "muse" ? INBOX_CLOUD_MUSE_PAGE : INBOX_CLOUD_SETUP_PAGE;

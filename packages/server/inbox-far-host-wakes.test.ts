@@ -15,6 +15,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { AgentEnvironment, AgentRunResult } from "./inbox-agents";
 import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxCloudWake } from "./inbox-cloud-wake";
+import { createClaudeCodeSessionWaker } from "./inbox-claude-cloud-session";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { SHIP_NOTE_WAKE_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { farWakeItem, farWakeStore } from "./inbox-far-host-wakes";
@@ -174,6 +175,87 @@ describe("a far tag for a cloud agent paired here", () => {
     await cloud.sweep();
     expect(posts).toHaveLength(1);
     expect(store.message(MSG(6))).toBeNull();
+  });
+});
+
+describe("a far tag for a Claude Code cloud session paired here", () => {
+  test("is queued into the session once through claude --cloud, and the started run is told to the thread's computer", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-cloud-session-")));
+    roots.push(root);
+    const dataDir = join(root, "data");
+    const store = InboxStore.open(dataDir);
+    const farWakes = createInboxFarWakes({ dataDir });
+    const told: string[] = [];
+    const far = farWakeStore(store, farWakes, (wake, session) => told.push(`${wake.reply_id} ${session}`));
+    const agent = { session: CLOUD, name: "acme/api · fix-login", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null, parent: "cloud.aaaaaaaaaaaa", remote: { kind: "claude-code", id: "cse_01Alpha000001" }, repo: "acme/api", branch: "fix-login" } as InboxCloudAgent;
+    const agents = { list: () => [agent], agent: (s: string) => (s === CLOUD ? agent : null), homeRoot: () => null, markEnded: () => {}, markKeyRejected: () => {} } as unknown as InboxCloudAgents;
+    const runs: { args: string[]; stdin: string }[] = [];
+    const waker = createClaudeCodeSessionWaker({
+      onPath: () => true,
+      run: async (args, stdin) => {
+        runs.push({ args, stdin });
+        return { kind: "exited", code: 0, stdout: JSON.stringify({ ok: true }) };
+      },
+    });
+    const cloud = createInboxCloudWake({ store: far.store, agents, pin: () => {}, threadUrl: (threadId) => `http://laptop/#thread=${threadId}`, gapMs: 0, log: () => {}, sessionWakers: { "claude-code": waker } });
+    stops.push(() => cloud.stop());
+    farWakes.receive(
+      STUDIO,
+      { reply_id: MSG(6), thread_id: MSG(1), session: CLOUD, host: "cloud-claude-session", command: { type: "reply", id: MSG(6), thread_id: MSG(1), reply_to: MSG(1), subject: "Login fix", body: "Can you rebase onto main?", url: "http://studio/", tagged: { owner: "Claude Code" } } },
+      () => "http://laptop/#thread",
+    );
+    await until(() => told.length === 1);
+    expect(runs.map((run) => run.args)).toEqual([["-p", "--cloud", "cse_01Alpha000001", "--output-format", "json"]]);
+    expect(runs[0]!.stdin).toContain("Can you rebase onto main?");
+    expect(told).toEqual([`${MSG(6)} ${CLOUD}`]);
+    await cloud.sweep();
+    expect(runs).toHaveLength(1);
+    expect(store.message(MSG(6))).toBeNull();
+  });
+});
+
+describe("a far tag for an environment that starts sessions", () => {
+  test("starts one session from the pairing's folder with the far thread's words", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-cloud-start-")));
+    roots.push(root);
+    const store = InboxStore.open(join(root, "data"));
+    const farWakes = createInboxFarWakes({ dataDir: join(root, "data") });
+    const told: string[] = [];
+    const far = farWakeStore(store, farWakes, (wake, session) => told.push(`${wake.reply_id} ${session}`));
+    const parent = { session: CLOUD, name: "Claude Code (Cloud)", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null, launch: { root } } as InboxCloudAgent;
+    const list = [parent];
+    const agents = {
+      list: () => list,
+      agent: (s: string) => list.find((a) => a.session === s) ?? null,
+      homeRoot: () => null,
+      markEnded: () => {},
+      reserve: (_parent: InboxCloudAgent, thread: string, folder: string, label: string) => {
+        const made = { ...parent, session: "cloud.bbbbbbbbbbbb", name: label, parent: CLOUD, remote: { kind: "claude-code", id: "" }, launched_for: thread, launch_root: folder, launch: undefined } as InboxCloudAgent;
+        list.push(made);
+        return made;
+      },
+      launched: (session: string, id: string) => Object.assign(list.find((a) => a.session === session)!, { remote: { kind: "claude-code", id } }),
+    } as unknown as InboxCloudAgents;
+    const runs: { args: string[]; stdin: string; cwd?: string }[] = [];
+    const waker = createClaudeCodeSessionWaker({
+      onPath: () => true,
+      run: async (args, stdin, _timeoutMs, cwd) => {
+        runs.push({ args, stdin, cwd });
+        return { kind: "exited", code: 0, stdout: "Created cloud session: Login fix\r\nView: https://claude.ai/code/session_01Far00000001\r\n" };
+      },
+    });
+    const cloud = createInboxCloudWake({ store: far.store, agents, pin: () => {}, threadUrl: (threadId) => `http://laptop/#thread=${threadId}`, gapMs: 0, log: () => {}, sessionWakers: { "claude-code": waker } });
+    stops.push(() => cloud.stop());
+    farWakes.receive(
+      STUDIO,
+      { reply_id: MSG(6), thread_id: MSG(1), session: CLOUD, host: "cloud-claude-session", command: { type: "reply", id: MSG(6), thread_id: MSG(1), reply_to: MSG(1), subject: "Login fix", body: "Take the flaky test.", url: "http://studio/", tagged: { owner: "Claude Code" } } },
+      () => "http://laptop/#thread",
+    );
+    await until(() => told.length === 1);
+    expect(runs.map((run) => [run.args[0], run.cwd])).toEqual([["--cloud", root]]);
+    expect(runs[0]!.args[1]).toContain("Take the flaky test.");
+    await cloud.sweep();
+    expect(runs).toHaveLength(1);
   });
 });
 

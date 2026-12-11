@@ -1975,6 +1975,9 @@
         "label": {
           "type": "string"
         },
+        "cloud_session": {
+          "$ref": "#/$defs/InboxAgentCloudSession"
+        },
         "title": {
           "type": "string"
         },
@@ -2124,6 +2127,38 @@
         "live",
         "started_at",
         "last_seen_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxAgentCloudSession": {
+      "type": "object",
+      "properties": {
+        "environment": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": true
+        },
+        "repo": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "environment"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -2769,6 +2804,7 @@
           "type": "string",
           "enum": [
             "chatgpt-dot",
+            "claude-environment",
             "claude-routine",
             "grok-bot",
             "hermes",
@@ -2789,6 +2825,17 @@
         },
         "status": {
           "type": "number"
+        },
+        "words": {
+          "type": "string"
+        },
+        "starts": {
+          "type": "boolean",
+          "const": true
+        },
+        "uploads": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

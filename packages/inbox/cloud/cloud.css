@@ -53,6 +53,17 @@
 .ib-cl-kind:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
 .pn-inbox .ib-cl-kind input:focus-visible { outline: none; }
 .ib-cl-kinds-f:disabled .ib-cl-kind { opacity: 0.6; cursor: default; }
+/* A product's ways to pair (Claude Code: Cloud sessions or Routine), under the tiles: two cards side by side, each its title and one line. */
+.ib-cl-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px; margin-top: 4px; }
+.ib-cl-way { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border: 1px solid var(--ib-line); border-radius: 8px; background: var(--card); cursor: pointer; transition: background-color 120ms ease-out, border-color 120ms ease-out; }
+.ib-cl-way input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ib-cl-way-t { font-size: var(--ib-fs-13, 13px); font-weight: 550; color: var(--foreground); }
+.ib-cl-way-l { font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--muted-foreground); }
+.ib-cl-way:hover { background: var(--ib-hover); }
+.ib-cl-way[data-on] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--card)); }
+.ib-cl-way:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-cl-way input:focus-visible { outline: none; }
+.ib-cl-kinds-f:disabled .ib-cl-way { opacity: 0.6; cursor: default; }
 .pn-inbox .ib-cl-add { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 16px; border: 0; background: none; font: inherit; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; color: var(--muted-foreground); text-align: left; cursor: pointer; }
 .pn-inbox .ib-cl-add:hover { background: var(--ib-hover); color: var(--foreground); }
 .pn-inbox .ib-cl-add:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }

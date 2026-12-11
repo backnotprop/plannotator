@@ -1345,6 +1345,10 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    tiles from making the 17px line taller. */
 .ib-from.ib-lead { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
 .ib-lead > .ib-p { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A cloud session's slot (RowSlot.tsx): its branch, then its repository as a quiet chip. The branch gives way first. */
+.ib-p.ib-cloudslot { display: inline-flex; align-items: center; gap: 6px; text-overflow: clip; }
+.ib-cloudslot-n { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-cloudslot-chip { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; border-radius: 5px; background: var(--ib-hover, color-mix(in srgb, var(--foreground) 7%, transparent)); font-size: var(--ib-fs-12, 12px); font-weight: 450; line-height: 18px; color: var(--muted-foreground); }
 .ib-atiles { display: inline-flex; align-items: center; flex: none; height: 20px; margin: -1.5px 0; }
 .ib-lead > .ib-atiles { order: -1; }
 .ib-atile { display: inline-flex; align-items: center; justify-content: center; flex: none; width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); background: var(--muted); }

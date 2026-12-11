@@ -3,8 +3,10 @@ import {
   INBOX_CLOUD_WAKE_GAP_MS,
   inboxCloudAnswer,
   inboxCloudHostOf,
+  inboxCloudSessionKindOf,
   inboxCloudWakeBody,
   inboxCloudWakeSettled,
+  inboxCloudWakeText,
   isInboxCloudSession,
   type InboxCloudWake,
   type InboxCloudWakeItem,
@@ -12,13 +14,21 @@ import {
 import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-types";
 import { assistantRelayBody, assistantRelayNotice, coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents, type InboxCloudWakeAgent } from "./inbox-cloud-agents";
-import { postCloudWebhook } from "./inbox-cloud-post";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { INBOX_CLOUD_START_WAIT_MS, cloudAgentLaunches, cloudAgentRunning, cloudAgentWakes, cloudSessionPending, hasCloudWake, isCloudSessionChild, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
+import { cloudCheckoutOf } from "./inbox-cloud-checkout";
+import { postCloudWebhook, type CloudPostResult } from "./inbox-cloud-post";
+import { defaultCloudSessionWakers, sendToCloudSession, type InboxCloudSessionSend, type InboxCloudSessionWakers } from "./inbox-cloud-session-wakers";
 import { swarmNoticeOf } from "./inbox-swarm-wake";
 
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const POSTED = new Set(["started", "uncertain", "sending"]);
+const START_TIMEOUT_MS = 120_000;
+const START_WAIT_CHECK_MS = 60_000;
+/** The CLI starts up before it queues a message, which a webhook does not. */
+const SESSION_SEND_TIMEOUT_MS = 30_000;
 
 /**
  * A coordinator's start, send or tell (experimental `coordinator`): the notice a local agent's wake leads with
@@ -53,10 +63,12 @@ export function createInboxCloudWake(options: {
   gapMs?: number;
   retryMs?: number;
   log?: (line: string) => void;
+  sessionWakers?: InboxCloudSessionWakers;
 }): InboxCloudWaker {
   const { store, agents } = options;
   const now = options.now ?? Date.now;
   const gap = options.gapMs ?? INBOX_CLOUD_WAKE_GAP_MS;
+  const wakers = options.sessionWakers ?? defaultCloudSessionWakers();
   const log = options.log ?? ((line: string) => void process.stderr.write(`Inbox: ${line}\n`));
   let stopped = false;
   let first = true;
@@ -74,8 +86,11 @@ export function createInboxCloudWake(options: {
   const pinAll = (list: readonly InboxCloudAgent[]) => {
     const seen = new Set<string>();
     for (const agent of list) {
+      const environment = !!inboxCloudSessionKindOf(agent.preset) && !agent.parent;
+      // An environment is listed while a message to it starts a session.
+      if (environment ? !cloudAgentLaunches(agent, wakers) : !cloudAgentRunning(agent, now())) continue;
       seen.add(agent.session);
-      options.pin(agent.session, agents.homeRoot(agent), agent.name, inboxCloudHostOf(agent.preset), !!agent.started);
+      options.pin(agent.session, agents.homeRoot(agent), environment ? `New session · ${agent.name}` : agent.name, inboxCloudHostOf(agent.preset), !!agent.started);
       pinned.set(agent.session, agent.name);
       if (agent.started) started.add(agent.session);
     }
@@ -139,7 +154,15 @@ export function createInboxCloudWake(options: {
     return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0, ...(coordinator ? { coordinator } : {}), ...(relayed ? { relayed } : {}) };
   };
 
-  const wakeThread = async (agent: InboxCloudWakeAgent, threadId: string, listed: InboxMessage[]): Promise<number | null> => {
+  /** The session an environment starts for a thread, run from the thread's own checkout, else the pairing's folder. Null with neither. */
+  const sessionStartedFor = (agent: InboxCloudAgent, threadId: string, label: string): InboxCloudAgent | null => {
+    const projectId = store.message(threadId)?.project_id;
+    const folder = projectId ? store.project(store.canonicalProjectId(projectId))?.root : undefined;
+    const root = folder && existsSync(join(folder, ".git")) ? folder : agent.launch?.root;
+    return root ? agents.reserve(agent, threadId, root, label) : null;
+  };
+
+  const wakeThread = async (agent: InboxCloudAgent, threadId: string, listed: InboxMessage[]): Promise<number | null> => {
     const thread = store.thread(threadId);
     if (!thread) return null;
     const items = listed.filter((item) => store.handover.hand(item, agent.session, "cloud"));
@@ -147,31 +170,90 @@ export function createInboxCloudWake(options: {
     const at = now();
     const slot = slotOf(threadId, agent.session);
     lastWake.set(slot, at);
-    for (const item of items) setWake(item, agent.session, { state: "sending", name: agent.name, preset: agent.preset, at: iso(at) });
+    const launches = cloudAgentLaunches(agent, wakers);
+    const target = launches ? sessionStartedFor(agent, threadId, thread.thread_name || thread.subject || "") : agent;
+    const starts = !!target && isCloudSessionChild(target) && cloudSessionPending(target);
+    // A start that ran out of time may still have made this thread's session. Its messages wait for its first call.
+    if (starts && target.start_timed_out_at) {
+      for (const item of items) store.handover.giveBack(item.id, agent.session);
+      const next = Math.min(at + (options.retryMs ?? START_WAIT_CHECK_MS), Date.parse(target.start_timed_out_at) + INBOX_CLOUD_START_WAIT_MS);
+      lastWake.set(slot, 0);
+      for (const item of items) setWake(item, agent.session, { state: "held", name: target.name, preset: agent.preset, at: iso(at), next_at: iso(next) });
+      return next;
+    }
+    // Read before the "sending" record, which says when the CLI will upload the folder: its `origin` is missing or not on GitHub.
+    const { github, ...checkout } = starts ? cloudCheckoutOf(target.launch_root!) : { github: true };
+    const starting: { starts?: true; uploads?: true } = launches && (!target || starts) ? { starts: true as const, ...(github ? {} : { uploads: true as const }) } : {};
+    const wakeName = starting.starts ? agent.name : (target?.name ?? agent.name);
+    for (const item of items) setWake(item, agent.session, { state: "sending", name: wakeName, preset: agent.preset, at: iso(at), ...starting });
     const context = store.wakeContext(items[items.length - 1]!, agent.session);
-    const body = inboxCloudWakeBody(agent.preset, {
-      name: agent.name,
+    const input = {
+      ...(starts && target.start_ref ? { started: target.start_ref } : {}),
+      name: target?.name ?? agent.name,
       thread: { id: threadId, subject: thread.thread_name || thread.subject || "", url: options.threadUrl(threadId) },
       items: items.map(wakeItem),
       open: { questions: context.open_questions, actions: context.open_actions },
-    });
-    const sent = await postCloudWebhook(agent, body, { fetch: options.fetch, timeoutMs: options.timeoutMs });
+    };
+    const waker = target && isCloudSessionChild(target) ? wakers[target.remote.kind] : undefined;
+    let viaSession: InboxCloudSessionSend | null = null;
+    if (!target) viaSession = { kind: "failed", words: "this thread's project is not a git checkout. Set a folder for new sessions in Settings → Cloud agents" };
+    else if (starts && waker) {
+      try {
+        const started = await waker.start!({ text: inboxCloudWakeText(input), root: target.launch_root!, ...checkout }, options.timeoutMs ?? START_TIMEOUT_MS);
+        if (started.kind === "started") {
+          agents.launched(target.session, started.id);
+          viaSession = { kind: "started", ...(started.run_url ? { run_url: started.run_url } : {}) };
+        } else {
+          // A start that ran out of time may have made a session. Its first call sends this start's reference and takes this agent.
+          if (started.kind === "timeout") agents.startTimedOut(target.session);
+          viaSession = started;
+        }
+      } catch (error) {
+        // The person removed the pairing while the start ran.
+        viaSession = { kind: "failed", words: error instanceof Error ? error.message : "the start failed" };
+      }
+    } else if (isCloudSessionChild(target) && waker) {
+      viaSession = await sendToCloudSession(waker, { id: target.remote.id, ...(target.repo ? { repo: target.repo } : {}), ...(target.branch ? { branch: target.branch } : {}) }, inboxCloudWakeText(input), options.timeoutMs ?? SESSION_SEND_TIMEOUT_MS);
+    }
+    const sent: CloudPostResult =
+      viaSession !== null ? { kind: "answered", status: 0, retryAfter: null, body: null } : hasCloudWake(agent) ? await postCloudWebhook(agent, inboxCloudWakeBody(agent.preset, input), { fetch: options.fetch, timeoutMs: options.timeoutMs }) : { kind: "unreachable" };
     const done = now();
     const settle = (wake: Omit<InboxCloudWake, "name" | "at">) => {
-      for (const item of items) setWake(item, agent.session, { ...wake, name: agent.name, preset: agent.preset, at: iso(done) } as InboxCloudWake);
+      for (const item of items) setWake(item, agent.session, { ...wake, name: wakeName, preset: agent.preset, at: iso(done), ...starting } as InboxCloudWake);
     };
     const giveBack = () => {
       for (const item of items) store.handover.giveBack(item.id, agent.session);
     };
-    const retryLater = (status?: number): number => {
+    const retryLater = (status?: number, words?: string): number => {
       giveBack();
       const wait = Math.min((backoff.get(slot) ?? (options.retryMs ?? RETRY_FIRST_MS) / 2) * 2, RETRY_MAX_MS);
       backoff.set(slot, wait);
       lastWake.set(slot, 0);
-      settle({ state: "retrying", next_at: iso(done + wait), ...(status ? { status } : {}) });
-      log(`Could not wake the cloud agent "${agent.name}"${status ? ` (it answered ${status})` : " (no connection)"}. Trying again later.`);
+      settle({ state: "retrying", next_at: iso(done + wait), ...(status ? { status } : {}), ...(words ? { words } : {}) });
+      log(`Could not wake the cloud agent "${agent.name}"${words ? `: ${words.replace(/\.$/, "")}` : status ? ` (it answered ${status})` : " (no connection)"}. Trying again later.`);
       return done + wait;
     };
+    if (viaSession !== null) {
+      switch (viaSession.kind) {
+        case "started":
+          backoff.delete(slot);
+          settle({ state: "started", ...(viaSession.run_url ? { run_url: viaSession.run_url } : {}) });
+          return null;
+        case "timeout":
+          settle({ state: "uncertain" });
+          log(`The cloud session "${agent.name}" did not answer in time; that wake is not sent again.`);
+          return null;
+        case "gone":
+          giveBack();
+          settle({ state: "unpaired" });
+          agents.markEnded(target!.session);
+          log(`The cloud session "${target!.name}" was archived or ended; it is not woken any more.`);
+          return null;
+        case "failed":
+          // A lapsed login or a dropped connection queued nothing. It is sent again on the webhook's backoff.
+          return retryLater(undefined, viaSession.words);
+      }
+    }
     if (sent.kind === "timeout") {
       settle({ state: "uncertain" });
       log(`The cloud agent "${agent.name}" did not answer in time; that wake is not sent again.`);
@@ -208,6 +290,8 @@ export function createInboxCloudWake(options: {
     }
   };
 
+  const starting = new Set<string>();
+
   const sweepOnce = async (): Promise<void> => {
     const list = agents.list();
     const sessions = new Set(list.map((agent) => agent.session));
@@ -217,7 +301,7 @@ export function createInboxCloudWake(options: {
     first = false;
     for (const [session, all] of pending) {
       const agent = agents.agent(session);
-      if (!agent || !hasCloudWake(agent)) continue;
+      if (!agent || !cloudAgentWakes(agent, wakers)) continue;
       // Each item's wake state for this agent: a message's, or, in a ghost thread (Swarm), this member's own (its tag's),
       // so a second cloud member's wake never overwrites the first one's. `wakeOf` reads the item as listed, `wakeNow` now.
       const wakeOf = (item: InboxMessage) => store.cloudWakeOf(item, session);
@@ -254,8 +338,19 @@ export function createInboxCloudWake(options: {
           schedule(due);
           continue;
         }
-        const lookAt = await wakeThread(agent, threadId, items);
-        if (lookAt !== null) schedule(lookAt);
+        if (!cloudAgentLaunches(agent, wakers)) {
+          const lookAt = await wakeThread(agent, threadId, items);
+          if (lookAt !== null) schedule(lookAt);
+          continue;
+        }
+        // A start can take minutes. The other wakes of this pass don't wait for it, and this thread's wait for it.
+        const slot = slotOf(threadId, session);
+        if (starting.has(slot)) continue;
+        starting.add(slot);
+        void wakeThread(agent, threadId, items)
+          .then((lookAt) => schedule(lookAt ?? now()))
+          .catch((error) => log(`a cloud session could not be started: ${error instanceof Error ? error.name : "error"}`))
+          .finally(() => starting.delete(slot));
       }
     }
   };
@@ -299,9 +394,12 @@ export function createInboxCloudWake(options: {
 
   pinAll(agents.list());
   void sweep();
+  // A session leaves the running agents by time alone, which no change to the agents announces.
+  const repin = setInterval(() => pinAll(agents.list()), 60 * 60_000);
+  repin.unref?.();
 
   return {
-    status: (session) => (!isInboxCloudSession(session) ? null : agents.agent(session) ? "alive" : "dead"),
+    status: (session) => (!isInboxCloudSession(session) ? null : agents.agent(session) && !agents.agent(session)!.ended_at ? "alive" : "dead"),
     agentsChanged: (list) => {
       const paired = new Set(list.map((agent) => agent.session));
       const gone = new Set([...pinned.keys()].filter((session) => !paired.has(session) && !started.has(session)));
@@ -321,6 +419,7 @@ export function createInboxCloudWake(options: {
     stop: () => {
       stopped = true;
       if (timer) clearTimeout(timer);
+      clearInterval(repin);
       unsubscribe();
     },
   };

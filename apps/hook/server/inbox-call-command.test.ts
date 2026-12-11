@@ -528,7 +528,9 @@ describe("who is calling", () => {
   });
 
   test("--session is parsed anywhere and only once", () => {
-    expect(parseCallCommand(["card", '{"op":"list"}', "--session", "pi:s"])).toEqual({ ok: true, action: "card", json: '{"op":"list"}', stdin: false, session: "pi:s" });
+    expect(parseCallCommand(["card", '{"op":"list"}', "--session", "pi:s"])).toEqual({ ok: true, action: "card", json: '{"op":"list"}', stdin: false, session: "pi:s", started: null });
+    expect(parseCallCommand(["--started", "a1b2c3d4e5f6", "card"])).toMatchObject({ ok: true, started: "a1b2c3d4e5f6" });
+    expect(parseCallCommand(["--started", "nope", "card"])).toMatchObject({ ok: false, code: "usage" });
     expect(parseCallCommand(["--session"])).toMatchObject({ ok: false, code: "invalid_session" });
     expect(parseCallCommand(["--session", "a", "--session", "b", "card"])).toMatchObject({ ok: false, code: "invalid_session" });
     expect(parseCallCommand(["card", "{}", "{}"])).toMatchObject({ ok: false, code: "usage" });

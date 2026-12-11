@@ -45,7 +45,7 @@
 
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
-import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentNamesChecked, readInboxAgentFaces, type InboxAgent, type InboxAgentCloudSession, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
 import { contextPercentOf, effortLevelOf, modelIdOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 
@@ -129,6 +129,8 @@ export interface InboxAgentsEvidence {
   now?: () => number;
   /** Labels are shown (this computer's owner). */
   labels: boolean;
+  /** A cloud session's environment, repository and branch. Null for any other session. */
+  cloudSessionOf?: (session: string) => InboxAgentCloudSession | null;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -297,7 +299,10 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   })();
   // Each agent's status mark (inbox-agent-mark.ts), from what its session's connection says now.
   const facts = new Map(evidence.sessions.map((entry) => [entry.session, { busy: entry.busy, blocked: entry.blocked ?? null }] as const));
-  const marked = kept.map((agent) => withAgentStatusMark(agent, facts.get(agent.session) ?? null));
+  const marked = kept.map((agent) => {
+    const cloud = evidence.cloudSessionOf?.(agent.session) ?? null;
+    return withAgentStatusMark(cloud ? { ...agent, cloud_session: cloud } : agent, facts.get(agent.session) ?? null);
+  });
   // Ended on an earlier day: heard from last before today (only an ended session the evidence gave is dated).
   const earlier = new Set(evidence.today === undefined ? [] : evidence.sessions.filter((entry) => !entry.live && entry.lastSeen < evidence.today!).map((entry) => entry.session));
   return { agents: marked, total: all.length, ended_today: all.filter((agent) => agent.state === "ended" && !earlier.has(agent.session)).length };

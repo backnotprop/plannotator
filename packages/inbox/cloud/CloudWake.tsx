@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
+import { INBOX_CLOUD_WAKE_ROUTES, type InboxCloudAgentView } from '@plannotator/core/inbox-cloud';
 import { inboxApi, type CloudAgentTest, type CloudAgentsModel } from '../api';
 import { Icon } from '../icons';
 import { errorText, noEnter, wakeHintOf } from './cloudShared';
@@ -21,7 +21,12 @@ export function CloudLine({ k, v, children, data }: { k: string; v: ReactNode; c
 export function CloudWakeRow({ agent, onModel }: { agent: InboxCloudAgentView; onModel: OnModel }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
-  if (agent.preset === 'muse') {
+  const route = INBOX_CLOUD_WAKE_ROUTES[agent.preset];
+  if (route === 'session') {
+    if (!agent.wakes_through) return <CloudLine k="Wake" v={`${agent.wake_blocked ?? 'This computer can’t wake them'}, so replies don’t wake these sessions. A session sees them the next time it reads its thread.`} data={{ 'data-cloud-checks-itself': '' }} />;
+    return <TestLine agent={agent} onModel={onModel} k="Wake" idle={`Wakes through ${agent.wakes_through}`} />;
+  }
+  if (route === 'self') {
     return <CloudLine k="Wake address" v="Not needed: it checks for your messages itself." data={{ 'data-cloud-checks-itself': '' }} />;
   }
   if (agent.wake) return <TestLine agent={agent} onModel={onModel} />;
@@ -97,7 +102,7 @@ function WakeForm({ agent, onModel, onCancel }: { agent: InboxCloudAgentView; on
   );
 }
 
-function TestLine({ agent, onModel }: { agent: InboxCloudAgentView; onModel: OnModel }) {
+function TestLine({ agent, onModel, k = 'Wake address', idle = 'Set. It starts when you write to it.' }: { agent: InboxCloudAgentView; onModel: OnModel; k?: string; idle?: string }) {
   const [state, setState] = useState<{ busy: boolean; test: CloudAgentTest | null; error: string | null }>({ busy: false, test: null, error: null });
   const run = () => {
     setState({ busy: true, test: null, error: null });
@@ -113,7 +118,7 @@ function TestLine({ agent, onModel }: { agent: InboxCloudAgentView; onModel: OnM
   const result = (
     <span className={`ib-cl-said${state.test?.started ? ' ib-cl-ok' : said ? ' ib-cl-bad' : ''}`} role="status" data-cloud-test-result={state.test ? (state.test.started ? 'started' : 'not-started') : undefined}>
       {said && <Icon name={state.test?.started ? 'check' : 'xCircle'} size={14} />}
-      {said ?? 'Set. It starts when you write to it.'}
+      {said ?? idle}
       {state.test?.run_url && (
         <>
           {' '}
@@ -125,7 +130,7 @@ function TestLine({ agent, onModel }: { agent: InboxCloudAgentView; onModel: OnM
     </span>
   );
   return (
-    <CloudLine k="Wake address" v={result}>
+    <CloudLine k={k} v={result} data={{ 'data-cloud-wake-route': '' }}>
       <button type="button" className="ib-btn" disabled={state.busy} onClick={run} data-cloud-test="">
         {state.busy ? 'Sending…' : 'Send a test'}
       </button>

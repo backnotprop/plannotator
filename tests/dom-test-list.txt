@@ -1132,6 +1132,8 @@ packages/inbox/scheduled/routineClearChoice.test.tsx
 packages/inbox/scheduled/routineTabs.test.tsx
 packages/inbox/scheduled/routineChanged.test.tsx
 packages/inbox/createRoutineWindow.test.tsx
+packages/inbox/cloudEnvironmentSettings.test.tsx
+packages/inbox/cloudSessionRow.test.tsx
 packages/inbox/plans/plansSidebar.test.tsx
 packages/inbox/plans/plansPage.test.tsx
 packages/inbox/plans/planDecision.test.tsx

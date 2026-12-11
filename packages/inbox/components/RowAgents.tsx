@@ -6,6 +6,7 @@ import { agentName } from '../tags';
 import { RowTip } from './RowTip';
 import { useListSessionLabels } from './RowSlot';
 import { rowIsScript, SCRIPT_AUTHOR_NAME } from '../scriptAuthor';
+import { CLOUD_SESSION_HOST } from '../cloud/cloudSessionGroups';
 
 /** A script's row (scriptAuthor.ts `rowIsScript`): the project it posted in, for the tooltip. */
 export type RowScript = { project: string };
@@ -106,7 +107,8 @@ export function rowAgentWords(groups: readonly RowAgentGroup[]): string {
     const named = (g.labels ?? []).map((label) => shortLabel(label, ROW_LABEL_MAX));
     const plain = g.sessions < 2 ? g.name : g.host ? `${g.sessions} ${g.name} sessions` : `${g.sessions} agent sessions`;
     if (named.length === 0) return plain;
-    if (g.sessions < 2) return `${named[0]} (${g.name})`;
+    // A cloud session's label already says where it runs (its repository and branch): no host after it.
+    if (g.sessions < 2) return g.host === CLOUD_SESSION_HOST ? named[0] : `${named[0]} (${g.name})`;
     const unnamed = g.sessions - named.length;
     return `${plain} (${[...named, ...(unnamed > 0 ? [`${unnamed} unnamed`] : [])].join(', ')})`;
   });

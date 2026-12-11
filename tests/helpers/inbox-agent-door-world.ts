@@ -7,6 +7,7 @@ import type { InboxCloudAgentView } from "../../packages/core/inbox-cloud";
 import type { InboxThread } from "../../packages/core/inbox-types";
 import { decodeInboxAgentPairing } from "../../packages/shared/inbox/agent-pairing";
 import { startInboxServer } from "../../packages/server/inbox";
+import type { InboxCloudSessionWakers } from "../../packages/server/inbox-cloud-session-wakers";
 
 export const DOOR_KEY = "xai-SECRETKEY0123456789";
 
@@ -36,7 +37,7 @@ export function stubRoutine(cleanups: ReturnType<typeof doorCleanups>, status = 
   return { url: `http://127.0.0.1:${server.port}/hook`, seen };
 }
 
-export async function doorWorld(cleanups: ReturnType<typeof doorCleanups>) {
+export async function doorWorld(cleanups: ReturnType<typeof doorCleanups>, options: { sessionWakers?: InboxCloudSessionWakers; retryMs?: number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-agent-door-")));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const project = join(root, "ledger");
@@ -54,7 +55,7 @@ export async function doorWorld(cleanups: ReturnType<typeof doorCleanups>) {
     else process.env.PLANNOTATOR_DATA_DIR = dataBefore;
   });
   const logs: string[] = [];
-  const start = () => startInboxServer({ dataDir, debug: true, phones: true, cloudWake: { gapMs: 50, timeoutMs: 2_000, log: (line) => logs.push(line) } });
+  const start = () => startInboxServer({ dataDir, debug: true, phones: true, cloudWake: { gapMs: 50, timeoutMs: 2_000, log: (line) => logs.push(line), sessionWakers: options.sessionWakers ?? {}, ...(options.retryMs ? { retryMs: options.retryMs } : {}) } });
   let server = await start();
   cleanups.push(() => server.stop());
   let base = `http://127.0.0.1:${server.port}`;
@@ -90,11 +91,11 @@ export async function doorWorld(cleanups: ReturnType<typeof doorCleanups>) {
     expect(pairing).not.toBeNull();
     return { agent: json.agent, pairing, string: json.pairing, hook };
   };
-  const door = async (token: string, tool: string, args: Record<string, unknown> = {}, headers: Record<string, string> = {}) => {
+  const door = async (token: string, tool: string, args: Record<string, unknown> = {}, headers: Record<string, string> = {}, cloudSession?: Record<string, unknown>) => {
     const response = await fetch(`${base}/api/inbox/agent/call`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...headers },
-      body: JSON.stringify({ tool, arguments: args }),
+      body: JSON.stringify({ tool, arguments: args, ...(cloudSession ? { cloud_session: cloudSession } : {}) }),
     });
     const text = await response.text();
     answers.push(text);
