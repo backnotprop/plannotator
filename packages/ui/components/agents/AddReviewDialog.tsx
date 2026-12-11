@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus, Search, X } from 'lucide-react';
+import { inSkillOrder, skillPlaceLabel } from './skillPlace';
 
 export interface CatalogSkill {
   /** The review id the server gave this skill; sent back to enable it. */
@@ -42,9 +43,10 @@ export function AddReviewDialog({
 
   const candidates = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return (skills ?? [])
+    const open = (skills ?? [])
       .filter((s) => !s.enabled)
       .filter((s) => (q ? s.name.toLowerCase().includes(q) : true));
+    return inSkillOrder(open, (s) => ({ repo: s.origin === 'repo', name: s.name, from: s.from }));
   }, [skills, query]);
 
   const enable = async (skill: CatalogSkill) => {
@@ -110,7 +112,7 @@ export function AddReviewDialog({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-surface-1/50 disabled:opacity-50"
               >
                 <span className="min-w-0 flex-1 truncate text-[12px] text-foreground/90">{s.name}</span>
-                <span className="shrink-0 text-[9px] uppercase tracking-wide text-muted-foreground/40">{s.from}</span>
+                <span data-skill-place="" className="shrink-0 text-xs text-muted-foreground/80">{skillPlaceLabel(s.from)}</span>
                 {busy === s.id ? <Loader2 className="shrink-0 animate-spin" size={11} /> : <Plus className="shrink-0 text-muted-foreground/40" size={11} />}
               </button>
             ))

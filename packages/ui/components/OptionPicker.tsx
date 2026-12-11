@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Plus } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { isImeCompositionKey } from '../utils/commentSubmitKey';
+import { MENU_VIEWPORT_MARGIN } from './SkillReferenceMenu';
 
 export const SEARCHABLE_THRESHOLD = 12;
 
@@ -101,6 +102,24 @@ export function OptionPicker({
   };
   const shown = current?.label ?? (value || placeholder || '');
 
+  // The menu can be wider than its trigger: when that would run it past the
+  // window's edge, slide it back inside, keeping the skill menu's margin.
+  const menu = useRef<HTMLDivElement>(null);
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    if (!open || disabled) {
+      setShift(0);
+      return;
+    }
+    const box = menu.current?.getBoundingClientRect();
+    if (!box || box.width === 0) return;
+    const width = document.documentElement.clientWidth;
+    const over = box.right - (width - MENU_VIEWPORT_MARGIN);
+    let next = over > 0 ? -over : 0;
+    if (box.left + next < MENU_VIEWPORT_MARGIN) next = MENU_VIEWPORT_MARGIN - box.left;
+    setShift(next);
+  }, [open, disabled]);
+
   return (
     <div
       className={cn('relative', trigger === 'field' && 'w-full')}
@@ -122,14 +141,27 @@ export function OptionPicker({
       >
         {icon ?? current?.icon}
         {label && <span className="text-muted-foreground">{label}:</span>}
-        <span className={cn('truncate', trigger === 'field' ? 'min-w-0 flex-1 text-foreground' : trigger === 'pill' ? 'max-w-[260px] text-foreground' : '')}>{shown}</span>
-        {current?.tag && <OptionTag tag={current.tag} />}
+        {current?.tag ? (
+          // The name wins: the tag wraps onto a hidden second line when both do not fit,
+          // and the name truncates only when it alone does not fit.
+          <span
+            data-option-shown=""
+            className={cn('flex h-4 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden leading-4', trigger === 'field' ? 'flex-1' : trigger === 'pill' ? 'max-w-[260px]' : '')}
+          >
+            <span className={cn('max-w-full truncate', trigger !== 'text' && 'text-foreground')}>{shown}</span>
+            <OptionTag tag={current.tag} />
+          </span>
+        ) : (
+          <span className={cn('truncate', trigger === 'field' ? 'min-w-0 flex-1 text-foreground' : trigger === 'pill' ? 'max-w-[260px] text-foreground' : '')}>{shown}</span>
+        )}
         <ChevronDown className={cn('shrink-0 text-muted-foreground/60 transition-transform', open && 'rotate-180')} size={11} />
       </button>
       {open && !disabled && (
         <>
           <div className="fixed inset-0 z-10" onClick={close} />
           <div
+            ref={menu}
+            style={shift ? { transform: `translateX(${shift}px)` } : undefined}
             className={cn(
               'absolute z-20 rounded-lg border border-border bg-popover shadow-lg',
               side === 'top' ? 'bottom-full mb-1' : 'top-full mt-1',
@@ -208,6 +240,7 @@ export function OptionPicker({
   );
 }
 
+/** Secondary words on a row, as the skill menu's source column shows them. */
 function OptionTag({ tag }: { tag: string }) {
-  return <span className="shrink-0 text-[9px] uppercase tracking-wide text-muted-foreground/60">{tag}</span>;
+  return <span data-option-tag="" className="shrink-0 text-xs text-muted-foreground/80">{tag}</span>;
 }
