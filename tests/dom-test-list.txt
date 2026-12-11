@@ -97,6 +97,7 @@ packages/ui/utils/peleSankeyHeader.test.ts
 packages/ui/components/DiagramBlock.copySource.test.tsx
 packages/ui/components/Viewer.askAISelectionLine.test.tsx
 packages/ui/components/Viewer.codeDocumentRepeatedLine.test.tsx
+packages/ui/components/Viewer.pendingSelectionHighlightSwap.test.tsx
 packages/ui/components/Viewer.textComments.test.tsx
 packages/ui/components/ImageLightbox.test.tsx
 packages/ui/components/ImageLightbox.single.test.tsx
