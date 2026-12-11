@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Publish the npm packages the release pipeline does not publish by itself.
 #
-#   scripts/publish-by-hand.sh             publish what npm is missing, from origin/main
-#   scripts/publish-by-hand.sh --dry-run   build, pack and check everything; publish nothing
-#   scripts/publish-by-hand.sh --ref v0.29.28      publish from a release tag (or a sha)
-#   scripts/publish-by-hand.sh --only ui           one package (ui, @plannotator/ui, ...)
+# Start it from inside any clone of backnotprop/plannotator, on any branch, even
+# one that does not have this script:
+#
+#   git fetch origin && bash <(git show origin/main:scripts/publish-by-hand.sh)
+#
+# Options (after the command): --dry-run, --ref <tag-or-sha>, --only <pkg>,
+# --remote <name>. See usage below.
 #
 # It never uses the files of the folder it was started from: it fetches origin
 # and builds in a fresh temporary checkout of the named commit, which it removes
@@ -32,16 +35,32 @@ PACKAGES='@plannotator/core|packages/core|ref
 VIEWER_BASE="${PUBLISH_BY_HAND_VIEWER_BASE:-https://guides.show/v1/}"
 WAIT_SECONDS="${PUBLISH_BY_HAND_WAIT_SECONDS:-120}"
 
+START='git fetch origin && bash <(git show origin/main:scripts/publish-by-hand.sh)'
+
 usage() {
-	sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+	cat <<EOF
+Publish the npm packages the release pipeline does not publish by itself.
+Run it from inside any clone of backnotprop/plannotator (any branch):
+
+  $START
+  $START --dry-run
+
+  --dry-run          build, pack and check everything; publish nothing
+  --ref <tag|sha>    publish from a release tag or a commit on origin (default origin/main)
+  --only <pkg>       one package (ui, @plannotator/ui, ...)
+  --remote <name>    the remote that points to github.com/backnotprop/plannotator (default origin)
+EOF
 }
 
 DRY_RUN=0
 REF=""
 ONLY=""
+REMOTE=origin
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--dry-run) DRY_RUN=1 ;;
+		--remote) [ $# -ge 2 ] || { echo "--remote needs a remote name" >&2; exit 2; }; REMOTE="$2"; shift ;;
+		--remote=*) REMOTE="${1#--remote=}" ;;
 		--ref) [ $# -ge 2 ] || { echo "--ref needs a tag or sha" >&2; exit 2; }; REF="$2"; shift ;;
 		--ref=*) REF="${1#--ref=}" ;;
 		--only) [ $# -ge 2 ] || { echo "--only needs a package name" >&2; exit 2; }; ONLY="$2"; shift ;;
@@ -58,17 +77,43 @@ if [ -n "$ONLY" ] && ! printf '%s\n' "$PACKAGES" | grep -q "^$ONLY|"; then
 	exit 2
 fi
 
-for tool in git bun npm node tar; do
+for tool in git bun npm node tar curl; do
 	command -v "$tool" >/dev/null 2>&1 || { echo "needs $tool on PATH" >&2; exit 1; }
 done
 
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-REPO=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)
+# The clone is the current folder (the script may come from `bash <(git show ...)`).
+# Only its .git is used: its working files, branch and changes are never read.
+REPO=$(git rev-parse --show-toplevel 2>/dev/null) || {
+	echo "Run this from inside a clone of backnotprop/plannotator (any branch):" >&2
+	echo "  $START" >&2
+	exit 1
+}
+
+# Publish only what github.com/backnotprop/plannotator has, never a fork's code.
+URL=$(git -C "$REPO" config --get "remote.$REMOTE.url" 2>/dev/null) || {
+	echo "This clone has no remote named $REMOTE. Name the one for github.com/backnotprop/plannotator with --remote <name>." >&2
+	exit 1
+}
+case "$URL" in
+	https://github.com/backnotprop/plannotator|https://github.com/backnotprop/plannotator.git|https://github.com/backnotprop/plannotator/) ;;
+	git@github.com:backnotprop/plannotator|git@github.com:backnotprop/plannotator.git) ;;
+	ssh://git@github.com/backnotprop/plannotator|ssh://git@github.com/backnotprop/plannotator.git) ;;
+	*)
+		echo "Not publishing: remote $REMOTE is $URL, not github.com/backnotprop/plannotator." >&2
+		echo "Use --remote <name> for the remote that points there." >&2
+		exit 1
+		;;
+esac
+
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/plannotator-publish.XXXXXX")
 cleanup() {
-	# Only this run's own temporary folder and the worktree entries it made.
+	# Only this run's own worktrees and temporary folder.
+	if [ -f "$TMP/worktrees" ]; then
+		while IFS= read -r wt; do
+			git -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1 || true
+		done < "$TMP/worktrees"
+	fi
 	case "$TMP" in */plannotator-publish.??????) rm -rf -- "$TMP" ;; esac
-	git -C "$REPO" worktree prune >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -76,25 +121,56 @@ trap 'exit 130' INT TERM
 say() { printf '%s\n' "$*"; }
 
 # --- 1. What to publish, read from the commit (no checkout needed yet) ------
-say "Fetching origin..."
-git -C "$REPO" fetch --quiet --tags origin
-SPEC="${REF:-origin/main}"
-SHA=$(git -C "$REPO" rev-parse --verify --quiet "$SPEC^{commit}") || { echo "no such tag or commit: $SPEC" >&2; exit 1; }
+say "Fetching $REMOTE ($URL)..."
+git -C "$REPO" fetch --quiet --tags "$REMOTE"
+# The tags origin has (tag<TAB>commit), read from origin itself: a tag that exists
+# only in this clone is never used.
+git -C "$REPO" ls-remote --tags "$REMOTE" | awk -F'\t' '
+	{ n = $2; sub(/^refs\/tags\//, "", n)
+	  if (n ~ /\^\{\}$/) { sub(/\^\{\}$/, "", n); peeled[n] = $1 } else { plain[n] = $1 } }
+	END { for (n in plain) print n "\t" ((n in peeled) ? peeled[n] : plain[n]) }' > "$TMP/origin-tags.tsv"
+origin_tag() { awk -F'\t' -v t="$1" '$1 == t { print $2 }' "$TMP/origin-tags.tsv"; }
+
+refuse_ref() {
+	echo "Not publishing: --ref $REF is not a tag, branch or pushed commit on $REMOTE." >&2
+	exit 1
+}
+if [ -z "$REF" ]; then
+	SPEC="$REMOTE/main"
+	SHA=$(git -C "$REPO" rev-parse --verify --quiet "refs/remotes/$REMOTE/main^{commit}") || { echo "$REMOTE has no main branch" >&2; exit 1; }
+else
+	SPEC="$REF"
+	REF_TAG="${REF#refs/tags/}"
+	SHA=$(origin_tag "$REF_TAG")
+	if [ -n "$SHA" ]; then
+		git -C "$REPO" cat-file -e "$SHA^{commit}" 2>/dev/null || refuse_ref
+	elif [ "$REF" != HEAD ] && SHA=$(git -C "$REPO" rev-parse --verify --quiet "refs/remotes/$REMOTE/$REF^{commit}"); then
+		:
+	elif printf '%s' "$REF" | grep -Eq '^[0-9a-f]{7,40}$' && SHA=$(git -C "$REPO" rev-parse --verify --quiet "$REF^{commit}"); then
+		# A commit counts only when a branch on the remote contains it, or a tag there names it.
+		if [ -z "$(git -C "$REPO" for-each-ref --count=1 --contains "$SHA" "refs/remotes/$REMOTE/")" ] &&
+			! cut -f2 "$TMP/origin-tags.tsv" | grep -qx "$SHA"; then
+			refuse_ref
+		fi
+	else
+		refuse_ref
+	fi
+fi
 say "Publishing from $SPEC at $SHA"
 say "  $(git -C "$REPO" log -1 --format='%s (%cd)' --date=short "$SHA")"
 say "  (a fresh checkout of that commit; the files in $REPO are not used)"
 
 PLAN="$TMP/plan.tsv"
-REPO="$REPO" SHA="$SHA" ONLY="$ONLY" PACKAGES="$PACKAGES" PLAN="$PLAN" node - <<'NODE' || exit $?
-const { execFileSync, spawnSync } = require("node:child_process");
-const { writeFileSync } = require("node:fs");
-const { REPO, SHA, ONLY, PACKAGES, PLAN } = process.env;
+REPO="$REPO" SHA="$SHA" ONLY="$ONLY" PACKAGES="$PACKAGES" PLAN="$PLAN" ORIGIN_TAGS="$TMP/origin-tags.tsv" node - <<'NODE' || exit $?
+const { spawnSync } = require("node:child_process");
+const { readFileSync, writeFileSync } = require("node:fs");
+const { REPO, SHA, ONLY, PACKAGES, PLAN, ORIGIN_TAGS } = process.env;
 
-const git = (...args) => execFileSync("git", ["-C", REPO, ...args], { encoding: "utf8" }).trim();
-const tagCommit = (tag) => {
-	const r = spawnSync("git", ["-C", REPO, "rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`], { encoding: "utf8" });
-	return r.status === 0 ? r.stdout.trim() : null;
-};
+const originTags = new Map(
+	readFileSync(ORIGIN_TAGS, "utf8").split("\n").filter(Boolean).map((l) => l.split("\t")),
+);
+/** The commit of a release tag as origin has it; null when origin has no such tag. */
+const tagCommit = (tag) => originTags.get(tag) ?? null;
 const manifestAt = (sha, dir) => {
 	const r = spawnSync("git", ["-C", REPO, "show", `${sha}:${dir}/package.json`], { encoding: "utf8" });
 	return r.status === 0 ? JSON.parse(r.stdout) : null;
@@ -220,8 +296,9 @@ if [ "$DRY_RUN" -eq 0 ]; then
 	fi
 	if [ -n "$WHY" ]; then
 		say "Would publish the $COUNT package(s) marked publish above. Not publishing: $WHY."
-		say "To publish, run this in your own terminal: scripts/publish-by-hand.sh${REF:+ --ref $REF}${ONLY:+ --only $ONLY}"
-		say "To build and check everything without publishing: scripts/publish-by-hand.sh --dry-run"
+		say "To publish, run this in your own terminal, inside this clone:"
+		say "  $START${REF:+ --ref $REF}${ONLY:+ --only $ONLY}"
+		say "To build and check everything without publishing, add --dry-run."
 		exit 0
 	fi
 fi
@@ -233,6 +310,7 @@ checkout_for() { # commit -> folder (made once per commit)
 	if [ ! -d "$dir" ]; then
 		say "" >&2
 		say "Checking out $(printf '%s' "$1" | cut -c1-12) into a temporary folder..." >&2
+		printf '%s\n' "$dir" >> "$TMP/worktrees"
 		git -C "$REPO" worktree add --quiet --detach "$dir" "$1" >&2 || return 1
 		say "Installing (bun install --frozen-lockfile)..." >&2
 		(cd "$dir" && bun install --frozen-lockfile >&2) || { say "Stopped: bun install --frozen-lockfile failed." >&2; return 1; }
@@ -322,11 +400,33 @@ if ! npm whoami >/dev/null 2>&1; then
 fi
 say "Publishing as $(npm whoami). For each package npm prints a link and \"Press ENTER to open in the browser\": press Enter, then confirm with your security key."
 
+# What npm serves for name@version, or nothing; one call never takes more than 20 s.
+view_version() {
+	: > "$TMP/view.out"
+	npm view "$1" version --fetch-timeout=15000 --fetch-retries=0 > "$TMP/view.out" 2>/dev/null &
+	vp=$!
+	# The watchdog must not hold this function's output open, or $(view_version) waits for it.
+	( sleep 20; kill "$vp" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
+	wd=$!
+	wait "$vp" 2>/dev/null || true
+	kill "$wd" 2>/dev/null || true
+	cat "$TMP/view.out"
+}
+
 PUBLISHED=""
 NEEDS_TRUSTED=""
+TOLD_PIPELINE=0
 while IFS="$(printf '\t')" read -r name version tgz first <&3; do
 	[ -n "$name" ] || continue
 	say ""
+	case "$name" in
+		@plannotator/dsh|@plannotator/cline|@plannotator/openclaw)
+			if [ "$TOLD_PIPELINE" -eq 0 ]; then
+				say "dsh, cline and openclaw go out built on this computer, without the release pipeline's provenance and security gate, because their npm trusted publisher is not set up yet; the page printed at the end fixes that for next time."
+				TOLD_PIPELINE=1
+			fi
+			;;
+	esac
 	say "Publishing $name $version..."
 	if ! npm publish "$tgz" --ignore-scripts --access public; then
 		say ""
@@ -337,7 +437,7 @@ while IFS="$(printf '\t')" read -r name version tgz first <&3; do
 		exit 1
 	fi
 	waited=0
-	until [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; do
+	until [ "$(view_version "$name@$version")" = "$version" ]; do
 		if [ "$waited" -ge "$WAIT_SECONDS" ]; then
 			say "Stopped: npm accepted $name $version but has not served it for $WAIT_SECONDS seconds."
 			say "  Published in this run: ${PUBLISHED:+$PUBLISHED, }$name $version (not yet visible)"

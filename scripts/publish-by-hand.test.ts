@@ -112,9 +112,7 @@ function writeRepo(dir: string, v: { core: string; ui: string; cline: string }) 
 		scripts: { build: "node build.cjs", prepublishOnly: "bun run build" },
 	});
 	writeFileSync(join(dir, "apps/cline-plugin/build.cjs"), CLINE_BUILD);
-	mkdirSync(join(dir, "scripts"), { recursive: true });
-	writeFileSync(join(dir, "scripts/publish-by-hand.sh"), readFileSync(SCRIPT, "utf8"));
-	chmodSync(join(dir, "scripts/publish-by-hand.sh"), 0o755);
+	// The fixture never contains the script: the owner starts it from an old branch without it.
 	writeFileSync(join(dir, ".gitignore"), "node_modules\nguide-viewer-manifest.ts\ndist.js\n");
 }
 
@@ -157,14 +155,24 @@ afterAll(() => {
 	rmSync(root, { recursive: true, force: true });
 });
 
+const CANONICAL = "https://github.com/backnotprop/plannotator.git";
+
 let worldCount = 0;
-/** A fresh clone at the OLD commit (its files say core 1.1.0) and a fresh fake registry. */
-function world(registry: Record<string, string[]>) {
+/**
+ * A fresh clone at the OLD commit (its files say core 1.1.0, and it has no script),
+ * with uncommitted changes, and a fresh fake registry. Its origin is configured as
+ * the canonical GitHub URL, which git rewrites to the local bare repo.
+ */
+function world(registry: Record<string, string[]>, originUrl = CANONICAL) {
 	const dir = join(root, `world-${++worldCount}`);
 	mkdirSync(dir);
 	const start = join(dir, "start");
 	sh(dir, "git", "clone", "-q", originDir, start);
 	sh(start, "git", "checkout", "-q", oldSha);
+	sh(start, "git", "remote", "set-url", "origin", originUrl);
+	sh(start, "git", "config", `url.${originDir}.insteadOf`, originUrl);
+	writeJson(join(start, "packages/core/package.json"), { name: "@plannotator/core", version: "0.0.1-dirty" });
+	writeFileSync(join(start, "untracked.txt"), "work in progress\n");
 	const reg = join(dir, "registry");
 	mkdirSync(reg);
 	for (const [name, versions] of Object.entries(registry)) writeJson(join(reg, `${name.replace("/", "__")}.json`), versions);
@@ -208,9 +216,20 @@ function world(registry: Record<string, string[]>) {
 
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** Runs the script from the world's (old) start folder; `tty` gives it a terminal through script(1). */
-async function run(w: ReturnType<typeof world>, args: string[], opts: { tty?: boolean; env?: Record<string, string> } = {}) {
-	const cmd = ["bash", join(w.start, "scripts/publish-by-hand.sh"), ...args];
+/**
+ * Runs the script from the world's (old, dirty) start folder the way the owner does:
+ * `bash <(…)` (process substitution, the default) or `bash -c "$(…)" publish-by-hand`.
+ * `tty` gives it a terminal through script(1).
+ */
+async function run(
+	w: ReturnType<typeof world>,
+	args: string[],
+	opts: { tty?: boolean; env?: Record<string, string>; form?: "procsub" | "bash-c" } = {},
+) {
+	const cmd =
+		opts.form === "bash-c"
+			? ["bash", "-c", readFileSync(SCRIPT, "utf8"), "publish-by-hand", ...args]
+			: ["bash", "-c", 'bash <(cat "$0") "$@"', SCRIPT, ...args];
 	const argv = !opts.tty
 		? cmd
 		: process.platform === "darwin"
@@ -273,9 +292,52 @@ describe("publish-by-hand.sh", () => {
 		expect(w.registry("@plannotator/diagrams")).toEqual(["0.1.0"]);
 		expect(w.registry("@plannotator/cline")).toEqual(["0.9.0"]);
 		expect(r.out).toContain("https://www.npmjs.com/package/@plannotator/cline/access");
-		// The start folder still says 1.1.0: nothing was read from it.
-		expect(JSON.parse(readFileSync(join(w.start, "packages/core/package.json"), "utf8")).version).toBe("1.1.0");
+		expect(r.out).toContain("without the release pipeline's provenance and security gate");
+		// The start folder's own (dirty) files were neither read nor changed.
+		expect(JSON.parse(readFileSync(join(w.start, "packages/core/package.json"), "utf8")).version).toBe("0.0.1-dirty");
+		const status = sh(w.start, "git", "status", "--porcelain");
+		expect(status).toContain("M packages/core/package.json");
+		expect(status).toContain("?? untracked.txt");
 	}, T);
+
+	test('also works started as bash -c "$(git show …)" publish-by-hand from an old, dirty folder', async () => {
+		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
+		const r = await run(w, [], { tty: true, form: "bash-c" });
+		expect(r.code).toBe(0);
+		expect(w.published().map((a) => a.at(-1))).toEqual(["@plannotator/core@1.2.0", "@plannotator/ui@2.0.0", "@plannotator/cline@0.9.0"]);
+		const help = await run(w, ["--help"], { form: "bash-c" });
+		expect(help.code).toBe(0);
+		expect(help.out).toContain("bash <(git show origin/main:scripts/publish-by-hand.sh)");
+	}, T);
+
+	test("refuses outside a clone, and a remote that is not github.com/backnotprop/plannotator", async () => {
+		const w = world({ "@plannotator/core": ["1.1.0"] }, "https://github.com/someone-else/plannotator.git");
+		const r = await run(w, ["--dry-run"]);
+		expect(r.code).toBe(1);
+		expect(r.out).toContain("Not publishing: remote origin is https://github.com/someone-else/plannotator.git");
+		expect(w.npmCalls()).toEqual([]);
+
+		const proc = Bun.spawn(["bash", "-c", 'bash <(cat "$0") --dry-run', SCRIPT], { cwd: w.tmp, env: w.env(), stdout: "pipe", stderr: "pipe" });
+		const out = (await new Response(proc.stdout).text()) + (await new Response(proc.stderr).text());
+		expect(await proc.exited).toBe(1);
+		expect(out).toContain("Run this from inside a clone of backnotprop/plannotator");
+	}, T);
+
+	test("--ref must be on origin: a local-only tag or an unpushed commit is refused", async () => {
+		const w = world({ "@plannotator/core": ["1.1.0"] });
+		sh(w.start, "git", "tag", "v9.9.9-local");
+		sh(w.start, "git", "commit", "-q", "-a", "-m", "unpushed");
+		const unpushed = sh(w.start, "git", "rev-parse", "HEAD");
+		for (const ref of ["v9.9.9-local", unpushed, "HEAD"]) {
+			const r = await run(w, ["--dry-run", "--ref", ref]);
+			expect(r.code).toBe(1);
+			expect(r.out).toContain(`--ref ${ref} is not a tag, branch or pushed commit on origin`);
+		}
+		// A tag origin has is fine.
+		const ok = await run(w, ["--dry-run", "--ref", "v0.9.0"]);
+		expect(ok.out).toContain(`Publishing from v0.9.0 at ${oldSha}`);
+		expect(w.npmCalls().filter((a) => a[0] === "publish")).toEqual([]);
+	}, 2 * T);
 
 	test("refuses when npm has a higher version, before building or publishing anything", async () => {
 		const w = world({ "@plannotator/core": ["1.1.0", "1.3.0"], "@plannotator/ui": ["1.9.0"] });

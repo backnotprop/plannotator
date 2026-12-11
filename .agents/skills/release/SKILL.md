@@ -319,7 +319,13 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
 
 The tag pipeline publishes only `@plannotator/opencode` and `@plannotator/pi-extension` (and `@plannotator/dsh`, `@plannotator/cline`, `@plannotator/openclaw` once their npm trusted publisher is set up; until then their publish step fails with E404). `@plannotator/core`, `@plannotator/diagrams`, `@plannotator/ui` and `@plannotator/references` are never published by CI.
 
-The owner publishes all of these with one command, in their own terminal, from any checkout: `scripts/publish-by-hand.sh`. Never type `npm publish` in a package folder: a folder can be at an old version. The script fetches origin and builds in a fresh temporary checkout of `origin/main` (`--ref vX.Y.Z` for a release tag; dsh, cline and openclaw always come from the tag of their version), skips what npm has, refuses a version lower than npm's, checks exact sibling pins, the guides.show viewer pin before core and `check:sibling-deps`, then publishes in order (core, diagrams, ui, references, dsh, cline, openclaw). npm asks for one browser check per package. It stops at the first failure and is safe to run again. `--dry-run` builds and checks everything and publishes nothing; agents run only that (without a terminal, the script prints its plan and exits).
+The owner publishes all of these with one command, in their own terminal, from inside any clone on any branch, even one that does not contain the script:
+
+```bash
+git fetch origin && bash <(git show origin/main:scripts/publish-by-hand.sh)
+```
+
+Never type `npm publish` in a package folder: a folder can be at an old version. The script refuses unless the remote is github.com/backnotprop/plannotator (`--remote <name>` names another remote with that URL). It fetches it and builds in a fresh temporary checkout of `origin/main` (`--ref vX.Y.Z` for a tag or commit that origin has; dsh, cline and openclaw always come from origin's tag of their version, and go out without the pipeline's provenance and security gate until their trusted publisher is set up), skips what npm has, refuses a version lower than npm's, checks exact sibling pins, the guides.show viewer pin before core and `check:sibling-deps`, then publishes in order (core, diagrams, ui, references, dsh, cline, openclaw). npm asks for one browser check per package. It stops at the first failure and is safe to run again. `--dry-run` builds and checks everything and publishes nothing; agents run only that (without a terminal, the script prints its plan and exits).
 
 ---
 
