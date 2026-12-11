@@ -39,7 +39,8 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 	const [visible, setVisible] = useState(false);
 	const showTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const hideTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const panelRef = useRef<HTMLDivElement>(null);
+	// The last move React routed through the panel (its portals, such as menus, included).
+	const moveInPanel = useRef<Event | null>(null);
 	const stripRef = useRef<HTMLDivElement>(null);
 
 	const clearShow = useCallback(() => {
@@ -96,8 +97,8 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 		if (!visible) return;
 		const away = (event: PointerEvent) => {
 			if (event.pointerType !== "mouse" || hideTimeout.current) return;
-			const target = event.target as Node;
-			if (panelRef.current?.contains(target) || stripRef.current?.contains(target)) return;
+			// React's root listener runs before this one on `document`, so the panel has marked its own moves.
+			if (event === moveInPanel.current || stripRef.current?.contains(event.target as Node)) return;
 			hide();
 		};
 		document.addEventListener("pointermove", away);
@@ -130,11 +131,11 @@ export function SidebarPeek({ children }: { children: ReactNode }) {
 			    motion, direct final geometry. inert while hidden: the panel is a
 			    full sidebar copy that stays MOUNTED offscreen. */}
 			<div
-				ref={panelRef}
 				data-sidebar-peek
 				data-visible={visible ? "" : undefined}
 				inert={!visible}
 				className="ib-peek"
+				onPointerMove={(event) => { moveInPanel.current = event.nativeEvent; }}
 				onMouseEnter={keepOpen}
 				onMouseLeave={hide}
 			>
