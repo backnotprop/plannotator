@@ -43,6 +43,7 @@
     "./types": "./types.ts",
     "./theme": "./theme.css",
     "./styles.css": "./styles.css",
+    "./styles.scoped.css": "./styles.scoped.css",
     "./contents-rail.css": "./contents-rail.css",
     "./comment-card.css": "./comment-card.css",
     "./inbox-thread.css": "./inbox-thread.css"
@@ -67,6 +68,7 @@
     "theme.css",
     "print.css",
     "styles.css",
+    "styles.scoped.css",
     "contents-rail.css",
     "comment-card.css",
     "inbox-thread.css",
@@ -137,7 +139,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "build:css": "vite build --config vite.css.config.ts && rm -f styles.js",
+    "build:css": "vite build --config vite.css.config.ts && rm -f styles.js && bun run scripts/build-scoped-css.ts",
     "build:bridge-assets": "bun run scripts/build-bridge-assets.ts",
     "build:inbox-thread-css": "bun run scripts/build-inbox-thread-css.ts",
     "smoke:package": "bun run scripts/package-smoke.ts",
