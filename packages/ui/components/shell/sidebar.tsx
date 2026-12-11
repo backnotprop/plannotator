@@ -7,11 +7,12 @@
 // clipping panel, content held at full width with opacity on the same
 // progress, inert once the close settles) and the mobile sheet on the same
 // spring. What changed in the port:
-// - Tailwind classes became `ib-` classes in inbox.css, in the Inbox's skin.
-// - The provider does not read or write localStorage: the Inbox drives `open`
-//   from its own cookie (`plannotator-inbox-sidebar-open`).
-// - ⌘/Ctrl+B leaves an input, a textarea or contentEditable alone (and is
-//   always prevented, so Firefox's bookmarks sidebar never opens).
+// - Tailwind classes became `ib-` classes (the Inbox's skin in inbox.css; the
+//   bare structure in @plannotator/ui/sidebar-shell.css).
+// - The provider does not read or write storage: the host drives `open`.
+// - The ⌘/Ctrl shortcut is opt-in (`toggleShortcut`; the Inbox passes "b"). It
+//   leaves an input, a textarea or contentEditable alone (and is always
+//   prevented, so Firefox's bookmarks sidebar never opens).
 // - Left out: the icon-mode and `none` collapsibles, the floating and inset
 //   variants, the right side, SidebarRail and the menu, group and skeleton
 //   parts (the Inbox draws its own rows), and the TooltipProvider.
@@ -23,21 +24,29 @@ import { useMotionValue } from "motion/react";
 import type { MotionValue } from "motion/react";
 import * as React from "react";
 
-import { usePhone } from "../phone";
+import { isPhone, PHONE_QUERY } from "../inbox-thread/field/phone";
 import { MotionStyleDiv, type MotionStyleValues } from "./motion-style-div";
 import { preloadShellAnimate, useCombinedMotionValue, useShellProgress } from "./shell-motion";
 
-// Fallback only: the Inbox shell always overrides --sidebar-width with its
+// Fallback only: SidebarShell always overrides --sidebar-width with its
 // committed resizable value. This static twin exists for bare mounts.
 const SIDEBAR_WIDTH = "232px";
 const SIDEBAR_WIDTH_PX = 232;
 const SIDEBAR_WIDTH_MOBILE = "260px";
-const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
-// The navigation becomes an off-canvas sheet only on a phone (packages/inbox/phone.ts:
+function subscribePhone(onChange: () => void): () => void {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+	const query = window.matchMedia(PHONE_QUERY);
+	query.addEventListener("change", onChange);
+	return () => query.removeEventListener("change", onChange);
+}
+
+// The navigation becomes an off-canvas sheet only on a phone (field/phone.ts:
 // under 768 px wide, or a short touch screen, a phone in landscape). Read
 // synchronously, so a phone never paints the docked sidebar first.
-const useIsMobile = usePhone;
+function useIsMobile(): boolean {
+	return React.useSyncExternalStore(subscribePhone, isPhone, () => false);
+}
 
 type SidebarContext = {
 	state: "expanded" | "collapsed";
@@ -105,11 +114,14 @@ function SidebarProvider({
 	style,
 	widthValue: widthValueProp,
 	toggleNotice = null,
+	toggleShortcut,
 	children,
 	...props
 }: React.ComponentProps<"div"> & {
 	/** See SidebarToggleNotice. */
 	toggleNotice?: SidebarToggleNotice | null;
+	/** A key that toggles the sidebar with ⌘ or Ctrl ("b"). None by default. */
+	toggleShortcut?: string;
 	defaultOpen?: boolean;
 	open?: boolean;
 	onOpenChange?: (open: boolean) => void;
@@ -148,10 +160,10 @@ function SidebarProvider({
 		return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
 	}, [isMobile, setOpen]);
 
-	// Adds a keyboard shortcut to toggle the sidebar.
 	React.useEffect(() => {
+		if (!toggleShortcut) return;
 		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
+			if (event.key === toggleShortcut && (event.metaKey || event.ctrlKey)) {
 				// Always ours: Firefox's Ctrl+B would open its bookmarks sidebar.
 				event.preventDefault();
 				// Typing stays typing: the reply box, a field or an editor keeps the sidebar where it is.
@@ -162,7 +174,7 @@ function SidebarProvider({
 
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
-	}, [toggleSidebar]);
+	}, [toggleSidebar, toggleShortcut]);
 
 	// We add a state so that we can do data-state="expanded" or "collapsed".
 	const state = open ? "expanded" : "collapsed";

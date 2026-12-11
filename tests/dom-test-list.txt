@@ -261,8 +261,9 @@ packages/inbox/sideBySide.test.tsx
 packages/inbox/fileCloseKeepsDraft.test.tsx
 packages/inbox/htmlPageComment.test.tsx
 packages/inbox/listColumn.test.tsx
-packages/inbox/shell/edgeTip.test.tsx
-packages/inbox/shell/sidebarReopen.test.tsx
+packages/ui/components/shell/edgeTip.test.tsx
+packages/ui/components/shell/sidebarReopen.test.tsx
+packages/ui/components/shell/sidebarShellAlone.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
