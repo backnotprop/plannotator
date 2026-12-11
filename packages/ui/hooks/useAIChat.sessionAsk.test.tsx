@@ -145,6 +145,27 @@ describe.if(hasDom)('useAIChat — Ask this session', () => {
     expect(chat.current!.error).toBeNull();
   });
 
+  test('notice events attach to response.notice without ending the stream', async () => {
+    setAITransport({
+      session: async () => Response.json({ sessionId: 's1' }),
+      query: async () =>
+        sse(
+          { type: 'notice', notice: 'Antigravity ran a command without asking; its own settings allowed it.' },
+          { type: 'text_delta', delta: 'Done.' },
+          { type: 'result', sessionId: 's1', success: true },
+        ),
+      abort: async () => {},
+      permission: () => {},
+    } satisfies AITransport);
+    const chat = await mount();
+    await act(async () => { await chat.current!.ask({ prompt: 'why?' }); });
+    const { response } = chat.current!.messages[0];
+    expect(response.text).toBe('Done.');
+    expect(response.notice).toBe('Antigravity ran a command without asking; its own settings allowed it.');
+    expect(response.error).toBeUndefined();
+    expect(response.isStreaming).toBe(false);
+  });
+
   test('the fallback re-asks on a fresh session of the other provider', async () => {
     const sessions: Array<Record<string, unknown>> = [];
     const queries: Array<Record<string, unknown>> = [];

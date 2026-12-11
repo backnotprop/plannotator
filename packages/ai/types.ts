@@ -84,6 +84,11 @@ export interface AIStatusMessage {
   status: "waiting" | "interrupting" | "running";
 }
 
+export interface AINoticeMessage {
+  type: "notice";
+  notice: string;
+}
+
 export interface AIUnknownMessage {
   type: "unknown";
   /** The raw message from the provider, for debugging/transparency. */
@@ -99,6 +104,7 @@ export type AIMessage =
   | AIResultMessage
   | AIPermissionRequestMessage
   | AIStatusMessage
+  | AINoticeMessage
   | AIUnknownMessage;
 
 /** Per-question options. Providers that do not understand a field ignore it. */
@@ -382,6 +388,16 @@ export interface QwenSDKConfig extends AIProviderConfig {
    * doesn't work the same way (e.g., bun build --compile).
    */
   qwenExecutablePath?: string;
+}
+
+export interface AntigravitySDKConfig extends AIProviderConfig {
+  type: "antigravity-sdk";
+  /**
+   * Explicit path to the agy CLI binary.
+   * Required when running inside a compiled binary where PATH resolution
+   * doesn't work the same way (e.g., bun build --compile).
+   */
+  agyExecutablePath?: string;
 }
 
 export interface OpenCodeConfig extends AIProviderConfig {

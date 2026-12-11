@@ -43,6 +43,7 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionConfigOption,
+  type SessionModeState,
   type SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { augmentedPath } from "./which";
@@ -655,4 +656,58 @@ export function readEffortSelect(configOptions: readonly SessionConfigOption[] |
 /** The session's mode select. */
 export function readModeSelect(configOptions: readonly SessionConfigOption[] | null | undefined): ConfigSelect | null {
   return readSelectBy(configOptions, "mode", ["mode"]);
+}
+
+/**
+ * Session modes that keep an ACP agent from changing files without asking:
+ * codex-acp's `read-only` and claude-agent-acp / Antigravity's `plan`.
+ */
+export const READ_ONLY_MODE_IDS: readonly string[] = ["read-only", "plan"];
+
+/** Whether an ACP error means the agent has no sign-in (`ACP_AUTH_REQUIRED_CODE` + sign-in wording). */
+export function acpSignedOut(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  const message = err instanceof Error ? err.message : typeof (err as { message?: unknown } | null)?.message === "string" ? String((err as { message: string }).message) : String(err);
+  return code === ACP_AUTH_REQUIRED_CODE && /auth|credential|sign.?in|log.?in/i.test(message);
+}
+
+export type ReadOnlyModeResult =
+  | { status: "already"; mode: string; configOptions: readonly SessionConfigOption[] | null | undefined }
+  | { status: "switched"; mode: string; method: "config" | "set_mode"; confirmed: boolean; configOptions: readonly SessionConfigOption[] | null | undefined }
+  | { status: "none"; configOptions: readonly SessionConfigOption[] | null | undefined };
+
+/**
+ * Put an ACP session into an offered read-only mode (`READ_ONLY_MODE_IDS`),
+ * preferring the `mode` config option over `session/set_mode`. Callers decide
+ * whether an unoffered or unconfirmed mode is fatal or logged.
+ */
+export async function enterReadOnlyMode(
+  client: Pick<AcpClient, "setConfigOption" | "setMode">,
+  sessionId: string,
+  modes: SessionModeState | null | undefined,
+  configOptions: readonly SessionConfigOption[] | null | undefined,
+): Promise<ReadOnlyModeResult> {
+  const select = readModeSelect(configOptions);
+  const current = select?.current ?? modes?.currentModeId;
+  if (current && READ_ONLY_MODE_IDS.includes(current)) {
+    return { status: "already", mode: current, configOptions };
+  }
+  const viaConfig = select ? READ_ONLY_MODE_IDS.find((id) => select.options.some((o) => o.value === id)) : undefined;
+  if (select && viaConfig) {
+    const after = await client.setConfigOption(sessionId, select.configId, viaConfig);
+    const updated = readModeSelect(after);
+    return {
+      status: "switched",
+      mode: updated?.current ?? viaConfig,
+      method: "config",
+      confirmed: !!updated && READ_ONLY_MODE_IDS.includes(updated.current),
+      configOptions: after,
+    };
+  }
+  const viaModes = modes ? READ_ONLY_MODE_IDS.find((id) => modes.availableModes.some((m) => m.id === id)) : undefined;
+  if (viaModes) {
+    await client.setMode(sessionId, viaModes);
+    return { status: "switched", mode: viaModes, method: "set_mode", confirmed: false, configOptions };
+  }
+  return { status: "none", configOptions };
 }

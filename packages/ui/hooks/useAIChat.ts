@@ -569,6 +569,22 @@ export function useAIChat({
                 description: msg.description,
                 toolUseId: msg.toolUseId,
               }]);
+            } else if (msg.type === 'notice' && typeof msg.notice === 'string' && msg.notice) {
+              updateMessages(prev =>
+                prev.map(m =>
+                  m.question.id === questionId
+                    ? {
+                        ...m,
+                        response: {
+                          ...m.response,
+                          notice: m.response.notice
+                            ? (m.response.notice.includes(msg.notice) ? m.response.notice : `${m.response.notice}\n${msg.notice}`)
+                            : msg.notice,
+                        },
+                      }
+                    : m
+                )
+              );
             } else if (msg.type === 'error' && msg.code === SESSION_ASK_ERROR_CODES.takenOver) {
               // "Ask this session": the person typed into the session while it
               // answered. The answer so far stands; the reason is a note under
