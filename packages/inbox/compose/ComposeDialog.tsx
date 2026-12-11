@@ -10,22 +10,19 @@
  *   To is filled only where the person already chose: a reopened draft, and
  *   "Message <host>" (the palette, the first-run screen) (`composeOpening`).
  *
- * - Sending needs a live session. With none, Send stays visible but does
- *   nothing except say so, and Save draft is offered.
- * - Closing with words or files keeps them as a draft, with no question
- *   (approval "inbox-compose-escape-keeps", 2026-11-09: one Escape always
- *   leaves and costs nothing). Escape, Cancel and the backdrop all do it; the
- *   toast's Reopen brings it back as it was. An empty compose keeps nothing.
- * - A reopened draft keeps the session it was for, struck through when that
- *   session has ended: it is never re-addressed on its own.
+ * - Sending needs a live session. With none, Send stays visible but does nothing except say so, and Save draft is offered.
+ * - Closing with words or files keeps them as a draft, with no question (approval "inbox-compose-escape-keeps",
+ *   2026-11-09: one Escape always leaves and costs nothing). Escape, Cancel and the backdrop all do it; the toast's
+ *   Reopen brings it back as it was. An empty compose keeps nothing.
+ * - A reopened draft keeps the session it was for, struck through when that session has ended: never re-addressed.
+ * - The Inbox assistant (experimental, assistant/assistantStore.ts): To's "Inbox assistant" sends the words to it.
  * - Files: the paperclip, a drop or a paste (paste.ts), uploaded at once (ComposeFiles.tsx).
  * - Launch on (`inboxLaunch.enabled`, on unless Settings → Agents turned it off; docs/agent-guides/inbox-launch.md): To can
  *   also name a new session ("New Claude Code session ▾ in <project> ▾"); Send
  *   writes the thread, then the Inbox starts the agent in the project's folder.
  *   A folder that is gone turns Send off and says so (UX screen 13).
- * - Trust and start (approval "inbox-launch-trust-compose"): for a folder the
- *   agent does not trust that the owner can trust from here, Send reads "Trust
- *   and start" and the press is the consent: there is no confirm step. A question
+ * - Trust and start (approval "inbox-launch-trust-compose"): for a folder the agent does not trust that the owner can
+ *   trust from here, Send reads "Trust and start" and the press is the consent: there is no confirm step. A question
  *   circle beside it opens the facts, when there are any.
  */
 
@@ -49,6 +46,7 @@ import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
 import { holdStartName } from './heldStartNames';
 import { composeToName } from './toName';
+import { ASSISTANT_DRAFT_TO, assistantSend, useAssistantTo } from '../assistant/assistantStore';
 import { keepStartedAgentName } from '../agents/agentFaces';
 import { TrustDetails } from './TrustDetails';
 import { isLongPaste } from './pastedText';
@@ -116,7 +114,7 @@ import { newUuid } from '../uuid';
 import { handoffKeys, pullHandoffAskLine, pullHandoffMessage, pullHandoffThreadName, pullLaunchAsk } from '../pulls/model';
 import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxPullAsk, walkthroughMessage, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewPickInReview, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxPull, type ReviewKind, type ReviewPullsRead, type ReviewBoxRequest, type ReviewSummary } from './reviewBox';
 import { ReviewRows } from './ReviewRows';
-import { openReviewDiff, ReviewFirstFoot, ReviewFolderRow, useReviewFirst } from './ReviewFirst';
+import { openReviewDiff, ReviewFirstFoot, ReviewFolderRow, useReviewFirst, useReviewWhere } from './ReviewFirst';
 import { reviewNothingToOpen, reviewOpenOf, reviewToIn, reviewWithAgentFor } from './reviewFirstModel';
 import { FolderMissingNote } from './FolderMissingNote';
 import { LaunchTipCard } from './LaunchTipCard';
@@ -471,7 +469,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const startsIn = useStartsIn(start ? { agent: start.agent, block: blockOf(start.machine)?.start_in, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null);
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
-  const trust = (start?.project.exists ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
+  const trust = (start?.project.exists && startsIn.trusts ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
   const trustFacts = trust?.facts ?? [];
   // The question circle's details.
   const [trustInfo, setTrustInfo] = useState(false);
@@ -492,25 +490,22 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   // New review's first step (ReviewFirst.tsx): the folder picked stands for To's project until an agent is chosen.
   const first = useReviewFirst(box, typed, reviewKind, model, current, { dialog: dialogRef, words: textRef });
+  const reviewProject = target?.project ?? start?.project ?? first.project;
+  const where = useReviewWhere(first.holdsTo ? first.folder : null, box, reviewProject?.id, reviewChanges, setReviewChanges, phone); // New review's Branch row (ReviewWhere.tsx), or the review page's `box.where`.
   // New review opens with To filled in (a plain New message never does): the choice above it already says what it is for.
   // `toFilled`: To is the box's own choice, not the person's, so it may move to an agent with changes to review (below).
   const [toFilled, setToFilled] = useState(false);
   useEffect(() => {
-    if (!box || !model || chosen || startPick || first.holdsTo) return; // Asked first: To is in the folder picked (Review with an agent).
-    const to = reviewDefaultTo(composeTargets(projects), launch, box.branch?.projectId ?? box.project ?? current?.id ?? null, lastSent, linkScratch && launch?.scratch ? SCRATCH_PICK : undefined);
+    if (!box || !model || chosen || startPick || first.holdsTo || where.toPending) return; // Asked first: To is in the folder picked (Review with an agent). A worktree's page: once its refs are read.
+    const to = where.toIn(composeTargets(projects), launch?.agents[0]?.agent ?? null, lastSent, home) ?? reviewDefaultTo(composeTargets(projects), launch, box.branch?.projectId ?? box.project ?? current?.id ?? null, lastSent, linkScratch && launch?.scratch ? SCRATCH_PICK : undefined);
     if (!to) return;
     setToFilled(true);
     if ('session' in to) setChosen(to.session);
     else setStartPick({ ...to, machine: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [box, model, chosen, startPick, projects, launch, first.holdsTo]);
+  }, [box, model, chosen, startPick, projects, launch, first.holdsTo, where.toPending]);
   // What it reviews changed: To follows, since a PR is reviewed from its own project.
-  const toFollowsReview = () => {
-    setChosen(null);
-    setStartPick(null);
-    setError(null);
-  };
-  const reviewProject = target?.project ?? start?.project ?? first.project;
+  const toFollowsReview = () => (setChosen(null), setStartPick(null), setError(null));
   // What a pasted link is, a moment after the typing stops.
   useEffect(() => {
     setLinkRead(null);
@@ -535,10 +530,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
     setReviewSummary(null);
     if (!box || reviewKind !== 'local' || !reviewProject?.id) return;
     const read = new AbortController();
-    inboxApi.reviewChanges(reviewProject.id, reviewChanges, read.signal, reviewChanges === 'branch' && box.branch?.projectId === reviewProject.id ? box.branch.name : undefined).then(setReviewSummary, () => setReviewSummary(null));
+    inboxApi.reviewChanges(reviewProject.id, reviewChanges, read.signal, where.read).then(setReviewSummary, (cause: unknown) => (setReviewSummary(null), where.failedRead(cause)));
     return () => read.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [!!box, reviewKind, reviewProject?.id, reviewChanges]);
+  }, [!!box, reviewKind, reviewProject?.id, reviewChanges, where.readKey]);
   // What the words name: the summary's branch, else (unread, or past its cap: no summary) the branch the box is for; the review page's comments only while this is their work.
   const reviewWork = reviewWorkHere(reviewSummary, box, reviewChanges, target || start ? { projectId: reviewProject?.id ?? null } : null, reviewKind);
   // The project To was filled in with has no changes of this kind: another live agent's project that has some, if any.
@@ -707,9 +702,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const untouched = cardStart !== null && body === cardStart && files.files.length === 0 && threadName.trim() === '';
   const empty = untouched || (body.trim() === '' && files.files.length === 0 && threadName.trim() === '');
   const saved = draftSnapshot(draft);
-  const dirty = !untouched && (isDirty({ body, session: chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading);
+  const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New message only: others' Sends carry more.
+  const dirty = !untouched && (isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading);
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
-  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), chosen ?? '', boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
+  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
@@ -771,16 +767,15 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const send = async () => {
     leaveTip();
     // Still reading the live sessions: nothing to say yet, the status line says it. Dictation still running: the words are not in yet. Start held: its note says why.
-    if (busy || !model || voice.busy || first.asking || held) return;
+    if (busy || (!model && !viaAssistant) || voice.busy || first.asking || (held && !viaAssistant)) return;
     // The details just opened on a changed folder: a double press or a held key never answers what it hasn't shown.
     if (Date.now() - trustChangedAt.current < ARM_MS) return;
     setError(null);
-    if (start && !start.project.exists) {
-      setError('Nothing sent: pick a folder to start in.');
-      return;
-    }
+    // To the Inbox assistant: no session, start or review to check; the words, files and key below go as any Send's.
     // A new session (launch) is held to the same rule as a live one: it starts in the pull request's project.
     const sendProject = target ? target.project.id : (start?.project.id ?? null);
+    if (!viaAssistant) {
+    if (start && !start.project.exists) return void setError('Nothing sent: pick a folder to start in.');
     if ((target || start) && pulls && !(sendProject && pulls.projects.includes(sendProject))) {
       setError("Nothing sent: the pull request's agent works in its own project.");
       return;
@@ -795,7 +790,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError(anyLive || canStart ? 'Nothing sent: choose a live agent first.' : box ? 'Nothing sent: no live agent is chosen.' : NOTHING_SENT_NO_AGENT);
       return;
     }
-    if (co.refusal(start)) return void setError(co.refusal(start)); // New coordinator: a To that cannot be one, in the rules' words.
+    if (co.refusal(start ? start.machine : (targetOn ?? null), start ? null : target?.session)) return void setError(co.refusal(start ? start.machine : (targetOn ?? null), start ? null : target?.session)); // New coordinator: a To on another computer, or another coordinator's agent, in the rules' words.
     if (box && reviewKind === 'pr' && !boxPull && !linkOnly) {
       setError('Nothing sent: choose a pull request first.');
       return;
@@ -810,6 +805,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       setError(`A stack of more than ${INBOX_PULL_OWNER_KEYS_MAX} open pull requests can't go to one review thread.`);
       return;
     }
+    }
     // Words or files, as a reply takes: a message of a pasted text tile alone goes. New review's empty words are a guided review.
     if (!box && !body.trim() && !files.files.some((file) => file.state !== 'refused')) {
       setError('Write a message first.');
@@ -822,11 +818,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
     }
     // The chip's suggestion as it would be once typing settles: never one a moment old.
     const named = sendThreadName(nameState, nameState.edited ? '' : (reviewName ?? suggestThreadName(body, fileNames ? fileNames.split('\n') : [])));
-    if ('error' in named) {
-      setNameError(named.error);
-      return;
-    }
-    const given = start ? startNameOf(startName) : null;
+    if ('error' in named && !viaAssistant) return void setNameError(named.error);
+    const given = start && !viaAssistant ? startNameOf(startName) : null;
     if (given && 'error' in given) return void (setError(given.error), startNameField(dialogRef.current)?.focus());
     setBusy('send');
     try {
@@ -840,10 +833,12 @@ export function ComposeDialog(props: ComposeDialogProps) {
           ? walkthroughMessage(body)
           : boxPull || linkOnly
           ? pullHandoffMessage(boxPull?.stack ?? reviewLinkStack(linkOnly!.pull), reviewBoxPullAsk(box.ask, body))
-          : localReviewMessage({ changes: reviewChanges, project: reviewProject?.name ?? null, branch: reviewWork.branch, base: reviewWork.base, words: body, ask: box.ask, feedback: reviewWork.comments?.feedback });
+          : localReviewMessage({ changes: reviewChanges, project: reviewProject?.name ?? null, branch: reviewWork.branch, base: reviewWork.base, folder: where.where?.folder, notOut: !!where.where?.ref, words: body, ask: box.ask, feedback: reviewWork.comments?.feedback });
       // Checked first: a PR the Inbox can't keep for that agent is never sent to it.
       if (boxPull && sendProject) await inboxApi.pullOwnerCheck(pulls!.keys, sendProject);
       const skills = transport ? null : await inboxSkillsBlock([words], INBOX_MESSAGE_SKILL_AUDIENCE);
+      // To the Inbox assistant: these words, files and key go to it, which places them; the server drops the draft once it holds them.
+      if (viaAssistant) return void (await assistantSend({ body: skills ? withSkillsBlock(words, skills) : words, uploads: uploadIds, idempotency_key: sendKey.current, ...(draft ? { draft_id: draft.id } : {}), ...(current?.id ? { project_id: current.id } : {}) }), props.onClose());
       const machine = start ? start.machine : targetOn;
       const input: StartThreadInput = {
         to: start
@@ -870,7 +865,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         idempotency_key: sendKey.current,
         ...(linkOnly ? { review: { kind: 'link' as const, url: linkOnly.pull.url, title: linkOnly.pull.title, mine: linkOnly.pull.mine, ask: box?.ask === 'picture_it' ? ('picture_it' as const) : body.trim() ? ('custom' as const) : ('guide' as const) } } : {}),
         ...(box && reviewKind === 'walkthrough' ? { review: { kind: 'walkthrough' as const } } : {}),
-        ...(box && reviewKind === 'local' ? { review: { kind: 'local' as const, changes: reviewChanges, branch: reviewWork.branch, base: reviewWork.base, ask: localReviewAsk({ ask: box.ask, words: body, feedback: reviewWork.comments?.feedback }) } } : {}),
+        ...(box && reviewKind === 'local' ? { review: { kind: 'local' as const, changes: reviewChanges, branch: where.branchOf(reviewWork.branch), base: reviewWork.base, ...(where.where?.folder ? { folder: where.where.folder } : {}), ask: localReviewAsk({ ask: box.ask, words: body, feedback: reviewWork.comments?.feedback }) } } : {}),
         uploads: uploadIds,
         ...named,
         // A second review of the same changes is named too: "… (2)" rather than the request's first line.
@@ -986,7 +981,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // ── drafts ──
   /** A draft save's input: what is written now, against `base` (the draft's `updated_at` this dialog knows). */
   const draftInput = (base: string | null) => {
-    const to = target ? draftTo(target) : chosen && draft?.to?.session === chosen ? draft.to : null;
+    const to = viaAssistant ? ASSISTANT_DRAFT_TO : target ? draftTo(target) : chosen && draft?.to?.session === chosen ? draft.to : null;
     // A draft keeps the project a new session would start in, not the start itself: reopened, To is chosen again.
     const project = target
       ? { id: target.project.id, root: target.project.root, name: target.project.name }
@@ -1123,7 +1118,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     if (event.repeat && (event.key === 'Enter' || event.key === ' ') && (event.target as Element).closest('[data-compose-send]')) event.preventDefault();
   };
 
-  const sendable = !!linkThread || ((!!target || (!!start && start.project.exists && !held)) && !(box && reviewKind === 'pr' && !boxPull && !linkOnly) && !noChanges && !(box && reviewKind === 'walkthrough' && !body.trim()));
+  const sendable = viaAssistant || !!linkThread || ((!!target || (!!start && start.project.exists && !held)) && !(box && reviewKind === 'pr' && !boxPull && !linkOnly) && !noChanges && !(box && reviewKind === 'walkthrough' && !body.trim()));
   const attached = files.files.filter((file) => file.state !== 'refused').length;
   const sendKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
   // While the sessions are read, neither Save draft nor a dead To: a neutral "Looking…" state.
@@ -1159,7 +1154,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const sendLabel = trust ? 'Trust and start' : start && startAsleep && startMachineName ? `Start when ${startMachineName} is back` : box ? (reviewKind === 'walkthrough' ? 'Start walkthrough' : 'Start review') : 'Send';
   // The details cover the error line, and on a phone the whole footer: open, they say it.
   const errorInDetails = trustInfoOpen && !conflict;
-  const status = start
+  const status = viaAssistant ? '' : start
     ? startStatusLine(start, held)
     : statusLine({ target, anyLive: anyLive || canStart, ended: endedTo, projectName: target?.project.name ?? projectName, loading: loading && !target });
   const endedNote = endedTo ?? (lost && !target ? { host: lost.host, session: lost.session, project_root: lost.project.root, project_name: lost.project.name, started_at: lost.started_at } : null);
@@ -1222,7 +1217,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const noAgent = !!model && !anyLive && !canStart && !endedNote;
   const toValue = target ? target.session : start ? 'start' : endedNote ? 'ended' : 'choose';
   const targetName = target && !phone ? nameOf(target) : null; // Named first, shown and said alike (a phone as before).
-  const toName = composeToName({ target, name: targetName, apart: targetApart, machine: targetMachineName ?? null, start, ended: endedNote, loading });
+  const toName = viaAssistant ? 'Inbox assistant' : composeToName({ target, name: targetName, apart: targetApart, machine: targetMachineName ?? null, start, ended: endedNote, loading });
 
   // A computer: the To line at the top. A phone has none: To is the pill in the foot's row (`phoneTo`).
   const toRowOf = () => phone || first.asking ? null : (
@@ -1253,7 +1248,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             onClick={() => !loading && setPicker((open) => !open)}
             disabled={!loading && !anyLive && !canStart && !endedNote}
           >
-            {start ? null : target ? (
+            {viaAssistant ? <span data-compose-to-assistant="">Inbox assistant</span> : start ? null : target ? (
               <ToSessionWords target={target} name={targetName} machine={targetMachineName ?? null} apart={targetApart} />
             ) : endedNote ? (
               <EndedTo ended={endedNote} />
@@ -1290,7 +1285,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       host={start ? start.agent : target ? target.host : endedNote ? endedNote.host : undefined}
       agent={start ? null : (target?.session ?? endedNote?.session ?? null)}
       // A new session: the agent's name alone; the line over the row says "New <agent> session in <folder>".
-      label={start ? start.name : target ? (target.label ?? hostLabel(target.host, target.runtime)) : endedNote ? hostLabel(endedNote.host) : model ? 'Choose an agent' : 'Looking for live agents…'}
+      label={viaAssistant ? toName : start ? start.name : target ? (target.label ?? hostLabel(target.host, target.runtime)) : endedNote ? hostLabel(endedNote.host) : model ? 'Choose an agent' : 'Looking for live agents…'}
       detail={endedNote && !target && !start ? 'ended' : null}
       struck={!!endedNote && !target && !start}
       ask={!start && !target && !endedNote && !loading}
@@ -1386,7 +1381,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       }}
       changes={reviewChanges}
       onChanges={setReviewChanges}
-      summary={reviewSummary} yourReview={reviewWork.comments?.count} folderOnly={first.asking && first.folder?.kind === 'folder'} folder={first.asking && <ReviewFolderRow projects={first.projects} folder={first.folder} home={home} phone={phone} onPick={first.pick} />}
+      summary={reviewSummary} yourReview={reviewWork.comments?.count} folderOnly={first.asking && first.folder?.kind === 'folder'} folder={first.asking && <ReviewFolderRow projects={first.projects} folder={first.folder} home={home} phone={phone} onPick={first.pick} />} where={first.asking ? where.rows : null} baseWord={first.asking ? where.baseWord : null} changesOff={first.asking ? where.off : undefined} note={<>{first.asking && where.offLine}{!first.asking && !noAgent && where.noteFor(composeTargets(projects), chosen, startPick, home)}</>} summaryFailed={where.failed}
       pulls={props.reviewPulls ?? []}
       pullsRead={props.reviewPullsRead ?? 'read'}
       pick={reviewPick}
@@ -1438,10 +1433,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
   );
 
   // The words, what is wrong with them, and the row with Send.
-  const firstOpen = first.asking ? reviewOpenOf(first.folder, reviewChanges, reviewSummary) : null;
+  const firstOpen = first.asking ? (where.open !== undefined ? where.open : reviewOpenOf(first.folder, reviewChanges, reviewSummary)) : null;
   // Asked first: Local's two ways forward in place of the words and Send. Review with an agent puts To in the folder picked.
-  const composer = first.asking ? <ReviewFirstFoot phone={phone} withAgent={reviewWithAgentFor(first.folder)} canOpen={!!firstOpen && !(first.folder?.kind === 'project' && reviewNothingToOpen(reviewSummary))} onCancel={requestClose} onOpen={() => firstOpen && openReviewDiff(firstOpen, phone, props.onClose)} onAgent={() => {
-    const to = first.folder?.kind === 'project' ? reviewToIn(composeTargets(projects), launch, first.folder, lastSent) : null;
+  const composer = first.asking ? <ReviewFirstFoot phone={phone} withAgent={reviewWithAgentFor(first.folder)} canOpen={!!firstOpen && !where.failed && !(first.folder?.kind === 'project' && reviewNothingToOpen(reviewSummary))} onCancel={requestClose} onOpen={() => firstOpen && openReviewDiff(firstOpen, phone, props.onClose)} onAgent={() => {
+    const to = first.folder?.kind === 'project' ? (where.toIn(composeTargets(projects), launch?.agents[0]?.agent ?? null, lastSent, home) ?? reviewToIn(composeTargets(projects), launch, first.folder, lastSent)) : null;
     if (to) ('session' in to ? setChosen(to.session) : setStartPick({ ...to, machine: null }));
     first.toAgent(); // Focus moves to the words as the step goes (useReviewFirst).
   }} /> : (
@@ -1692,9 +1687,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
       )}
       {/* The one place To's list splits: a phone's is a bottom sheet (kept mounted, for its way out), a computer's the list under To. */}
       {phone ? (
-        <PhoneToSheet open={picker} host={dialogRef.current} groups={groups} selected={toSelected} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
+        <PhoneToSheet open={picker} host={dialogRef.current} groups={groups} selected={toSelected} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} assistant={offersAssistant} />
       ) : (
-        picker && <ToPicker groups={groups} selected={toSelected} home={home} phone={false} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} />
+        picker && <ToPicker groups={groups} selected={toSelected} home={home} phone={false} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} assistant={offersAssistant} />
       )}
       {launchChoice.menu()}
       {startsIn.menu()}
@@ -1773,7 +1768,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         />
       )}
       {!first.asking && (<>
-      <div className="ib-cp-thread" data-compose-thread-row="">
+      {/* To the Inbox assistant: it, not a name typed here, picks the thread, so no Thread row. */ !viaAssistant && <div className="ib-cp-thread" data-compose-thread-row="">
         <span className="ib-cp-tol">Thread</span>
         <ThreadNameChip
           state={nameState}
@@ -1819,7 +1814,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         />
         {co.chip}
         {boardChip && <BoardChip on={boardOn} onToggle={() => (setBoardOn(!boardOn), rememberComposeBoardChoice(!boardOn))} />}
-      </div>
+      </div>}
       {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => setFolderMenu(true)} />}
       {held && start && <HeldStartNote held={held} name={start.name} />}
       {model && !anyLive && !canStart && !endedNote && <NoAgentNote projectName={projectName} box={!!box} />}

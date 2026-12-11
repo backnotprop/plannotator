@@ -81,6 +81,8 @@ export class SimAgent {
     idempotency_key?: string;
     /** Files to attach: absolute, or relative to project_path. */
     attachments?: string[];
+    /** One file the person approves (added to attachments when missing). */
+    approval?: string;
     /** Earlier questions of the thread this message supersedes: `<message id>` or `<message id>/<key>`. */
     supersedes?: string[];
     /** Its own action items (`:::action`) of the thread it saw done: `<message id>/<key>` or `<message id>`. */
@@ -92,6 +94,19 @@ export class SimAgent {
     // `wakes`: send as a connection whose session the person's reply wakes
     // would (the mod, Pi, OpenCode 2), so the Inbox may call it ended later.
     return this.call('send_message', { ...input, agent_name: this.name, agent_host: this.host }, options.wakes ? { [INBOX_WAKES_META_KEY]: true } : undefined);
+  }
+
+  /** send_message's answer as the agent reads it: its text, and the structured result. */
+  async sendRead(input: Parameters<SimAgent['send']>[0]): Promise<{ text: string; structured: Structured }> {
+    const result = (await this.client.callTool({ name: 'send_message', arguments: { ...input, agent_name: this.name, agent_host: this.host } })) as { isError?: boolean; content?: { text?: string }[]; structuredContent?: Structured };
+    const text = result.content?.map((c) => c.text ?? '').join('\n') ?? '';
+    if (result.isError) throw new Error(`send_message: ${text}`);
+    return { text, structured: result.structuredContent ?? {} };
+  }
+
+  /** add_rule: the rule a person's reply asked for ("Don't ask again"), by that reply's id. */
+  addRule(rule: string, replyTo: string): Promise<Structured> {
+    return this.call('add_rule', { rule, reply_to: replyTo });
   }
 
   /** resolve_message: the agent archives the thread; `movedTo`, the thread its questions were asked again in. */

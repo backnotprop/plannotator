@@ -1,21 +1,25 @@
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Plus } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { isImeCompositionKey } from '../utils/commentSubmitKey';
+import { MENU_VIEWPORT_MARGIN } from './SkillReferenceMenu';
 
 export const SEARCHABLE_THRESHOLD = 12;
 
+/** `tag` is a short word shown after the label, such as where the option comes from. */
+export type OptionPickerOption = { value: string; label: string; icon?: React.ReactNode; tag?: string };
+
 export interface SelectOptionGroup {
   label: string | null;
-  options: Array<{ value: string; label: string; icon?: React.ReactNode }>;
+  options: OptionPickerOption[];
 }
 
-export function groupModelOptions(options: Array<{ value: string; label: string; icon?: React.ReactNode }>): SelectOptionGroup[] {
+export function groupModelOptions(options: OptionPickerOption[]): SelectOptionGroup[] {
   const slashed = options.filter((o) => o.value.includes('/')).length;
   if (options.length <= SEARCHABLE_THRESHOLD || slashed < options.length / 2) {
     return [{ label: null, options }];
   }
-  const groups = new Map<string, Array<{ value: string; label: string; icon?: React.ReactNode }>>();
+  const groups = new Map<string, OptionPickerOption[]>();
   for (const o of options) {
     const key = o.value.includes('/') ? o.value.slice(0, o.value.indexOf('/')) : 'other';
     const bucket = groups.get(key);
@@ -29,8 +33,6 @@ export function labelWithinGroup(label: string, group: string | null): string {
   if (group && label.startsWith(`${group}/`)) return label.slice(group.length + 1);
   return label;
 }
-
-export type OptionPickerOption = { value: string; label: string; icon?: React.ReactNode };
 
 export type OptionPickerTrigger = 'pill' | 'field' | 'text';
 
@@ -47,6 +49,8 @@ export interface OptionPickerProps {
   footerAction?: { label: string; onClick: () => void };
   keysStayInList?: boolean;
   plainGroupLabels?: boolean;
+  /** The trigger reads and looks disabled and does not open. */
+  disabled?: boolean;
 }
 
 const TRIGGER: Record<OptionPickerTrigger, string> = {
@@ -68,6 +72,7 @@ export function OptionPicker({
   footerAction,
   keysStayInList = false,
   plainGroupLabels = false,
+  disabled = false,
 }: OptionPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -84,11 +89,36 @@ export function OptionPicker({
     setOpen(false);
     setQuery('');
   };
+  // Disabled while open: the menu closes for good, so it does not pop back
+  // when the picker is enabled again.
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled);
+    if (disabled && open) close();
+  }
   const select = (v: string) => {
     onChange(v);
     close();
   };
   const shown = current?.label ?? (value || placeholder || '');
+
+  // The menu can be wider than its trigger: when that would run it past the
+  // window's edge, slide it back inside, keeping the skill menu's margin.
+  const menu = useRef<HTMLDivElement>(null);
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    if (!open || disabled) {
+      setShift(0);
+      return;
+    }
+    const box = menu.current?.getBoundingClientRect();
+    if (!box || box.width === 0) return;
+    const width = document.documentElement.clientWidth;
+    const over = box.right - (width - MENU_VIEWPORT_MARGIN);
+    let next = over > 0 ? -over : 0;
+    if (box.left + next < MENU_VIEWPORT_MARGIN) next = MENU_VIEWPORT_MARGIN - box.left;
+    setShift(next);
+  }, [open, disabled]);
 
   return (
     <div
@@ -104,19 +134,34 @@ export function OptionPicker({
       <button
         type="button"
         title={title}
-        aria-expanded={open}
+        aria-expanded={open && !disabled}
+        disabled={disabled}
         onClick={() => (open ? close() : setOpen(true))}
-        className={TRIGGER[trigger]}
+        className={cn(TRIGGER[trigger], 'disabled:cursor-not-allowed disabled:opacity-50', trigger === 'text' && 'disabled:hover:bg-transparent')}
       >
         {icon ?? current?.icon}
         {label && <span className="text-muted-foreground">{label}:</span>}
-        <span className={cn('truncate', trigger === 'field' ? 'min-w-0 flex-1 text-foreground' : trigger === 'pill' ? 'max-w-[260px] text-foreground' : '')}>{shown}</span>
+        {current?.tag ? (
+          // The name wins: the tag wraps onto a hidden second line when both do not fit,
+          // and the name truncates only when it alone does not fit.
+          <span
+            data-option-shown=""
+            className={cn('flex h-4 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden leading-4', trigger === 'field' ? 'flex-1' : trigger === 'pill' ? 'max-w-[260px]' : '')}
+          >
+            <span className={cn('max-w-full truncate', trigger !== 'text' && 'text-foreground')}>{shown}</span>
+            <OptionTag tag={current.tag} />
+          </span>
+        ) : (
+          <span className={cn('truncate', trigger === 'field' ? 'min-w-0 flex-1 text-foreground' : trigger === 'pill' ? 'max-w-[260px] text-foreground' : '')}>{shown}</span>
+        )}
         <ChevronDown className={cn('shrink-0 text-muted-foreground/60 transition-transform', open && 'rotate-180')} size={11} />
       </button>
-      {open && (
+      {open && !disabled && (
         <>
           <div className="fixed inset-0 z-10" onClick={close} />
           <div
+            ref={menu}
+            style={shift ? { transform: `translateX(${shift}px)` } : undefined}
             className={cn(
               'absolute z-20 rounded-lg border border-border bg-popover shadow-lg',
               side === 'top' ? 'bottom-full mb-1' : 'top-full mt-1',
@@ -167,6 +212,7 @@ export function OptionPicker({
                     >
                       {o.icon}
                       <span className="min-w-0 flex-1 truncate">{labelWithinGroup(o.label, group.label)}</span>
+                      {o.tag && <OptionTag tag={o.tag} />}
                     </button>
                   ))}
                 </React.Fragment>
@@ -192,4 +238,9 @@ export function OptionPicker({
       )}
     </div>
   );
+}
+
+/** Secondary words on a row, as the skill menu's source column shows them. */
+function OptionTag({ tag }: { tag: string }) {
+  return <span data-option-tag="" className="shrink-0 text-xs text-muted-foreground/80">{tag}</span>;
 }

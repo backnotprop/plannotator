@@ -73,6 +73,8 @@ import {
   type ListFilter,
 } from '../listFilter';
 import { menuCounts, type MenuCounts } from '../listFilterCounts';
+import { useSuperOn } from '../super/superOn';
+import { SuperEmpty, useLoneSuper } from '../super/SuperEmpty';
 
 /** The header's icon: three lines narrowing (Lucide's `list-filter`, ISC; the owner's pick on #2921, 2026-11-08). */
 export function FilterGlyph({ size }: { size: number }) {
@@ -136,7 +138,9 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const isRoutine = routineThreads.state === 'ready' ? routineThreads.test : null;
   const routinesOn = routineThreads.state !== 'off';
   const liveTags = host?.tags ?? null;
-  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn), liveTags), [source.filter, scoped, tagScoped, routinesOn, liveTags]);
+  // Super threads: a saved pick steps aside until the switch reads on, then applies (no reload).
+  const superOn = useSuperOn();
+  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn, superOn), liveTags), [source.filter, scoped, tagScoped, routinesOn, superOn, liveTags]);
   // A row's tags as the Tag group reads them: its own and its project's (projectTags.ts).
   const tagsOf = host?.filterTags ?? host?.rowTags;
   const routineTest = isRoutine ?? undefined;
@@ -524,8 +528,13 @@ function RangePanel({
   );
 }
 
-/** Nothing the filter keeps: in the list's body, never the header. Clear filters puts focus back on the funnel. */
+/**
+ * Nothing the filter keeps: in the list's body, never the header. Clear filters puts focus back on the funnel. One
+ * super thread picked alone (its sidebar row): its own empty state, with its Settings (super/SuperEmpty.tsx).
+ */
 export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
+  const lone = useLoneSuper();
+  if (lone) return <SuperEmpty id={lone} />;
   return (
     <div className="ib-empty-list ib-lflt-empty" data-list-filter-empty="">
       <b>No threads match</b>

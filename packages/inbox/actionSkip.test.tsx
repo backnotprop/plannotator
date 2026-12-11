@@ -21,6 +21,8 @@ import { parseInboxActionBlocks } from '@plannotator/core/inbox-actions';
 const hasDom = typeof document !== 'undefined';
 const { ActionChecklist } = (hasDom ? await import('./components/ActionChecklist') : {}) as typeof import('./components/ActionChecklist');
 const { ReplyActions } = (hasDom ? await import('./components/ReplyAnswers') : {}) as typeof import('./components/ReplyAnswers');
+const { SentFeedbackRows } = (hasDom ? await import('./parts/SentFeedback/SentFeedback') : {}) as typeof import('./parts/SentFeedback/SentFeedback');
+const { actionGroup } = (hasDom ? await import('./thread/sentFeedbackRows') : {}) as typeof import('./thread/sentFeedbackRows');
 const { unsentWords, rowUnsent } = await import('./components/DraftLabel');
 
 const BODY = [
@@ -167,15 +169,15 @@ test.skipIf(!hasDom)('a sent skip reads as skipped, not done, and offers nothing
   expect(el.querySelector('[data-action-progress]')!.textContent).toBe('0 of 2 done · 1 skipped');
 });
 
-test.skipIf(!hasDom)('the reply box lists a skip as Skipped; once sent, the list counts it by kind beside a Done', () => {
+test.skipIf(!hasDom)('the reply box lists a skip as Skipped; once sent, its quiet-list row reads Skipped, quieter than a Done', () => {
   const skipped = { id: 'm/a1', messageId: 'm', number: 1, prompt: 'Approve the production deploy on Vercel', outcome: 'skip' as const, note: null };
   const done = { id: 'm/a2', messageId: 'm', number: 2, prompt: 'Touch your security key for the npm org', outcome: 'done' as const, note: null };
   const el = mount(<ReplyActions actions={[skipped]} />);
   expect(el.querySelector('[data-action-row-outcome="skip"]')!.textContent).toBe('Skipped');
-  rerender(<ReplyActions actions={[skipped]} sent />);
-  expect(el.querySelector('.ib-ranswers-h')!.textContent).toBe('You skipped 1 action item');
-  rerender(<ReplyActions actions={[done, skipped]} sent />);
-  expect(el.querySelector('.ib-ranswers-h')!.textContent).toBe('You did 1 action item, skipped 1');
+  rerender(<SentFeedbackRows groups={actionGroup([done, skipped])} />);
+  const words = [...el.querySelectorAll('[data-sent-row] .ib-sf-words')];
+  expect(words.map((n) => n.textContent)).toEqual(['Done', 'Skipped']);
+  expect(words.map((n) => n.classList.contains('ib-sf-muted'))).toEqual([false, true]);
 });
 
 test('the Draft label counts a skip in the draft', () => {

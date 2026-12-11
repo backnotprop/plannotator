@@ -10,6 +10,8 @@
  *   the ghost thread's words, the person's words to the agents, Turn off, and "looked at" for the Ghost button.
  * - `POST /api/inbox/threads/:id/swarm/add`: Add an agent (the status view's): one more agent, here or on a linked
  *   computer, is handed the `/swarm` skill in the swarm's thread (`addSwarmAgent`), as the first agents were.
+ * - `POST /api/inbox/threads/:id/swarm/start`: Make this a swarm: a thread under way with two or more agents becomes a
+ *   swarm with no plan step (`convertToSwarm`, inbox-swarm-convert.ts), forwarded and held as Add an agent is.
  *
  * Nothing here is an action of the agent tool (the owner, 2026-11-24: "don't bloat or change the tool").
  */
@@ -40,6 +42,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { FAR_REPLY_WORDS } from "./inbox-mcp-far-reply";
 import { inboxSkillsBlockFor } from "./inbox-skills";
 import type { SwarmFarJoins, SwarmFarPlace, SwarmHeldSay } from "./inbox-swarm-far";
+import { convertToSwarm } from "./inbox-swarm-convert";
 
 export const INBOX_SWARM_ROUTE = "/api/inbox/swarm";
 /** The door route a linked computer's agent's swarm command arrives by (inbox-devices.ts `DOOR_OWN_ROUTES`). */
@@ -89,7 +92,7 @@ export interface SwarmRouteContext {
 }
 
 const ASK_FIELDS = ["action", "thread", "as", "for", "text", "to", "by"];
-const STATUS: Record<string, number> = { validation_error: 422, thread_not_found: 404, not_a_swarm: 409, swarm_off: 409, not_in_swarm: 409, several_swarms: 409, name_taken: 409, member_not_found: 404, not_your_session: 403, removed_from_swarm: 409, session_not_live: 409, tag_needs_update: 409 };
+const STATUS: Record<string, number> = { validation_error: 422, thread_not_found: 404, not_a_swarm: 409, swarm_off: 409, not_in_swarm: 409, several_swarms: 409, name_taken: 409, member_not_found: 404, not_your_session: 403, removed_from_swarm: 409, session_not_live: 409, tag_needs_update: 409, too_few_agents: 409 };
 
 /** The command's ask, checked: an unknown field or action is refused. */
 export function swarmAskOf(body: Record<string, unknown>): SwarmAsk {
@@ -276,7 +279,7 @@ export interface SwarmGhostRead {
  * Null for any other path, and while the switch is off.
  */
 export async function swarmWindowRoute(req: Request, url: URL, ctx: SwarmRouteContext, readBody: (req: Request) => Promise<Record<string, unknown>>): Promise<Response | null> {
-  const match = /^\/api\/inbox\/threads\/([A-Za-z0-9_-]{1,80})\/swarm(\/add)?$/.exec(url.pathname);
+  const match = /^\/api\/inbox\/threads\/([A-Za-z0-9_-]{1,80})\/swarm(\/add|\/start)?$/.exec(url.pathname);
   if (!match) return null;
   if (!ctx.on()) return Response.json({ error: "Not found", code: "not_found" }, { status: 404 });
   const { store } = ctx;
@@ -292,7 +295,8 @@ export async function swarmWindowRoute(req: Request, url: URL, ctx: SwarmRouteCo
       if (ctx.serverSession !== undefined && checkServerSession(raw, ctx.serverSession) === "mismatch") {
         return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
       }
-      await addSwarmAgent(ctx, threadId, raw);
+      if (match[2] === "/start") await convertToSwarm(ctx, threadId, raw);
+      else await addSwarmAgent(ctx, threadId, raw);
       return Response.json(read());
     }
     if (req.method === "GET") return Response.json(read());

@@ -5,7 +5,7 @@
  * `vscode`: the caller passes the lines it read.
  */
 
-import { parseDiffToFiles } from "@plannotator/core/diff-files";
+import { parseDiffToFiles, withBlankContextPrefixes } from "@plannotator/core/diff-files";
 
 export interface TokenSpot {
   /** 1-based. */
@@ -159,7 +159,8 @@ export function patchSideLines(filePatch: string, side: "old" | "new"): Map<numb
   let oldLine = 0;
   let newLine = 0;
   let inHunk = false;
-  for (const raw of filePatch.split("\n")) {
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  for (const raw of withBlankContextPrefixes(filePatch).split("\n")) {
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
     if (hunk) {
       oldLine = Number(hunk[1]);

@@ -135,9 +135,11 @@
 .ib-plan-page[data-phone] nav[data-page-header] > [data-document-actions]:empty { display: none; }
 /* While editing, Done and Cancel take the room of Share too (it shares the newest version, not a draft), and the
    crumbs' place (empty: PlanPage.tsx draws no crumbs then) gives way below the frame's 96 px floor, so a 320 px bar
-   keeps Done, Cancel and "…" on screen. */
-.ib-plan-page[data-phone] nav[data-page-header]:has([data-plan-edit-done]) [data-plan-share] { display: none; }
-.ib-plan-page[data-phone] nav[data-page-header]:has([data-plan-edit-done]) > div:not([data-document-actions]) { min-width: 0; }
+   keeps Done, Cancel and "…" on screen. Keyed on the page's `data-plan-editing` (PlanPage.tsx), never `:has()`: this
+   sheet loads with the whole Inbox, and `nav:has(…) > div` made Chrome restyle every block of a long document on each
+   change inside it (a 2,000-line file's code highlighting took 75 ms of style a frame on a phone instead of 45). */
+.ib-plan-page[data-phone][data-plan-editing] nav[data-page-header] [data-plan-share] { display: none; }
+.ib-plan-page[data-phone][data-plan-editing] nav[data-page-header] > div:not([data-document-actions]) { min-width: 0; }
 /* Under 400 px a phone's one bar has no room for Share's words beside the marks and "…" (the bar does not wrap, so
    "…" would be pushed off the screen): Share is its mark alone, its words kept as its name (as Send's are), and the
    project gives way below the frame's 96 px. */

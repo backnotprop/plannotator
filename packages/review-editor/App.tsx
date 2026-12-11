@@ -194,6 +194,7 @@ import { PRSelector } from './components/PRSelector';
 import { PRSwitchOverlay } from './components/PRSwitchOverlay';
 import { usePRStack } from './hooks/usePRStack';
 import { useDiffFreshness } from './hooks/useDiffFreshness';
+import { useReviewContextNotes } from './hooks/useReviewContextNotes';
 import { useTreeScope } from './hooks/useTreeScope';
 import { compileReviewFileFilter } from '@plannotator/shared/review-file-filter';
 import { useRepoFiles } from './hooks/useRepoFiles';
@@ -1502,18 +1503,26 @@ const ReviewApp: React.FC = () => {
     } : undefined,
   });
 
-  // Merge local + SSE annotations, deduping draft-restored externals against
-  // live SSE versions. Prefer the SSE version when both exist (same source,
-  // type, and originalText). This avoids the timing issues of an effect-based
-  // cleanup — draft-restored externals persist until SSE actually re-delivers them.
+  // Without a server draft target, keep context scoped to this view for the
+  // lifetime of the review. A refresh changes the snapshot used to check anchors.
+  const sessionContextTarget = diffData ? JSON.stringify(['session', diffType, selectedBase]) : undefined;
+  const { contextNotes, draftContextNotes, restoreContextNotes, editRestoredContextNote, deleteRestoredContextNote } = useReviewContextNotes({
+    externalAnnotations,
+    target: prMetadata ? JSON.stringify([prMetadata.url, prDiffScope]) : localDraftTarget ?? sessionContextTarget,
+    prUrl: prMetadata?.url,
+    prDiffScope,
+    snapshotId,
+    files,
+  });
+
+  // Prefer live feedback annotations over copies restored from a draft.
   const sessionAnnotations = useMemo(() => {
-    if (externalAnnotations.length === 0) return annotations;
+    const externalFeedback = externalAnnotations.filter(a => !isContextAnnotation(a));
+    if (externalFeedback.length === 0 && contextNotes.length === 0) return annotations;
 
     const local = annotations.filter(a => {
       if (!a.source) return true;
-      // A context note (#2588) is never a live copy of a restored comment.
-      return !externalAnnotations.some(ext =>
-        !isContextAnnotation(ext) &&
+      return !externalFeedback.some(ext =>
         ext.source === a.source &&
         ext.type === a.type &&
         ext.filePath === a.filePath &&
@@ -1523,11 +1532,10 @@ const ReviewApp: React.FC = () => {
       );
     });
 
-    return [...local, ...externalAnnotations];
-  }, [annotations, externalAnnotations]);
+    return [...local, ...externalFeedback, ...contextNotes];
+  }, [annotations, externalAnnotations, contextNotes]);
   // The reviewer's own review: an outside tool's context notes (#2588) are
-  // drawn on the diff but are not the reviewer's comments, so the sidebar, the
-  // counts, the draft, the feedback and Post never see them.
+  // drawn on the diff and saved separately from the reviewer's comments.
   const allAnnotations = useMemo(
     () => (sessionAnnotations.some(isContextAnnotation) ? sessionAnnotations.filter(a => !isContextAnnotation(a)) : sessionAnnotations),
     [sessionAnnotations],
@@ -1546,6 +1554,8 @@ const ReviewApp: React.FC = () => {
   const { draftBanner, draftTargetChanged, restoreDraft, getDraftGeneration, dismissDraft, adoptDraftTarget, flushBeforeSwitch: flushDraftBeforeSwitch } = useCodeAnnotationDraft({
     transport: localDraftTransport,
     annotations: allAnnotations,
+    contextNotes: draftContextNotes,
+    onRestoreContextNotes: restoreContextNotes,
     descriptionAnnotations,
     commentAnnotations,
     viewedFiles,
@@ -1580,7 +1590,7 @@ const ReviewApp: React.FC = () => {
     if (items.descriptionAnnotations.length > 0) setDescriptionAnnotations((prev) => [...prev, ...items.descriptionAnnotations]);
     if (items.commentAnnotations.length > 0) setCommentAnnotations((prev) => [...prev, ...items.commentAnnotations]);
     const count = merged.length + items.descriptionAnnotations.length + items.commentAnnotations.length;
-    toast.success(`Restored ${count} unsent comment${count === 1 ? '' : 's'} for this ${prMetadata ? mrLabel : 'review'}`);
+    if (count > 0) toast.success(`Restored ${count} unsent comment${count === 1 ? '' : 's'} for this ${prMetadata ? mrLabel : 'review'}`);
   };
 
   const handleRestoreDraft = useCallback(() => {
@@ -1647,11 +1657,15 @@ const ReviewApp: React.FC = () => {
   const [aiAvailable, setAiAvailable] = useState(false);
   const [aiProviders, setAiProviders] = useState<Array<{ id: string; name: string; capabilities: Record<string, boolean>; models?: Array<{ id: string; label: string; default?: boolean }> }>>([]);
   const [aiDefaultProvider, setAiDefaultProvider] = useState<string | null>(null);
-  const { aiConfig, applyConfigChange } = useAIProviderConfig({
+  const aiChatKey = isLoading ? null : aiChatStorageKey(currentServerSession(), 'review');
+  const { aiConfig, applyConfigChange, providerPicked: aiProviderPicked } = useAIProviderConfig({
     providers: aiProviders,
     defaultProvider: aiDefaultProvider,
     available: aiAvailable,
     origin,
+    // "Ask this session" or a separate provider is picked per review (#4693):
+    // kept across a reload of this review, never saved as the default.
+    pagePickKey: aiChatKey ? `${aiChatKey}:provider` : null,
   });
   // Explicit provider activation: runs deferred (Codex) model discovery on a
   // user gesture and merges the refreshed metadata, so the model picker and
@@ -1679,7 +1693,7 @@ const ReviewApp: React.FC = () => {
   }, [guideOpen, guideHintActive]);
   const agentTool = useAgentToolSetting();
   const aiChat = useAIChat({
-    storageKey: isLoading ? null : aiChatStorageKey(currentServerSession(), 'review'),
+    storageKey: aiChatKey,
     patch: diffData?.rawPatch ?? '',
     diffType,
     base: committedBase,
@@ -1830,23 +1844,24 @@ const ReviewApp: React.FC = () => {
     return () => { cancelled = true; };
   }, [aiUIEnabled]);
 
+  const hasSessionBridge = useMemo(() => aiProviders.some(isSessionBridgeProvider), [aiProviders]);
   // Provider/model/effort selection logic lives in the shared hook above; the
   // app only composes the session reset (the hook can't own it — see the cycle
   // note in useAIProviderConfig).
   const handleAIConfigChange = useCallback((config: { providerId?: string | null; model?: string | null; reasoningEffort?: string | null }) => {
     // Switching the picker to a provider is an explicit gesture — activate it
     // so its deferred model discovery (Codex) refreshes the advertised list.
-    if (config.providerId) activateAIProvider(config.providerId);
-    applyConfigChange(config);
+    if (config.providerId) activateAIProvider(config.providerId, { picked: true });
+    // With "Ask this session" offered, choosing between it and a separate
+    // provider holds for this review only: the next review starts on the
+    // session again, and the saved default provider is left alone.
+    applyConfigChange(config, hasSessionBridge && config.providerId ? { persist: false } : undefined);
     resetAISession();
-  }, [activateAIProvider, applyConfigChange, resetAISession]);
+  }, [activateAIProvider, applyConfigChange, resetAISession, hasSessionBridge]);
 
-  // "Ask this session": the busy choice re-asks with a busy policy. There is
-  // no fallback to another provider: a server with a bridge offers nothing
-  // else. Only wired when the server offers a bridge, so other hosts render as
-  // before.
+  // "Ask this session": the busy choice re-asks with a busy policy. Only
+  // wired when the server offers a bridge, so other hosts render as before.
   const retryAI = aiChat.retry;
-  const hasSessionBridge = useMemo(() => aiProviders.some(isSessionBridgeProvider), [aiProviders]);
   const handleSessionAskAction = useCallback((questionId: string, action: SessionAskAction) => {
     void retryAI(questionId, { busyPolicy: action });
   }, [retryAI]);
@@ -1856,8 +1871,10 @@ const ReviewApp: React.FC = () => {
   const aiSurfaceOpen = reviewSidebar.isOpen && reviewSidebar.activeTab === 'ai';
   useEffect(() => {
     if (!aiAvailable || !aiSurfaceOpen) return;
-    activateAIProvider(aiConfig.providerId);
-  }, [aiAvailable, aiSurfaceOpen, aiConfig.providerId, activateAIProvider]);
+    // A provider the person picked for this review, restored after a reload,
+    // is their pick, so its model list loads as it did when they picked it.
+    activateAIProvider(aiConfig.providerId, aiProviderPicked ? { picked: true } : undefined);
+  }, [aiAvailable, aiSurfaceOpen, aiConfig.providerId, aiProviderPicked, activateAIProvider]);
 
   // File-aware Ask AI: the all-files surface resolves the owning file itself
   // (its toolbar selection lives in a file the single-file panel may never
@@ -3544,6 +3561,10 @@ const ReviewApp: React.FC = () => {
       updateExternalAnnotation(id, updates);
       return;
     }
+    if (ann && isContextAnnotation(ann)) {
+      editRestoredContextNote(id, updates);
+      return;
+    }
     const before = annotationsRef.current.find((annotation) => annotation.id === id);
     if (!before) return;
     const after = { ...before, ...updates };
@@ -3557,7 +3578,7 @@ const ReviewApp: React.FC = () => {
         afterSelection: selectedAnnotationIdRef.current,
       });
     }
-  }, [updateExternalAnnotation, externalAnnotations, reviewHistory]);
+  }, [updateExternalAnnotation, externalAnnotations, editRestoredContextNote, reviewHistory]);
 
   // selectedAnnotationId is cleared via a functional update (not a captured
   // value): this handler is captured by Pierre slot portals (inline annotation
@@ -3567,8 +3588,10 @@ const ReviewApp: React.FC = () => {
   const handleDeleteAnnotation = useCallback((id: string) => {
     const ann = allAnnotationsRef.current.find(a => a.id === id);
     if (ann?.source) reviewHistory.clear();
-    if (ann?.source && externalAnnotations.some(e => e.id === id)) {
-      deleteExternalAnnotation(id);
+    const liveExternal = ann?.source && externalAnnotations.some(e => e.id === id);
+    if (liveExternal || (ann && isContextAnnotation(ann))) {
+      if (liveExternal) deleteExternalAnnotation(id);
+      else deleteRestoredContextNote(id);
       if (selectedAnnotationIdRef.current === id) {
         selectedAnnotationIdRef.current = null;
         setSelectedAnnotationId(null);
@@ -3592,7 +3615,7 @@ const ReviewApp: React.FC = () => {
         afterSelection,
       });
     }
-  }, [deleteExternalAnnotation, externalAnnotations, reviewHistory]);
+  }, [deleteExternalAnnotation, externalAnnotations, deleteRestoredContextNote, reviewHistory]);
   const livePR = useMemo(() => (prMetadata ? { forge: getPlatformLabel(prMetadata), platform: prMetadata.platform, threads: prContext?.reviewThreads ?? null, load: () => void fetchPRContext() } : null), [prMetadata, prContext, fetchPRContext]);
   const revealLiveLines = useCallback((filePath: string, start: number, end: number, side: 'old' | 'new') => {
     handleScrollToAILines(filePath, start, end, side);
@@ -5388,13 +5411,13 @@ const ReviewApp: React.FC = () => {
   // withPRContext-stamped, so it survives an in-place PR switch (see the
   // factory's doc in reviewDecision.ts). `prose`: words selected in the
   // guide's overview or a chapter's text, kept on the comment as its quote.
-  const handleAddGeneralComment = useCallback((text: string, prose?: GuideProseComment): boolean => {
+  const handleAddGeneralComment = useCallback((text: string, prose?: GuideProseComment, images?: ImageAttachment[]): boolean => {
     // Mirrors the 'note' route's guard: a commit during an in-flight decision
     // POST would append an annotation the captured body never carries — the
     // server then deletes the draft and the comment vanishes from wire and
     // archive alike.
     if (submitted || busyWithDecision) return false;
-    const note = createGeneralReviewComment(text, identity, prose);
+    const note = createGeneralReviewComment(text, identity, prose, images);
     if (!note) return false;
     if (localDraftTarget) note.localReviewTarget = localDraftTarget;
     addCodeAnnotationsWithHistory([note]);

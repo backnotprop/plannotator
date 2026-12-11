@@ -73,6 +73,8 @@ export interface InboxSwarmRecord {
   on_seq?: number | null;
   /** The plan (`swarm propose`); absent until an agent proposes one. */
   plan?: InboxSwarmPlan | null;
+  /** The person turned a thread already under way into this swarm (Make this a swarm): no plan step, so `swarm join` asks for none. */
+  converted?: boolean;
   started_at: string;
   updated_at: string;
 }
@@ -86,8 +88,17 @@ export interface InboxSwarmMemberWire {
   machine_name?: string | null;
   for?: string | null;
   joined: boolean;
-  /** From the live connection: working, idle or waiting on the person; null when not known. */
+  /**
+   * `waiting` when the member has something open the person must answer in this thread (`open_asks` above zero),
+   * whether or not it is busy; else working or idle from the live connection; null when not known.
+   */
   state?: "working" | "idle" | "waiting" | null;
+  /**
+   * The member's questions, action items and permission prompts in this thread that wait on the person (the list's
+   * rule, `inboxQuestionWaitsForList`). Absent from an Inbox older than that rule, whose `waiting` meant only "its
+   * last message is unread": the window then says nothing rather than "waiting on you".
+   */
+  open_asks?: number;
   doing?: { text: string; at: string } | null;
 }
 
@@ -100,6 +111,19 @@ export interface InboxThreadSwarm {
   ghost_unread?: number;
   /** The plan the plan card draws; absent until an agent proposed one. */
   plan?: InboxSwarmPlan | null;
+}
+
+/**
+ * `InboxThread.ghost` (additive; behind no switch): a thread that is not a swarm and has two or more agents, whose
+ * agents share its ghost thread (packages/shared/inbox/ghost-thread.ts). Absent otherwise.
+ */
+export interface InboxThreadGhost {
+  /** Null until anyone wrote in it. */
+  ghost_id: string | null;
+  /** The thread's agents: each one a member, the person's removed ones left out. */
+  members: { session: string; host: string | null; name: string }[];
+  /** The agents' ghost messages the person has not looked at (the Ghost button's count). */
+  ghost_unread: number;
 }
 
 /** The longest `swarm doing` line. */

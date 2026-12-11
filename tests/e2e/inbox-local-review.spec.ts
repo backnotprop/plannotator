@@ -18,6 +18,7 @@ import { scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { isWindowHousekeeping } from './window-housekeeping';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -133,14 +134,13 @@ test('a row opens the review page; kept comments come back; one whose code chang
       return `${patch.length}:${(hash >>> 0).toString(36)}`;
     }, harborId);
     await keep(page, [comment('c1', 2, 'Half a metre of clearance is a guess.', { anchorSnapshot: stamp }), comment('c2', 2, 'Was this rounded?', { anchorSnapshot: '1:x', anchorText: 'const low = 0.5;' })]);
-    // Every write the page sends, except the window's own presence report (POST /api/inbox/window, notify.ts
-    // reportWindow): it goes on each event-stream hello and each window focus, so it can land here by timing, and it
-    // is not the review's (inbox-tour.spec.ts leaves it out the same way).
+    // Every write the page sends, except the window's own housekeeping (its presence report and the anonymous usage
+    // counter: window-housekeeping.ts): they can land here by timing, and they are not the review's.
     const writes: string[] = [];
     page.on('request', (request) => {
       if (request.method() === 'GET' || request.method() === 'HEAD') return;
       const pathname = new URL(request.url()).pathname;
-      if (pathname !== '/api/inbox/window') writes.push(pathname);
+      if (!isWindowHousekeeping(pathname)) writes.push(pathname);
     });
     await page.locator('[data-reviews-fold="local"]').click();
     await page.locator(`[data-local-row="${harborId}:"]`).click();

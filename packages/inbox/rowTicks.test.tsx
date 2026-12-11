@@ -76,7 +76,7 @@ afterEach(() => {
   host = null;
 });
 
-function render(options: { phone?: boolean; narrow?: boolean } = {}): HTMLElement {
+function render(options: { phone?: boolean; narrow?: boolean; sections?: InboxListSection[] } = {}): HTMLElement {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -87,7 +87,7 @@ function render(options: { phone?: boolean; narrow?: boolean } = {}): HTMLElemen
           <InboxList
             title="Inbox"
             path={null}
-            sections={SECTIONS}
+            sections={options.sections ?? SECTIONS}
             filtered={false}
             narrow={options.narrow ?? false}
             selectedThreadId={null}
@@ -150,6 +150,25 @@ test.skipIf(!hasDom)('one shape per state, on wide, three-line and phone rows; a
     expect(time.firstElementChild!.firstElementChild!.classList.contains('ib-tick')).toBe(true);
     // Send now stays in the thread: the row never offers it.
     expect(rowEl(el, QUEUED.thread_id).parentElement!.querySelector('[data-row-send-now], [data-send-now]')).toBeNull();
+    act(() => root?.unmount());
+    host?.remove();
+  }
+});
+
+// The tick and the Undelivered badge are one decision (rowWait at the window's clock): a row still `sending` from an
+// older server answer (a kept list, a raced read, an older Inbox) but past its first minute draws the wait, not the dots.
+test.skipIf(!hasDom)('a row the server last called sending, 70 s into its minute: no sending dots, the wait badge', () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const late = row('msg_l', 'Rotate the deploy key', delivery('sending', 'idle', { waiting_since: ago(4 * 60_000), sending_since: ago(70_000), steerable: false, auto_send_at: null }));
+  const fresh = row('msg_f', 'Pin the Node version', delivery('sending', 'idle', { waiting_since: ago(4 * 60_000), sending_since: ago(10_000), steerable: false, auto_send_at: null }));
+  for (const options of [{}, { narrow: true }, { phone: true }]) {
+    const el = render({ ...options, sections: [{ id: 'sent', label: 'Sent', threads: [late, fresh] }] });
+    expect(tick(el, late.thread_id)!.querySelector('.ib-dots')).toBeNull();
+    expect(tick(el, late.thread_id)!.dataset.tick).toBe('queued');
+    expect(rowEl(el, late.thread_id).querySelector('[data-undelivered]')).not.toBeNull();
+    // Inside its minute: the dots, and no badge.
+    expect(tick(el, fresh.thread_id)!.querySelectorAll('.ib-dots i').length).toBe(3);
+    expect(rowEl(el, fresh.thread_id).querySelector('[data-undelivered]')).toBeNull();
     act(() => root?.unmount());
     host?.remove();
   }

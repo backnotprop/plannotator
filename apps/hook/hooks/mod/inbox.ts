@@ -28,7 +28,8 @@
  * 60 s backoff that never gives up for good. A reply waits HERE until the
  * session has been idle for a tick (a pending `$.prompt.submit` cannot be
  * withdrawn, and a prompt the person typed, or a `/clear`, queued during a
- * turn goes first), is checked once more with the Inbox, claimed once across
+ * turn goes first; one arriving at a session already idle that long goes in
+ * as the poll answers, `startDelivery`), is checked once more with the Inbox, claimed once across
  * processes, submitted as a turn (`inboxWakeText`), and acknowledged
  * (`delivered`), which the thread shows as "Delivered to Claude Code, <time>".
  * Send now (the person pressed it in the Inbox; the command's `now`) does not
@@ -81,8 +82,10 @@ import {
   inboxResultWithNote,
   inboxToolCallParams,
   inboxToolResultText,
-  inboxToolsWithoutBro,
+  inboxToolsWithStyle,
+  inboxWritingStyleOfConfigText,
   INBOX_HELD_POLL_FIELD,
+  INBOX_UNDELIVERABLE_POLL_FIELD,
   INBOX_OFF_POLL_FIELD,
   INBOX_OFF_TOOL_TEXT,
   inboxOffRefuses,
@@ -113,6 +116,7 @@ import {
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 import { privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
+import { HandoverLog, INBOX_HANDOVER_LOG, INBOX_HANDOVER_STUCK_MS, idleStepOf, RepeatedFailure, type InboxUndeliverable } from './inbox-handover-watch'
 
 /**
  * The first Claude Code whose published hooks-module API documents
@@ -624,6 +628,15 @@ export function transcriptForkedFromOf(output: string, sessionId: string): strin
   return id !== null && id !== sessionId ? id : null
 }
 
+/**
+ * A transcript read's cwd: the transcript's own folder (there, since its size was just read), never the session's
+ * working folder, which may have been removed (a deleted worktree) so the read could not start at all.
+ */
+export function transcriptCwdOf(path: string): { cwd?: string } {
+  const folder = path.replace(/[\\/][^\\/]*$/, '')
+  return folder && folder !== path ? { cwd: folder } : {}
+}
+
 /** Reads, once per session in this process, which session its transcript says it was branched from. */
 export class TranscriptForkedFrom {
   private settled: string[] | null = null
@@ -652,7 +665,7 @@ export class TranscriptForkedFrom {
       const size = await this.host.fileSize(path).catch(() => null)
       if (size === null || size === 0) continue
       const result = await this.host
-        .run(shellArgv('transcript-forked-from', TRANSCRIPT_FORKED_FROM_SCRIPT, 'sh', [path, String(TRANSCRIPT_FORKED_FROM_READ_BYTES)]), { timeoutMs: 5_000 })
+        .run(shellArgv('transcript-forked-from', TRANSCRIPT_FORKED_FROM_SCRIPT, 'sh', [path, String(TRANSCRIPT_FORKED_FROM_READ_BYTES)]), { ...transcriptCwdOf(path), timeoutMs: 5_000 })
         .catch(() => null)
       if (!result || result.exitCode !== 0) {
         this.failures += 1
@@ -1075,7 +1088,9 @@ export class TranscriptContinuedIn {
       ])
       // Never an empty stdin (a host may then leave the shell's own stdin open, and `cat` would wait on it): both
       // scripts skip a blank line.
-      const result = await this.host.run(argv, { stdin: transcriptScanInputOf(known) || '\n', timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS }).catch(() => null)
+      const result = await this.host
+        .run(argv, { cwd: folder, stdin: transcriptScanInputOf(known) || '\n', timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
+        .catch(() => null)
       if (result?.exitCode !== 0) {
         // Failed: what was known stands, and the look counts as one that found nothing new there.
         lookFailures.push(result ? `exit ${result.exitCode}` : 'stopped')
@@ -1142,7 +1157,7 @@ export class TranscriptContinuedIn {
         const appended = seen !== undefined && size > seen.size
         if (!appended && cached) continue
         const result = await this.host
-          .run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [path, appended ? `+${seen.size + 1}` : String(TRANSCRIPT_CONTINUED_IN_READ_BYTES)]), { timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
+          .run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [path, appended ? `+${seen.size + 1}` : String(TRANSCRIPT_CONTINUED_IN_READ_BYTES)]), { ...transcriptCwdOf(path), timeoutMs: TRANSCRIPT_CONTINUED_IN_TIMEOUT_MS })
           .catch(() => null)
         // Failed: read again at the next poll, from the same place.
         if (result?.exitCode !== 0) continue
@@ -1309,7 +1324,8 @@ export class TranscriptTitle {
     if (size < this.offset || size - this.offset > TRANSCRIPT_TITLE_FIRST_READ_BYTES) this.fresh = true
     const start = this.fresh ? Math.max(0, size - TRANSCRIPT_TITLE_FIRST_READ_BYTES) : this.offset
     const length = size - start
-    const result = await this.host.run(shellArgv('transcript-title', TRANSCRIPT_TITLE_SCRIPT, 'sh', [String(start + 1), path, String(length), this.sessionId]), { timeoutMs: 5_000 }).catch(() => null)
+    const argv = shellArgv('transcript-title', TRANSCRIPT_TITLE_SCRIPT, 'sh', [String(start + 1), path, String(length), this.sessionId])
+    const result = await this.host.run(argv, { ...transcriptCwdOf(path), timeoutMs: 5_000 }).catch(() => null)
     const found = result && result.exitCode === 0 ? transcriptTitleOf(result.stdout, this.sessionId, start, length) : null
     if (!found) return this.failed(size)
     const id = transcriptFileIdOf(result!.stdout)
@@ -1443,8 +1459,9 @@ async function within<T>(host: Host, ms: number, work: Promise<T>): Promise<T | 
  * once at session start. A running Inbox is asked (`tools/list`) and its
  * answer remembered; a stopped one is described by the list it last answered
  * with; with neither (this computer never ran the Inbox, or nothing was
- * remembered), the list bundled with the mod. The first call starts a stopped
- * Inbox (`plannotator inbox --background`).
+ * remembered), the list bundled with the mod; either carries the writing style
+ * config.json in `dataDir` says now (`inboxToolsWithStyle`). The first call
+ * starts a stopped Inbox (`plannotator inbox --background`).
  */
 export async function discoverInboxTools(host: Host, dataDir: string): Promise<InboxToolInfo[]> {
   const path = inboxRegistryPathOf(dataDir)
@@ -1457,8 +1474,10 @@ export async function discoverInboxTools(host: Host, dataDir: string): Promise<I
       return tools
     }
   }
-  const remembered = inboxToolsWithoutBro(parseInboxToolList(await host.storeGet(STORE_INBOX_TOOLS).catch(() => null)))
-  return remembered.length > 0 ? remembered : INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool }))
+  // Not served now: the writing style this computer's config.json says (on by default), whatever the list was kept with.
+  const remembered = parseInboxToolList(await host.storeGet(STORE_INBOX_TOOLS).catch(() => null))
+  const configText = await host.readFile(`${dataDir}/config.json`).catch(() => null)
+  return inboxToolsWithStyle(remembered.length > 0 ? remembered : INBOX_DEFAULT_TOOLS.map((tool) => ({ ...tool })), inboxWritingStyleOfConfigText(configText))
 }
 
 interface InboxLease {
@@ -1697,6 +1716,19 @@ export class InboxLink {
   private firesSeenAt: number | null = null
   /** When each reason a reply was not submitted was last logged (`notDelivering`). */
   private notDeliveringLogged = new Map<string, number>()
+  /** The hand-over awaiting `$.prompt.submit` (or Send now's row) now, watched by the tick (`watchHandover`). */
+  private handover: { id: string; since: number; seenAt: number; idleMs: number } | null = null
+  /** Each delivery's number: a delivery the tick gave up on (`watchHandover`) never clears a later one's `delivering`. */
+  private deliveryRun = 0
+  /**
+   * Hand-overs given up on whose submit may still land (id → when handed over): written `delivered` and acknowledged
+   * once if it does. The oldest is said on the poll (`handover_unsettled`) until the engine answers it.
+   */
+  private readonly stuckHandovers = new Map<string, number>()
+  /** The reply that keeps failing before its claim (`notDelivering`), said on the poll once past its bound. */
+  private readonly failing = new RepeatedFailure()
+  /** The always-on breadcrumbs (inbox-handover-watch.ts). */
+  private readonly breadcrumbs: HandoverLog
   /** Whether this process is the session's own (`InboxLinkOptions.owner`); null while that is not known yet. */
   private owns: boolean | null
   private ownerAskedSince: number | null = null
@@ -1710,6 +1742,7 @@ export class InboxLink {
     this.owns = options.owner ? null : true
     this.agent = options.agent ?? { host: INBOX_HOST, session: options.sessionId, name: INBOX_AGENT_NAME }
     this.dir = inboxSessionDirOf(options.dataDir, inboxSessionDirName(this.agent.session))
+    this.breadcrumbs = new HandoverLog(this.host, `${this.dir}/${INBOX_HANDOVER_LOG}`)
   }
 
   /** Who this session is in the Inbox: its sends, its polls and its Ask AI bridge name it. */
@@ -1826,9 +1859,18 @@ export class InboxLink {
   /** This session's inbox folder, owner-only, made once. */
   private async ensureDir(): Promise<boolean> {
     if (this.madeDir) return true
-    const made = await this.host.run(privateDirArgv(this.dir), { timeoutMs: 5_000 }).catch(() => null)
+    const made = await this.script(privateDirArgv(this.dir)).catch(() => null)
     this.madeDir = made?.exitCode === 0
     return this.madeDir
+  }
+
+  /**
+   * One of the link's own short scripts (the folder, a claim, a release), run in the data dir. Never in the
+   * session's working folder: the agent may have `cd`'d into a worktree or scratch folder that was removed since,
+   * and a process cannot start in a folder that is gone, so every claim would fail until the person typed.
+   */
+  private script(argv: readonly string[]): ReturnType<Host['run']> {
+    return this.host.run(argv, { cwd: this.options.dataDir, timeoutMs: 5_000 })
   }
 
   /**
@@ -2032,11 +2074,24 @@ export class InboxLink {
       for (const id of [...this.elsewhere.keys()]) await this.watchElsewhere(id, now)
     }
     for (const id of [...this.unacked]) await this.acknowledge(id)
+    await this.watchHandover(busy, now)
     if (!this.leader) return
     if (!this.polling && now >= this.retryAt) void this.poll()
     // Auto reload looks at the same idle state, outside any hook (this is a $.clock timer). Not awaited:
     // a queued /reload-plugins never holds the tick (it guards itself against a second look meanwhile).
     if (this.options.reload) void this.options.reload.tick().catch(() => undefined)
+    this.startDelivery()
+  }
+
+  /**
+   * Start delivering the oldest waiting reply when it may go now. Called by the tick and, the moment a held poll
+   * hands out a new reply, by `poll`, so a reply for a session already idle for a whole tick goes in at once, not at
+   * the next tick. The idle count is still the tick's alone: after a turn ends the session must be seen idle by two
+   * ticks (a prompt the person typed during the turn starts first), and a turn that started since the last tick
+   * stops it here (`isBusy`). `delivering` is set before anything is awaited, so the tick and a poll never both start one.
+   */
+  private startDelivery(): void {
+    if (this.disposed || !this.leader || this.delivering || this.heldForInput || this.inboxOff || this.pending.size === 0) return
     // Send now (the person pressed it in the Inbox): the waiting replies go in without waiting for two
     // idle ticks, oldest first (an urgent reply never overtakes an older one), but only when there is a
     // turn they may go into or the session is idle: never into this session's own Ask question.
@@ -2044,12 +2099,38 @@ export class InboxLink {
       this.idleTicks < 2 &&
       [...this.pending.values()].some((command) => command.now === true && !this.noSteer.has(command.id)) &&
       (this.steerableTurn() !== null || !this.options.isBusy())
-    if (!this.delivering && !this.heldForInput && !this.inboxOff && this.pending.size > 0 && (this.idleTicks >= 2 || urgent)) {
-      this.delivering = true
-      void this.deliverNext(urgent).finally(() => {
-        this.delivering = false
-      })
-    }
+    if (!urgent && (this.idleTicks < 2 || this.options.isBusy())) return
+    this.delivering = true
+    const run = ++this.deliveryRun
+    void this.deliverNext(urgent).finally(() => {
+      if (this.deliveryRun === run) this.delivering = false
+    })
+  }
+
+  /**
+   * A hand-over still unsettled after INBOX_HANDOVER_STUCK_MS of idle (inbox-handover-watch.ts): the next reply may
+   * go, and the poll says why this one has not landed (`handover_unsettled`). Its claim stays live (`alive` renewed,
+   * never `reported`): the submit may still land, so the Inbox must not offer it to another session. Never
+   * submitted again here (a pending submit cannot be withdrawn); `deliverNext` settles it once the engine answers.
+   */
+  private async watchHandover(busy: boolean, now: number): Promise<void> {
+    const handover = this.handover
+    if (!handover) return
+    // Idle time counted tick by tick, each step bounded: a sleep or a clock jump is never a minute of idle.
+    const step = idleStepOf(now - handover.seenAt)
+    handover.seenAt = now
+    handover.idleMs = busy ? 0 : handover.idleMs + step
+    if (handover.idleMs < INBOX_HANDOVER_STUCK_MS) return
+    this.handover = null
+    this.stuckHandovers.set(handover.id, handover.since)
+    if (this.submitting === handover.id) this.submitting = null
+    // Not settled: it stays in `held`, so its `alive` is renewed while this process can still deliver it.
+    this.pending.delete(handover.id)
+    this.settled.add(handover.id)
+    this.deliveryRun += 1
+    this.delivering = false
+    this.host.debug(`inbox: ${handover.id} was handed to Claude Code ${now - handover.since} ms ago and not taken yet; the next reply may go`)
+    void this.breadcrumbs.write('handover_stuck', { id: handover.id, session: this.agent.session, waited_ms: now - handover.since })
   }
 
   private steerableTurn(): string | null {
@@ -2133,7 +2214,12 @@ export class InboxLink {
     const lease = parseLease(await this.host.readFile(this.leasePath).catch(() => ''))
     const foreign = !!lease?.owner && lease.owner !== this.options.instanceId && Math.abs(now - lease.at) < INBOX_LEASE_STALE_MS
     if (foreign && lease && lease.touchedAt >= this.touchedAt) {
-      if (this.leader) this.host.debug('inbox: another Claude Code process on this session delivers replies now')
+      if (this.leader) {
+        // Stands down: from the next tick it neither polls nor delivers (the lease holder does), and says so once.
+        this.host.debug('inbox: another Claude Code process on this session delivers replies now')
+        void this.breadcrumbs.write('lease_lost', { session: this.agent.session, holder: lease.owner ?? '', me: this.options.instanceId })
+        this.failing.clear()
+      }
       this.leader = false
       return false
     }
@@ -2227,6 +2313,9 @@ export class InboxLink {
       ...((await this.sendNowNow()) ? { [INBOX_SEND_NOW_POLL_FIELD]: true } : {}),
       // Claude Code refused a reply and holds them all until the person types there: the window says "Stopped".
       ...(this.heldForInput ? { [INBOX_HELD_POLL_FIELD]: true } : {}),
+      // The reply it is to deliver next keeps failing before it is claimed (inbox-handover-watch.ts): said, with why.
+      // Or a reply handed to Claude Code that has not landed after a minute of idle (`watchHandover`).
+      ...this.undeliverableField(),
       [INBOX_OFF_POLL_FIELD]: this.inboxOff,
       // A prompt up in its terminal (the kind only): said again on every poll while it lasts.
       ...inboxBlockedField(this.lastBlocked, this.blockedAt ?? undefined),
@@ -2288,6 +2377,7 @@ export class InboxLink {
 
   private async poll(): Promise<void> {
     this.polling = true
+    let arrived = false
     try {
       const commands = await this.pendingNow(INBOX_POLL_WAIT_MS)
       if (this.disposed) return
@@ -2309,16 +2399,28 @@ export class InboxLink {
       for (const id of [...this.settled]) if (!(await this.host.exists(this.claimDir(id)))) this.settled.delete(id)
       for (const command of commands) {
         if (this.settled.has(command.id) || this.elsewhere.has(command.id)) continue
+        // Handed to Claude Code and not answered yet: never submitted again, even if a poll left it out meanwhile.
+        if (this.stuckHandovers.has(command.id) || this.held.has(command.id)) continue
         const known = this.pending.get(command.id)
         // A later poll carries `now` once the person pressed Send now: the newest command wins.
         if (known && known.now === command.now) continue
         // The session this link polls as (#4208: which of a conversation's ids was handed it).
         this.host.debug(`inbox: ${command.type} ${command.id} for this session (${this.agent.session})${command.now ? ' (send now)' : ''}`)
         this.pending.set(command.id, command)
+        arrived = true
       }
     } finally {
       this.polling = false
     }
+    // A new reply (or Send now on a waiting one): handed over now when it may go, not at the next tick.
+    if (arrived) this.startDelivery()
+  }
+
+  private undeliverableField(): { [INBOX_UNDELIVERABLE_POLL_FIELD]?: InboxUndeliverable } {
+    const failing = this.failing.current()
+    if (failing) return { [INBOX_UNDELIVERABLE_POLL_FIELD]: failing }
+    const stuck = this.stuckHandovers.entries().next().value as [string, number] | undefined
+    return stuck ? { [INBOX_UNDELIVERABLE_POLL_FIELD]: { id: stuck[0], reason: 'handover_unsettled', since: stuck[1] } } : {}
   }
 
   private settle(id: string): void {
@@ -2370,13 +2472,23 @@ export class InboxLink {
     if (this.disposed) return this.notDelivering(command.id, 'disposed', 'this link was disposed')
     if (!(await this.holdLease(await this.host.now()))) return this.notDelivering(command.id, 'lease_lost', 'another process on this session holds the lease')
     const dir = this.claimDir(command.id)
-    const claim = await this.host.run(inboxClaimArgv(dir, this.options.instanceId), { timeoutMs: 5_000 }).catch(() => null)
+    let refused = ''
+    const claim = await this.script(inboxClaimArgv(dir, this.options.instanceId)).catch((error: unknown) => {
+      // The engine's own words (a guard's refusal, a timeout), never the reply's: kept for the breadcrumb.
+      refused = error instanceof Error ? error.message : String(error)
+      return null
+    })
     if (claim?.exitCode === INBOX_CLAIM_EXIT.lost) {
+      this.failing.clear(command.id)
       this.pending.delete(command.id)
       this.elsewhere.set(command.id, { command, since: await this.host.now() })
       return this.notDelivering(command.id, 'claim_lost', 'another process claimed it')
     }
-    if (claim?.exitCode !== INBOX_CLAIM_EXIT.won) return this.notDelivering(command.id, 'claim_failed', `the claim failed (exit ${claim?.exitCode ?? 'none'})`)
+    if (claim?.exitCode !== INBOX_CLAIM_EXIT.won) {
+      const detail = claim ? `exit ${claim.exitCode}${claim.stderr ? `: ${claim.stderr.trim().slice(0, 120)}` : ''}` : `no answer${refused ? `: ${refused.slice(0, 160)}` : ''}`
+      return this.notDelivering(command.id, 'claim_failed', `the claim failed (${detail})`)
+    }
+    this.failing.clear(command.id)
     this.submitting = command.id
     this.held.add(command.id)
     await this.host.writeFile(`${dir}/alive`, String(await this.host.now())).catch(() => undefined)
@@ -2397,6 +2509,15 @@ export class InboxLink {
       return this.notDelivering(command.id, 'busy_at_claim', 'a turn runs; the claim is given back')
     }
     this.host.debug(`inbox: delivering ${command.type} ${command.id}${turn ? ` into the running turn ${turn}` : ''}`)
+    // Watched by the tick from here until the engine answers (`watchHandover`).
+    const since = await this.host.now()
+    this.handover = { id: command.id, since, seenAt: since, idleMs: 0 }
+    // After the engine answered: this hand-over is no longer watched, and `submitting` is cleared only while it is still this one's.
+    const answered = (): boolean => {
+      if (this.handover?.id === command.id) this.handover = null
+      if (this.submitting === command.id) this.submitting = null
+      return this.stuckHandovers.delete(command.id)
+    }
     try {
       if (turn) {
         // Send now while Claude works: a user row in the running turn, read at its next model request.
@@ -2406,7 +2527,7 @@ export class InboxLink {
           // Refused: nothing entered, so the claim is given back and it is delivered when the session is idle
           // (here or in the process the person moves to), the window reads it as queued again, and Send now
           // is no longer offered here.
-          this.submitting = null
+          answered()
           await this.release(command.id)
           this.noSteer.add(command.id)
           this.steerRefused = true
@@ -2428,7 +2549,8 @@ export class InboxLink {
       await reminder?.entered().catch(() => undefined)
       await owed?.entered().catch(() => undefined)
     } catch (error) {
-      this.submitting = null
+      const late = answered()
+      if (late) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: error instanceof PromptDropped ? 'dropped' : 'failed' })
       if (error instanceof PromptDropped) {
         // Claude Code refused the turn (the person stopped the session and has not typed since): nothing went
         // in, so the claim is given back and the reply stays pending, to go in at the idle after their input.
@@ -2445,7 +2567,8 @@ export class InboxLink {
       )
       return
     }
-    this.submitting = null
+    // Landed after the tick gave up on it: it went in once, and is recorded as delivered once, as on time.
+    if (answered()) void this.breadcrumbs.write('handover_answered_late', { id: command.id, outcome: 'taken' })
     await this.host.writeFile(`${dir}/delivered`, String(await this.host.now())).catch(() => undefined)
     this.settle(command.id)
     this.unacked.add(command.id)
@@ -2469,7 +2592,7 @@ export class InboxLink {
       const command = fresh?.find((candidate) => !this.settled.has(candidate.id) && !this.elsewhere.has(candidate.id))
       if (!command || this.disposed || !(await this.holdLease(await this.host.now()))) return null
       const dir = this.claimDir(command.id)
-      const claim = await this.host.run(inboxClaimArgv(dir, this.options.instanceId), { timeoutMs: 5_000 }).catch(() => null)
+      const claim = await this.script(inboxClaimArgv(dir, this.options.instanceId)).catch(() => null)
       if (claim?.exitCode === INBOX_CLAIM_EXIT.lost) {
         this.pending.delete(command.id)
         this.elsewhere.set(command.id, { command, since: await this.host.now() })
@@ -2511,6 +2634,13 @@ export class InboxLink {
   /** One debug line for a reply not submitted now, at most once a minute per reason. */
   private async notDelivering(id: string, reason: string, why: string): Promise<void> {
     const now = await this.host.now()
+    // The same reply failing before its claim, tick after tick: past the bound the poll says so, and the
+    // breadcrumbs have one line with the reason, whatever PLANNOTATOR_MOD_DEBUG says.
+    if (reason === 'not_listed') this.failing.clear(id)
+    else if (this.failing.note(id, reason, now)) {
+      const since = this.failing.current()?.since ?? now
+      void this.breadcrumbs.write('not_claimed', { id, session: this.agent.session, reason, for_ms: now - since, why })
+    }
     const last = this.notDeliveringLogged.get(reason)
     if (last !== undefined && now - last < NOT_DELIVERING_LOG_EVERY_MS) return
     this.notDeliveringLogged.set(reason, now)
@@ -2521,7 +2651,7 @@ export class InboxLink {
   private async release(id: string): Promise<void> {
     this.held.delete(id)
     await this.aliveRefresh
-    await this.host.run(inboxReleaseArgv(this.claimDir(id), this.options.instanceId), { timeoutMs: 5_000 }).catch(() => null)
+    await this.script(inboxReleaseArgv(this.claimDir(id), this.options.instanceId)).catch(() => null)
   }
 
   /** Tell the Inbox a reply was delivered (retried every tick until it answers). */

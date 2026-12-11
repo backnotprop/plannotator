@@ -1,18 +1,6 @@
-export type ReviewSearchSide = 'addition' | 'deletion' | 'context';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 
-const DIFF_METADATA_PREFIXES = [
-  'diff ',
-  'index ',
-  '--- ',
-  '+++ ',
-  'new file mode ',
-  'deleted file mode ',
-  'similarity index ',
-  'rename from ',
-  'rename to ',
-  'old mode ',
-  'new mode ',
-] as const;
+export type ReviewSearchSide = 'addition' | 'deletion' | 'context';
 
 const SNIPPET_CONTEXT = 28;
 
@@ -51,34 +39,40 @@ export interface SearchableLine {
   normalizedText: string;
 }
 
-function isDiffMetadataLine(line: string): boolean {
-  return DIFF_METADATA_PREFIXES.some(prefix => line.startsWith(prefix));
-}
-
 function buildSearchableLinesForPatch(file: ReviewSearchableDiffFile): SearchableLine[] {
-  const lines = file.patch.split('\n');
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  const lines = withBlankContextPrefixes(file.patch).split('\n');
   const searchableLines: SearchableLine[] = [];
 
   let oldLine = 0;
   let newLine = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
 
   for (const line of lines) {
-    const hunkMatch = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    const hunkMatch = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
     if (hunkMatch) {
       oldLine = parseInt(hunkMatch[1], 10) - 1;
-      newLine = parseInt(hunkMatch[2], 10) - 1;
+      oldLeft = Number(hunkMatch[2] ?? '1');
+      newLine = parseInt(hunkMatch[3], 10) - 1;
+      newLeft = Number(hunkMatch[4] ?? '1');
       continue;
     }
 
-    if (isDiffMetadataLine(line)) {
+    if (line.startsWith('diff ')) {
+      oldLeft = newLeft = 0;
       continue;
     }
+    // A format-patch signature can look like a deletion after the last hunk.
+    if (oldLeft === 0 && newLeft === 0) continue;
 
     const prefix = line[0];
     const text = line.slice(1);
-    if (prefix === ' ') {
+    if (prefix === ' ' && oldLeft > 0 && newLeft > 0) {
       oldLine += 1;
       newLine += 1;
+      oldLeft -= 1;
+      newLeft -= 1;
       searchableLines.push({
         filePath: file.path,
         side: 'context',
@@ -90,8 +84,9 @@ function buildSearchableLinesForPatch(file: ReviewSearchableDiffFile): Searchabl
       continue;
     }
 
-    if (prefix === '-') {
+    if (prefix === '-' && oldLeft > 0) {
       oldLine += 1;
+      oldLeft -= 1;
       searchableLines.push({
         filePath: file.path,
         side: 'deletion',
@@ -102,8 +97,9 @@ function buildSearchableLinesForPatch(file: ReviewSearchableDiffFile): Searchabl
       continue;
     }
 
-    if (prefix === '+') {
+    if (prefix === '+' && newLeft > 0) {
       newLine += 1;
+      newLeft -= 1;
       searchableLines.push({
         filePath: file.path,
         side: 'addition',

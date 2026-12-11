@@ -381,7 +381,7 @@ test.if(hasDom)('New card on a Board filtered to an initiative starts in it, and
 test.if(hasDom)('the opened card sets its initiative, and takes it out', async () => {
   scriptFetch();
   const changed: (InboxCardWire | undefined)[] = [];
-  draw({ openCard: 'web_look', onChanged: (card) => changed.push(card) });
+  draw({ openCard: 'web_look', onChanged: (card) => void (!card || 'id' in card ? changed.push(card) : changed.push(...card)) });
   await settle();
   const trigger = $('[data-card-panel="web_look"] [data-card-initiative]')!;
   expect(trigger.getAttribute('data-card-initiative')).toBe('none');

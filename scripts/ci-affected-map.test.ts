@@ -40,7 +40,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
   CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SITE_GUARDS, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
-  knownKind, lastPassedSha, listsCheckout, nativeAppFile, pathReasons, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
+  HEAVY_ONLY_GATES, LIGHT_DIRECT_LANES, LIGHT_MAX_LANES, LIGHT_OWN_LANES, browserNote, lightSeed, knownKind, lastPassedSha, lightFixed, lightPlan, lightRun, lightSmoke, listsCheckout, ownTests, scannerTests, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
   type Change, type Graph, type Node, type PathRead, type RepoApi,
 } from './ci-affected';
 import { HEAVY_LANES, domList, laneNames } from './ci-test-lane';
@@ -81,9 +81,12 @@ describe('every job', () => {
           expect(cond, id).toBe('');
         } else if (kind === 'code') {
           expect(cond, id).toBe("${{ !cancelled() && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}");
+        } else if (kind === 'heavy') {
+          // A heavy run only (heavy.yml's call, or a manual run that is not a preview); never a PR or a push.
+          expect(cond, id).toContain("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed)");
         } else if (kind === 'site') {
-          // Only a plan that said `site`: a failed plan has no mode, and runs Checks and every lane instead.
-          expect(cond, id).toBe("${{ !cancelled() && needs.plan.outputs.mode == 'site' }}");
+          // A plan that said `site` (a failed plan has no mode, and runs Checks and every lane instead), or a heavy run.
+          expect(cond, id).toBe("${{ !cancelled() && (needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}");
         } else if (kind === 'lanes') {
           expect(cond, id).toBe(`\${{ !cancelled() && needs.plan.outputs.${id}_lanes != '[]' }}`);
         } else if (kind === 'paths') {
@@ -122,7 +125,8 @@ describe('every job', () => {
 
   test("test.yml's step gates read the plan the same way, and every test.yml gate is read", () => {
     const text = readFileSync(join(WF_DIR, 'test.yml'), 'utf8');
-    for (const g of GATES['test.yml']!) expect(text, g.key).toContain(`needs.plan.outputs.${g.key} != 'false'`);
+    // The heavy-only jobs (OpenCode 2, the Claude Code mod) read the tier, not their gate.
+    for (const g of GATES['test.yml']!) if (!HEAVY_ONLY_GATES.includes(g.key)) expect(text, g.key).toContain(`needs.plan.outputs.${g.key} != 'false'`);
     const checks = workflow('test.yml').jobs.checks!;
     for (const step of checks.steps ?? []) if (step.if?.includes('needs.plan')) expect(step.if, step.name).toMatch(/^needs\.plan\.outputs\.\w+ != 'false'$/);
   });
@@ -171,18 +175,16 @@ describe('rules', () => {
   test('every rule glob matches a tracked file', () => {
     const globs = new Set([
       ...RUN_ALL.map((r) => r.glob), ...HEAVY_FAIL_SAFE, ...Object.values(GATES).flat().flatMap(gatePaths),
-      ...['release.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'relay.yml', 'mobile-ios.yml'].flatMap((f) => workflow(f).on.pull_request?.paths ?? []),
+      ...['release.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'relay.yml'].flatMap((f) => workflow(f).on.pull_request?.paths ?? []),
     ]);
     const dead = [...globs].filter((g) => !tracked.some((f) => new Bun.Glob(g).match(f)));
-    // The picker is in the tree once this lands; until then the guard runs from a branch. The app contract's
-    // generated Swift arrives with the contract kit (docs/agent-guides/mobile.md); mobile-ios.yml names it already.
-    expect(dead.filter((g) => g !== 'scripts/ci-affected.ts' && g !== 'apps/mobile/contract/generated/swift/**')).toEqual([]);
+    // The picker is in the tree once this lands; until then the guard runs from a branch.
+    expect(dead.filter((g) => g !== 'scripts/ci-affected.ts')).toEqual([]);
   });
 
   test('every tracked top-level entry and every tracked file kind is known to the picker', () => {
     expect([...new Set(tracked.map((f) => f.split('/')[0]!))].filter((t) => !KNOWN_TOP.includes(t))).toEqual([]);
-    // The native app's files are left out of every plan instead (nativeAppFile).
-    expect(tracked.filter((f) => !knownKind(f) && !nativeAppFile(f))).toEqual([]);
+    expect(tracked.filter((f) => !knownKind(f))).toEqual([]);
   });
 
   test('the test-file gates name files the workflow runs', () => {
@@ -417,44 +419,10 @@ describe('a website-only change', () => {
   });
 });
 
-describe('the native app (apps/mobile)', () => {
-  const lanesOf = (p: ReturnType<typeof plan>) => ({ mode: p.mode, tests: p.tests, unit: p.unit, dom: p.dom, gates: p.gates, semgrep: p.semgrep });
-
-  test('a PR that changes only the app\'s Swift, Xcode or Gradle files plans no lane, no Checks and no gated job', () => {
-    for (const paths of [['apps/mobile/ios/App.swift'], ['apps/mobile/ios/Inbox.xcodeproj/project.pbxproj', 'apps/mobile/ios/App/Assets.xcassets/AppIcon.appiconset/Contents.json', 'apps/mobile/android/app/build.gradle.kts', 'apps/mobile/android/app/src/main/res/values/strings.xml']]) {
-      // docsOnly false: the picker decides this alone, whatever scripts/ci-docs-only.sh says.
-      const p = run(paths.map((f) => ch(f, 'A')));
-      expect(p.mode, paths[0]).toBe('docs');
-      expect(p.tests).toEqual([]);
-      expect([...p.unit.lanes, ...p.dom.lanes]).toEqual([]);
-      expect(p.gates.some((d) => d.run)).toBe(false);
-      expect(pathReasons(paths.map((f) => ch(f))), 'the other workflows\' gates').toEqual([]);
-    }
-    expect(Object.values(Object.fromEntries(decideGates('security.yml', 'subset', [], [ch('apps/mobile/ios/App.swift')]).map((d) => [d.key, d.run])))).toEqual([false, false]);
-    expect(semgrepPlan('subset', [ch('apps/mobile/ios/App.swift'), ch('apps/mobile/ios/ci.sh')]), 'Semgrep still scans its shell').toMatchObject({ mode: 'files', files: ['apps/mobile/ios/ci.sh'] });
-  });
-
-  test('the app\'s files add nothing to an ordinary change, and its code files keep the ordinary rules', () => {
-    expect(lanesOf(run([ch('packages/a/src.ts'), ch('apps/mobile/ios/App.swift')]))).toEqual(lanesOf(run([ch('packages/a/src.ts')])));
-    // The app's own ignore file (Swift's and Xcode's build output) is one of the native kinds; one anywhere else is not.
-    for (const f of ['apps/mobile/ios/App/.gitignore', 'apps/mobile/ios/InboxCore/.gitignore']) expect(nativeAppFile(f), f).toBe(true);
-    for (const f of ['.gitignore', 'apps/mobile/.gitignore', 'apps/mobile/contract/.gitignore', 'apps/mobile/ios/x.gitignore.ts']) expect(nativeAppFile(f), f).toBe(false);
-    for (const f of ['apps/mobile/ios/tool.ts', 'apps/mobile/ios/x.test.ts', 'apps/mobile/ios/package.json', 'apps/mobile/ios/ci.sh', 'apps/mobile/ios/tsconfig.json', 'apps/mobile/ios/bunfig.toml', 'apps/mobile/ios/tool.py', 'apps/mobile/ios/x.yml', 'apps/mobile/ios/InboxCore/Package.resolved', 'apps/mobile/android/build.sh', 'apps/mobile/android/x.json']) {
-      expect(nativeAppFile(f), f).toBe(false);
-    }
-  });
-
-  test('a file of another kind under the app keeps the ordinary rules: skipping is the risky direction', () => {
-    expect(run([ch('apps/mobile/ios/x.sh', 'A')]).mode, 'a shell script alone').not.toBe('docs');
-    expect(run([ch('apps/mobile/ios/App.swift', 'A')]).mode, 'a Swift file alone').toBe('docs');
-    expect(run([ch('apps/mobile/ios/tsconfig.json')]).mode, 'a tsconfig under ios/').toBe(run([ch('packages/x/tsconfig.json')]).mode);
-    expect(run([ch('apps/mobile/ios/InboxCore/Package.resolved')]).mode, 'a Swift lockfile: data, not skipped and not everything').toBe('subset');
-    expect(run([ch('apps/mobile/other/Thing.swift')]).mode, 'Swift outside ios/ and the contract').toBe('all');
-  });
-
-  test('a contract file reaches only the tests that name it; generated Swift and the contract number are data', () => {
+describe('the phone contract (apps/mobile/contract)', () => {
+  test('a contract file reaches only the tests that name it; the contract number is data', () => {
     const g = graph();
-    const data = ['apps/mobile/contract/vectors/x.json', 'apps/mobile/contract/generated/swift/Wire.swift', 'apps/mobile/contract/VERSION'];
+    const data = ['apps/mobile/contract/vectors/x.json', 'apps/mobile/contract/VERSION'];
     g.graph['tests/mobile-x.test.ts'] = N([], { refs: data });
     g.files.push('tests/mobile-x.test.ts', ...data);
     for (const f of data) {
@@ -464,50 +432,17 @@ describe('the native app (apps/mobile)', () => {
     }
   });
 
-  test('no Bun code reads the app\'s ios/ or android/ files, so dropping them from a plan skips no test', () => {
-    const r = Bun.spawnSync(['git', 'grep', '-l', '-E', 'apps/mobile/(ios|android)', '--', '*.ts', '*.tsx', '*.js', '*.mjs', '*.cjs', ':!scripts/ci-affected*', ':!scripts/ci-docs-only*'], { cwd: repoRoot });
-    expect(r.stdout.toString().split('\n').filter(Boolean)).toEqual([]);
-  });
-
-  test('mobile-ios.yml stays apart: its own paths, a group per job, a pinned macOS, and no other workflow builds the app', () => {
-    const wf = workflow('mobile-ios.yml') as Workflow & { concurrency?: unknown; on: Record<string, { paths?: string[]; branches?: string[] } | null> };
-    const paths = ['apps/mobile/ios/**', 'apps/mobile/contract/generated/swift/**', '.github/workflows/mobile-ios.yml'];
-    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths });
-    expect(wf.on.push).toEqual({ branches: ['main'], paths });
-    // No workflow-wide group: a pull request's run (its job skipped or not) never cancels the nightly.
-    expect(wf.concurrency).toBeUndefined();
-    const jobs = wf.jobs as Record<string, Job & { 'timeout-minutes'?: number; concurrency?: unknown }>;
-    expect(jobs.ios!.concurrency, 'a push cancels only its own branch\'s older run').toEqual({ group: 'mobile-ios-${{ github.ref }}', 'cancel-in-progress': true });
-    expect(jobs['ios-nightly']!.concurrency, 'the nightly never cancels and is never cancelled').toEqual({ group: 'mobile-ios-nightly', 'cancel-in-progress': false });
-    expect(Object.values(jobs).map((j) => j['runs-on'])).toEqual(['macos-15', 'macos-15']);
-    expect(jobs.ios!['timeout-minutes']).toBe(20);
-    expect(jobs['ios-nightly']!['timeout-minutes']).toBe(60);
-    expect(jobs.ios!.if).toContain("vars.MOBILE_CI != 'nightly'");
-    for (const file of files.filter((f) => f !== 'mobile-ios.yml')) {
-      const text = readFileSync(join(WF_DIR, file), 'utf8');
-      // mobile-contract.yml checks the contract's files and builds nothing.
-      if (file !== 'mobile-contract.yml') expect(text, file).not.toContain('apps/mobile');
-      expect(text, file).not.toMatch(/xcodebuild|swift (build|test)/);
-    }
-  });
-
-  test("the contract check runs only in mobile-contract.yml, and the ledger's clock in no workflow and no `bun test`", () => {
-    // An old ledger row must never turn any CI run red: the clock is a script run by hand (bun test runs only
-    // *.test.ts), no workflow runs it, and no test file reads the ledger's dates.
+  test('the contract check runs only in mobile-contract.yml, on ubuntu, for the contract and its scripts', () => {
     const runners = (script: string) => files.flatMap((file) =>
       Object.entries(workflow(file).jobs).flatMap(([id, job]) => ((job.steps ?? []).some((s) => s.run?.includes(script)) ? [`${file} ${id}`] : [])),
     );
-    expect(runners('parity-debts')).toEqual([]);
     expect(runners('scripts/mobile/check.ts')).toEqual(['mobile-contract.yml contract']);
     const wf = workflow('mobile-contract.yml') as Workflow & { on: Record<string, { paths?: string[]; branches?: string[] } | null> };
     expect(Object.values(wf.jobs).map((j) => j['runs-on'])).toEqual(['ubuntu-24.04']);
-    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
-    const testFiles = tracked.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$|_(test|spec)\.[cm]?[jt]sx?$/.test(f));
-    expect(testFiles.filter((f) => f.includes('debts'))).toEqual(['tests/mobile-parity-debts.test.ts']);
-    expect(readFileSync(join(repoRoot, 'tests/mobile-parity-debts.test.ts'), 'utf8')).not.toContain('ledger.json');
+    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'packages/core/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
   });
 
-  test('an Inbox pull request starts no mobile job, and a ledger row starts no macOS build', () => {
+  test('an Inbox pull request starts no mobile job', () => {
     const started = (changed: string[], pick: (file: string, job: Job) => boolean) => files.flatMap((file) => {
       const wf = workflow(file);
       const pr = wf.on.pull_request;
@@ -525,8 +460,6 @@ describe('the native app (apps/mobile)', () => {
       Object.entries(workflow(file).jobs).flatMap(([id, job]) => (job.steps ?? []).filter((st) => st.run?.includes('scripts/mobile/')).map(() => `${file} ${id}`)),
     );
     expect(runsMobile, 'a workflow other than mobile-*.yml running scripts/mobile/').toEqual([]);
-    const macos = (_: string, job: Job) => String(job['runs-on'] ?? '').includes('macos');
-    expect(started(['apps/mobile/contract/parity/ledger.json', 'apps/mobile/contract/parity/surface.json', ...inbox], macos), 'a ledger row').toEqual([]);
   });
 });
 
@@ -534,14 +467,12 @@ describe('the Inbox\'s tests and the mobile contract', () => {
   /**
    * The only scripts/mobile/ modules a test may import, each with why. Each imports nothing but node: builtins and
    * the others here, so no Inbox change can break a test through it. Everything else there (the generators, door.ts,
-   * schema.ts, words.ts, ledger.ts, rules.ts, check.ts) reads the live product against tables only the mobile scripts
+   * schema.ts, words.ts, rules.ts, check.ts) reads the live product against tables only the mobile scripts
    * keep: that is scripts/mobile/check.ts's, in the mobile-contract workflow.
    */
   const ALLOWED: Record<string, string> = {
     'scripts/mobile/lib.ts': "paths, JSON text and emit, which a test runs on a temp folder",
     'scripts/mobile/tokens.ts': 'the color conversions, on fixed values (its CSS read is buildTokens, which a test never calls)',
-    'scripts/mobile/parity.ts': 'the ledger rules, on fixed ledgers',
-    'scripts/mobile/parity-debts.ts': 'the clock, on fixed dates',
     'scripts/mobile/flows.ts': 'the list of flow files: tests/mobile-flows.test.ts checks their citation form, and only a mobile pull request edits a flow',
   };
   /** What a test that imports one of them must not call: a generator or builder, a contract path, a read of the checkout, a check of committed files. */
@@ -557,6 +488,17 @@ describe('the Inbox\'s tests and the mobile contract', () => {
     return [['', '.ts', '.tsx', '/index.ts'].map((x) => base + x).find((c) => trackedSet.has(c)) ?? base];
   });
   const testFiles = tracked.filter((f) => /\.test\.[cm]?[jt]sx?$/.test(f));
+  /** Where the generated contract lives: the phone's own folder, and the shared files the phone installs from @plannotator/core. */
+  const CONTRACT_DIRS = ['apps/mobile/contract/', 'packages/core/contract/'];
+  /** A test names a contract file by its repository path, or, inside the folder that holds `contract/`, by a relative one (`contract/door.json`, `./contract/…`, `../contract/…`). */
+  const namesContract = (f: string, src: string) => CONTRACT_DIRS.some((dir) => src.includes(dir) || (f.startsWith(dir.slice(0, -'contract/'.length)) && /['"`](?:\.{1,2}\/)*contract\//.test(src)));
+  /**
+   * The tests allowed to read a contract file, each with why. A reader here must only check that a file loads and
+   * holds one top-level key, never its generated contents, so a wire change that regenerates the contract cannot fail it.
+   */
+  const CONTRACT_READERS: Record<string, string> = {
+    'packages/core/phone-client-imports.test.ts': "resolves the phone's data paths through @plannotator/core's exports map and checks each loads as JSON with one key",
+  };
 
   test('a test imports from scripts/mobile/ only the modules that read nothing of the product, and reads no contract file', () => {
     const reaching = testFiles.flatMap((f) => importsOf(f).filter((i) => i.startsWith('scripts/mobile/') && !(i in ALLOWED)).map((i) => `${f} imports ${i}`));
@@ -568,14 +510,22 @@ describe('the Inbox\'s tests and the mobile contract', () => {
     expect(users.filter((f) => LIVE.test(code(f))), 'a test calling a generator or reading a contract file through the allowed modules').toEqual([]);
     // The picker's own tests name contract paths as changes to plan, never read them.
     const picker = (f: string) => /^scripts\/ci-[\w-]+\.test\.ts$/.test(f);
-    expect(testFiles.filter((f) => !picker(f) && code(f).includes('apps/mobile/contract/')), 'a test naming a contract file').toEqual([]);
+    expect(testFiles.filter((f) => !picker(f) && !(f in CONTRACT_READERS) && namesContract(f, code(f))), 'a test naming a contract file').toEqual([]);
+    for (const f of Object.keys(CONTRACT_READERS)) expect(namesContract(f, code(f)), `${f} is listed as a contract reader but names no contract file`).toBe(true);
   });
 
   test('the guard sees what it guards: a forbidden import, a generator call and a check of committed files', () => {
     expect(LIVE.test("expect(emit(generateDoor(), true)).toEqual([])")).toBe(true);
     expect(LIVE.test("emit(outputs, true, dir)")).toBe(false);
     expect(LIVE.test("readRepoText(OUT.schema)")).toBe(true);
-    expect(importsOf('tests/mobile-parity.test.ts')).toContain('scripts/mobile/parity.ts');
+    expect(importsOf('tests/mobile-vectors.test.ts')).toContain('scripts/mobile/lib.ts');
+    // A contract file named from anywhere by its repository path, or from inside its own package by a relative one.
+    expect(namesContract('tests/x.test.ts', "readFileSync('packages/core/contract/door.json')")).toBe(true);
+    expect(namesContract('tests/x.test.ts', "readFileSync('apps/mobile/contract/VERSION')")).toBe(true);
+    expect(namesContract('packages/core/x.test.ts', 'import door from "./contract/door.json";')).toBe(true);
+    expect(namesContract('packages/core/sub/x.test.ts', "readFileSync(new URL('../contract/words.json', import.meta.url))")).toBe(true);
+    expect(namesContract('apps/mobile/x.test.ts', "readFileSync('contract/tokens.json')")).toBe(true);
+    expect(namesContract('packages/ui/x.test.ts', "const s = 'contract/door.json';")).toBe(false);
   });
 });
 
@@ -683,10 +633,10 @@ describe('a push to main', () => {
   });
 
   test('only the marketing site, the docs and root Markdown are light; product code, skills, workflows and manifests are not', () => {
-    for (const f of ['apps/marketing/src/styles/spaces/page.css', 'apps/marketing/src/pages/index.astro', 'apps/marketing/public/assets/x.png', 'docs/agent-guides/inbox.md', 'adr/0001-x.md', 'README.md', 'AGENTS.md', 'LICENSE-MIT', '.github/assets/shot.png', 'apps/mobile/ios/App.swift']) {
+    for (const f of ['apps/marketing/src/styles/spaces/page.css', 'apps/marketing/src/pages/index.astro', 'apps/marketing/public/assets/x.png', 'docs/agent-guides/inbox.md', 'adr/0001-x.md', 'README.md', 'AGENTS.md', 'LICENSE-MIT', '.github/assets/shot.png']) {
       expect(pushLight(f), f).toBe(true);
     }
-    for (const f of ['packages/server/inbox.ts', 'apps/hook/server/index.ts', 'apps/skills/core/plannotator/SKILL.md', 'apps/opencode-plugin/commands/plannotator-review.md', 'packages/ui/README.md', '.github/workflows/test.yml', 'bun.lock', 'package.json', 'scripts/ci-affected.ts', 'apps/portal/index.html', 'apps/mobile/ios/ci.sh']) {
+    for (const f of ['packages/server/inbox.ts', 'apps/hook/server/index.ts', 'apps/skills/core/plannotator/SKILL.md', 'apps/opencode-plugin/commands/plannotator-review.md', 'packages/ui/README.md', '.github/workflows/test.yml', 'bun.lock', 'package.json', 'scripts/ci-affected.ts', 'apps/portal/index.html']) {
       expect(pushLight(f), f).toBe(false);
     }
   });
@@ -748,20 +698,21 @@ describe('a push to main', () => {
     return { got: await pushChanges(env, api, dir), calls };
   };
 
-  test('a site-only range plans from the last passed commit, over every commit since, never just the parent', async () => {
+  test('a range plans from the last passed commit, over every commit since, never just the parent', async () => {
     const one = (await at(site, base)).got;
     expect(one).toMatchObject({ base, docsOnly: false, changes: [{ status: 'M', path: 'apps/marketing/src/styles/page.css' }] });
     // site2's parent is code: a run that diffed from the parent would skip code's tests if code's own run was replaced.
     const replaced = (await at(site2, site)).got;
-    expect('why' in replaced && replaced.why).toContain('packages/server/x.ts');
+    expect('changes' in replaced && replaced.base).toBe(site);
+    expect('changes' in replaced && replaced.changes.map((c) => c.path).sort()).toEqual(['apps/marketing/src/styles/page.css', 'packages/server/x.ts']);
     expect((await at(site2, code)).got).toMatchObject({ base: code, changes: [{ path: 'apps/marketing/src/styles/page.css' }] });
     expect((await at(docs, site2)).got, 'docs only').toMatchObject({ docsOnly: true });
   });
 
-  test('a code range runs everything, whichever commit holds the code', async () => {
+  test('a code range is planned as a PR would be (the light tier), whichever commit holds the code', async () => {
     for (const [head, passed] of [[code, site], [code, base], [site2, base], [docs, site]] as const) {
       const got = (await at(head, passed)).got;
-      expect('why' in got && got.why, `${head.slice(0, 7)} from ${passed.slice(0, 7)}`).toContain('change more than the site and docs (packages/server/x.ts)');
+      expect('changes' in got && got.changes.map((c) => c.path), `${head.slice(0, 7)} from ${passed.slice(0, 7)}`).toContain('packages/server/x.ts');
     }
   });
 
@@ -777,6 +728,186 @@ describe('a push to main', () => {
     expect((await at(site, base, { env: { CI_AFFECTED: 'off' } })).calls, 'off asks nothing').toEqual([]);
   });
 
+  test('a light run never runs the full lanes: the tree-wide lane counts as one, and a plan that does not fit keeps the PR\'s own tests, nearest first', () => {
+    const fixed = Array.from({ length: 170 }, (_, i) => `tests/wide-${i}.test.ts`);
+    const base = run([ch('packages/server/x.ts')]);
+    const subset = (unit: string[], dom: string[] = []) => ({ ...base, mode: 'subset' as const, tests: [], unit: { lanes: ['unit-1'], files: [...fixed, ...unit], shards: 1 }, dom: { lanes: dom.length ? ['dom-1'] : [], files: dom, shards: dom.length ? 1 : 0 } });
+    const many = (n: number, at = 'packages/server') => Array.from({ length: n }, (_, i) => `${at}/t${i}.test.ts`);
+    // 170 tree-wide files and 200 affected ones: 1 + 3 lanes, within the limit.
+    const fits = lightPlan(subset(many(200)), fixed);
+    expect(fits.mode).toBe('subset');
+    expect(fits.unit.lanes).toEqual(['unit-1', 'unit-2', 'unit-3', 'unit-4']);
+    expect(fits.unit.files).toHaveLength(370);
+    // One more lane's worth does not fit: the tree-wide lane and the PR's own tests, the farthest ones left.
+    const own = [
+      { path: 'packages/server/x.test.ts', why: 'changed' as const, via: 'packages/server/x.test.ts' },
+      // Tests that only reach the change (not import it): held to LIGHT_OWN_LANES.
+      ...many(170, 'packages/server/near').map((path) => ({ path, why: 'reaches' as const, via: 'packages/server/x.ts' })),
+    ];
+    const wide = lightPlan(subset(many(260)), fixed, own);
+    expect(wide.mode).toBe('smoke');
+    expect(wide.reasons[0]).toContain('over the light limit');
+    expect(wide.unit.lanes).toEqual(['unit-1', 'unit-2', 'unit-3']);
+    expect(wide.unit.files).toContain('packages/server/x.test.ts');
+    // The changed test runs outside the budget; 2 lanes of the nearest after it.
+    expect(wide.own!.run).toHaveLength(1 + 2 * 80);
+    expect(wide.own!.left.map((o) => o.path)).toEqual(own.slice(161).map((o) => o.path));
+    // `all`: the same, and the heavy-only jobs are off on every light run, whatever their gate says.
+    const all = lightPlan({ ...base, mode: 'all', reasons: ['bun.lock: the lockfile'] }, fixed, own.slice(0, 3));
+    expect(all).toMatchObject({ mode: 'smoke', unit: { lanes: ['unit-1', 'unit-2'], shards: 2 }, dom: { lanes: [] } });
+    expect(all.gates.filter((d) => ['opencode', 'claude_code_mod'].includes(d.key)).map((d) => d.run)).toEqual([false, false]);
+    // A website-only plan keeps the Website job; docs run nothing.
+    expect(lightPlan({ ...base, mode: 'site' }, fixed).unit).toEqual(base.unit);
+    // The smoke list: the tree-wide tests at the top of tests/, less what Checks runs, the DOM list and the heavy lanes.
+    const list = lightSmoke();
+    expect(list.length).toBeGreaterThan(20);
+    expect(list.every((f) => /^tests\/[^/]+\.test\.tsx?$/.test(f) && !CORE_GUARDS.includes(f) && !domList().includes(f))).toBe(true);
+  });
+
+  test("a PR's changed test files always run, outside the extra-lane budget: unit ones in the tree-wide lane, DOM ones in a DOM lane, heavy-lane ones in their lane", () => {
+    const fixed = Array.from({ length: 170 }, (_, i) => `tests/wide-${i}.test.ts`);
+    const base = run([ch('package.json')]);
+    const heavyTest = HEAVY_LANES['heavy-mod']![0]!;
+    const domTest = domList()[0]!;
+    const changed = [heavyTest, domTest, 'packages/server/a.test.ts', 'apps/pi-extension/b.test.ts'].map((path) => ({ path, why: 'changed' as const, via: path }));
+    // Nearer tests than the budget holds come after them; they may be left, the changed ones never are.
+    const near = Array.from({ length: 400 }, (_, i) => ({ path: `packages/server/near-${i}.test.ts`, why: 'reaches' as const, via: 'packages/server/x.ts' }));
+    const p = lightPlan({ ...base, mode: 'all', reasons: ['package.json: the root manifest'] }, fixed, [...changed, ...near]);
+    expect(p.mode).toBe('smoke');
+    expect(p.own!.left.filter((o) => o.why === 'changed')).toEqual([]);
+    expect(p.unit.files).toEqual(expect.arrayContaining([heavyTest, 'packages/server/a.test.ts', 'apps/pi-extension/b.test.ts']));
+    expect(p.unit.lanes).toContain('heavy-mod');
+    expect(p.dom.files).toContain(domTest);
+    expect(p.dom.lanes).toEqual(['dom-1']);
+    // The budget still bounds the rest: the tree-wide lane plus LIGHT_OWN_LANES unit lanes of nearer tests.
+    expect(p.unit.lanes.filter((l) => l.startsWith('unit-'))).toHaveLength(1 + LIGHT_OWN_LANES);
+    expect(p.own!.left.length).toBeGreaterThan(0);
+    // Changed unit tests alone open no lane of their own: they join the tree-wide lane.
+    const alone = lightPlan({ ...base, mode: 'all', reasons: ['package.json: the root manifest'] }, fixed, changed.slice(2));
+    expect(alone.unit.lanes).toEqual(['unit-1']);
+    expect(alone.unit.files).toEqual(expect.arrayContaining(['packages/server/a.test.ts', 'apps/pi-extension/b.test.ts']));
+  });
+
+  test('#4876: every test that imports a changed hub file runs when it fits in LIGHT_DIRECT_LANES; over that, a different window waits on each commit', () => {
+    const fixed = Array.from({ length: 170 }, (_, i) => `tests/wide-${i}.test.ts`);
+    const base = { ...run([ch('packages/server/inbox.ts')]), mode: 'all' as const, reasons: ['the affected tests need 15 lanes'] };
+    const importers = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `packages/server/inbox-t${String(i).padStart(3, '0')}.test.ts`, why: 'same folder' as const, via: 'packages/server/inbox.ts' }));
+    // About as many as import packages/server/inbox.ts today: all run, the last name too.
+    const hub = importers(250);
+    const p = lightPlan(base, fixed, hub, 'merge-sha');
+    expect(p.own!.left).toEqual([]);
+    expect(p.unit.files).toContain(hub.at(-1)!.path);
+    expect(p.unit.lanes.length).toBeLessThanOrEqual(1 + LIGHT_DIRECT_LANES);
+    // Tests that only reach the change fill the room left in those lanes, and open none: the importers took LIGHT_OWN_LANES' lanes.
+    const far = Array.from({ length: 100 }, (_, i) => ({ path: `apps/x/far-${i}.test.ts`, why: 'reaches' as const, via: 'packages/server/inbox.ts' }));
+    const withFar = lightPlan(base, fixed, [...hub, ...far], 'merge-sha');
+    expect(withFar.unit.lanes).toEqual(p.unit.lanes);
+    const room = Math.ceil(hub.length / 80) * 80 - hub.length;
+    expect(withFar.own!.left.length).toBe(far.length - room);
+    expect(withFar.own!.left.every((o) => o.why === 'reaches')).toBe(true);
+    // More than fit: LIGHT_DIRECT_LANES lanes run, and over many commits none waits every time.
+    const huge = importers(500);
+    const ranOnce = new Set<string>();
+    const lefts = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const q = lightPlan(base, fixed, huge, `sha-${i}`);
+      expect(q.unit.lanes.length).toBe(1 + LIGHT_DIRECT_LANES);
+      expect(q.own!.run.length).toBe(LIGHT_DIRECT_LANES * 80);
+      for (const o of q.own!.run) ranOnce.add(o.path);
+      lefts.add(q.own!.left.map((o) => o.path).join());
+    }
+    expect(ranOnce.size).toBe(huge.length);
+    expect(lefts.size).toBeGreaterThan(1);
+    // The same seed leaves the same ones (a re-run plans the same lanes); no seed keeps the nearest first.
+    expect(lightPlan(base, fixed, huge, 'sha-1').own!.left).toEqual(lightPlan(base, fixed, huge, 'sha-1').own!.left);
+    expect(lightPlan(base, fixed, huge).own!.left.map((o) => o.path)).toEqual(huge.slice(LIGHT_DIRECT_LANES * 80).map((o) => o.path));
+    // Nearest first inside the rotation: every same-folder importer that fits runs before any importer from another folder.
+    const otherFolder = Array.from({ length: 200 }, (_, i) => ({ path: `apps/hook/server/far-${i}.test.ts`, why: 'importer' as const, via: 'packages/server/inbox.ts' }));
+    for (const seed of ['sha-1', 'sha-2', 'pr-4876']) {
+      const q = lightPlan(base, fixed, [...hub, ...otherFolder], seed);
+      expect(q.own!.left.filter((o) => o.why === 'same folder'), seed).toEqual([]);
+      expect(q.own!.left.length, seed).toBe(hub.length + otherFolder.length - LIGHT_DIRECT_LANES * 80);
+    }
+  });
+
+  test('on a pull request the rotation is seeded by the PR number: two pushes (two merge SHAs) leave the same importers waiting; main seeds by its commit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ci-seed-'));
+    const event = join(dir, 'event.json');
+    writeFileSync(event, JSON.stringify({ pull_request: { number: 4876, labels: [] } }));
+    const pr = (sha: string) => lightSeed({ GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event, GITHUB_SHA: sha });
+    expect(pr('a'.repeat(40))).toBe(pr('b'.repeat(40)));
+    const fixed = ['tests/wide.test.ts'];
+    const base = { ...run([ch('packages/server/inbox.ts')]), mode: 'all' as const, reasons: ['the affected tests need 15 lanes'] };
+    const huge = Array.from({ length: 500 }, (_, i) => ({ path: `packages/server/inbox-t${i}.test.ts`, why: 'same folder' as const, via: 'packages/server/inbox.ts' }));
+    const left = (seed?: string) => lightPlan(base, fixed, huge, seed).own!.left.map((o) => o.path);
+    expect(left(pr('a'.repeat(40)))).toEqual(left(pr('b'.repeat(40))));
+    // A push to main: the pushed commit, so main's runs turn through every window.
+    expect(lightSeed({ GITHUB_EVENT_NAME: 'push', GITHUB_SHA: 'c'.repeat(40) })).toBe('c'.repeat(40));
+    expect(left(lightSeed({ GITHUB_EVENT_NAME: 'push', GITHUB_SHA: 'c'.repeat(40) }))).not.toEqual(left(lightSeed({ GITHUB_EVENT_NAME: 'push', GITHUB_SHA: 'd'.repeat(40) })));
+    // An unreadable event falls back to the commit.
+    expect(lightSeed({ GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: join(dir, 'missing.json'), GITHUB_SHA: 'e'.repeat(40) })).toBe('e'.repeat(40));
+  });
+
+  test("changed tests of every kind plus more importers than LIGHT_DIRECT_LANES hold, in `all` mode: the changed ones all run and the lanes stay within the cap", () => {
+    const fixed = Array.from({ length: 170 }, (_, i) => `tests/wide-${i}.test.ts`);
+    const base = { ...run([ch('package.json')]), mode: 'all' as const, reasons: ['package.json: the root manifest'] };
+    const heavyTest = HEAVY_LANES['heavy-mod']![0]!;
+    const domTest = domList()[0]!;
+    const changed = [heavyTest, domTest, 'packages/server/a.test.ts'].map((path) => ({ path, why: 'changed' as const, via: path }));
+    const importers = Array.from({ length: 600 }, (_, i) => ({ path: `packages/server/imp-${i}.test.ts`, why: 'same folder' as const, via: 'packages/server/x.ts' }));
+    const reaches = Array.from({ length: 50 }, (_, i) => ({ path: `apps/x/r-${i}.test.ts`, why: 'reaches' as const, via: 'packages/server/x.ts' }));
+    const p = lightPlan(base, fixed, [...changed, ...importers, ...reaches], 'pr-1');
+    expect(p.own!.left.filter((o) => o.why === 'changed')).toEqual([]);
+    expect(p.unit.files).toEqual(expect.arrayContaining([heavyTest, 'packages/server/a.test.ts']));
+    expect(p.dom.files).toContain(domTest);
+    // The tree-wide lane, LIGHT_DIRECT_LANES for the importers, the changed DOM test's lane and the changed heavy test's lane.
+    expect(p.unit.lanes.filter((l) => l.startsWith('unit-'))).toHaveLength(1 + LIGHT_DIRECT_LANES);
+    expect(p.unit.lanes.length + p.dom.lanes.length).toBeLessThanOrEqual(1 + LIGHT_DIRECT_LANES + 1 + 1);
+    expect(p.own!.left.filter((o) => o.why === 'same folder').length).toBeGreaterThan(0);
+  });
+
+  test('a light run says plainly when none of the tests that reach the change ran, and when no browser test runs before merge', () => {
+    const fixed = ['tests/wide.test.ts'];
+    const reached = Array.from({ length: 500 }, (_, i) => ({ path: `apps/hook/server/t${i}.test.ts`, why: 'reached' as const, via: 'apps/hook/server/index.ts' }));
+    const base = { ...run([ch('apps/hook/server/index.ts')]), mode: 'subset' as const, reasons: ['the affected tests need 9 lanes'], tests: reached };
+    const none = lightPlan({ ...base, unit: { lanes: Array.from({ length: 9 }, (_, i) => `unit-${i + 1}`), files: reached.map((t) => t.path), shards: 9 } }, fixed, []);
+    expect(none.own!.run).toEqual([]);
+    expect(none.notes.join('\n')).toContain('none of the 500 test files that reach this change ran');
+    expect(none.notes.join('\n')).toContain('bun run ci:affected --print');
+    expect(browserNote(['M\tapps/hook/server/index.ts'])).toContain('no browser test runs before merge');
+    expect(browserNote(['A\ttests/e2e/inbox-board.spec.ts'])).toContain('heavy.yml --ref <branch>');
+    expect(browserNote(['M\tscripts/ci-heavy.ts', 'M\tdocs/x.md'])).toBeNull();
+    expect(none.notes.some((n) => n.startsWith('no browser test'))).toBe(true);
+  });
+
+  test('a light run whose change the picker cannot tell runs every lane of Test, not the smoke lane', () => {
+    const out = join(mkdtempSync(join(tmpdir(), 'ci-unknown-')), 'out');
+    writeFileSync(out, '');
+    const r = Bun.spawnSync(['bun', 'run', join(repoRoot, 'scripts/ci-affected.ts'), 'plan'], {
+      cwd: repoRoot,
+      env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', GITHUB_EVENT_NAME: 'workflow_dispatch', CI_TIER: 'light', CI_AFFECTED_AS_IF: 'a;b', GITHUB_OUTPUT: out },
+    });
+    expect(r.exitCode).toBe(0);
+    const outputs = Object.fromEntries(readFileSync(out, 'utf8').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    expect(outputs.mode).toBe('all');
+    expect(JSON.parse(outputs.unit_lanes!)).toEqual(laneNames().filter((l) => !l.startsWith('dom-')));
+    expect(JSON.parse(outputs.dom_lanes!)).toEqual(laneNames().filter((l) => l.startsWith('dom-')));
+    expect(r.stdout.toString()).toContain('more testing, not less');
+  });
+
+  test('a PR with the ci:full label, CI_AFFECTED=off or a heavy run is not a light run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ci-light-'));
+    const event = (labels: string[]) => { const f = join(dir, `${labels.join('-') || 'none'}.json`); writeFileSync(f, JSON.stringify({ pull_request: { labels: labels.map((name) => ({ name })) } })); return f; };
+    const pr = (labels: string[]) => ({ GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event(labels), CI_TIER: 'light' });
+    expect(lightRun(pr([]))).toBe(true);
+    expect(lightRun(pr(['ci:e2e']))).toBe(true);
+    expect(lightRun(pr(['ci:full']))).toBe(false);
+    expect(lightRun({ ...pr([]), CI_AFFECTED: 'off' })).toBe(false);
+    expect(lightRun({ GITHUB_EVENT_NAME: 'schedule', CI_TIER: 'heavy' })).toBe(false);
+    expect(lightRun({ GITHUB_EVENT_NAME: 'push', CI_TIER: 'light' })).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   test('a light range still gets every safety valve of the plan', () => {
     // pushChanges only lets the range through; plan() still runs everything on a manifest, a tsconfig or deleted code there.
     expect(run([ch('apps/marketing/package.json', 'M', ['"astro": "6"'], ['"astro": "5"'])]).mode).toBe('all');
@@ -784,12 +915,16 @@ describe('a push to main', () => {
     expect(run([ch('apps/marketing/src/lib/x.ts', 'D')]).mode).toBe('all');
   });
 
-  test('the plan job reads runs with a read-only token, handed only to the picker and only on a push', () => {
+  test('the plan job reads with a read-only token, handed only to the live draft read (before any PR code) and to the picker on a push', () => {
     const job = workflow('test.yml').jobs.plan! as Job & { permissions?: Record<string, string> };
-    expect(job.permissions).toEqual({ contents: 'read', actions: 'read' });
+    expect(job.permissions).toEqual({ contents: 'read', actions: 'read', 'pull-requests': 'read' });
     const picker = job.steps!.find((s) => s.run?.includes('ci-affected.ts')) as Step & { env?: Record<string, string> };
     expect(picker.env?.GH_TOKEN).toBe("${{ github.event_name == 'push' && github.token || '' }}");
-    for (const s of job.steps!) if (s !== picker) expect(JSON.stringify(s), s.name ?? s.run).not.toContain('github.token');
+    // The draft read runs first: no checkout, no install script of the PR's has run when it holds the token.
+    const draft = job.steps![0] as Step & { id?: string; env?: Record<string, string> };
+    expect(draft.id).toBe('draft');
+    expect(draft.env?.GH_TOKEN).toBe('${{ github.token }}');
+    for (const s of job.steps!) if (s !== picker && s !== draft) expect(JSON.stringify(s), s.name ?? s.run).not.toContain('github.token');
   });
 });
 
@@ -798,11 +933,74 @@ describe('the real graph', () => {
   const generated = existsSync(join(repoRoot, 'apps/pi-extension/generated'));
   const g = buildGraph();
 
+  // Real PRs the light tier must not leave untested (the review of #4854): each light plan has the PR's own
+  // test files in its lanes (the DOM-list ones in a DOM lane), within LIGHT_MAX_LANES lanes.
+  describe("a light run always runs the PR's own tests", () => {
+    const tests = testFiles(g);
+    const fixed = lightFixed(lightSmoke(), scannerTests(g, tests));
+    const list = new Set(domList());
+    const parse = (s: string) => s.trim().split(/\s+/).map((e) => { const [st, path] = e.split(':'); return ch(path!, st); });
+    const cases: [string, Change[]][] = [
+      ['#4837, board bulk move', parse(`M:apps/inbox/index.css M:docs/agent-guides/inbox-machines.md M:docs/agent-guides/inbox-notifications-and-agents.md M:docs/agent-guides/server-and-storage.md M:packages/core/contract/door.json M:packages/core/inbox-types.ts M:packages/inbox/App.tsx M:packages/inbox/board/BoardCard.tsx M:packages/inbox/board/BoardList.tsx M:packages/inbox/board/BoardPage.tsx A:packages/inbox/board/PhoneBoard.tsx A:packages/inbox/board/boardChanged.test.ts A:packages/inbox/board/boardChanged.ts A:packages/inbox/board/boardSelect.css A:packages/inbox/board/bulkMove.test.ts A:packages/inbox/board/bulkMove.ts A:packages/inbox/board/cardPick.tsx A:packages/inbox/board/useBoardSelect.tsx M:packages/inbox/boardProjectFilter.test.tsx A:packages/inbox/boardSelect.fixtures.tsx A:packages/inbox/boardSelect.test.tsx A:packages/inbox/boardSelectMoves.test.tsx A:packages/inbox/boardSelectPhone.test.tsx A:packages/server/inbox-cards-move.test.ts M:packages/server/inbox-devices.ts M:packages/server/inbox-outbox.test.ts M:packages/server/inbox-outbox.ts M:packages/server/inbox.ts A:packages/shared/inbox/store-cards-move.test.ts M:packages/shared/inbox/store.ts M:tests/dom-test-list.txt A:tests/e2e/inbox-board-bulk-move.spec.ts M:tests/e2e/shard-times.json M:tests/inbox-size-ceilings.json`)],
+      ['#4829, attachment approval', parse(`M:apps/hook/hooks/mod/inbox-contract.ts M:apps/hook/hooks/mod/inbox-default-tools.ts M:apps/hook/server/inbox-help.ts M:apps/mobile/contract/schema/wire.schema.json M:docs/agent-guides/inbox-files-and-guides.md M:docs/agent-guides/server-and-storage.md A:packages/core/inbox-attachment-verdict.test.ts M:packages/core/inbox-attachments.ts M:packages/core/inbox-review.ts M:packages/core/inbox-types.ts M:packages/inbox/api.ts A:packages/inbox/attachmentApproval.test.tsx A:packages/inbox/attachmentApprovalSteps.test.tsx A:packages/inbox/components/AttachmentApproval.tsx M:packages/inbox/components/AttachmentPane.tsx M:packages/inbox/components/AttachmentTiles.tsx M:packages/inbox/components/OpenIn.tsx M:packages/inbox/components/RowBadge.tsx M:packages/inbox/components/ViewHead.tsx M:packages/inbox/data/queries/files.ts M:packages/inbox/fileSource.tsx M:packages/inbox/inbox.css M:packages/inbox/markAllRead.ts M:packages/inbox/reaskAll.test.ts A:packages/server/inbox-attachment-approval-route.test.ts A:packages/server/inbox-attachment-approval-wait.test.ts A:packages/server/inbox-attachment-approval.test.ts A:packages/server/inbox-attachment-approval.ts M:packages/server/inbox-attachments.ts M:packages/server/inbox-devices.test.ts A:packages/server/inbox-far-approval.test.ts M:packages/server/inbox-far-read.ts M:packages/server/inbox-far-send.ts M:packages/server/inbox-far-tags.ts M:packages/server/inbox-mcp-far-reply.ts M:packages/server/inbox-mcp.ts M:packages/server/inbox.ts M:packages/shared/inbox/connection.ts M:packages/shared/inbox/store.ts M:packages/ui/components/DecisionControl.tsx M:scripts/inbox-sim.ts M:tests/dom-test-list.txt A:tests/e2e/inbox-attachment-approval.spec.ts M:tests/e2e/shard-times.json M:tests/inbox-size-ceilings.json`)],
+      ['a source file and its own test', [ch('packages/inbox/board/bulkMove.ts'), ch('packages/inbox/board/bulkMove.test.ts')]],
+      ['the Inbox store alone', [ch('packages/shared/inbox/store.ts')]],
+      // The second review's reproduction: a manifest forces `all`, and four changed tests of four kinds all run.
+      ['a manifest, a mod test, a DOM test and two unit tests', [ch('package.json'), ch('apps/hook/hooks/mod/inbox.test.ts'), ch('packages/inbox/ack.test.tsx'), ch('packages/server/inbox-outbox.test.ts'), ch('apps/pi-extension/inbox.test.ts')]],
+      // Hot files whose tests sit in other folders, or run the CLI: some of them run.
+      ['the server entry alone', [ch('apps/hook/server/index.ts')]],
+      ['the agent faces alone', [ch('packages/shared/inbox/agent-faces.ts')]],
+      // #4876's miss: the Inbox server alone; about 250 tests import it, and the one that broke sorts late.
+      ['the Inbox server alone', [ch('packages/server/inbox.ts')]],
+    ];
+    for (const [name, changes] of cases) {
+      test(name, () => {
+        const planned = plan(g, { changes, docsOnly: false });
+        const p = lightPlan(planned, fixed, ownTests(g, changes, tests, planned.tests));
+        const changedLanes = new Set(changes.map((c) => Object.entries(HEAVY_LANES).find(([, fs]) => fs.includes(c.path))?.[0]).filter(Boolean)).size;
+        // The tree-wide lane, the direct importers' lanes, a DOM lane for the changed DOM tests, and the heavy lanes of changed tests.
+        expect(p.unit.lanes.length + p.dom.lanes.length, 'lanes').toBeLessThanOrEqual(1 + Math.max(LIGHT_DIRECT_LANES, LIGHT_OWN_LANES) + 1 + changedLanes);
+        expect(p.own?.left.filter((o) => o.why === 'changed') ?? [], 'a changed test is never left').toEqual([]);
+        const own = changes.filter((c) => /\.test\.tsx?$/.test(c.path) && tests.includes(c.path) && !CORE_GUARDS.includes(c.path)).map((c) => c.path);
+        for (const t of own) expect(list.has(t) ? p.dom.files : p.unit.files, t).toContain(t);
+        if (name === 'a source file and its own test') expect(own).toEqual(['packages/inbox/board/bulkMove.test.ts']);
+        if (name === 'the Inbox store alone') {
+          // No test file changed: the tests next to it, those in its folder that import it, run.
+          expect(p.unit.files).toContain('packages/shared/inbox/store-cards-move.test.ts');
+          // The nearest (next to it, in its folder) all run; importers in farther folders may wait for the heavy run.
+          expect((p.own?.left ?? []).filter((o) => o.why === 'same name' || o.why === 'same folder')).toEqual([]);
+        }
+        if (name.startsWith('#')) expect(own.length, 'the PR has test files of its own').toBeGreaterThan(5);
+        if (name.startsWith('a manifest')) expect(own).toHaveLength(4);
+        if (name === 'the server entry alone' || name === 'the agent faces alone') expect(p.own!.run.length, 'some of its tests run').toBeGreaterThan(0);
+        if (name === 'the agent faces alone') expect(p.own!.run.map((o) => o.path)).toContain('packages/server/inbox-agent-faces.test.ts');
+        if (name === 'the Inbox server alone') {
+          expect(p.unit.files).toContain('packages/server/inbox-decisions.test.ts');
+          expect(p.own!.left.filter((o) => o.via === 'packages/server/inbox.ts'), 'no test that imports it waits').toEqual([]);
+        }
+      });
+    }
+  });
+
   test('a change to a source file picks the test files that import it', () => {
     const p = plan(g, { changes: [ch('packages/ui/hooks/useFileBrowser.ts')], docsOnly: false });
     expect(p.mode).toBe('subset');
     expect(p.tests.map((t) => t.path)).toContain('packages/ui/hooks/useFileBrowser.test.tsx');
     expect(p.gates.find((d) => d.key === 'file_browser')!.run).toBe(true);
+  });
+
+  test("a light run checks the share portal's lazy parts whenever a file they depend on changes", () => {
+    // The portal is built only by the heavy run and deploy; tests/portal-lazy-parts.test.ts is the light run's guard.
+    const guard = 'tests/portal-lazy-parts.test.ts';
+    const tests = testFiles(g);
+    const fixed = lightFixed(lightSmoke(), scannerTests(g, tests));
+    const files = ['packages/editor/App.tsx', 'packages/editor/components/AppHeader.tsx', 'packages/ui/components/Viewer.tsx', 'packages/ui/components/DocBadges.tsx',
+      'packages/editor/lazyParts.tsx', 'packages/ui/components/viewerLazyParts.tsx', 'apps/portal/vite.config.ts', 'apps/portal/lazyImports.ts', 'apps/portal/check-budgets.ts'];
+    for (const f of files) {
+      const changes = [ch(f)];
+      const planned = plan(g, { changes, docsOnly: false });
+      expect(lightPlan(planned, fixed, ownTests(g, changes, tests, planned.tests)).unit.files, f).toContain(guard);
+    }
   });
 
   test.skipIf(!generated)("a change to vendored source reaches Pi's tests through the generated copy", () => {
@@ -847,19 +1045,21 @@ describe('the real graph', () => {
     expect(smoke('apps/marketing/src/pages/index.astro')).toBe(false);
   });
 
-  test('an ordinary Inbox change plans exactly as before beside an app change; an app change alone plans nothing', () => {
-    const keep = (p: ReturnType<typeof plan>) => ({ mode: p.mode, tests: p.tests, unit: p.unit, dom: p.dom, gates: p.gates });
-    const inbox = plan(g, { changes: [ch('packages/core/inbox-types.ts')], docsOnly: false });
-    expect(inbox.mode).toBe('subset');
-    expect(keep(plan(g, { changes: [ch('packages/core/inbox-types.ts'), ch('apps/mobile/ios/App.swift', 'A')], docsOnly: false }))).toEqual(keep(inbox));
-    const app = plan(g, { changes: [ch('apps/mobile/ios/App.swift', 'A')], docsOnly: false });
-    expect([app.mode, app.tests.length, app.unit.lanes.length, app.dom.lanes.length]).toEqual(['docs', 0, 0, 0]);
-  });
-
   test("no mobile test runs for a wire change, the window's code or the shared UI's (the contract's check is the mobile-contract workflow)", () => {
     // Picked at all: a tree-scanning mobile test would run on every pull request. tests/mobile-flows.test.ts may run
     // (the flows name the window's files it cites), but it reads only the flow files, which only a mobile PR edits.
-    const picks = (path: string) => plan(g, { changes: [ch(path)], docsOnly: false }).tests.filter((t) => t.path.startsWith('tests/mobile-') && t.path !== 'tests/mobile-flows.test.ts').map((t) => t.path);
+    // Without apps/pi-extension/generated (no vendor.sh run here), plan() adds every Pi test, which tips a change to a
+    // packages/ file over the full-lanes threshold. That fallback is not what this case is about, so then it plans on
+    // the same graph marked as vendored; the missing copies' edges reach only Pi's own tests, never tests/mobile-*.
+    // A file most of the window's tests import (inbox-types.ts) reaches over the same threshold as the suite grows: the
+    // graph also gets as many test files again that nothing imports, so the plan is always the reached subset.
+    const unreached = testFiles(g).map((_, i) => `tests/(unreached ${i}).test.ts`);
+    const wg: Graph = { ...g, files: [...g.files, ...unreached, ...(generated ? [] : ['apps/pi-extension/generated/(not vendored here)'])] };
+    const picks = (path: string) => {
+      const p = plan(wg, { changes: [ch(path)], docsOnly: false });
+      expect(p.mode, path).toBe('subset');
+      return p.tests.filter((t) => t.path.startsWith('tests/mobile-') && t.path !== 'tests/mobile-flows.test.ts').map((t) => t.path);
+    };
     for (const changed of ['packages/core/inbox-wire-models.ts', 'packages/core/inbox-types.ts', 'packages/core/inbox-scheduled-types.ts', 'packages/server/inbox-devices.ts', 'packages/core/inbox-delivery-line.ts', 'packages/inbox/api.ts', 'packages/inbox/sharedEvents.ts', 'packages/inbox/components/Thread.tsx', 'packages/ui/components/Viewer.tsx']) {
       expect(picks(changed), changed).toEqual([]);
     }

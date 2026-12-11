@@ -27,7 +27,10 @@ import {
   usageZeroStored,
   type UsageFacts,
   type UsageGroup,
+  type UsageValue,
+  USAGE_KEEPING_UP_FACTS,
   usageFactGroup,
+  usageFactValues,
   usageReportBody,
 } from "../../../packages/core/usage-metrics";
 
@@ -96,7 +99,8 @@ const report = (groups: UsageGroup[], facts: UsageFacts = {}, day = YESTERDAY) =
 /** A report with every fact of `groups` set to its first non-zero value. */
 function busy(groups: UsageGroup[]): UsageFacts {
   const facts: UsageFacts = {};
-  for (const def of USAGE_FACTS) if (groups.includes(usageFactGroup(def.path))) facts[def.path] = def.kind === "switch" ? 1 : "2-5";
+  // "2-5" for the usual buckets; a version-4 fact's own third value ("6-20", "4-8", "25-50%").
+  for (const def of USAGE_FACTS) if (groups.includes(usageFactGroup(def.path))) facts[def.path] = def.kind === "switch" ? 1 : (usageFactValues(def)[2] as UsageValue);
   return facts;
 }
 
@@ -104,7 +108,8 @@ describe("POST /usage", () => {
   test("a report is one batch: +1 per group it carries and +1 per non-zero (day, fact, value); a zero writes nothing (but for a fact added after version 1); 204", async () => {
     const { db, batches, usage, reports } = fakeDb();
     const facts: UsageFacts = { "inbox.caps.board": 1, "inbox.sessions": "6-20", "inbox.agents.codex": 1, "plan.thumbs_up": "1" };
-    expect((await handleRequest(post(report(["inbox", "plan"], facts)), { DB: db }, NOW)).status).toBe(204);
+    // Version 3 (as released today); version 4's zeros: the "version 4" test below.
+    expect((await handleRequest(post(JSON.stringify(usageReportBody(YESTERDAY, ["inbox", "plan"], facts, 3))), { DB: db }, NOW)).status).toBe(204);
     expect(batches.length).toBe(1);
     expect([...reports.values()]).toEqual([
       { day: YESTERDAY, grp: "inbox", n: 1 },
@@ -118,6 +123,9 @@ describe("POST /usage", () => {
       { day: YESTERDAY, fact: "inbox.caps.thread_pane", value: "0", n: 1 },
       { day: YESTERDAY, fact: "inbox.agents.codex", value: "1", n: 1 },
       { day: YESTERDAY, fact: "inbox.sessions", value: "6-20", n: 1 },
+      // Added in version 3 (the list's view and order, a person used the window): their zero is stored too.
+      ...["view_smart", "view_simple", "view_agents", "view_switched", "sort_recent", "sort_sent"].map((f) => ({ day: YESTERDAY, fact: `inbox.list.${f}`, value: "0", n: 1 })),
+      ...["used", "sends", "threads_opened"].map((f) => ({ day: YESTERDAY, fact: `inbox.person.${f}`, value: "0", n: 1 })),
       { day: YESTERDAY, fact: "plan.thumbs_up", value: "1", n: 1 },
     ]);
     // A second report for the same day adds to the same counters; a new value gets its own row.
@@ -154,7 +162,8 @@ describe("POST /usage", () => {
 
   test("anything the contract does not accept is refused and writes nothing", async () => {
     const { db, calls } = fakeDb();
-    const good = usageReportBody(YESTERDAY, ["inbox", "plan"], {}) as Record<string, any>;
+    // A version-3 report (version 4's own refusals: the "version 4" tests below).
+    const good = usageReportBody(YESTERDAY, ["inbox", "plan"], {}, 3) as Record<string, any>;
     const variant = (change: (r: Record<string, any>) => void) => {
       const r = structuredClone(good);
       change(r);
@@ -168,10 +177,12 @@ describe("POST /usage", () => {
       "{}",
       JSON.stringify({ v: 1, day: YESTERDAY }),
       variant((r) => delete r.v),
-      variant((r) => (r.v = 1)), // an Inbox group with version 2's facts said as version 1
-      variant((r) => (r.v = 3)),
-      variant((r) => (r.v = "2")),
-      variant((r) => delete r.inbox.caps.swarm), // version 2 without a version-2 fact
+      variant((r) => (r.v = 1)), // an Inbox group with version 3's facts said as version 1
+      variant((r) => (r.v = 2)), // ... or as version 2
+      variant((r) => (r.v = 4)),
+      variant((r) => (r.v = "3")),
+      variant((r) => delete r.inbox.caps.swarm), // without a version-2 fact
+      variant((r) => delete r.inbox.list.sort_sent), // without a version-3 fact
       variant((r) => delete r.day),
       variant((r) => (r.day = "2026-12-01")), // today: not a complete day
       variant((r) => (r.day = "2026-12-02")),
@@ -236,8 +247,93 @@ describe("POST /usage", () => {
     expect(rows("inbox.caps.swarm")).toEqual([["1", 1]]);
     expect(rows("inbox.caps.coordinator")).toEqual([["0", 1]]);
     expect(rows("inbox.caps.thread_pane")).toEqual([["0", 1]]);
-    // Only the facts version 2 added store a zero.
-    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual(["inbox.caps.swarm", "inbox.caps.coordinator", "inbox.caps.thread_pane"]);
+    // Only the facts added after version 1 store a zero.
+    expect(USAGE_FACTS.filter((f) => usageZeroStored(f.path)).map((f) => f.path)).toEqual([
+      "inbox.caps.swarm",
+      "inbox.caps.coordinator",
+      "inbox.caps.thread_pane",
+      "inbox.list.view_smart",
+      "inbox.list.view_simple",
+      "inbox.list.view_agents",
+      "inbox.list.view_switched",
+      "inbox.list.sort_recent",
+      "inbox.list.sort_sent",
+      "inbox.person.used",
+      "inbox.person.sends",
+      "inbox.person.threads_opened",
+      ...USAGE_KEEPING_UP_FACTS.map((f) => f.path),
+    ]);
+  });
+
+  test("a version-2 Inbox report (no list facts), exactly as released clients send it, still counts beside a version-3 one; the list's rows add up to the reports that carried them", async () => {
+    const { db, usage, reports } = fakeDb();
+    const v2 = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "usage-report-v2.json"), "utf-8"));
+    const v2Inbox = JSON.stringify({ v: 2, day: YESTERDAY, inbox: v2.inbox });
+    const v3 = JSON.stringify(usageReportBody(YESTERDAY, ["inbox"], { "inbox.list.view_simple": 1, "inbox.list.sort_recent": 1, "inbox.person.used": 1, "inbox.person.sends": "2-5" }, 3));
+    expect(JSON.parse(v3).v).toBe(3);
+    for (const body of [v2Inbox, v3, v2Inbox]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
+    expect(reports.get(`${YESTERDAY}|inbox`)?.n).toBe(3);
+    const rows = (fact: string) => [...usage.values()].filter((r) => r.fact === fact).map((r) => [r.value, r.n]);
+    expect(rows("inbox.list.view_simple")).toEqual([["1", 1]]);
+    expect(rows("inbox.list.view_smart")).toEqual([["0", 1]]);
+    expect(rows("inbox.list.sort_recent")).toEqual([["1", 1]]);
+    // A day a person used the window, out of the reports that can say so (not the version-2 ones).
+    expect(rows("inbox.person.used")).toEqual([["1", 1]]);
+    expect(rows("inbox.person.sends")).toEqual([["2-5", 1]]);
+    expect(rows("inbox.person.threads_opened")).toEqual([["0", 1]]);
+    // A version-2 report that carries a version-3 fact is refused, and writes nothing.
+    const mixed = JSON.stringify({ v: 2, day: YESTERDAY, inbox: { ...v2.inbox, list: { view_smart: 1 } } });
+    expect((await handleRequest(post(mixed), { DB: db }, NOW)).status).toBe(400);
+    expect(reports.get(`${YESTERDAY}|inbox`)?.n).toBe(3);
+  });
+
+  test("version 4: a version-3 report exactly as released clients send it (byte for byte) still counts and adds nothing to the keeping-up facts; the keeping-up facts count, each value its own counter with its zero stored", async () => {
+    const { db, batches, usage, reports } = fakeDb();
+    // The fixture as it is on disk: every group, version 3, the same bytes a released client posts.
+    const v3 = readFileSync(join(import.meta.dir, "fixtures", "usage-report-v3.json"), "utf-8");
+    expect(JSON.parse(v3).v).toBe(3);
+    const v4 = report(["inbox"], { "inbox.threads.open": "101-500", "inbox.threads.waiting": "21-100", "inbox.answer_time.under_5m": "2-5", "inbox.messages.ask_nothing": "75-100%", "inbox.answer_hours": "9-12" });
+    expect(JSON.parse(v4).v).toBe(4);
+    for (const body of [v3, v4]) expect((await handleRequest(post(body), { DB: db }, NOW)).status).toBe(204);
+    expect(reports.get(`${YESTERDAY}|inbox`)?.n).toBe(2);
+    expect(reports.get(`${YESTERDAY}|plan`)?.n).toBe(1);
+    const rows = (fact: string) => [...usage.values()].filter((r) => r.fact === fact).map((r) => [r.value, r.n]);
+    expect(rows("inbox.threads.open")).toEqual([["101-500", 1]]);
+    expect(rows("inbox.threads.waiting")).toEqual([["21-100", 1]]);
+    expect(rows("inbox.threads.idle_7d")).toEqual([["0", 1]]);
+    expect(rows("inbox.answer_time.under_5m")).toEqual([["2-5", 1]]);
+    expect(rows("inbox.messages.ask_nothing")).toEqual([["75-100%", 1]]);
+    expect(rows("inbox.answer_hours")).toEqual([["9-12", 1]]);
+    // Version 3's facts count from both reports.
+    expect(rows("inbox.person.used")).toEqual([["1", 1], ["0", 1]]);
+    // Every keeping-up fact has exactly one row: the version-4 report's (the version-3 one carried none).
+    for (const f of USAGE_KEEPING_UP_FACTS) expect({ f: f.path, n: rows(f.path).reduce((s, [, n]) => s + (n as number), 0) }).toEqual({ f: f.path, n: 1 });
+    // Each write is one (day, fact, value): never two facts in one row.
+    for (const call of batches.flat()) expect(call.values.length).toBeLessThanOrEqual(3);
+  });
+
+  test("version 4: an unknown key, a value outside a fact's own list, a raw number, a share as a number, or a keeping-up fact in a version-3 report is refused before any write", async () => {
+    const { db, calls } = fakeDb();
+    const good = JSON.parse(report(["inbox"]));
+    expect(good.v).toBe(4);
+    const bad = [
+      { ...good, inbox: { ...good.inbox, threads: { ...good.inbox.threads, stale: "1-5" } } },
+      { ...good, inbox: { ...good.inbox, waiting: "1-5" } },
+      { ...good, inbox: { ...good.inbox, threads: { ...good.inbox.threads, open: "21+" } } },
+      { ...good, inbox: { ...good.inbox, threads: { ...good.inbox.threads, waiting: "2-5" } } },
+      { ...good, inbox: { ...good.inbox, threads: { ...good.inbox.threads, waiting: 3 } } },
+      { ...good, inbox: { ...good.inbox, threads: { ...good.inbox.threads, open: 37 } } },
+      { ...good, inbox: { ...good.inbox, answer_hours: 5 } },
+      { ...good, inbox: { ...good.inbox, answer_hours: "2-5" } },
+      { ...good, inbox: { ...good.inbox, messages: { ask_nothing: 0.4 } } },
+      { ...good, inbox: { ...good.inbox, messages: { ask_nothing: "40%" } } },
+      { ...good, inbox: { ...good.inbox, answered_how: { ...good.inbox.answered_how, skipped: "1" } } },
+      { ...good, inbox: { ...good.inbox, answer_time: { ...good.inbox.answer_time, under_5m: "Charlie Dunn" } } },
+      { ...good, v: 3 },
+      { ...good, v: 5 },
+    ];
+    for (const b of bad) expect({ b, status: (await handleRequest(post(JSON.stringify(b)), { DB: db }, NOW)).status }).toEqual({ b, status: 400 });
+    expect(calls).toEqual([]);
   });
 
   test("the longest report a client can build fits the cap; a body over it is refused unread", async () => {

@@ -14,6 +14,7 @@
  * - Every piece of thread text goes through `esc`.
  */
 import { createHash } from "node:crypto";
+import { decisionLookWords } from "@plannotator/core/inbox-decisions";
 import { DECISION_EXPORT_OTHER_STATES, DECISION_EXPORT_STATE_TITLES, decisionExportZone, type DecisionExportItem, type DecisionExportState, type DecisionExportV1 } from "./decision-export";
 
 /** HTML text and attribute escaping: thread text is untrusted. */
@@ -306,7 +307,9 @@ function factsHtml(doc: DecisionExportV1, d: DecisionExportItem, when: Dates): s
   if (d.why) rows.push(["Why", esc(d.why)]);
   if (d.reversible) rows.push(["Can't be undone", esc(d.reversible.why ?? "yes")]);
   if (d.holds_up?.length) rows.push(["Held up", esc(d.holds_up.join(", "))]);
-  if (d.shows && !d.shows.image) rows.push(["Shows", esc(d.shows.label)]);
+  // Every thing to look at with its address and reason; a picture `Shows:` alone, with no reason, is its figure only.
+  if (d.looks?.length) for (const look of d.looks) rows.push(["Shows", esc(decisionLookWords(look))]);
+  else if (d.shows && !d.shows.image) rows.push(["Shows", esc(d.shows.label)]);
   if (d.prototype) rows.push(["Prototype", esc(d.prototype)]);
   for (const old of d.replaces ?? []) {
     const kept = doc.others.find((x) => x.id === old.id);

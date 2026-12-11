@@ -76,10 +76,11 @@ export function launchOff(dataDir: string): void {
  * open beside the palette at a spec's first search. The message rail tip too (packages/inbox/thread/tickRailTip.ts): it
  * would open beside a thread's rail. The Sidebar tip too (packages/inbox/components/SidebarTipCard.tsx): it opens
  * beside the sidebar once the list holds still, and its Escape closes only the tip, so a spec's Escape did nothing
- * else. Every world's `inboxReveals` starts with all five (`E2E_LAUNCH_OFF`,
+ * else. Grid's removal notice too (packages/inbox/grid/GridNotice.tsx): once `GRID_REMOVAL_NOTICE_ON` is true it opens
+ * over the window of a world with Grid on. Every world's `inboxReveals` starts with all six (`E2E_LAUNCH_OFF`,
  * `launchOff`); a spec that writes `inboxReveals` whole spreads it in. The offer's own spec takes `code_review` out.
  */
-export const E2E_GROUP_TIP_SEEN = { band_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, code_review: { shownAt: '2026-10-01T10:00:00.000Z' }, search_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, ticks_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, sidebar_tip: { shownAt: '2026-10-01T10:00:00.000Z' } } as const;
+export const E2E_GROUP_TIP_SEEN = { band_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, code_review: { shownAt: '2026-10-01T10:00:00.000Z' }, search_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, ticks_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, sidebar_tip: { shownAt: '2026-10-01T10:00:00.000Z' }, grid_notice: { shownAt: '2026-10-01T10:00:00.000Z' } } as const;
 
 /**
  * The config.json keys every e2e world starts with (`launchOff`): spread it into a config a spec writes whole. Besides

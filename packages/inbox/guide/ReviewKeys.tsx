@@ -16,6 +16,7 @@
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { getSingularPatch } from '@pierre/diffs';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 import {
   matchesShortcutBindingGroup,
   reviewAllFilesDiffShortcuts,
@@ -104,7 +105,7 @@ const REVIEW_ROOT = '[data-pull-review], [data-review-message]';
 /** Keys that move the page on their own: a widget that uses them keeps them (a tree, a menu, a slider, the rail). */
 const PAGE_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End']);
 const ARROW_OWNERS =
-  '[data-claims-arrows="true"], [data-diagram-canvas], [role="menu"], [role="menubar"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="separator"], [role="tree"], [role="treegrid"], [role="grid"], [data-review-files], [data-review-tree], [data-changes-tree], [data-repo-file-tree], select, video, audio';
+  '[data-claims-arrows="true"], [data-diagram-canvas], [role="menu"], [role="menubar"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="separator"], [role="tree"], [role="treegrid"], [role="grid"], [data-review-files], [data-review-tree], [data-changes-tree], [data-repo-file-tree], select, video, audio, input[type="radio"]';
 /** What the diff can be under, or what has the keys while it is open: the PR's Details, a menu, a dialog or a sheet. */
 const OPEN_COVERS = '[role="menu"], [role="dialog"], [role="alertdialog"]';
 /** How many steps a change not drawn yet is looked for in its file (each scrolls most of a view toward it). */
@@ -221,7 +222,7 @@ export function changesByPath(diff: string): (path: string) => DiffChange[] {
     const patch = patches.get(path);
     let changes: DiffChange[] = [];
     try {
-      changes = patch === undefined ? [] : listDiffChanges(getSingularPatch(patch).hunks);
+      changes = patch === undefined ? [] : listDiffChanges(getSingularPatch(withBlankContextPrefixes(patch)).hunks);
     } catch {
       changes = [];
     }

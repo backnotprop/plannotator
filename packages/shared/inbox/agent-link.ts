@@ -55,7 +55,8 @@ import {
   inboxResultWithNote,
   inboxToolCallParams,
   inboxToolResultText,
-  inboxToolsWithoutBro,
+  inboxToolsWithStyle,
+  inboxWritingStyleOfConfigText,
   inboxWakeText,
   mcpAnswerOfResponse,
   parseInboxBridgeCommands,
@@ -205,7 +206,8 @@ export async function discoverInboxTools(
   } catch {
     remembered = null;
   }
-  const tools = inboxToolsWithoutBro(parseInboxToolList(remembered));
+  // Not served now: the writing style this computer's config.json says (on by default), whatever the list was kept with.
+  const tools = inboxToolsWithStyle(parseInboxToolList(remembered), inboxWritingStyleOfConfigText(readText(join(dataDir, "config.json"))));
   return tools.length > 0 ? tools : null;
 }
 
