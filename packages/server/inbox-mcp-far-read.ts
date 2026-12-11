@@ -80,5 +80,5 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
     );
   }
   const { text, result } = farThreadReadText(answer, far.name, url);
-  return okComplete(text, { ...result, machine: where, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) });
+  return okComplete(text, { ...result, machine: where, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}), ...(answer.stuck ? { stuck: answer.stuck } : {}) });
 }

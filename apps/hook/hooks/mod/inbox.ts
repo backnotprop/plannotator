@@ -91,6 +91,7 @@ import {
   inboxOffRefuses,
   inboxBlockedField,
   type InboxBlockedKind,
+  inboxRefusedAtField,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
   INBOX_TAGS_POLL_FIELD,
@@ -1700,6 +1701,12 @@ export class InboxLink {
   private lastBlocked: InboxBlockedKind | null = null
   /** When `lastBlocked` last changed (this host's clock; INBOX_BLOCKED_AT_FIELD): null until the first tick that read it. */
   private blockedAt: number | null = null
+  /** The last main-loop model response's stop reason, by turn: a `refusal` there is the turn's end reason. */
+  private mainStop: { turnId: string; reason: string | null } | null = null
+  /** A safety classifier stopped the main turn that just completed, until the tick that sees it idle stamps it. */
+  private refused = false
+  /** When the session went idle after a turn a safety classifier stopped (INBOX_REFUSED_AT_FIELD); null otherwise. */
+  private refusedAt: number | null = null
   /** Send now could not go into the running turn (the engine refused the row): these wait for idle, as before. */
   private noSteer = new Set<string>()
   /** The engine refused a row once (an engine without `$.session.append`): stop offering Send now. */
@@ -2053,7 +2060,10 @@ export class InboxLink {
     else if (blocked !== this.lastBlocked) this.blockedAt = Math.max(now, this.blockedAt + 1)
     if (busy !== this.busy || sendNow !== this.lastSendNow || held !== this.lastHeld || off !== this.lastOff || blocked !== this.lastBlocked) {
       const known = this.busy !== null
-      if (busy !== this.busy && !busy) this.idleSince = now
+      if (busy !== this.busy && !busy) {
+        this.idleSince = now
+        this.refusedAt = this.refused ? now : null
+      }
       this.busy = busy
       this.lastSendNow = sendNow
       this.lastHeld = held
@@ -2063,7 +2073,7 @@ export class InboxLink {
       // whether Claude Code holds this session's replies until the person types (the window's "Stopped"), and
       // what it waits on in its terminal (the Agents list's mark; the kind only).
       if (known && this.leader)
-        void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'state', busy, idle_since: this.idleSince, [INBOX_SEND_NOW_POLL_FIELD]: sendNow, [INBOX_HELD_POLL_FIELD]: held, [INBOX_OFF_POLL_FIELD]: off, ...inboxBlockedField(blocked, this.blockedAt) })
+        void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'state', busy, idle_since: this.idleSince, [INBOX_SEND_NOW_POLL_FIELD]: sendNow, [INBOX_HELD_POLL_FIELD]: held, [INBOX_OFF_POLL_FIELD]: off, ...inboxBlockedField(blocked, this.blockedAt), ...(busy ? {} : inboxRefusedAtField(this.refusedAt)) })
     }
     if (now - this.leaseCheckedAt >= LEASE_EVERY_MS) {
       await this.holdLease(now)
@@ -2179,6 +2189,12 @@ export class InboxLink {
   /** A main-loop turn started: whatever held this session's input has let go. */
   onMainTurnStart(): void {
     this.heldForInput = false
+    this.refused = false
+  }
+
+  /** A main-loop model response of `turnId` ended (turn.step's `stop` chunk), with the stream's stop reason. */
+  onMainStepStop(turnId: string, reason: string | null): void {
+    this.mainStop = { turnId, reason }
   }
 
   /** A main-loop model request of `turnId` is going out: the replies put into that turn are in it. */
@@ -2192,6 +2208,9 @@ export class InboxLink {
    * not been read: a short turn of its own points Claude at it.
    */
   onMainTurnComplete(turnId: string): void {
+    // A safety classifier's stop (`refusal`): the Inbox says a reply delivered here will get no answer.
+    this.refused = this.mainStop?.turnId === turnId && this.mainStop.reason === 'refusal'
+    this.mainStop = null
     const ended = this.sentNow.filter((entry) => entry.turnId === turnId)
     this.sentNow = this.sentNow.filter((entry) => entry.turnId !== turnId)
     if (this.disposed) return
@@ -2319,6 +2338,8 @@ export class InboxLink {
       [INBOX_OFF_POLL_FIELD]: this.inboxOff,
       // A prompt up in its terminal (the kind only): said again on every poll while it lasts.
       ...inboxBlockedField(this.lastBlocked, this.blockedAt ?? undefined),
+      // A safety classifier stopped the last turn: said while the session rests after it.
+      ...(this.busy === false ? inboxRefusedAtField(this.refusedAt) : {}),
       [INBOX_STEER_POLLS_POLL_FIELD]: true,
       // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
       [INBOX_TAGS_POLL_FIELD]: true,

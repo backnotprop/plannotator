@@ -4431,6 +4431,9 @@
         "session_ended": {
           "type": "boolean"
         },
+        "session_stuck": {
+          "$ref": "#/$defs/InboxSessionStuck"
+        },
         "unread": {
           "type": "boolean"
         },
@@ -8247,6 +8250,36 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxSessionStuck": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "refused"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message_id",
+        "host",
+        "session",
+        "since"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-session-stuck.ts"
     },
     "InboxSkillReaction": {
       "type": "object",

@@ -274,6 +274,7 @@
   "inbox-session-label-surfaces.spec.ts": 61,
   "inbox-session-label.spec.ts": 24,
   "inbox-session-name-rows.spec.ts": 126,
+  "inbox-session-stuck-machines.spec.ts": 54,
   "inbox-settings.spec.ts": 15,
   "inbox-shared-events-webkit.spec.ts": 87,
   "inbox-shared-events.spec.ts": 110,

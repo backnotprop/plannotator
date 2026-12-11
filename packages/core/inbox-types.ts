@@ -21,6 +21,7 @@ import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
 import type { InboxSwarmRecord, InboxThreadGhost, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
+import type { InboxSessionStuck } from "./inbox-session-stuck";
 import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
 import type { InboxSteps } from "./inbox-steps";
 import type { InboxThreadPull, InboxThreadPullsSummary } from "./inbox-thread-pulls";
@@ -2453,6 +2454,13 @@ export interface InboxListRow extends InboxThreadSummary {
    * host that can tell: a waking connection, not heard from past the grace). Never in Quiet. Absent otherwise.
    */
   session_ended?: boolean;
+  /**
+   * The person's reply was delivered and its session has not answered, and by what its connection says it will not on
+   * its own (core inbox-session-stuck.ts): a safety check stopped its turn, no turn started, a prompt waits in its
+   * terminal, it ended, or (said only on the thread) it has worked for a long time. Decided by the Inbox that owns the
+   * session. Absent otherwise, with `session_ended`, and from an older Inbox.
+   */
+  session_stuck?: InboxSessionStuck;
   /**
    * Waiting on the person or new to them: drawn bold. Not for a row in New only
    * for the person's own unsent words or comments (`unsent`).

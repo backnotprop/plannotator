@@ -2761,6 +2761,27 @@ export function inboxBlockedField(kind: InboxBlockedKind | null, at?: number): {
 export const INBOX_BLOCKED_STALE_MS = 45_000
 
 /**
+ * When the session's last main-loop turn was stopped by a safety classifier
+ * (the stream's `stop_reason` "refusal"), by the connection's own clock (the
+ * clock of `idle_since`). Sent on every poll and `state` event while the
+ * session rests after that turn; the next turn clears it. The Inbox reads it
+ * to say a reply delivered here will get no answer (`session_stuck`, core
+ * inbox-session-stuck.ts). An older Inbox ignores it; an older connection
+ * never sends it.
+ */
+export const INBOX_REFUSED_AT_FIELD = 'refused_at'
+
+/** A `refused_at` as a poll or `state` event carried it: a finite time, else null (none). */
+export function parseInboxRefusedAt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+/** The field for a poll or `state` body: `{ refused_at }` after a turn a safety classifier stopped, else nothing. */
+export function inboxRefusedAtField(at: number | null): { refused_at?: number } {
+  return at === null ? {} : { [INBOX_REFUSED_AT_FIELD]: at }
+}
+
+/**
  * Whether the person has turned the Inbox on on this computer: a mark in the
  * Inbox folder (`inbox/turned-on`) that only a person's run of `plannotator
  * inbox` writes (bare, `--no-open`, `--open`: the `/plannotator-inbox`

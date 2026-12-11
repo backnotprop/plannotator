@@ -46,6 +46,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-rows-words.ts',
   'packages/core/inbox-scheduled-types.ts',
   'packages/core/inbox-sent-from.ts',
+  'packages/core/inbox-session-stuck.ts',
   'packages/core/inbox-ship-words.ts',
   'packages/core/inbox-ship.ts',
   'packages/core/inbox-snooze.ts',
