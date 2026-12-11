@@ -1,7 +1,3 @@
-// KaTeX registered before the App evaluates, so a local plan's math is typeset
-// on the first commit (tests/entry-assets.test.ts). The share portal leaves
-// this out and loads KaTeX on the first math in a document.
-import '@plannotator/ui/utils/math-eager';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from '@plannotator/editor';

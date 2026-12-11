@@ -7,7 +7,7 @@ import { FeedbackButton, ApproveButton, ExitButton } from '@plannotator/ui/compo
 import { DecisionControl, type DecisionControlProps, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
 import { QuestionProgressChip } from '@plannotator/ui/components/QuestionProgressChip';
 import type { DecisionActionId, DecisionSpec } from '@plannotator/ui/utils/decisionSpec';
-import { Settings } from '../lazyParts';
+import { Settings } from '@plannotator/ui/components/Settings';
 import { PlanHeaderMenu } from '@plannotator/ui/components/PlanHeaderMenu';
 import type { CallbackConfig } from '@plannotator/ui/utils/callback';
 import type { UIPreferences } from '@plannotator/ui/utils/uiPreferences';

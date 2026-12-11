@@ -8,9 +8,8 @@
 // with no diagram never pays for it in a chunked build (the share portal, any
 // @plannotator/ui host), nor in the single-file builds, which pack it as a
 // chunk served on request. Guarded by tests/entry-assets.test.ts; do not drop
-// or reorder any of these lines. KaTeX is registered by the local page's entry
-// (apps/hook/index.tsx), not here: the share portal leaves it to the lazy
-// loader, so a shared plan with no math never downloads it before first text.
+// or reorder any of these lines.
+import '@plannotator/ui/utils/math-eager';
 import '@plannotator/ui/utils/identity-tater';
 import '@plannotator/ui/utils/tater-sprites-eager';
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
@@ -38,7 +37,7 @@ import { setExtraMarkdownExtensions } from '@plannotator/ui/utils/markdownExtens
 import { repoLabel } from '@plannotator/ui/utils/repoLabel';
 import { installPlainTextPaste } from '@plannotator/ui/utils/pasteInsert';
 import { documentRendersHtml, htmlAssetRouteFromDocument, resolveHtmlLinkIntent } from '@plannotator/ui/utils/htmlLinkNavigation';
-import { ImageLightbox } from '@plannotator/ui/components/viewerLazyParts';
+import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import { LINK_WAITS_FOR_DRAFT_TITLE, linkWaitsForDraftDescription, typedCommentDraft } from './htmlLinkDraftGuard';
 import { createPortal } from 'react-dom';
 import { annotateFileFeedback, annotateMessageFeedback, wrapFeedbackForClipboard, type AnnotateFeedbackTemplates } from '@plannotator/shared/feedback-templates';
@@ -46,21 +45,13 @@ import { parseMarkdownToBlocks, exportAnnotations, exportLinkedDocAnnotations, e
 import { primeSkillCatalog, primeSkillContentsForExport } from '@plannotator/ui/utils/skillCatalog';
 import { Viewer, ViewerHandle } from '@plannotator/ui/components/Viewer';
 import type { AnnotationRestoreReport } from '@plannotator/ui/hooks/useAnnotationHighlighter';
-import type { MarkdownEditorHandle } from '@plannotator/ui/components/MarkdownEditor';
-// Loaded on first use, each as its own chunk (see ./lazyParts).
-import {
-  AnnotateAgentTerminalPanel,
-  CodeFilePopout,
-  DocumentAIChatPanel,
-  ExportModal,
-  GoalSetupSurface,
-  HtmlViewer,
-  MarkdownEditor,
-  PlanDiffViewer,
-} from './lazyParts';
+import { HtmlViewer } from '@plannotator/ui/components/html-viewer';
+import { MarkdownEditor, type MarkdownEditorHandle } from '@plannotator/ui/components/MarkdownEditor';
 import { AnnotationPanel } from '@plannotator/ui/components/AnnotationPanel';
 import { loadableImageSrc } from '@plannotator/ui/components/ImageRegions';
+import { DocumentAIChatPanel } from '@plannotator/ui/components/ai/DocumentAIChatPanel';
 import { SparklesIcon } from '@plannotator/ui/components/SparklesIcon';
+import { ExportModal } from '@plannotator/ui/components/ExportModal';
 import { ImportModal } from '@plannotator/ui/components/ImportModal';
 import { ConfirmDialog } from '@plannotator/ui/components/ConfirmDialog';
 import { Annotation, AnnotationType, Block, EditorMode, type CodeAnnotation, type DocumentRenderAs, type InputMethod, type ImageAttachment, type ActionsLabelMode } from '@plannotator/ui/types';
@@ -218,11 +209,13 @@ import { SidebarTabs } from '@plannotator/ui/components/sidebar/SidebarTabs';
 import { SidebarContainer } from '@plannotator/ui/components/sidebar/SidebarContainer';
 import type { ArchivedPlan } from '@plannotator/ui/components/sidebar/ArchiveBrowser';
 import type { PickerMessage } from '@plannotator/ui/components/sidebar/MessagesBrowser';
-import type { CodeFileAnnotationInput } from '@plannotator/ui/components/CodeFilePopout';
+import { PlanDiffViewer } from '@plannotator/ui/components/plan-diff/PlanDiffViewer';
+import { CodeFilePopout, type CodeFileAnnotationInput } from '@plannotator/ui/components/CodeFilePopout';
 import type { PlanDiffMode } from '@plannotator/ui/components/plan-diff/PlanDiffModeSwitcher';
-import type {
-  GoalSetupActionState,
-  GoalSetupSurfaceHandle,
+import {
+  GoalSetupSurface,
+  type GoalSetupActionState,
+  type GoalSetupSurfaceHandle,
 } from '@plannotator/ui/components/goal-setup/GoalSetupSurface';
 import type { GoalSetupBundle } from '@plannotator/shared/goal-setup';
 import type { AIContext } from '@plannotator/core/ai-context';
@@ -318,7 +311,10 @@ import {
   toggleCompactPlanNavigator,
   type CompactPlanSurface,
 } from './compactPlanSurface';
-import type { AnnotateAgentTerminalPanelHandle } from './components/AnnotateAgentTerminalPanel';
+import {
+  AnnotateAgentTerminalPanel,
+  type AnnotateAgentTerminalPanelHandle,
+} from './components/AnnotateAgentTerminalPanel';
 import {
   saveAnnotateAgentTerminalSide,
   type AnnotateAgentTerminalSide,
@@ -538,6 +534,9 @@ type DocumentHistoryAction =
 
 const itemId = (item: { id: string }): string => item.id;
 
+
+/** How long the first Edit's scroll restore waits for an editor that loads on first use (the share portal). */
+const EDITOR_ARRIVAL_WAIT_MS = 15_000;
 
 /** Hint shown following the cursor while hovering a sidebar/panel resize handle. */
 const RESIZE_HANDLE_TOOLTIP = 'Click to close · Drag to resize';
@@ -3480,7 +3479,25 @@ const App: React.FC = () => {
       if (editorScroller) editorScroller.scrollTop = target;
     };
     apply();
-    const frame = requestAnimationFrame(apply);
+    // In the share portal the editor loads on its first use (./lazyParts):
+    // until it has replaced the text standing in for it there is no handle,
+    // and that replacement clamps the scroll to the top again. Wait for the
+    // handle, then write once more and again after CodeMirror has measured.
+    // Every other app mounts the editor in this commit: one frame, as before.
+    const waitUntil = Date.now() + EDITOR_ARRIVAL_WAIT_MS;
+    let waited = false;
+    let frame = requestAnimationFrame(function settle() {
+      if (isEditingMarkdown && !markdownEditorHandleRef.current && Date.now() < waitUntil) {
+        waited = true;
+        frame = requestAnimationFrame(settle);
+        return;
+      }
+      apply();
+      if (waited) {
+        waited = false;
+        frame = requestAnimationFrame(apply);
+      }
+    });
     return () => cancelAnimationFrame(frame);
   }, [isEditingMarkdown, usesDocumentScroll]);
 

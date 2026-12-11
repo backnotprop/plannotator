@@ -1,11 +1,14 @@
 /**
- * The parts of the plan page that a first read does not draw, each loaded as
- * its own chunk on first use (`lazyPart` in @plannotator/ui). A shared plan
- * opened from a link (the portal) used to download all of them before its
- * first word: the Markdown editor (CodeMirror), the Agent TUI (xterm), the
- * code file popout, the HTML viewer, the plan diff, the goal setup surface,
- * the Settings and Export dialogs and the Ask AI panel were most of a 1.4 MB
- * compressed entry script.
+ * The share portal's plan page parts: the ones a first read does not draw,
+ * each loaded as its own chunk on first use
+ * (`lazyPart` in @plannotator/ui). A shared plan opened from a link used to
+ * download all of them before its first word: the Markdown editor
+ * (CodeMirror), the Agent TUI (xterm), the code file popout, the HTML viewer,
+ * the plan diff, the goal setup surface, the Settings and Export dialogs and
+ * the Ask AI panel were most of a 1.4 MB compressed entry script. Only the
+ * portal's build uses this module: its `plannotator-lazy-parts` plugin
+ * (apps/portal/vite.config.ts) points the plan page's imports of those parts
+ * here. Every other app imports them with the page, unchanged.
  *
  * Each part keeps its name and props, and the page draws it exactly where it
  * did. While its chunk loads a part draws nothing (each one opens on a click
@@ -16,9 +19,13 @@
  * stays mounted.
  */
 import React, { lazy } from 'react';
-import { inlineNotice, lazyPart } from '@plannotator/ui/components/lazyPart';
+import { createPortal } from 'react-dom';
+import { floatingNotice, inlineNotice, lazyPart } from '@plannotator/ui/components/lazyPart';
 
-type MarkdownEditorProps = React.ComponentProps<typeof import('@plannotator/ui/components/MarkdownEditor').MarkdownEditor>;
+type MarkdownEditorModule = typeof import('@plannotator/ui/components/MarkdownEditor');
+type MarkdownEditorProps = React.ComponentProps<MarkdownEditorModule['MarkdownEditor']>;
+type SettingsModule = typeof import('@plannotator/ui/components/Settings');
+type SettingsProps = React.ComponentProps<SettingsModule['Settings']>;
 
 /** The document's text, in the editor's column, while the editor loads or when it cannot. */
 const editorText = (props: MarkdownEditorProps) => (
@@ -31,16 +38,24 @@ const editorText = (props: MarkdownEditorProps) => (
     </pre>
   </div>
 );
-export const MarkdownEditor = lazyPart<MarkdownEditorProps>(
-  lazy(async () => ({ default: (await import('@plannotator/ui/components/MarkdownEditor')).MarkdownEditor })),
-  (notice, props) => (
-    <>
-      {inlineNotice(notice)}
-      {editorText(props)}
-    </>
-  ),
-  editorText,
-);
+/**
+ * The editor, loaded on the first Edit; `load` is the chunk's import. The
+ * page keeps its scroll offset across the late swap from the text to the
+ * editor (App.tsx waits for the editor's handle before its last restore).
+ */
+export function lazyMarkdownEditor(load: () => Promise<Pick<MarkdownEditorModule, 'MarkdownEditor'>>) {
+  return lazyPart<MarkdownEditorProps>(
+    lazy(async () => ({ default: (await load()).MarkdownEditor })),
+    (notice, props) => (
+      <>
+        {inlineNotice(notice)}
+        {editorText(props)}
+      </>
+    ),
+    editorText,
+  );
+}
+export const MarkdownEditor = lazyMarkdownEditor(() => import('@plannotator/ui/components/MarkdownEditor'));
 
 export const AnnotateAgentTerminalPanel = lazyPart(
   lazy(async () => ({ default: (await import('./components/AnnotateAgentTerminalPanel')).AnnotateAgentTerminalPanel })),
@@ -65,9 +80,19 @@ export const DocumentAIChatPanel = lazyPart(
 export const CodeFilePopout = lazyPart(
   lazy(async () => ({ default: (await import('@plannotator/ui/components/CodeFilePopout')).CodeFilePopout })),
 );
-export const Settings = lazyPart(
-  lazy(async () => ({ default: (await import('@plannotator/ui/components/Settings')).Settings })),
-);
+/**
+ * Settings, loaded right after first paint (the header keeps it mounted, in a
+ * hidden wrapper, and opens it from its menu); `load` is the chunk's import.
+ * When the chunk cannot load, opening Settings shows the notice over the page:
+ * drawn in place it would sit inside the hidden wrapper, unseen.
+ */
+export function lazySettings(load: () => Promise<Pick<SettingsModule, 'Settings'>>) {
+  return lazyPart<SettingsProps>(
+    lazy(async () => ({ default: (await load()).Settings })),
+    (notice, props) => (props.externalOpen ? createPortal(floatingNotice(notice), document.body) : null),
+  );
+}
+export const Settings = lazySettings(() => import('@plannotator/ui/components/Settings'));
 
 const ExportModalChunk = lazyPart(
   lazy(async () => ({ default: (await import('@plannotator/ui/components/ExportModal')).ExportModal })),
