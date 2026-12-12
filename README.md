@@ -556,8 +556,11 @@ export PLANNOTATOR_DATA_DIR=~/.local/share/plannotator
 
 ## Development
 
+Use Bun for source builds so the repository's dependency patches are applied.
+An unpatched file-tree dependency can leave the Code Review page blank.
+
 ```bash
-bun install
+bun install --frozen-lockfile
 
 bun run dev:hook       # Plan review server
 bun run dev:review     # Code review editor
