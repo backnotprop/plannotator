@@ -6,7 +6,7 @@
  * - One read per project repository on bitbucket.org (its open PRs with their participants, one page of 50), plus who
  *   the token is, once per token. Read again on the list's own clock (`INBOX_PULLS_FRESH_MS`, `INBOX_PULLS_REFRESH_MS`);
  *   an answer to show is served while the next read runs. A refused token or a failed token command waits 5 minutes
- *   (a Keychain read may prompt), a 429 its Retry-After.
+ *   (a Keychain read may prompt) unless the list is refreshed, a 429 its Retry-After.
  * - What one read can say honestly: whose it is, who is asked to review and who approved or asked for changes, draft or
  *   open, its branches. Checks and size cost a read per PR: they are left out (`checks` null, size unknown), never
  *   guessed. Only open PRs: merged ones are not listed.
@@ -15,7 +15,7 @@
 
 import { forgeRefKey } from "@plannotator/core/forge-ref-card";
 import type { InboxPull, InboxPullDiffAnswer, InboxPullHost, InboxPullReview } from "@plannotator/core/inbox-types";
-import { bbAccountName as accountName, BITBUCKET_TOKEN_COMMAND_TTL_MS, BitbucketApiError, BitbucketTokenCommandError, fetchBbOpenPulls, fetchBbViewer, fetchPR, type BbAccount, type BbPullRequest } from "@plannotator/shared/pr-provider";
+import { bbAccountName as accountName, BITBUCKET_TOKEN_COMMAND_TTL_MS, BitbucketApiError, BitbucketTokenCommandError, fetchBbOpenPulls, fetchBbViewer, fetchPR, forgetBitbucketCommandTokens, type BbAccount, type BbPullRequest } from "@plannotator/shared/pr-provider";
 import type { PRRuntime } from "@plannotator/shared/pr-types";
 
 export const BITBUCKET_HOST = "bitbucket.org";
@@ -132,7 +132,10 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
       const current = answer?.repos === key ? answer : null;
       // A failed read is tried again on the same clock as a good one, never on every list.
       const since = error !== undefined ? triedAt : (current?.at ?? -Infinity);
-      const due = now() >= holdUntil && ((!current && error === undefined) || now() - since >= (ask.refresh ? ask.refreshMs : ask.freshMs));
+      // A refresh after a refused token or a failed token command reads now (the person may have just fixed it).
+      const forced = ask.refresh && (error === "refused" || error === "token_command");
+      const due = forced || (now() >= holdUntil && ((!current && error === undefined) || now() - since >= (ask.refresh ? ask.refreshMs : ask.freshMs)));
+      if (forced) forgetBitbucketCommandTokens();
       if (due) {
         triedAt = now();
         const job = read(repos, key);

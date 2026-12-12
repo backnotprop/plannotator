@@ -164,13 +164,32 @@ test("a token command runs once for many list reads, and after a refused token n
   await until(async () => (await pulls.list(ACME)).hosts[0]?.error === "refused");
   const asked = [runs.length, api.requests.length];
   time.pass(61_000);
-  await pulls.list(ACME, { refresh: true });
+  await pulls.list(ACME);
   time.pass(2 * 60_000);
   await pulls.list(ACME);
   expect([runs.length, api.requests.length]).toEqual(asked);
   time.pass(2 * 60_000);
   await pulls.list(ACME);
   await until(() => runs.length === asked[0]! + 1);
+});
+
+test("after a refused token the list's clock waits, but a refresh asks again at once and lists", async () => {
+  const api = useFake(true);
+  let printed = "a-token-bitbucket-refuses";
+  const { runs, commandRuntime } = useTokenCommand(() => ({ stdout: printed, exitCode: 0 }));
+  const time = clock();
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: commandRuntime, now: time.now });
+  expect((await pulls.list(ACME)).hosts[0]).toMatchObject({ error: "refused" });
+  // The person fixes the token: the clock alone does not ask again yet.
+  printed = TOKEN;
+  time.pass(61_000);
+  await pulls.list(ACME);
+  expect([runs.length, api.requests.length]).toEqual([1, 1]);
+  // Their refresh does.
+  const out = await pulls.list(ACME, { refresh: true });
+  expect(runs).toHaveLength(2);
+  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: "Charlie Dunn" }]);
+  expect(out.pulls.length).toBeGreaterThan(0);
 });
 
 test("a token command that fails says so (not that Bitbucket refused a token) and asks Bitbucket nothing", async () => {
