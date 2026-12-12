@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { StatusMark } from './StatusMark';
 import { Menu } from '@base-ui/react/menu';
-import { INBOX_CARD_TITLE_MAX, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_TITLE_MAX, type InboxCardPriority, type InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ComposeSessionsModel, ProjectFolder } from '../api';
 import { tildePath } from '../format';
 import { Icon } from '../icons';
@@ -14,6 +14,8 @@ import { useSessionNames } from '../compose/sessionNames';
 import { toNamedWords } from '../compose/toName';
 import { composeGroups, composeTargets, findTarget, hostLabel, type ComposeTarget } from '../compose/model';
 import { apartTails } from '../compose/sessionApart';
+import { NO_PRIORITY, priorityLabel } from './cardPriority';
+import { PriorityGlyph, PriorityItems } from './PriorityMark';
 
 /** Where a New card goes: Backlog by default, or straight to an agent (Todo). The Icebox folded into Backlog (Board columns v2). */
 export type NewCardMode = 'backlog' | 'send';
@@ -28,6 +30,8 @@ export interface NewCardInput {
   to: ComposeTarget | null;
   /** The initiative the card starts in (the Board's filter, approval "board-initiatives"), or null. */
   initiative: string | null;
+  /** The priority the card starts with, or null for none (applied once the card is made). */
+  priority: InboxCardPriority | null;
 }
 
 /**
@@ -86,6 +90,8 @@ export function NewCardDialog({
   const [notes, setNotes] = useState(fixed?.notes ?? '');
   const [links, setLinks] = useState('');
   const [mode, setMode] = useState<NewCardMode>(initialMode);
+  // No priority unless the person picks one; the dialog is new each time it opens.
+  const [priority, setPriority] = useState<InboxCardPriority | null>(null);
   const [project, setProject] = useState<string | null>(defaultProject ?? projects[0]?.id ?? null);
   const [initiative, setInitiative] = useState<string | null>(defaultInitiative && initiatives.some((i) => i.id === defaultInitiative) ? defaultInitiative : null);
   const initiativeName = initiative ? (initiatives.find((i) => i.id === initiative)?.name ?? null) : null;
@@ -133,7 +139,7 @@ export function NewCardDialog({
     }
     setBusy(true);
     setError(null);
-    const failed = await onCreate({ title: text, notes: notes.trim() || null, refs: splitRefs(links), mode, project, to: mode === 'send' ? target : null, initiative: fixed ? null : initiative });
+    const failed = await onCreate({ title: text, notes: notes.trim() || null, refs: splitRefs(links), mode, project, to: mode === 'send' ? target : null, initiative: fixed ? null : initiative, priority: fixed ? null : priority });
     setBusy(false);
     if (failed) setError(failed);
   };
@@ -337,6 +343,7 @@ export function NewCardDialog({
               {modeButton('send', 'send', 'Send to an agent', 'Agent')}
             </div>
           )}
+          {fixed === null && <NewCardPriority priority={priority} onPick={setPriority} />}
           {!phone && (
             <>
               <span className="ib-bsp" />
@@ -352,6 +359,33 @@ export function NewCardDialog({
         </div>
       </form>
     </Modal>
+  );
+}
+
+/**
+ * New card's priority, beside where it goes and outside the Backlog/Send radio
+ * group: the same choices, glyphs and words as a card's Priority menu, portaled
+ * into the dialog like the project menu (`.pn-inbox` is behind the modal).
+ */
+function NewCardPriority({ priority, onPick }: { priority: InboxCardPriority | null; onPick: (priority: InboxCardPriority | null) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
+      <Menu.Trigger className="ib-ncd-prio" data-new-card-priority="" aria-label={`Priority: ${priorityLabel(priority)}. Change`}>
+        <span className="ib-prio" data-priority={priority ?? NO_PRIORITY} aria-hidden="true">
+          <PriorityGlyph priority={priority} />
+        </span>
+        <span className="ib-ncd-prio-l">{priorityLabel(priority)}</span>
+        <Icon name="chevD" size={13} />
+      </Menu.Trigger>
+      <Menu.Portal container={typeof document !== 'undefined' ? (document.querySelector('dialog[data-dialog="new-card"]') as HTMLElement | null) ?? undefined : undefined}>
+        <Menu.Positioner className="ib-pm-pos" side="top" align="start" sideOffset={4}>
+          <Menu.Popup className="ib-pm ib-bflt-menu" aria-label="Priority" data-new-card-priority-menu="">
+            <PriorityItems card={{ priority }} onPick={onPick} />
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }
 

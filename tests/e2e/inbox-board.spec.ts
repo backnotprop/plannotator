@@ -517,21 +517,40 @@ test('New card: into Backlog with notes', async () => {
   // Where it goes: one radio group, Backlog first.
   await expect(dialog.locator('[role="radiogroup"]')).toHaveAttribute('aria-label', 'Where it goes');
   await expect(dialog.locator('[data-new-card-mode="backlog"] input')).toBeChecked();
-  // Two places: Backlog or straight to an agent (the Icebox folded into Backlog).
+  // Two places: Backlog or straight to an agent (the Icebox folded into Backlog). Priority sits beside them, not a third.
   await expect(dialog.locator('[data-new-card-mode]')).toHaveCount(2);
+  const priority = dialog.locator('[data-new-card-priority]');
+  await expect(priority).toBeVisible();
+  await expect(priority).toHaveAttribute('aria-label', 'Priority: No priority. Change');
+  expect(await priority.evaluate((el) => !!el.closest('[role="radiogroup"]'))).toBe(false);
+  await priority.click();
+  const priorityMenu = dialog.locator('[data-new-card-priority-menu]');
+  await expect(priorityMenu).toBeVisible();
+  await expect(priorityMenu.locator('[data-card-priority-option]')).toHaveCount(5);
+  await priorityMenu.locator('[data-card-priority-option="high"]').click();
+  await expect(priority).toHaveAttribute('aria-label', 'Priority: High. Change');
   await expect(dialog.locator('.ib-ncd-acts [data-new-card-add], [data-new-card-add]').last()).toHaveText('Add to Backlog');
   await both(page, 'new-card-1440');
   await dialog.locator('[data-new-card-add]').last().click();
   await expect(dialog).toHaveCount(0);
   const roadmap = page.locator('.ib-bcard', { hasText: 'A roadmap page for the site' });
   await expect(lane(page, 'backlog').locator('.ib-bcard', { hasText: 'A roadmap page for the site' })).toBeVisible();
+  // The chosen priority is on the card at once.
+  await expect(roadmap.locator('.ib-prio[data-priority="high"]')).toBeVisible();
   // The person's own card is not bold.
   await expect(roadmap).not.toHaveAttribute('data-unread', '');
   await roadmap.locator('[data-card-open]').click();
   await expect(page.locator('[data-card-notes]')).toContainText('Maybe one page that lists what is next');
+  await expect(page.locator('[data-card-panel] section[aria-label="History"]')).toContainText('Priority: High by you');
   await expectWholeLanes(page);
   await both(page, 'open-backlog-1440');
   await page.keyboard.press('Escape');
+  // A reload keeps the mark and sorts the High card above the rest of Backlog.
+  await page.reload();
+  await expect(page.locator('[data-board-page]')).toBeVisible();
+  const backlog = lane(page, 'backlog');
+  await expect(backlog.locator('.ib-bcard', { hasText: 'A roadmap page for the site' }).locator('.ib-prio[data-priority="high"]')).toBeVisible();
+  await expect(backlog.locator('.ib-bcard').first()).toContainText('A roadmap page for the site');
   expect(world.errors).toEqual([]);
 });
 

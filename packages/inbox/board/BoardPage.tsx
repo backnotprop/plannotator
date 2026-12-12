@@ -64,6 +64,7 @@ import {
   type BoardView,
 } from './model';
 import { priorityControl } from './cardPriority';
+import { applyNewCardPriority } from './newCardPriority';
 import { newUuid } from '../uuid';
 import { noteOneTimeDialogShown } from '../snoozeIntro';
 
@@ -349,6 +350,7 @@ export function BoardPage(props: BoardPageProps) {
   const dialogKey = useRef('');
   /** The card a New card dialog already made (a retry reconciles and sends that one, never a second). */
   const dialogCard = useRef<InboxCardWire | null>(null);
+  const unconfirmedPriority = useRef<string | null>(null);
   /** The try that makes the card, while its answer is not known: replayed as it was. */
   const madeTry = useRef<{ input: NewCardInput; target: string; key: string; run: () => Promise<InboxCardWire> } | null>(null);
   /** The inputs the card was last brought to (what the made card already holds). */
@@ -358,6 +360,7 @@ export function BoardPage(props: BoardPageProps) {
   const resetDialog = () => {
     dialogKey.current = newUuid();
     dialogCard.current = null;
+    unconfirmedPriority.current = null;
     madeTry.current = null;
     madeFrom.current = null;
     sendTry.current = null;
@@ -410,6 +413,14 @@ export function BoardPage(props: BoardPageProps) {
     };
   };
 
+  const setDialogPriority = async (card: InboxCardWire, priority: NewCardInput['priority']) => {
+    const unconfirmed = unconfirmedPriority.current === card.id;
+    unconfirmedPriority.current = card.id;
+    const updated = await applyNewCardPriority(card, priority, unconfirmed);
+    unconfirmedPriority.current = null;
+    return updated;
+  };
+
   /** The dialog's card, made once and brought to what the dialog says now. */
   const dialogCardFor = async (input: NewCardInput): Promise<InboxCardWire> => {
     const target = targetOf(input);
@@ -447,7 +458,7 @@ export function BoardPage(props: BoardPageProps) {
       dialogCard.current = card;
       madeFrom.current = { input, target };
       madeTry.current = null;
-      return card;
+      return setDialogPriority(card, input.priority).then((next) => (dialogCard.current = next));
     }
     const was = madeFrom.current?.input;
     if (card.title !== input.title || (card.notes ?? null) !== (input.notes ?? null)) {
@@ -457,7 +468,7 @@ export function BoardPage(props: BoardPageProps) {
     if ((card.initiative ?? null) !== input.initiative) card = (await inboxApi.setCardInitiative(card.id, input.initiative)).card;
     // A card the dialog made but has not sent yet stays in Backlog (a send moves it to Todo).
     if (!card.sent && card.column !== 'backlog') card = (await inboxApi.moveCard(card.id, { op: 'move', column: 'backlog' })).card;
-    dialogCard.current = card;
+    dialogCard.current = card = await setDialogPriority(card, input.priority);
     madeFrom.current = { input, target };
     return card;
   };
