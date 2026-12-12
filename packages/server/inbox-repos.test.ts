@@ -117,6 +117,15 @@ test("a git project's origin rides on the thread payload; a folder without git, 
   expect(await known(notesThread)).toBe(true);
 });
 
+test("a remote written as a bare SSH nickname is resolved through the ssh config, and a full hostname is left alone (#4700)", async () => {
+  const root = tempRoot();
+  const sshConfig = ["Host forgejo-alias", "\tHostName forgejo.example.com"].join("\n");
+  const aliased = gitProject(root, "aliased", "git@forgejo-alias:alice/private-repo.git");
+  const named = gitProject(root, "named", "git@forgejo.example.com:alice/private-repo.git");
+  expect(await readInboxProjectRepo(aliased, undefined, { sshConfig })).toEqual({ display: "alice/private-repo", host: "forgejo.example.com" });
+  expect(await readInboxProjectRepo(named, undefined, { sshConfig })).toEqual({ display: "alice/private-repo", host: "forgejo.example.com" });
+});
+
 test("a fork checkout links refs to the remote `gh repo set-default` picked, not to origin (#3585)", async () => {
   const root = tempRoot();
   const fork = gitProject(root, "fork", "git@github.com:me/project.git");
