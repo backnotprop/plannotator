@@ -176,6 +176,14 @@ describe('what the list says when it could not read everything (#5, #6, #8, #26)
     expect(pullsNotices(noGlab).map((n) => n.line)).toEqual(["gh isn't signed in to gitlab.corp.example, so its pull requests aren't shown."]);
   });
 
+  test('bitbucket.org with no token is never put on gh or glab, and alone heads the empty list', () => {
+    const model = answer({ clis: { gh: 'signed_in', glab: 'missing' }, unsigned: ['bitbucket.org'], projects: { 'bitbucket.org/acme/harbor': ['prj_1'] } });
+    const notices = pullsNotices(model);
+    expect(notices.map((n) => n.key)).toEqual(['unsigned:bitbucket']);
+    expect(notices[0]!.line).not.toMatch(/\bgh\b|\bglab\b/);
+    expect(pullsEmptyWords(model, notices)).toMatchObject({ kind: 'signed-out', head: notices[0]!.head, lines: [notices[0]!.line] });
+  });
+
   test('more than one read takes: "Showing 100 of 133", with the forge\'s own list', () => {
     const model = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 100, total: 133 } }] });
     const [notice] = pullsNotices(model);

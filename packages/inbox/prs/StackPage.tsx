@@ -13,7 +13,7 @@
  * Left for later (not in this first version): the docked inspector and the merged fold.
  */
 import { useId, useRef, useState } from 'react';
-import { inboxPullIsOpen, inboxPullLabel, inboxPullLandsNext, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
+import { inboxPullIsOpen, inboxPullLabel, inboxPullLandsNext, inboxPullSizeKnown, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { SidebarTrigger } from '../shell/sidebar';
 import { ChecksMark, checksLabel } from './ChecksMark';
@@ -199,7 +199,11 @@ export function StackPage(props: StackPageProps) {
                   </span>
                   <span className="ib-prst-ck">{open && <ChecksMark checks={pull.checks} />}</span>
                   <span className="ib-prst-diff">
-                    <span className="ib-prst-add">+{pull.additions.toLocaleString()}</span> <span className="ib-prst-del">−{pull.deletions.toLocaleString()}</span>
+                    {inboxPullSizeKnown(pull) && (
+                      <>
+                        <span className="ib-prst-add">+{pull.additions.toLocaleString()}</span> <span className="ib-prst-del">−{pull.deletions.toLocaleString()}</span>
+                      </>
+                    )}
                   </span>
                   <span className="ib-prst-st" title={status}>
                     <Named words={facesOnce(said, [other])} host={pull.host} />

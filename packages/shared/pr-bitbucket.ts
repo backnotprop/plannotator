@@ -309,7 +309,7 @@ async function bbPaginate<T>(ctx: BbContext, path: string, what: string, maxPage
 
 // --- API shapes (only the fields read here) ---
 
-interface BbAccount {
+export interface BbAccount {
   type?: string;
   display_name?: string;
   nickname?: string;
@@ -324,7 +324,7 @@ interface BbEndpoint {
   repository?: { full_name?: string } | null;
 }
 
-interface BbPullRequest {
+export interface BbPullRequest {
   id: number;
   title?: string;
   description?: string;
@@ -375,7 +375,7 @@ interface BbDiffstat {
   new?: { path?: string } | null;
 }
 
-function accountName(a: BbAccount | undefined | null): string {
+export function accountName(a: BbAccount | undefined | null): string {
   return a?.nickname || a?.display_name || "";
 }
 
@@ -976,6 +976,28 @@ export async function fetchBbPRList(runtime: PRRuntime, ref: BitbucketPRRef): Pr
   } catch {
     return [];
   }
+}
+
+// --- The Inbox's lists ---
+
+/** Who the token is; null when no token is set. Throws `BitbucketApiError`. */
+export async function fetchBbViewer(runtime: PRRuntime): Promise<BbAccount | null> {
+  const ctx = await context(runtime);
+  if (!ctx.credentials) return null;
+  return bbJson<BbAccount>(ctx, "/user", "read the current user");
+}
+
+/**
+ * A repository's open pull requests, newest update first, with who takes part (the list leaves participants out unless
+ * asked): one page, Bitbucket's largest (50), and `size`, how many there are. Null when no token is set. Throws
+ * `BitbucketApiError`.
+ */
+export async function fetchBbOpenPulls(runtime: PRRuntime, fullName: string): Promise<{ values: BbPullRequest[]; size: number } | null> {
+  const ctx = await context(runtime);
+  if (!ctx.credentials) return null;
+  const page = await bbJson<BbPage<BbPullRequest> & { size?: number }>(ctx, `${repoPath(fullName)}/pullrequests?state=OPEN&sort=-updated_on&pagelen=50&fields=%2Bvalues.participants`, "list pull requests");
+  const values = page.values ?? [];
+  return { values, size: typeof page.size === "number" ? page.size : values.length };
 }
 
 // --- Hover card ---

@@ -17,7 +17,7 @@
 import { forgeRefKey } from "./forge-ref-card";
 import type { InboxPullRiskJudgment } from "./inbox-pull-risk";
 
-export type InboxPullPlatform = "github" | "gitlab";
+export type InboxPullPlatform = "github" | "gitlab" | "bitbucket";
 export type InboxPullState = "open" | "draft" | "merged" | "closed";
 export type InboxPullChecks = "success" | "failure" | "pending";
 export type InboxPullReview = "approved" | "changes_requested" | "review_required";
@@ -135,7 +135,8 @@ export interface InboxPullLink {
 
 /** One host the Inbox asked, and as whom. */
 export interface InboxPullHost {
-  cli: "gh" | "glab";
+  /** `bitbucket`: Bitbucket Cloud, read with its API token (it has no CLI). */
+  cli: "gh" | "glab" | "bitbucket";
   host: string;
   login: string | null;
   /** Why this host gave nothing this time; absent when it answered. */
@@ -706,17 +707,23 @@ export function inboxPullRefOfUrl(url: string): { key: string; platform: InboxPu
   return { key, platform, host, repo, number };
 }
 
-/** A pull key's parts (`host/repo#number`, GitLab's with `:pull`); null for anything else. */
+/** A pull key's parts (`host/repo#number`, GitLab's and Bitbucket Cloud's with `:pull`); null for anything else. */
 export function inboxPullRefOfKey(key: string): { key: string; platform: InboxPull["platform"]; host: string; repo: string; number: number } | null {
   const match = /^([A-Za-z0-9.-]+)\/(.+)#(\d+)(:pull)?$/.exec(key);
   if (!match || !INBOX_PULL_REPO.test(match[2]!)) return null;
-  return { key, platform: match[4] ? "gitlab" : "github", host: match[1]!.toLowerCase(), repo: match[2]!, number: Number(match[3]) };
+  const host = match[1]!.toLowerCase();
+  return { key, platform: match[4] ? (host === "bitbucket.org" ? "bitbucket" : "gitlab") : "github", host, repo: match[2]!, number: Number(match[3]) };
 }
 
 /** A pull key's web address, for reading one PR that isn't on the list. */
 export function inboxPullUrlOfKey(key: string): string | null {
   const ref = inboxPullRefOfKey(key);
-  return ref && `https://${ref.host}/${ref.repo}/${ref.platform === "gitlab" ? "-/merge_requests" : "pull"}/${ref.number}`;
+  return ref && `https://${ref.host}/${ref.repo}/${ref.platform === "gitlab" ? "-/merge_requests" : ref.platform === "bitbucket" ? "pull-requests" : "pull"}/${ref.number}`;
+}
+
+/** Bitbucket's list says nothing of a PR's size (its diffstat is a read per PR): no "+0 −0" is drawn for it. */
+export function inboxPullSizeKnown(pull: Pick<InboxPull, "platform">): boolean {
+  return pull.platform !== "bitbucket";
 }
 
 /**

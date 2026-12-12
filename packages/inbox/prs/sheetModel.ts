@@ -326,8 +326,9 @@ export function ageShort(iso: string, now: number): string {
 }
 
 /** The forge's closed search for the person, per host the list read ("Closed on GitHub ↗"). */
-export function closedLinks(hosts: readonly { host: string; cli: 'gh' | 'glab' }[]): { host: string; label: string; url: string }[] {
-  return hosts.map(({ host, cli }) => {
+export function closedLinks(hosts: readonly { host: string; cli: 'gh' | 'glab' | 'bitbucket' }[]): { host: string; label: string; url: string }[] {
+  // Bitbucket has no search of the person's closed pull requests across repositories.
+  return hosts.flatMap(({ host, cli }) => (cli === 'bitbucket' ? [] : [{ host, cli }])).map(({ host, cli }) => {
     const gitlab = cli === 'glab';
     const name = host === 'github.com' ? 'GitHub' : host === 'gitlab.com' ? 'GitLab' : host;
     const url = gitlab

@@ -28,7 +28,7 @@ import {
   type InboxReviewThread,
 } from "@plannotator/core/inbox-types";
 import { inboxBlobPath } from "@plannotator/shared/inbox/attachments";
-import { refCliRunner, type RefRunner } from "./ref-cards";
+import { refCliRunner, type RefCli, type RefRunner } from "./ref-cards";
 
 /** The parts of the store the index reads. */
 export interface InboxReviewIndexStore {
@@ -179,7 +179,7 @@ export interface InboxPullStateAnswer {
 }
 
 /** A PR gone from the forge's list: what one read answered, or null when it could not say. */
-export async function readInboxPullState(run: RefRunner, cli: InboxPullHost["cli"], ref: { host: string; repo: string; number: number }): Promise<InboxPullStateAnswer | null> {
+export async function readInboxPullState(run: RefRunner, cli: RefCli, ref: { host: string; repo: string; number: number }): Promise<InboxPullStateAnswer | null> {
   const endpoint = cli === "gh" ? `repos/${ref.repo}/pulls/${ref.number}` : `projects/${encodeURIComponent(ref.repo)}/merge_requests/${ref.number}`;
   const read = await run(cli, ["api", "--hostname", ref.host, endpoint]).catch(() => null);
   if (!read || read.exitCode !== 0) return null;
@@ -197,7 +197,7 @@ export async function readInboxPullState(run: RefRunner, cli: InboxPullHost["cli
 }
 
 /** Who the CLI is signed in as on a host, when no list has said yet; null when it won't say. */
-async function readInboxForgeLogin(run: RefRunner, cli: InboxPullHost["cli"], host: string): Promise<string | null> {
+async function readInboxForgeLogin(run: RefRunner, cli: RefCli, host: string): Promise<string | null> {
   const read = await run(cli, ["api", "--hostname", host, "user"]).catch(() => null);
   if (!read || read.exitCode !== 0) return null;
   try {
@@ -216,6 +216,8 @@ export async function readInboxReviewLink(
   login: string | null,
 ): Promise<InboxPull | null> {
   const { ref } = link;
+  // Bitbucket has no CLI to ask.
+  if (ref.platform === "bitbucket") return null;
   const cli = ref.platform === "gitlab" ? "glab" : "gh";
   const runner = run ?? refCliRunner;
   const state = await readInboxPullState(runner, cli, ref);
@@ -279,7 +281,8 @@ export function createInboxPullStates(options: { run?: RefRunner; now?: () => nu
       // because it landed).
       const listed = new Set(input.pulls.map((pull) => pull.key));
       const unread = (key: string) => listed.has(key) || !!input.repoHidden?.(inboxPullRepoOfKey(key));
-      const cliOf = new Map(input.hosts.filter((host) => !host.error).map((host) => [host.host, host.cli]));
+      // Bitbucket lists only open PRs and has no CLI to ask one's state: its landings are not read.
+      const cliOf = new Map(input.hosts.flatMap((host) => (!host.error && host.cli !== "bitbucket" ? [[host.host, host.cli] as const] : [])));
       // Only review threads have a row to get wrong: a thread with no review leaves Reviews with its PR.
       const wanted = new Map<string, Set<string>>();
       const want = (key: string, threadId: string) => wanted.set(key, (wanted.get(key) ?? new Set()).add(threadId));
@@ -290,7 +293,7 @@ export function createInboxPullStates(options: { run?: RefRunner; now?: () => nu
       }
       const merged = new Set(input.landed.filter((landing) => landing.state === "merged").map(inboxReviewLandingId));
       const recorded = new Set(input.landed.map(inboxReviewLandingId));
-      const due: { key: string; threads: string[]; cli: InboxPullHost["cli"]; ref: NonNullable<ReturnType<typeof inboxPullRefOfKey>> }[] = [];
+      const due: { key: string; threads: string[]; cli: RefCli; ref: NonNullable<ReturnType<typeof inboxPullRefOfKey>> }[] = [];
       const pick = (again: (key: string, threads: string[]) => number | null) => {
         for (const [key, threadIds] of wanted) {
           if (due.length >= INBOX_PULL_STATE_READS) return;

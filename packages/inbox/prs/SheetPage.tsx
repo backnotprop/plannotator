@@ -18,7 +18,7 @@
  * once Enter pins it; Escape closes it back to the tile.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { inboxPullIsOpen, inboxPullLabel, inboxPullRepoKey, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
+import { inboxPullIsOpen, inboxPullLabel, inboxPullRepoKey, inboxPullSizeKnown, type InboxPull, type InboxPullStack, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { Icon } from '../icons';
 import { SidebarTrigger } from '../shell/sidebar';
@@ -1346,9 +1346,11 @@ function TilePopover(props: {
         <p className="ib-prpop-meta">
           {pull.author && <span>{pull.mine ? 'You' : <Person login={pull.author} host={pull.host} />}</span>}
           <span>updated {agoWords(pull.updated_at, now)}</span>
-          <span className="ib-prpop-diff">
-            +{pull.additions.toLocaleString()} −{pull.deletions.toLocaleString()}
-          </span>
+          {inboxPullSizeKnown(pull) && (
+            <span className="ib-prpop-diff">
+              +{pull.additions.toLocaleString()} −{pull.deletions.toLocaleString()}
+            </span>
+          )}
         </p>
         <p className="ib-prpop-status" data-tone={you ? 'you' : pull.checks === 'failure' && open ? 'bad' : undefined}>
           <Named words={facesOnce(status)} host={pull.host} />
