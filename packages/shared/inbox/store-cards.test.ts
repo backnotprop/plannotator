@@ -532,6 +532,24 @@ describe("cards: the Board page's fields (step 2)", () => {
     expect(sentNow).toMatchObject({ replayed: true, card: { id: first.id, sent: { thread_id: second.message.thread_id } } });
   });
 
+  // The guard in the replay block (`known.sent?.thread_id === target.thread`): a create that already sent the card
+  // landed, so its replay is that card even after the agent moved it on. Without the guard the retry sends again,
+  // which a card no longer in Backlog or Todo refuses, and a card still there would take a second send.
+  test("create and send replayed after the agent moved the card on: the same card, the same send, no error", () => {
+    const { store, project } = world();
+    const { message } = store.startPersonThread({ project_id: project.id, body: "Go", to: { host: "pi", session: "ses_p" }, idempotency_key: "m" });
+    const made = store.createCard({ project_id: project.id, by: PERSON, title: "Go", send_thread_id: message.id, idempotency_key: "k" });
+    store.updateCard(made.card.id, { by: AGENT, column: "in_progress" });
+    const again = store.createCard({ project_id: project.id, by: PERSON, title: "Go", send_thread_id: message.id, idempotency_key: "k" });
+    expect(again.replayed).toBe(true);
+    expect(again.card.id).toBe(made.card.id);
+    // The send is the one already made, at the same moment, and the agent's move stands.
+    expect(again.card.sent).toEqual(made.card.sent);
+    expect(again.card.column).toBe("in_progress");
+    expect(store.cardHistory(made.card.id).filter((entry) => entry.kind === "sent")).toHaveLength(1);
+    expect(store.thread(message.thread_id)!.messages).toHaveLength(1);
+  });
+
   test("heard_seq: the line of the last write; a seen mark is not one; two writes in one millisecond differ", () => {
     const { store, project } = world();
     const a = store.createCard({ project_id: project.id, by: AGENT, title: "A" }).card;
