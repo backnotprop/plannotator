@@ -1,46 +1,48 @@
 /**
- * `plannotator plan <action>`: the hosted plan service's eleven agent tools from a shell, for agent hosts without MCP
- * and for a person at a terminal. Unreleased (HIDDEN_SUBCOMMANDS); its words are PLAN_COMMAND_USAGE in cli.ts.
+ * `plannotator space <action>`: the hosted service's agent tools from a shell, for agent hosts without MCP and for a
+ * person at a terminal. Unreleased (HIDDEN_SUBCOMMANDS); its words are SPACE_COMMAND_USAGE in cli.ts.
  *
  * Each action is one `tools/call` to the service's `/mcp`, with the tool's own name and arguments, except:
  * put_file with `content` uploads the bytes first (`PUT /v1/files/{sha256}`) and sends their sha256 and size, and
- * wait_for_changes is one `GET /v1/plans/{id}/events?after=&wait=`. sign-in is `plannotator login --no-browser`: the
+ * wait_for_changes is one `GET /v1/spaces/{id}/events?after=&wait=`. sign-in is `plannotator login --no-browser`: the
  * same computer key, kept where that sign-in keeps it (plannotator-account.ts), and the same address
  * (PLANNOTATOR_ACCOUNT_URL, or the origin signed in at). There is no sign-out here: `plannotator logout` also unties
- * the Inbox relay and drops paired phones, so it stays the person's own command.
+ * the Inbox relay and drops paired phones, so it stays the person's own command. Space ids are opaque: never parsed.
  */
 import { createHash } from "node:crypto";
 import { createPlannotatorAccount, plainText } from "@plannotator/server/plannotator-account";
 import { runAccountCommand, type AccountCommandDeps } from "./account-command";
-import { hasHelpFlag, PLAN_COMMAND_USAGE } from "./cli";
+import { hasHelpFlag, SPACE_COMMAND_USAGE } from "./cli";
 import { inboxShellAgentOf } from "./inbox-call-command";
 import { inboxHostSessionFromEnv } from "./inbox-mcp-shim";
 
 /** Each tool's arguments, as the service names them. */
-export const PLAN_TOOLS: Record<string, readonly string[]> = {
-  create_plan: ["title", "summary", "repo", "idempotencyKey"],
-  send_version: ["planId", "version", "title", "summary", "goal", "phases", "decisions", "idempotencyKey"],
-  update_step: ["planId", "stepId", "status", "note", "idempotencyKey"],
-  put_file: ["planId", "path", "kind", "content", "sha256", "size", "label", "askApproval", "idempotencyKey"],
-  ask_question: ["planId", "prompt", "choices", "pick", "why", "stepId", "questionId", "idempotencyKey"],
-  post_message: ["planId", "text", "idempotencyKey"],
-  add_decision: ["planId", "id", "title", "chosen", "turnedDown", "why", "cost", "idempotencyKey"],
-  update_pr: ["planId", "repo", "number", "title", "state", "reviews", "stepId", "idempotencyKey"],
-  finish_plan: ["planId", "idempotencyKey"],
-  read_plan: ["planId"],
-  wait_for_changes: ["planId", "after", "wait"],
+export const SPACE_TOOLS: Record<string, readonly string[]> = {
+  create_space: ["title", "summary", "repo", "idempotencyKey"],
+  my_spaces: ["wait"],
+  send_version: ["spaceId", "version", "title", "summary", "goal", "phases", "decisions", "idempotencyKey"],
+  update_item: ["spaceId", "itemId", "status", "note", "idempotencyKey"],
+  put_file: ["spaceId", "path", "kind", "content", "sha256", "size", "label", "askApproval", "idempotencyKey"],
+  ask_question: ["spaceId", "prompt", "choices", "pick", "why", "itemId", "questionId", "idempotencyKey"],
+  post_message: ["spaceId", "text", "idempotencyKey"],
+  add_decision: ["spaceId", "id", "title", "chosen", "turnedDown", "why", "cost", "idempotencyKey"],
+  put_reference: ["spaceId", "url", "kind", "provider", "key", "title", "state", "status", "assignee", "reviews", "itemId", "idempotencyKey"],
+  remove_reference: ["spaceId", "url", "idempotencyKey"],
+  finish_space: ["spaceId", "idempotencyKey"],
+  read_space: ["spaceId"],
+  wait_for_changes: ["spaceId", "after", "wait"],
 };
-const NUMBERS = new Set(["version", "size", "number", "reviews", "after", "wait"]);
+const NUMBERS = new Set(["version", "size", "reviews", "after", "wait"]);
 const JSON_VALUES = new Set(["phases", "decisions", "choices"]);
 const MCP_PROTOCOL = "2026-07-28";
 
-export const PLAN_WORDS = {
-  noAddress: "The plan service address is not set. Set PLANNOTATOR_ACCOUNT_URL to it, then run 'plannotator plan sign-in'.",
-  signedOut: "Not signed in to the plan service. Run 'plannotator plan sign-in'.",
-  unreachable: (origin: string) => `Couldn't reach the plan service at ${origin}.`,
+export const SPACE_WORDS = {
+  noAddress: "The Plannotator address is not set. Set PLANNOTATOR_ACCOUNT_URL to it, then run 'plannotator space sign-in'.",
+  signedOut: "Not signed in to Plannotator. Run 'plannotator space sign-in'.",
+  unreachable: (origin: string) => `Couldn't reach Plannotator at ${origin}.`,
 };
 
-export interface PlanCommandDeps extends AccountCommandDeps {
+export interface SpaceCommandDeps extends AccountCommandDeps {
   /** stdin's bytes, read when a value is `-`. */
   stdin?: () => Promise<Uint8Array>;
   version?: string;
@@ -48,25 +50,25 @@ export interface PlanCommandDeps extends AccountCommandDeps {
 
 type Answer = { ok: true; body: any } | { ok: false; line: string };
 
-export async function runPlanCommand(argv: string[], deps: PlanCommandDeps): Promise<number> {
+export async function runSpaceCommand(argv: string[], deps: SpaceCommandDeps): Promise<number> {
   const out = deps.out ?? ((line: string) => console.log(line));
   const err = deps.err ?? ((line: string) => console.error(line));
   const [first, ...rest] = argv;
   if (!first || hasHelpFlag(argv)) {
-    out(PLAN_COMMAND_USAGE);
+    out(SPACE_COMMAND_USAGE);
     return 0;
   }
   const action = first.replace(/-/g, "_");
   const account = createPlannotatorAccount({ dataDir: deps.dataDir, env: deps.env, vault: deps.vault, fetch: deps.fetch, live: deps.live });
   const origin = account.meta()?.origin ?? account.origin();
   if (!origin) {
-    err(PLAN_WORDS.noAddress);
+    err(SPACE_WORDS.noAddress);
     return 1;
   }
   if (action === "sign_in") return runAccountCommand("login", ["--no-browser"], deps);
-  const params = PLAN_TOOLS[action];
+  const params = SPACE_TOOLS[action];
   if (!params) {
-    err(`Unknown action: ${first}. Run 'plannotator plan --help'.`);
+    err(`Unknown action: ${first}. Run 'plannotator space --help'.`);
     return 2;
   }
 
@@ -125,7 +127,7 @@ export async function runPlanCommand(argv: string[], deps: PlanCommandDeps): Pro
 
   const key = await account.computerKey();
   if (!key) {
-    err(PLAN_WORDS.signedOut);
+    err(SPACE_WORDS.signedOut);
     return 1;
   }
   const env = deps.env as Record<string, string | undefined>;
@@ -141,7 +143,7 @@ export async function runPlanCommand(argv: string[], deps: PlanCommandDeps): Pro
     try {
       res = await doFetch(`${origin}${path}`, { method, headers: { ...headers, ...extra }, body, redirect: "manual", signal: AbortSignal.timeout(60_000) });
     } catch {
-      return { ok: false, line: PLAN_WORDS.unreachable(origin) };
+      return { ok: false, line: SPACE_WORDS.unreachable(origin) };
     }
     const json = (await res.json().catch(() => null)) as any;
     const requestId = res.headers.get("x-request-id") ?? json?.error?.requestId;
@@ -184,7 +186,7 @@ export async function runPlanCommand(argv: string[], deps: PlanCommandDeps): Pro
     const query = new URLSearchParams();
     if (args.after !== undefined) query.set("after", String(args.after));
     query.set("wait", String(args.wait ?? 25));
-    answer = await request("GET", `/v1/plans/${encodeURIComponent(String(args.planId ?? ""))}/events?${query}`);
+    answer = await request("GET", `/v1/spaces/${encodeURIComponent(String(args.spaceId ?? ""))}/events?${query}`);
     if (answer.ok) {
       const items = Array.isArray(answer.body?.items) ? answer.body.items : [];
       answer = { ok: true, body: { items, last: items.at(-1)?.seq ?? args.after } };
@@ -208,13 +210,18 @@ export async function runPlanCommand(argv: string[], deps: PlanCommandDeps): Pro
   return 0;
 }
 
-/** One or two lines an agent can act on; `--json` has the rest. */
+/** One or a few lines an agent can act on; `--json` has the rest. */
 function plainLines(action: string, body: any): string[] {
-  if (action === "create_plan") return [`Created plan ${body.id} (seq ${body.seq}). Pass --planId ${body.id} to the other actions.`];
-  if (action === "read_plan") {
+  if (action === "create_space") return [`Created space ${body.id} (seq ${body.seq}). Pass --spaceId ${body.id} to the other actions.`];
+  if (action === "read_space") {
     const state = body.state ?? {};
     const steps = (state.steps ?? []).map((s: any) => `  ${s.id} ${s.status}: ${s.title}`);
     return [`${state.title}: ${state.stage}, version ${state.version}, seq ${body.seq ?? state.seq}.`, ...steps];
+  }
+  if (action === "my_spaces") {
+    const items = Array.isArray(body?.items) ? body.items : [];
+    if (!items.length) return ["No space is waiting for you."];
+    return items.map((s: any) => `${s.id} handed by ${s.handedBy?.name ?? "?"}: ${s.title}`);
   }
   if (action === "wait_for_changes") {
     if (!body.items.length) return [`Nothing new. Wait again with --after ${body.last}.`];
@@ -225,5 +232,5 @@ function plainLines(action: string, body: any): string[] {
     return [...lines, `Next: --after ${body.last}.`];
   }
   if (typeof body !== "object" || body === null) return [String(body)];
-  return [`${body.questionId ? `Asked ${body.questionId}. ` : ""}The plan is ${body.stage} (seq ${body.seq}).`];
+  return [`${body.questionId ? `Asked ${body.questionId}. ` : ""}The space is ${body.stage} (seq ${body.seq}).`];
 }

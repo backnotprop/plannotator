@@ -1,5 +1,5 @@
 /**
- * `plannotator plan …` against a fake plan service on loopback that answers with the Agent API document's own
+ * `plannotator space …` against a fake service on loopback that answers with the Agent API document's own
  * examples. The key goes to the vault's file store under a temp data dir, never the real Keychain.
  */
 import { afterEach, expect, test } from "bun:test";
@@ -7,30 +7,32 @@ import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileVault } from "@plannotator/server/inbox-secret-vault";
-import { runPlanCommand } from "./plan-command";
+import { runSpaceCommand } from "./space-command";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const run of cleanup.splice(0).reverse()) run();
 });
 
-const PLAN = "pln_6b46a1";
+const SPACE = "pln_6b46a1";
 const TOKEN = "pct_GZ77N3ebO9zquMevL8Ehr-WvrhHryURG4CW8X0iEnLA";
 const err = (code: string, message: string, requestId: string, status = 400) => Response.json({ error: { code, message, requestId } }, { status, headers: { "x-request-id": requestId } });
 
 /** The tool texts from the document's MCP table. */
 const TEXTS: Record<string, unknown> = {
-  create_plan: { id: "pln_1b97cc167b1307bbe9ccc9b2a27cd907", seq: 1 },
+  create_space: { id: "pln_1b97cc167b1307bbe9ccc9b2a27cd907", seq: 1 },
+  my_spaces: { items: [{ id: "pln_7201", url: "http://localhost:8871/spaces/pln_7201", title: "Sign in with a passkey", seq: 4, handedBy: { id: "usr_e2e7", kind: "person", name: "Owner" } }] },
   send_version: { seq: 2, stage: "waiting" },
-  update_step: { seq: 4, stage: "started" },
+  update_item: { seq: 4, stage: "started" },
   put_file: { seq: 5, stage: "started" },
   ask_question: { seq: 7, stage: "started", questionId: "q-ce7fd948" },
   post_message: { seq: 9, stage: "started" },
   add_decision: { seq: 10, stage: "started" },
-  update_pr: { seq: 11, stage: "started" },
-  finish_plan: { seq: 14, stage: "done" },
-  read_plan: {
-    id: PLAN,
+  put_reference: { seq: 11, stage: "started" },
+  remove_reference: { seq: 12, stage: "done" },
+  finish_space: { seq: 14, stage: "done" },
+  read_space: {
+    id: SPACE,
     seq: 2,
     state: { seq: 2, stage: "waiting", version: 1, title: "Passkeys for sign-in", steps: [{ id: "s1", phase: "Build", title: "Add the passkey table", status: "todo" }] },
     thread: [],
@@ -67,8 +69,8 @@ function fakeService() {
       if (!authed) return err("unauthorized", "No valid computer token. Sign in again.", "bf852f6b-d978-4e1f-9b19-cb20be51083b", 401);
       if (url.pathname === "/v1/me") return Response.json({ id: "usr_256d7ab6ceb742339ef93d05c65baabb", name: "Ada", email: "ada@example.com", computer: { id: "67e32744-0835-41a8-8e0e-6e97dbe05b76", name: "ada-mbp" } });
       if (url.pathname.startsWith("/v1/files/")) return Response.json({ sha256: url.pathname.slice(10), size: Number(req.headers.get("content-length")) }, { status: 201 });
-      if (url.pathname === "/v1/plans/pln_missing/events") return err("not_found", "No such plan.", "c2ba632e-ab3c-4edc-b3f4-6459ffc75572", 404);
-      if (url.pathname === `/v1/plans/${PLAN}/events`)
+      if (url.pathname === "/v1/spaces/pln_missing/events") return err("not_found", "No such space.", "c2ba632e-ab3c-4edc-b3f4-6459ffc75572", 404);
+      if (url.pathname === `/v1/spaces/${SPACE}/events`)
         return Response.json({ items: [{ seq: 3, at: "2026-12-11T05:59:27.031Z", by: { id: "usr_256d", kind: "person", name: "Ada" }, event: { type: "plan.started", agent: { id: "agt_c229", kind: "agent", name: "Claude Code" }, version: 1, comments: [] } }] });
       if (url.pathname === "/mcp") {
         const name = JSON.parse(body).params.name as string;
@@ -83,14 +85,14 @@ function fakeService() {
 }
 
 function world(env: Record<string, string> = {}) {
-  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-plan-cli-"));
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-space-cli-"));
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const service = fakeService();
   const secrets = join(dataDir, "inbox", "secrets");
   const said = { out: [] as string[], err: [] as string[] };
   let stdin = "";
   const run = (...argv: string[]) =>
-    runPlanCommand(argv, {
+    runSpaceCommand(argv, {
       dataDir,
       env: { PLANNOTATOR_ACCOUNT_URL: service.origin, CLAUDECODE: "1", ...env },
       live: false,
@@ -123,17 +125,17 @@ test("sign-in stops when the person denies it or the code expires, and keeps not
     w.service.mode.device = ["authorization_pending", code];
     expect(await w.run("sign-in")).toBe(1);
     expect(w.read().err).toContain(words);
-    expect(await w.run("read-plan", "--planId", PLAN)).toBe(1);
+    expect(await w.run("read-space", "--spaceId", SPACE)).toBe(1);
     expect(w.service.seen.some((s) => s.url === "/mcp")).toBe(false);
   }
 });
 
 test("with no address set, every action says so in one line and calls nothing", async () => {
   const w = world();
-  for (const action of ["sign-in", "create-plan", "wait-for-changes"]) {
+  for (const action of ["sign-in", "create-space", "wait-for-changes"]) {
     const dataDir = w.dataDir;
     const said: string[] = [];
-    const code = await runPlanCommand([action], { dataDir, env: {}, live: false, err: (line) => said.push(line), vault: fileVault(w.secrets) });
+    const code = await runSpaceCommand([action], { dataDir, env: {}, live: false, err: (line) => said.push(line), vault: fileVault(w.secrets) });
     expect(code).toBe(1);
     expect(said).toHaveLength(1);
     expect(said[0]).toContain("PLANNOTATOR_ACCOUNT_URL");
@@ -141,25 +143,28 @@ test("with no address set, every action says so in one line and calls nothing", 
   expect(w.service.seen).toHaveLength(0);
 });
 
-test("each of the eleven actions sends the document's example as its tool's arguments", async () => {
+test("each action calls its space tool with spaceId and itemId, as in the document's examples", async () => {
   const w = world();
   await w.run("sign-in");
   w.read();
   const phases = [{ name: "Build", steps: [{ id: "s1", title: "Add the passkey table" }, { id: "s2", title: "Offer a passkey" }] }];
   const choices = [{ id: "week", label: "After a week" }, { id: "never", label: "Never" }];
   const markdown = "# Passkeys\n\nOffer a passkey after the first email sign-in.\n";
+  const pull = "https://github.com/acme/harbor/pull/42";
   const cases: { argv: string[]; tool?: string; args?: Record<string, unknown>; stdout: string }[] = [
-    { argv: ["create-plan", "--title", "Passkeys for sign-in", "--summary", "Replace email codes with passkeys.", "--repo", "acme/harbor"], tool: "create_plan", args: { title: "Passkeys for sign-in", summary: "Replace email codes with passkeys.", repo: "acme/harbor" }, stdout: "pln_1b97cc167b1307bbe9ccc9b2a27cd907" },
-    { argv: ["send-version", "--planId", PLAN, "--title", "Passkeys for sign-in", "--summary", "Replace email codes with passkeys.", "--phases", JSON.stringify(phases), "--idempotencyKey", "v1"], tool: "send_version", args: { planId: PLAN, title: "Passkeys for sign-in", summary: "Replace email codes with passkeys.", phases, idempotencyKey: "v1" }, stdout: "waiting (seq 2)" },
-    { argv: ["update-step", "--planId", PLAN, "--stepId", "s1", "--status", "doing", "--note", "Writing the migration."], tool: "update_step", args: { planId: PLAN, stepId: "s1", status: "doing", note: "Writing the migration." }, stdout: "started (seq 4)" },
-    { argv: ["put-file", "--planId", PLAN, "--path", "docs/passkeys.md", "--kind", "markdown", "--content", "-", "--label", "Design", "--askApproval"], tool: "put_file", stdout: "seq 5" },
-    { argv: ["ask-question", JSON.stringify({ planId: PLAN, prompt: "When should it ask again?", choices, pick: "week", why: "People dismiss it on day one.", stepId: "s2" })], tool: "ask_question", args: { planId: PLAN, prompt: "When should it ask again?", choices, pick: "week", why: "People dismiss it on day one.", stepId: "s2" }, stdout: "q-ce7fd948" },
-    { argv: ["post-message", "--planId", PLAN, "--text", "Opened the pull request."], tool: "post_message", args: { planId: PLAN, text: "Opened the pull request." }, stdout: "seq 9" },
-    { argv: ["add-decision", "--planId", PLAN, "--id", "reask", "--title", "When to ask again", "--chosen", "After a week", "--turnedDown", "Every sign-in", "--why", "Less nagging."], tool: "add_decision", args: { planId: PLAN, id: "reask", title: "When to ask again", chosen: "After a week", turnedDown: "Every sign-in", why: "Less nagging." }, stdout: "seq 10" },
-    { argv: ["update-pr", "--planId", PLAN, "--repo", "acme/harbor", "--number", "42", "--title", "Passkeys", "--state", "open", "--stepId", "s2"], tool: "update_pr", args: { planId: PLAN, repo: "acme/harbor", number: 42, title: "Passkeys", state: "open", stepId: "s2" }, stdout: "seq 11" },
-    { argv: ["finish-plan", "--planId", PLAN, "--json"], tool: "finish_plan", args: { planId: PLAN }, stdout: '{"seq":14,"stage":"done"}' },
-    { argv: ["read-plan", "--planId", PLAN], tool: "read_plan", args: { planId: PLAN }, stdout: "s1 todo: Add the passkey table" },
-    { argv: ["wait-for-changes", "--planId", PLAN, "--after", "2"], stdout: "3 plan.started by Ada" },
+    { argv: ["create-space", "--title", "Passkeys for sign-in", "--summary", "Replace email codes with passkeys.", "--repo", "acme/harbor"], tool: "create_space", args: { title: "Passkeys for sign-in", summary: "Replace email codes with passkeys.", repo: "acme/harbor" }, stdout: "--spaceId pln_1b97cc167b1307bbe9ccc9b2a27cd907" },
+    { argv: ["my-spaces", "--wait", "5"], tool: "my_spaces", args: { wait: 5 }, stdout: "pln_7201 handed by Owner: Sign in with a passkey" },
+    { argv: ["send-version", "--spaceId", SPACE, "--title", "Passkeys for sign-in", "--summary", "Replace email codes with passkeys.", "--phases", JSON.stringify(phases), "--idempotencyKey", "v1"], tool: "send_version", args: { spaceId: SPACE, title: "Passkeys for sign-in", summary: "Replace email codes with passkeys.", phases, idempotencyKey: "v1" }, stdout: "waiting (seq 2)" },
+    { argv: ["update-item", "--spaceId", SPACE, "--itemId", "s1", "--status", "doing", "--note", "Writing the migration."], tool: "update_item", args: { spaceId: SPACE, itemId: "s1", status: "doing", note: "Writing the migration." }, stdout: "started (seq 4)" },
+    { argv: ["put-file", "--spaceId", SPACE, "--path", "docs/passkeys.md", "--kind", "markdown", "--content", "-", "--label", "Design", "--askApproval"], tool: "put_file", stdout: "seq 5" },
+    { argv: ["ask-question", JSON.stringify({ spaceId: SPACE, prompt: "When should it ask again?", choices, pick: "week", why: "People dismiss it on day one.", itemId: "s2" })], tool: "ask_question", args: { spaceId: SPACE, prompt: "When should it ask again?", choices, pick: "week", why: "People dismiss it on day one.", itemId: "s2" }, stdout: "q-ce7fd948" },
+    { argv: ["post-message", "--spaceId", SPACE, "--text", "Opened the pull request."], tool: "post_message", args: { spaceId: SPACE, text: "Opened the pull request." }, stdout: "seq 9" },
+    { argv: ["add-decision", "--spaceId", SPACE, "--id", "reask", "--title", "When to ask again", "--chosen", "After a week"], tool: "add_decision", args: { spaceId: SPACE, id: "reask", title: "When to ask again", chosen: "After a week" }, stdout: "seq 10" },
+    { argv: ["put-reference", "--spaceId", SPACE, "--url", pull, "--kind", "pull", "--provider", "github", "--key", "acme/harbor#42", "--title", "Passkeys", "--state", "open", "--reviews", "2", "--itemId", "s2"], tool: "put_reference", args: { spaceId: SPACE, url: pull, kind: "pull", provider: "github", key: "acme/harbor#42", title: "Passkeys", state: "open", reviews: 2, itemId: "s2" }, stdout: "seq 11" },
+    { argv: ["remove-reference", "--spaceId", SPACE, "--url", pull], tool: "remove_reference", args: { spaceId: SPACE, url: pull }, stdout: "seq 12" },
+    { argv: ["finish-space", "--spaceId", SPACE, "--json"], tool: "finish_space", args: { spaceId: SPACE }, stdout: '{"seq":14,"stage":"done"}' },
+    { argv: ["read-space", "--spaceId", SPACE], tool: "read_space", args: { spaceId: SPACE }, stdout: "s1 todo: Add the passkey table" },
+    { argv: ["wait-for-changes", "--spaceId", SPACE, "--after", "2"], stdout: "3 plan.started by Ada" },
   ];
   w.setStdin(markdown);
   for (const c of cases) {
@@ -186,11 +191,11 @@ test("each of the eleven actions sends the document's example as its tool's argu
       expect(upload.url).toBe("/v1/files/96502ef246ee6f498e8b634cf884c8fc5f838b7d11f57b66ffd6ec939d71b99e");
       expect(upload.headers["content-type"]).toBe("text/markdown");
       expect(upload.body).toBe(markdown);
-      expect(JSON.parse(mcp!.body).params.arguments).toEqual({ planId: PLAN, path: "docs/passkeys.md", kind: "markdown", label: "Design", askApproval: true, sha256: upload.url.slice(10), size: 59 });
+      expect(JSON.parse(mcp!.body).params.arguments).toEqual({ spaceId: SPACE, path: "docs/passkeys.md", kind: "markdown", label: "Design", askApproval: true, sha256: upload.url.slice(10), size: 59 });
     }
     if (c.argv[0] === "wait-for-changes") {
       expect(sent).toHaveLength(1);
-      expect(sent[0]!.url).toBe(`/v1/plans/${PLAN}/events?after=2&wait=25`);
+      expect(sent[0]!.url).toBe(`/v1/spaces/${SPACE}/events?after=2&wait=25`);
       expect(out).toContain("--after 3");
     }
   }
@@ -201,12 +206,12 @@ test("an error from the service prints code: message and the request id on stder
   await w.run("sign-in");
   w.read();
   w.service.mode.toolError = "idempotency_conflict: That idempotency key was used for a different request.";
-  expect(await w.run("post-message", "--planId", PLAN, "--text", "Something else.", "--idempotencyKey", "m1")).toBe(1);
+  expect(await w.run("post-message", "--spaceId", SPACE, "--text", "Something else.", "--idempotencyKey", "m1")).toBe(1);
   let said = w.read();
   expect(said.out).toBe("");
   expect(said.err).toBe("idempotency_conflict: That idempotency key was used for a different request. (request 8497ddd7-c44d-425d-b8f6-fb30285f5fe2)");
 
-  expect(await w.run("wait-for-changes", "--planId", "pln_missing", "--after", "0")).toBe(1);
+  expect(await w.run("wait-for-changes", "--spaceId", "pln_missing", "--after", "0")).toBe(1);
   said = w.read();
-  expect(said.err).toBe("not_found: No such plan. (request c2ba632e-ab3c-4edc-b3f4-6459ffc75572)");
+  expect(said.err).toBe("not_found: No such space. (request c2ba632e-ab3c-4edc-b3f4-6459ffc75572)");
 });
