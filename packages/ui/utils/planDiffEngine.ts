@@ -192,10 +192,11 @@ function restoreCodeSpans(
 // means URL-only changes render as old-link-struck + new-link-green, each
 // rendered as a real, clickable anchor. Tradeoff: word-level highlighting
 // inside link anchor text goes away — the whole link is the diff unit.
+// An image's `!` goes with its link, so a changed image stays an image.
 const LINK_SENTINEL_PREFIX = "__PLDIFFLINK";
 const LINK_SENTINEL_SUFFIX = "PLDIFFLINK__";
 const LINK_SENTINEL_PATTERN = /__PLDIFFLINK\d+PLDIFFLINK__/g;
-const LINK_PATTERN = /\[[^\]]+\]\([^)]+\)/g;
+const LINK_PATTERN = /!?\[[^\]]*\]\([^)]+\)/g;
 
 function linkSentinelFor(id: number): string {
   return `${LINK_SENTINEL_PREFIX}${id}${LINK_SENTINEL_SUFFIX}`;
