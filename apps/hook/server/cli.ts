@@ -258,9 +258,10 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
  * `t3-hook`, the T3 Claude hook's settings helper, which only the installer
  * runs; `system`, System's drawing commands, until the Inbox's
  * System surfaces ship; `plans`, Plans' switch and list, until its screens ship; and `login`, `logout` and
- * `whoami` (computer sign-in, ACCOUNT_COMMAND_USAGE) until the owner approves their help and the first real sign-in.
+ * `whoami` (computer sign-in, ACCOUNT_COMMAND_USAGE) until the owner approves their help and the first real sign-in;
+ * and `space` (the hosted service's spaces, SPACE_COMMAND_USAGE) until the owner approves its help.
  */
-export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans", "login", "logout", "whoami"]);
+export const HIDDEN_SUBCOMMANDS: ReadonlySet<string> = new Set<string>(["t3-hook", "system", "plans", "login", "logout", "whoami", "space"]);
 
 /**
  * `plannotator card …` (card-command.ts): the Board's card call from a shell,
@@ -945,6 +946,119 @@ export const ACCOUNT_COMMAND_USAGE = {
 };
 
 /**
+ * `plannotator space …` (space-command.ts): the hosted service's agent tools from a shell. Agent-facing, and all of
+ * it here, so the owner reads it in one place. Unreleased (HIDDEN_SUBCOMMANDS) until the owner approves these words.
+ */
+export const SPACE_COMMAND_USAGE = [
+  "Usage:",
+  "  plannotator space <action> [--<argument> <value> ...] [--json]",
+  "  plannotator space <action> '<JSON object of the arguments>'",
+  "",
+  "Shows your work to the person you work with, in a space on Plannotator, and keeps it",
+  "up to date while you work. A space can hold a plan: send-version gives it phases and",
+  "steps, and nothing runs until the person starts it.",
+  "",
+  "How it goes:",
+  "  1. create-space, then send-version with the phases and steps. (A space a person",
+  "     handed you is in my-spaces: send-version into it instead.)",
+  "  2. wait-for-changes until a space.started event comes: the person's go-ahead.",
+  "     A space.sent_back event means the person wants changes: answer each of its",
+  "     comments with reply-to-comment, then send-version again, and wait again.",
+  "  3. After the go-ahead, while you work: update-item for each step, put-reference for",
+  "     pull requests and tickets, put-file for documents and screenshots.",
+  "     ask-question when you need a decision, then wait-for-changes until its",
+  "     question.answered event comes, and follow the answer.",
+  "     Between steps, run wait-for-changes too: it also brings the person's messages",
+  "     and comments. Answer comments with reply-to-comment.",
+  "  4. finish-space when every step is done.",
+  "",
+  "Sign in once on this computer first:",
+  "  plannotator space sign-in     For the person: prints a code they enter on any device, then waits.",
+  "",
+  "Actions. * marks a required argument.",
+  "",
+  "  create-space --title* --summary* [--repo]",
+  "    Prints the space id. Pass it as --spaceId to every other action.",
+  "    plannotator space create-space --title \"Resumable uploads\" --summary \"Resume a broken upload.\" --repo acme/harbor",
+  "",
+  "  my-spaces [--wait]",
+  "    Lists the spaces people handed you that still need their first version.",
+  "    plannotator space my-spaces",
+  "",
+  "  send-version --spaceId* --title* --summary* --phases* [--goal] [--decisions] [--version]",
+  "    --phases and --decisions are JSON. A step has an id and a title, and may have a detail and needs (both text).",
+  "    needs is a short sentence shown under the step when it needs the person, not a list of other steps.",
+  "    plannotator space send-version --spaceId pln_1b97 --title \"Resumable uploads\" --summary \"Resume a broken upload.\" \\",
+  "      --phases '[{\"name\":\"Build\",\"steps\":[{\"id\":\"s1\",\"title\":\"Store upload offsets\"}]}]'",
+  "",
+  "  update-item --spaceId* --itemId* --status* [--note]",
+  "    The item is a step: --itemId is the step's id. status: todo, doing, done or needs_you.",
+  "    Only after the person started the space.",
+  "    plannotator space update-item --spaceId pln_1b97 --itemId s1 --status done",
+  "",
+  "  put-reference --spaceId* --url* --kind* --provider* --key* [--title] [--state] [--status] [--assignee] [--reviews] [--itemId]",
+  "    A pull request, issue or ticket. kind: pull, issue or repo. provider: github, gitlab, bitbucket,",
+  "    linear, jira, asana or other. key is what people read. state: draft, open, done or closed.",
+  "    Send it again, whole, when its state changes.",
+  "    plannotator space put-reference --spaceId pln_1b97 --url https://github.com/acme/harbor/pull/412 \\",
+  "      --kind pull --provider github --key \"acme/harbor#412\" --title \"Resumable uploads\" --state open --itemId s2",
+  "",
+  "  remove-reference --spaceId* --url*",
+  "    plannotator space remove-reference --spaceId pln_1b97 --url https://github.com/acme/harbor/pull/412",
+  "",
+  "  put-file --spaceId* --path* --kind* --content* [--label] [--askApproval]",
+  "    --path is the file's name inside the space, e.g. docs/uploads.md. kind: markdown, html, image, code or other.",
+  "    --content is the file's text itself, not a path. --content - < file sends a file's bytes.",
+  "    plannotator space put-file --spaceId pln_1b97 --path docs/uploads.md --kind markdown --content - < docs/uploads.md",
+  "",
+  "  ask-question --spaceId* --prompt* [--choices] [--pick] [--why] [--itemId] [--questionId]",
+  "    --choices is JSON. --pick is the id of the choice you recommend, --why says why.",
+  "    Then wait-for-changes until the question.answered event comes, and follow the answer.",
+  "    plannotator space ask-question --spaceId pln_1b97 --prompt \"Keep the old endpoint?\" \\",
+  "      --choices '[{\"id\":\"yes\",\"label\":\"Keep it\"},{\"id\":\"no\",\"label\":\"Remove it\"}]' --pick yes --why \"Old clients use it.\"",
+  "",
+  "  reply-to-comment --spaceId* --commentId* --text* [--resolve]",
+  "    Answers a person's comment; its id is in the event that brought it. --resolve also marks it resolved.",
+  "    plannotator space reply-to-comment --spaceId pln_1b97 --commentId c1 --text \"Split it into two steps.\" --resolve",
+  "",
+  "  post-message --spaceId* --text*",
+  "    plannotator space post-message --spaceId pln_1b97 --text \"Tests pass.\"",
+  "",
+  "  add-decision --spaceId* --id* --title* --chosen* [--turnedDown] [--why] [--cost]",
+  "    plannotator space add-decision --spaceId pln_1b97 --id store --title \"Offset store\" --chosen Redis",
+  "",
+  "  finish-space --spaceId*",
+  "    plannotator space finish-space --spaceId pln_1b97",
+  "",
+  "  read-space --spaceId*",
+  "    plannotator space read-space --spaceId pln_1b97",
+  "",
+  "  search [--query] [--space] [--kind] [--who] [--status] [--from] [--to] [--sort] [--limit] [--offset]",
+  "    Finds words across your team's spaces. --space (space ids) and --kind take comma-separated lists;",
+  "    kind: space, item, decision, question, answer, message, comment, reply, pr or file.",
+  "    plannotator space search --query \"upload offset\" --kind decision,question",
+  "",
+  "  wait-for-changes --spaceId* --after* [--wait]",
+  "    Prints the events after seq --after, waiting up to --wait seconds (25 at most, the",
+  "    default). --after is the seq the last call printed: start from the one send-version",
+  "    printed. Nothing new is normal: call it again with the last seq it printed.",
+  "    plannotator space wait-for-changes --spaceId pln_1b97 --after 2",
+  "",
+  "Every action but read-space, my-spaces, search and wait-for-changes takes --idempotencyKey: sent",
+  "again with the same key and arguments, it returns the first result and does nothing new.",
+  "Any value can be - to read it from stdin.",
+  "Ids you make (step, decision, choice and question ids) use lowercase letters, digits, . and - only.",
+  "",
+  "Options:",
+  "  --json           Print the service's JSON answer.",
+  "  --agent <name>   Your name in the space. Default: the agent this runs in, e.g. Claude Code.",
+  "                   The name is your identity in the space: use the same one on every call.",
+  "  --team <tem_id>  Work in another of the person's teams.",
+  "",
+  "An error prints \"code: message\" on stderr and exits 1. A usage mistake exits 2.",
+].join("\n");
+
+/**
  * `plannotator theme …`'s usage (theme-command.ts): a person's own theme files.
  * Agent-facing: an agent asked to "make Plannotator use my editor's theme" reads
  * only this, so it says what the files may be, where they go, and what each line
@@ -1267,6 +1381,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   login: ACCOUNT_COMMAND_USAGE.login,
   logout: ACCOUNT_COMMAND_USAGE.logout,
   whoami: ACCOUNT_COMMAND_USAGE.whoami,
+  space: SPACE_COMMAND_USAGE,
   "t3-hook": [
     "Usage:",
     "  plannotator t3-hook install --settings <settings.json> --executable <plannotator>",

@@ -692,6 +692,14 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     process.exit(await runAccountCommand(args[0], args.slice(1), { dataDir: getPlannotatorDataDir(), env: process.env }));
   }
 }
+// `plannotator space <action>`: the hosted service's agent tools (space-command.ts; unreleased, HIDDEN_SUBCOMMANDS).
+{
+  const args = rawArgs;
+  if (args[0] === "space") {
+    const { runSpaceCommand } = await import("./space-command");
+    process.exit(await runSpaceCommand(args.slice(1), { dataDir: getPlannotatorDataDir(), env: process.env, version: getCliVersion() ?? "dev" }));
+  }
+}
 // `plannotator feedback --stdin`: the person's feedback about Plannotator,
 // sent to the feedback Worker (feedback-command.ts). Before the strict-annotate
 // parse: it takes its own flags, and its own --help.
