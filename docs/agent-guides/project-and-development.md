@@ -198,8 +198,11 @@ claude --plugin-dir ./apps/hook
 
 ## Development
 
+Use Bun for source builds so the repository's dependency patches are applied.
+An unpatched file-tree dependency can leave the Code Review page blank.
+
 ```bash
-bun install
+bun install --frozen-lockfile
 
 # Run any app
 bun run dev:hook       # Hook server (plan review)
