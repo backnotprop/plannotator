@@ -174,6 +174,8 @@ export function CardPanel(props: CardPanelProps) {
   const askable = (agent !== null || props.canAsk) && live;
   // Create thread: a card that links no thread, unless it is dropped (nothing is said about a dropped card).
   const creatable = threadAt === null && card.column !== 'dropped' && (agent !== null || props.canAsk);
+  // New thread: a card that already links a thread (Create thread covers the empty case).
+  const canNewThread = card.threads.length > 0 && card.column !== 'dropped';
   // A phone's top bar gives way so it stays on one line (cardTopFit.ts): the thread action's icon alone, then the way back's chevron alone.
   const topRef = useRef<HTMLDivElement>(null);
   const textSize = useInboxTypeKey();
@@ -359,8 +361,21 @@ export function CardPanel(props: CardPanelProps) {
         <Notes card={card} onSave={props.onNotes} text={text} />
         {card.threads.length > 0 && (
           <section className="ib-crdp-sec" aria-label="Threads">
-            <h3>
+            <h3 className="ib-crdp-hhead">
               Threads <span className="ib-lane-n">{card.threads.length}</span>
+              {canNewThread && (
+                <Tip content={!props.canAsk ? 'No agent is running in this project.' : 'A new thread to the card’s agent, linked to this card'}>
+                  <button
+                    type="button"
+                    className="ib-crdp-ask"
+                    disabled={!props.canAsk}
+                    data-card-new-thread=""
+                    onClick={(event) => props.onCreateThread(event.currentTarget)}
+                  >
+                    New thread
+                  </button>
+                </Tip>
+              )}
             </h3>
             <ul className="ib-crdp-threads">
               {card.threads.map((threadId) => (
