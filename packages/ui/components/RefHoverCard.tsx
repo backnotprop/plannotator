@@ -16,7 +16,8 @@
  * Behaviour: open on hover after the delay, or on keyboard focus (Enter on
  * the link still follows it). Tab from the focused link moves into the card;
  * Shift+Tab from its first control goes back. A press inside the card pins it
- * (it then stays when the pointer leaves, and scrolls); Escape, Close or a
+ * (it then stays when the pointer leaves, and scrolls). The pinned card grows
+ * only after the press ends and its click fires. Escape, Close or a
  * press outside close it, focus back on the link when it was in the card.
  * One card at a time. On a touch screen a tap on the link shows the card as a
  * sheet from the bottom edge instead of following it; the sheet's "Open on
@@ -873,6 +874,10 @@ export function useRefHoverCards(
   const dataOnly = useRef(onlyWithData);
   dataOnly.current = onlyWithData;
   const [pos, setPos] = useState<Pos | null>(null);
+  /** A press that pinned the card is still down: the card keeps its unpinned size until it ends. */
+  const [pressing, setPressing] = useState(false);
+  const pressingRef = useRef(false);
+  pressingRef.current = pressing;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const current = useRef<OpenCard | null>(null);
   current.current = card;
@@ -1143,7 +1148,7 @@ export function useRefHoverCards(
   const reposition = useCallback(() => {
     const c = current.current;
     if (!c || !cardRef.current || c.via === 'tap') return;
-    setPos(place(c.anchor, cardRef.current, c.pinned));
+    setPos(place(c.anchor, cardRef.current, c.pinned && !pressingRef.current));
   }, []);
 
   // While open: Escape, a press outside, scrolling and resizing.
@@ -1190,7 +1195,23 @@ export function useRefHoverCards(
   useLayoutEffect(() => {
     if (!card) setPos(null);
     else reposition();
-  }, [card?.anchor, card?.href, card?.result, card?.pinned, reposition]);
+  }, [card?.anchor, card?.href, card?.result, card?.pinned, pressing, reposition]);
+
+  useEffect(() => {
+    if (!pressing) return;
+    let timer: number | null = null;
+    // After the click that follows the release: the browser sends that click to the pressed element only if it has not moved.
+    const end = () => {
+      timer = window.setTimeout(() => setPressing(false), 0);
+    };
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('pointercancel', end, true);
+    return () => {
+      window.removeEventListener('pointerup', end, true);
+      window.removeEventListener('pointercancel', end, true);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [pressing]);
 
   // A pin by the keyboard, or a ref in the description replaced the card with the focus in it: the focus goes into
   // the card (and stays there until its answer drew).
@@ -1232,7 +1253,9 @@ export function useRefHoverCards(
         if (e.pointerType !== 'touch' && !card.pinned) scheduleClose();
       }}
       onPointerDown={() => {
-        if (!card.pinned) setCard((c) => (c ? { ...c, pinned: true } : c));
+        if (card.pinned) return;
+        setPressing(true);
+        setCard((c) => (c ? { ...c, pinned: true } : c));
       }}
       onKeyDown={(e) => {
         if (e.key === 'Tab' && e.shiftKey && document.activeElement === firstControl(cardRef.current)) {
@@ -1257,7 +1280,7 @@ export function useRefHoverCards(
           target={card.target}
           href={card.href}
           result={card.result}
-          pinned={card.pinned}
+          pinned={card.pinned && !pressing}
           sheet={sheet}
           tight={!sheet && !!pos?.tight}
           onClose={() => close(true)}
