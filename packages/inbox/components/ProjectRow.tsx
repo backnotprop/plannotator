@@ -418,10 +418,15 @@ export function ProjectNameField(props: {
   max?: number;
   /** What a refusal calls it ("A title cannot be empty."): "name" when absent (a Board card's Rename says "title"). */
   noun?: string;
+  /** Words, not a name (a Board card's title): the browser's own spell check and capitals, as New card's title field. */
+  prose?: boolean;
 }) {
   const max = props.max ?? INBOX_PROJECT_NAME_MAX;
   const noun = props.noun ?? 'name';
   const [value, setValue] = useState(props.name);
+  // The name the field opened with. Enter on it saves nothing, even when the name changed while the field was open
+  // (an agent renamed the card or the thread meanwhile): an untouched field never puts the old name back.
+  const [opened] = useState(props.name);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -436,7 +441,7 @@ export function ProjectNameField(props: {
     field.select();
   }, []);
   const typed = value.replace(/\s+/g, ' ').trim();
-  const matches = props.onCombine && typed !== '' && typed !== props.name ? projectNameMatches(typed, props.others) : [];
+  const matches = props.onCombine && typed !== '' && typed !== props.name && typed !== opened ? projectNameMatches(typed, props.others) : [];
   const warning =
     matches.length === 0
       ? null
@@ -466,7 +471,7 @@ export function ProjectNameField(props: {
   const save = async () => {
     if (typed === '' && !props.emptyResets) return refuse(`A ${noun} cannot be empty.`);
     if ([...typed].length > max) return refuse(`A ${noun} can be at most ${max} characters.`);
-    if (typed === props.name) return close(true);
+    if (typed === props.name || typed === opened) return close(true);
     if (matches.length === 1) return combine(matches[0]!);
     if (warning) return props.announce?.(warning);
     setBusy(true);
@@ -505,9 +510,9 @@ export function ProjectNameField(props: {
         aria-describedby={hint}
         aria-invalid={refused ? true : undefined}
         placeholder={props.folder}
-        spellCheck={false}
+        spellCheck={props.prose ? undefined : false}
         autoComplete="off"
-        autoCapitalize="none"
+        autoCapitalize={props.prose ? undefined : 'none'}
         enterKeyHint="done"
         dir="auto"
         value={value}

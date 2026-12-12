@@ -3,7 +3,8 @@
  * holding the name, all selected. Enter saves it (one POST of the trimmed name to the thread's `name` route) and gives
  * ⋯ its focus back; Escape and leaving the field cancel with nothing sent; an empty name is refused with nothing sent;
  * a refused save keeps the field. A row's Rename… asks for the same field once the thread opens. A linked machine's
- * thread that does not take the mark offers no Rename….
+ * thread that does not take the mark offers no Rename…. An agent's rename while the field is open is never reverted
+ * by Enter on the untouched field.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -181,4 +182,18 @@ test.skipIf(!hasDom)('an unnamed thread: the field holds its heading', async () 
   const input = await rename();
   expect(input.value).toBe('Bob Tully wants the rollback notes checked before the drill');
   await key(input, 'Escape');
+});
+
+test.skipIf(!hasDom)("an agent renames the thread while the field is open: Enter on the untouched field sends nothing and keeps the agent's name", async () => {
+  await render();
+  await rename();
+  act(() => {
+    root!.render(<ThreadPane thread={{ ...THREAD, thread_name: 'Rollback drill notes' }} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
+  });
+  await settle();
+  expect(field()?.value).toBe('Harbor rollback notes');
+  await key(field()!, 'Enter');
+  expect(posted.filter((p) => p.path.endsWith('/name'))).toEqual([]);
+  expect(field()).toBeNull();
+  expect(title()).toBe('Rollback drill notes');
 });

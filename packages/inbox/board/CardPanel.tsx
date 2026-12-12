@@ -73,10 +73,10 @@ export interface CardPanelProps {
   onNotes: (notes: string | null) => Promise<boolean>;
   /**
    * Rename: the person's new title (one line, trimmed, at most `INBOX_CARD_TITLE_MAX` characters). `saved`; `held`
-   * for a linked machine that is away (sent when it is back; the window's clock toast says so); `failed` keeps the
-   * field open. Absent: the title has no Rename.
+   * for a linked machine that is away (sent when it is back; the window's clock toast says so); or not saved, with the
+   * words to say (the Inbox's own reason when it refused the title), which keeps the field open. Absent: no Rename.
    */
-  onRename?: (title: string) => Promise<'saved' | 'held' | 'failed'>;
+  onRename?: (title: string) => Promise<'saved' | 'held' | { error: string }>;
   onLink: (ref: string) => Promise<string | null>;
   /** Remove a link (by its URL) from the card: an error to say, or null. Absent: the links have no Remove. */
   onUnlink?: (url: string) => Promise<string | null>;
@@ -135,7 +135,7 @@ export function CardPanel(props: CardPanelProps) {
   // Rename: the title as a field (the project rename field's keys). Closed with Enter or Escape, focus goes back to the
   // pen, unless the person moved it elsewhere while a slow save ran; leaving the field leaves focus where it went.
   const [renaming, setRenaming] = useState(false);
-  const [renameFailed, setRenameFailed] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const titleRow = useRef<HTMLDivElement>(null);
   const renameButton = useRef<HTMLButtonElement>(null);
   const refocusRename = useRef(false);
@@ -258,15 +258,19 @@ export function CardPanel(props: CardPanelProps) {
                 label="Card title"
                 noun="title"
                 max={INBOX_CARD_TITLE_MAX}
+                prose
                 announce={setSaid}
                 onCancel={(refocus) => {
-                  setRenameFailed(false);
+                  setRenameError(null);
                   stopRenaming(refocus);
                 }}
                 onSave={async (title) => {
                   const outcome = await props.onRename!(title);
-                  setRenameFailed(outcome === 'failed');
-                  if (outcome === 'failed') return false;
+                  if (typeof outcome === 'object') {
+                    setRenameError(outcome.error);
+                    return false;
+                  }
+                  setRenameError(null);
                   // Said once it is saved; a held write's clock toast says it waits for its machine.
                   if (outcome === 'saved') setSaid(`Renamed to “${title}”.`);
                   // The pen takes focus back only from the field: a person who moved on during a slow save keeps their place (a refused save puts it back in the field, ProjectNameField).
@@ -288,7 +292,7 @@ export function CardPanel(props: CardPanelProps) {
                     className="ib-crdp-rename"
                     aria-label="Rename the card"
                     onClick={() => {
-                      setRenameFailed(false);
+                      setRenameError(null);
                       setRenaming(true);
                     }}
                     data-card-rename=""
@@ -300,9 +304,9 @@ export function CardPanel(props: CardPanelProps) {
             </>
           )}
         </div>
-        {renameFailed && (
+        {renameError && (
           <p className="ib-error" role="alert" data-card-rename-error="">
-            The title was not saved. Try again.
+            {renameError}
           </p>
         )}
         <div className="ib-crdp-who">

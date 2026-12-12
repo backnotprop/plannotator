@@ -10,7 +10,9 @@
  *  3. MacBook's card, from Studio's window: the title is saved on MacBook (its own read), never as a card of
  *     Studio's, and Studio's merged Board shows it after a reload.
  *  4. The other way: Studio's card, from MacBook's window, is saved on Studio, never as a card of MacBook's.
- *  5. A phone (Chromium with Pixel 7 emulation): the opened card's pen is a 44 px target, and the rename works the same.
+ *  5. An agent renames a card while the person's title field is open: Enter on the untouched field sends nothing,
+ *     and the agent's title stays (the reviewer's case on #4937).
+ *  6. A phone (Chromium with Pixel 7 emulation): the opened card's pen is a 44 px target, and the rename works the same.
  *
  * Pictures (1440 × 900 @2x, the phone 390 × 760 @2.6x) land in PLANNOTATOR_BOARD_CARD_RENAME_SHOTS, else
  * .local/proof/board-card-rename. Build the binary first (see inbox.spec.ts).
@@ -45,6 +47,9 @@ let page: Page;
 const errors: string[] = [];
 const agents: SimAgent[] = [];
 const ids: Record<string, string> = {};
+/** Studio's Codex and its project: an agent renaming a card while the person's title field is open. */
+let studioCodex: SimAgent;
+let studioProject = '';
 
 function machine(name: string): Machine {
   const root = inboxScratch(`plannotator-board-card-rename-${name.toLowerCase()}-`);
@@ -145,8 +150,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
 
   // Studio's Board: a few cards in their lanes, the one renamed first linking a thread.
   const project = scratchProject(join(studio.root, 'src'), 'plannotator');
+  studioProject = project;
   const claude = await agentOn(studio, 'Claude Code', 'claude-code');
   const codex = await agentOn(studio, 'Codex', 'codex');
+  studioCodex = codex;
   const qr = await claude.send({ project_path: project, subject: 'Phone pairing: QR screens', thread: 'qr', body: 'The QR screens are drawn; screenshots next.' });
   await codex.send({ project_path: project, subject: 'Export a guided review', body: 'Export is wired.' });
   const make = async (agent: SimAgent, title: string, fields: Record<string, unknown> = {}) =>
@@ -273,7 +280,23 @@ test("4. The other way: Studio's card from MacBook's window is saved on Studio, 
   }
 });
 
-test('5. A phone: the pen is a 44 px target and the rename works the same', async ({ browser }: { browser: Browser }) => {
+test("5. An agent renames the card while its title field is open: Enter on the untouched field keeps the agent's title", async () => {
+  await open(page, ids.export);
+  await expect(heading(page)).toHaveText('Export a guided review');
+  await pen(page).click();
+  await expect(field(page)).toBeFocused();
+  await studioCodex.card({ op: 'say', project_path: studioProject, card_id: ids.export, title: 'Export a guided review as HTML' });
+  // The lane takes the agent's title; the field keeps what the person sees.
+  await expect(cardEl(page, ids.export).locator('[data-card-open]')).toContainText('Export a guided review as HTML');
+  await expect(field(page)).toHaveValue('Export a guided review');
+  await page.keyboard.press('Enter');
+  await expect(field(page)).toHaveCount(0);
+  await expect(heading(page)).toHaveText('Export a guided review as HTML');
+  expect(await titleOn(studio, ids.export)).toBe('Export a guided review as HTML');
+  await expect(history(page)).not.toContainText('Renamed by you');
+});
+
+test('6. A phone: the pen is a 44 px target and the rename works the same', async ({ browser }: { browser: Browser }) => {
   const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7'] as (typeof devices)['Pixel 7'] & { defaultBrowserType?: string };
   const phone = await browser.newContext({ ...pixel, viewport: { width: 390, height: 760 }, colorScheme: 'light', reducedMotion: 'reduce' });
   try {
