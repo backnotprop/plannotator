@@ -58,7 +58,7 @@
  *   held forever (`createRefSlots`).
  */
 
-import { forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeProjectRemote, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
+import { forgePullUrl, forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeProjectRemote, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
 import {
   ownGithubRowOffGithub,
   inboxThreadPullGroups,
@@ -553,7 +553,8 @@ function shortGithubRef(value: unknown): boolean {
   return "key" in parsed && parsed.ref.platform === "github";
 }
 
-const forgejoUrl = (value: unknown): boolean => typeof value === "string" && parseForgeRefUrl(value.trim())?.platform === "forgejo";
+/** A Forgejo-shaped `/pulls/N` link: read only once its project's host is looked up (`parseProjectPullRefs`). */
+export const forgejoUrl = (value: unknown): boolean => typeof value === "string" && parseForgeRefUrl(value.trim())?.platform === "forgejo";
 
 /**
  * `parseInboxThreadPullRefs` in a project: a short `group/project!45` is on
@@ -579,22 +580,36 @@ export async function parseProjectPullRefs(
   // A Forgejo link is taken only on a host the Inbox has learned: looking the project up first learns the token hosts
   // and the project's own host.
   if (hostOf && Array.isArray(values) && values.some(forgejoUrl)) await hostOf(projectId).catch(() => null);
-  const parsed = parseInboxThreadPullRefs(values, field);
+  // A removal takes a Forgejo row on the thread off whether or not its host is still learned (its token removed, say).
+  const stored = (value: unknown): InboxThreadPullRef | null => {
+    const ref = onThread && typeof value === "string" ? parseForgeRefUrl(value.trim()) : null;
+    if (ref?.platform !== "forgejo" || ref.kind !== "pull" || !onThread!(forgeRefKey(ref))) return null;
+    return { key: forgeRefKey(ref), url: forgePullUrl(ref), ref };
+  };
+  const parsed = Array.isArray(values) && values.some(stored) ? eachRef(values, field, (value) => stored(value) ?? parseInboxThreadPullRef(value)) : parseInboxThreadPullRefs(values, field);
   if ("error" in parsed || !hostOf || !Array.isArray(values)) return parsed;
   if (!values.some(shortGithubRef) && !parsed.refs.some(({ ref }) => ref.platform === "gitlab" && ref.host === "gitlab.com")) return parsed;
   const host = await hostOf(projectId).catch(() => null);
   if (!host) return parsed;
-  const refs: InboxThreadPullRef[] = [];
-  for (const [index, value] of values.entries()) {
+  return eachRef(values, field, (value) => {
+    const own = stored(value);
+    if (own) return own;
     const there = parseInboxThreadPullRef(value);
     const mine = parseInboxThreadPullRef(value, host);
-    const ref = onThread && "key" in there && ("error" in mine || there.key !== mine.key) && onThread(there.key) ? there : mine;
+    return onThread && "key" in there && ("error" in mine || there.key !== mine.key) && onThread(there.key) ? there : mine;
+  });
+}
+
+/** Each value read once, in order, or the first refusal with its index. */
+function eachRef(values: readonly unknown[], field: string, read: (value: unknown) => InboxThreadPullRef | { error: string }): ReturnType<typeof parseInboxThreadPullRefs> {
+  const refs: InboxThreadPullRef[] = [];
+  for (const [index, value] of values.entries()) {
+    const ref = read(value);
     if ("error" in ref) return { error: ref.error, field: `${field}[${index}]` };
     if (!refs.some((known) => known.key === ref.key)) refs.push(ref);
   }
   return { refs };
 }
-
 /** A thread's PRs as the window reads them: the live list with stack groups, and what was removed in the last 7 days. */
 export function threadPullsAnswer(store: InboxStore, states: Pick<ThreadPullStates, "live">, threadId: string, now: number = Date.now()): InboxThreadPullsAnswer {
   const live = store.threadPulls(threadId);

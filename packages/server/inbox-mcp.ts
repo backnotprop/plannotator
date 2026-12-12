@@ -80,7 +80,7 @@ import { assistantRelayTarget, relayForPerson, type InboxAssistantMcpContext } f
 import { farThreadsFor, mergedThreadRows, type InboxFarFindMcpContext } from "./inbox-mcp-far-find";
 import { notePullFoundLater, pullsToLookUp, quietHint, type InboxKnownPulls } from "./inbox-mcp-hints";
 import { registerInboxScheduledTool, type InboxScheduledMcpContext } from "./inbox-mcp-scheduled";
-import type { ProjectHostOf } from "./inbox-thread-pulls";
+import { forgejoUrl, type ProjectHostOf } from "./inbox-thread-pulls";
 import { applyAgentPriority, priorityLine, PRIORITY_FIELD } from "./inbox-mcp-priority";
 import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type BranchSendPlan, type InboxBranchMcpContext } from "./inbox-mcp-branch";
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
@@ -1464,7 +1464,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           checkStepsInput(withSteps, stepsAgent(input));
         }
         // PRs that do not read are refused before anything is sent, so a message never lands without them.
-        let pullRefs = input.pulls ? checkPullRefs(input.pulls, "pulls") : [];
+        // A Forgejo link reads only once its project's host is looked up: such a list is checked with the project (below).
+        const pullsLater = Array.isArray(input.pulls) && input.pulls.some(forgejoUrl);
+        let pullRefs = input.pulls && !pullsLater ? checkPullRefs(input.pulls, "pulls") : [];
         const branchInput = (input as { branch?: unknown }).branch;
         const branchField = branchInput === undefined ? null : checkBranchSend(context, branchInput);
         let project = await sendProject(context, input);
@@ -1480,7 +1482,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           }
           project = branchPlan.project;
         }
-        if (pullRefs.length > 0) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
+        if (pullRefs.length > 0 || pullsLater) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
         const wakes = await senderWakes(context, ctx, input);
         const { steps: _steps, pulls: _pulls, branch: _branch, ...message } = input as typeof input & { steps?: unknown; branch?: unknown };
         // A report goes in its branch's thread, or (detached) starts its own: the agent's reply_to and thread then go.

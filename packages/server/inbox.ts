@@ -1670,6 +1670,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   /** Where a short `group/project!45` points: the project's remote host, or the person's GitLab when it has none (inbox-project-host.ts). */
   const forgejoHosts = options.forgejoHosts ?? createInboxForgejoHosts({ probe: !options.refRunner && !process.env.PLANNOTATOR_TEST_SANDBOX && process.env.NODE_ENV !== "test" });
+  // Token hosts are known from the start, so the mentioned-PRs hint reads their links before any lookup.
+  forgejoHosts.tokenHosts();
   const projectRepoHost = createProjectRepoHost({ store, repos, gitlabHosts, forgejoHosts });
   /** A project's own origin, host and path, as cached (no git): its github.com rows that are never read or posted to (#4700). */
   const projectRemote = (projectId: string) => {

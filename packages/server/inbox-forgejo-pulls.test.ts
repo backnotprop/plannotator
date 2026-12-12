@@ -24,7 +24,8 @@ import { pullsNamedInBody } from "./inbox-mcp-hints";
 import { registerInboxThreadPullsTool } from "./inbox-mcp-pulls";
 import { createProjectRepoHost } from "./inbox-project-host";
 import { createInboxRepoCache } from "./inbox-repos";
-import { createThreadPullStates } from "./inbox-thread-pulls";
+import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
+import { createThreadPullStates, parseProjectPullRefs } from "./inbox-thread-pulls";
 import { createRefCards, type ForgejoRefReader, type RefRunner } from "./ref-cards";
 import type { ForgeRefCardData } from "@plannotator/core/forge-ref-card";
 
@@ -87,7 +88,10 @@ async function world(options: { remote: string | null; tokens?: string[]; probe?
   registerInboxThreadPullsTool(fake, { store, projectHost });
   const tryAdd = (ref: string) => handler!({ thread_id: thread, add: [ref], agent_session: "ses_a", agent_host: "claude-code", agent_name: "Claude Code" });
   const urls = () => store.threadPulls(thread).map((pull) => pull.url);
-  return { store, thread, project, tryAdd, urls, probe, cliRuns, forgejoHosts };
+  const context = { store, baseUrl: () => "http://localhost:1/", resolveProject: async () => project, projectHost } as unknown as InboxMcpContext;
+  const mcp = createInboxMcpServer(context) as unknown as { _registeredTools: Record<string, { handler: (input: Record<string, unknown>, ctx: unknown) => Promise<{ isError?: boolean; structuredContent?: Record<string, unknown> }> }> };
+  const send = (input: Record<string, unknown>) => mcp._registeredTools.send_message!.handler({ project_path: project.root, agent_session: "ses_a", agent_host: "claude-code", ...input }, {});
+  return { store, thread, project, tryAdd, urls, probe, cliRuns, forgejoHosts, send, projectHost };
 }
 
 describe("a short owner/repo#123 in a Forgejo or Gitea project is on that project's own host", () => {
@@ -157,6 +161,35 @@ describe("a /pulls/N link is taken as a Forgejo PR only on a learned host", () =
     expect(pullsNamedInBody("Opened https://forgejo.example.com/alice/app/pulls/8.", { host: "github.com", path: "alice/private-repo" }).map((pull) => pull.url)).toEqual([
       "https://forgejo.example.com/alice/app/pulls/8",
     ]);
+  });
+});
+
+describe("a Forgejo link after a restart", () => {
+  test("an agent's send attaches a token host's link before anything else has learned the host", async () => {
+    const saved = process.env.PLANNOTATOR_DATA_DIR;
+    const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-forgejo-send-"));
+    roots.push(dataDir);
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      learnForgejoHosts([]);
+      const w = await world({ remote: "github.com", tokens: ["forgejo.example.com"] });
+      const sent = await w.send({ body: "Opened the PR.", subject: "Retries", pulls: ["https://forgejo.example.com/alice/app/pulls/7"] });
+      expect(sent.isError).toBeFalsy();
+      expect(w.store.threadPulls(String(sent.structuredContent?.thread_id)).map((pull) => pull.url)).toEqual(["https://forgejo.example.com/alice/app/pulls/7"]);
+    } finally {
+      if (saved === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = saved;
+    }
+  });
+
+  test("a row on the thread comes off by its link though its host is no longer learned", async () => {
+    learnForgejoHosts([]);
+    const url = "https://forgejo.example.com/alice/app/pulls/7";
+    const onThread = (key: string) => key === "forgejo.example.com/alice/app#7";
+    const removed = await parseProjectPullRefs([url], "remove", "p1", async () => null, onThread);
+    expect("refs" in removed && removed.refs.map((ref) => ref.key)).toEqual(["forgejo.example.com/alice/app#7"]);
+    // Not on the thread, an unlearned host's link is still no PR.
+    expect("error" in (await parseProjectPullRefs([url], "remove", "p1", async () => null, () => false))).toBe(true);
   });
 });
 
