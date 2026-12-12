@@ -224,6 +224,7 @@ packages/inbox/connectPromptRow.test.tsx
 packages/inbox/agentsPagePill.test.tsx
 packages/inbox/boardPage.test.tsx
 packages/inbox/cardPanelLinks.test.tsx
+packages/inbox/cardPanelRename.test.tsx
 packages/inbox/boardProjectFilter.test.tsx
 packages/inbox/boardSend.test.tsx
 packages/inbox/boardOff.test.tsx

@@ -7,6 +7,7 @@ import { CardPanel } from './CardPanel';
 import { agentState, askWhereBody, messageKey, startBody, type BoardMove } from './model';
 import { newUuid } from '../uuid';
 import { farMachine } from './farCards';
+import { errorText } from '../toastError';
 
 /**
  * The opened card with what it reads: its history (read when it opens and
@@ -190,6 +191,20 @@ export function OpenedCard({
           if (!(cause instanceof InboxHeldError)) return false;
           onHeld(cause);
           return true;
+        }
+      }}
+      onRename={async (title) => {
+        // The title, as the notes: the card's own machine saves it (a linked machine's card too), and the history says "Renamed".
+        try {
+          onChanged((await inboxApi.editCard(card.id, { op: 'edit', title })).card);
+          return 'saved';
+        } catch (cause) {
+          if (cause instanceof InboxHeldError) {
+            onHeld(cause);
+            return 'held';
+          }
+          // The Inbox's own reason when it refused the title (trying again would fail the same way), else try again.
+          return { error: errorText(cause, 'The title was not saved. Try again.') };
         }
       }}
       onLink={async (ref) => {

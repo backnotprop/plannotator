@@ -48,6 +48,7 @@
   "inbox-bitbucket-pulls.spec.ts": 4,
   "inbox-board-bulk-move.spec.ts": 10,
   "inbox-board-card-menu.spec.ts": 13,
+  "inbox-board-card-rename.spec.ts": 15,
   "inbox-board-columns.spec.ts": 15,
   "inbox-board-card-phone-bar.spec.ts": 33,
   "inbox-board-filter.spec.ts": 23,
