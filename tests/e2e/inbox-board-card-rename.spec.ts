@@ -3,13 +3,14 @@
  * through the real CLI pairing: Studio is the window's, MacBook owns one card. Agents write the cards through
  * `plannotator inbox mcp` (scripts/inbox-sim.ts).
  *
- *  1. Studio's own card: the pen after the title turns it into a field holding the title, all selected; Enter
- *     saves it, and the heading, the lane card, the store and the history ("Renamed by you") take it, the pen
- *     with focus again.
+ *  1. Studio's own card: the pen after the title turns it into a field holding the title, all selected (a one-line
+ *     title's rows below stay put); Enter saves it, and the heading, the lane card, the store and the history
+ *     ("Renamed by you") take it, the pen with focus again.
  *  2. Escape cancels with nothing saved and leaves the card open; a second Escape closes the card as before.
  *  3. MacBook's card, from Studio's window: the title is saved on MacBook (its own read), never as a card of
  *     Studio's, and Studio's merged Board shows it after a reload.
- *  4. A phone: the opened card's pen is a 44 px target, and the rename works the same.
+ *  4. The other way: Studio's card, from MacBook's window, is saved on Studio, never as a card of MacBook's.
+ *  5. A phone (Chromium with Pixel 7 emulation): the opened card's pen is a 44 px target, and the rename works the same.
  *
  * Pictures (1440 × 900 @2x, the phone 390 × 760 @2.6x) land in PLANNOTATOR_BOARD_CARD_RENAME_SHOTS, else
  * .local/proof/board-card-rename. Build the binary first (see inbox.spec.ts).
@@ -119,10 +120,10 @@ const field = (p: Page) => panel(p).locator('.ib-crdp-h[data-renaming] input[dat
 const heading = (p: Page) => panel(p).locator('.ib-crdp-h');
 const history = (p: Page) => panel(p).locator('.ib-crdp-hist');
 
-async function open(id: string): Promise<void> {
-  await cardEl(page, id).locator('[data-card-open]').click();
-  await expect(panel(page)).toHaveAttribute('data-card-panel', id);
-  await expect(history(page)).toBeVisible();
+async function open(p: Page, id: string): Promise<void> {
+  await cardEl(p, id).locator('[data-card-open]').click();
+  await expect(panel(p)).toHaveAttribute('data-card-panel', id);
+  await expect(history(p)).toBeVisible();
 }
 
 async function shot(p: Page, name: string): Promise<void> {
@@ -181,7 +182,7 @@ test.afterAll(async () => {
 });
 
 test("1. Studio's card: the pen turns the title into a field; Enter saves it in the panel, the lane, the store and the history", async () => {
-  await open(ids.qr);
+  await open(page, ids.qr);
   await expect(heading(page)).toHaveText('Phone pairing QR');
   await expect(pen(page)).toHaveAttribute('aria-label', 'Rename the card');
   await pen(page).hover();
@@ -193,7 +194,7 @@ test("1. Studio's card: the pen turns the title into a field; Enter saves it in 
   await expect(field(page)).toBeFocused();
   await expect(field(page)).toHaveValue('Phone pairing QR');
   await expect(field(page)).toHaveAttribute('aria-label', 'Card title');
-  // In the title's own place: nothing below it moves.
+  // A one-line title in the title's own place: nothing below it moves.
   expect(Math.abs((await whoTop()) - before)).toBeLessThanOrEqual(1);
   // All of it selected: typing replaces it.
   await page.keyboard.type('Phone pairing: QR screens and copy');
@@ -229,7 +230,7 @@ test('2. Escape cancels with nothing saved and leaves the card open; a second Es
 });
 
 test("3. MacBook's card from Studio's window: saved on MacBook, never as Studio's, and the merged Board shows it", async () => {
-  await open(ids.far);
+  await open(page, ids.far);
   await expect(heading(page)).toHaveText('Billing CSV');
   await pen(page).click();
   await expect(field(page)).toBeFocused();
@@ -246,7 +247,33 @@ test("3. MacBook's card from Studio's window: saved on MacBook, never as Studio'
   expect(errors).toEqual([]);
 });
 
-test('4. A phone: the pen is a 44 px target and the rename works the same', async ({ browser }: { browser: Browser }) => {
+test("4. The other way: Studio's card from MacBook's window is saved on Studio, never as MacBook's", async ({ browser }: { browser: Browser }) => {
+  const other = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  try {
+    const far = await other.newPage();
+    const farErrors: string[] = [];
+    far.on('pageerror', (error) => farErrors.push(error.message));
+    await far.goto(`${macbook.url}#board`);
+    // Studio's card is on MacBook's merged Board.
+    await expect(cardEl(far, ids.dark)).toBeVisible({ timeout: 20_000 });
+    await open(far, ids.dark);
+    await expect(heading(far)).toHaveText('Dark mode for guides');
+    await pen(far).click();
+    await expect(field(far)).toBeFocused();
+    await far.keyboard.type('Dark mode for guided reviews');
+    await far.keyboard.press('Enter');
+    await expect(field(far)).toHaveCount(0);
+    await expect(heading(far)).toHaveText('Dark mode for guided reviews');
+    await expect.poll(() => titleOn(studio, ids.dark)).toBe('Dark mode for guided reviews');
+    expect(await titleOn(macbook, ids.dark)).toBeNull();
+    await expect(history(far)).toContainText('Renamed by you');
+    expect(farErrors).toEqual([]);
+  } finally {
+    await other.close();
+  }
+});
+
+test('5. A phone: the pen is a 44 px target and the rename works the same', async ({ browser }: { browser: Browser }) => {
   const { defaultBrowserType: _ignored, ...pixel } = devices['Pixel 7'] as (typeof devices)['Pixel 7'] & { defaultBrowserType?: string };
   const phone = await browser.newContext({ ...pixel, viewport: { width: 390, height: 760 }, colorScheme: 'light', reducedMotion: 'reduce' });
   try {

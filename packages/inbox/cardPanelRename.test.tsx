@@ -1,10 +1,11 @@
 /**
  * Rename on the opened Board card: a quiet pen after the title turns the title into the project rename field (the
- * keys and rules of a thread's Rename…), holding the title, all selected. Enter sends the trimmed title once
+ * editing keys of a thread's Rename…), holding the title, all selected. Enter sends the trimmed title once
  * (`POST /api/inbox/cards/:id` `{ op: "edit", title }`), the card takes it and the pen gets its focus back; Escape,
  * leaving the field and the same title close it with nothing sent, and Escape never closes the card; an empty or too
- * long title is refused with nothing sent; a refused save keeps the field and the words typed, and says so. A panel
- * given no rename draws no pen.
+ * long title is refused with nothing sent; a refused save keeps the field and the words typed, and says so. A write
+ * held for a linked machine that is away announces no rename; after a slow save, focus the person moved elsewhere
+ * stays there. A panel given no rename draws no pen.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -220,33 +221,73 @@ test.skipIf(!hasDom)('an empty or too long title is refused with nothing sent; a
   expect(heading()).toBe(TITLE);
 });
 
+const panelProps = (more: Partial<CardPanelProps> = {}): CardPanelProps =>
+  ({
+    card: CARD,
+    history: [],
+    refs: [],
+    projectName: 'plannotator',
+    repo: null,
+    state: null,
+    canAsk: false,
+    rowOf: () => null,
+    phone: false,
+    now: Date.parse(AT),
+    onClose: noop,
+    onColumn: noop,
+    onShip: noop,
+    onRestore: noop,
+    onDrop: noop,
+    onSend: noop,
+    onStart: async () => null,
+    onAsk: async () => null,
+    onNotes: async () => true,
+    onLink: async () => null,
+    onOpenThread: noop,
+    onCreateThread: noop,
+    ...more,
+  }) as CardPanelProps;
+
+const said = () => host!.querySelector('[data-card-panel] [aria-live="polite"]')?.textContent ?? '';
+
+test.skipIf(!hasDom)('a rename held for a linked machine that is away closes the field and announces no rename; a saved one does', async () => {
+  mount(createElement(CardPanel, panelProps({ onRename: async () => 'held' })));
+  let input = await rename();
+  await type(input, 'Phone pairing: QR screens');
+  await key(input, 'Enter');
+  expect(field()).toBeNull();
+  expect(said()).not.toContain('Renamed');
+  expect(host!.querySelector('[data-card-rename-error]')).toBeNull();
+  act(() => root!.unmount());
+  host!.remove();
+
+  mount(createElement(CardPanel, panelProps({ onRename: async () => 'saved' })));
+  input = await rename();
+  await type(input, 'Phone pairing: QR screens');
+  await key(input, 'Enter');
+  expect(said()).toBe('Renamed to “Phone pairing: QR screens”.');
+});
+
+test.skipIf(!hasDom)('a slow save: focus the person moved elsewhere meanwhile stays there', async () => {
+  let finish: (outcome: 'saved') => void = () => {};
+  mount(createElement(CardPanel, panelProps({ onRename: () => new Promise((resolve) => (finish = resolve)) })));
+  const input = await rename();
+  await type(input, 'Phone pairing: QR screens');
+  await key(input, 'Enter');
+  // Still saving: the person tabs on to the link field.
+  const links = host!.querySelector<HTMLInputElement>('[data-card-link-field]')!;
+  await act(async () => {
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: links }));
+    links.focus();
+  });
+  await act(async () => finish('saved'));
+  await settle();
+  expect(field()).toBeNull();
+  expectFocusOn(links, 'the link field');
+});
+
 test.skipIf(!hasDom)('a panel given no rename draws no pen', () => {
-  mount(
-    createElement(CardPanel, {
-      card: CARD,
-      history: [],
-      refs: [],
-      projectName: 'plannotator',
-      repo: null,
-      state: null,
-      canAsk: false,
-      rowOf: () => null,
-      phone: false,
-      now: Date.parse(AT),
-      onClose: noop,
-      onColumn: noop,
-      onShip: noop,
-      onRestore: noop,
-      onDrop: noop,
-      onSend: noop,
-      onStart: async () => null,
-      onAsk: async () => null,
-      onNotes: async () => true,
-      onLink: async () => null,
-      onOpenThread: noop,
-      onCreateThread: noop,
-    } as CardPanelProps),
-  );
+  mount(createElement(CardPanel, panelProps()));
   expect(heading()).toBe(TITLE);
   expect(pen()).toBeNull();
 });
