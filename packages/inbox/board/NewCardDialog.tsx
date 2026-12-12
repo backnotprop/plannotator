@@ -68,7 +68,7 @@ export function NewCardDialog({
   initiatives = [],
   defaultInitiative = null,
   held = false,
-  lockedTo = null,
+  onItsWay = null,
   onClose,
   onCreate,
 }: {
@@ -87,20 +87,21 @@ export function NewCardDialog({
   /** The dialog's save is held: Add waits for it, even after a close and reopen. */
   held?: boolean;
   /**
-   * The agent a New card is already on its way to (or sent to): its destination is settled, so the form shows
-   * that instead of controls that would not be saved. Its priority alone still changes.
+   * The card a New card already made, on its way to an agent (or sent to one): its destination is settled and its
+   * own words are what the form shows, read-only, so the form has nothing to save but its priority. `card` is null
+   * only before the attempt has fields to show.
    */
-  lockedTo?: string | null;
+  onItsWay?: { to: string; card: { title: string; notes: string | null; priority: InboxCardPriority | null } | null } | null;
   onClose: () => void;
   /** Resolves to an error to show, or null when the card was made. */
   onCreate: (input: NewCardInput) => Promise<string | null>;
 }) {
-  const [title, setTitle] = useState(fixed?.title ?? '');
-  const [notes, setNotes] = useState(fixed?.notes ?? '');
+  const [title, setTitle] = useState(fixed?.title ?? onItsWay?.card?.title ?? '');
+  const [notes, setNotes] = useState(fixed?.notes ?? onItsWay?.card?.notes ?? '');
   const [links, setLinks] = useState('');
   const [mode, setMode] = useState<NewCardMode>(initialMode);
-  // No priority unless the person picks one; the dialog is new each time it opens.
-  const [priority, setPriority] = useState<InboxCardPriority | null>(null);
+  // No priority unless the person picks one; the dialog is new each time it opens, a locked one shows the card's.
+  const [priority, setPriority] = useState<InboxCardPriority | null>(onItsWay?.card?.priority ?? null);
   const [project, setProject] = useState<string | null>(defaultProject ?? projects[0]?.id ?? null);
   const [initiative, setInitiative] = useState<string | null>(defaultInitiative && initiatives.some((i) => i.id === defaultInitiative) ? defaultInitiative : null);
   const initiativeName = initiative ? (initiatives.find((i) => i.id === initiative)?.name ?? null) : null;
@@ -128,27 +129,31 @@ export function NewCardDialog({
   // What tells it from another running session that reads the same (compose/sessionApart.ts): To's Tip and spoken name.
   const targetApart = target && targetName && sessions ? (apartTails(composeTargets(sessions.projects), nameOf).get(target.session) ?? null) : null;
   const anyLive = (sessions?.projects ?? []).some((g) => g.sessions.length > 0);
-  // A card already on its way has a destination no control changes; a held save makes Add wait.
-  const locked = lockedTo !== null;
-  const waiting = busy || held;
+  // A card already on its way has a destination no control changes; its priority can still be saved while the write
+  // that made it is out, since the attempt finishes writes one after another; a held save makes a new Add wait.
+  const locked = onItsWay !== null;
+  const waiting = busy || (held && !locked);
 
   const action = locked ? 'Save priority' : mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : 'Add to Backlog';
   const submit = async () => {
     if (waiting) return;
     const text = title.replace(/\s+/g, ' ').trim();
-    if (!text) {
-      setError('Give the card a title.');
-      titleRef.current?.focus();
-      return;
-    }
-    if (!locked && mode === 'send' && !target) {
-      setError(anyLive ? 'Choose an agent to send it to.' : 'No agent is running. Add it to Backlog, and send it from the card when one is.');
-      (toRef.current ?? titleRef.current)?.focus();
-      return;
-    }
-    if (!locked && mode !== 'send' && !project) {
-      setError('A card needs a project: an agent’s first message makes one.');
-      return;
+    // A locked card has its words and its place already: this save only brings its priority to what the form says.
+    if (!locked) {
+      if (!text) {
+        setError('Give the card a title.');
+        titleRef.current?.focus();
+        return;
+      }
+      if (mode === 'send' && !target) {
+        setError(anyLive ? 'Choose an agent to send it to.' : 'No agent is running. Add it to Backlog, and send it from the card when one is.');
+        (toRef.current ?? titleRef.current)?.focus();
+        return;
+      }
+      if (mode !== 'send' && !project) {
+        setError('A card needs a project: an agent’s first message makes one.');
+        return;
+      }
     }
     setBusy(true);
     setError(null);
@@ -277,9 +282,9 @@ export function NewCardDialog({
         </div>
         <div className="ib-ncd-row">
           {locked ? (
-            <span className="ib-ncd-locked" data-new-card-locked={lockedTo ?? ''} role="status">
+            <span className="ib-ncd-locked" data-new-card-locked={onItsWay.to} role="status">
               <Icon name="send" size={15} />
-              Already on its way to {lockedTo}. Only its priority changes now.
+              Already on its way to {onItsWay.to}. Only its priority changes now.
             </span>
           ) : mode === 'send' ? (
             <>

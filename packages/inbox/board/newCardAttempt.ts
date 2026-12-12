@@ -1,4 +1,4 @@
-import { inboxCardPriorityOf, type InboxCardWire } from '@plannotator/core/inbox-types';
+import { inboxCardPriorityOf, type InboxCardPriority, type InboxCardWire } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { hostLabel } from '../compose/model';
 import { newUuid } from '../uuid';
@@ -70,6 +70,16 @@ export class NewCardAttempt {
     const sent = this.card?.sent?.to;
     if (sent) return sent.kind === 'agent' ? (sent.name ?? (sent.host ? hostLabel(sent.host) : null)) : null;
     return this.send ? hostLabel(this.send.to.host, this.send.to.runtime) : null;
+  }
+
+  /**
+   * What a dialog reopened on this attempt shows, read-only: the card it made, or the fields its first try holds
+   * before the card exists (the form cannot change either). Null before any submit.
+   */
+  get lockedCard(): { title: string; notes: string | null; priority: InboxCardPriority | null } | null {
+    if (this.card) return { title: this.card.title, notes: this.card.notes ?? null, priority: inboxCardPriorityOf(this.card) };
+    const first = this.from ?? this.folderInput ?? this.createTry.current;
+    return first ? { title: first.title, notes: first.notes ?? null, priority: first.priority ?? null } : null;
   }
 
   /** The card, made once and brought to what the dialog says now. Serialized with any write still in flight. */

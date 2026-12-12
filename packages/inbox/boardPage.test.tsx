@@ -809,6 +809,8 @@ function scriptNewCard(opts: {
   let creates = 0;
   let priorityWrites = 0;
   let messageFailures = opts.messageFailures ?? 0;
+  /** A create held ('hold') answers when the test says so. */
+  let answerHeld: ((how: 'made' | 'lose') => void) | null = null;
   const makeCard = (body: Record<string, unknown>) => {
     const thread = typeof body.thread_id === 'string' ? body.thread_id : null;
     return card('crd_new', {
@@ -837,7 +839,15 @@ function scriptNewCard(opts: {
       // A refused Response made nothing; a lost answer (the server made the card) replays as the same card.
       if (answer instanceof Response) return answer;
       if (!made || made.idempotency_key !== body!.idempotency_key) made = makeCard(body!);
-      if (answer === 'hold') return new Promise<Response>(() => {});
+      if (answer === 'hold') {
+        return new Promise<Response>((resolve, reject) => {
+          answerHeld = (how) => {
+            answerHeld = null;
+            if (how === 'lose') reject(new TypeError('Failed to fetch'));
+            else resolve(json({ card: made, replayed: false }));
+          };
+        });
+      }
       if (answer === 'lose') throw new TypeError('Failed to fetch');
       return json({ card: made, replayed: false });
     }
@@ -877,6 +887,10 @@ function scriptNewCard(opts: {
   restorers.push(() => {
     globalThis.fetch = original;
   });
+  // A held create's answer, when the test lets it land: the card the server made, or a lost answer.
+  return {
+    answer: (how: 'made' | 'lose' = 'made') => answerHeld?.(how),
+  };
 }
 
 const liveSession = (session: string, project: { id: string | null; name: string; root: string }) => ({
@@ -1152,14 +1166,61 @@ test.if(hasDom)('New card: a dialog reopened while its answer is held says it is
   await settle();
   expect($('[data-new-card-title]')).toBeNull();
   await openNewCard();
-  // The dialog waits for that write instead of starting another; the agent it is on its way to cannot change.
-  expect($('[data-new-card-add]')!.hasAttribute('disabled')).toBe(true);
+  // The dialog shows the card it is making and can still save its priority: the attempt finishes that write first.
+  expect($('[data-new-card-add]')!.hasAttribute('disabled')).toBe(false);
   expect($('[data-new-card-locked]')!.textContent).toContain('Claude Code');
-  expect(($('[data-new-card-title]') as HTMLInputElement).readOnly).toBe(true);
+  const title = $('[data-new-card-title]') as HTMLInputElement;
+  expect(title.value).toBe('Held send');
+  expect(title.readOnly).toBe(true);
   expect($$('[data-new-card-mode]').length).toBe(0);
   await pickPriority('high');
   expect($('[data-new-card-priority]')!.getAttribute('aria-label')).toBe('Priority: High. Change');
   expect(creates().length).toBe(1);
+});
+
+test.if(hasDom)('New card: a reopened dialog saves the priority of the card its held send made, once', async () => {
+  const inbox = scriptNewCard({
+    sessions: [liveSession('ses_new', { id: null, name: 'fresh', root: '/Users/ada/src/fresh' })],
+    create: (_body, attempt) => (attempt === 1 ? 'hold' : null),
+  });
+  const changed: InboxCardWire[] = [];
+  draw({ onChanged: (card) => changed.push(card as InboxCardWire) });
+  await settle();
+  await openNewCard();
+  await typeField('[data-new-card-title]', 'Held send');
+  await typeField('[data-new-card-notes]', 'Do the thing');
+  act(() => ($('[data-new-card-mode="send"] input') as HTMLInputElement).click());
+  await settle();
+  act(() => $$('[role="option"]')[0]!.click());
+  await settle();
+  // The thread is started and the card made; the create's answer never arrives.
+  await addNewCard();
+  expect(creates().length).toBe(1);
+  act(() => $('[data-dialog="new-card"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  await settle();
+  await openNewCard();
+  // The card's own words are shown, read-only, and Save priority is not held back by the answer it waits for.
+  const title = $('[data-new-card-title]') as HTMLInputElement;
+  expect(title.value).toBe('Held send');
+  expect(title.readOnly).toBe(true);
+  expect(($('[data-new-card-notes]') as HTMLTextAreaElement).value).toBe('Do the thing');
+  expect($('[data-new-card-locked]')!.textContent).toContain('Only its priority changes now.');
+  expect($('[data-new-card-add]')!.hasAttribute('disabled')).toBe(false);
+  await pickPriority('high');
+  await addNewCard();
+  expect(creates().length).toBe(1);
+  expect(priorityWrites()).toEqual([]);
+  // The held answer lands: the save goes through on that same card, and the dialog closes.
+  inbox.answer();
+  await settle();
+  expect($('[data-new-card-title]')).toBeNull();
+  // One card, one thread, one send (the create that carried it) and one priority write.
+  expect(creates().length).toBe(1);
+  expect(calls.filter((c) => c.path === '/api/inbox/messages' && c.method === 'POST')).toHaveLength(1);
+  expect(calls.filter((c) => c.path === '/api/inbox/cards/crd_new' && c.method === 'POST' && c.body?.op === 'send')).toEqual([]);
+  expect(priorityWrites().map((c) => c.body)).toEqual([{ op: 'priority', priority: 'high' }]);
+  expect(changed.at(-1)).toMatchObject({ id: 'crd_new', title: 'Held send', priority: 'high', sent: { thread_id: 'msg_new' } });
+  expect($('[data-board-live]')!.textContent).toBe('Sent “Held send” to Claude Code.');
 });
 
 test.if(hasDom)('New card: two submits in one go make one card, and the dialog closes once', async () => {

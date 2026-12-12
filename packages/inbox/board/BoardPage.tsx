@@ -767,7 +767,7 @@ export function BoardPage(props: BoardPageProps) {
           initiatives={initiatives}
           defaultInitiative={newCardInitiative(initiative)}
           held={dialogBusy}
-          lockedTo={lockedTo}
+          onItsWay={lockedTo !== null ? { to: lockedTo, card: creating.attempt.lockedCard } : null}
           onClose={closeCreate}
           onCreate={createFor(creating.attempt)}
         />
