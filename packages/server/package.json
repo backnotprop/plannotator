@@ -66,7 +66,7 @@
     "*.mjs"
   ],
   "dependencies": {
-    "@modelcontextprotocol/server": "2.3.1",
+    "@modelcontextprotocol/server": "2.4.0",
     "@agentclientprotocol/sdk": "1.9.0",
     "@pierre/diffs": "1.7.2",
     "@plannotator/acp-client": "workspace:*",
@@ -82,8 +82,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.3.1",
-    "fast-check": "4.10.2",
+    "@modelcontextprotocol/client": "2.4.0",
+    "fast-check": "4.11.0",
     "glimpseui": "^0.8.0"
   }
 }
