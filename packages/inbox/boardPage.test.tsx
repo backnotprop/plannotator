@@ -777,3 +777,13 @@ test.if(hasDom)('New card: a lost answer (a 503) is replayed under its key; that
   expect(fixed).toMatchObject({ title: 'Check refs', refs: [] });
   expect(drawn.changed).toBe(1);
 });
+
+test.if(hasDom)('the opened card: a person’s card with a thread and no live session still shows New thread, disabled', async () => {
+  scriptFetch();
+  const cards = [card('crd_mine', { title: 'My idea', column: 'todo', agent: null, created_by: PERSON, heard_by: PERSON, threads: ['msg_new'] })];
+  draw({ openCard: 'crd_mine', model: { serverSession: 's', cursor: 1, cards, dropped_unseen: 0, seen_seq: LOOK } });
+  await settle();
+  const newThread = $('[data-card-panel] [data-card-new-thread]') as HTMLButtonElement;
+  expect(newThread).not.toBeNull();
+  expect(newThread.disabled).toBe(true);
+});

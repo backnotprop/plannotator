@@ -150,7 +150,7 @@ export function CardPanel(props: CardPanelProps) {
   // Create thread: a card that links no thread, unless it is dropped (nothing is said about a dropped card).
   const creatable = threadAt === null && card.column !== 'dropped' && (agent !== null || props.canAsk);
   // New thread: a card that already links a thread (Create thread covers the empty case).
-  const canNewThread = card.threads.length > 0 && card.column !== 'dropped' && (agent !== null || props.canAsk);
+  const canNewThread = card.threads.length > 0 && card.column !== 'dropped';
   // A phone's top bar gives way so it stays on one line (cardTopFit.ts): the thread action's icon alone, then the way back's chevron alone.
   const topRef = useRef<HTMLDivElement>(null);
   const textSize = useInboxTypeKey();
