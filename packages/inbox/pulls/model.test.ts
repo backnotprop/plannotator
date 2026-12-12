@@ -194,6 +194,16 @@ describe('what the list says when it could not read everything (#5, #6, #8, #26)
     expect(notices[0]!.line).not.toMatch(/didn't answer/);
   });
 
+  test('a Bitbucket token command that failed is said where no token is, not as a refused token, and the GitHub host keeps its own notice', () => {
+    const model = answer({ hosts: [{ cli: 'bitbucket', host: 'bitbucket.org', login: null, error: 'token_command' }], clis: { gh: 'signed_out' }, unsigned: ['github.com'] });
+    const notices = pullsNotices(model);
+    const bitbucket = notices.find((n) => n.key === 'unsigned:bitbucket');
+    expect(bitbucket).toMatchObject({ head: 'Bitbucket token command failed', line: "The command that reads the Bitbucket token failed, so pull requests on bitbucket.org aren't shown." });
+    expect(notices.some((n) => n.key.startsWith('refused:'))).toBe(false);
+    expect(notices.some((n) => n.key !== 'unsigned:bitbucket' && n.line.includes('github.com'))).toBe(true);
+    expect(pullsEmptyWords(model, notices).kind).toBe('signed-out');
+  });
+
   test('more than one read takes: "Showing 100 of 133", with the forge\'s own list', () => {
     const model = answer({ hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', capped: { shown: 100, total: 133 } }] });
     const [notice] = pullsNotices(model);

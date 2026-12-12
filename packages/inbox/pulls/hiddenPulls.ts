@@ -380,7 +380,7 @@ export async function hideWithUndo(pulls: readonly InboxPull[], toast: Toast | u
     {
       icon: 'check',
       lead: hidLead(hidToast(pulls), threads, pulls.length),
-      detail: `Still open on ${new Set(pulls.map((pull) => pull.platform)).size === 1 ? forgeName(pulls[0]!) : 'GitHub and GitLab'}`,
+      detail: `Still open on ${[...new Set(pulls.map(forgeName))].join(' and ')}`,
       onUndo: () => void showWithToast(keys, labels, toast),
       noKey: true,
     },

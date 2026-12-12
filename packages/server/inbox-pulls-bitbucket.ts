@@ -4,8 +4,9 @@
  * glab lists answer, so the window draws them the same way.
  *
  * - One read per project repository on bitbucket.org (its open PRs with their participants, one page of 50), plus who
- *   the token is, once. Read again on the list's own clock (`INBOX_PULLS_FRESH_MS`, `INBOX_PULLS_REFRESH_MS`); an answer
- *   to show is served while the next read runs.
+ *   the token is, once per token. Read again on the list's own clock (`INBOX_PULLS_FRESH_MS`, `INBOX_PULLS_REFRESH_MS`);
+ *   an answer to show is served while the next read runs. A refused token or a failed token command waits 5 minutes
+ *   (a Keychain read may prompt), a 429 its Retry-After.
  * - What one read can say honestly: whose it is, who is asked to review and who approved or asked for changes, draft or
  *   open, its branches. Checks and size cost a read per PR: they are left out (`checks` null, size unknown), never
  *   guessed. Only open PRs: merged ones are not listed.
@@ -14,7 +15,7 @@
 
 import { forgeRefKey } from "@plannotator/core/forge-ref-card";
 import type { InboxPull, InboxPullDiffAnswer, InboxPullHost, InboxPullReview } from "@plannotator/core/inbox-types";
-import { bbAccountName as accountName, BitbucketApiError, fetchBbOpenPulls, fetchBbViewer, fetchPR, type BbAccount, type BbPullRequest } from "@plannotator/shared/pr-provider";
+import { bbAccountName as accountName, BITBUCKET_TOKEN_COMMAND_TTL_MS, BitbucketApiError, BitbucketTokenCommandError, fetchBbOpenPulls, fetchBbViewer, fetchPR, type BbAccount, type BbPullRequest } from "@plannotator/shared/pr-provider";
 import type { PRRuntime } from "@plannotator/shared/pr-types";
 
 export const BITBUCKET_HOST = "bitbucket.org";
@@ -81,18 +82,18 @@ export function bitbucketInboxPull(pr: BbPullRequest, repo: string, viewer: BbAc
 
 export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => number; log?: (line: string) => void }): BitbucketPulls {
   const now = options.now ?? Date.now;
-  let viewer: BbAccount | null = null;
   let answer: Answer | null = null;
   let error: InboxPullHost["error"] | undefined;
   let pending: Promise<boolean> | null = null;
   let triedAt = -Infinity;
+  /** No read before this: a refused token or a failed token command (a Keychain read may prompt), or a 429's Retry-After. */
+  let holdUntil = -Infinity;
 
   /** One read of every repository; false when no token is set. Failures keep the answer before. */
   const read = (repos: readonly string[], key: string): Promise<boolean> => {
     pending ??= (async () => {
       try {
-        viewer ??= await fetchBbViewer(options.runtime);
-        const me = viewer;
+        const me = await fetchBbViewer(options.runtime);
         const pages = me ? await Promise.all(repos.map(async (repo) => ({ repo, page: await fetchBbOpenPulls(options.runtime, repo) }))) : [];
         // The token was taken away: nothing read before is shown any more.
         if (!me || pages.some((p) => !p.page)) {
@@ -109,14 +110,14 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
         error = undefined;
         return true;
       } catch (cause) {
-        const status = cause instanceof BitbucketApiError ? cause.status : 0;
-        // A refused token: nothing read with it is shown, and who it is is asked again next time (it may be replaced).
-        if (status === 401) {
-          viewer = null;
-          answer = null;
-        }
-        error = status === 401 ? "refused" : status === 429 ? "rate_limited" : "unavailable";
-        options.log?.(`pulls: bitbucket.org read failed (${cause instanceof BitbucketApiError ? `HTTP ${cause.status}` : "error"})`);
+        const known = cause instanceof BitbucketApiError ? cause : null;
+        const status = known?.status ?? 0;
+        const command = cause instanceof BitbucketTokenCommandError;
+        // A refused token or a failed token command: nothing is shown, and it is tried again in 5 minutes, not on every list.
+        if (status === 401) answer = null;
+        holdUntil = now() + (status === 401 ? BITBUCKET_TOKEN_COMMAND_TTL_MS : (known?.retryAfterMs ?? 0));
+        error = command ? "token_command" : status === 401 ? "refused" : status === 429 ? "rate_limited" : "unavailable";
+        options.log?.(`pulls: bitbucket.org read failed (${command ? "token command" : known ? `HTTP ${known.status}` : "error"})`);
         return true;
       } finally {
         pending = null;
@@ -131,7 +132,7 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
       const current = answer?.repos === key ? answer : null;
       // A failed read is tried again on the same clock as a good one, never on every list.
       const since = error !== undefined ? triedAt : (current?.at ?? -Infinity);
-      const due = (!current && error === undefined) || now() - since >= (ask.refresh ? ask.refreshMs : ask.freshMs);
+      const due = now() >= holdUntil && ((!current && error === undefined) || now() - since >= (ask.refresh ? ask.refreshMs : ask.freshMs));
       if (due) {
         triedAt = now();
         const job = read(repos, key);

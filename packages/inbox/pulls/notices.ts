@@ -72,6 +72,10 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
   for (const h of model.hosts.filter((h) => h.error === 'refused')) {
     out.push({ key: `refused:${h.host}`, head: 'Bitbucket token refused', line: `${h.host} refused the token, so its pull requests aren't shown.` });
   }
+  // The command that prints the token failed: Bitbucket never saw a token, so it is said where no token is.
+  if (model.hosts.some((h) => h.error === 'token_command')) {
+    out.push({ key: 'unsigned:bitbucket', head: 'Bitbucket token command failed', line: `The command that reads the Bitbucket token failed, so pull requests on ${BITBUCKET_HOST} aren't shown.` });
+  }
   // Others (every open PR of the projects' repositories) is a read of its own: it failed while the person's own lists
   // answered. Said of Others only; a host whose own read failed already says so above.
   for (const error of othersShown ? (['unavailable', 'rate_limited'] as const) : []) {
@@ -158,7 +162,7 @@ export function pullsEmptyWords(
     const rest = (n: PullsNotice) => (n.line.startsWith(`${n.head}; `) ? n.line.slice(n.head.length + 2).replace(/^./, (c) => c.toUpperCase()) : n.line);
     return { kind: 'unread', head: first.head, lines: [rest(first), ...others.map((n) => n.line)] };
   }
-  if (unsigned.length > 0 && model.hosts.length === 0) {
+  if (unsigned.length > 0 && model.hosts.every((h) => h.error === 'token_command')) {
     if (unsigned.every((n) => n.key === 'unsigned:bitbucket')) return { kind: 'signed-out', head: unsigned[0]!.head, lines: [unsigned[0]!.line] };
     if (unsigned.every((n) => n.key.startsWith('unsigned:missing:'))) {
       const clis = [...new Set(unsigned.flatMap((n) => n.key.slice('unsigned:missing:'.length).split('+')))];

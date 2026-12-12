@@ -139,8 +139,11 @@ export interface InboxPullHost {
   cli: "gh" | "glab" | "bitbucket";
   host: string;
   login: string | null;
-  /** Why this host gave nothing this time; absent when it answered. `refused`: Bitbucket refused its API token (no PRs shown). */
-  error?: "rate_limited" | "unavailable" | "refused";
+  /**
+   * Why this host gave nothing this time; absent when it answered. `refused`: Bitbucket refused its API token;
+   * `token_command`: the command that prints that token failed (no PRs shown for either).
+   */
+  error?: "rate_limited" | "unavailable" | "refused" | "token_command";
   /** With `error`: when the answer still shown for this host was read; absent when there is none (its PRs are not shown). */
   last_read?: string;
   /**
@@ -638,7 +641,7 @@ export function inboxPullMove(pull: InboxPull, linked: boolean): { move: InboxPu
   if (pull.review === "changes_requested") return { move: "on_you", reason: "changes" };
   if (pull.checks === "failure") return { move: "on_you", reason: "failing" };
   if (pull.conflicts === true) return { move: "on_you", reason: "conflicts" };
-  if (pull.review === "approved") return pull.checks === "pending" ? { move: "waiting", reason: "approved_running" } : { move: "ready", reason: "approved" };
+  if (pull.review === "approved") return pull.checks === "pending" ? { move: "waiting", reason: "approved_running" } : { move: inboxPullChecksKnown(pull) ? "ready" : "waiting", reason: "approved" };
   if (linked) return pull.checks === "pending" ? { move: "waiting", reason: "running" } : { move: "on_you", reason: "agent_ready" };
   return { move: "waiting", reason: "review" };
 }
@@ -723,6 +726,11 @@ export function inboxPullUrlOfKey(key: string): string | null {
 
 /** Bitbucket's list says nothing of a PR's size (its diffstat is a read per PR): no "+0 −0" is drawn for it. */
 export function inboxPullSizeKnown(pull: Pick<InboxPull, "platform">): boolean {
+  return pull.platform !== "bitbucket";
+}
+
+/** Bitbucket's checks are not read (`checks` null means unknown there, not "none ran"): it is never "ready to land". */
+export function inboxPullChecksKnown(pull: Pick<InboxPull, "platform">): boolean {
   return pull.platform !== "bitbucket";
 }
 

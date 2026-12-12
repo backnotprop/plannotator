@@ -3,11 +3,12 @@
  * never a real token, and no CLI is asked about bitbucket.org.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startFakeBitbucket, type FakeBitbucket } from "../../tests/test-fixtures/bitbucket/fake-bitbucket";
 import { inboxPullStacks, inboxReviewRows } from "@plannotator/core/inbox-types";
+import { forgetBitbucketCommandTokens } from "../shared/pr-bitbucket";
 import type { PRRuntime } from "@plannotator/shared/pr-types";
 import { createInboxPulls } from "./inbox-pulls";
 import type { RefRunner } from "./ref-cards";
@@ -37,6 +38,7 @@ beforeEach(() => {
   delete process.env.PLANNOTATOR_BITBUCKET_EMAIL;
   delete process.env.PLANNOTATOR_BITBUCKET_TOKEN;
   cliAsked.length = 0;
+  forgetBitbucketCommandTokens();
 });
 
 afterEach(() => {
@@ -113,6 +115,142 @@ test("a refused token shows no pull requests, says refused (not that Bitbucket d
   expect(api.requests.map((r) => r.auth)).toEqual(["invalid"]);
   await pulls.list(ACME);
   expect(api.requests).toHaveLength(1);
+});
+
+/** A token command (config.json in the sandboxed data dir) answered by `answer`, counted. */
+function useTokenCommand(answer: () => { stdout: string; exitCode: number }) {
+  delete process.env.PLANNOTATOR_BITBUCKET_TOKEN;
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ bitbucketTokenCommand: ["print-bitbucket-token"] }));
+  const runs: string[] = [];
+  const commandRuntime: PRRuntime = {
+    async runCommand(cmd) {
+      runs.push(cmd);
+      return { stderr: "", ...answer() };
+    },
+  };
+  return { runs, commandRuntime };
+}
+
+/** A clock the test moves, and a wait for the background read a list started. */
+function clock() {
+  let at = 1_000_000;
+  return { now: () => at, pass: (ms: number) => void (at += ms) };
+}
+async function until(done: () => boolean | Promise<boolean>) {
+  for (let i = 0; i < 200 && !(await done()); i++) await Bun.sleep(5);
+  expect(await done()).toBe(true);
+}
+const listReads = (api: FakeBitbucket) => api.requests.filter((r) => r.path.includes("/pullrequests")).length;
+
+test("a token command runs once for many list reads, and after a refused token not again for 5 minutes", async () => {
+  const api = useFake(true);
+  let printed = TOKEN;
+  const { runs, commandRuntime } = useTokenCommand(() => ({ stdout: printed, exitCode: 0 }));
+  const time = clock();
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: commandRuntime, now: time.now });
+  await pulls.list(ACME);
+  for (let read = 2; read <= 4; read++) {
+    time.pass(61_000);
+    await pulls.list(ACME);
+    await until(() => listReads(api) === read * 2);
+  }
+  expect(runs).toHaveLength(1);
+
+  // The token goes stale: refused, and neither the command nor Bitbucket is asked again on the list's clock.
+  printed = "a-token-bitbucket-refuses";
+  forgetBitbucketCommandTokens();
+  time.pass(61_000);
+  await pulls.list(ACME);
+  await until(async () => (await pulls.list(ACME)).hosts[0]?.error === "refused");
+  const asked = [runs.length, api.requests.length];
+  time.pass(61_000);
+  await pulls.list(ACME, { refresh: true });
+  time.pass(2 * 60_000);
+  await pulls.list(ACME);
+  expect([runs.length, api.requests.length]).toEqual(asked);
+  time.pass(2 * 60_000);
+  await pulls.list(ACME);
+  await until(() => runs.length === asked[0]! + 1);
+});
+
+test("a token command that fails says so (not that Bitbucket refused a token) and asks Bitbucket nothing", async () => {
+  const api = useFake(true);
+  const { runs, commandRuntime } = useTokenCommand(() => ({ stdout: "", exitCode: 1 }));
+  const time = clock();
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: commandRuntime, now: time.now });
+  const out = await pulls.list(ACME);
+  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: null, error: "token_command" }]);
+  expect([out.pulls, out.unsigned, api.requests]).toEqual([[], [], []]);
+  time.pass(4 * 60_000);
+  await pulls.list(ACME);
+  expect(runs).toHaveLength(1);
+});
+
+test("a 429 is not asked again before its Retry-After, and the last read stays shown", async () => {
+  useFake(true);
+  let limited = 0;
+  const time = clock();
+  const limiting: PRRuntime = {
+    ...runtime,
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (limited === 0 || !String(input).includes("/pullrequests")) return fetch(input, init);
+      limited++;
+      return new Response("{}", { status: 429, headers: { "retry-after": "300" } });
+    }) as typeof fetch,
+  };
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: limiting, now: time.now });
+  const first = await pulls.list(ACME);
+  limited = 1;
+  time.pass(61_000);
+  await pulls.list(ACME);
+  await until(async () => (await pulls.list(ACME)).hosts[0]?.error === "rate_limited");
+  const out = await pulls.list(ACME);
+  expect(out.hosts[0]?.last_read).toEqual(expect.any(String));
+  expect(out.pulls).toEqual(first.pulls);
+  const asked = limited;
+  time.pass(4 * 60_000);
+  await pulls.list(ACME);
+  expect(limited).toBe(asked);
+  time.pass(61_000);
+  await pulls.list(ACME);
+  await until(() => limited > asked);
+});
+
+test("a new token is asked who it is", async () => {
+  useFake(true);
+  const time = clock();
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: runtime, now: time.now });
+  await pulls.list(ACME);
+  const other = startFakeBitbucket({ token: "another-fake-token-1234567890", acme: true });
+  try {
+    process.env.PLANNOTATOR_BITBUCKET_API_URL = other.apiUrl;
+    process.env.PLANNOTATOR_BITBUCKET_TOKEN = "another-fake-token-1234567890";
+    time.pass(61_000);
+    await pulls.list(ACME);
+    await until(() => listReads(other) === 2);
+    expect(other.requests.filter((r) => r.path === "/2.0/user")).toHaveLength(1);
+  } finally {
+    other.stop();
+  }
+});
+
+test("a GitHub and a Bitbucket project together: GitHub's own sign-in notice stands, Bitbucket lists, and past one page says how many", async () => {
+  useFake(true);
+  // acme/harbor has more open PRs than its one page of 50 holds.
+  const paged: PRRuntime = {
+    ...runtime,
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await fetch(input, init);
+      if (!String(input).includes("/acme/harbor/pullrequests")) return res;
+      return Response.json({ ...(await res.json()), size: 120, next: "https://api.bitbucket.org/2.0/next-page" });
+    }) as typeof fetch,
+  };
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: paged });
+  const out = await pulls.list([...ACME, { host: "github.com", repo: "acme-gh/site" }]);
+  expect(out.unsigned).toEqual(["github.com"]);
+  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: "Charlie Dunn", capped: { shown: 4, total: 121 } }]);
+  expect(out.pulls.map((p) => p.platform)).toEqual(["bitbucket", "bitbucket", "bitbucket", "bitbucket"]);
+  expect(cliAsked.some((line) => line.includes("bitbucket.org"))).toBe(false);
 });
 
 test("a Bitbucket row opens on its own diff, read through the API", async () => {

@@ -58,9 +58,18 @@ export const BITBUCKET_MISSING_TOKEN_MESSAGE =
 
 /** A Bitbucket REST failure. `message` is safe to show: it never carries the token. */
 export class BitbucketApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** `retryAfterMs`: a 429's Retry-After, when it gave one. */
+  constructor(message: string, readonly status: number, readonly retryAfterMs?: number) {
     super(message);
     this.name = "BitbucketApiError";
+  }
+}
+
+/** The token command failed (Bitbucket never saw a token). A 401, as the review flows treat it. */
+export class BitbucketTokenCommandError extends BitbucketApiError {
+  constructor(message: string) {
+    super(message, 401);
+    this.name = "BitbucketTokenCommandError";
   }
 }
 
@@ -119,7 +128,7 @@ async function commandCredentials(runtime: PRRuntime, command: BitbucketTokenCom
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         // The timeout settles first, so the killed command's own exit never stands in for it.
-        reject(new BitbucketApiError(`The Bitbucket token command (${cmd}) did not answer within ${Math.ceil(tokenCommandTimeoutMs / 1000)}s.`, 401));
+        reject(new BitbucketTokenCommandError(`The Bitbucket token command (${cmd}) did not answer within ${Math.ceil(tokenCommandTimeoutMs / 1000)}s.`));
         giveUp.abort();
       }, tokenCommandTimeoutMs);
     });
@@ -127,21 +136,23 @@ async function commandCredentials(runtime: PRRuntime, command: BitbucketTokenCom
       .then((result) => {
         const value = result.exitCode === 0 ? result.stdout.trim() : "";
         if (result.exitCode !== 0) {
-          throw new BitbucketApiError(`The Bitbucket token command (${cmd}) exited with code ${result.exitCode}. Run it yourself to see why.`, 401);
+          throw new BitbucketTokenCommandError(`The Bitbucket token command (${cmd}) exited with code ${result.exitCode}. Run it yourself to see why.`);
         }
         if (!value || /\s/.test(value)) {
-          throw new BitbucketApiError(`The Bitbucket token command (${cmd}) did not print a token. It must print the token and nothing else.`, 401);
+          throw new BitbucketTokenCommandError(`The Bitbucket token command (${cmd}) did not print a token. It must print the token and nothing else.`);
         }
         return value;
+      })
+      .catch((error: unknown) => {
+        throw error instanceof BitbucketTokenCommandError ? error : new BitbucketTokenCommandError(`The Bitbucket token command (${cmd}) could not run.`);
       })
       .finally(() => clearTimeout(timer));
     entry = { at: Date.now(), token };
     commandTokens.set(key, entry);
     const kept = entry;
-    token.catch((error: unknown) => {
+    token.catch((error: BitbucketTokenCommandError) => {
       if (commandTokens.get(key) === kept) commandTokens.delete(key);
-      const known = error instanceof BitbucketApiError ? error : new BitbucketApiError(`The Bitbucket token command (${cmd}) could not run.`, 401);
-      commandFailures.set(key, { at: Date.now(), error: known });
+      commandFailures.set(key, { at: Date.now(), error });
     });
   }
   const token = await entry.token;
@@ -234,6 +245,7 @@ async function failure(res: Response, what: string): Promise<BitbucketApiError> 
     return new BitbucketApiError(
       `Bitbucket rate-limited the request to ${what} (HTTP 429). Try again ${wait}.`,
       429,
+      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined,
     );
   }
   return new BitbucketApiError(
@@ -980,11 +992,16 @@ export async function fetchBbPRList(runtime: PRRuntime, ref: BitbucketPRRef): Pr
 
 // --- The Inbox's lists ---
 
-/** Who the token is; null when no token is set. Throws `BitbucketApiError`. */
+/** Who the token was, read once per token value. */
+let viewerOf: { token: string; account: BbAccount } | null = null;
+
+/** Who the token is (read again when the token changes); null when no token is set. Throws `BitbucketApiError`. */
 export async function fetchBbViewer(runtime: PRRuntime): Promise<BbAccount | null> {
   const ctx = await context(runtime);
   if (!ctx.credentials) return null;
-  return bbJson<BbAccount>(ctx, "/user", "read the current user");
+  const token = `${ctx.apiBase} ${ctx.credentials.email ?? ""}:${ctx.credentials.token}`;
+  if (viewerOf?.token !== token) viewerOf = { token, account: await bbJson<BbAccount>(ctx, "/user", "read the current user") };
+  return viewerOf.account;
 }
 
 /**
