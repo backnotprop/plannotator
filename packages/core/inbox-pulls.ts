@@ -139,8 +139,8 @@ export interface InboxPullHost {
   cli: "gh" | "glab" | "bitbucket";
   host: string;
   login: string | null;
-  /** Why this host gave nothing this time; absent when it answered. */
-  error?: "rate_limited" | "unavailable";
+  /** Why this host gave nothing this time; absent when it answered. `refused`: Bitbucket refused its API token (no PRs shown). */
+  error?: "rate_limited" | "unavailable" | "refused";
   /** With `error`: when the answer still shown for this host was read; absent when there is none (its PRs are not shown). */
   last_read?: string;
   /**

@@ -103,6 +103,18 @@ test("with no Bitbucket token nothing is asked and bitbucket.org is a host the w
   expect(out.pulls).toEqual([]);
 });
 
+test("a refused token shows no pull requests, says refused (not that Bitbucket didn't answer), and is not asked again on every list", async () => {
+  const api = useFake(true);
+  process.env.PLANNOTATOR_BITBUCKET_TOKEN = "a-token-bitbucket-refuses";
+  const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: runtime });
+  const out = await pulls.list(ACME);
+  expect(out.hosts).toEqual([{ cli: "bitbucket", host: "bitbucket.org", login: null, error: "refused" }]);
+  expect([out.pulls, out.unsigned]).toEqual([[], []]);
+  expect(api.requests.map((r) => r.auth)).toEqual(["invalid"]);
+  await pulls.list(ACME);
+  expect(api.requests).toHaveLength(1);
+});
+
 test("a Bitbucket row opens on its own diff, read through the API", async () => {
   useFake(false);
   const pulls = createInboxPulls({ run: signedOut, bitbucketRuntime: runtime });

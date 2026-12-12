@@ -10,7 +10,6 @@ import type { PullFilter } from './model';
 type Cli = 'gh' | 'glab';
 
 const BITBUCKET_HOST = 'bitbucket.org';
-const BITBUCKET_NO_TOKEN = 'No Bitbucket token here';
 
 const joinAnd = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
@@ -69,6 +68,10 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
       out.push({ key: `${error}:${shown}`, head, line: error === 'unavailable' ? unansweredLine(names, shown, many) : `${head}; ${tail}${!shown ? ' Try again in a minute.' : ''}` });
     }
   }
+  // Bitbucket refused its API token: nothing read with it is shown.
+  for (const h of model.hosts.filter((h) => h.error === 'refused')) {
+    out.push({ key: `refused:${h.host}`, head: 'Bitbucket token refused', line: `${h.host} refused the token, so its pull requests aren't shown.` });
+  }
   // Others (every open PR of the projects' repositories) is a read of its own: it failed while the person's own lists
   // answered. Said of Others only; a host whose own read failed already says so above.
   for (const error of othersShown ? (['unavailable', 'rate_limited'] as const) : []) {
@@ -107,7 +110,7 @@ export function pullsNotices(model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'u
   for (const host of model.unsigned ?? []) {
     // Bitbucket Cloud is read with its API token, not a CLI.
     if (host === BITBUCKET_HOST) {
-      out.push({ key: 'unsigned:bitbucket', head: BITBUCKET_NO_TOKEN, line: `${BITBUCKET_NO_TOKEN}, so pull requests on ${host} aren't shown.` });
+      out.push({ key: 'unsigned:bitbucket', head: 'No Bitbucket token here', line: `Pull requests on ${host} aren't shown until a token is set up.` });
       continue;
     }
     const could = clisFor(host);
@@ -145,7 +148,7 @@ export function pullsEmptyWords(
   model: Pick<InboxPullsAnswer, 'hosts' | 'clis' | 'unsigned' | 'projects'>,
   notices: readonly PullsNotice[] = pullsNotices(model),
 ): { kind: 'unread' | 'missing' | 'signed-out' | 'no-repos' | 'nothing'; head: string; lines: string[] } {
-  const failed = notices.filter((n) => n.key.startsWith('unavailable:') || n.key.startsWith('rate_limited:'));
+  const failed = notices.filter((n) => n.key.startsWith('unavailable:') || n.key.startsWith('rate_limited:') || n.key.startsWith('refused:'));
   const capped = notices.filter((n) => n.key.startsWith('capped:'));
   const unsigned = notices.filter((n) => n.key.startsWith('unsigned:'));
   if (failed.length > 0 || capped.length > 0) {

@@ -85,6 +85,7 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
   let answer: Answer | null = null;
   let error: InboxPullHost["error"] | undefined;
   let pending: Promise<boolean> | null = null;
+  let triedAt = -Infinity;
 
   /** One read of every repository; false when no token is set. Failures keep the answer before. */
   const read = (repos: readonly string[], key: string): Promise<boolean> => {
@@ -96,6 +97,7 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
         // The token was taken away: nothing read before is shown any more.
         if (!me || pages.some((p) => !p.page)) {
           answer = null;
+          error = undefined;
           return false;
         }
         let total = 0;
@@ -107,9 +109,13 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
         error = undefined;
         return true;
       } catch (cause) {
-        // A refused token is asked who it is again next time (it may have been replaced).
-        if (cause instanceof BitbucketApiError && cause.status === 401) viewer = null;
-        error = cause instanceof BitbucketApiError && cause.status === 429 ? "rate_limited" : "unavailable";
+        const status = cause instanceof BitbucketApiError ? cause.status : 0;
+        // A refused token: nothing read with it is shown, and who it is is asked again next time (it may be replaced).
+        if (status === 401) {
+          viewer = null;
+          answer = null;
+        }
+        error = status === 401 ? "refused" : status === 429 ? "rate_limited" : "unavailable";
         options.log?.(`pulls: bitbucket.org read failed (${cause instanceof BitbucketApiError ? `HTTP ${cause.status}` : "error"})`);
         return true;
       } finally {
@@ -123,8 +129,11 @@ export function createBitbucketPulls(options: { runtime: PRRuntime; now?: () => 
     async list(repos, ask) {
       const key = repos.map((r) => r.toLowerCase()).sort().join(" ");
       const current = answer?.repos === key ? answer : null;
-      const due = !current || error !== undefined || now() - current.at >= (ask.refresh ? ask.refreshMs : ask.freshMs);
+      // A failed read is tried again on the same clock as a good one, never on every list.
+      const since = error !== undefined ? triedAt : (current?.at ?? -Infinity);
+      const due = (!current && error === undefined) || now() - since >= (ask.refresh ? ask.refreshMs : ask.freshMs);
       if (due) {
+        triedAt = now();
         const job = read(repos, key);
         // An answer to show is served at once; only a list with none waits for the read.
         if (!current && !(await job)) return null;

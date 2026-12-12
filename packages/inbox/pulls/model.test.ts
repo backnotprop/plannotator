@@ -182,6 +182,16 @@ describe('what the list says when it could not read everything (#5, #6, #8, #26)
     expect(notices.map((n) => n.key)).toEqual(['unsigned:bitbucket']);
     expect(notices[0]!.line).not.toMatch(/\bgh\b|\bglab\b/);
     expect(pullsEmptyWords(model, notices)).toMatchObject({ kind: 'signed-out', head: notices[0]!.head, lines: [notices[0]!.line] });
+    // The heading is not said again in its line.
+    expect(notices[0]!.line).not.toContain(notices[0]!.head);
+  });
+
+  test('a refused Bitbucket token is its own notice, never "didn\'t answer"', () => {
+    const model = answer({ hosts: [{ cli: 'bitbucket', host: 'bitbucket.org', login: null, error: 'refused' }], clis: { gh: 'signed_in' }, unsigned: [] });
+    const notices = pullsNotices(model);
+    expect(notices.map((n) => n.key)).toEqual(['refused:bitbucket.org']);
+    expect(pullsEmptyWords(model, notices)).toMatchObject({ head: notices[0]!.head, lines: [notices[0]!.line] });
+    expect(notices[0]!.line).not.toMatch(/didn't answer/);
   });
 
   test('more than one read takes: "Showing 100 of 133", with the forge\'s own list', () => {
