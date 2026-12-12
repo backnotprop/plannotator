@@ -159,6 +159,7 @@
   "inbox-network-held.spec.ts": 40,
   "inbox-new-message.spec.ts": 39,
   "inbox-new-thread-from-message.spec.ts": 3,
+  "inbox-notification-worker.spec.ts": 8,
   "inbox-open-beside.spec.ts": 17,
   "inbox-open-in-refs.spec.ts": 71,
   "inbox-open-questions.spec.ts": 24,

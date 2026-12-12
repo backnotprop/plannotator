@@ -6,6 +6,12 @@ import './index.css';
 
 readSettingsAtLoad();
 
+// The service worker that shows notices on a phone and opens a tapped notice's thread (packages/server/inbox-service-worker.ts).
+// The browser allows one only over HTTPS or on this computer.
+if (window.isSecureContext && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});
+}
+
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('Could not find root element to mount to');
 
