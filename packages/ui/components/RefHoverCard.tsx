@@ -1193,8 +1193,11 @@ export function useRefHoverCards(
   );
 
   useLayoutEffect(() => {
-    if (!card) setPos(null);
-    else reposition();
+    if (!card) {
+      setPos(null);
+      // A release lost while the card was open (the window lost focus first) must not shrink the next card.
+      setPressing(false);
+    } else reposition();
   }, [card?.anchor, card?.href, card?.result, card?.pinned, pressing, reposition]);
 
   useEffect(() => {
@@ -1204,11 +1207,15 @@ export function useRefHoverCards(
     const end = () => {
       timer = window.setTimeout(() => setPressing(false), 0);
     };
+    // A window that loses focus mid-press (Cmd-Tab) may never see its release.
+    const lost = () => setPressing(false);
     window.addEventListener('pointerup', end, true);
     window.addEventListener('pointercancel', end, true);
+    window.addEventListener('blur', lost);
     return () => {
       window.removeEventListener('pointerup', end, true);
       window.removeEventListener('pointercancel', end, true);
+      window.removeEventListener('blur', lost);
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [pressing]);
