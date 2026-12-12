@@ -121,7 +121,9 @@ function cliEnv(options: StartOptions, readyFile: string): Record<string, string
   if (options.config) writeFileSync(join(root, "data", "config.json"), JSON.stringify(options.config));
   const env: Record<string, string | undefined> = {
     ...process.env,
-    PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
+    // No agent CLI from the runner's PATH (codex, pi, opencode, qwen): beside
+    // the bridge, Ask AI's separate providers are exactly the bundled Claude SDK.
+    PATH: `${join(root, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin`,
     PLANNOTATOR_DATA_DIR: join(root, "data"),
     PLANNOTATOR_CWD: options.cwd ?? root,
     PLANNOTATOR_READY_FILE: readyFile,
@@ -188,6 +190,13 @@ function throughServe(port: number, path: string, init: { method?: string; login
 
 const local = (port: number, path: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${port}${path}`, init);
 const providerIds = async (response: Response) => ((await response.json()) as Json).providers.map((p: Json) => p.id) as string[];
+/** Ask AI's choice: the default provider and every provider offered, in order. */
+const askChoice = async (response: Response) => {
+  const body = (await response.json()) as Json;
+  return { defaultProvider: body.defaultProvider, providers: body.providers.map((p: Json) => p.id) as string[] };
+};
+/** This machine and the owner's tab with a bridge: the session first and the default, then the separate providers. */
+const OWNER_CHOICE = { defaultProvider: "session-bridge", providers: ["session-bridge", "claude-agent-sdk"] };
 const ownerPage = (port: number) => ({ Origin: `https://${MAGIC}:${port}`, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" });
 const SESSION_BODY = JSON.stringify({ providerId: "session-bridge", context: { mode: "annotate", annotate: { content: "# Notes", filePath: "notes.md" } } });
 
@@ -215,9 +224,9 @@ describe("--tailscale with a host's bridge: Ask this session for this machine an
     expect(ready.tailnet).toEqual({ ask: true });
     expect(mappings()[String(port)]).toBe(`http://127.0.0.1:${port}`);
 
-    // This machine and the owner's tab: the bridge is the Ask AI provider.
-    expect(await providerIds(await local(port, "/api/ai/capabilities"))).toEqual(["session-bridge"]);
-    expect(await providerIds(await throughServe(port, "/api/ai/capabilities"))).toEqual(["session-bridge"]);
+    // This machine and the owner's tab: the bridge is the default Ask AI provider, the separate ones follow it.
+    expect(await askChoice(await local(port, "/api/ai/capabilities"))).toEqual(OWNER_CHOICE);
+    expect(await askChoice(await throughServe(port, "/api/ai/capabilities"))).toEqual(OWNER_CHOICE);
 
     // Everyone else through serve (another account, a tagged device): the refusal, a page for the browser, JSON for the API.
     for (const login of [OTHER, null]) {
@@ -306,8 +315,8 @@ describe("--tailscale with a host's bridge: Ask this session for this machine an
     writeFileSync(join(repo, "a.txt"), "two\n");
     const { port, ready } = await start(["--tailscale"], { argv: ["review", "--no-git-remote-check"], cwd: repo });
     expect(ready.tailnet).toEqual({ ask: true });
-    expect(await providerIds(await local(port, "/api/ai/capabilities"))).toEqual(["session-bridge"]);
-    expect(await providerIds(await throughServe(port, "/api/ai/capabilities"))).toEqual(["session-bridge"]);
+    expect(await askChoice(await local(port, "/api/ai/capabilities"))).toEqual(OWNER_CHOICE);
+    expect(await askChoice(await throughServe(port, "/api/ai/capabilities"))).toEqual(OWNER_CHOICE);
     expect(await refusedJson(await throughServe(port, "/api/ai/capabilities", { login: OTHER }))).toEqual([403, "tailnet_identity_refused"]);
     const bearer = { Authorization: `Bearer ${TOKEN}` };
     expect((await throughServe(port, "/api/host/status", { headers: bearer })).status).toBe(404);
@@ -331,7 +340,7 @@ describe("--tailscale with a host's bridge: Ask this session for this machine an
     try {
       const { port, ready } = await start(["--tailscale"], { mode: "tagged" });
       expect(ready.tailnet).toEqual({ ask: true });
-      expect(await providerIds(await throughServe(port, "/api/ai/capabilities"))).toEqual(["session-bridge"]);
+      expect(await askChoice(await throughServe(port, "/api/ai/capabilities"))).toEqual(OWNER_CHOICE);
       const created = await throughServe(port, "/api/ai/session", { method: "POST", headers: ownerPage(port), body: SESSION_BODY });
       expect(created.status).toBe(200);
       for (const login of [OTHER, null]) {
@@ -348,7 +357,7 @@ describe("--tailscale with a host's bridge: Ask this session for this machine an
     try {
       const { port, ready } = await start(["--tailscale"]);
       expect(ready.tailnet).toEqual({ ask: true });
-      expect(await providerIds(await throughServe(port, "/api/ai/capabilities"))).toEqual(["session-bridge"]);
+      expect(await askChoice(await throughServe(port, "/api/ai/capabilities"))).toEqual(OWNER_CHOICE);
       expect(await refusedJson(await throughServe(port, "/api/ai/capabilities", { login: OTHER }))).toEqual([403, "tailnet_identity_refused"]);
       const proc = running!.proc;
       running = null;
@@ -381,9 +390,9 @@ describe("nothing changes without --tailscale or without a bridge", () => {
     expect(ready.url).toBe(`http://localhost:${port}`);
     expect(existsSync(join(root, "calls.txt"))).toBe(false);
     const lan = { "X-Forwarded-For": "192.168.1.5" };
-    const plain = await providerIds(await local(port, "/api/ai/capabilities"));
-    expect(plain).toEqual(["session-bridge"]);
-    expect(await providerIds(await local(port, "/api/ai/capabilities", { headers: lan }))).toEqual(plain);
+    const plain = await askChoice(await local(port, "/api/ai/capabilities"));
+    expect(plain).toEqual(OWNER_CHOICE);
+    expect(await askChoice(await local(port, "/api/ai/capabilities", { headers: lan }))).toEqual(plain);
     const bearer = { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" };
     expect((await local(port, "/api/host/status", { headers: bearer })).status).toBe(200);
     expect((await local(port, "/api/host/status", { headers: { ...bearer, ...lan } })).status).toBe(200);

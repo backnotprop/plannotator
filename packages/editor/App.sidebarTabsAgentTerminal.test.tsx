@@ -209,7 +209,7 @@ describe.if(hasDom)("sidebar tabs beside the Agent TUI", () => {
   test("docked left: the rail stays, at the terminal's edge, and the document keeps its inset", async () => {
     await mount();
     expect(rail()!.style.left).toBe("");
-    expect(documentArea()?.className).toContain("lg:pl-[30px]");
+    expect(documentArea()?.className).toContain("pl-[30px]");
 
     await openTerminal();
 
@@ -221,7 +221,7 @@ describe.if(hasDom)("sidebar tabs beside the Agent TUI", () => {
     const handle = terminalResizeHandle();
     expect(handle).not.toBeNull();
     expect(zIndexOf(rail())).toBeGreaterThan(zIndexOf(handle));
-    expect(documentArea()?.className).toContain("lg:pl-[30px]");
+    expect(documentArea()?.className).toContain("pl-[30px]");
 
     // The rail's own toggle closes the terminal again.
     await act(async () => agentTab()!.click());
@@ -236,7 +236,7 @@ describe.if(hasDom)("sidebar tabs beside the Agent TUI", () => {
 
     expect(rail()).not.toBeNull();
     expect(rail()!.style.left).toBe("");
-    expect(documentArea()?.className).toContain("lg:pl-[30px]");
+    expect(documentArea()?.className).toContain("pl-[30px]");
   });
 
   test("an open sidebar replaces the rail and the document drops the inset", async () => {
@@ -248,6 +248,6 @@ describe.if(hasDom)("sidebar tabs beside the Agent TUI", () => {
     await settle();
 
     expect(rail()).toBeNull();
-    expect(documentArea()?.className).not.toContain("lg:pl-[30px]");
+    expect(documentArea()?.className).not.toContain("pl-[30px]");
   });
 });

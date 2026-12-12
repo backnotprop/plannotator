@@ -76,6 +76,7 @@ import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, is
 import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK_CLOSE, INBOX_DECISION_ASK_OPEN } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "@plannotator/core/inbox-cloud";
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
@@ -354,7 +355,9 @@ export function codexQueueMessage(command: InboxReplyCommand): string {
   const body = tail ? whole.slice(0, at) : whole;
   const note = `\n\n[Cut here: the rest is in the Inbox. read_thread with message_id ${command.id} shows it whole.]${tail}`;
   const overhead = Buffer.byteLength(codexWakeText({ ...command, body: note }));
-  const room = Math.max(0, INBOX_CODEX_MESSAGE_MAX_BYTES - overhead - 16);
+  // The person's assistant's passed-on words: cut, then their fence closed before the note (core inbox-assistant-fence.ts).
+  const fenced = hasAssistantRelayFence(body);
+  const room = Math.max(0, INBOX_CODEX_MESSAGE_MAX_BYTES - overhead - 16 - (fenced ? ASSISTANT_RELAY_FENCE_END_ROOM : 0));
   // Cut on a character, never inside one.
   const bytes = Buffer.from(body);
   let cut = body;
@@ -363,7 +366,7 @@ export function codexQueueMessage(command: InboxReplyCommand): string {
     while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
     cut = bytes.subarray(0, end).toString("utf8");
   }
-  return codexWakeText({ ...command, body: `${cut}${note}` });
+  return codexWakeText({ ...command, body: `${fenced ? closeAssistantRelayFence(cut) : cut}${note}` });
 }
 
 export function createInboxCodexWake(options: {

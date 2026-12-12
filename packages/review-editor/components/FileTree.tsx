@@ -283,12 +283,28 @@ export const FileTree: React.FC<FileTreeProps> = ({
   }, [statusBlocks, kindBlocks]);
   const tree = useMemo(() => (blocks ? blocks.flatMap((block) => block.tree) : buildFileTree(files, visiblePaths)), [files, blocks, visiblePaths]);
   const plainTree = useMemo(() => (blocks ? [] : tree), [blocks, tree]);
+  // A path that is both a file and a folder in the change (pkg/config deleted,
+  // pkg/config/schema.ts added) gets the folder row, so the tree has no row for
+  // the same-path file. The PR page draws it after the tree (PullChangesTree):
+  // do the same here, so the local review keeps the file and j/k reaches it.
+  const extraFiles = useMemo(() => {
+    const placed = new Set(getVisualFileOrder(tree));
+    return files.flatMap((file, index) =>
+      placed.has(index) || (visiblePaths && !visiblePaths.has(file.path)) ? [] : [{ file, index }],
+    );
+  }, [files, tree, visiblePaths]);
 
   const getSectionEntry = useMemo(() => {
     if (!sinceBaseSections) return undefined;
     return (filePath: string) => sinceBaseSections.files[filePath];
   }, [sinceBaseSections]);
-  const visualOrder = useMemo(() => getVisualFileOrder(tree), [tree]);
+  // The tree's order, then the same-path files it had no row for: j/k and
+  // Home/End match the rows the panel draws.
+  const visualOrder = useMemo(() => {
+    const order = getVisualFileOrder(tree);
+    if (extraFiles.length === 0) return order;
+    return [...order, ...extraFiles.map(({ index }) => index)];
+  }, [tree, extraFiles]);
 
   // Keyboard navigation: j/k or arrow keys
   const handleKeyDown = useCallback(
@@ -653,6 +669,7 @@ export const FileTree: React.FC<FileTreeProps> = ({
             handleRef={changesTreeRef}
             grouping={blocks ? effectiveGroupBy : 'none'}
             tree={plainTree}
+            extraFiles={extraFiles}
             groups={blocks}
             initiallyFoldedGroups={INITIALLY_FOLDED}
             activePath={treeActivePath}

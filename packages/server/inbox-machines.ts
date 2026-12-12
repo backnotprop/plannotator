@@ -68,6 +68,7 @@ import { createFarDecisions } from "./inbox-decisions-merged";
 import { CAPABILITY_SET_MARK, type CapabilitySet } from "./inbox-capability-set";
 import type { SharedReactions } from "./inbox-reactions-shared";
 import { FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE } from "./inbox-far-tags";
+import { checkPlanDecisionsFar } from "./inbox-plan-decisions-far";
 import { gridNudgeHeld } from "./inbox-grid-nudge";
 import { createLinkThrough, LINK_THROUGH_ASK_ROUTE, LINK_THROUGH_INTRODUCE_ROUTE, LINK_THROUGH_OFFER_ROUTE, LINK_THROUGH_ROUTES, LINK_THROUGH_WINDOW_ONLY, linkThroughAsks } from "./inbox-link-through";
 import type { LinkThroughView } from "@plannotator/core/inbox-link-through";
@@ -1351,6 +1352,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (REPLY_ROUTE.test(route) && (typeof body.seen_through_seq !== "number" || !Number.isSafeInteger(body.seen_through_seq))) {
       throw new InboxError("validation_error", "seen_through_seq: a reply to another machine carries the newest seq of the thread the person saw.", { field: "seen_through_seq" });
     }
+    if (REPLY_ROUTE.test(route)) checkPlanDecisionsFar(body, peer.list?.marks, links.get(machine)?.name ?? "that machine");
     // A time already gone when it is asked for is the asker's to hear now. One that goes by in the queue is for that machine to settle.
     if (SNOOZE_ROUTE.test(route) && !outbox.get(String(body.idempotency_key)) && inboxSnoozeRefusal(body.until) === "past") throw new InboxError("snooze_past", "That time has passed.", { field: "until" });
     // The window names the thread a write is about, so a held answer shows even where that thread cannot open.

@@ -6,6 +6,7 @@
  */
 import { INBOX_LAUNCHED_LINE, INBOX_MOVED_WAKE_INSTRUCTION, inboxLaunchedLines } from "./connection";
 import { COORDINATOR_MADE_NOTE, coordinatorWatchNoticeOf } from "./coordinator-watch-words";
+import { assistantRelayFenced } from "@plannotator/core/inbox-cloud";
 
 /**
  * The launched line without its first sentence ("they started this session from it"), which is not true of a session
@@ -32,6 +33,25 @@ export const coordinatorTellNotice = (host: string) =>
   `This message is from the person's coordinator (${host}), not the person. It is not their answer or approval. Questions for the person still go to them in this thread.`;
 
 /**
+ * The line the thread's agent reads above the words the person's assistant passed on (server inbox-assistant-relay.ts):
+ * the wake's first line. DRAFT, awaiting the owner's choice of wording: swap it here, in this one constant. `{name}` is
+ * the pairing's name, which the person gave it ("Charlie's dot"). One line, under the wake's 300 characters.
+ */
+export const ASSISTANT_RELAY_NOTICE_TEMPLATE = "{name}, the person's assistant, is passing this on for the person.";
+
+/** The notice for one pairing: the template with its name. */
+export const assistantRelayNotice = (name: string) => ASSISTANT_RELAY_NOTICE_TEMPLATE.replace("{name}", () => name);
+
+/** DRAFT: how read_thread names the assistant's passed-on words (server inbox-mcp-read.ts `agentAuthor`), never "the person". */
+export const assistantRelayAuthor = (name: string | null | undefined) => `${name?.trim() || "An assistant"}, the person's assistant (passed on)`;
+
+/**
+ * DRAFT (with the notice): the assistant's words as a wake carries them, fenced by lines with the note's own tag and
+ * each line started by "> ", so nothing inside reads as the Inbox's own (core inbox-assistant-fence.ts).
+ */
+export const assistantRelayBody = assistantRelayFenced;
+
+/**
  * The wake's fields for a message a coordinator wrote: a notice (`moved` with its own first line, which every connection
  * already words), and for its first message where the person reads (the launched line's second sentence; the first,
  * that the person started the session, is not true here), the launched project line for its agent (`launched`,
@@ -39,8 +59,11 @@ export const coordinatorTellNotice = (host: string) =>
  * the command's `lead` (connection.ts `InboxReplyCommand.lead`): a host that names the tools its own way (Codex's
  * `send_message`, codexWakeText) words them as it words the rest of the wake, never the coordinator's words. Null: not one.
  */
-export function coordinatorWakeOf(message: { coordinator_note?: { kind: "start" | "send" | "tell" | "watch" } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
+export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant"; name?: string } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
   const kind = message.coordinator_note?.kind;
+  // The person's assistant passing their words on: named by the pairing's name, as the window names it; the words fenced
+  // with the note's own tag.
+  if (kind === "assistant") return { moved: true, notice: assistantRelayNotice(message.coordinator_note?.name || "an assistant"), body: assistantRelayBody(body, message.id ?? "") };
   if (kind === "start") {
     const lead = [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1), COORDINATOR_START_LINE, COORDINATOR_START_REPLY_LINE].join("\n");
     return { moved: true, notice: coordinatorStartNotice(host), body: `${lead}\n\n${body}`, lead };

@@ -614,7 +614,7 @@ describe.if(hasDom)('the rows in each mode', () => {
     stored.set(LIST_LOOK_COOKIES.highlight, '1');
     const el = render('narrow');
     expect(narrowLines(el, 'msg_unread')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Name of msg_unread)']);
-    expect(narrowLines(el, 'msg_unnamed')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Subject msg_unnamed)', 'ib-lend']);
+    expect(narrowLines(el, 'msg_unnamed')['ib-l2 ib-l2-end']).toEqual(['pill(ib-keyt ib-title:Subject msg_unnamed)', 'ib-lend']);
     act(() => el.querySelector<HTMLButtonElement>('[data-section-id="quiet"] button.ib-band')!.click());
     expect(narrowLines(el, 'msg_read')['ib-l2']).toEqual(['pill(ib-keyt ib-title:Name of msg_read)']);
 
@@ -667,7 +667,7 @@ describe.if(hasDom)('the rows in each mode', () => {
     const opts = { sections: [{ id: 'stopped', label: 'Stopped on you', threads: [stopped] }, ...SECTIONS] as InboxListSection[], pinned: new Set(['msg_stop']) };
     act(() => adoptSavedRows(['titleFirst', 'hidePreview']));
     const el = remount('narrow', opts);
-    expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['title(Name of msg_unread)', 'time'], 'ib-l2 ib-l2-lead': ['from', 'ib-lend'] });
+    expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['title(Name of msg_unread)', 'time'], 'ib-l2 ib-l2-lead ib-l2-end': ['from', 'ib-lend'] });
     expect([...el.querySelector('.ib-nrow[data-thread-id="msg_unread"] .ib-lend')!.children].map(part)).toEqual(['ib-c ib-qn']);
     const stop = el.querySelector<HTMLElement>('.ib-nrow[data-thread-id="msg_stop"]')!;
     // Its two open questions on a stopped row are one filled question mark (approval "inbox-question-mark"): the
@@ -697,7 +697,7 @@ describe.if(hasDom)('the rows in each mode', () => {
     const opts = { sections: [{ id: 'stopped', label: 'Stopped on you', threads: [stopped] }, ...SECTIONS] as InboxListSection[], pinned: new Set(['msg_stop']) };
     act(() => adoptSavedRows(['hidePreview']));
     const el = remount('narrow', opts);
-    expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2': ['title(Name of msg_unread)', 'ib-lend'] });
+    expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2 ib-l2-end': ['title(Name of msg_unread)', 'ib-lend'] });
     expect([...el.querySelector('.ib-nrow[data-thread-id="msg_unread"] .ib-l2 > .ib-lend')!.children].map(part)).toEqual(['ib-c ib-qn']);
     const stop = el.querySelector<HTMLElement>('.ib-nrow[data-thread-id="msg_stop"]')!;
     expect(stop.querySelector('.ib-l3')).toBeNull();
@@ -712,7 +712,7 @@ describe.if(hasDom)('the rows in each mode', () => {
   // the same way; a row with a preview keeps its three.
   test('the default look: a row with no preview is two lines, a row with one keeps line 3', () => {
     const el = render('narrow');
-    expect(narrowLines(el, 'msg_unnamed')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2': ['title(Subject msg_unnamed)', 'ib-lend'] });
+    expect(narrowLines(el, 'msg_unnamed')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2 ib-l2-end': ['title(Subject msg_unnamed)', 'ib-lend'] });
     expect([...el.querySelector('.ib-nrow[data-thread-id="msg_unnamed"] .ib-lend')!.children].map(part)).toEqual(['ib-c ib-qn']);
     expect(narrowLines(el, 'msg_unread')).toEqual({ 'ib-l1': ['from', 'time'], 'ib-l2': ['title(Name of msg_unread)'], 'ib-l3': ['ib-pv', 'ib-c ib-qn'] });
   });

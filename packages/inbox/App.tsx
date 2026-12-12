@@ -13,7 +13,7 @@
 import { pullReviewLinks, threadPullsBus } from './threadPulls/model';
 import { hiddenChangedElsewhere, useHiddenInList } from './pulls/useHiddenInList';
 import { markInboxPage } from './pageMarks';
-import { perfFirstList, perfListBack, perfStart, perfUntilNextFrame } from './perfMarks';
+import { perfFirstList, perfListBack, perfRecordHeard, perfUntilNextFrame } from './perfMarks';
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
@@ -24,6 +24,7 @@ import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
 import { useMachineViews } from './data/machineViews';
+import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
 import { putList, readListTaking, useListModel } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
@@ -42,6 +43,7 @@ import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
 import { decideAway, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
+import { takeBoardChanged } from './board/boardChanged';
 import { WarmWindowParts } from './lazyParts';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { TIP_DELAY_MS } from './components/Tip';
@@ -87,7 +89,7 @@ import { readListView, useListView, type ListSort } from './listView';
 import { useShowLight } from './showLight';
 import { useHeldRead } from './app/useHeldRead';
 import { ListFilterEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
-import { addOwnThreads, drawnSection, listGroups, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
+import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
 import { deliveriesReadList } from './rowDelivery';
 import { inboxAgentsWatched, setInboxAgents, inboxAgentsNow } from './agentsList';
 import {
@@ -113,7 +115,7 @@ import { UsagePeek } from './components/Usage';
 import { ActivityChart } from './components/ActivityChart';
 import { AccountsProvider, useAccounts } from './useAccounts';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
-import { SidebarShell } from './shell/SidebarShell';
+import { SidebarShell } from './shell/sidebar';
 import { InboxList } from './components/InboxList';
 import { useTidy } from './components/Tidy';
 import { openPaneUnsaved } from './components/AttachmentPane';
@@ -153,7 +155,7 @@ import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
 import { RoutineChangedLine, ScheduledRoute, useScheduledOn } from './scheduled/ScheduledPage';
 import { PlansRoute, usePlansOn } from './plans/PlansPage';
 import { GridRoute, useGridOn } from './grid/GridPage';
-import { useExperimentalSwitches } from './app/experimentalSwitches';
+import { isFirstRun, QuietPane, SuperDialogHost, useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
 import { SettingsPage } from './components/Settings';
 import { createStepsBus } from './steps/useThreadSteps';
@@ -261,6 +263,7 @@ import { GrillMeTip } from './components/GrillMeTip';
 import { ListViewIntro } from './components/ListViewIntro';
 import { RulesIntro } from './components/RulesIntro';
 import { useRoutinesReveal } from './components/useRoutinesReveal';
+import { useGridNoticeReveal } from './grid/GridNotice';
 import { revealFeatureSave } from './revealSaves';
 import { PersonalAgentsIntro, usePersonalAgentsBanner } from './components/PersonalAgentsIntro';
 import { usePriorityReveal } from './components/usePriorityReveal';
@@ -1418,13 +1421,13 @@ function Inbox() {
      * once, the records still waiting their pause too (a run of saves that just ended: its reads were held already).
      */
     /** When the last record was heard (debug log on only, perfMarks.ts), for pn:record-refresh. */
-    let heard: ReturnType<typeof perfStart> = null;
+    let heard: ReturnType<typeof perfRecordHeard> = null;
     const readAfterRecord = (event: InboxEvent | null, how: { own?: string; now?: boolean; applied?: boolean; files?: boolean } = {}) => {
       // Every answer this window's saves brought back so far is covered by the read about to start (ownSaves.ts).
       if (how.now) ownSaves.readsStarted();
       if (how.own) noteOwnRecord(batch, how.own);
       else noteRecord(batch, event, how.applied, how.files);
-      heard = perfStart();
+      heard = perfRecordHeard();
       pause.ask(how.now === true);
     };
     /** One read for the records of a pause (data/apply/recordPause.ts); a look of this window joins it. */
@@ -1923,20 +1926,8 @@ function Inbox() {
     if (route.page === 'settings') void loadUpdateDetails();
   }, [route.page, updateKey, loadUpdateDetails]);
 
-  // Settings' Archived count in its nav: read while Settings is open, again whenever the store moves.
-  const [archivedTotal, setArchivedTotal] = useState<number | null>(null);
-  const storeCursor = latest?.cursor ?? null;
-  useEffect(() => {
-    if (route.page !== 'settings') return;
-    let cancelled = false;
-    inboxApi
-      .archived({ limit: 1 })
-      .then((model) => !cancelled && setArchivedTotal(model.total))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [route.page, storeCursor]);
+  // Settings' Archived count in its nav: read while Settings is open, again when the store moves or a Delete changes the sizes.
+  const archivedTotal = useArchivedTotal(route.page === 'settings', latest?.cursor ?? null, store);
 
   // "← Inbox" returns to where the person was before Settings: the last hash that was not a Settings page,
   // so moving between sections never changes where Back goes (Workspaces' BackLink).
@@ -3514,13 +3505,12 @@ function Inbox() {
     };
   }, [whatsNewVersion, whatsNewRetry]);
 
-  const { toggleTool, toggleCookieHost, toggleBoard, toggleBro, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
+  const { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
   const scheduledOn = useScheduledOn(settings, settingsReadFailed);
   const plansOn = usePlansOn(settings, showToast);
   const gridOn = useGridOn(settings, refreshList);
-  useExperimentalSwitches(settings);
-
+  const { quietOpen } = useExperimentalSwitches(settings); // A super thread's quiet entry open in the pane (super/QuietPane.tsx).
   const projects = latest?.projects ?? [];
   /**
    * This Inbox's own projects, not a linked machine's: Settings → Activity reads its own store, and the Board's cards
@@ -3558,7 +3548,7 @@ function Inbox() {
   const staleNotice = stalePage.inbox && !restarting ? (
     <StalePageNotice version={stalePage.inbox} busy={pageReload.reloading} onReload={() => void pageReload.reload()} onDismiss={stalePage.dismiss} />
   ) : null;
-  const firstRun = latest !== null && projects.length === 0;
+  const firstRun = isFirstRun(latest);
 
   // The one-time "Choose how your list looks" dialog (listIntro.ts): after this load's sound and agent-note dialogs are
   // decided, never on a load that showed either or the tour, only with five threads or more and only once the Inbox page (the list, a
@@ -3749,10 +3739,10 @@ function Inbox() {
     on: settings?.board?.on === true,
     onBoardOn: () => setSettings((current) => (current ? { ...current, board: { on: true } } : current)),
   });
-  // The Bro mode offer (approval "bro-mode"), registered with the line (approval "inbox-one-time-dialogs"; reveal.ts
-  // `useLineReveal`): the queue gives it to heavy use only, never on day 0 or 1. Its moment: back on the list from a
-  // thread whose last agent message has 150 words or more, after 20 s or more on it (`broRevealLeaveCounts`). The claim
-  // only stamps it; BroIntro offers it.
+  // The Bro mode offer (approval "bro-mode"): unreachable since the writing style replaced Bro mode (`BRO_OFFER_SHOWN`
+  // turns its entry off in the queue, so `lineLatch.next` is never 'bro' and a claim shows nothing). Kept as it was: its moment
+  // was back on the list from a thread whose last agent message has 150 words or more, after 20 s or more on it
+  // (`broRevealLeaveCounts`); the claim only stamped it; BroIntro offered it.
   const broReveal = useLineReveal({
     id: 'bro',
     due: lineLatch?.next === 'bro',
@@ -3761,7 +3751,7 @@ function Inbox() {
     idle: pageIdle,
     idleCounts: broRevealIdleCounts,
     mayClaim: () => true,
-    holds: () => settingsRef.current?.bro?.on !== true,
+    holds: () => true,
   });
   // The grill-me tip (shared/inbox/grill-me-tip.ts), beside the line (settings `reveal.aside`; reveals.ts `lastResort`:
   // only when the line has nothing else, so it moves no one): the Inbox gives it to someone who answered 3 question
@@ -3790,6 +3780,9 @@ function Inbox() {
   const openCapabilities = () => void (window.location.hash = '#settings/capabilities');
   // The Routines intro (components/useRoutinesReveal.tsx): three good days of sends, the line's gap from any other dialog.
   const { reveal: routinesReveal, dialog: routinesDialog } = useRoutinesReveal({ due: lineLatch?.next === 'routines', revealAt, idle: pageIdle, listLoaded: lineLatch !== null, firstRun, phone, settings: () => settingsRef.current, setSettings, showToast, dismissToast, refreshSettings, openSettings: openCapabilities });
+  const { reveal: workDecisionsReveal, dialog: workDecisionsDialog } = useWorkDecisionsIntro({ latch: lineLatch, revealAt, firstRun, phone, settings: () => settingsRef.current, turnOn: (close) => turnOnFromReveal('thread_pane', close) });
+  // Grid's removal notice (grid/GridNotice.tsx; held back while reveals.ts `GRID_REMOVAL_NOTICE_ON` is false): Grid on here.
+  const { reveal: gridNoticeReveal, dialog: gridNoticeDialog } = useGridNoticeReveal({ due: lineLatch?.next === 'grid_notice', revealAt, idle: pageIdle, listLoaded: lineLatch !== null, firstRun, phone, gridOn: () => settingsRef.current?.experimental?.grid?.on === true, openFeedback: () => setFeedbackOpen('message') });
   // Personal agents (core/inbox-personal-agents.ts): the Inbox names it only while none is connected. Its banner is
   // loaded before the claim, so the dialog opens with it or, offline, without it, and never changes while open.
   const personalAgentsDue = lineLatch?.next === 'personal_agents';
@@ -3864,7 +3857,7 @@ function Inbox() {
   // The "Star the repo" ask (approval "star-ask"): beside the line, never in its order (settings `reveal.aside`), at the
   // same calm moment (a thread read and left, 60 s into the page) while no other reveal is showing or claiming; its
   // claim runs the already-starred check, then the corner card shows.
-  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed');
+  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed');
   const starReveal = useStarReveal({
     due: lineLatch?.aside.includes('star') === true,
     listLoaded: lineLatch !== null,
@@ -3912,19 +3905,14 @@ function Inbox() {
     (!voiceIntro.wanted || voiceIntro.decided || !voiceMoment) &&
     voiceIntro.stage !== 'open' &&
     voiceIntro.stage !== 'claimed' &&
-    snoozeIntro.stage !== 'open' &&
-    snoozeIntro.stage !== 'claimed' &&
-    boardReveal.stage !== 'open' &&
-    boardReveal.stage !== 'claimed' &&
-    broReveal.stage !== 'open' &&
-    broReveal.stage !== 'claimed' &&
-    agentRulesReveal.stage !== 'open' &&
-    agentRulesReveal.stage !== 'claimed' &&
+    snoozeIntro.stage !== 'open' && snoozeIntro.stage !== 'claimed' &&
+    boardReveal.stage !== 'open' && boardReveal.stage !== 'claimed' &&
+    broReveal.stage !== 'open' && broReveal.stage !== 'claimed' &&
+    agentRulesReveal.stage !== 'open' && agentRulesReveal.stage !== 'claimed' &&
     routinesReveal.stage !== 'open' && routinesReveal.stage !== 'claimed' &&
-    personalAgentsReveal.stage !== 'open' &&
-    personalAgentsReveal.stage !== 'claimed' &&
-    priorityReveal.stage !== 'open' &&
-    priorityReveal.stage !== 'claimed' &&
+    gridNoticeReveal.stage !== 'open' && gridNoticeReveal.stage !== 'claimed' &&
+    personalAgentsReveal.stage !== 'open' && personalAgentsReveal.stage !== 'claimed' &&
+    priorityReveal.stage !== 'open' && priorityReveal.stage !== 'claimed' &&
     grillMeTipReveal.stage !== 'open' &&
     grillMeTipReveal.stage !== 'claimed' &&
     starReveal.stage !== 'open' &&
@@ -3939,12 +3927,12 @@ function Inbox() {
   const rowsPageOpen = route.page === 'settings' && route.section === 'rows';
   const rowsPagePreview = useMemo(() => {
     if (!rowsPageOpen || !shown) return undefined;
-    const rows = shown.flatMap((section) => (section.id === 'snoozed' ? [] : section.threads.map((row) => ({ row, drawn: section.id }))));
+    const rows = shown.flatMap((section) => (foldedBand(section.id) ? [] : section.threads.map((row) => ({ row, drawn: section.id }))));
     return { rows: rows.sort((a, b) => b.row.last_at.localeCompare(a.row.last_at)).slice(0, 6), projectNames, awayMachines: machines.away };
   }, [rowsPageOpen, shown, projectNames, machines.away]);
   const listIntroGroups: ListIntroGroup[] =
     listIntro === 'open' && shown
-      ? filterList(shown).flatMap((section) => (section.id !== 'snoozed' && section.threads.length > 0 ? [{ id: section.id, label: section.label, count: section.threads.length, rows: section.threads.slice(0, 12) }] : []))
+      ? filterList(shown).flatMap((section) => (!foldedBand(section.id) && section.threads.length > 0 ? [{ id: section.id, label: section.label, count: section.threads.length, rows: section.threads.slice(0, 12) }] : []))
       : [];
   // Tidy (2026-10-28): the list header's and the Board's ⋮ menu, each reading who it would ask in its scope.
   // Its plan goes stale with every list read: one that moved the latest list but kept the list drawn (a row held
@@ -4368,7 +4356,7 @@ function Inbox() {
   const reviewWelcome = useReviewWelcome({ ...offerMoment, due: lineLatch?.next === 'review_welcome', clear: reviewWelcomeClear(route, { search: searchOpen, compose: compose !== null }) && updateDialog === null && !restarting, on: reviewOnly });
   const offerLinesFree = linesFree && ![codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'open' || stage === 'claimed');
   // One of the line's dialogs is claimed or open now: the load arms nothing else meanwhile (`lineLatch`).
-  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
+  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, listViewReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some(
     (stage) => stage === 'claimed' || stage === 'open',
   );
   useEffect(() => setLineStagesBusy(stagesBusy), [stagesBusy]);
@@ -4776,7 +4764,7 @@ function Inbox() {
               firstRun
               soundOn={sound.settings.enabled}
               movedFrom={null}
-              onTurnOn={() => void notifications.turnOn()}
+              onTurnOn={notifications.turnOn}
               onNotNow={() => setTourAskHidden(true)}
               // The last step: Settings → General, where notifications are, and the tour counts as finished.
               onSettings={() => endTour('finish', { page: 'settings', project: null, thread: null, section: 'general' })}
@@ -4800,7 +4788,7 @@ function Inbox() {
                 firstRun
                 soundOn={sound.settings.enabled}
                 movedFrom={settings?.notifications.allowed_origin ?? null}
-                onTurnOn={() => void notifications.turnOn()}
+                onTurnOn={notifications.turnOn}
                 onNotNow={notifications.notNow}
                 onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
               />
@@ -4925,7 +4913,6 @@ function Inbox() {
         onToggleBoard={(next) => void toggleBoard(next)}
         onToggleSteps={(next) => void toggleSteps(next)}
         onToggleScheduled={(next) => void toggleScheduled(next)}
-        onToggleBro={(next) => void toggleBro(next)}
         onToggleFloatDrafts={(next) => void toggleFloatDrafts(next)}
         onToggleMarkReadWarning={(next) => void toggleMarkReadWarning(next)}
         onToggleCodeReview={(next) => void toggleCodeReview(next)}
@@ -4946,7 +4933,7 @@ function Inbox() {
         onToggleTailscale={(next, replaceExposed) => void toggleTailscale(next, replaceExposed)}
         tailscaleBusy={tailscaleBusy}
         permission={notifications.permission}
-        onToggleNotifications={(next) => void notifications.setEnabled(next)}
+        onToggleNotifications={notifications.setEnabled}
         notifyReach={notifications.reach}
         onTestNotification={notifications.sendTest}
         onDeleteThread={deleteThread}
@@ -5106,16 +5093,8 @@ function Inbox() {
         onMove={moveCard}
         // A card that leaves the lanes from its right-click menu: the one toast, with Undo (`Z`).
         onToast={(next) => (next ? showToast(next) : dismissToast())}
-        onChanged={(changed) => {
-          if (changed) {
-            const card = boardCard(changed);
-            handleCard(card.id);
-            setCards((model) => (model ? { ...model, cards: [card, ...model.cards.filter((c) => c.id !== card.id)] } : model));
-          }
-          refreshBoard();
-          // A tag changed in the Tags dialog: the sidebar's merged list too.
-          if (!changed) void refreshList(false);
-        }}
+        // One card, or select mode's several: all in one update, then one read (board/boardChanged.ts).
+        onChanged={(changed) => takeBoardChanged(changed, { boardCard, handleCard, setCards, refreshBoard, refreshList })}
         onSeeDrops={seeDrops}
         tagsAcross={across}
         tidy={boardTidy}
@@ -5285,7 +5264,7 @@ function Inbox() {
           hideAway={hideAway}
           onHideAway={setHideAway}
           // A stacked thread covers the list, which keeps its own width (and scroll) under it.
-          narrow={(route.thread !== null || panelView) && !stack.thread}
+          narrow={(route.thread !== null || panelView || quietOpen) && !stack.thread}
           onHide={route.thread !== null && !stack.thread ? () => setThreadFull(true) : undefined}
           threadPanel={phone ? undefined : { on: threadPanelOn, onChange: setThreadPanelOn }}
           onCustomizeRows={() => go({ page: 'settings', project: null, thread: null, section: 'rows' })}
@@ -5308,7 +5287,7 @@ function Inbox() {
                   kind={notifications.ask}
                   soundOn={sound.settings.enabled}
                   movedFrom={settings?.notifications.allowed_origin ?? null}
-                  onTurnOn={() => void notifications.turnOn()}
+                  onTurnOn={notifications.turnOn}
                   onNotNow={notifications.notNow}
                   onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
                 />
@@ -5369,7 +5348,7 @@ function Inbox() {
             ) : filterTag ? (
               <div className="ib-empty-list" data-tag-empty="">
                 <b dir="auto">Nothing tagged {filterTag.name} yet</b>
-                Right-click a thread and choose Add tag.
+                {threadTagsHost?.unused ? 'Open a thread, then choose Add tag in its ⋯ menu.' : 'Right-click a thread and choose Add tag.'}
               </div>
             ) : projectAllArchived(filterProject) ? (
               <div className="ib-empty-list" data-project-archived="">
@@ -5381,11 +5360,11 @@ function Inbox() {
           }
         />
         )}
-        {panelView && !route.thread && (
+        {(panelView || quietOpen) && !route.thread && (quietOpen ? <QuietPane /> : (
           <div className="ib-pane ib-pempty" data-thread-panel-empty="">
             <EmptyThreadPanel onOpen={(thread_id) => openRow({ thread_id })} />
           </div>
-        )}
+        ))}
         <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
             route, routeRef, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
             phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
@@ -5747,7 +5726,8 @@ function Inbox() {
           }}
         />
       )}
-      {routinesDialog}
+      {routinesDialog}{workDecisionsDialog}<SuperDialogHost />
+      {gridNoticeDialog}
       {personalAgentsReveal.stage === 'open' && (
         <PersonalAgentsIntro phone={phone} banner={personalAgentsBanner === true} close={personalAgentsReveal.close} />
       )}
@@ -5760,7 +5740,7 @@ function Inbox() {
             void inboxApi.revealNotNow('bro');
             broReveal.close();
           }}
-          onTurnOn={() => turnOnFromReveal('bro', broReveal.close)}
+          onTurnOn={broReveal.close /* Bro mode's switch is gone (the server refuses it): nothing to save. */}
         />
       )}
       {grillMeTipReveal.stage === 'open' && (
@@ -5857,7 +5837,7 @@ function Inbox() {
           line={notificationLine(settings.notifications.enabled, notifications.permission)}
           playing={sound.playing}
           onPlay={() => sound.preview()}
-          onTurnOnNotifications={() => void notifications.setEnabled(true)}
+          onTurnOnNotifications={() => notifications.setEnabled(true)}
           onKeep={() => setSoundDialog('shown')}
           onTurnOff={() => {
             setSoundDialog('shown');

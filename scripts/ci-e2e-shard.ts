@@ -23,7 +23,8 @@
  *   bun run scripts/ci-e2e-shard.ts smoke   # the PR smoke (browser-smoke.yml)
  *
  * `smoke` runs SMOKE_SPECS only, the Inbox's core paths, in one job of about
- * five minutes on every PR; the whole suite runs on main every two hours.
+ * five minutes (browser-smoke.yml); both it and the whole suite run in the
+ * heavy run (heavy.yml), on main every 3 hours and before a release.
  *
  * scripts/ci-e2e-shard.test.ts checks that the shards together are every spec,
  * each once, that the workflow's matrix runs every shard, and that the smoke

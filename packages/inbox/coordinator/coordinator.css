@@ -239,21 +239,34 @@
    `.ib-projrow`), the "+" shows in the count's place and the count gives way for the eye only (it stays in the
    entry's accessible name); here the count keeps its width while hidden, so the name never moves or re-truncates.
    With no count the row makes room as a project row does. Where nothing can hover, and on a phone, the "+" is always
-   shown after the count, its place kept. */
+   shown after the count, its place kept.
+   Each entry's "…" (CoordinatorNavMore.tsx) is a project row's ⋯ (inbox.css `.ib-pmore`) on the same rules, in the
+   count's place; the one entry that also carries the "+" (`data-plus`) has it before the "…", as a project row's "+"
+   sits before its ⋯. There the name keeps clear of that second place at rest too (`margin-right` on the name), so
+   with a count it never moves or re-truncates when both show; the warning icon gives way with the count. While its
+   menu is open (`data-menu`) the row stays as when pointed at, with a project row's open-menu fill. */
 .ib-co-plusrow { position: relative; }
-.pn-inbox .ib-pplus.ib-co-plus { right: 4px; }
-.ib-co-plusrow:hover .ib-co-plus, .ib-co-plusrow:has(:focus-visible) .ib-co-plus { opacity: 1; }
+.pn-inbox .ib-pplus.ib-co-plus, .pn-inbox .ib-pmore.ib-co-more { right: 4px; }
+.pn-inbox .ib-co-navrow[data-plus] .ib-pplus.ib-co-plus { right: 29px; }
+.ib-co-plusrow:is(:hover, :has(:focus-visible), [data-menu]) :is(.ib-co-plus, .ib-co-more) { opacity: 1; }
+.ib-co-navrow[data-menu] > .ib-co-nav:not(.ib-on) { background: var(--ib-side-menu); }
+.ib-co-navrow[data-menu] .ib-co-more { color: var(--foreground); }
 @media (hover: hover) and (min-width: 768px) {
-  .ib-co-plusrow:hover .ib-co-navn, .ib-co-plusrow:has(:focus-visible) .ib-co-navn { opacity: 0; }
-  .ib-co-plusrow:hover > .ib-co-nav:not(:has(.ib-co-navn)), .ib-co-plusrow:has(:focus-visible) > .ib-co-nav:not(:has(.ib-co-navn)) { padding-right: 32px; }
+  .ib-co-navrow[data-plus] .ib-co-navname { margin-right: 25px; }
+  .ib-co-plusrow:is(:hover, :has(:focus-visible), [data-menu]) .ib-co-navn, .ib-co-navrow[data-plus]:is(:hover, :has(:focus-visible), [data-menu]) .ib-co-navdown { opacity: 0; }
+  .ib-co-plusrow:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav:not(:has(.ib-co-navn)) { padding-right: 32px; }
+  .ib-co-navrow[data-plus]:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav:not(:has(.ib-co-navn)) { padding-right: 33px; }
 }
 @media (hover: none) {
-  .pn-inbox .ib-co-plusrow .ib-co-plus { opacity: 1; }
+  .pn-inbox .ib-co-plusrow :is(.ib-co-plus, .ib-co-more) { opacity: 1; }
   .ib-co-plusrow > .ib-co-nav { padding-right: 32px; }
+  .ib-co-navrow[data-plus] > .ib-co-nav { padding-right: 58px; }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox .ib-pplus.ib-co-plus { right: 0; opacity: 1; }
+  .pn-inbox .ib-pplus.ib-co-plus, .pn-inbox .ib-pmore.ib-co-more { right: 0; opacity: 1; }
+  .pn-inbox .ib-co-navrow[data-plus] .ib-pplus.ib-co-plus { right: 44px; }
   .ib-co-plusrow > .ib-co-nav { padding-right: 48px; }
+  .ib-co-navrow[data-plus] > .ib-co-nav { padding-right: 92px; }
 }
 
 /* A phone: the list behind a toggle above the messages. */

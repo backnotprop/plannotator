@@ -3,6 +3,7 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
 import { awayLine } from '../machines';
 import { OpenLiveReview } from '../components/ReviewAnchorLine';
+import { RoutedLine } from '../assistant/RoutedLine';
 
 export function ThreadMeta({ machine, cardChip, messages }: { machine: MachineView | null; cardChip: ReactNode; messages: readonly InboxMessageWire[] }) {
   const live = machine ? undefined : messages.find((m) => m.id === m.thread_id && m.review_live);
@@ -15,6 +16,7 @@ export function ThreadMeta({ machine, cardChip, messages }: { machine: MachineVi
       )}
       {cardChip ? <div className="ib-tmeta" data-thread-card-row="">{cardChip}</div> : null}
       {live?.review_live ? <OpenLiveReview threadId={live.thread_id} title={live.review_live.title} /> : null}
+      <RoutedLine messages={messages} />
     </>
   );
 }

@@ -71,6 +71,7 @@ import { warmFileListCache } from "@plannotator/shared/resolve-file";
 import { createEditorAnnotationHandler } from "./editor-annotations";
 import { createExternalAnnotationHandler } from "./external-annotations";
 import { isWSL } from "./browser";
+import { takePresentation } from "@plannotator/shared/presenter";
 import { agentToolHostForServer, createAIRuntime } from "./ai-runtime";
 import { handleHostControl, resolveHostControlToken, type HostControl } from "./host-control";
 import { countUnsentDraftComments } from "@plannotator/shared/host-control";
@@ -1017,12 +1018,20 @@ export async function startPlannotatorServer(
   const serverUrl = buildAdvertisedUrl(port);
   let stopPromise: Promise<void> | undefined;
   const stop = () => {
-    stopPromise ??= (async () => {
+    if (stopPromise) return stopPromise;
+    // Taken synchronously, before the port is released: a later server on the
+    // same URL must not have its presentation dismissed by this stop.
+    const presentation = takePresentation(serverUrl);
+    stopPromise = (async () => {
       try {
         closeAllFileBrowserWatchers();
         aiRuntime?.dispose();
       } finally {
-        await server.stop(true);
+        try {
+          await server.stop(true);
+        } finally {
+          await presentation?.dismiss();
+        }
       }
     })();
     return stopPromise;

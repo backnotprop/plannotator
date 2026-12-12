@@ -115,8 +115,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     // A sandboxed Inbox finds agents only on this PATH (packages/server/inbox.ts, launchOwnEnv), never on PATH above:
     // the fake claude, and the fake agy once installed.
     PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:${join(root, 'agy', 'bin')}:/usr/bin:/bin`,
-    // The testing switch: without it New message never offers Antigravity (packages/server/inbox-launch-antigravity.ts).
-    PLANNOTATOR_ANTIGRAVITY_LAUNCH: '1',
+    // No PLANNOTATOR_ANTIGRAVITY_LAUNCH: New message offers Antigravity by default once agy is on that PATH.
   };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);

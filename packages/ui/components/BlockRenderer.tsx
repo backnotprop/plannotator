@@ -85,7 +85,9 @@ const BlockRendererBody: React.FC<{
   questionPictureSize?: QuestionBlockProps['pictureSize'];
   /** Accept recommended, gentler (see `QuestionBlock` `acceptBehavior`). */
   questionAcceptBehavior?: QuestionBlockProps['acceptBehavior'];
-}> = ({ block, onOpenLinkedDoc, onOpenCodeFile, imageBaseDir, onImageClick, onToggleCheckbox, checkboxOverrides, orderedIndex, githubRepo, repoHost, headingAnchorId, onNavigateAnchor, question, questionTotal, questionAnswer, onAnswerQuestion, onSaveQuestionAnswer, saveQuestionAnswerLabel, renderQuestionFooter, questionDecisionRecording, questionDecisionScope, onToggleQuestionDecisionRecording, onOpenQuestionDecision, questionStatusTag, questionStatusLabel, renderQuestionBelowPrompt, renderQuestionAfterChoices, questionContractLines = false, questionPictureChoices, questionPictureBadge, onQuestionPictureZoom, questionPictureSize, questionAcceptBehavior }) => {
+  /** The one-tap question card (see `QuestionBlock` `compact`). */
+  questionCompact?: QuestionBlockProps['compact'];
+}> = ({ block, onOpenLinkedDoc, onOpenCodeFile, imageBaseDir, onImageClick, onToggleCheckbox, checkboxOverrides, orderedIndex, githubRepo, repoHost, headingAnchorId, onNavigateAnchor, question, questionTotal, questionAnswer, onAnswerQuestion, onSaveQuestionAnswer, saveQuestionAnswerLabel, renderQuestionFooter, questionDecisionRecording, questionDecisionScope, onToggleQuestionDecisionRecording, onOpenQuestionDecision, questionStatusTag, questionStatusLabel, renderQuestionBelowPrompt, renderQuestionAfterChoices, questionContractLines = false, questionPictureChoices, questionPictureBadge, onQuestionPictureZoom, questionPictureSize, questionAcceptBehavior, questionCompact }) => {
   const imageRows = React.useContext(ImageRowsContext);
   const sourceLike = React.useContext(SourceLikeInlineContext);
   switch (block.type) {
@@ -100,6 +102,7 @@ const BlockRendererBody: React.FC<{
         <Tag
           id={headingAnchorId}
           className={`${styles} [overflow-wrap:anywhere]`}
+          dir="auto"
           data-block-id={block.id}
           data-block-type="heading"
           {...sourceLineAttrs(block)}
@@ -160,7 +163,10 @@ const BlockRendererBody: React.FC<{
           data-rich-list-kind={block.ordered ? 'ol' : 'ul'}
           data-rich-list-index={orderedIndex ?? undefined}
           data-rich-list-checked={isCheckbox ? String(isChecked) : undefined}
-          style={{ marginLeft: `${indent}rem` }}
+          // The item's own direction (its first letter: Hebrew or Arabic reads right to left, marker on the right),
+          // so the indent is on the side it starts from.
+          dir="auto"
+          style={{ marginInlineStart: `${indent}rem` }}
           {...sourceLineAttrs(block)}
         >
           <ListItemBody
@@ -241,6 +247,7 @@ const BlockRendererBody: React.FC<{
               onZoomChoice={onQuestionPictureZoom}
               pictureSize={questionPictureSize}
               acceptBehavior={questionAcceptBehavior}
+              compact={questionCompact}
               onOpenLinkedDoc={onOpenLinkedDoc}
               onOpenCodeFile={onOpenCodeFile}
               imageBaseDir={imageBaseDir}
@@ -282,6 +289,8 @@ const BlockRendererBody: React.FC<{
     return (
       <p
         className={`relative mb-4 leading-relaxed text-foreground/90 text-[15px] [overflow-wrap:anywhere]${imageRow.className ? ` ${imageRow.className}` : ''}`}
+        // Each block takes its direction from its first letter (right to left for Hebrew or Arabic); English is unchanged.
+        dir="auto"
         data-image-row={imageRow['data-image-row']}
         // Only raw HTML the sanitizer drops (`<script>…</script>` after a heading): no gap, still a `<p>`.
         // In a view of the source (the rendered diff) it prints, as it did before.

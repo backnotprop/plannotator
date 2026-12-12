@@ -1,7 +1,7 @@
 /**
  * The Agent Client Protocol host shared by every agent the Inbox starts over ACP (JSON-RPC 2.0, one message per line,
- * over stdio): Mistral Vibe (inbox-launch-vibe.ts, `vibe-acp`) and Google Antigravity (inbox-launch-antigravity.ts,
- * `agy acp`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
+ * over stdio): Mistral Vibe (inbox-launch-vibe.ts, `vibe-acp`), Google Antigravity (inbox-launch-antigravity.ts,
+ * `agy acp`) and Meta's Muse Code (inbox-launch-muse.ts, `muse acp`). What differs between them (the program, its env, its MCP entry, its words, its approvals) is the agent's
  * `AcpAgentSpec`; the rest is here, once.
  *
  * Codex's pattern (inbox-launch-codex.ts): the Inbox owns the process. One process per launched session, in its
@@ -14,27 +14,33 @@
  * - Identity: the agent's MCP servers are not told which session they serve, so every `session/new` and
  *   `session/load` passes Plannotator's own Inbox MCP server (named as the person's `plannotator-inbox` entry) with
  *   the Inbox's id for the session (`session`, a UUID) in its env, while the agent's own id is the launch's
- *   `session_ref`. Whether the passed entry replaces the person's own is the agent's choice: Vibe runs it, the real
- *   agy was seen to ignore it and run the person's own entry instead. So a spec may also put the identity in the
- *   process's own env (`spawnEnv`'s `identity`, on every process: a resume's too), which MCP servers the agent starts
- *   from its own config inherit when it passes its env on.
+ *   `session_ref`. What the agent does with the passed entry is its own: Vibe runs it; the real agy (1.5.26) runs
+ *   both the person's own `plannotator-inbox` entry and the passed one (the second named `plannotator-inbox_<suffix>`).
+ *   So a spec may also put the identity in the process's own env (`spawnEnv`'s `identity`, on every process: a
+ *   resume's too), which MCP servers the agent starts from its own config inherit when it passes its env on.
  * - Turns: the wake's text goes in as `session/prompt`, which answers when the turn ends. One prompt at a time: a
  *   delivery during a turn waits for it to end before it counts as delivered, so a Stop, a hand-off or an exit
  *   meanwhile leaves the item waiting in the Inbox, never recorded as delivered and dropped.
  * - Stop: `session/cancel` while a turn runs (its open approvals answered cancelled, 5 s at most), `session/close`
  *   when the agent has it (`closeSession`), then stdin closes (SIGTERM after 5 s).
- * - Approvals come to the thread's permission card (the spec's `permissions`). Other agent requests (file and
- *   terminal access, which this client never offers) are refused.
+ * - Approvals come to the thread's permission card (the spec's `permissions`), but for the Inbox's own tools and a
+ *   launch with full permissions, allowed at once. Other agent requests (file and terminal access, which this client
+ *   never offers) are refused.
+ * - Full permissions: on when Settings → Agents' switch is (`startOf`). An agent with a flag for it gets the flag on
+ *   argv (start and resume); one that refuses the flag is started again without it and stays recorded full, so the
+ *   host answers its approvals `allow_once` itself, as for an agent with no such flag (Vibe).
  * - A turn that fails (an error answer to `session/prompt`, a refusal or a token limit) answers nothing through the
  *   Inbox, so the host posts the agent's own words as one note in the thread.
  */
 
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
 import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
+import { acpRememberCall } from "./inbox-launch-acp-call";
 import type { LaunchEnv } from "./inbox-launch-env";
-import { launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
@@ -90,6 +96,8 @@ export interface AcpTarget {
   readonly ref: string;
   readonly launchId: string;
   readonly exited: boolean;
+  /** New for each process, so for each `session/load`: an approval's key never meets an earlier process's. */
+  readonly nonce: string;
 }
 
 export interface AcpProcess extends AcpTarget {
@@ -136,8 +144,18 @@ export interface AcpAgentSpec {
   shellNames: readonly string[];
   /** The program's absolute path on `env`'s PATH (never in `folder`), or null. */
   find(platform: NodeJS.Platform, env: Readonly<Record<string, string | undefined>>, folder?: string, which?: (command: string) => string | null): string | null;
-  /** The argv that runs the ACP server. */
-  argv(path: string): string[];
+  /** The argv that runs the ACP server; `full`: the launch was started with full permissions (`full_permissions`). */
+  argv(path: string, full: boolean): string[];
+  /**
+   * For an agent whose full permissions are a flag on argv: whether a process started with it that ended before it
+   * answered `initialize` refused the flag (an older agent, by its stderr). It is then started again once without it.
+   */
+  fullFlagRefused?(stderr: string): boolean;
+  /**
+   * For an agent whose refusals come on stderr before `initialize` (Muse Code's ACP switched off, a Muse with no
+   * `acp`): the run line's words for a process that ended before it answered, by its stderr, or null for its own words.
+   */
+  exitedEarly?(stderr: string): string | null;
   /**
    * The process env: the login env through the launch filter, and the picked model. `identity`: the Inbox's id for
    * the session this process runs and the Inbox's data dir, for an agent whose own MCP servers must find them there.
@@ -343,6 +361,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     const params = (message.params ?? {}) as AcpRpc;
     if (hasId) {
       if (message.method === ACP_PERMISSION_REQUEST && permissions && p.ref && params.sessionId === p.ref) {
+        // The tool call as its updates told it; the transport lays the request's own fields over it.
         permissions.asked(p, message.id, params, p.toolCalls.get(String(params.toolCall?.toolCallId)), p.cwd);
       } else {
         write(p, { id: message.id, error: { code: -32601, message: "The Plannotator Inbox cannot answer this request." } });
@@ -351,37 +370,43 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     }
     if (message.method !== "session/update" || params.sessionId !== p.ref) return;
     const update = (params.update ?? {}) as AcpRpc;
-    if ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") && typeof update.toolCallId === "string") {
-      const merged = { ...(p.toolCalls.get(update.toolCallId) ?? {}), ...update } as AcpToolCall;
-      p.toolCalls.delete(update.toolCallId);
-      p.toolCalls.set(update.toolCallId, merged);
-      if (p.toolCalls.size > TOOL_CALLS_KEPT) p.toolCalls.delete(p.toolCalls.keys().next().value!);
-      return;
-    }
+    if (acpRememberCall(p.toolCalls, update, TOOL_CALLS_KEPT)) return;
     spec.onUpdate?.(p, update);
   };
 
   /** The Inbox MCP server for `session/new` and `session/load`. */
   const mcpServers = (session: string) => [spec.mcpServer(ctx.selfCommand, session, ctx.dataDir)];
 
-  type SpawnResult = { ok: true; ref: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string };
+  type SpawnResult = { ok: true; ref: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; flagRefused?: true };
+  /**
+   * One process for a launch's session, as `spawnOnce`, with full permissions when the launch has them. A process that
+   * refused the full-permissions flag (`fullFlagRefused`) is started again once without it; the launch stays full, so
+   * the host answers its approvals itself (the spec's `permissions`), as for an agent with no flag.
+   */
+  const spawnAgent = async (launch: InboxLaunchRecord, session: string, ref: string | null, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
+    const full = inboxLaunchFullPermissions(launch);
+    const first = await spawnOnce(launch, session, ref, login, cancelled, full);
+    if (first.ok || !first.flagRefused) return first;
+    ctx.log(`Inbox launch ${launch.id}: ${name} refused its full-permissions flag; started again without it, its approvals answered by the host`);
+    return spawnOnce(launch, session, ref, login, cancelled, false);
+  };
   /**
    * One process for a launch's session (`ref`: load it; null: make a new one), in the launch's folder; resolves once
    * the session is loaded on it (or it could not be). Nothing is spawned once `cancelled()`.
    */
-  const spawnAgent = async (launch: InboxLaunchRecord, session: string, ref: string | null, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
+  const spawnOnce = async (launch: InboxLaunchRecord, session: string, ref: string | null, login: Readonly<LaunchEnv>, cancelled: () => boolean, full: boolean): Promise<SpawnResult> => {
     const env = spec.spawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), launch.model, { session, dataDir: ctx.dataDir });
     const path = spec.find(ctx.platform, env, launch.folder) ?? programIn(await ctx.environment(), launch.folder);
     if (!path) return { ok: false, cancelled: false, missing: true, text: `${program} is not on the login PATH.`, output: `${program} not found` };
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
     let proc: ReturnType<typeof Bun.spawn>;
     try {
-      proc = Bun.spawn(spec.argv(path), { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
+      proc = Bun.spawn(spec.argv(path, full), { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: acpCause(text), output: text };
     }
-    const p: AcpProcess = { launchId: launch.id, session, ref: ref ?? "", cwd: launch.folder, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiting: [], waiters: new Map(), toolCalls: new Map(), stderr: "", ended: null as never };
+    const p: AcpProcess = { launchId: launch.id, session, nonce: randomUUID(), ref: ref ?? "", cwd: launch.folder, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiting: [], waiters: new Map(), toolCalls: new Map(), stderr: "", ended: null as never };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
@@ -423,7 +448,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         // The pipe closed with the process.
       }
     })();
-    void (async () => {
+    const stderrRead = (async () => {
       const decoder = new TextDecoder();
       try {
         for await (const chunk of proc.stderr as ReadableStream<Uint8Array>) p.stderr = `${p.stderr}${decoder.decode(chunk, { stream: true })}`.slice(-8000);
@@ -431,6 +456,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
         // Closed.
       }
     })();
+    let answered = false;
 
     const fail = async (why: string): Promise<SpawnResult> => {
       const endedItself = p.exited;
@@ -447,12 +473,15 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     };
     try {
       const hello = await request(p, "initialize", ACP_INITIALIZE, readyMs);
+      answered = true;
       const unusable = spec.initialized?.(hello) ?? null;
       if (unusable) return await fail(unusable);
       let id: string;
       if (ref) {
         // The agent replays the history as updates before it answers: none of it is a turn.
         await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session) }, readyMs);
+        // The replayed history's tool calls are over: none of their input may be merged into a new call.
+        p.toolCalls.clear();
         id = ref;
       } else {
         const made = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session) }, readyMs);
@@ -466,6 +495,21 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       return { ok: true, ref: id };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // Ended before it answered `initialize`, saying it does not know the full-permissions flag: an older agent.
+      if (full && !answered && spec.fullFlagRefused && !(error instanceof AcpRpcError && error.timedOut)) {
+        await Promise.race([p.ended, Bun.sleep(2_000)]);
+        await Promise.race([stderrRead, Bun.sleep(1_000)]);
+        if (p.exited && spec.fullFlagRefused(p.stderr)) {
+          const failed = await fail("");
+          return failed.ok ? failed : { ...failed, flagRefused: true };
+        }
+      }
+      if (!answered && spec.exitedEarly && !(error instanceof AcpRpcError && error.timedOut)) {
+        await Promise.race([p.ended, Bun.sleep(2_000)]);
+        await Promise.race([stderrRead, Bun.sleep(1_000)]);
+        const early = p.exited ? spec.exitedEarly(p.stderr) : null;
+        if (early) return await fail(early);
+      }
       const said = spec.startFailure(error instanceof AcpRpcError ? error.code : null, message);
       if (said) return await fail(said);
       return await fail(p.exited ? "" : message);
@@ -510,8 +554,8 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     connector: "Inbox MCP server",
     shellNames: spec.shellNames,
 
-    /** The agent's approval mode is the person's own config: nothing to fix on the record. */
-    startOf: () => ({ full: false, ownMode: false, bypass: false }),
+    /** Full permissions only when Settings → Agents' switch is on (never set: off); else the agent's own approval mode. */
+    startOf: () => launchSettingStartOf(ctx),
     /** The ACP server never refuses a folder. */
     trusts: () => true,
 

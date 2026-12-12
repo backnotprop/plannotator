@@ -1,0 +1,143 @@
+/**
+ * The Artifacts page's bar holds still while its reads come (ArtifactsWall.tsx `WallCount`, inbox.css `.ib-wall-n`).
+ * On a slow link the All and Pinned buttons grew when their counts arrived (64 to 81 px) and pushed the type chips
+ * after them about 42 px to the right: on the first load, after every filter change (the counts went while the next
+ * read came) and on every way back from a tile.
+ *
+ * Failures to catch: a count drawn only once it is known (no slot before it), the counts dropped while a filter's read
+ * comes, the counts a tile was opened with not shown at once on the way back, and Show more changing its width as it
+ * turns to Loading…. Only a browser measures the width; this guards that the slot and the counts are there from the
+ * first frame. DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { InboxArtifactRow, InboxArtifactsPage } from '@plannotator/core/inbox-artifact-pins';
+
+const hasDom = typeof document !== 'undefined';
+const { ArtifactsWall } = (hasDom ? await import('./components/ArtifactsWall') : {}) as typeof import('./components/ArtifactsWall');
+const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const { resetArtifactPinsForTest } = (hasDom ? await import('./artifactPins') : {}) as typeof import('./artifactPins');
+const { wallPlace } = (hasDom ? await import('./app/wallReturn') : {}) as typeof import('./app/wallReturn');
+
+const THREAD = 'msg_01M6XV5A40WH334FPF7KQQH5S5';
+const COUNTS: InboxArtifactsPage['counts'] = { all: 128, pinned: 4, types: { images: 100, videos: 0, pages: 0, documents: 28, other: 0 } };
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+let savedFetch: typeof fetch;
+
+beforeEach(() => {
+  if (!hasDom) return;
+  savedFetch = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({ pins: [] })) as unknown as typeof fetch;
+  resetArtifactPinsForTest([]);
+  window.history.replaceState(null, '', window.location.href);
+});
+
+afterEach(() => {
+  if (!hasDom) return;
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  globalThis.fetch = savedFetch;
+  resetArtifactPinsForTest();
+  window.history.replaceState(null, '', window.location.href);
+});
+
+function row(i: number): InboxArtifactRow {
+  return {
+    key: `guide:msg_${i}`,
+    thread_id: THREAD,
+    thread_title: 'Checkout',
+    project: { id: 'prj_1', name: 'harbor' },
+    message_id: `msg_${i}`,
+    at: new Date().toISOString(),
+    author: { kind: 'agent', host: 'claude-code', session: 's', name: 'Claude Code' } as InboxArtifactRow['author'],
+    type: 'documents',
+    attachment: null,
+    inline: false,
+    guide: { sha256: String(i).repeat(64).slice(0, 64), input_sha256: 'a'.repeat(64), bytes: 10, title: `Guide ${i}`, sections: 1, files: 1, additions: 1, deletions: 0 },
+    archived: false,
+    pinned_at: null,
+  } as InboxArtifactRow;
+}
+
+/** The wall's reads, each held until answered: a slow link. */
+function heldReads() {
+  const waiting: ((page: InboxArtifactsPage) => void)[] = [];
+  const queries: Record<string, unknown>[] = [];
+  const read = ((query: Record<string, unknown>) => {
+    queries.push(query);
+    return new Promise<InboxArtifactsPage>((answer) => waiting.push(answer));
+  }) as unknown as typeof import('./api').inboxApi.artifacts;
+  const answer = async (page: Partial<InboxArtifactsPage> = {}) => {
+    const next = waiting.shift()!;
+    await act(async () => next({ artifacts: [row(1), row(2)], next_cursor: '2', total: 128, counts: COUNTS, ...page } as InboxArtifactsPage));
+  };
+  return { read, answer, queries, pending: () => waiting.length };
+}
+
+function mount(read: typeof import('./api').inboxApi.artifacts, onOpen: (row: InboxArtifactRow) => void = () => {}): HTMLElement {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.append(host);
+  root = createRoot(host);
+  act(() =>
+    root!.render(
+      <SidebarProvider>
+        <ArtifactsWall pinned={false} onPinned={() => {}} onOpen={onOpen} phone={false} read={read} />
+      </SidebarProvider>,
+    ),
+  );
+  return host;
+}
+
+/** The count each Show button draws: its slot's text, or null with no slot. */
+const shown = (el: HTMLElement) => (['all', 'pinned'] as const).map((k) => el.querySelector(`[data-wall-show="${k}"] .ib-wall-n`)?.textContent ?? null);
+
+test.skipIf(!hasDom)('the Show counts have their slot before the first read answers, and keep their counts while a filter reads again', async () => {
+  const reads = heldReads();
+  const el = mount(reads.read);
+  // No answer yet: each button already has its count's slot, empty.
+  expect(shown(el)).toEqual(['', '']);
+  await reads.answer();
+  expect(shown(el)).toEqual(['128', '4']);
+  // A type chip reads again: the counts shown stay until the next ones come.
+  act(() => el.querySelector<HTMLButtonElement>('[data-wall-type="images"]')!.click());
+  expect(reads.pending()).toBe(1);
+  expect(shown(el)).toEqual(['128', '4']);
+  await reads.answer({ counts: { ...COUNTS, all: 100 } });
+  expect(shown(el)).toEqual(['100', '4']);
+});
+
+test.skipIf(!hasDom)('back from a tile, the counts it was opened with show from the first frame', async () => {
+  const first = heldReads();
+  const opened: InboxArtifactRow[] = [];
+  const el = mount(first.read, (r) => opened.push(r));
+  await first.answer();
+  act(() => el.querySelector<HTMLButtonElement>('[data-wall-artifact="guide:msg_2"] .ib-wall-tile')!.click());
+  expect(opened.map((r) => r.key)).toEqual(['guide:msg_2']);
+  expect(wallPlace()?.counts).toEqual(COUNTS);
+  act(() => root!.unmount());
+  host!.remove();
+
+  // The wall again (Back), its read not answered yet.
+  const again = heldReads();
+  const back = mount(again.read);
+  expect(again.pending()).toBe(1);
+  expect(shown(back)).toEqual(['128', '4']);
+});
+
+test.skipIf(!hasDom)('Show more holds both its words in one place: pressed, it says Loading… at the same width', async () => {
+  const reads = heldReads();
+  const el = mount(reads.read);
+  await reads.answer();
+  const button = () => el.querySelector<HTMLButtonElement>('.ib-wall-more button')!;
+  const words = () => [...button().children].map((s) => `${s.textContent}${s.hasAttribute('data-off') ? ' (hidden)' : ''}`);
+  expect(words()).toEqual(['Show more', 'Loading… (hidden)']);
+  act(() => button().click());
+  expect(reads.queries.at(-1)).toMatchObject({ cursor: '2' });
+  expect(words()).toEqual(['Show more (hidden)', 'Loading…']);
+});

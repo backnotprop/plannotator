@@ -37,6 +37,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS } from "@plannotator/shared/guide";
 import { readGuideInstructions, writeGuideInstructions } from "@plannotator/shared/guide-instructions-store";
 import { inboxRulesModel, type InboxRulesDelivery } from "./inbox-rules";
+import { inboxWritingStyleModel, parseWritingStyle, saveWritingStyle } from "./inbox-writing-style";
 
 type Group = InboxPromptItem["group"];
 
@@ -131,6 +132,7 @@ export function inboxPromptsModel(
     others,
     guide: { text: readGuideInstructions() || null, max: GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS },
     rules: inboxRulesModel(config, wakes, delivery ? { notes: delivery.notes, on, mcp: delivery.mcp } : undefined),
+    writing_style: inboxWritingStyleModel(config),
   };
 }
 
@@ -144,8 +146,8 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
     throw new InboxError("validation_error", message, { field });
   };
   const top = record(input);
-  if (!top || Object.keys(top).length === 0 || Object.keys(top).some((key) => key !== "inbox" && key !== "guide")) {
-    fail("prompts: { inbox?: { reminder?, rules?, runtimes? }, guide? }, at least one.", "prompts");
+  if (!top || Object.keys(top).length === 0 || Object.keys(top).some((key) => key !== "inbox" && key !== "guide" && key !== "writing_style")) {
+    fail("prompts: { inbox?: { reminder?, rules?, runtimes? }, guide?, writing_style? }, at least one.", "prompts");
   }
   const text = (value: unknown, field: string, max = INBOX_REMINDER_MAX_CHARS): string | null => {
     if (value === null) return null;
@@ -158,6 +160,7 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   };
   const change: InboxPromptsChange = {};
   if ("guide" in top!) change.guide = text(top!.guide, "prompts.guide", GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS);
+  if ("writing_style" in top!) change.writing_style = parseWritingStyle(top!.writing_style);
   if (!("inbox" in top!)) return change;
   const inbox = record(top!.inbox);
   if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes")) {
@@ -189,6 +192,7 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
 /** Write a checked change: the guide file, and config.json (`prompts.inbox` only), read back. */
 export function saveInboxPromptsChange(change: InboxPromptsChange): void {
   if ("guide" in change) writeGuideInstructions(change.guide ?? "");
+  if ("writing_style" in change) saveWritingStyle(change.writing_style ?? null);
   if (!change.inbox) return;
   const inbox: NonNullable<PromptConfig["inbox"]> & Record<string, unknown> = {};
   // `undefined` deletes the key (saveConfig's prompts merge drops it, and an emptied entry with it).

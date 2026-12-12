@@ -11,7 +11,10 @@
  *   pn:theme           the light/dark switch → the next frame (pn:theme-settled: → the main thread is free again)
  *   pn:expand-all      "Expand all messages" → drawn
  *   pn:keystroke       a key in the reply box → the next frame; only noted when ≥ 50 ms
+ *   pn:send            a Send pressed → its box cleared → its reply drawn → the main thread free again
  *
+ * A slow record-refresh, thread-open or send writes its `slow_ui` line with a breakdown of where the time went
+ * (perfBreakdown.ts); a long frame of 200 ms or more writes a `stall` line.
  * Debug off, every entry point returns after one boolean check: no clock read, no frame callback, no measure,
  * no observer.
  * - An interaction slower than SLOW_UI_MS is also written to the debug log (`slow_ui`), with the page's memory then
@@ -22,8 +25,11 @@
  * Entries are cleared as they are made, so a window open for weeks keeps none: an observer hears each one first.
  */
 import { debugLogOn, debugMemory, debugNote, whenDebugLogStops } from './debugLog';
+import { breakdownSpent, noteRecordHeard, startBreakdown, writeSlowMoment } from './perfBreakdown';
 
-export type PerfWhat = 'first-list' | 'thread-open' | 'list-back' | 'record-refresh' | 'theme' | 'theme-settled' | 'expand-all' | 'keystroke';
+export type PerfWhat = 'first-list' | 'thread-open' | 'list-back' | 'record-refresh' | 'theme' | 'theme-settled' | 'expand-all' | 'keystroke' | 'send';
+/** The moments whose slow line perfBreakdown.ts writes, with its breakdown, instead of the measure observer. */
+const BROKEN_DOWN = new Set<string>(['record-refresh', 'thread-open', 'send']);
 
 /** An interaction at least this slow is written to the debug log (when it is on). */
 export const SLOW_UI_MS = 100;
@@ -48,11 +54,19 @@ let hiddenTimes = 0;
 export interface PerfStart {
   at: number;
   hides: number;
+  /** perfBreakdown.ts's own time then, so a slow line says what the breakdown itself cost. */
+  spent?: number;
 }
 /** An interaction starts now: timed only while debug is on and the window is shown. */
 export function perfStart(at?: number): PerfStart | null {
   if (!perfOn() || !visible()) return null;
-  return { at: at ?? performance.now(), hides: hiddenTimes };
+  return { at: at ?? performance.now(), hides: hiddenTimes, spent: breakdownSpent() };
+}
+/** A record was heard (App.tsx): the start of its refresh, and one more for the next slow line's `recs2s`. */
+export function perfRecordHeard(): PerfStart | null {
+  const start = perfStart();
+  if (start) noteRecordHeard(start.at);
+  return start;
 }
 
 /** At most one frame waited on per interaction kind (a burst of events or keys is timed from its first). */
@@ -66,18 +80,19 @@ const afterPaint: (() => void)[] = [];
  * window is hidden (a hidden window draws no frames), nothing when one is already waited on for `what`, and
  * nothing if the window was hidden at any moment since the interaction started.
  */
-function afterNextFrame(what: PerfWhat, start: PerfStart, done: (now: number) => void): void {
+function afterNextFrame(what: PerfWhat, start: PerfStart, done: (now: number, frame: number) => void): void {
   if (!visible() || start.hides !== hiddenTimes || pending.has(what)) return;
   const token = {};
   pending.set(what, token);
   requestAnimationFrame(() => {
+    const frame = performance.now();
     if (!channel) {
       channel = new MessageChannel();
       channel.port1.onmessage = () => afterPaint.shift()?.();
     }
     afterPaint.push(() => {
       if (pending.get(what) === token) pending.delete(what);
-      if (start.hides === hiddenTimes && listening) done(performance.now());
+      if (start.hides === hiddenTimes && listening) done(performance.now(), frame);
     });
     channel.port2.postMessage(0);
   });
@@ -95,10 +110,78 @@ function perfMeasure(what: PerfWhat, start: number, detail?: Record<string, numb
   }
 }
 
-/** From `start` (perfStart) to the next frame drawn. */
-export function perfUntilNextFrame(what: PerfWhat, start: PerfStart | null, detail?: Record<string, number>): void {
+/**
+ * From `start` (perfStart) to the next frame drawn. Called when the moment's data is in hand (`landed`): a slow
+ * record-refresh or thread-open writes its line with the breakdown (perfBreakdown.ts), and its first drawn
+ * record-refresh is the reply a Send waits for.
+ */
+export function perfUntilNextFrame(what: PerfWhat, start: PerfStart | null, detail?: Record<string, number>, extra?: Record<string, number>): void {
   if (!start || !perfOn()) return;
-  afterNextFrame(what, start, () => perfMeasure(what, start.at, detail));
+  const landed = performance.now();
+  afterNextFrame(what, start, (end, frame) => {
+    perfMeasure(what, start.at, detail);
+    if (BROKEN_DOWN.has(what) && end - start.at >= SLOW_UI_MS) {
+      writeSlowMoment(what, { start: start.at, landed, frame, end, spent: start.spent }, { n: detail?.messages ?? detail?.rows, ...extra });
+    }
+    if (what === 'record-refresh') replyDrawn(end);
+  });
+}
+
+// ───────── a Send: pressed → cleared → its reply drawn → idle ─────────
+/** How long a cleared Send waits for its reply to be drawn before it is timed without one. */
+const REPLY_WAIT_MS = 4000;
+interface Sending {
+  start: PerfStart;
+  clear?: number;
+  clearFrame?: number;
+  reply?: number;
+  done?: boolean;
+}
+let sending: Sending | null = null;
+
+/** The reply's `sending` turned on (Thread.tsx): `send_press` as before, and a Send timed from now. */
+export function perfSendPress(thread: string): void {
+  debugNote('send_press', { thread });
+  if (!perfOn()) return;
+  const start = perfStart();
+  sending = start ? { start } : null;
+}
+/** Its `sending` turned off, the box cleared: `send_clear` as before, then its next frame, its reply, and idle. */
+export function perfSendClear(thread: string): void {
+  debugNote('send_clear', { thread });
+  const send = sending;
+  if (!send || !perfOn()) return;
+  send.clear = performance.now();
+  afterNextFrame('send', send.start, (now) => {
+    send.clearFrame = now;
+    if (send.reply !== undefined) sendSettled(send);
+    else setTimeout(() => sendSettled(send), REPLY_WAIT_MS);
+  });
+}
+function replyDrawn(at: number): void {
+  const send = sending;
+  if (!send || send.reply !== undefined || at < send.start.at) return;
+  send.reply = at;
+  if (send.clearFrame !== undefined) sendSettled(send);
+}
+/** The Send's frames are in: the first idle moment after, then its line if it was slow. */
+function sendSettled(send: Sending): void {
+  if (send.done || sending !== send) return;
+  send.done = true;
+  const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 0));
+  idle(
+    () => {
+      if (sending === send) sending = null;
+      if (send.start.hides !== hiddenTimes || !listening) return;
+      const end = performance.now();
+      const at = send.start.at;
+      perfMeasure('send', at);
+      if (end - at < SLOW_UI_MS) return;
+      const since = (t: number | undefined) => (t === undefined ? undefined : Math.round(t - at));
+      writeSlowMoment('send', { start: at, end, spent: send.start.spent }, { clear: since(send.clear), clear_frame: since(send.clearFrame), reply: since(send.reply), idle: since(end) });
+    },
+    { timeout: 2000 },
+  );
 }
 
 /** An interaction that starts now: to the next frame, then (theme only) to the first idle moment after it. */
@@ -130,11 +213,18 @@ export function perfKeystroke(): void {
  * it; a second read of the same thread (a retry, an event's re-read) keeps the first start, so a slow open is
  * timed whole. A read that lands after the person left that thread ends it, so a later open starts afresh.
  */
-let opening: { threadId: string; start: PerfStart } | null = null;
+let opening: { threadId: string; start: PerfStart; input?: number } | null = null;
+/** A press or route change older than this when a thread's read starts is not that open's. */
+const OPEN_INPUT_FRESH_MS = 1000;
+const OPEN_INPUTS = new Set(['click', 'pointerup', 'keydown', 'hashchange', 'popstate']);
 export function perfThreadOpenStart(threadId: string): void {
   if (opening?.threadId === threadId || !perfOn()) return;
   const start = perfStart();
-  opening = start ? { threadId, start } : null;
+  // `input`: from the click (or key, or the route's change) that opened it to this read's start, when known.
+  const event = window.event as Event | undefined;
+  const from = event && OPEN_INPUTS.has(event.type) ? event.timeStamp : routeChangedAt;
+  const input = start && from !== null && from <= start.at && start.at - from < OPEN_INPUT_FRESH_MS ? Math.round(start.at - from) : undefined;
+  opening = start ? { threadId, start, input } : null;
 }
 /**
  * A thread read came back: `drawnMessages` when it was applied (its messages go on screen), else null; `shown`
@@ -143,9 +233,9 @@ export function perfThreadOpenStart(threadId: string): void {
 export function perfThreadReadLanded(threadId: string, drawnMessages: number | null, shown: boolean): void {
   if (opening?.threadId !== threadId) return;
   if (drawnMessages !== null) {
-    const start = opening.start;
+    const { start, input } = opening;
     opening = null;
-    perfUntilNextFrame('thread-open', start, { messages: drawnMessages });
+    perfUntilNextFrame('thread-open', start, { messages: drawnMessages }, input === undefined ? undefined : { click: input });
   } else if (!shown) opening = null;
 }
 export function perfThreadOpenDropped(threadId: string): void {
@@ -231,6 +321,7 @@ function stopListening(): void {
   }
   overlay = null;
   opening = null;
+  sending = null;
   routeChangedAt = null;
   pending.clear();
   hiddenTimes++;
@@ -252,6 +343,7 @@ function startListening(): void {
   };
   window.addEventListener('hashchange', onRoute, true);
   teardown.push(() => window.removeEventListener('hashchange', onRoute, true));
+  teardown.push(startBreakdown());
   if (typeof PerformanceObserver === 'undefined') return;
   try {
     const measures = new PerformanceObserver((list) => {
@@ -263,7 +355,7 @@ function startListening(): void {
         recent.push(seen);
         if (recent.length > 50) recent.splice(0, recent.length - 50);
         // With the page's memory then: a tab about to die of its size says so in its last slow moments.
-        if (entry.duration >= SLOW_UI_MS) debugNote('slow_ui', { what, ms: Math.round(entry.duration), n: detail?.messages ?? detail?.rows, ...debugMemory() });
+        if (entry.duration >= SLOW_UI_MS && !BROKEN_DOWN.has(what)) debugNote('slow_ui', { what, ms: Math.round(entry.duration), n: detail?.messages ?? detail?.rows, ...debugMemory() });
       }
       draw();
     });

@@ -4,12 +4,15 @@
    and the counts (InboxList.tsx `twoLines`, `.ib-lend`), never cut. Before, those marks took a third line of their
    own, so rows with counts stood a line taller than rows without. Line 2 is the badge's 22 px whatever it holds, so a
    row with the action pill is no taller than one with nothing at its end. The hover actions sit on line 1 only.
-   A phone's row is not changed here: inbox.css already sets its marks beside a title that wraps. */
-.ib-nrow > .ib-l2:has(> .ib-lend) { display: flex; align-items: center; gap: 8px; min-height: 22px; }
-.ib-nrow > .ib-l2:not(.ib-l2-lead):has(> .ib-lend) > :not(.ib-lend) { flex: 0 1 auto; min-width: 0; }
-.ib-nrow > .ib-l2:not(.ib-l2-lead):has(> .ib-lend) :is(.ib-title, .ib-keyt) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
-.ib-nrow > .ib-l2:not(.ib-l2-lead):has(> .ib-lend) > .ib-lm-tt { align-items: center; }
-.ib-nrow > .ib-l2:not(.ib-l2-lead):has(> .ib-lend) > .ib-lm-tt > :is(.ib-lm, .ib-lm-dot) { margin-top: 0; }
+   A phone's row is not changed here: inbox.css already sets its marks beside a title that wraps.
+   Line 2 says it holds the end (`.ib-l2-end`, set with `.ib-lend`) rather than these rules asking with `:has(> .ib-lend)`:
+   with `:has()` before a match-anything part (`> :not(.ib-lend)`), Chrome restyled the whole page for every element
+   added anywhere, about 180 ms each on an expanded 250-message thread (tests/inbox-has-tail.test.ts). */
+.ib-nrow > .ib-l2.ib-l2-end { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.ib-nrow > .ib-l2.ib-l2-end:not(.ib-l2-lead) > :not(.ib-lend) { flex: 0 1 auto; min-width: 0; }
+.ib-nrow > .ib-l2.ib-l2-end:not(.ib-l2-lead) :is(.ib-title, .ib-keyt) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.ib-nrow > .ib-l2.ib-l2-end:not(.ib-l2-lead) > .ib-lm-tt { align-items: center; }
+.ib-nrow > .ib-l2.ib-l2-end:not(.ib-l2-lead) > .ib-lm-tt > :is(.ib-lm, .ib-lm-dot) { margin-top: 0; }
 /* Held for Combine (listDrops.tsx `showLabel`): with no line 3 its words take line 2's right end in place of the
    marks, at least the words' 190 px (`COMBINE_LABEL_MIN`); the title, or the project, gives way with "…". */
 .ib-lbody .ib-nrow[data-thread-combine="on"] > .ib-l2 > .ib-lend { display: flex; min-width: 190px; visibility: hidden; }

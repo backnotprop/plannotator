@@ -6,6 +6,7 @@ import { openedFromWall } from '../app/wallReturn';
 import { writeRoute } from '../app/writeRoute';
 import { CardChip } from '../board/CardChip';
 import { NotificationAsk } from '../components/NotificationAsk';
+import { turnOnForTour } from '../components/turnOnAsk';
 import { ThreadPane } from '../components/Thread';
 import { ThreadWait } from '../components/ThreadWait';
 import { ThreadGone } from './ThreadGone';
@@ -29,6 +30,7 @@ import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import type { ThreadSlotHost } from './slotHost';
+import { projectPlusOn } from '../compose/model';
 
 export interface ThreadSlotProps {
   paneId: PaneId;
@@ -128,10 +130,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
                   kind={host.notifications.ask!}
                   soundOn={host.soundOn}
                   movedFrom={settings?.notifications.allowed_origin ?? null}
-                  onTurnOn={() => {
-                    host.saveTour({ notify_again: false });
-                    void host.notifications.turnOn();
-                  }}
+                  onTurnOn={() => turnOnForTour(host.notifications.turnOn, () => host.saveTour({ notify_again: false }))}
                   onNotNow={() => host.saveTour({ notify_again: false })}
                   onSettings={() => go({ page: 'settings', project: null, thread: null, section: 'general' })}
                 />
@@ -143,6 +142,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
           thread={thread}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
+          onMessageAgent={{ open: (session, opener) => host.openCompose({ session }, opener), linked: projectPlusOn(settings?.launch?.enabled) }}
           codeReview={settings?.code_review?.on === true}
           pullReview={
             host.pullReviewOf

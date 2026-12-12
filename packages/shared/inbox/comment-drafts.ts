@@ -23,8 +23,11 @@ export interface InboxCommentDraft {
 export type InboxCommentDraftSave = { draft: InboxCommentDraft | null } | { conflict: InboxCommentDraft | null };
 
 const DIR = "comment-drafts";
-/** The key of a decision reason kept for a linked computer's thread: `<ibx id>\0decision-reason:<message id>/<key>`. */
-const FAR_REASON_KEY = /^ibx_[0-9A-HJKMNP-TV-Z]{26}\u0000decision-reason:/;
+/**
+ * The key of a decision reason kept for a linked computer's thread (`<ibx id>\0decision-reason:<message id>/<key>`), or
+ * of a plan card's switched decisions there (`<ibx id>\0plan-switch:<message id>`).
+ */
+const FAR_REASON_KEY = /^ibx_[0-9A-HJKMNP-TV-Z]{26}\u0000(decision-reason|plan-switch):/;
 const KEY_MAX = 600;
 
 function folder(inboxDir: string): string {

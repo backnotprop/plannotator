@@ -4,7 +4,7 @@
  *   private repository's name sent to a public site), or refused although the Inbox knows the project's own forge;
  * - a host guessed to be a Forgejo by its name, or a probe sent to a host the project does not point at;
  * - a Forgejo host with no token asked anyway (the trust rule), or its token sent anywhere but its own origin;
- * - an SSH nickname remote (`ssh://forgejo-host/…`) mapping a short ref to github.com by guess.
+ * - an SSH nickname remote (`git@work:…`) reading a short ref any other way than before Forgejo was known.
  * Nothing here reaches a network, gh, glab or ssh: the probe, the API and the CLIs are recording fakes.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -135,15 +135,14 @@ describe("a short owner/repo#123 in a Forgejo or Gitea project is on that projec
     expect(w.urls()).toEqual([]);
   });
 
-  test("an SSH nickname remote is no known forge: the short form is refused (not github.com), and !45 keeps the person's GitLab", async () => {
-    const w = await world({ remote: "forgejo-host", tokens: ["forgejo.example.com"], glab: ["gitlab.com", "gitlab.example.com"] });
-    expect((await w.tryAdd("alice/private-repo#123")).isError).toBe(true);
-    expect(w.urls()).toEqual([]);
-    expect(w.probe.asked).toEqual([]);
-    expect((await w.tryAdd("group/project!45")).isError).toBeFalsy();
-    expect(w.urls()).toEqual(["https://gitlab.example.com/group/project/-/merge_requests/45"]);
-    // A full URL always keeps its own host.
-    expect((await w.tryAdd("https://forgejo.example.com/alice/private-repo/pulls/123")).isError).toBeFalsy();
+  test("an SSH nickname remote is unchanged: owner/repo#123 is on github.com, !45 on the person's GitLab, nothing probed", async () => {
+    for (const remote of ["work", "github-work", "forgejo-host"]) {
+      const w = await world({ remote, tokens: ["forgejo.example.com"], glab: ["gitlab.com", "gitlab.example.com"] });
+      expect((await w.tryAdd("alice/private-repo#123")).isError).toBeFalsy();
+      expect((await w.tryAdd("group/project!45")).isError).toBeFalsy();
+      expect(w.urls()).toEqual(["https://github.com/alice/private-repo/pull/123", "https://gitlab.example.com/group/project/-/merge_requests/45"]);
+      expect(w.probe.asked).toEqual([]);
+    }
   });
 });
 

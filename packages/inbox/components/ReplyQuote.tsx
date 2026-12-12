@@ -9,10 +9,12 @@
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { messageAuthorName } from '../scriptAuthor';
+import { useSharedAuthorName } from '../thread/authorNameContext';
 import { AuthorMark, Icon } from '../icons';
 import { quoteLineText, REPLY_QUOTE_WORDS } from '../replyQuote';
 import { Tip } from './Tip';
 
+/** The author as the line names it; in a thread with more than one agent, as the thread does (thread/authorNames.tsx). */
 function whoOf(message: InboxMessageWire): string {
   return message.author.kind === 'agent' ? messageAuthorName(message) : 'You';
 }
@@ -24,7 +26,7 @@ function QuoteMark({ message }: { message: InboxMessageWire }) {
 
 /** The reply box's quote line, with its ×. */
 export function ReplyQuoteLine({ message, words, phone, onRemove }: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }) {
-  const who = whoOf(message);
+  const who = useSharedAuthorName()(message) ?? whoOf(message);
   const time = whenTime(message.created_at);
   const text = quoteLineText(message, words);
   return (
@@ -58,8 +60,9 @@ export function ReplyQuoteLine({ message, words, phone, onRemove }: { message: I
 
 /** A sent reply's quote line: the original's mark, name, time and words; a press goes to it. Null when the original is not in the thread. */
 export function SentQuoteLine({ message, words, phone, onJump }: { message: InboxMessageWire | undefined; words?: string; phone: boolean; onJump: () => void }) {
+  const shared = useSharedAuthorName();
   if (!message) return null;
-  const who = whoOf(message);
+  const who = shared(message) ?? whoOf(message);
   const time = whenTime(message.created_at);
   const text = quoteLineText(message, words);
   return (

@@ -14,6 +14,7 @@ import { decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
 import { canPostDecisionsOn, useThreadPulls } from '../threadPulls/ThreadPulls';
 import { PostOnPullGroup, useDecisionsPostTo } from '../threadPulls/PostOnPull';
 import { Tip } from './Tip';
+import { PhoneMenuSheet } from './PhoneMenuSheet';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
 import { useMessageArm } from '../messageArming';
@@ -21,6 +22,7 @@ import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
 import { PaneMenuItems } from '../panes/PaneMenu';
 import { PaneMenuItem } from '../threadPane/PaneMenuItem';
+import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
@@ -30,6 +32,7 @@ import { MenuEmojiRow, offeredCells } from '../thread/ReactStrip';
 import { useSavedReactions } from '../reactions';
 import { canRenameThread } from '../data/actions/renameThread';
 import { startThreadRename, useThreadRenameHost } from '../thread/threadRename';
+import { useSharedAuthorName } from '../thread/authorNameContext';
 
 /**
  * Copy a message, copy a thread (design record "inbox-copy-message", option
@@ -57,15 +60,17 @@ export interface CopyMenuHost {
 }
 
 /** The message as the toast and the menu's name say it: "Claude Code, 7:34 PM" (`short`: a long agent name cut, for the toast). */
-function who(message: InboxMessageWire, short = false): string {
-  const name = copyAuthor(message);
+function who(message: InboxMessageWire, short = false, shared: (message: InboxMessageWire) => string | null = () => null): string {
+  const name = shared(message) ?? copyAuthor(message);
   return `${short ? shortAgentName(name) : name}, ${whenTime(message.created_at)}`;
 }
 
 function useCopies(host: () => CopyMenuHost) {
+  // In a thread with more than one agent, the author as the thread names it ("Claude Code 2"; thread/authorNames.tsx).
+  const shared = useSharedAuthorName();
   const say = (ok: boolean, lead: string, detail: string, speech?: string) =>
     host().onToast?.(ok ? { icon: 'check', lead, detail, ...(speech && speech !== `${lead}. ${detail}` ? { speech } : {}) } : { icon: 'warn', lead: "Couldn't copy" });
-  const named = (lead: string, message: InboxMessageWire) => say(true, lead, who(message, true), `${lead}. ${who(message)}`);
+  const named = (lead: string, message: InboxMessageWire) => say(true, lead, who(message, true, shared), `${lead}. ${who(message, false, shared)}`);
   const subject = () => `“${host().thread.subject ?? '(no subject)'}”`;
   return {
     message: (message: InboxMessageWire) => void copyMarkdown(messageMarkdown(message)).then((ok) => (ok ? named('Message copied', message) : say(false, '', ''))),
@@ -87,6 +92,7 @@ function useCopies(host: () => CopyMenuHost) {
  */
 export function MessageMenuItems({ message, newest, takeBack, live, phone }: { message: InboxMessageWire; newest: { readonly current: CopyMenuHost }; takeBack: (() => void) | null; live: boolean; phone: boolean }) {
   const copies = useCopies(() => newest.current);
+  const shared = useSharedAuthorName();
   const react = newest.current.react;
   const saved = useSavedReactions();
   const reacts = !!react && live && react.offered(message) && offeredCells(saved, react.plain()).length > 0;
@@ -96,7 +102,7 @@ export function MessageMenuItems({ message, newest, takeBack, live, phone }: { m
     <>
       {/* The popup is named already (aria-label): the title is for the eye only, on a phone's sheet. */}
       <div className="ib-pm-title" aria-hidden="true">
-        {copyAuthor(message)} · {whenTime(message.created_at)}
+        {shared(message) ?? copyAuthor(message)} · {whenTime(message.created_at)}
       </div>
       {reacts && (
         <>
@@ -181,7 +187,7 @@ export function MessageMenu(props: {
   const [open, setOpen] = useState(false);
   const onTakeBack = open ? (props.takeBackOf?.() ?? null) : null;
   const arm = useMessageArm();
-  const named = who(message);
+  const named = who(message, false, useSharedAuthorName());
   // Shift+F10 or the context-menu key on the message's head (approval "inbox-keyboard-keys-2026-11-07", item 6): its
   // ⋯ menu opens, focus on the first item, as a row's and a card's menus open by key.
   const menuPopup = useRef<HTMLDivElement>(null);
@@ -313,7 +319,8 @@ export interface ThreadMoreLaunch {
  * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it. Hide
  * message rail (Show message rail while hidden; parts/TickRailMenu.tsx) has its own group right above Archive, on a
  * computer, only on a thread whose rail has ticks to show. On a phone whose bar gave the thread pane's header button
- * away for room (headFit.ts `pane`), "Work and decisions" comes before the read actions (threadPane/PaneMenuItem.tsx).
+ * away for room (headFit.ts `pane`), "Work and decisions" comes before the read actions (threadPane/PaneMenuItem.tsx),
+ * and "Only questions" after it when the bar gave the questions switch away too (`questions`, thread/QuestionsOnlyMenuItem.tsx).
  */
 export function ThreadMore(
   props: CopyMenuHost & {
@@ -588,10 +595,8 @@ export function ThreadMore(
                 {downloads}
               </>
             ) : (
-              <>
-                <div className="ib-pm-title" dir="auto" aria-hidden="true">
-                  {thread.subject ?? '(no subject)'}
-                </div>
+              // A phone: its rows outgrow a short screen, so a sheet with a head that stays and a way out (PhoneMenuSheet).
+              <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); }}>
                 {ship.items}
                 {launch && (launch.copyAttach || launch.stop || launch.remove) && (
                   <>
@@ -618,6 +623,7 @@ export function ThreadMore(
                 )}
                 <PaneMenuItems />
                 {phone && <PaneMenuItem trigger={ref} />}
+                {phone && <QuestionsOnlyMenuItem trigger={ref} />}
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
                 {canRenameThread(thread.thread_id) && (
@@ -676,7 +682,7 @@ export function ThreadMore(
                     </Menu.Item>
                   </>
                 )}
-              </>
+              </PhoneMenuSheet>
             )}
           </Menu.Popup>
         </Menu.Positioner>

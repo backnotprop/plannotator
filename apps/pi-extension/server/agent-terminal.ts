@@ -31,15 +31,21 @@ const REMOTE_DISABLED_CAPABILITY: AgentTerminalCapability = {
 	message: "Agent terminal is disabled in remote mode. Set PLANNOTATOR_AGENT_TERMINAL_REMOTE=1 to enable it.",
 };
 
-export async function createNodeAgentTerminalBridge(args: {
-	enabled: boolean;
-	cwd: string;
-	server: HttpServer;
-}): Promise<NodeAgentTerminalBridge> {
+export async function createNodeAgentTerminalBridge(
+	args: { enabled: boolean; cwd: string; server: HttpServer },
+	runtime: { bun: boolean } = { bun: Boolean(process.versions.bun) },
+): Promise<NodeAgentTerminalBridge> {
 	if (!args.enabled) {
 		return createDisabledBridge({
 			enabled: false,
 			reason: "not-annotate-mode",
+		});
+	}
+	if (runtime.bun) {
+		return createDisabledBridge({
+			enabled: false,
+			reason: "pty-unavailable",
+			message: "The embedded agent terminal needs Node.js; this host runs on Bun, which cannot load node-pty in-process.",
 		});
 	}
 

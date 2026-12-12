@@ -365,7 +365,7 @@ describe.if(hasDom)('the empty second line folds only when nothing shows on it',
     // Detailed has no subject pill since approval "inbox-rows-dialog" (round 7b): a phone's line 2 is the name.
     ['Detailed', preset('detailed'), NARROW_PROJECT_FIRST, PHONE_PROJECT_FIRST],
     // Minimal is the two-line row (name first, no preview): line 2 holds the row's end, so it never folds.
-    ['Minimal (two lines)', preset('minimal'), ['ib-l1 +time', 'ib-l2 ib-l2-lead'], ['ib-m1 +time', 'ib-m1 ib-m1-lead']],
+    ['Minimal (two lines)', preset('minimal'), ['ib-l1 +time', 'ib-l2 ib-l2-lead ib-l2-end'], ['ib-m1 +time', 'ib-m1 ib-m1-lead']],
     ['name first', () => ['titleFirst'], NARROW_NAME_FIRST, PHONE_NAME_FIRST],
     ['name first, agents off', () => ['titleFirst', 'hideAgents'], NARROW_NAME_FIRST, PHONE_NAME_FIRST],
     ['name first, project off', () => ['titleFirst', 'hideProject'], NARROW_NAME_FIRST, PHONE_NAME_FIRST],
@@ -377,7 +377,8 @@ describe.if(hasDom)('the empty second line folds only when nothing shows on it',
       for (const [shape, expected] of [['narrow', narrow], ['phone', phone]] as const) {
         const el = mount(shape);
         // The New row has no preview: beside a thread it is two lines, its line 3's end at the end of line 2.
-        for (const r of [STOP, WAIT, NEWS]) expect(shapeOf(rowOf(el, r.thread_id))).toEqual(shape === 'narrow' && r === NEWS ? expected.slice(0, 2) : expected);
+        const twoLines = expected.length > 2 ? [expected[0], `${expected[1]} ib-l2-end`] : expected;
+        for (const r of [STOP, WAIT, NEWS]) expect(shapeOf(rowOf(el, r.thread_id))).toEqual(shape === 'narrow' && r === NEWS ? twoLines : expected);
         expect(el.querySelectorAll('[data-lead-empty]').length).toBe(0);
         unmount();
       }

@@ -239,6 +239,24 @@ describe('held answers', () => {
     expect(outboxLine({ ...refused, dismissed: true }, online)).toBeNull();
   });
 
+  // The owner's report (2026-12-10): Take back on a reply the other computer's agent already had read "Not delivered:
+  // The agent already has this message." A refusal that says it was delivered is no failure: no notice at all.
+  test('a take-back or Send now refused because the agent already has it says nothing, never "Not delivered"', () => {
+    for (const [route, code, error] of [
+      ['messages/msg_1/take-back', 'agent_has_it', 'The agent already has this message.'],
+      ['messages/msg_1/send-now', 'already_delivered', 'This message was already delivered.'],
+    ] as const) {
+      const refused = outbox('k4', route, 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error, code } });
+      expect(outboxLine(refused, online)).toBeNull();
+    }
+    // Any other refusal of a take-back still says why.
+    const other = outbox('k5', 'messages/msg_1/take-back', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'Only a message of words and files can be taken back.', code: 'cannot_take_back' } });
+    expect(outboxLine(other, online)!.text).toBe('Not delivered: Only a message of words and files can be taken back.');
+    // Another write refused with the same code (Send to another session, the target session already took it) keeps its notice.
+    const moved = outbox('k6', 'messages/msg_1/to', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'That session already took this message.', code: 'already_delivered' } });
+    expect(outboxLine(moved, online)!.text).toBe('Not delivered: That session already took this message.');
+  });
+
   test('a pick refused because the question changed reads the approved line, by its code; any other code keeps its words', () => {
     const laptop = machine(MAC, 'Laptop', 'online');
     const raw = 'Question q-harbor1 changed since you read it (revision 1).';

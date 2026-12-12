@@ -90,3 +90,19 @@ describe('conversations', () => {
     expect(only!.messages.map((m) => m.id)).toEqual(['c1', 'a1', 'p1', 'a2']);
   });
 });
+
+describe('newSideLines with a blank context row that lost its leading space', () => {
+  const rows = ['@@ -1,5 +1,5 @@', ' export const PIER = "north";', '', '-export const DEPTH = 7;', '+export const DEPTH = 8;', ' export const LIGHTS = 4;', ' export const CRANES = 2;', ''];
+
+  test('CRLF ("\\r" row): the lines after it are still in the hunk, at their own numbers', () => {
+    const lines = newSideLines(rows.join('\r\n'));
+    expect(lines.get(2)).toBe('\r');
+    expect(lines.get(5)).toBe('export const CRANES = 2;\r');
+  });
+
+  test('LF ("" row): it counts as a line', () => {
+    const lines = newSideLines(rows.join('\n'));
+    expect(lines.get(3)).toBe('export const DEPTH = 8;');
+    expect(lines.get(5)).toBe('export const CRANES = 2;');
+  });
+});

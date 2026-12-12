@@ -171,7 +171,8 @@ describe('a card without change lines', () => {
     await unmount();
     const on = markup(await mount(<Harness markdown={PLAIN} />));
     expect(on).toBe(off);
-    expect(on).toContain('data-question-shows');
+    // The Shows picture is a preview under "Based on" (no Where to open it from).
+    expect(on).toContain('data-question-look="picture"');
     expect(on).not.toContain('qc-');
   });
 });

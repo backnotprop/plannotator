@@ -78,22 +78,13 @@ export function createProjectRepoHost(options: {
     const repo = repos.get(project.root) ?? (await repos.refresh(project.root));
     if (unnamedForgeHost(repo?.host)) await learn();
     // Still no forge by name after glab's hosts: a Forgejo or Gitea only when a token or its own version answer says so
-    // (#4700). A short `owner/repo#123` is then on it; else it stays refused (`parseForgePullRef`).
+    // (#4700). A short `owner/repo#123` is then on it (`parseForgePullRef`).
     const named = normalizeForgeHost(repo?.host);
     if (named && forgejoHosts && unnamedForgeHost(named)) await forgejoHosts.learn(named).catch(() => false);
     // The remote's own host comes with its path (a short `owner/repo#123` naming it on GitLab is refused, #4700); a
     // guess never does.
     if (named) return { host: repo!.host!, path: repo!.display };
     await learn();
-    const guess = shortRefHostWithoutRemote(gitlabHostsSnapshot(), store.listProjects().map((one) => repos.peek(one.root)?.host));
-    // A remote that names its host by an SSH nickname (`git@work:…`, `ssh://forgejo-host/…`): which forge that is is
-    // not known here, so a short `owner/repo#123` is refused rather than sent to github.com by guess (#4700). The
-    // nickname is not resolved: `ssh -G` would run the person's `Match exec` commands. `!45` keeps the GitLab guess.
-    return sshNickname(repo?.host) ? { host: guess, path: null, alias: true } : guess;
+    return shortRefHostWithoutRemote(gitlabHostsSnapshot(), store.listProjects().map((one) => repos.peek(one.root)?.host));
   };
-}
-
-/** A remote host that is a local SSH nickname: a name with no dot (`work`, `forgejo-host`), never a DNS name. */
-export function sshNickname(host: string | null | undefined): boolean {
-  return typeof host === "string" && /^[A-Za-z0-9_-]+$/.test(host.trim()) && normalizeForgeHost(host) === null;
 }

@@ -100,6 +100,17 @@ test.skipIf(!hasDom)("its face is its chat's agent's face; none picked, the agen
   expect(face.querySelector('[data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
+test.skipIf(!hasDom)("an agent the Inbox did not launch (a session already running): its face is that session's, found by the record's chat_agent", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const c = coordinator('A9', 'Harbor desk', { chat_agent: { session: 'ses_run_old', host: 'codex' } });
+  // Its agent now runs as a later session that continues the one the chat names; another agent launched elsewhere.
+  const running = { id: 'agt_run', session: 'ses_run', continues: ['ses_run_old'], host: 'codex', state: 'idle' } as unknown as InboxAgent;
+  setInboxAgents([{ agents: [chatAgent('msg_other', 'x1'), running], total: 2, ended_today: 0 }]);
+  store.setCoordinatorsForTest(true, [c]);
+  const host = await render(<CoordinatorFace chat={c.thread_id} host="codex" name="Harbor desk" size={30} />);
+  expect(host.querySelector('.ib-co-face')?.getAttribute('data-co-face')).toBe('agt_run');
+});
+
 test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while a pass runs, its messages under its name', async () => {
   const { CoordinatorPresence } = await import('./CoordinatorPresence');
   const { withCoordinator } = await import('./CoordinatorScreen');

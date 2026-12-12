@@ -586,6 +586,30 @@ html:has([data-selection-chooser]) { --review-selection-plus: none; }
   white-space: pre;
 }
 
+/* A removal (an emptied suggestion, #4797) strikes the lines it removes. */
+.suggestion-diff.removal .suggestion-diff-struck,
+.suggestion-modal-original.removal code {
+  text-decoration: line-through;
+  text-decoration-color: oklch(from var(--destructive) l c h / 0.7);
+}
+
+/* The removal preview under the emptied box: long lines wrap inside the
+   comment box, and many lines scroll instead of growing it past the screen. */
+.suggestion-removal-preview .suggestion-diff {
+  max-height: 10rem;
+  overflow-y: auto;
+}
+
+.suggestion-removal-preview .suggestion-diff-inner {
+  width: auto;
+}
+
+.suggestion-removal-preview .suggestion-diff-content {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .light .suggestion-diff-line.removed {
   background: oklch(from var(--destructive) l c h / 0.1);
 }

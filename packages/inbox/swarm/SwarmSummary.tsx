@@ -8,7 +8,7 @@ import { SwarmBadgeLook } from './SwarmBadge';
 import { GhostGlyph } from './GhostGlyph';
 import { swarmApi } from './swarmApi';
 import { swarmEscapeIsOurs } from './escape';
-import { swarmMemberComputer, swarmMemberTree, swarmStateWords, swarmSummaryWords } from './swarmModel';
+import { swarmMemberComputer, swarmMemberState, swarmMemberTree, swarmStateWords, swarmSummaryWords } from './swarmModel';
 import { SwarmAddList } from './SwarmAddList';
 import { SwipeToRemove } from '../components/SwipeToRemove';
 import { removeSwarmAgent, type SwarmRemoveHost } from './swarmRemove';
@@ -163,7 +163,7 @@ function SwarmStatus({ threadId, swarm, phone, host, onGhost }: { threadId: stri
           const state = swarmStateWords(m);
           const where = whereOf(m);
           const row = (
-            <div className="ib-swarm-row" data-depth={depth} data-state={m.joined ? (m.state ?? 'unknown') : 'not_joined'} data-swarm-member={m.session}>
+            <div className="ib-swarm-row" data-depth={depth} data-state={m.joined ? (swarmMemberState(m) ?? 'unknown') : 'not_joined'} data-swarm-member={m.session}>
               <span className="ib-swarm-mk" aria-hidden="true">
                 <HostMark host={m.host} agent={m.session} />
               </span>

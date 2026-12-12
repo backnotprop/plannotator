@@ -431,6 +431,14 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # A deploy follows the push's light Test run (only what the change
+      # affects; the heavy run tests everything on main later), so the paste
+      # service's own tests run here before it ships. Its bunfig.toml mirrors
+      # the root preloads for a run from this folder.
+      - name: Test the paste service
+        working-directory: apps/paste-service
+        run: bun test
+
       - name: Deploy to Cloudflare
         working-directory: apps/paste-service
         run: npx wrangler deploy

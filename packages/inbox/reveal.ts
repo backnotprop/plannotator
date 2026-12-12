@@ -60,7 +60,7 @@ export const REVEAL_TIMES = {
  * person who keeps a thread open beside the list never makes: App counts idle only while one of them is armed (and
  * the list options' update-day dialog, which waits for the list the same way).
  */
-export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['view_choice', 'board', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines']);
+export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['view_choice', 'board', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines', 'grid_notice']);
 
 /**
  * App's idle clock runs (`useIdleClock` `enabled`): a reveal that takes idle is armed on this load (`next`, or the view
@@ -500,6 +500,7 @@ export function grillMeTipIdleCounts(thread: string | null): boolean {
 /**
  * The Board reveal: at the calm moment it claims `board` (the claim only stamps it), then opens the Board's existing
  * first-visit dialog (`BoardIntro`) as an offer: "Turn it on" or "Not now" (the owner, 2026-11-04: opt-in).
+ * Unreachable while `BOARD_ROUTINES_OFFERS_SHOWN` is false; kept so the offers can return by flipping it.
  */
 export function useBoardReveal(input: BoardRevealInput) {
   const latest = useRef(input);

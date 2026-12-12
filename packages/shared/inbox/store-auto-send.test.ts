@@ -203,13 +203,15 @@ describe("the row's delivery while it waits on a busy session", () => {
     const c = clocks();
     const busy = { busy: true as boolean | null, send_now: true };
     const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+    // When the server saw the session turn idle (its clock's `sendingSince`); null while busy.
+    let idleAt: number | null = null;
     store.setDeliveryPresence({
       connection: () => busy,
       askerLive: () => true,
       autoSendAfterMs: AFTER,
       waitOf: (_session, id) => {
         const k = c.clockOf(id);
-        return k ? { since: iso(k.since)!, autoSince: iso(k.autoSince) } : null;
+        return k ? { since: iso(k.since)!, autoSince: iso(k.autoSince), sendingSince: iso(idleAt) } : null;
       },
     });
     const reply = store.sendReply(asked.id, { words: "Parquet.", idempotency_key: "k1" }).reply!;
@@ -230,18 +232,50 @@ describe("the row's delivery while it waits on a busy session", () => {
     // Its connection cannot take it mid-turn: grey, and it will not go in by itself.
     busy.send_now = false;
     expect(store.listRow(asked.id)!.delivery).toMatchObject({ send_now: false, steerable: false, auto_send_at: null, waiting_since: iso(started) });
-    // Idle: not waiting on a busy agent.
+    // The turn ends: Sending, as before, for a minute from then (not from the start of its 3-minute wait).
     busy.busy = false;
-    expect(store.listRow(asked.id)!.delivery!.waiting_since).toBeUndefined();
+    idleAt = clock.now;
+    expect(store.listRow(asked.id)!.delivery).toMatchObject({ state: "sending", reason: "idle", send_now: false, waiting_since: iso(started), sending_since: iso(idleAt) });
+    // Not taken a minute later (the owner's report, 2026-12-10): queued, never "Sending" for good; the whole wait's
+    // clock, grey, and it does not go in by itself.
+    clock.now += 60_000;
+    expect(store.listRow(asked.id)!.delivery).toMatchObject({ state: "queued", reason: "idle", send_now: false, waiting_since: iso(started), steerable: false, auto_send_at: null });
 
     busy.busy = true;
     busy.send_now = true;
-    clock.now += 2 * 60_000;
+    idleAt = null;
+    clock.now += 60_000;
     store.autoSendDue("ses_a", { afterMs: AFTER, clockOf: c.clockOf });
     expect(store.listRow(asked.id)!.delivery).toMatchObject({ state: "sending", reason: "sending_now", auto_after_min: 5 });
     clock.now += 30_000;
     store.recordDelivery(reply.id, { host: "claude-code", session: "ses_a", intoTurn: true });
     expect(store.listRow(asked.id)!.delivery).toMatchObject({ state: "delivered", auto_after_min: 5 });
+  });
+
+  // The list's rows are kept while nothing they read changed; the store's clock is one thing a sending row reads.
+  test("the list's kept rows end with a sending row's minute: read again with nothing else changed, it is queued", () => {
+    const { store, clock, asked } = setup();
+    const c = clocks();
+    const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
+    const reply = store.sendReply(asked.id, { words: "Parquet.", idempotency_key: "k1" }).reply!;
+    const started = clock.now;
+    c.start(reply.id, started, null);
+    store.setDeliveryPresence({
+      connection: () => ({ busy: false, send_now: true }),
+      askerLive: () => true,
+      autoSendAfterMs: AFTER,
+      waitOf: (_session, id) => {
+        const k = c.clockOf(id);
+        return k ? { since: iso(k.since)!, autoSince: null, sendingSince: iso(started) } : null;
+      },
+    });
+    const row = () => store.listRows().find((r) => r.thread_id === asked.thread_id)!.delivery!;
+    clock.now = started + 10_000;
+    expect(row()).toMatchObject({ state: "sending", reason: "idle" });
+    clock.now = started + 30_000;
+    expect(row().state).toBe("sending");
+    clock.now = started + 70_000;
+    expect(row()).toMatchObject({ state: "queued", reason: "idle", waiting_since: iso(started) });
   });
 
   test("delivered after the Inbox's mark but at the end of the turn: no \"by itself\", it says the turn ended", () => {

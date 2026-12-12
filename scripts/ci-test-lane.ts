@@ -48,7 +48,12 @@ export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
  * slowest near 11 min.
  */
 export const UNIT_SHARDS = 5;
-export const DOM_SHARDS = 4;
+/**
+ * At 4 a full DOM run (about 49 min of tests on 2026-12-10) put the two slowest
+ * Inbox files (about 2.3 min each) in one lane whenever two new files moved
+ * them there, and that lane hit the 18 min stop; 5 keeps the slowest near 11 min.
+ */
+export const DOM_SHARDS = 5;
 export const DOM_LIST = 'tests/dom-test-list.txt';
 
 /**

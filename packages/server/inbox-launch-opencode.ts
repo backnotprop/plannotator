@@ -12,7 +12,7 @@ import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCod
 import { launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { LOGIN_ENV_FALLBACKS, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { launchNoteText, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure, type LaunchTurnError } from "./inbox-launch-host";
+import { launchNoteText, launchSettingStartOf, launchTurnItem, writeLaunchNote, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchStartFailure, type LaunchTurnError } from "./inbox-launch-host";
 import { createOpenCodePermissions, OPENCODE, OPENCODE_NAME, type OpenCodePermissionAsked } from "./inbox-launch-opencode-permission";
 import { readOpenCodeListsOnServer, type OpenCodeListAnswers } from "./inbox-opencode-list-server";
 import { sweepOpenCodeListLeftovers } from "./inbox-opencode-list-sweep";
@@ -85,8 +85,8 @@ export function openCodeSpawnEnv(login: Readonly<LaunchEnv>, dataDir: string | n
   };
 }
 
-function openCodeTerminalRun(bin: string, session: string, dataDir: string | null): string {
-  return `PLANNOTATOR_INBOX_TOOL=1 ${OPENCODE_LAUNCH_SESSION_ENV}=${shellQuote(session)} ${dataDir ? `PLANNOTATOR_DATA_DIR=${shellQuote(dataDir)} ` : ""}${bin} --standalone --session ${shellQuote(session)}`;
+function openCodeTerminalRun(bin: string, session: string, dataDir: string | null, auto = false): string {
+  return `PLANNOTATOR_INBOX_TOOL=1 ${OPENCODE_LAUNCH_SESSION_ENV}=${shellQuote(session)} ${dataDir ? `PLANNOTATOR_DATA_DIR=${shellQuote(dataDir)} ` : ""}${bin} --standalone${auto ? " --auto" : ""} --session ${shellQuote(session)}`;
 }
 
 export function openCodeAttachCommand(bin: string, folder: string, session: string, dataDir: string | null = null): string {
@@ -852,7 +852,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       return model ? { ...lists, default_model: model } : lists;
     },
 
-    startOf: () => ({ full: false, ownMode: false, bypass: false }),
+    /** Settings → Agents' full permissions switch, once the person turned it on: every ask of the session is allowed once, with no card. */
+    startOf: () => launchSettingStartOf(ctx),
     trusts: () => true,
 
     async start(launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv }) {
@@ -881,7 +882,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       // Its name as found now (an Inbox just restarted has not checked it yet: `opencode2`, or OpenCode 2 as `opencode`).
       const found = binOf(await ctx.environment());
       if (found) binName = basename(found);
-      const command = `cd ${shellQuote(launch.folder)} && exec env ${openCodeTerminalRun(binName, session, dataDirArg())}`;
+      // Full permissions: OpenCode's own `--auto` allows what its rules do not deny, as the Inbox does for its background server.
+      const command = `cd ${shellQuote(launch.folder)} && exec env ${openCodeTerminalRun(binName, session, dataDirArg(), launch.full_permissions === true)}`;
       ctx.startLog(launch.id, `rex: ${command}`);
       return { ok: true as const, session, ref: session, command };
     },

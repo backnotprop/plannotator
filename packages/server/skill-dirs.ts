@@ -6,9 +6,9 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import type { SkillRoot } from "@plannotator/shared/skill-sources";
 
-/** The harness a skill belongs to. An unknown root reads as "universal" in the UI. */
-export type SkillRoot = "claude" | "codex" | "universal" | "opencode" | "gemini" | "qwen";
+export type { SkillRoot };
 
 /** A skill found on disk, before its SKILL.md is read. */
 export interface DiscoveredSkill {

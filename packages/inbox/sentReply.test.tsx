@@ -137,12 +137,12 @@ async function openThread(thread: string, reply: string) {
 }
 
 const text = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
+// The answers' rows of the quiet list (parts/SentFeedback): what it was on, then the answer; a skip drawn quieter.
 const rows = (body: HTMLElement) =>
-  [...body.querySelectorAll<HTMLElement>('[data-sent-answer]')].map((row) => ({
-    n: text(row.querySelector('.ib-ranswer-n')),
-    prompt: text(row.querySelector('.ib-ranswer-p')),
-    answer: text(row.querySelector('.ib-ranswer-a')),
-    skipped: row.querySelector('[data-sent-skipped]') !== null,
+  [...body.querySelectorAll<HTMLElement>('[data-sent-group^="q:"] [data-sent-row]')].map((row) => ({
+    anchor: text(row.querySelector('.ib-sf-anchor')),
+    answer: text(row.querySelector('.ib-sf-words')),
+    skipped: row.querySelector('.ib-sf-muted') !== null,
   }));
 
 test.skipIf(!hasDom)('a reply with words, answers on two messages, a skip and a comment: their words, the answers by message, the comment', async () => {
@@ -158,21 +158,22 @@ test.skipIf(!hasDom)('a reply with words, answers on two messages, a skip and a 
   expect(shown).not.toContain("Don't re-ask");
   expect(body.querySelector('h2, h3')?.textContent ?? '').not.toContain('Answers');
 
-  const list = body.querySelector<HTMLElement>('[data-sent-answers]')!;
-  expect(text(list.querySelector('.ib-ranswers-h'))).toBe('You answered 2 questions, skipped 1');
-  // Two asking messages: grouped under each, in thread order.
-  expect([...list.querySelectorAll('[data-sent-answers-group]')].map((g) => g.getAttribute('data-sent-answers-group'))).toEqual([ids.a, ids.b]);
+  const list = body.querySelector<HTMLElement>('[data-sent-feedback]')!;
+  // Two asking messages: a group under each, in thread order.
+  expect([...list.querySelectorAll('[data-sent-group]')].map((g) => g.getAttribute('data-sent-group'))).toEqual([`q:${ids.a}/`, `q:${ids.b}/`]);
+  expect(text(list.querySelector('.ib-sf-title'))).toMatch(/^Answers to Claude Code's message, \d/);
+  expect(text(list.querySelector('.ib-sf-count'))).toBe('2 answers');
   expect(rows(body)).toEqual([
-    { n: 'Q1', prompt: 'Which layout should the export use?', answer: 'A dense table', skipped: false },
-    { n: 'Q2', prompt: 'Should the export include voided invoices?', answer: 'Skipped', skipped: true },
-    { n: 'Q1', prompt: 'Ship it behind a flag?', answer: 'Yes, behind a flag', skipped: false },
+    { anchor: 'Q1 Which layout should the export use?', answer: 'A dense table', skipped: false },
+    { anchor: 'Q2 Should the export include voided invoices?', answer: 'Skipped', skipped: true },
+    { anchor: 'Q1 Ship it behind a flag?', answer: 'Yes, behind a flag', skipped: false },
   ]);
-  // The list sits between the words and the comment's feedback.
-  const order = [...body.querySelectorAll('[data-sent-answers], .ib-body > *')].map((n) => n.hasAttribute('data-sent-answers'));
-  expect(order.indexOf(true)).toBeGreaterThan(0);
-  expect(shown.indexOf('Go with the dense table')).toBeLessThan(shown.indexOf('You answered'));
-  expect(shown.indexOf('You answered')).toBeLessThan(shown.indexOf('Say which plan.'));
+  // The list sits between the words and the comment's feedback, which has no records here: drawn as text, whole.
+  expect(shown.indexOf('Go with the dense table')).toBeLessThan(shown.indexOf('Answers to'));
+  expect(shown.indexOf('Answers to')).toBeLessThan(shown.indexOf('Say which plan.'));
   expect(shown).toContain('Feedback on the attached files');
+  expect(body.querySelector('[data-reply-feedback]')).not.toBeNull();
+  expect(text(body.querySelector('[data-sent-as-sent]'))).toBe('What Claude Code got');
   // Hover text is component tooltips, never native titles.
   expect(list.querySelector('[title]')).toBeNull();
 
@@ -188,17 +189,17 @@ test.skipIf(!hasDom)('a row shows its question: the folded message that asked op
   const { el, body } = await openThread(ids.thread, ids.reply);
   const article = () => el.querySelector<HTMLElement>(`[data-message-article="${ids.a}"]`)!;
   expect(article().hasAttribute('data-folded')).toBe(true);
-  const row = body.querySelector<HTMLButtonElement>(`button[data-sent-answer^="${ids.a}/"]`)!;
-  expect(row.getAttribute('aria-label')).toContain('Q1, Which layout should the export use?: A dense table.');
+  const row = body.querySelector<HTMLButtonElement>(`button[data-sent-row^="${ids.a}/"]`)!;
+  expect(text(row)).toBe('Q1 Which layout should the export use? A dense table');
   await act(async () => row.click());
   await until(() => !article().hasAttribute('data-folded'), 'the asking message opening');
   await until(() => el.querySelector(`[data-message-id="${ids.a}"] fieldset[data-question-key]`) !== null, 'its card');
 }, 20_000);
 
-test.skipIf(!hasDom)('answers alone: no words, one message, no group heading', async () => {
+test.skipIf(!hasDom)('answers alone: no words, one message, one group', async () => {
   const { body } = await openThread(ids.simple, ids.simpleReply);
-  expect(text(body).startsWith('You answered 1 question')).toBe(true);
-  expect(body.querySelector('[data-sent-answers-group]')).toBeNull();
-  expect(rows(body)).toEqual([{ n: 'Q1', prompt: 'Which search index should the docs use?', answer: 'Pagefind', skipped: false }]);
+  expect(text(body).startsWith('Answers to ')).toBe(true);
+  expect(body.querySelectorAll('[data-sent-group]').length).toBe(1);
+  expect(rows(body)).toEqual([{ anchor: 'Q1 Which search index should the docs use?', answer: 'Pagefind', skipped: false }]);
   expect(text(body)).not.toContain('Answered');
 }, 20_000);

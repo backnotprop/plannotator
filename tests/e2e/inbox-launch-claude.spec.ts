@@ -299,6 +299,12 @@ test('flag off: no start rows and the launch routes answer 404; an old Claude Co
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();
   world.fake.configure({ version: '2.1.326' });
+  // New message keeps an agent's last answer and asks one that can't start again in the background, every 5 s
+  // (OFFER_RECHECK_MS in inbox-launch.ts): wait until it offers Claude Code again, so the next test picks a row that
+  // can start (a held one reads no login shell ahead) and its login reads are counted as a person's would be.
+  await expect
+    .poll(async () => page.evaluate(async () => ((await (await fetch('/api/inbox/sessions')).json()) as { launch?: { agents: { agent: string }[] } }).launch?.agents.some((a) => a.agent === 'claude-code')), { timeout: 20_000 })
+    .toBe(true);
 });
 
 test('the journey: To rows, the To sentence, the folder menu; Send writes the thread, then Starting → Working → a permission prompt answered in Terminal → Stop → a reply starts it again → done; Open and Delete', async () => {
@@ -459,8 +465,8 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await shot(page, '10-replied');
   expect(fake.calls().filter((c) => c.argv[0] === 'respawn')).toHaveLength(1);
   expect(fake.starts()).toHaveLength(1);
-  // The login shell was read off the Send's wait: once ahead the first time New message opened with launch on (the
-  // test above; since 0.29 that read replaces the one at Inbox start, warmLogin in inbox-launch.ts), again when the
+  // The login shell was read off the Send's wait: once ahead the first time a window watched with launch on (the
+  // test above's reload; never at Inbox start: warmOffers and warmLogin in inbox-launch.ts), again when the
   // composer picked "Start Claude Code", by the start for its own env, and by the respawn for its own (either may
   // start Claude's supervisor). Never for a status read or the stop, nor for the test above's pick of a held Claude
   // Code (no Send can follow it).

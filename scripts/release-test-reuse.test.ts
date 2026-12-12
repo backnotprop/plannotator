@@ -95,10 +95,10 @@ const passedRun = (id: number, sha: string, over: FakeRun = {}): FakeRun => ({
   html_url: `https://github.com/${REPO}/actions/runs/${id}`,
   head_sha: sha,
   head_branch: 'main',
-  event: 'push',
+  event: 'schedule',
   status: 'completed',
   conclusion: 'success',
-  path: '.github/workflows/test.yml',
+  path: '.github/workflows/heavy.yml',
   head_repository: { full_name: REPO },
   ...over,
 });
@@ -108,8 +108,11 @@ const deps = (runs: FakeRun[] | Error, calls: string[] = []): Deps => ({
   git: (args) => git(...args),
   gitCode: (args) => spawnGit(args).exitCode ?? -1,
   api: (path) => {
-    calls.push(path);
     if (runs instanceof Error) throw runs;
+    // A run's jobs: its heavy-ci job passed, unless the run is marked `skippedHeavy`.
+    const jobs = /actions\/runs\/(\d+)\/jobs/.exec(path);
+    if (jobs) return { jobs: [{ name: 'Heavy CI (all green)', conclusion: runs.find((r) => String(r.id) === jobs[1])?.skippedHeavy ? 'skipped' : 'success' }] };
+    calls.push(path);
     return { workflow_runs: runs };
   },
 });
@@ -126,7 +129,7 @@ describe('a version-only tag reuses the nearest passed Test run on main', () => 
     expect(d.run).toEqual({ id: 20, url: `https://github.com/${REPO}/actions/runs/20`, sha: mid });
     expect(d.indexChanged).toBe(true);
     expect(outputs(d)).toBe('reuse=true\nindex-changed=true\n');
-    expect(calls).toEqual([`repos/${REPO}/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=100`]);
+    expect(calls).toEqual([`repos/${REPO}/actions/workflows/heavy.yml/runs?branch=main&status=success&per_page=100`]);
   });
 
   test('the tag on the very commit Test passed is reused, and an unchanged index runs no index test', () => {
@@ -142,6 +145,22 @@ describe('a version-only tag reuses the nearest passed Test run on main', () => 
     commit(bumpFiles('1.0.1'), 'bump');
     // base's run is listed first, but mid..tag is the smaller step and is a bump.
     expect(decide(ENV, deps([passedRun(30, base), passedRun(20, mid)])).run?.sha).toBe(mid);
+  });
+
+  test("only the nearest candidates' jobs are read, and a skipped scheduled run on that commit does not hide a green one", () => {
+    const base = fresh();
+    const mid = commit({ 'src/a.ts': 'export const a = 2;\n' }, 'feature');
+    commit(bumpFiles('1.0.1'), 'bump');
+    const runs = [
+      passedRun(41, mid, { skippedHeavy: true }), // a scheduled run that found mid covered: it skipped
+      passedRun(40, mid, { event: 'workflow_dispatch' }),
+      ...Array.from({ length: 30 }, (_, i) => passedRun(30 - i, base)),
+    ];
+    const read: string[] = [];
+    const d = deps(runs);
+    const counting: Deps = { ...d, api: (path) => { if (path.includes('/jobs')) read.push(path); return d.api(path); } };
+    expect(decide(ENV, counting).run?.id).toBe(40);
+    expect(read).toEqual([`repos/${REPO}/actions/runs/41/jobs?filter=latest&per_page=100&page=1`, `repos/${REPO}/actions/runs/40/jobs?filter=latest&per_page=100&page=1`]);
   });
 
   test('a manual run on the tag reuses too', () => {
@@ -204,21 +223,22 @@ describe('anything else runs the full tests', () => {
     const side = commit({ 'src/a.ts': 'export const a = 9;\n' }, 'side');
     git('checkout', '-q', 'main');
     commit(bumpFiles('1.0.1'), 'bump');
-    expect(decide(ENV, deps([passedRun(9, side)])).why).toContain('no passed Test run on main');
+    expect(decide(ENV, deps([passedRun(9, side)])).why).toContain('no passed heavy run on main');
     expect(decide(ENV, deps([])).reuse).toBe(false);
     // A sha this clone does not have is not an ancestor either.
     expect(decide(ENV, deps([passedRun(9, 'f'.repeat(40))])).reuse).toBe(false);
     expect(decide(ENV, deps([passedRun(9, base)])).reuse).toBe(true);
   });
 
-  test('a run that is not a passed Test push to main of this repo is never reused', () => {
+  test('a run that is not a passed heavy run on main of this repo is never reused (a light Test push run included)', () => {
     const base = fresh();
     commit(bumpFiles('1.0.1'), 'bump');
     const not: FakeRun[] = [
       { conclusion: 'failure' },
       { conclusion: null, status: 'in_progress' },
       { event: 'pull_request' },
-      { event: 'workflow_dispatch' },
+      { event: 'push', path: '.github/workflows/test.yml' },
+      { skippedHeavy: true },
       { head_branch: 'feature' },
       { path: '.github/workflows/windows.yml' },
       { head_repository: { full_name: 'fork/repo' } },

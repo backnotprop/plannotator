@@ -571,7 +571,7 @@ describe('the Snoozed band', () => {
   test("an agent's message in a snoozed thread is never news; its return is, and waits behind \"N new\" in the band", () => {
     const a = row('a', 'billing-svc', '2026-10-07T10:00:00Z', 'agent');
     const shown = model([], [asleep(a)]);
-    expect(shown.map((s) => s.id)).toEqual(['priority', 'waiting', 'snoozed']);
+    expect(shown.map((s) => s.id)).toEqual(['priority', 'waiting', 'snoozed', 'done']);
     // The agent asks again while it sleeps: nothing to show.
     const asked = model([], [asleep({ ...a, last_at: '2026-10-07T11:00:00Z', last_agent_at: '2026-10-07T11:00:00Z' } as InboxListRow)]);
     expect(heldNotice(shown, asked).count).toBe(0);

@@ -512,7 +512,7 @@ describe('cross-repo refs where the caller names no repo (crossRepoRefsWithoutRe
 
 describe('code spans: a run of N backticks closes at the next run of exactly N', () => {
   test('a double-backtick span holds a single backtick', () => {
-    expect(renderInline('``use `x` here``')).toContain('<code class="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">use `x` here</code>');
+    expect(renderInline('``use `x` here``')).toContain('<code class="px-1.5 py-0.5 rounded bg-muted text-sm font-mono [unicode-bidi:isolate]" dir="ltr">use `x` here</code>');
   });
 
   test('one space comes off each side, so a span can start and end with a backtick', () => {

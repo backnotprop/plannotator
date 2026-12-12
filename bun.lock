@@ -27,17 +27,17 @@
     },
     "apps/cline-plugin": {
       "name": "@plannotator/cline",
-      "version": "0.29.18",
+      "version": "0.29.29",
     },
     "apps/dsh-plugin": {
       "name": "@plannotator/dsh",
-      "version": "0.29.18",
+      "version": "0.29.29",
     },
     "apps/feedback-service": {
       "name": "@plannotator/feedback-service",
       "version": "0.1.0",
       "devDependencies": {
-        "@cloudflare/workers-types": "^4.20241218.0",
+        "@cloudflare/workers-types": "^5.20261129.1",
         "wrangler": "^4.151.2",
       },
     },
@@ -54,7 +54,7 @@
         "react-dom": "^19.3.1",
       },
       "devDependencies": {
-        "@cloudflare/workers-types": "^4.20241218.0",
+        "@cloudflare/workers-types": "^5.20261129.1",
         "@tailwindcss/vite": "^4.3.3",
         "@types/react": "^19.3.0",
         "@types/react-dom": "^19.3.0",
@@ -135,11 +135,11 @@
     },
     "apps/openclaw-plugin": {
       "name": "@plannotator/openclaw",
-      "version": "0.29.18",
+      "version": "0.29.29",
     },
     "apps/opencode-plugin": {
       "name": "@plannotator/opencode",
-      "version": "0.29.18",
+      "version": "0.29.29",
       "devDependencies": {
         "@opencode-ai/plugin": "1.19.3",
         "@opencode/plugin": "2.0.32",
@@ -152,14 +152,15 @@
       "name": "@plannotator/paste-service",
       "version": "0.1.0",
       "devDependencies": {
-        "@cloudflare/workers-types": "^4.20241218.0",
+        "@cloudflare/workers-types": "^5.20261129.1",
         "wrangler": "^4.151.2",
       },
     },
     "apps/pi-extension": {
       "name": "@plannotator/pi-extension",
-      "version": "0.29.18",
+      "version": "0.29.29",
       "dependencies": {
+        "@agentclientprotocol/sdk": "1.9.0",
         "@joplin/turndown-plugin-gfm": "^1.0.68",
         "@pierre/diffs": "1.7.2",
         "@plannotator/webtui": "0.1.0",
@@ -168,13 +169,14 @@
         "parse5": "^7.3.0",
         "picomatch": "4.0.7",
         "turndown": "^7.2.4",
+        "zod": "4.6.7",
       },
       "devDependencies": {
         "@earendil-works/pi-agent-core": ">=0.79.1",
         "@earendil-works/pi-ai": ">=0.79.1",
         "@earendil-works/pi-coding-agent": ">=0.79.1",
         "@earendil-works/pi-tui": ">=0.79.1",
-        "@plannotator/sem-jiff": "0.2.3",
+        "@plannotator/sem-jiff": "0.2.6",
         "@types/picomatch": "^4.0.2",
         "glimpseui": "^0.8.0",
       },
@@ -204,7 +206,7 @@
       "name": "@plannotator/relay",
       "version": "0.0.1",
       "devDependencies": {
-        "@cloudflare/workers-types": "^4.20241218.0",
+        "@cloudflare/workers-types": "^5.20261129.1",
         "@plannotator/core": "workspace:*",
         "typescript": "~5.8.2",
         "wrangler": "^4.151.2",
@@ -216,7 +218,7 @@
       "dependencies": {
         "@pierre/diffs": "1.7.2",
         "@plannotator/review-editor": "workspace:*",
-        "@plannotator/sem-jiff": "0.2.3",
+        "@plannotator/sem-jiff": "0.2.6",
         "@plannotator/server": "workspace:*",
         "@plannotator/shared": "workspace:*",
         "@plannotator/ui": "workspace:*",
@@ -237,7 +239,7 @@
       "name": "@plannotator/telemetry",
       "version": "0.1.0",
       "devDependencies": {
-        "@cloudflare/workers-types": "^4.20241218.0",
+        "@cloudflare/workers-types": "^5.20261129.1",
         "wrangler": "^4.151.2",
       },
     },
@@ -278,7 +280,7 @@
       "name": "@plannotator/waitlist-service",
       "version": "0.1.0",
       "devDependencies": {
-        "@cloudflare/workers-types": "^4.20241218.0",
+        "@cloudflare/workers-types": "^5.20261129.1",
         "wrangler": "^4.151.2",
       },
     },
@@ -298,9 +300,10 @@
     },
     "packages/core": {
       "name": "@plannotator/core",
-      "version": "0.25.41",
+      "version": "0.25.44",
       "dependencies": {
         "croner": "11.0.0",
+        "diff": "^8.0.4",
       },
       "devDependencies": {
         "typescript": "~5.8.2",
@@ -402,7 +405,7 @@
         "@pierre/trees": "1.0.0",
         "@plannotator/core": "workspace:*",
         "@plannotator/guide-viewer": "workspace:*",
-        "@plannotator/sem-jiff": "0.2.3",
+        "@plannotator/sem-jiff": "0.2.6",
         "@plannotator/shared": "workspace:*",
         "@plannotator/ui": "workspace:*",
         "lucide-react": "^1.59.0",
@@ -420,10 +423,12 @@
     },
     "packages/server": {
       "name": "@plannotator/server",
-      "version": "0.29.18",
+      "version": "0.29.29",
       "dependencies": {
+        "@agentclientprotocol/sdk": "1.9.0",
         "@modelcontextprotocol/server": "2.3.1",
         "@pierre/diffs": "1.7.2",
+        "@plannotator/acp-client": "workspace:*",
         "@plannotator/ai": "workspace:*",
         "@plannotator/core": "workspace:*",
         "@plannotator/shared": "workspace:*",
@@ -447,7 +452,7 @@
       "dependencies": {
         "@joplin/turndown-plugin-gfm": "^1.0.68",
         "@plannotator/core": "workspace:*",
-        "@plannotator/sem-jiff": "0.2.3",
+        "@plannotator/sem-jiff": "0.2.6",
         "chokidar": "^5.0.0",
         "diff": "^8.0.4",
         "parse5": "^7.3.0",
@@ -496,7 +501,7 @@
     },
     "packages/ui": {
       "name": "@plannotator/ui",
-      "version": "0.71.2",
+      "version": "0.71.5",
       "dependencies": {
         "@base-ui/react": "^1.9.0",
         "@codemirror/autocomplete": "^6.20.3",
@@ -518,7 +523,7 @@
         "@lezer/highlight": "^1.2.5",
         "@pierre/diffs": "1.7.2",
         "@plannotator/atomic-editor": "^0.9.0",
-        "@plannotator/core": "0.25.41",
+        "@plannotator/core": "0.25.44",
         "@plannotator/diagrams": "0.1.0",
         "@plannotator/markdown-editor": "^0.5.0",
         "@plannotator/web-highlighter": "^0.8.2",
@@ -826,7 +831,7 @@
 
     "@cloudflare/workerd-windows-64": ["@cloudflare/workerd-windows-64@1.20261019.1", "", { "os": "win32", "cpu": "x64" }, "sha512-z49fvKTETMCnG6wnMcQwxx9CpryFceiKz04FRjq26EkhCyzRNJ6c3UXhyZz3r5f1CXnnBZc5DcU8ZouPkUJCqw=="],
 
-    "@cloudflare/workers-types": ["@cloudflare/workers-types@4.20260702.1", "", {}, "sha512-mOhf5TUEB1m2vPrxtqoIGfz0fUC9xyxRDx5gWHy5s+OCo6dcV+g7wI1R7gYCMFohhqF/2y2xeKVwMwCJjfn/WA=="],
+    "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261129.1", "", {}, "sha512-jBsVCaw85CI+Unqy3XTwWu/jdKeZaHX92plaSJ8Gh5qvNguOwyNqWYlwiJDDYjNEMv5hU2BCW0HuMKB6yisPgg=="],
 
     "@codemirror/autocomplete": ["@codemirror/autocomplete@6.20.3", "", { "dependencies": { "@codemirror/language": "^6.0.0", "@codemirror/state": "^6.0.0", "@codemirror/view": "^6.17.0", "@lezer/common": "^1.0.0" } }, "sha512-tlosUqb+3BbxCxZdu4tKeRghPFC+QM7q4X5YhKV2eCmPG+1r2F3f4AaSz5sCrFqUtX4Jh20VFTKecl16MgiV9g=="],
 
@@ -1266,7 +1271,7 @@
 
     "@plannotator/review-editor": ["@plannotator/review-editor@workspace:packages/review-editor"],
 
-    "@plannotator/sem-jiff": ["@plannotator/sem-jiff@0.2.3", "", { "dependencies": { "@vscode/diff": "^0.0.2-133", "diff": "^8.0.4", "web-tree-sitter": "^0.27.1" }, "bin": { "sem-jiff-copy-wasm": "dist/copy-wasm-bin.js" } }, "sha512-SJ3/B84gDvihydwlrIdsOImfplzwf/2CQ//OnerzWDQGKjh1sru6vbzYe0tyyOeiyzeClXq4U9JRXLccAAWLHg=="],
+    "@plannotator/sem-jiff": ["@plannotator/sem-jiff@0.2.6", "", { "dependencies": { "@vscode/diff": "^0.0.2-133", "diff": "^8.0.4", "web-tree-sitter": "^0.27.1" }, "bin": { "sem-jiff-copy-wasm": "dist/copy-wasm-bin.js" } }, "sha512-Lp5gj6sNuci5fP4qNHIxxQSG0nRHSqdJw2XFWOt7Y0O8jKUnEqvizfMXnud1/hmGsLvUA1U6up9exvSA5Kx0aw=="],
 
     "@plannotator/server": ["@plannotator/server@workspace:packages/server"],
 

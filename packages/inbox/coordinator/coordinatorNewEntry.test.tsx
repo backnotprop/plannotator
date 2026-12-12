@@ -35,7 +35,7 @@ const { resetMachineRoutes, setSelfMachine } = await import('../inboxUrl');
 const { resetMachineLaunchesForTests } = (hasDom ? await import('../compose/useMachineLaunches') : {}) as typeof import('../compose/useMachineLaunches');
 
 const PROJECT = { id: 'prj_harbor', name: 'harbor', root: '/Users/me/work/harbor', exists: true };
-const NOT_A_CHAT = 'Only a thread you started with an agent the Inbox launched can be one.';
+const NOT_A_CHAT = 'Only a thread with an agent in it can be one.';
 const coordinator = (n: number, thread = `msg_chat${n}`): InboxCoordinator => ({ id: `coo_01KBZ0000000000000000000A${n}`, thread_id: thread, name: `Charlie Dunn ${n}`, created_at: new Date().toISOString(), managed: [] });
 
 let root: Root | null = null;
@@ -279,14 +279,28 @@ test.skipIf(!hasDom)("Send: the thread starts, is made a coordinator through the
   expect(toasts).toEqual([]);
 });
 
-test.skipIf(!hasDom)('a running session in To is refused in the rules\' words before anything is sent', async () => {
+test.skipIf(!hasDom)('a session already running in To: the thread goes to it and is made a coordinator, its chat opens', async () => {
   setCoordinatorsForTest(true, []);
   await compose({ ...composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), launch: null, session: 'ses_live' });
   await until(() => inDialog('[data-compose-to]')?.textContent?.includes('Claude Code') === true, 'the running session in To');
   typeWords();
   act(() => inDialog('[data-compose-send]')!.click());
-  await until(() => (inDialog('dialog [role="alert"], [role="alert"]')?.textContent ?? document.querySelector('dialog[data-compose]')!.textContent ?? '').includes(NOT_A_CHAT), 'the refusal');
-  await act(() => new Promise((r) => setTimeout(r, 30)));
+  await until(() => makes.length === 1, 'the make');
+  expect(starts).toEqual([{ host: 'claude-code', session: 'ses_live' }]);
+  expect(makes[0]).toMatchObject({ thread_id: 'thr_1' });
+  expect(document.querySelector('dialog[data-compose] [role="alert"]')).toBeNull();
+  await until(() => readRoute().thread === 'thr_1', 'its chat open');
+});
+
+test.skipIf(!hasDom)("a session already running in To that is a live coordinator's agent: nothing is sent or made, in the rules' words", async () => {
+  setCoordinatorsForTest(true, [{ ...coordinator(1), chat_agent: { session: 'ses_live', host: 'claude-code' } }]);
+  await compose({ ...composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), launch: null, session: 'ses_live' });
+  await until(() => inDialog('[data-compose-to]')?.textContent?.includes('Claude Code') === true, 'the running session in To');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => document.querySelector('dialog[data-compose] [role="alert"]') !== null, 'the refusal');
+  expect(document.querySelector('dialog[data-compose] [role="alert"]')?.textContent).toContain('Another coordinator holds that thread.');
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
   expect(starts).toEqual([]);
   expect(makes).toEqual([]);
 });

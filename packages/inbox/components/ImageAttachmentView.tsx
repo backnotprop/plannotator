@@ -1,5 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { ImageZoomStage, type FitAxis, type ImageZoomStageHandle, type NaturalBox, type WheelHintGate, type ZoomMode } from '@plannotator/ui/components/ImageZoomStage';
+import { rememberViewerBox, useViewerCopy } from '../fittedImage';
 import { canPanToward } from '@plannotator/ui/components/imageZoom';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ImageAnnotator } from '@plannotator/ui/components/ImageAnnotator';
@@ -284,6 +285,9 @@ export function ImageAttachmentView({
     const read = () => {
       const value = parseFloat(getComputedStyle(stage).paddingTop);
       setPad(Number.isFinite(value) ? value : 0);
+      // The box Fit draws in: the copy for it is chosen here, and the read-ahead chooses the same (fittedImage.ts).
+      const inner = Number.isFinite(value) ? 2 * value : 0;
+      rememberViewerBox({ width: stage.clientWidth - inner, height: stage.clientHeight - inner });
     };
     read();
     if (typeof window.matchMedia !== 'function') return;
@@ -291,6 +295,8 @@ export function ImageAttachmentView({
     query.addEventListener?.('change', read);
     return () => query.removeEventListener?.('change', read);
   }, []);
+  // At Fit a copy about the drawn size while the recorded size holds; the original once a zoom needs it (fittedImage.ts).
+  const drawn = useViewerCopy(src, attachment, version, pad !== null, natural !== null, phone);
 
   // Ctrl + wheel (a pinch) and Safari's gesture events over the size bar or the
   // chip must not zoom the page; the stage zooms the image from its own listeners.
@@ -534,12 +540,17 @@ export function ImageAttachmentView({
           </div>
         )}
         <div className="ib-imgbar">
-          {natural && <span className="ib-imgsize">{`${natural.width} × ${natural.height}`}</span>}
-          {natural && scale !== null && (
+          {/* Both read-outs keep their room from the first frame (inbox.css), so the bar never moves when the size arrives. */}
+          <span className="ib-imgsize" aria-hidden={natural ? undefined : true} data-image-size="">
+            {natural ? `${natural.width} × ${natural.height}` : ''}
+          </span>
+          {natural && scale !== null ? (
             <span className="ib-imgsize ib-imgzoom" data-image-zoom="">
               <span className="sr-only">Zoom </span>
               {zoomPercent(scale)}
             </span>
+          ) : (
+            <span className="ib-imgsize ib-imgzoom" aria-hidden="true" />
           )}
           <Tip content={mode === 'fit' ? 'Show the image at its own size' : 'Fit the image to the pane'}>
             <button
@@ -565,6 +576,8 @@ export function ImageAttachmentView({
               ref={zoomRef}
               key={src}
               src={src}
+              preview={drawn.preview}
+              size={drawn.size}
               alt={attachment.name}
               label={`Image: ${attachment.name}`}
               mode={mode}

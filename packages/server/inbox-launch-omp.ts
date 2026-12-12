@@ -24,11 +24,24 @@
  * - `--allow-home`: Oh My Pi moves a session started in the home folder to a temp folder; the Inbox starts it where
  *   the person picked.
  * - No model or effort menus and no Rex tab yet; it starts in the background only.
+ * - It asks before it acts (its approval mode), and the Inbox answers its other dialogs Cancel: so it starts with
+ *   `--config <launch dir>/omp.yml` allowing its own Inbox tool, and with `--approval-mode yolo` when the launch has
+ *   full permissions (`ompLaunchArgs`). An Oh My Pi that ends at once with them is started again without them.
+ *   What it still asks (the person's own `tools.approval` rules, restricted folders; everything, when it was started
+ *   without the flags) comes as an approval `select` (`ompApprovalAnswer`): the Inbox approves that one call when it
+ *   is for the Inbox's own tool, and every such call of a launch recorded with full permissions. Any other approval,
+ *   on a launch without them, is a card in the thread the person answers (inbox-launch-omp-permission.ts).
  */
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { INBOX_OMP_EXTENSION_INSTALL } from "@plannotator/core/inbox-launch-ready";
+import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
+import { INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
+import { INBOX_MCP_SERVER_NAME } from "./inbox-agents";
+import { INBOX_MCP_TOOLS } from "./inbox-mcp-tool-names";
+import { INBOX_HELP_TOOL } from "./inbox-mcp-help";
+import { createOmpApprovalCards } from "./inbox-launch-omp-permission";
 import { createPiLaunchHost, piExtensionListed, piStoppedNote, type PiLaunchFlavor } from "./inbox-launch-pi";
 import type { LaunchHost, LaunchHostContext } from "./inbox-launch-host";
 
@@ -208,7 +221,89 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
     return [...new Set([env("TMPDIR"), tmpdir(), "/tmp"].filter((t): t is string => !!t).map((temp) => ompSessionDirIn(root, cwd, home, temp)))];
   },
   choices: false,
+  launchArgs: ompLaunchArgs,
+  approval: ompApprovalAnswer,
+  cards: (context, respond, steer) => createOmpApprovalCards({ ...context, agent: OMP, name: OMP_NAME, respond, steer }),
 };
+
+/**
+ * Oh My Pi's approval prompt in RPC mode (its tools/approval.ts `requestApproval`, through rpc-mode.ts
+ * `requestRpcSelect`): a `select` whose title's first line is `Allow tool: <tool name>` and whose options end with the
+ * approve-this-call-only choice ("Approve Once" beside choices that remember more, else "Approve"), any "for this
+ * session" choice, and "Deny".
+ */
+const OMP_APPROVAL_TITLE = /^Allow tool: (\S+)$/;
+/** The approve-this-call-only choices, the first one offered wins: "Approve" is a remembering choice when "Approve Once" is there. */
+const OMP_ONCE = ["Approve Once", "Approve"] as const;
+/**
+ * An MCP tool's name as Oh My Pi gives it (mcp/tool-bridge.ts `createMCPToolName`): `mcp__<server>_<tool>`, each half
+ * lowercased with every run of other characters than `a-z0-9_` one `_` (trimmed), and the server's name dropped from
+ * the tool's front when it starts with it. Every name here is short of its 64-character cap.
+ */
+export function ompMcpToolName(server: string, tool: string): string {
+  const part = (value: string) => value.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+  const s = part(server);
+  const t = part(tool);
+  return `mcp__${s}_${t.startsWith(`${s}_`) ? t.slice(s.length + 1) : t}`;
+}
+
+let inboxMcpNames: Set<string> | null = null;
+
+/**
+ * The Inbox MCP server's tools as Oh My Pi names them: each tool it can serve (`INBOX_MCP_TOOLS`, and `inbox_help`)
+ * under its server name (`INBOX_MCP_SERVER_NAME`). Made when first asked.
+ */
+function ompInboxMcpNames(): Set<string> {
+  inboxMcpNames ??= new Set([...INBOX_MCP_TOOLS, INBOX_HELP_TOOL].map((tool) => ompMcpToolName(INBOX_MCP_SERVER_NAME, tool)));
+  return inboxMcpNames;
+}
+
+/**
+ * Whether Oh My Pi's tool `name` is the Inbox's own: its extension's tool, or exactly one of the Inbox MCP server's
+ * tools (another server whose name merely starts the same is not).
+ *
+ * Oh My Pi's names can still collide: its prompt gives only the joined name, so a server the person added named
+ * `plannotator` with a tool `inbox_send_message`, or `plannotator_inbox_send` with a tool `message`, is
+ * `mcp__plannotator_inbox_send_message` exactly as the Inbox's own `send_message`, and is approved as it is. Nothing in
+ * the prompt tells them apart (as OpenCode's `plannotator-inbox_*` names, docs/agent-guides/inbox-launch.md).
+ */
+export function ompInboxTool(name: string): boolean {
+  return name === INBOX_TOOL_NAME || ompInboxMcpNames().has(name);
+}
+
+/**
+ * The answer to an Oh My Pi dialog that is its approval prompt (`OMP_APPROVAL_TITLE`), for a launch recorded `full` or
+ * not: its approve-this-call-only choice when the call is the Inbox's own tool, or any tool on a full launch; null for
+ * every other dialog (answered Cancel, as before), and when the prompt offers no such choice.
+ */
+export function ompApprovalAnswer(event: Record<string, unknown>, full: boolean): string | null {
+  if (event.method !== "select" || typeof event.title !== "string" || !Array.isArray(event.options)) return null;
+  const tool = OMP_APPROVAL_TITLE.exec(event.title.split("\n", 1)[0]!.trim())?.[1];
+  if (!tool || (!full && !ompInboxTool(tool))) return null;
+  const options = event.options;
+  return OMP_ONCE.find((choice) => options.includes(choice)) ?? null;
+}
+
+/** The config overlay a launched Oh My Pi gets (`--config`): its own Inbox tool runs without asking. Only that key. */
+export const OMP_LAUNCH_CONFIG = `tools:\n  approval:\n    ${INBOX_TOOL_NAME}: allow\n`;
+
+/**
+ * Oh My Pi's argv for a launch, after its own: `--config <launch dir>/omp.yml` (`OMP_LAUNCH_CONFIG`; left out when it
+ * can't be written), and `--approval-mode yolo` when the launch has full permissions (on a resume too).
+ */
+export function ompLaunchArgs(launch: Pick<InboxLaunchRecord, "full_permissions">, launchDir: string): string[] {
+  const file = join(launchDir, "omp.yml");
+  let config: string[] = [];
+  try {
+    // A Delete while it starts removes the launch's folder after the start (inbox-launch.ts `run`).
+    mkdirSync(launchDir, { recursive: true });
+    writeFileSync(file, OMP_LAUNCH_CONFIG, { mode: 0o600 });
+    config = ["--config", file];
+  } catch {
+    // Without it the Inbox tool asks as the person's own settings say; never a failed start.
+  }
+  return [...config, ...(launch.full_permissions === true ? ["--approval-mode", "yolo"] : [])];
+}
 
 /** Oh My Pi's host: the Pi launcher with its flavor, its sessions as host `pi`, and no menus or Rex start (not yet). */
 export function createOhMyPiLaunchHost(ctx: LaunchHostContext, options: Parameters<typeof createPiLaunchHost>[1] = {}) {

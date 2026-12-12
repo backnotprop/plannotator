@@ -536,6 +536,7 @@ implementation architecture.
 | `PLANNOTATOR_REMOTE` | `1`/`true` for remote mode, `0`/`false` for local, unset for SSH auto-detection |
 | `PLANNOTATOR_PORT` | Fixed port (default: random locally, `19432` remote) |
 | `PLANNOTATOR_BROWSER` | Custom browser to open plans in. `none` (also `false`, `0`, `off`, `no`, `true`, `1`, `:`) opens no browser at all; the session URL is always printed. |
+| `PLANNOTATOR_PRESENTER` | An external presenter program (e.g. the [Herdr plugin](https://github.com/plannotator/herdr-plannotator)'s) that shows sessions in its own surface instead of the browser and closes them when they end. Also the `presenter` key in `~/.plannotator/config.json`. A failing presenter falls back to the browser. |
 | `PLANNOTATOR_AI` | `disabled` to disable Ask AI, Review Agents, and Guided Review; the annotate agent terminal is separate |
 | `PLANNOTATOR_SHARE` | `disabled` to turn off URL sharing |
 | `PLANNOTATOR_SHARE_URL` | Custom base URL for share links (self-hosted portal) |
@@ -555,8 +556,11 @@ export PLANNOTATOR_DATA_DIR=~/.local/share/plannotator
 
 ## Development
 
+Use Bun for source builds so the repository's dependency patches are applied.
+An unpatched file-tree dependency can leave the Code Review page blank.
+
 ```bash
-bun install
+bun install --frozen-lockfile
 
 bun run dev:hook       # Plan review server
 bun run dev:review     # Code review editor

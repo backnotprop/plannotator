@@ -219,7 +219,8 @@ test("a phone: a reply with a pin on an HTML page reads as the comment; the agen
     await page.getByRole('button', { name: /^Reply/ }).last().tap();
     await page.locator('textarea:visible').last().fill('One change on the p99 card.');
     await page.locator('[data-reply-send]:visible').last().tap();
-    const sent = page.locator('[data-reply-feedback]').last();
+    // The comment as a row of the sent reply's quiet list (parts/SentFeedback), from its record.
+    const sent = page.locator('[data-sent-feedback]').last();
     await expect(sent).toContainText('Make this amber band explicit.');
     await expect(sent).not.toContainText('div.big.warn');
     await expect(sent).not.toContainText('viewport');

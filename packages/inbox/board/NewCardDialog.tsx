@@ -12,7 +12,8 @@ import { ToPicker } from '../compose/ToPicker';
 import { ToSessionWords } from '../compose/ToSessionWords';
 import { useSessionNames } from '../compose/sessionNames';
 import { toNamedWords } from '../compose/toName';
-import { composeGroups, findTarget, hostLabel, type ComposeTarget } from '../compose/model';
+import { composeGroups, composeTargets, findTarget, hostLabel, type ComposeTarget } from '../compose/model';
+import { apartTails } from '../compose/sessionApart';
 
 /** Where a New card goes: Backlog by default, or straight to an agent (Todo). The Icebox folded into Backlog (Board columns v2). */
 export type NewCardMode = 'backlog' | 'send';
@@ -109,6 +110,8 @@ export function NewCardDialog({
   const groups = useMemo(() => composeGroups(sessions?.projects ?? [], projectRow ? { id: projectRow.id, root: projectRow.root } : null), [sessions, projectRow]);
   const target = sessions ? findTarget(sessions.projects, chosen) : null;
   const targetName = target && !phone ? nameOf(target) : null;
+  // What tells it from another running session that reads the same (compose/sessionApart.ts): To's Tip and spoken name.
+  const targetApart = target && targetName && sessions ? (apartTails(composeTargets(sessions.projects), nameOf).get(target.session) ?? null) : null;
   const anyLive = (sessions?.projects ?? []).some((g) => g.sessions.length > 0);
 
   const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : 'Add to Backlog';
@@ -270,12 +273,12 @@ export function NewCardDialog({
                   data-compose-to={target ? target.session : 'choose'}
                   aria-haspopup="listbox"
                   aria-expanded={picker}
-                  aria-label={target ? `To: ${toNamedWords(target, targetName, null)}. Change` : sessions ? 'To: choose an agent' : 'To: looking for live agents'}
+                  aria-label={target ? `To: ${toNamedWords(target, targetName, null, targetApart)}. Change` : sessions ? 'To: choose an agent' : 'To: looking for live agents'}
                   onClick={() => sessions && setPicker((open) => !open)}
                 >
                   {/* Named first, as its list names it (compose/sessionNames.tsx); a phone as before. */}
                   {target ? (
-                    <ToSessionWords target={target} name={targetName} machine={null} />
+                    <ToSessionWords target={target} name={targetName} machine={null} apart={targetApart} />
                   ) : (
                     <span className="ib-cp-tod">{sessions ? 'Choose an agent' : 'Looking for live agents…'}</span>
                   )}

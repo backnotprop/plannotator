@@ -3217,6 +3217,66 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     document.body.replaceChildren();
   });
 
+  test("a host's marker states and layout: a selected element keeps a ring, and the host hears where each marker is", async () => {
+    document.body.innerHTML = '<p id="one">One</p><p id="two">Two</p>';
+    const one = document.getElementById("one")!;
+    const two = document.getElementById("two")!;
+    one.getBoundingClientRect = () => rectOf(100, 100, 200, 40);
+    two.getBoundingClientRect = () => rectOf(100, 300, 200, 40);
+    const layouts: Record<string, unknown>[] = [];
+    const collect = (event: MessageEvent) => {
+      const message = bridgeMessageData(event);
+      if (message?.type === "plannotator-bridge-marker-layout") layouts.push(message);
+    };
+    window.addEventListener("message", collect);
+    try {
+      await withLayout(async () => {
+        for (const id of ["one", "two"]) {
+          postBridge({
+            type: "plannotator-bridge-find-and-mark",
+            id,
+            originalText: "",
+            annotationType: "comment",
+            anchor: { selector: `#${id}`, tagName: "p" },
+          });
+        }
+        await flushOverlay();
+        expect(layouts).toEqual([]);
+
+        postBridge({ type: "plannotator-bridge-set-marker-layout", active: true });
+        await flushOverlay();
+        expect(layouts.at(-1)).toMatchObject({ markers: [["one", 200, 120], ["two", 200, 320]], selected: null });
+
+        postBridge({ type: "plannotator-bridge-set-marker-states", states: { one: "selected", two: "resolved", three: "bogus" } });
+        await flushOverlay();
+        expect(markersFor("one")[0]!.getAttribute("data-state")).toBe("selected");
+        expect(markersFor("two")[0]!.getAttribute("data-state")).toBe("resolved");
+        const rings = visibleHighlights("pn-hl-ring");
+        expect(rings.map((el) => [el.style.left, el.style.top, el.style.width, el.style.height])).toEqual([["96px", "96px", "208px", "48px"]]);
+        expect(layouts.at(-1)).toMatchObject({ selected: { left: 100, top: 100, width: 200, height: 40 } });
+
+        // The page scrolled: the next pass reports the new place, once.
+        one.getBoundingClientRect = () => rectOf(100, 60, 200, 40);
+        const before = layouts.length;
+        window.dispatchEvent(new Event("scroll"));
+        await flushOverlay();
+        await flushOverlay();
+        expect(layouts.length).toBe(before + 1);
+        expect(layouts.at(-1)).toMatchObject({ markers: [["one", 200, 80], ["two", 200, 320]], selected: { top: 60 } });
+
+        postBridge({ type: "plannotator-bridge-set-marker-states", states: null });
+        await flushOverlay();
+        expect(markersFor("one")[0]!.hasAttribute("data-state")).toBe(false);
+        expect(visibleHighlights("pn-hl-ring")).toEqual([]);
+      });
+    } finally {
+      window.removeEventListener("message", collect);
+      postBridge({ type: "plannotator-bridge-set-marker-layout", active: false });
+      postBridge({ type: "plannotator-bridge-clear-marks" });
+      document.body.replaceChildren();
+    }
+  });
+
   test("a drag selection exports the root labels from when the real bridge captured it", async () => {
     document.body.innerHTML = '<p data-demo-missing="nested">Cart items</p>';
     const root = document.documentElement;

@@ -66,8 +66,12 @@ export function getAssistantMessageText(message: unknown): string | null {
 	return text.trim() ? text : null;
 }
 
-function getCurrentBranch(ctx: ExtensionContext): SessionEntryLike[] {
-	return ctx.sessionManager.getBranch() as SessionEntryLike[];
+/**
+ * The active branch. Upstream Pi and Oh My Pi return it as an array; some Pi
+ * forks return a promise of it, so every read awaits (a no-op on an array).
+ */
+async function getCurrentBranch(ctx: ExtensionContext): Promise<SessionEntryLike[]> {
+	return (await (ctx.sessionManager.getBranch() as unknown)) as SessionEntryLike[];
 }
 
 /**
@@ -88,10 +92,13 @@ export function isAssistantEntryForToolCall(entry: { message?: unknown }, toolCa
 /** Entries the last-message lookups skip (see `isAssistantEntryForToolCall`). */
 export type AssistantEntryFilter = (entry: { id: string; message?: unknown }) => boolean;
 
-export function getLastAssistantMessageSnapshot(ctx: ExtensionContext, skip?: AssistantEntryFilter): LastAssistantMessageSnapshot | null {
+export async function getLastAssistantMessageSnapshot(
+	ctx: ExtensionContext,
+	skip?: AssistantEntryFilter,
+): Promise<LastAssistantMessageSnapshot | null> {
 	// "Last" means the active conversation branch, not the newest message anywhere
 	// in the append-only session file.
-	const branch = getCurrentBranch(ctx);
+	const branch = await getCurrentBranch(ctx);
 	for (let i = branch.length - 1; i >= 0; i--) {
 		const entry = branch[i];
 		if (skip?.(entry)) continue;
@@ -103,15 +110,15 @@ export function getLastAssistantMessageSnapshot(ctx: ExtensionContext, skip?: As
 	return null;
 }
 
-export function getLastAssistantMessageText(ctx: ExtensionContext): string | null {
-	return getLastAssistantMessageSnapshot(ctx)?.text ?? null;
+export async function getLastAssistantMessageText(ctx: ExtensionContext): Promise<string | null> {
+	return (await getLastAssistantMessageSnapshot(ctx))?.text ?? null;
 }
 
-export function findAssistantMessageByEntryId(
+export async function findAssistantMessageByEntryId(
 	ctx: ExtensionContext,
 	entryId: string,
-): LastAssistantMessageSnapshot | null {
-	const branch = getCurrentBranch(ctx);
+): Promise<LastAssistantMessageSnapshot | null> {
+	const branch = await getCurrentBranch(ctx);
 	for (const entry of branch) {
 		if (entry.id !== entryId || entry.type !== "message" || !entry.message) continue;
 		const text = getAssistantMessageText(entry.message);
@@ -120,12 +127,12 @@ export function findAssistantMessageByEntryId(
 	return null;
 }
 
-export function getRecentAssistantMessages(
+export async function getRecentAssistantMessages(
 	ctx: ExtensionContext,
 	limit: number,
 	skip?: AssistantEntryFilter,
-): RecentAssistantMessage[] {
-	const branch = getCurrentBranch(ctx);
+): Promise<RecentAssistantMessage[]> {
+	const branch = await getCurrentBranch(ctx);
 	const out: RecentAssistantMessage[] = [];
 	for (let i = branch.length - 1; i >= 0 && out.length < limit; i--) {
 		const entry = branch[i];
@@ -138,10 +145,10 @@ export function getRecentAssistantMessages(
 	return out;
 }
 
-export function hasSessionMovedPastEntry(ctx: ExtensionContext, entryId: string): boolean {
+export async function hasSessionMovedPastEntry(ctx: ExtensionContext, entryId: string): Promise<boolean> {
 	if (!ctx.isIdle()) return true;
 
-	const branch = getCurrentBranch(ctx);
+	const branch = await getCurrentBranch(ctx);
 	const index = branch.findIndex((entry) => entry.id === entryId);
 	if (index === -1) return true;
 

@@ -40,8 +40,11 @@ export interface InboxLog {
   keyTaken(key: string): boolean;
   /** A new project: its first line, written whole. */
   createProject(project: InboxProject, line: InboxLine): void;
-  /** Remove a thread's messages, questions, annotations, steps and PRs (`messageIds`: the thread's messages); keep `seq` as the floor. */
-  deleteThread(project: InboxProject, threadId: string, messageIds: ReadonlySet<string>, seq: number): void;
+  /**
+   * Remove threads' messages, questions, annotations, steps and PRs, all of one project, in one pass (`messageIds`: the
+   * threads' messages); keep `seq` as the floor. What is left is what deleting them one at a time leaves.
+   */
+  deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number): void;
   /** Remove a project and everything stored for it; keep `seq` as the floor. */
   deleteProject(project: InboxProject, seq: number): void;
   /** Every stored line of one card, in any order: its History. */

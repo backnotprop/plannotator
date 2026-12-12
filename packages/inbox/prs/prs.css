@@ -76,7 +76,7 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 140ms var(--ib-prs-ease), opacity 160ms var(--ib-prs-ease);
+  transition: opacity 160ms var(--ib-prs-ease);
 }
 .ib-prt:hover { background: var(--ib-prt-hover); }
 .ib-prt:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
@@ -163,7 +163,7 @@
 .ib-prpop-title { margin: 6px 0 2px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; text-align: start; }
 .ib-prpop-meta { display: flex; flex-wrap: wrap; margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-prpop-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.ib-prpop-meta > span + span::before { content: '·'; padding: 0 5px; color: var(--ib-prt-quiet); }
+.ib-prpop-meta > span:not(:first-child)::before { content: '·'; padding: 0 5px; color: var(--ib-prt-quiet); }
 .ib-prpop-diff { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .ib-prpop-status { margin: 8px 0 0; }
 .ib-prpop-status[data-tone='you'] { color: var(--primary); }
@@ -312,7 +312,7 @@
 .ib-prtb-gl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-prtb-gn { font-weight: 400; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 /* A PR's row. */
-.ib-prtb-r td { height: 40px; border-bottom: 1px solid color-mix(in oklch, var(--border) 40%, transparent); cursor: pointer; transition: background-color 120ms var(--ib-prs-ease); }
+.ib-prtb-r td { height: 40px; border-bottom: 1px solid color-mix(in oklch, var(--border) 40%, transparent); cursor: pointer; }
 .ib-prtb-r:hover td { background: var(--ib-hover); }
 .ib-prtb-r[data-dim] td { opacity: 0.4; }
 .ib-prtb-nin { display: flex; align-items: center; gap: 4px; min-width: 0; }

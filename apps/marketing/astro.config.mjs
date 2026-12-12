@@ -6,7 +6,6 @@ import { cp } from 'node:fs/promises';
 import { INBOX_LAUNCHED, INBOX_POST_ID } from './src/lib/inbox-launch.ts';
 
 const indexableBlogPages = new Set([
-  'https://plannotator.ai/blog/',
   'https://plannotator.ai/blog/an-interactive-ui-for-the-grill-me-skill/',
   ...(INBOX_LAUNCHED ? [`https://plannotator.ai/blog/${INBOX_POST_ID}/`] : []),
 ]);

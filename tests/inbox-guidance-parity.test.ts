@@ -41,13 +41,16 @@ import {
   INBOX_CHANNEL_RULE,
   INBOX_COMMAND_BRIEFING,
   INBOX_DELEGATED_OPTIONS_RULE,
+  INBOX_DETAILS_RULE,
   INBOX_FOLLOW_THROUGH_RULE,
+  INBOX_GOAL_ASSUMES_RULE,
   INBOX_OPTION_LINES_RULE,
   INBOX_PICTURES_RULE,
   INBOX_REMINDER_TEXT,
   INBOX_REMINDER_TEXT_NO_WAKE,
   INBOX_REPLY_TO_CHECK,
   INBOX_SCENARIO_TABLE_RULE,
+  INBOX_SHOWS_CLAUSE,
   INBOX_SUBAGENT_RULE,
   INBOX_THREAD_RULE,
   INBOX_TOOL_WAKE_NOTE,
@@ -336,6 +339,26 @@ describe("Inbox guidance parity across harnesses", () => {
     for (const [surface, body] of Object.entries(bodies)) {
       expect([surface, body.split(INBOX_SCENARIO_TABLE_RULE).length - 1]).toEqual([surface, 1]);
       expect([surface, body.includes(`${INBOX_OPTION_LINES_RULE}\n${INBOX_SCENARIO_TABLE_RULE}`)]).toEqual([surface, true]);
+    }
+  });
+
+  test("Goal/Assumes, Details and several Shows (owner-approved 2026-12-09): every body and --help carry each once, Details right after Goal, no old one-picture or long-detail-in-the-file words", () => {
+    const send = INBOX_DEFAULT_TOOLS.find((tool) => tool.name === "send_message")!;
+    const bodyOf = (tool: { inputSchema: Record<string, unknown> } | null) =>
+      ((tool!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).body!.description!;
+    const surfaces: Record<string, string> = {
+      "tool: Claude Code, Pi, OpenCode": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS)),
+      "tool: OpenCode 1 (no wake)": bodyOf(inboxAgentTool(INBOX_DEFAULT_TOOLS, { wakes: false })),
+      "tool: the Claude Code mod": bodyOf(modAgentTool(INBOX_DEFAULT_TOOLS)),
+      "MCP send_message (Codex, Gemini, Cursor, MCP clients)": bodyOf(send),
+      "plannotator inbox --help": SURFACES["plannotator inbox --help"]!,
+    };
+    for (const [surface, text] of Object.entries(surfaces)) {
+      for (const words of [INBOX_GOAL_ASSUMES_RULE, INBOX_DETAILS_RULE, INBOX_SHOWS_CLAUSE]) {
+        expect([surface, words.slice(0, 40), text.split(words).length - 1]).toEqual([surface, words.slice(0, 40), 1]);
+      }
+      expect([surface, /\n(?:- )?On a decision that stops you[^\n]*\n(?:- )?When the person needs a list/.test(text)]).toEqual([surface, true]);
+      expect([surface, /one picture or file|long detail in that file/.test(text)]).toEqual([surface, false]);
     }
   });
 });

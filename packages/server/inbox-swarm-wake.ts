@@ -15,31 +15,50 @@ import { swarmJoinLine } from "@plannotator/core/swarm-skill";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { SWARM_WORDS } from "@plannotator/shared/inbox/swarm";
+import { GHOST_WORDS, ghostHintDue } from "@plannotator/shared/inbox/ghost-thread";
 import { inboxMessageStartsSwarm } from "@plannotator/shared/inbox/swarm-start";
 
 /** A notice is one line of at most this many characters. */
 const NOTICE_MAX = 300;
 
-/** The notice line words in a ghost thread are handed with (`SWARM_WORDS.wake`, or the person's); null outside one. */
+/**
+ * The notice line words in a ghost thread are handed with (`SWARM_WORDS.wake`, or the person's); null outside one. In
+ * the ghost thread of a thread that is no swarm: `GHOST_WORDS`' (ghost-thread.ts), which name the thread.
+ */
 export function swarmNoticeOf(store: InboxStore, message: InboxMessage): string | null {
-  if (!store.ghostParentOf(message.thread_id)) return null;
+  const parent = store.ghostParentOf(message.thread_id);
+  if (!parent) return null;
+  const swarm = store.ghostIsSwarm(parent);
+  const wake = swarm ? (from: string, to?: string) => SWARM_WORDS.wake(from, to) : (from: string, to?: string) => GHOST_WORDS.wake(from, parent, to);
   const author = message.author;
-  if (author.kind !== "agent") return SWARM_WORDS.wakePerson;
+  if (author.kind !== "agent") return swarm ? SWARM_WORDS.wakePerson : GHOST_WORDS.wakePerson(parent);
   const name = author.name ?? "An agent";
-  const notice = SWARM_WORDS.wake(name);
+  const notice = wake(name);
   if (notice.length <= NOTICE_MAX) return notice;
   // A name too long for the line is shortened, never read as the person's words; `--to` then takes the member's
-  // session, which `swarm say` takes as it takes a name.
+  // session, which `swarm say` and `inbox ghost` take as they take a name.
   const to = author.session && author.session.length <= 80 ? author.session : undefined;
   const chars = [...name];
-  const line = () => SWARM_WORDS.wake(`${chars.join("")}…`, to ?? `${chars.join("")}…`);
+  const line = () => wake(`${chars.join("")}…`, to ?? `${chars.join("")}…`);
   while (chars.length > 1 && line().length > NOTICE_MAX) chars.pop();
   return line();
 }
 
+/**
+ * The wake of `reply` for `receiver`: Swarm's (below), and, in a thread that is no swarm with two or more agents, the
+ * person's first message to each agent there carries `GHOST_WORDS.hint` (ghost-thread.ts `ghostHintDue`).
+ */
+export function ghostWakeOf(store: InboxStore, reply: InboxMessage, command: InboxReplyCommand, on: boolean, receiver: string | null): InboxReplyCommand {
+  const wake = swarmWakeOf(store, reply, command, on);
+  if (wake.moved || !ghostHintDue(store, reply, receiver)) return wake;
+  return { ...wake, body: `${wake.body}\n\n${GHOST_WORDS.hint(reply.thread_id)}` };
+}
+
 export function swarmWakeOf(store: InboxStore, reply: InboxMessage, command: InboxReplyCommand, on: boolean): InboxReplyCommand {
-  if (!on) return command;
   const parent = store.ghostParentOf(reply.thread_id);
+  // A ghost thread's words are a notice: a swarm's while Swarm is on, and the ghost thread of a thread that is no swarm
+  // (ghost-thread.ts) with the switch on or off.
+  if (!on && !(parent && !store.ghostIsSwarm(parent))) return command;
   if (parent) {
     const notice = swarmNoticeOf(store, reply)!;
     const subject = store.threadSubject(parent);

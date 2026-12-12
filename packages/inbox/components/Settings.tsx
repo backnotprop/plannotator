@@ -12,12 +12,14 @@ import { ConnectPicker } from './ConnectPicker';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { AccountsRefresh, AccountsSection } from './Accounts';
 import { LinearKeySettings } from './LinearKeySettings';
+import { PlannotatorAccountSettings } from './PlannotatorAccountSettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
 import { AppearanceSection } from './AppearanceSettings';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
 import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
-import type { TestResult } from '../notify';
+import type { TestResult, TurnOnResult } from '../notify';
+import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
 import { blockedSteps, browserName, isMac, notifyStatusKind, notifyStatusText, reachText, testMissHint } from '../notifyStatus';
 import { DevicesSection, devicesNeedAttention, usePhones } from './Devices';
 import { CloudAgentsSection } from '../cloud/CloudAgents';
@@ -40,11 +42,14 @@ import { ScheduledSettingsRow } from '../scheduled/SettingsRow';
 import { SwarmSettingsRow } from '../swarm/SwarmSettingsRow';
 import { ThreadPaneSettingsRow } from '../threadPane/ThreadPaneSettingsRow';
 import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
+import { AssistantSettings } from '../assistant/AssistantSettings';
+import { AssistantSwitchRow } from '../assistant/AssistantSwitchRow';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
 import { LoadError } from './SettingsLoadError';
 import { ReviewsSection, useReviewsShown } from '../reviewSettings/ReviewsSection';
+import { OldArchivedDelete } from './OldArchivedDelete';
 
 const TOOL_HOSTS: { host: AgentToolHost; name: string }[] = [
   { host: 'claude-code', name: 'Claude Code' },
@@ -90,7 +95,7 @@ export interface SettingsPageProps {
   context: ConnectContext | null;
   error: string | null;
   onToggleTool: (host: AgentToolHost, next: boolean) => void;
-  /** Settings → Capabilities → Experimental: Grid's, Swarm's, Work and decisions' and Coordinator's switches (`feature`). Absent (or an Inbox that reports none): none of their rows. */
+  /** Settings → Capabilities → Experimental: Swarm's, Work and decisions' and Coordinator's switches, and Deprecated: Grid's (`feature`). Absent (or an Inbox that reports none): none of their rows. */
   onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
   /** Settings → Capabilities → Decision mode (config.json `inboxDecisionMode`, on unless turned off). Absent: no row. */
   onToggleDecisionMode?: (next: boolean) => void;
@@ -114,8 +119,6 @@ export interface SettingsPageProps {
   onToggleSteps?: (next: boolean) => void;
   /** Settings → Capabilities → Routines (after Checklist). Absent (or an Inbox without it, Windows among them): no row. */
   onToggleScheduled?: (next: boolean) => void;
-  /** Settings → Capabilities → Bro mode (approval "bro-mode"). Absent (or an Inbox without it): no row. */
-  onToggleBro?: (next: boolean) => void;
   /** Settings → Capabilities → Experimental → "Float reply drafts" (approval "inbox-reply-floaters", off by default). Absent (or an Inbox without it): no row. */
   onToggleFloatDrafts?: (next: boolean) => void;
   /** Settings → General → When an agent sends you something → the Mark read warning (the owner's ask, 2026-11-10). Absent (or an Inbox without it): no row. */
@@ -124,7 +127,8 @@ export interface SettingsPageProps {
   onToggleTailscale: (next: boolean, replaceExposed?: boolean) => void;
   tailscaleBusy: boolean;
   permission: NotificationPermission | 'unsupported';
-  onToggleNotifications: (next: boolean) => void;
+  /** notify.ts `setEnabled`: on settles with what the browser said, so the row never stands still. */
+  onToggleNotifications: (next: boolean) => Promise<TurnOnResult | void> | void;
   /** Whether any open Inbox tab can show a notification (the server's live report). */
   notifyReach?: InboxNotifyReach | null;
   /** Raise a test notice now (notify.ts `sendTest`). */
@@ -248,7 +252,7 @@ function GeneralSection({
   updateRow?: ReactNode;
   settings: SettingsModel;
   permission: NotificationPermission | 'unsupported';
-  onToggleNotifications: (next: boolean) => void;
+  onToggleNotifications: (next: boolean) => Promise<TurnOnResult | void> | void;
   notifyReach?: InboxNotifyReach | null;
   onTestNotification?: () => Promise<TestResult>;
   sound?: InboxSound;
@@ -258,6 +262,10 @@ function GeneralSection({
   const browser = browserName();
   const address = typeof window !== 'undefined' ? window.location.host : '';
   const [tested, setTested] = useState<TestResult | null>(null);
+  // Allow, or the switch turned on before the browser was asked: busy while it asks, then what came of it.
+  const [tried, ask] = useTurnOnAsk();
+  const turnOn = () => ask(() => onToggleNotifications(true));
+  const unanswered = permission === 'default' && (tried === 'no-answer' || tried === 'unavailable') ? tried : null;
   const reach = notifyReach ?? settings.notify_reach ?? null;
   const reachLine =
     permission === 'unsupported'
@@ -299,19 +307,40 @@ function GeneralSection({
               </span>
             </span>
             <span className="ib-ctl">
-              {status === 'not-allowed' && settings.notifications.enabled && (
-                <button type="button" className="ib-btn ib-pri ib-sm" data-notify-allow="" onClick={() => onToggleNotifications(true)}>
-                  Allow
+              {status === 'not-allowed' && settings.notifications.enabled && unanswered !== 'unavailable' && (
+                // aria-disabled, not disabled, while it asks: a disabled button drops keyboard focus to the page.
+                <button
+                  type="button"
+                  className="ib-btn ib-pri ib-sm"
+                  data-notify-allow=""
+                  aria-busy={tried === 'asking' || undefined}
+                  aria-disabled={tried === 'asking' || undefined}
+                  onClick={turnOn}
+                >
+                  {tried === 'asking' ? 'Turning on…' : 'Allow'}
                 </button>
               )}
               <Switch
                 on={notificationsOn}
                 labelledBy="ib-notify-label"
                 disabled={permission === 'unsupported' || permission === 'denied'}
-                onClick={() => onToggleNotifications(!notificationsOn)}
+                busy={tried === 'asking'}
+                onClick={() => (notificationsOn ? void onToggleNotifications(false) : turnOn())}
               />
             </span>
           </div>
+          {/* The live region is here before its words (a screen reader often skips one inserted with them). Not when
+              notifications are unsupported: nothing is asked then, and the row above stays the card's last. */}
+          {permission !== 'unsupported' && (
+            <div role="status" data-notify-said="">
+              {unanswered && (
+                <div className="ib-callout ib-in-card" data-notify-tried={unanswered}>
+                  <Icon name="info" />
+                  <span>{turnOnTriedText(unanswered, browser, address)}</span>
+                </div>
+              )}
+            </div>
+          )}
           {permission === 'denied' && (
             <div className="ib-callout ib-warn ib-in-card" data-notifications-blocked="">
               <Icon name="warn" />
@@ -399,8 +428,10 @@ export const SYSTEM_SETTINGS_ROW_VISIBLE: boolean = INBOX_SYSTEM_SWITCH_SHOWN;
  * turned off, `{ decision_mode: { on } }`; the owner, 2026-11-24),
  * Routines, Code review. Then the
  * Experimental group ("Experimental just needs to be within Capabilities,
- * under the main list"): Grid (off unless turned on, locked while
- * PLANNOTATOR_EXPERIMENTAL decides), Swarm (the same), Bro mode, Float reply drafts.
+ * under the main list"): Swarm (off unless turned on, locked while
+ * PLANNOTATOR_EXPERIMENTAL decides), Float reply drafts. Last the
+ * Deprecated group (the owner, 2026-12-08): Grid (the same rules as Swarm),
+ * planned for removal and working as before.
  */
 function CapabilitiesSection({
   board,
@@ -418,8 +449,6 @@ function CapabilitiesSection({
   systemProjects,
   chapterDiagrams,
   onToggleChapterDiagrams,
-  bro,
-  onToggleBro,
   floatDrafts,
   onToggleFloatDrafts,
   experimental,
@@ -448,9 +477,6 @@ function CapabilitiesSection({
   /** Chapter diagrams: null unless Code review is on (the server sends it only then). */
   chapterDiagrams: { on: boolean } | null;
   onToggleChapterDiagrams?: (next: boolean) => void;
-  /** Bro mode (approval "bro-mode"), null on an Inbox without it. */
-  bro: { on: boolean } | null;
-  onToggleBro?: (next: boolean) => void;
   /** Floating reply drafts (approval "inbox-reply-floaters", off by default), null on an Inbox without the switch. */
   floatDrafts: { on: boolean } | null;
   onToggleFloatDrafts?: (next: boolean) => void;
@@ -473,8 +499,6 @@ function CapabilitiesSection({
   const systemRow = system && onToggleSystem && codeReview?.on === true && (SYSTEM_SETTINGS_ROW_VISIBLE || system.on || systemRowSeen);
   // Chapter diagrams sits under Code review, as System does, and shows only while Code review is on.
   const chapterDiagramsRow = chapterDiagrams && onToggleChapterDiagrams && codeReview?.on === true;
-  // Bro mode sits in the Experimental group (the owner, 2026-11-08), so the group shows for it alone too.
-  const broRow = bro && onToggleBro;
   // Floating reply drafts (the owner, 2026-11-08): off by default, so its switch sits with the features still being tried.
   const floatRow = floatDrafts && onToggleFloatDrafts;
   const decisionRow = decisionMode && onToggleDecisionMode;
@@ -597,45 +621,17 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(gridRow || ((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator) && onToggleExperimental) || broRow || floatRow) && (
+      {(((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator || experimental?.assistant) && onToggleExperimental) || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
           </h2>
           <p>Features still being tried. Each stays off until you turn it on.</p>
           <div className="ib-card">
-            {gridRow && experimental?.grid && (
-              // Grid (approval "inbox-agent-grid"): its page in the sidebar while on; nothing of it while off.
-              <div className="ib-prow" data-settings-grid="">
-                <span className="ib-txt">
-                  <span className="ib-l" id="ib-grid-label">Grid</span>
-                  <span className="ib-desc">
-                    {experimental.grid.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${experimental.grid.env ? 'on' : 'off'}.` : 'A page in the sidebar with all your agents’ work: what needs you, what is moving, what landed and what was dropped.'}
-                  </span>
-                </span>
-                <span className="ib-ctl">
-                  <Switch on={experimental.grid.on} labelledBy="ib-grid-label" disabled={experimental.grid.env !== null} onClick={() => onToggleExperimental(!experimental.grid!.on, 'grid')} />
-                </span>
-              </div>
-            )}
             <SwarmSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
-            {broRow && (
-              <div className="ib-prow" data-settings-bro="">
-                <span className="ib-txt">
-                  <span className="ib-l" id="ib-bro-label">
-                    Bro mode
-                  </span>
-                  <span className="ib-desc">
-                    Agents write to your Inbox in plain words. Applies to new agent sessions. In open Claude Code sessions, run <code>/reload-plugins plannotator</code>.
-                  </span>
-                </span>
-                <span className="ib-ctl">
-                  <Switch on={bro.on} labelledBy="ib-bro-label" onClick={() => onToggleBro(!bro.on)} />
-                </span>
-              </div>
-            )}
+            <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">
@@ -649,6 +645,30 @@ function CapabilitiesSection({
                 </span>
               </div>
             )}
+          </div>
+        </section>
+      )}
+      {/* The Inbox assistant (assistant/AssistantSettings.tsx): only while its experimental switch is on. */}
+      <AssistantSettings />
+      {gridRow && experimental?.grid && (
+        // Deprecated (the owner, 2026-12-08: "Grid should move to a deprecated experimental column"): the switches of
+        // features planned for removal, after Experimental. Grid works as before; only its row moved here.
+        <section className="ib-sgroup" data-settings-deprecated="" aria-labelledby="ib-g-deprecated">
+          <h2 id="ib-g-deprecated">Deprecated</h2>
+          <p>Planned for removal. Each keeps working until then.</p>
+          <div className="ib-card">
+            {/* Grid (approval "inbox-agent-grid"): its page in the sidebar while on; nothing of it while off. */}
+            <div className="ib-prow" data-settings-grid="">
+              <span className="ib-txt">
+                <span className="ib-l" id="ib-grid-label">Grid</span>
+                <span className="ib-desc">
+                  {experimental.grid.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${experimental.grid.env ? 'on' : 'off'}.` : 'A page in the sidebar with all your agents’ work: what needs you, what is moving, what landed and what was dropped.'}
+                </span>
+              </span>
+              <span className="ib-ctl">
+                <Switch on={experimental.grid.on} labelledBy="ib-grid-label" disabled={experimental.grid.env !== null} onClick={() => onToggleExperimental(!experimental.grid!.on, 'grid')} />
+              </span>
+            </div>
           </div>
         </section>
       )}
@@ -947,7 +967,8 @@ export function SettingsPage(props: SettingsPageProps) {
   if (props.landOnExperimental && !landAsked.current) landing.current = true;
   landAsked.current = props.landOnExperimental === true;
   if (section !== 'capabilities') landing.current = false;
-  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.grid || settings?.experimental?.swarm || settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
+  // Grid's row is in the Deprecated group, so it does not draw the Experimental group.
+  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.swarm || settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
   useEffect(() => {
     if (!landing.current || !experimentalShown || !experimentalHeading.current) return;
     landing.current = false;
@@ -966,7 +987,6 @@ export function SettingsPage(props: SettingsPageProps) {
   const codeReview = settings?.code_review && props.onToggleCodeReview ? settings.code_review : null;
   const system = settings?.system && props.onToggleSystem ? settings.system : null;
   const chapterDiagrams = settings?.chapter_diagrams && props.onToggleChapterDiagrams ? settings.chapter_diagrams : null;
-  const bro = settings?.bro && props.onToggleBro ? settings.bro : null;
   const floatDrafts = settings?.float_drafts && props.onToggleFloatDrafts ? settings.float_drafts : null;
   // Machines shows while this Inbox can link one (its merged view names this machine); an older Inbox has no such page.
   const machines = props.machines ?? [];
@@ -975,7 +995,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const [look] = useListLook();
   const reviewsShown = useReviewsShown(settings);
   const sections = SETTINGS_SECTIONS.filter(
-    (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || bro !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloud.shown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
+    (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloud.shown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
   );
   /** The phone's list of sections, in its groups: settings, then your data and Plannotator. */
   const dataSection = (id: SettingsSection) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about';
@@ -1097,6 +1117,7 @@ export function SettingsPage(props: SettingsPageProps) {
           <>
             <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
+            <PlannotatorAccountSettings />
           </>
         );
         break;
@@ -1153,9 +1174,14 @@ export function SettingsPage(props: SettingsPageProps) {
                 )}
               </div>
             ) : store.projects.length > 0 ? (
-              <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
-                <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
-              </div>
+              <>
+                <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
+                  <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
+                </div>
+                <div className="ib-oldarc">
+                  <OldArchivedDelete phone={phone} storeKey={store} />
+                </div>
+              </>
             ) : (
               <div className={storeFade ? `ib-card ib-sempty ${storeFade}` : 'ib-card ib-sempty'}>
                 <Icon name="disk" />
@@ -1183,7 +1209,7 @@ export function SettingsPage(props: SettingsPageProps) {
         break;
       case 'capabilities':
         body =
-          (board && props.onToggleBoard) || steps || decisionMode || scheduled || codeReview || bro || experimental ? (
+          (board && props.onToggleBoard) || steps || decisionMode || scheduled || codeReview || experimental ? (
             <>
             <CapabilitiesSection
               board={board}
@@ -1201,8 +1227,6 @@ export function SettingsPage(props: SettingsPageProps) {
               systemProjects={props.systemProjects}
               chapterDiagrams={chapterDiagrams}
               onToggleChapterDiagrams={props.onToggleChapterDiagrams}
-              bro={bro}
-              onToggleBro={props.onToggleBro}
               floatDrafts={floatDrafts}
               onToggleFloatDrafts={props.onToggleFloatDrafts}
               experimental={experimental}

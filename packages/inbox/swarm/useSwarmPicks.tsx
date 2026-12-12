@@ -3,9 +3,10 @@ import { Icon } from '../icons';
 import { hostLabel, type ComposeStart, type ComposeTarget } from '../compose/model';
 import { toNamedWords, toSessionWords, toStartWords } from '../compose/toName';
 import { AgentPill } from '../components/AgentPill';
+import { Tip } from '../components/Tip';
 import { ToPicker } from '../compose/ToPicker';
 import { PhoneToSheet } from '../compose/PhoneToSheet';
-import type { ToMachine } from '../compose/toMachines';
+import { agentsPickable, type ToMachine } from '../compose/toMachines';
 import type { StartThreadInput } from '../api';
 import { SwarmBadge } from './SwarmBadge';
 import { SWARM_TO_MARKS_DESK, SwarmToButton } from './SwarmToButton';
@@ -32,7 +33,8 @@ export function swarmPickTags(picks: readonly SwarmPick[], machines: readonly To
  * New message's other agents and the Swarm badge (docs/agent-guides/inbox-swarm.md, "Starting a swarm"), while Swarm
  * is on (swarmOn.ts; off, ComposeDialog draws none of this). After the first pick a `+` (Add an agent) opens the same
  * picker over every computer To reaches (an agent on a linked computer works in the thread too), each picked row
- * checked; a pick adds or removes an agent. With a second agent in To a computer's To is one button on one line
+ * checked; a pick adds or removes an agent. The `+` stays however many are in To (the owner, 2026-12-08), disabled with
+ * a Tip saying why while no other agent is running. With a second agent in To a computer's To is one button on one line
  * (`deskTo`, the owner 2026-12-07: "just stack the icons staggered like on top of each other slightly"): the agents'
  * marks stacked, "N agents", a Tip naming them; it opens the same list, where taking out To's first makes the next one
  * To. Send carries `tags`: one thread with every agent in it, each handed it with its own delivery.
@@ -105,6 +107,8 @@ export function useSwarmPicks(input: {
   const checked = useMemo(() => new Set(picks.map((p) => p.target.session)), [picks]);
   // The sessions running now: To's first taken out, the next one still running is To (one that ended can't be).
   const live = useMemo(() => new Set(input.machines.flatMap((m) => m.groups.flatMap((g) => g.sessions.map((s) => s.session)))), [input.machines]);
+  // The ones the list lets a person pick now: an asleep computer's agents are shown there, never picked.
+  const ready = useMemo(() => new Set(input.machines.filter(agentsPickable).flatMap((m) => m.groups.flatMap((g) => g.sessions.map((s) => s.session)))), [input.machines]);
   /** To's first taken out: the first other agent still running is To, and the ended ones leave (none can take words). */
   const promote = () => {
     const next = picks.find((p) => live.has(p.target.session));
@@ -113,6 +117,8 @@ export function useSwarmPicks(input: {
     input.to.pick(next.target);
   };
   const stackRef = useRef<HTMLButtonElement | null>(null);
+  /** The button that opened the list (the `+` or the stack): Escape gives focus back to it. */
+  const openedBy = useRef<HTMLElement | null>(null);
 
   /** Adds the agent beside To, or takes it out; To's own first is never one of them. */
   const flip = (target: ComposeTarget, machine: string | null) => {
@@ -139,10 +145,31 @@ export function useSwarmPicks(input: {
   const asIs = (pill: ReactNode) => pill;
   if (!anchor) return { row: null, phoneTo: asIs, deskTo: asIs, picker: null, send: {}, picks, on: false };
 
-  const add = picks.length === 0 && (
-    <button type="button" className="ib-swarm-add" data-compose-add-agent="" aria-label="Add an agent" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
-      <Icon name="plus" size={16} />
-    </button>
+  // Add an agent stays beside To however many are in it (the owner, 2026-12-08: "I just always want the ability to add
+  // agents. Especially when I start swarming, the plus button goes away"): it was drawn only while To had one agent.
+  // With no other agent to pick it stays, disabled, and its Tip says why. Disabled by `aria-disabled`, never `disabled`:
+  // it keeps focus, so a keyboard or a screen reader reaches it and hears why; a press does nothing.
+  const others = [...ready].some((session) => session !== firstSession && !checked.has(session));
+  const off = !others && !open;
+  const add = (
+    <Tip content={others ? null : 'No other agent is running.'}>
+      <button
+        type="button"
+        className="ib-swarm-add"
+        data-compose-add-agent=""
+        aria-label={others ? 'Add an agent' : 'Add an agent. No other agent is running.'}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-disabled={off ? 'true' : undefined}
+        onClick={(e) => {
+          if (off) return;
+          openedBy.current = e.currentTarget;
+          setOpen((was) => !was);
+        }}
+      >
+        <Icon name="plus" size={16} />
+      </button>
+    </Tip>
   );
   const badge = (
     <span className="ib-swarm-end">
@@ -159,7 +186,7 @@ export function useSwarmPicks(input: {
     </span>
   );
 
-  /** A computer: after To's button, in To's row: Add an agent while To has one agent, then the badge. */
+  /** A computer: after To's button, in To's row: Add an agent, then the badge. */
   const row: ReactNode = input.phone ? null : (
     <>
       {add}
@@ -234,7 +261,10 @@ export function useSwarmPicks(input: {
         cap={SWARM_TO_MARKS_DESK}
         tip={tipNames}
         popup="listbox"
-        onClick={() => setOpen((was) => !was)}
+        onClick={() => {
+          openedBy.current = stackRef.current;
+          setOpen((was) => !was);
+        }}
         buttonRef={(el) => {
           stackRef.current = el;
           // To's control while it names them all; a new session's To is its name field's arrow (StartName.tsx).
@@ -253,10 +283,11 @@ export function useSwarmPicks(input: {
       </>
     );
   };
-  /** The stack's list closed (Escape, Back or a press outside): focus back on the stack, as To's own list does. */
+  /** The list closed (Escape, Back or a press outside): focus back on what opened it (the `+` or the stack), as To's own list does. */
   const closeStack = () => {
     setOpen(false);
-    stackRef.current?.focus();
+    const back = openedBy.current?.isConnected ? openedBy.current : stackRef.current;
+    back?.focus();
   };
   const opensOn = input.first?.machineKey ?? input.starting?.machineKey ?? machines[0]?.key;
   const picker: ReactNode = input.phone ? (

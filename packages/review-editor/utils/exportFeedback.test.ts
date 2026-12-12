@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { buildProseFeedback, exportReviewFeedback } from "./exportFeedback";
+import { buildProseFeedback, commitShaFromMode, exportReviewFeedback } from "./exportFeedback";
 import { AnnotationType, type Annotation, type CodeAnnotation, type CommentAnnotation } from "@plannotator/ui/types";
 import type { PRMetadata } from "@plannotator/shared/pr-types";
 
@@ -561,6 +561,24 @@ describe("exportReviewFeedback", () => {
       { mode: `commit:${sha}` },
     );
     expect(result).not.toContain("anchored");
+  });
+
+  it("keeps a range's annotations apart from its newest commit's own diff", () => {
+    const oldest = "0123456789abcdef0123456789abcdef01234567";
+    const newest = "89abcdef0123456789abcdef0123456789abcdef";
+    const rangeMode = `commits:${oldest}..${newest}`;
+    const anchor = commitShaFromMode(rangeMode)!;
+    // Sent from the range it was made on: no note, and the header names both ends.
+    const same = exportReviewFeedback([ann({ commitSha: anchor })], undefined, { mode: rangeMode });
+    expect(same).not.toContain("anchored");
+    expect(same).toContain("`0123456..89abcde`");
+    // Sent from the newest commit alone: its lines belong to another diff.
+    const single = exportReviewFeedback([ann({ commitSha: anchor })], undefined, { mode: `commit:${newest}` });
+    expect(single).toContain("anchored");
+    expect(single).toContain("`0123456..89abcde`");
+    // And a single commit's note is not taken as the range's.
+    const back = exportReviewFeedback([ann({ commitSha: newest })], undefined, { mode: rangeMode });
+    expect(back).toContain("anchored");
   });
 
   it("renders readable GitButler targets and preserves annotation provenance", () => {

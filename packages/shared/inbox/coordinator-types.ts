@@ -131,6 +131,11 @@ export interface InboxCoordinator {
    * that the Inbox could not wake it for (coordinator-wake.ts). Absent: running, or nothing needs it, or an older Inbox.
    */
   not_running?: CoordinatorNotRunning;
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): its chat's agent session now (the thread's owner,
+   * `store.threadOwner`), launched by the Inbox or not; the window draws its face. Absent: none, or an older Inbox.
+   */
+  chat_agent?: { session: string; host: string | null };
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
   reminders?: InboxCoordinatorReminder[];
   /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the 15-minute gap holds and a digest says since when). */

@@ -12,7 +12,8 @@ import { PermissionCard } from './PermissionCard';
 import { AIConfigBar } from './AIConfigBar';
 import { submitHint } from '@plannotator/ui/utils/platform';
 import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea';
-import { findSessionBridge, hasNonInterruptibleSession, type AIProviderOption } from '@plannotator/ui/utils/aiProvider';
+import { findSessionBridge, hasNonInterruptibleSession, isSessionBridgeProvider, type AIProviderOption } from '@plannotator/ui/utils/aiProvider';
+import { getProviderMeta } from '@plannotator/ui/components/ProviderIcons';
 import { NewChatButton } from '@plannotator/ui/components/ai/NewChatButton';
 import { SessionAskActions, SessionAskNote, SessionAskStatus, sessionAskErrorTone, type SessionAskAction } from '@plannotator/ui/components/ai/SessionAskNotice';
 
@@ -46,6 +47,32 @@ interface FileGroup {
   messages: AIChatEntry[];
 }
 
+interface Answerer {
+  label: string;
+  icon: React.FC<{ className?: string }>;
+}
+
+/**
+ * Who answered each question, once a chat mixes "Ask this session" with a
+ * separate provider (#4693): the session's own label, or the provider's name
+ * and model, as the config bar shows them. Null while every answer came from
+ * one place, so an untouched chat looks as it always has.
+ */
+function answererFor(messages: AIChatEntry[], providers: AIProviderOption[]): ((response: AIChatEntry['response']) => Answerer | null) | null {
+  const bridge = findSessionBridge(providers);
+  if (!bridge) return null;
+  const mixed = messages.some(m => m.response.providerId && m.response.providerId !== bridge.id);
+  if (!mixed) return null;
+  return (response) => {
+    const provider = response.providerId ? providers.find(p => p.id === response.providerId) : undefined;
+    if (!provider) return null;
+    const meta = getProviderMeta(provider.name, provider.label);
+    const models = provider.models ?? [];
+    const model = models.find(m => m.id === response.model) ?? (response.model ? undefined : models.find(m => m.default) ?? models[0]);
+    return { label: model ? `${meta.label} · ${model.label}` : meta.label, icon: meta.icon };
+  };
+}
+
 function getQuestionScope(q: AIChatEntry['question']): 'general' | 'file' | 'line' {
   if (!q.filePath) return 'general';
   if (q.lineStart == null) return 'file';
@@ -73,6 +100,13 @@ export const AITab: React.FC<AITabProps> = ({
 }) => {
   // A session that is never interrupted (T3 Code): Stop only stops listening.
   const listenOnly = hasNonInterruptibleSession(aiProviders);
+  // A separate provider picked instead of that session stops for real.
+  const selectedProvider = aiProviders.find(p => p.id === aiConfig?.providerId);
+  const stopListensOnly = listenOnly && (!selectedProvider || isSessionBridgeProvider(selectedProvider));
+  // A question being answered. A busy "Ask this session" answer waiting on
+  // its choice does not count: picking another provider instead settles it
+  // as not sent, without touching the agent's own turn.
+  const questionInFlight = isStreaming || isCreatingSession;
   const scrollRef = useRef<HTMLDivElement>(null);
   // File chat groups default to expanded; this tracks the ones the user has
   // explicitly collapsed (inverted set), so a freshly-shown file's chat is
@@ -109,6 +143,8 @@ export const AITab: React.FC<AITabProps> = ({
 
     return { fileGroups, generalMessages: general };
   }, [messages]);
+
+  const answerer = useMemo(() => answererFor(messages, aiProviders), [messages, aiProviders]);
 
   // Navigating to a file re-expands its group even if the user had collapsed it.
   useEffect(() => {
@@ -198,9 +234,10 @@ export const AITab: React.FC<AITabProps> = ({
           selectedReasoningEffort={aiConfig?.reasoningEffort ?? null}
           onReasoningEffortChange={(effort) => onAIConfigChange?.({ reasoningEffort: effort })}
           hasSession={hasAISession}
+          busy={questionInFlight}
           setupHint={askSessionSetupHint}
         />
-        {onAskGeneral && <GeneralInput value={generalInput} onChange={setGeneralInput} onSubmit={handleGeneralSubmit} disabled={isStreaming} isStreaming={isStreaming} onStop={onStop} observationOnly={listenOnly} />}
+        {onAskGeneral && <GeneralInput value={generalInput} onChange={setGeneralInput} onSubmit={handleGeneralSubmit} disabled={isStreaming} isStreaming={isStreaming} onStop={onStop} observationOnly={stopListensOnly} />}
       </div>
     );
   }
@@ -212,7 +249,7 @@ export const AITab: React.FC<AITabProps> = ({
           onNewChat={handleNewChat}
           busy={isStreaming || isCreatingSession}
           pendingChoice={hasPendingBusyChoice(messages)}
-          sessionBridge={!!findSessionBridge(aiProviders)}
+          sessionBridge={isSessionBridgeProvider(aiProviders.find(p => p.id === aiConfig?.providerId) ?? findSessionBridge(aiProviders))}
         />
       )}
       <OverlayScrollArea className="flex-1 min-h-0">
@@ -248,7 +285,7 @@ export const AITab: React.FC<AITabProps> = ({
               {isExpanded && (
                 <div className="ml-3 border-l border-border/30 pl-2 space-y-2 mt-1">
                   {fileMessages.map(({ question, response }) => (
-                    <QAPair key={question.id} question={question} response={response} canInterrupt={!listenOnly} onScrollToLines={onScrollToLines} onSessionAskAction={onSessionAskAction} />
+                    <QAPair key={question.id} question={question} response={response} answeredBy={answerer?.(response)?.label} answeredByIcon={answerer?.(response)?.icon} canInterrupt={!listenOnly} onScrollToLines={onScrollToLines} onSessionAskAction={onSessionAskAction} />
                   ))}
                 </div>
               )}
@@ -268,7 +305,7 @@ export const AITab: React.FC<AITabProps> = ({
             )}
             <div className="space-y-2">
               {generalMessages.map(({ question, response }) => (
-                <QAPair key={question.id} question={question} response={response} canInterrupt={!listenOnly} onScrollToLines={onScrollToLines} onSessionAskAction={onSessionAskAction} />
+                <QAPair key={question.id} question={question} response={response} answeredBy={answerer?.(response)?.label} answeredByIcon={answerer?.(response)?.icon} canInterrupt={!listenOnly} onScrollToLines={onScrollToLines} onSessionAskAction={onSessionAskAction} />
               ))}
             </div>
           </div>
@@ -305,11 +342,12 @@ export const AITab: React.FC<AITabProps> = ({
         selectedReasoningEffort={aiConfig?.reasoningEffort ?? null}
         onReasoningEffortChange={(effort) => onAIConfigChange?.({ reasoningEffort: effort })}
         hasSession={hasAISession}
+        busy={questionInFlight}
         setupHint={askSessionSetupHint}
       />
 
       {/* General question input */}
-      {onAskGeneral && <GeneralInput value={generalInput} onChange={setGeneralInput} onSubmit={handleGeneralSubmit} disabled={isStreaming} isStreaming={isStreaming} onStop={onStop} observationOnly={listenOnly} />}
+      {onAskGeneral && <GeneralInput value={generalInput} onChange={setGeneralInput} onSubmit={handleGeneralSubmit} disabled={isStreaming} isStreaming={isStreaming} onStop={onStop} observationOnly={stopListensOnly} />}
     </div>
   );
 };
@@ -391,7 +429,10 @@ const QAPair = memo<{
   onScrollToLines: AITabProps['onScrollToLines'];
   onSessionAskAction?: AITabProps['onSessionAskAction'];
   canInterrupt?: boolean;
-}>(({ question, response, onScrollToLines, onSessionAskAction, canInterrupt }) => {
+  /** Who answered, when the chat mixes "Ask this session" and a separate provider. */
+  answeredBy?: string;
+  answeredByIcon?: Answerer['icon'];
+}>(({ question, response, onScrollToLines, onSessionAskAction, canInterrupt, answeredBy, answeredByIcon: AnsweredByIcon }) => {
   const scope = getQuestionScope(question);
   const renderedResponse = useMemo(
     () => response.text ? renderChatMarkdown(response.text) : null,
@@ -425,6 +466,12 @@ const QAPair = memo<{
 
       {/* Response */}
       <div className="group relative p-2.5 rounded-lg border border-border/50 bg-popover/50 hover:bg-muted/30 transition-colors">
+        {answeredBy && (
+          <div className="mb-1.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" data-ai-answered-by>
+            {AnsweredByIcon && <AnsweredByIcon className="w-3.5 h-3.5 flex-shrink-0" />}
+            <span className="min-w-0 truncate">{answeredBy}</span>
+          </div>
+        )}
         {response.error ? (
           <>
             <p className={`text-xs ${sessionAskErrorTone(response)}`}>{response.error}</p>

@@ -199,7 +199,7 @@ describe("openDecisions", () => {
   });
 
   test("the excerpt is the prose before the first block, one line, cut", () => {
-    expect(inboxDecisionExcerpt("Hello **there**.\n\n![shot](a.png) See [the plan](x.md).\n\n:::question\nQ?\n:::")).toBe("Hello **there**. See the plan.");
+    expect(inboxDecisionExcerpt("Hello **there**.\n\n![shot](a.png) See [the plan](x.md).\n\n:::question\nQ?\n:::")).toBe("Hello there. See the plan.");
     expect(inboxDecisionExcerpt(":::question\nQ?\n:::")).toBeNull();
     expect(inboxDecisionExcerpt(`${"word ".repeat(200)}\n:::action\nDo\n:::`)!.length).toBeLessThanOrEqual(280);
     expect(orderInboxDecisions([])).toEqual([]);

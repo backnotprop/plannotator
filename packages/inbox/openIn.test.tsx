@@ -154,7 +154,8 @@ async function renderApp(hash: string) {
     root = createRoot(host!);
     root.render(<InboxApp />);
   });
-  await until(() => host!.querySelector('.ib-view') !== null, 'the file beside the thread');
+  // The file's own pane, not the inert place held for it while the thread's files are read (thread/filePending.tsx).
+  await until(() => host!.querySelector('[data-attachment-pane]') !== null, 'the file beside the thread');
   return host;
 }
 

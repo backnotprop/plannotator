@@ -352,25 +352,29 @@ describe('a picture that fails to load after the highlighter moved the text besi
     const card = el.querySelector<HTMLElement>('fieldset')!;
     expect(card).not.toBeNull();
     expect(card.textContent).toContain('Which checkout drawer should ship?');
-    expect(card.querySelector('[data-question-shows]')!.textContent).toContain('Both drawers');
+    expect(card.querySelector('[data-question-look]')!.textContent).toContain('Both drawers');
     expect(tiles(el)).toHaveLength(0);
     expect(el.querySelectorAll('label[data-question-option]').length).toBe(3);
   });
 });
 
 describe('contract lines on the card', () => {
-  test.skipIf(!hasDom)('Stakes under the prompt, Shows as a chip that opens the picture, Why under the choices, the Can\'t be undone tag', async () => {
+  test.skipIf(!hasDom)('Stakes under the prompt with Can\'t be undone at its end, Shows as a preview under "Based on" that opens the picture, Why under the tiles', async () => {
     const el = await mount(<Harness markdown={SINGLE} />);
     const card = el.querySelector<HTMLElement>('fieldset')!;
     const prompt = card.querySelector('[data-question-part="prompt"]')!;
     const stakes = card.querySelector('[data-question-part="stakes"]')!;
     expect(stakes.textContent).toBe('ships to all of checkout on Thursday.');
-    expect(prompt.nextElementSibling).toBe(stakes);
+    expect(prompt.nextElementSibling).toBe(card.querySelector('[data-question-group="rides-on"]'));
     expect(card.getAttribute('aria-describedby')).toContain(stakes.id);
-    expect(card.querySelector('[data-question-irreversible]')!.textContent).toContain('Can’t be undone');
-    expect(card.querySelector('[data-question-irreversible]')!.textContent).toContain('the old drawer is deleted');
+    // Can't be undone ends the Stakes line, not the eyebrow.
+    const irreversible = card.querySelector('[data-question-row="stakes"] [data-question-irreversible]')!;
+    expect(irreversible.textContent).toContain('Can’t be undone');
+    expect(irreversible.textContent).toContain('the old drawer is deleted');
+    expect(card.querySelectorAll('[data-question-irreversible]')).toHaveLength(1);
+    // Picture tiles have no one row to hang Why under: it stays under the choices, naming the choice.
     expect(card.querySelector('[data-question-part="why"]')!.textContent).toBe('Why B · Total pinned: only B keeps the total next to Pay.');
-    const shows = card.querySelector<HTMLButtonElement>('[data-question-shows-open]')!;
+    const shows = card.querySelector<HTMLButtonElement>('[data-question-group="based-on"] button[data-question-look="picture"]')!;
     expect(shows.textContent).toContain('Both drawers');
     await click(shows);
     expect(zoomed[0]![1]).toBe('Both drawers');
@@ -381,22 +385,26 @@ describe('contract lines on the card', () => {
 
   test.skipIf(!hasDom)('a Shows picture that fails to load is its label, never a broken image', async () => {
     const el = await mount(<Harness markdown={SINGLE} />);
-    const thumb = el.querySelector<HTMLImageElement>('[data-question-shows] img')!;
+    const thumb = el.querySelector<HTMLImageElement>('[data-question-look-preview] img')!;
     await act(async () => {
       thumb.dispatchEvent(new Event('error'));
     });
-    const shows = el.querySelector<HTMLElement>('[data-question-shows]')!;
+    const shows = el.querySelector<HTMLElement>('[data-question-look]')!;
     expect(shows.querySelector('img')).toBeNull();
-    expect(shows.querySelector('[data-question-shows-open]')).toBeNull();
+    // Its kind's tile instead, and nothing to open.
+    expect(shows.querySelector('[data-question-look-tile]')).not.toBeNull();
+    expect(shows.tagName).not.toBe('BUTTON');
     expect(shows.textContent).toContain('Both drawers');
     // The choices' own pictures still load as tiles.
     expect(tiles(el)).toHaveLength(3);
   });
 
-  test.skipIf(!hasDom)('Shows as a file is a link', async () => {
+  test.skipIf(!hasDom)('Shows as a file is its kind tile and name under "Based on"; with no host link resolver the name is a link, as before', async () => {
     const el = await mount(<Harness markdown={`:::question\nRestructure the nav?\nShows: [the nav plan](docs-nav-plan.md)\n- [ ] Yes\n- [ ] No\n:::`} />);
-    const shows = el.querySelector('[data-question-shows]')!;
+    const shows = el.querySelector('[data-question-group="based-on"] [data-question-look="file"]')!;
     expect(shows.textContent).toContain('the nav plan');
+    expect(shows.querySelector('[data-question-look-tile]')).not.toBeNull();
     expect(shows.querySelector('a, button, [role="link"], span.text-primary')).not.toBeNull();
+    expect(shows.hasAttribute('data-question-look-unavailable')).toBe(false);
   });
 });

@@ -160,6 +160,14 @@ test.skipIf(!hasDom)("one place for the action: a failed start, a start that can
   expect(gone.querySelector('button')).toBeNull();
   expect(gone.textContent).not.toContain("isn't on this computer any more");
   expect(gone.textContent).toContain('A reminder it set is due.');
+  // An agent the Inbox did not launch ended: only the person can start it, so it says so, with nothing to press.
+  const ended = await draw({ why: 'agent_ended', threads: 1, agent: null });
+  expect(ended.querySelector('button')).toBeNull();
+  const { COORDINATOR_AGENT_ENDED } = await import('./notRunningWords');
+  expect(ended.textContent).toContain(COORDINATOR_AGENT_ENDED);
+  expect(ended.textContent).toContain('1 thread needs it.');
+  // Said only for that: a launched one's line never claims its agent ended.
+  expect((await draw({ why: 'stopped_by_you' })).textContent).not.toContain(COORDINATOR_AGENT_ENDED);
   // The run line offers nothing for these: Restart is here.
   for (const why of ['stopped_by_you', 'not_woken', 'keeps_ending'] as const) {
     const host = await draw({ why });

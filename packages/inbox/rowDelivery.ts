@@ -5,7 +5,7 @@
  * tooltip is the thread's line word for word (`deliveryText`); the row's
  * accessible name carries the state in words. Pure, for the tests.
  */
-import { inboxAgentName, inboxT3WaitLine, type InboxListRow, type InboxListSection, type InboxRowDelivery } from '@plannotator/core/inbox-types';
+import { inboxAgentName, inboxNotTakenYet, inboxT3WaitLine, type InboxListRow, type InboxListSection, type InboxRowDelivery } from '@plannotator/core/inbox-types';
 import { deliveryText, INBOX_OFF_REPLY_TEXT, INBOX_STOPPED_REPLY_TEXT, type DeliveryLine } from './deliveryLine';
 import { whenTime } from './format';
 import { deliveryAgentName } from './scriptAuthor';
@@ -17,7 +17,7 @@ export function rowDeliveryName(d: InboxRowDelivery): string {
 }
 
 /** The tooltip: the thread's delivery line for the same state (a 👍's says so first). */
-export function rowDeliveryLine(d: InboxRowDelivery, time: (iso: string) => string = whenTime): string {
+export function rowDeliveryLine(d: InboxRowDelivery, time: (iso: string) => string = whenTime, now: number = Date.now()): string {
   // It waits on T3 (approval "inbox-t3-reply-waiting-line"): the thread's line, word for word.
   if (d.t3_wait) return inboxT3WaitLine(d.t3_wait).text;
   const name = rowDeliveryName(d);
@@ -31,6 +31,7 @@ export function rowDeliveryLine(d: InboxRowDelivery, time: (iso: string) => stri
     undeliveredHost: name,
     endedName,
     wait: rowWait(d) ?? undefined,
+    now,
     ...(d.state === 'delivered' && d.auto_after_min !== undefined ? { autoAfterMin: d.auto_after_min } : {}),
     ...(d.state === 'delivered' && d.turn_ended ? { turnEnded: true } : {}),
   });
@@ -40,11 +41,25 @@ export function rowDeliveryLine(d: InboxRowDelivery, time: (iso: string) => stri
 /**
  * The row's wait on a busy session (approval "inbox-busy-agent-reply"):
  * "Undelivered N min", blue while it can go in now (`steerable`), grey when
- * it cannot. Null for every other state, and from an older Inbox.
+ * it cannot. Also a reply its session should take now (idle, or Send now pressed) that it has not taken: with `now`,
+ * only past its first minute (`inboxNotTakenYet`), grey. Null for every other state, and from an older Inbox.
  */
-export function rowWait(d: InboxRowDelivery | null | undefined): NonNullable<DeliveryLine['wait']> | null {
-  if (!d || d.reason !== 'working' || !d.waiting_since) return null;
-  return { since: d.waiting_since, steerable: d.steerable === true, autoSendAt: d.auto_send_at ?? null };
+export function rowWait(d: InboxRowDelivery | null | undefined, now?: number): NonNullable<DeliveryLine['wait']> | null {
+  if (!d?.waiting_since) return null;
+  if (d.reason === 'working') return { since: d.waiting_since, steerable: d.steerable === true, autoSendAt: d.auto_send_at ?? null };
+  if (d.reason !== 'idle' && d.reason !== 'sending_now') return null;
+  // Its "Sending" minute counts from the session turning idle or the Send now press (`sending_since`), as the thread's.
+  const wait = { since: d.waiting_since, steerable: false, autoSendAt: null, sending: { from: d.sending_since ?? d.waiting_since, now: d.reason === 'sending_now' } };
+  return now === undefined || inboxNotTakenYet(wait, now) ? wait : null;
+}
+
+/**
+ * The row's delivery as drawn at `now`: one decision with the badge (`rowWait`). A row the server last called `sending`
+ * whose first minute is over (a kept list, a read that raced, an older Inbox) is queued, never the sending dots beside
+ * "Undelivered N min".
+ */
+export function rowDeliveryAt(d: InboxRowDelivery, now: number): InboxRowDelivery {
+  return d.state === 'sending' && rowWait(d, now)?.sending ? { ...d, state: 'queued' } : d;
 }
 
 /** The state in words, for the row's accessible name (the time follows it there). */

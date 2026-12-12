@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { agentTakesTiles, useAgentFacesKey } from '../agents/agentFaces';
 import type { AgentFace } from '../agents/faceChoices';
 import { shownAgentFace } from '../agents/projectFace';
@@ -63,9 +63,11 @@ export interface ThreadSessionsProps {
    * shows everything again); null clears it. Absent: the names are words, never buttons.
    */
   onAgentFilter?: (agentId: string | null) => void;
+  /** Drawn under the opened list (Swarm's Make this a swarm, swarm/MakeSwarm.tsx); absent: nothing. */
+  foot?: ReactNode;
 }
 
-export function ThreadSessions({ sessions, phone = false, agentFilter = null, onAgentFilter }: ThreadSessionsProps) {
+export function ThreadSessions({ sessions, phone = false, agentFilter = null, onAgentFilter, foot }: ThreadSessionsProps) {
   const groups = useInboxAgents();
   // The same id on two machines is two agents: each is found under its own machine.
   // A live agent whose host reports no turns says nothing here (never "idle"): `agentSessionState`.
@@ -203,6 +205,7 @@ export function ThreadSessions({ sessions, phone = false, agentFilter = null, on
               );
             })}
           </ul>
+          {foot}
         </div>
       )}
     </div>

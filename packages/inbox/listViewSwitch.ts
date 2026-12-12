@@ -15,6 +15,7 @@ import { useRoutineThreads } from './listFilterRoutines';
 import { leaveRecentView, showRecentView, useRecentView } from './listRecentView';
 import { leaveSentView, showSentView, useSentView } from './listSentView';
 import { useThreadTags } from './threadTags';
+import { useSuperOn } from './super/superOn';
 
 export type ListViewKey = 'recent' | 'notSeen' | 'sent';
 export type ViewsOn = Record<ListViewKey, boolean>;
@@ -72,7 +73,8 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
 export function useNotSeenCount(source: ListFilterSource): number {
   const host = useThreadTags();
   const routines = useRoutineThreads();
-  const filter = withLiveTagPicks(appliedFilter(source.filter, source.scoped, !!host?.listed, routines.state !== 'off'), host?.tags ?? null);
+  const superOn = useSuperOn();
+  const filter = withLiveTagPicks(appliedFilter(source.filter, source.scoped, !!host?.listed, routines.state !== 'off', superOn), host?.tags ?? null);
   const isRoutine = routines.state === 'ready' ? routines.test : undefined;
   return countWhere(source.rows, filter, Date.now(), 'notSeen', rowNotSeen, host?.filterTags ?? host?.rowTags, isRoutine);
 }

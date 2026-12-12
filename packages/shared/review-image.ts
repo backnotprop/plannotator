@@ -192,6 +192,47 @@ function jpegDimensions(b: Uint8Array): ImageDimensions | null {
   return null;
 }
 
+/**
+ * A JPEG's EXIF Orientation (1 to 8; 1 when it has none), read from its APP1 header only. 5 to 8 turn the picture a
+ * quarter: a browser (and `Bun.Image`, which orients by default) shows it with width and height swapped from the
+ * frame's, which is what readImageDimensions reads.
+ */
+export function jpegOrientation(b: Uint8Array): number {
+  let offset = 2;
+  if (b[0] !== 0xff || b[1] !== 0xd8) return 1;
+  while (offset + 4 < b.byteLength && b[offset] === 0xff) {
+    const marker = b[offset + 1];
+    if (marker === 0xda || marker === 0xd9) return 1;
+    const length = u16be(b, offset + 2);
+    if (length < 2) return 1;
+    // APP1 "Exif\0\0", then a TIFF header (II or MM), IFD0's offset, and its 12-byte entries.
+    if (marker === 0xe1 && ascii(b, offset + 4, offset + 10) === "Exif\0\0") {
+      const tiff = offset + 10;
+      const little = b[tiff] === 0x49;
+      const u16 = (o: number) => (little ? u16le(b, o) : u16be(b, o));
+      const u32 = (o: number) => (little ? (u16le(b, o) | (u16le(b, o + 2) << 16)) >>> 0 : u32be(b, o));
+      const ifd = tiff + u32(tiff + 4);
+      if (ifd + 2 > b.byteLength) return 1;
+      const count = u16(ifd);
+      for (let i = 0; i < count && ifd + 2 + i * 12 + 12 <= b.byteLength; i++) {
+        const entry = ifd + 2 + i * 12;
+        if (u16(entry) === 0x0112) {
+          const value = u16(entry + 8);
+          return value >= 1 && value <= 8 ? value : 1;
+        }
+      }
+      return 1;
+    }
+    offset += 2 + length;
+  }
+  return 1;
+}
+
+/** Whether a picture is shown a quarter turned from its frame (a JPEG with EXIF Orientation 5 to 8): its recorded size reads sideways. */
+export function imageQuarterTurned(bytes: Uint8Array, contentType: string): boolean {
+  return contentType === "image/jpeg" && jpegOrientation(bytes) >= 5;
+}
+
 export const SVG_DEFAULT_SIZE: ImageDimensions = { width: 300, height: 150 };
 
 function svgLength(value: string | undefined): number | null {

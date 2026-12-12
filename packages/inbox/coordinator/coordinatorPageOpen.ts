@@ -29,9 +29,13 @@ export const useCoordinatorPageOpen = (thread: string): boolean =>
     () => false,
   );
 
-/** After the page closes: focus on the chat's "…" (its header's menu), once the pane shows again. */
-export function focusChatMore(thread: string): void {
+/**
+ * After the page closes: focus on the chat's "…" (its header's menu), once the pane shows again; with `when`, only if
+ * it still holds then (stopCoordinator.ts: only if focus was lost meanwhile).
+ */
+export function focusChatMore(thread: string, when?: () => boolean): void {
   requestAnimationFrame(() => {
+    if (when && !when()) return;
     const more = document.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${CSS.escape(thread)}"]:not(.ib-co-page) [data-thread-more]`);
     more?.focus();
   });

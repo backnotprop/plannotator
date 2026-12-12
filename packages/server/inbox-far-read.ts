@@ -30,6 +30,7 @@ import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWind
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
 import { threadStepsText } from "./inbox-mcp-steps";
+import { approvalReadLines } from "./inbox-attachment-approval";
 
 /** The door's own route names (inbox-devices.ts `DOOR_OWN_ROUTES`). */
 export const AGENT_READ_ROUTE = "agent-read";
@@ -163,11 +164,13 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
     const { result, order } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader, heldBack: true }, "");
     const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName) : [];
     const pulls = threadPullsText(host, threadId, null);
+    // The files the person is asked to approve, read on this computer (it owns the bytes).
+    const approvals = approvalReadLines(store, threadId);
     const answer: FarReadAnswer = {
       thread_id: threadId,
       result,
       order,
-      lines: [...pulls, ...steps],
+      lines: [...approvals, ...pulls, ...steps],
       ...(steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {}),
       ...(pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {}),
     };

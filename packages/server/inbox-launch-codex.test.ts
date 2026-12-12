@@ -39,7 +39,8 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 const CONFIG = ['sandbox_mode = "workspace-write"', "", "[mcp_servers.plannotator-inbox]", 'command = "plannotator"', 'args = ["inbox", "mcp"]', ""].join("\n");
 
-function setup(options: { state?: FakeCodexLaunchState; config?: string | null; withCodex?: boolean } = {}) {
+/** `full`: Settings → Agents' "Start new sessions with full permissions" as the person set it (absent: never set). */
+function setup(options: { state?: FakeCodexLaunchState; config?: string | null; withCodex?: boolean; full?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-codex-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -48,7 +49,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
   const codexHome = join(home, ".codex");
   for (const dir of [home, dataDir, folder, codexHome]) mkdirSync(dir, { recursive: true });
   if (options.config !== null) writeFileSync(join(codexHome, "config.toml"), options.config ?? CONFIG);
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.full !== undefined ? { fullPermissions: options.full } : {}) } }));
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {
@@ -475,6 +476,155 @@ describe("Codex through the launch engine, against the fake codex", () => {
       return t.fake.calls().some((call) => call.event === "answer" && call.method === "item/commandExecution/requestApproval" && JSON.stringify(call.result) === JSON.stringify({ decision: "accept" }));
     });
   });
+
+  const elicitAnswers = (t: ReturnType<typeof setup>) =>
+    t.fake.calls().flatMap((call) => (call.event === "answer" && call.method === "mcpServer/elicitation/request" ? [call.result as { action: string }] : []));
+  const notesOf = (t: ReturnType<typeof setup>, root: { id: string }) =>
+    t.store.threadMessageIds(root.id).map((id) => t.store.message(id)!).filter((m) => m.author.kind === "agent").map((m) => m.body);
+
+  test("the Inbox's own tools never ask: the thread's config approves them, and Codex's ask for one is accepted while another server's is cancelled", async () => {
+    const t = setup();
+    const root = await t.send("Run ELICIT:plannotator-inbox now.");
+    await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    const [started] = t.fake.rpc("thread/start");
+    expect(started!.params.config["mcp_servers.plannotator-inbox.default_tools_approval_mode"]).toBe("approve");
+    await until("the Inbox tool's ask accepted", () => elicitAnswers(t).length === 1);
+    expect(elicitAnswers(t)).toEqual([{ action: "accept", content: {} }]);
+    // Accepted without a note or a card in the thread.
+    expect(notesOf(t, root)).toEqual([]);
+
+    await until("the first turn over", async () => (await t.launch.runOf(root.id))?.state !== "working");
+    t.store.sendReply(root.id, { words: "Then ELICIT:github too.", idempotency_key: "reply-1" });
+    await until("the other server's ask answered", () => elicitAnswers(t).length === 2);
+    expect(elicitAnswers(t)[1]).toEqual({ action: "cancel", content: null });
+    await until("its note", () => notesOf(t, root).some((body) => body.includes("answered Cancel")));
+  }, 20_000);
+
+  test("full permissions never set: Codex starts with its own approvals and sandbox, and the thread is not Full permissions", async () => {
+    const t = setup();
+    const root = await t.send("Tidy the readme.");
+    await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    const [started] = t.fake.rpc("thread/start");
+    expect(started!.params.approvalPolicy).toBeUndefined();
+    expect(started!.params.sandbox).toBeUndefined();
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+  });
+
+  test("full permissions on: approvals never and no sandbox on thread/start and again on thread/resume; the thread is Full permissions", async () => {
+    const t = setup({ full: true });
+    const root = await t.send("First SLOW job.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    const [started] = t.fake.rpc("thread/start");
+    expect(started!.params).toMatchObject({ approvalPolicy: "never", sandbox: "danger-full-access" });
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    await until("the app-server ended", () => !t.fake.alive(t.fake.starts()[0]!.pid));
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
+    const resumed = await until("resumed", () => t.fake.rpc("thread/resume").find((call) => call.params.threadId === thread));
+    expect(resumed.params).toMatchObject({ approvalPolicy: "never", sandbox: "danger-full-access" });
+  }, 30_000);
+
+  test("a Codex that refuses full permissions starts anyway, in the person's own settings: recorded not full, and a note says why", async () => {
+    const t = setup({ full: true, state: { refuseNever: true } });
+    const root = await t.send("Tidy the readme.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    const starts = t.fake.rpc("thread/start");
+    const key = "mcp_servers.plannotator-inbox.default_tools_approval_mode";
+    // Full permissions with the tools' approval, then full permissions alone, then the tools' approval alone.
+    expect(starts.map((call) => [call.params.approvalPolicy ?? null, call.params.config?.[key] ?? null])).toEqual([
+      ["never", "approve"],
+      ["never", null],
+      [null, "approve"],
+    ]);
+    // The start that went: Codex's own approvals and sandbox.
+    expect(starts[2]!.params.sandbox).toBeUndefined();
+    expect(t.store.message(root.id)!.to).toEqual({ host: "codex", session: thread });
+    expect(t.store.message(root.id)!.launch!.error ?? null).toBeNull();
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+    expect(notesOf(t, root)).toEqual(["Codex didn't accept full permissions here (“approval policy never is not allowed here”), so it started with your own Codex settings."]);
+    await until("the root went in as a turn", () => t.fake.turnTexts().some((text) => text.includes("Tidy the readme.")));
+  });
+
+  test("a Codex that refuses only the Inbox tools' approval still starts with full permissions: no note, recorded full", async () => {
+    const t = setup({ full: true, state: { refuseToolsApproval: true } });
+    const root = await t.send("Tidy the readme.");
+    await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    const key = "mcp_servers.plannotator-inbox.default_tools_approval_mode";
+    const starts = t.fake.rpc("thread/start");
+    expect(starts.map((call) => [call.params.approvalPolicy ?? null, call.params.config?.[key] ?? null])).toEqual([
+      ["never", "approve"],
+      ["never", null],
+    ]);
+    expect(starts[1]!.params.sandbox).toBe("danger-full-access");
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    await until("the root went in as a turn", () => t.fake.turnTexts().some((text) => text.includes("Tidy the readme.")));
+    expect(notesOf(t, root)).toEqual([]);
+  });
+
+  test("a Codex that refuses full permissions and the Inbox tools' approval: the tools' approval dropped first, then full permissions, then both", async () => {
+    const t = setup({ full: true, state: { refuseNever: true, refuseToolsApproval: true } });
+    const root = await t.send("Tidy the readme.");
+    await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    const key = "mcp_servers.plannotator-inbox.default_tools_approval_mode";
+    expect(t.fake.rpc("thread/start").map((call) => [call.params.approvalPolicy ?? null, call.params.config?.[key] ?? null])).toEqual([
+      ["never", "approve"],
+      ["never", null],
+      [null, "approve"],
+      [null, null],
+    ]);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+    expect(notesOf(t, root)).toHaveLength(1);
+  });
+
+  test("a Codex that takes full permissions at the start but refuses them on a resume: one note across resumes, and the launch is recorded not full", async () => {
+    const t = setup({ full: true });
+    const root = await t.send("Tidy the readme.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    const resumeOnce = async (n: number) => {
+      await until("the turn over", async () => (await t.launch.runOf(root.id))?.state !== "working");
+      const pid = t.fake.starts().at(-1)!.pid;
+      await t.stopRoute(t.store.message(root.id)!.launch!.id);
+      await until("the app-server ended", () => !t.fake.alive(pid));
+      t.store.sendReply(root.id, { words: `Please go on (${n}).`, idempotency_key: `reply-${n}` });
+      await until("resumed", () => t.fake.turnTexts().some((text) => text.includes(`Please go on (${n}).`)), 15_000);
+    };
+    // A company policy now forbids `never`.
+    t.fake.set({ refuseNever: true });
+    await resumeOnce(1);
+    await until("recorded not full", () => t.store.message(root.id)!.launch!.full_permissions === undefined);
+    await resumeOnce(2);
+    const resumes = t.fake.rpc("thread/resume").filter((call) => call.params.threadId === thread);
+    // The first resume asked for full permissions (with the tools' approval, then alone) and then without; the second never asked again.
+    expect(resumes.map((call) => call.params.approvalPolicy ?? null)).toEqual(["never", "never", null, null]);
+    expect(notesOf(t, root).filter((body) => body.startsWith("Codex didn't accept full permissions"))).toHaveLength(1);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+  }, 40_000);
+
+  test("a resume where Codex refuses only the Inbox tools' approval stays full: no note, still recorded full", async () => {
+    const t = setup({ full: true });
+    const root = await t.send("Tidy the readme.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    await until("the turn over", async () => (await t.launch.runOf(root.id))?.state !== "working");
+    const pid = t.fake.starts().at(-1)!.pid;
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    await until("the app-server ended", () => !t.fake.alive(pid));
+    // An older Codex now: it does not know the tools' approval key.
+    t.fake.set({ refuseToolsApproval: true });
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
+    await until("resumed", () => t.fake.turnTexts().some((text) => text.includes("Please go on.")), 15_000);
+    const key = "mcp_servers.plannotator-inbox.default_tools_approval_mode";
+    const resumes = t.fake.rpc("thread/resume").filter((call) => call.params.threadId === thread);
+    // Full permissions with the tools' approval, then full permissions alone: that one went.
+    expect(resumes.map((call) => [call.params.approvalPolicy ?? null, call.params.config?.[key] ?? null])).toEqual([
+      ["never", "approve"],
+      ["never", null],
+    ]);
+    expect(resumes[1]!.params.sandbox).toBe("danger-full-access");
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    expect(notesOf(t, root)).toEqual([]);
+  }, 40_000);
 });
 
 describe("Codex host pieces", () => {

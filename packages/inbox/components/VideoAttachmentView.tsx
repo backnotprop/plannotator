@@ -24,6 +24,7 @@ import { AudioScrub, useAudioPeaks } from './AudioPlayer';
 import { PlaybackSpeed, readPlaybackRate, writePlaybackRate } from './PlaybackSpeed';
 import { useTouchPhone } from '../phone';
 import { InboxComposerField } from './ComposerField';
+import { listenVideoStart } from './videoStart';
 
 /** A fresh annotation id. */
 function newId(): string {
@@ -269,6 +270,9 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     // Once, as the row mounts with them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A moment what opened it names (a thing to look at "at 0:42": videoStart.ts).
+  useEffect(() => listenVideoStart(attachment.id, seek), [attachment.id, seek]);
 
   /**
    * Pause and pin the moment the comment is about, and grab its frame. A moment pinned with no frame (brought back by

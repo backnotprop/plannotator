@@ -21,7 +21,7 @@ While code review only:
 - The agent tool's lead has `INBOX_REVIEW_ONLY_RULE` in place of the rules that ask for other traffic (`INBOX_USE_RULE`, `INBOX_THREAD_RULE`, `INBOX_CHANNEL_RULE`, `INBOX_FOLLOW_THROUGH_RULE`; `INBOX_SUBAGENT_RULE` stays). No `card` or `steps` action and no Board line (`INBOX_FULL_INBOX_ACTIONS`), even where the Board and the Checklist are on: their stored values are kept for the full Inbox.
 - The MCP server's instructions are `INBOX_MCP_INSTRUCTIONS` with the same swap, and carry none of the person's own reminder or rules.
 - No session-start reminder (`resolveInboxReminder` is false), whatever `inboxReminder` says. Settings → Agents hides the Reminder switch.
-- `plannotator inbox --help` carries `INBOX_HELP_REVIEW_ONLY_LINE` (WORDS B3) right under "When to use it", and no Cards or Steps section.
+- `plannotator inbox --help` carries `INBOX_HELP_REVIEW_ONLY_LINE` (WORDS B3) right under "When to use it", and no Cards or Steps section; its follow-through line is `inboxFollowThroughRule(false)` (`INBOX_FOLLOW_THROUGH_CORE_RULE`, without the checklist sentence).
 - No one-time dialog offers a full-Inbox feature (`INBOX_FULL_INBOX_REVEALS`: Board, Routines, Snooze, Priority, Personal agents, Bro; the Checklist's was retired 2026-12-04): `revealState` holds them closed.
 - No Inbox note in agents' instructions files (below).
 

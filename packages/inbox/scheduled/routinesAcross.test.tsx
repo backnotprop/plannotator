@@ -311,7 +311,6 @@ test.skipIf(!hasDom)("Settings → Capabilities is one set for every linked comp
           onToggleExperimental={noop}
           onToggleBoard={(on: boolean) => turned.push(['board', on])}
           onToggleSteps={(on: boolean) => turned.push(['steps', on])}
-          onToggleBro={noop}
           onToggleTailscale={noop}
           tailscaleBusy={false}
           permission="granted"

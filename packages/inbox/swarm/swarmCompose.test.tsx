@@ -233,7 +233,7 @@ test.skipIf(!hasDom)('a phone, two agents: the button shows both marks and "2 ag
   expect(starts()[0]!.body.tags).toEqual([{ host: 'pi', session: 'ses_pi' }]);
 });
 
-test.skipIf(!hasDom)("a computer: one agent keeps To's button, Add an agent and the badge; a second makes To one button, its marks stacked and \"2 agents\", with no chips and no +", async () => {
+test.skipIf(!hasDom)("a computer: one agent keeps To's button, Add an agent and the badge; a second makes To one button, its marks stacked and \"2 agents\", with no chips, and the + stays", async () => {
   adoptSwarmOn(true);
   await open();
   const row = inDialog('.ib-cp-to')!;
@@ -244,16 +244,81 @@ test.skipIf(!hasDom)("a computer: one agent keeps To's button, Add an agent and 
   click(document.querySelector('[data-compose-session="ses_codex"]'));
   const stack = row.querySelector('[data-compose-to-several]')!;
   expect(stack).not.toBeNull();
-  // To's one button: the row has no other To, no chip and no `+`; the badge stays.
+  // To's one button: the row has no other To and no chip; the badge stays.
   expect(row.querySelectorAll('[data-compose-to]').length).toBe(1);
   expect(stack.querySelectorAll('.ib-atile').length).toBe(2);
   expect(stack.querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
-  expect(row.querySelector('[data-compose-add-agent]')).toBeNull();
   // No chip per agent: the row's only marks are the stack's.
   expect(row.querySelectorAll('.ib-mk').length).toBe(stack.querySelectorAll('.ib-mk').length);
   expect(row.querySelector('[data-swarm-badge]')).not.toBeNull();
   // It opens To's list, and says so as To's own button does.
   expect(stack.getAttribute('aria-haspopup')).toBe('listbox');
+  // The + stays (the owner, 2026-12-08: "Especially when I start swarming, the plus button goes away"), and adds a third.
+  const add = () => row.querySelector<HTMLButtonElement>('[data-compose-add-agent]');
+  expect(add()?.getAttribute('aria-disabled')).toBeNull();
+  click(add());
+  expect(document.querySelector('[data-compose-session="ses_codex"] .ib-cp-check svg')).not.toBeNull();
+  click(document.querySelector('[data-compose-session="ses_pi"]'));
+  expect(stack.querySelector('[data-swarm-to-count]')?.textContent).toBe('3 agents');
+  // Every agent running is in To now: the + stays, disabled, and says why.
+  expect(add()?.getAttribute('aria-disabled')).toBe('true');
+  expect(add()?.getAttribute('aria-label')).toBe('Add an agent. No other agent is running.');
+});
+
+test.skipIf(!hasDom)('a computer, no other agent to add: the + stays focusable and says why, and a click, Enter or Space opens nothing', async () => {
+  running = ['ses_claude'];
+  adoptSwarmOn(true);
+  await open();
+  const add = inDialog<HTMLButtonElement>('[data-compose-add-agent]')!;
+  // Not native `disabled`: a keyboard and a screen reader still reach it and hear why.
+  expect(add.disabled).toBe(false);
+  expect(add.getAttribute('aria-disabled')).toBe('true');
+  expect(add.getAttribute('aria-label')).toBe('Add an agent. No other agent is running.');
+  act(() => add.focus());
+  expectFocusOn(add, 'the +');
+  click(add);
+  for (const key of ['Enter', ' ']) act(() => add.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  // A button's Enter and Space press it: the press is the click above, which opened nothing.
+  expect(document.querySelector('[data-compose-picker]')).toBeNull();
+  expect(add.getAttribute('aria-expanded')).toBe('false');
+});
+
+test.skipIf(!hasDom)('a computer, one agent: Escape from the list the + opened puts focus back on the +', async () => {
+  adoptSwarmOn(true);
+  await open();
+  click(inDialog('[data-compose-add-agent]'));
+  const filter = document.querySelector<HTMLElement>('[data-compose-picker] input')!;
+  act(() => filter.focus());
+  act(() => filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  expect(document.querySelector('[data-compose-picker]')).toBeNull();
+  expectFocusOn(inDialog('[data-compose-add-agent]'), 'the +');
+});
+
+test.skipIf(!hasDom)('a computer, two agents: Escape from the list the + opened puts focus back on the +, not the stack', async () => {
+  adoptSwarmOn(true);
+  await open();
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-session="ses_codex"]'));
+  click(inDialog('[data-compose-add-agent]'));
+  const filter = document.querySelector<HTMLElement>('[data-compose-picker] input')!;
+  act(() => filter.focus());
+  act(() => filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  expect(document.querySelector('[data-compose-picker]')).toBeNull();
+  expectFocusOn(inDialog('[data-compose-add-agent]'), 'the +');
+});
+
+test.skipIf(!hasDom)('a computer: Swarm turned on by typing /swarm keeps Add an agent in To\'s row, and it still adds', async () => {
+  adoptSwarmOn(true);
+  await open();
+  type(words(), 'Find the rounding bug together. /swarm ');
+  const row = inDialog('.ib-cp-to')!;
+  expect(row.querySelector('[data-swarm-badge]')?.getAttribute('aria-pressed')).toBe('true');
+  const add = row.querySelector<HTMLButtonElement>('[data-compose-add-agent]');
+  expect(add?.getAttribute('aria-disabled')).toBeNull();
+  click(add);
+  click(document.querySelector('[data-compose-session="ses_codex"]'));
+  expect(row.querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  expect(row.querySelector<HTMLButtonElement>('[data-compose-add-agent]')?.getAttribute('aria-disabled')).toBeNull();
 });
 
 test.skipIf(!hasDom)("a computer: Escape from the stack's list puts focus back on the stack", async () => {

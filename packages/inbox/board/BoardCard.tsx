@@ -7,6 +7,8 @@ import { ProjectTipText, Tip, isTextCut } from '../components/Tip';
 import { DeliveryTick } from '../components/DeliveryTick';
 import { RefMark, markLabel } from './RefMark';
 import { PriorityMark } from './PriorityMark';
+import { cardPick, type CardPicks } from './cardPick';
+import { useBoardLayout } from './boardColumns';
 import {
   cardAge,
   cardLabel,
@@ -41,6 +43,8 @@ export interface CardCommon {
   onOpen: (card: InboxCardWire) => void;
   /** The "You: …" line's way in: the thread where the person makes the call (`youThread`). */
   onOpenThread: (card: InboxCardWire, threadId: string) => void;
+  /** Select mode (cardPick.tsx): a click picks the card. Absent: the mode is off. */
+  picks?: CardPicks | null;
 }
 
 export interface CardFacts {
@@ -51,12 +55,13 @@ export interface CardFacts {
   hasLine: boolean;
 }
 
-export function cardFacts(card: InboxCardWire, common: CardCommon, project: string | null): CardFacts {
+/** `column`: the person's name for the column the card shows in (its state's name when absent). */
+export function cardFacts(card: InboxCardWire, common: CardCommon, project: string | null, column?: string): CardFacts {
   const unread = cardShowsUnread(card, boardLookOf(card, common.visitLook, common.machineLooks), common.handled);
   const line = cardLine(card);
   const sent = sentTo(card);
   const mark = common.markOf(card);
-  const label = cardLabel(card, unread, common.now, project) + (sent ? `. Sent to ${sent}` : '') + (mark ? `. ${markLabel(mark)}` : '');
+  const label = cardLabel(card, unread, common.now, project, column) + (sent ? `. Sent to ${sent}` : '') + (mark ? `. ${markLabel(mark)}` : '');
   const waiting = line?.you ? null : waitingThread(card, common.rowOf);
   return { unread, sent, mark, label, hasLine: !!sent || !!line?.you || !!waiting };
 }
@@ -129,11 +134,12 @@ export function BoardCard({
 }: CardCommon & { card: InboxCardWire; draggable?: boolean; dragging?: boolean; onDragStart?: () => void; onDragEnd?: () => void }) {
   const { phone, openId, menuId, menuKeys, onOpen } = common;
   const cardProject = common.projectOfCard(card);
-  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, cardProject?.name ?? null);
+  const { unread, sent, mark, label, hasLine } = cardFacts(card, common, cardProject?.name ?? null, useBoardLayout().laneOf(card)?.name);
   // "Title row" (approval board-lane-card, r1): a card is its title row, the marks and the age at its right.
   // A second line only when the person owes something ("You: …", "Waiting on you") or a send is pending
   // ("Sent to …"); the agent's last word is left off the lane card and stays in the opened card. Never an empty second line.
   const meta = <CardMeta card={card} mark={mark} now={common.now} />;
+  const pick = cardPick(card, common.picks);
   return (
     <li
       className="ib-bcard"
@@ -144,8 +150,12 @@ export function BoardCard({
       data-open={openId === card.id ? '' : undefined}
       data-menu={menuId === card.id ? '' : undefined}
       data-sent={sent ? '' : undefined}
-      draggable={draggable && !phone ? true : undefined}
+      data-picked={pick?.row['data-picked']}
+      draggable={draggable && !phone && !pick ? true : undefined}
+      onMouseDown={pick?.row.onMouseDown}
       onClick={(event) => {
+        // Select mode: a click anywhere on the card (its button's too) picks it.
+        if (pick) return pick.row.onClick(event);
         // The card's buttons do their own thing; a click anywhere else on it opens the card, as its title does.
         if ((event.target as Element).closest('button, a')) return;
         onOpen(card);
@@ -169,7 +179,8 @@ export function BoardCard({
         </span>
       )}
       <span className="ib-bc-top">
-        <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" onClick={() => onOpen(card)}>
+        {pick?.box}
+        <button type="button" className="ib-bc-main" aria-label={label} aria-current={openId === card.id || undefined} aria-keyshortcuts={menuKeys} data-card-open="" {...pick?.main} onClick={pick ? undefined : () => onOpen(card)}>
           {!cardProject && meta}
           {/* The clamp (three lines) is on the button, not on the inline title: measure the button. */}
           <Tip content={card.title} when={titleCut}>
@@ -180,7 +191,7 @@ export function BoardCard({
         </button>
       </span>
       {hasLine && (
-        <span className="ib-bc-bot">
+        <span className="ib-bc-bot" inert={pick ? true : undefined}>
           <CardStateLine card={card} rowOf={common.rowOf} onOpenThread={common.onOpenThread} />
         </span>
       )}

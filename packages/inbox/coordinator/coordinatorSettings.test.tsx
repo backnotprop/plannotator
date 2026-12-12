@@ -80,7 +80,7 @@ test.skipIf(!hasDom)('Experimental has Coordinator after Work and decisions, off
   const turns: [boolean, string | undefined][] = [];
   const el = await renderSettings({ ...MODEL, experimental: experimental(OFF) }, 'capabilities', (next, feature) => turns.push([next, feature]));
   const names = [...el.querySelectorAll<HTMLElement>('[data-settings-experimental] .ib-prow')].map((row) => row.querySelector('.ib-l')!.textContent);
-  expect(names.slice(0, 4)).toEqual(['Grid', 'Swarm', 'Work and decisions', 'Coordinator']);
+  expect(names.slice(0, 3)).toEqual(['Swarm', 'Work and decisions', 'Coordinator']);
   const row = el.querySelector<HTMLElement>('[data-settings-experimental] [data-settings-coordinator]')!;
   expect(row.querySelector('.ib-desc')!.textContent).not.toMatch(/PLANNOTATOR_EXPERIMENTAL/);
   const sw = row.querySelector<HTMLButtonElement>('[role="switch"]')!;

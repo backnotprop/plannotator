@@ -1,6 +1,6 @@
 /**
- * The app's flow specs (apps/mobile/contract/flows/), in order: read by
- * scripts/mobile/surface.ts for the parity surface and by
+ * The phone's flow specs (apps/mobile/contract/flows/), in order: read by
+ * scripts/mobile/check.ts (each cited file still exists) and by
  * tests/mobile-flows.test.ts for their citations. Imports nothing, so the
  * flows' test reaches no generator.
  */

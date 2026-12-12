@@ -33,6 +33,7 @@ const SEARCH_FIRST = "Search before you say something was never discussed.";
 const NEW_ISSUE = "A new big issue gets its own thread, even when it came up in another: ask its questions there, and say where they went in the old one.";
 const REREAD = "Reread the body once before you send; check each date and duration.";
 const RECOGNISE = "Ask only about things the person would recognise from using the product; decide the rest and say so in one line.";
+const PROACTIVE = "Be proactive: do what you can yourself, and ask only what truly needs the person.";
 const GO = "Take it as a go.";
 
 type Fields = Record<string, { description?: string }>;
@@ -87,6 +88,15 @@ describe("the owner's lessons reach every copy agents read", () => {
       expect([name, fieldsOf(tool).body!.description!.includes(`Ask only what you cannot decide alone, about 8 a round at most. ${RECOGNISE}`)]).toEqual([name, true]);
     }
     expect(missing(RECOGNISE, { ...bodies, "llms.txt Inbox page": llms })).toEqual([]);
+  });
+
+  test("be proactive: right before 'Ask only what you cannot decide alone' on the agent tool, before the recognise rule on the MCP body and --help, and in llms.txt", () => {
+    for (const [name, tool] of Object.entries(agentTools)) {
+      expect([name, fieldsOf(tool).body!.description!.includes(`${PROACTIVE} Ask only what you cannot decide alone, about 8 a round at most.`)]).toEqual([name, true]);
+    }
+    const others = Object.fromEntries(Object.entries(bodies).filter(([name]) => !name.startsWith("tool: ")));
+    expect(Object.entries(others).filter(([, text]) => !text.includes(`${PROACTIVE} ${RECOGNISE}`)).map(([name]) => name)).toEqual([]);
+    expect(missing(PROACTIVE, { "llms.txt Inbox page": llms })).toEqual([]);
   });
 
   test("a new big issue gets its own thread: every `thread` field, --help and llms.txt", () => {

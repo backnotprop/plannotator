@@ -48,6 +48,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { isLfsPointer, readImageDimensions, sniffImageContentType } from "../review-image";
 import { InboxError } from "./schema";
+import { inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
 import { readMp4VideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
 import { audioDurationMsFromHead, inboxAudioServedType, OGG_TAIL_BYTES, oggDurationMs, sniffInboxAudio } from "./audio";
 
@@ -448,6 +449,7 @@ export async function recordInboxAttachments(
     } satisfies InboxAttachment;
     // The file was just read whole: listing the thread needs no second read.
     primeCurrentInfo(attachment, stat, { ok: true, sha256: scan.sha256, size: scan.size, mtime: stat.mtime.toISOString() });
+    if (attachment.kind === "image") inboxImageBlobStored(inboxDirPath, { sha256: scan.sha256, size: scan.size, width: decided.width, height: decided.height, media_type: decided.media_type });
     attachments.push(attachment);
   }
   return attachments;
@@ -959,5 +961,6 @@ export function removeUnusedInboxBlobs(inboxDirPath: string, used: ReadonlySet<s
       // Already gone.
     }
   }
+  removeOrphanInboxBlobCopies(inboxDirPath);
   sweepStaleInboxSendTemps(inboxDirPath);
 }
