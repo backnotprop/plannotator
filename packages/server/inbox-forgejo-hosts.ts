@@ -8,8 +8,11 @@
  * 2. A project's own remote host that no rule names (`unnamedForgeHost`), confirmed once by `GET
  *    https://<host>/api/v1/version`, which every Forgejo and Gitea answers with `{ "version": "…" }` without signing
  *    in. Nothing else is sent: no token, no repository name, no redirect followed. Only a host the project's own
- *    `origin` already points at is ever asked (inbox-project-host.ts), and only when a short `owner/repo#123` is read
- *    against it. A yes is kept for the life of the process; a no, or no answer, for PROBE_RETRY_MS.
+ *    `origin` already points at is ever asked (inbox-project-host.ts), whenever the project's host is looked up for a
+ *    ref: a short `owner/repo#123`, a `/pulls/N` link or a gitlab.com MR being added, or an agent's message naming a
+ *    `!45`. A yes is kept for the life of the process; a no, or no answer, for PROBE_RETRY_MS. The remote's host has
+ *    no port here (`parseRemoteHost` drops it), so the probe asks port 443; a Forgejo on another port is learned from
+ *    its token, whose origin keeps the port.
  *
  * What is learned goes to `learnForgejoHosts` (packages/core/forge-refs.ts), so `classifyForgeHost` names the host
  * `forgejo` and a short `owner/repo#123` in that project is on it. A learned host with no token is still never read:
@@ -32,8 +35,6 @@ export function createInboxForgejoHosts({ probe }: { probe: boolean }): ForgejoH
 export const FORGEJO_TOKEN_HOSTS_MS = 30_000;
 export const FORGEJO_PROBE_RETRY_MS = 10 * 60_000;
 export const FORGEJO_PROBE_TIMEOUT_MS = 3_000;
-/** The most of a probe's answer read: a version answer is a few dozen bytes. */
-const PROBE_MAX_BYTES = 4096;
 
 export interface ForgejoHosts {
   /** The hosts (`host`, `host:port`) a token is configured for, read again at most every FORGEJO_TOKEN_HOSTS_MS. */
@@ -81,8 +82,8 @@ export function createForgejoHosts(options: {
         await res.body?.cancel().catch(() => undefined);
         return false;
       }
-      const text = (await res.text()).slice(0, PROBE_MAX_BYTES);
-      const version = (JSON.parse(text) as { version?: unknown } | null)?.version;
+      // The timeout's signal stops a long body too.
+      const version = (JSON.parse(await res.text()) as { version?: unknown } | null)?.version;
       return typeof version === "string" && /^\d/.test(version.trim());
     } catch {
       return false;

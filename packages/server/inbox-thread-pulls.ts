@@ -553,6 +553,8 @@ function shortGithubRef(value: unknown): boolean {
   return "key" in parsed && parsed.ref.platform === "github";
 }
 
+const forgejoUrl = (value: unknown): boolean => typeof value === "string" && parseForgeRefUrl(value.trim())?.platform === "forgejo";
+
 /**
  * `parseInboxThreadPullRefs` in a project: a short `group/project!45` is on
  * the project's own GitLab host, and a short `owner/repo#123` on its GitHub
@@ -574,6 +576,9 @@ export async function parseProjectPullRefs(
   hostOf: ProjectHostOf | undefined,
   onThread?: (key: string) => boolean,
 ): Promise<ReturnType<typeof parseInboxThreadPullRefs>> {
+  // A Forgejo link is taken only on a host the Inbox has learned: looking the project up first learns the token hosts
+  // and the project's own host.
+  if (hostOf && Array.isArray(values) && values.some(forgejoUrl)) await hostOf(projectId).catch(() => null);
   const parsed = parseInboxThreadPullRefs(values, field);
   if ("error" in parsed || !hostOf || !Array.isArray(values)) return parsed;
   if (!values.some(shortGithubRef) && !parsed.refs.some(({ ref }) => ref.platform === "gitlab" && ref.host === "gitlab.com")) return parsed;

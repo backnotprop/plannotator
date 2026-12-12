@@ -1704,7 +1704,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Forgejo / Gitea PRs only on a host with a token (inbox-forgejo-hosts.ts); a test's own runner gets no real one.
     createRefCards({
       ...(options.refRunner ? { run: options.refRunner, bitbucket: options.bitbucketRefReader } : { bitbucket: options.bitbucketRefReader ?? bitbucketRefReader }),
-      ...(options.refRunner && !options.forgejoHosts ? {} : { forgejo: createForgejoRefReader(forgejoHosts.tokenHosts) }),
+      ...(options.refRunner ? {} : { forgejo: createForgejoRefReader(forgejoHosts.tokenHosts) }),
     }),
     linearCards,
   );

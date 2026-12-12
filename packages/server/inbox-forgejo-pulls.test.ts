@@ -18,8 +18,9 @@ import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { forgejoTokenHosts } from "@plannotator/shared/config";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { fetchFjPRCard, type PRRuntime } from "@plannotator/shared/pr-provider";
-import { createForgejoHosts } from "./inbox-forgejo-hosts";
+import { createForgejoHosts, FORGEJO_PROBE_RETRY_MS } from "./inbox-forgejo-hosts";
 import { createGitlabHosts } from "./inbox-gitlab-hosts";
+import { pullsNamedInBody } from "./inbox-mcp-hints";
 import { registerInboxThreadPullsTool } from "./inbox-mcp-pulls";
 import { createProjectRepoHost } from "./inbox-project-host";
 import { createInboxRepoCache } from "./inbox-repos";
@@ -146,6 +147,51 @@ describe("a short owner/repo#123 in a Forgejo or Gitea project is on that projec
   });
 });
 
+describe("a /pulls/N link is taken as a Forgejo PR only on a learned host", () => {
+  test("in a GitHub project an unknown host's link is neither attached nor hinted; a token host's is attached", async () => {
+    const w = await world({ remote: "github.com", tokens: ["forgejo.example.com"] });
+    expect((await w.tryAdd("https://unknown.example/a/b/pulls/3")).isError).toBe(true);
+    expect(pullsNamedInBody("Opened https://unknown.example/a/b/pulls/3 for this.", { host: "github.com", path: "alice/private-repo" })).toEqual([]);
+    expect((await w.tryAdd("https://forgejo.example.com/alice/app/pulls/7")).isError).toBeFalsy();
+    expect(w.urls()).toEqual(["https://forgejo.example.com/alice/app/pulls/7"]);
+    expect(pullsNamedInBody("Opened https://forgejo.example.com/alice/app/pulls/8.", { host: "github.com", path: "alice/private-repo" }).map((pull) => pull.url)).toEqual([
+      "https://forgejo.example.com/alice/app/pulls/8",
+    ]);
+  });
+});
+
+describe("the version probe", () => {
+  function counted(answer: () => Response) {
+    const asked: { url: string; redirect: RequestRedirect | undefined }[] = [];
+    const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+      asked.push({ url: String(input), redirect: init?.redirect });
+      return answer();
+    }) as unknown as typeof fetch;
+    return { fetchImpl, asked };
+  }
+
+  test("a no is kept for 10 minutes; two looks at once send one probe", async () => {
+    let at = 0;
+    const probe = counted(() => new Response("no", { status: 404 }));
+    const hosts = createForgejoHosts({ readTokenHosts: () => new Set(), fetch: probe.fetchImpl, now: () => at });
+    expect(await Promise.all([hosts.learn("code.example.org"), hosts.learn("code.example.org")])).toEqual([false, false]);
+    at = FORGEJO_PROBE_RETRY_MS - 1;
+    expect(await hosts.learn("code.example.org")).toBe(false);
+    expect(probe.asked).toHaveLength(1);
+    at = FORGEJO_PROBE_RETRY_MS + 1;
+    await hosts.learn("code.example.org");
+    expect(probe.asked).toHaveLength(2);
+  });
+
+  test("a redirect is a no and is never followed", async () => {
+    const probe = counted(() => new Response(null, { status: 302, headers: { Location: "https://elsewhere.example/api/v1/version" } }));
+    const hosts = createForgejoHosts({ readTokenHosts: () => new Set(), fetch: probe.fetchImpl });
+    expect(await hosts.learn("code.example.org")).toBe(false);
+    expect(probe.asked).toEqual([{ url: "https://code.example.org/api/v1/version", redirect: "manual" }]);
+    expect(forgejoHostsSnapshot().has("code.example.org")).toBe(false);
+  });
+});
+
 describe("a Forgejo pull request's link reads as one without any learning", () => {
   test("`/pulls/N` on a host no rule names is a Forgejo pull request; GitHub's `/pull/N` and its own hosts are unchanged", () => {
     expect(parseForgeRefUrl("https://code.example.org/alice/app/pulls/7")).toEqual({ platform: "forgejo", host: "code.example.org", owner: "alice", repo: "app", number: 7, kind: "pull" });
@@ -204,7 +250,7 @@ describe("following a Forgejo pull request's state", () => {
     const states = createThreadPullStates({ store, refCards, run });
     const add = [1, 2, 3, 4, 5].map((n) => {
       const host = n === 5 ? "gitea.other.example" : "forgejo.example.com";
-      const ref = parseForgePullRef(`https://${host}/alice/private-repo/pulls/${n}`)!;
+      const ref = parseForgeRefUrl(`https://${host}/alice/private-repo/pulls/${n}`)!;
       return { key: `${host}/alice/private-repo#${n}`, url: `https://${host}/alice/private-repo/pulls/${n}`, ref };
     });
     store.changeThreadPulls({ thread_id: thread, add, remove: [], by: { kind: "person" } });

@@ -253,6 +253,9 @@ export function parseForgePullRef(text: string, projectHost?: ForgeProjectRemote
   const value = text.trim();
   if (/^https:\/\//i.test(value)) {
     const ref = parseForgeRefUrl(value);
+    // A `/pulls/N` link is taken as a Forgejo PR only on a host the Inbox has learned as one (a stored row is read
+    // back with `parseForgeRefUrl`).
+    if (ref?.platform === "forgejo" && !forgejoHostsSnapshot().has(ref.host)) return null;
     return ref && ref.kind === "pull" ? ref : null;
   }
   const remote = projectHost && typeof projectHost === "object" ? projectHost : { host: projectHost as string | null | undefined, path: null };
