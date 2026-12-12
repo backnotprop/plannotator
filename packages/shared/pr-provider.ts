@@ -34,6 +34,7 @@ export { entryMissingContent as glEntryMissingContent, parsePaginatedArray, reco
 export { entryMissingContent as ghEntryMissingContent, reconstructGhPatch, type GitHubFileEntry } from "./pr-github";
 export { fetchBbPRCard } from "./pr-bitbucket";
 export { accountName as bbAccountName, BitbucketApiError, BitbucketTokenCommandError, BITBUCKET_TOKEN_COMMAND_TTL_MS, fetchBbOpenPulls, fetchBbViewer, forgetBitbucketCommandTokens, type BbAccount, type BbPullRequest } from "./pr-bitbucket";
+export { fetchFjPRCard } from "./pr-forgejo";
 
 // --- Provider contract ---
 
