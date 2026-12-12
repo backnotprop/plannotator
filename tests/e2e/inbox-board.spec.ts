@@ -541,7 +541,14 @@ test('New card: into Backlog with notes', async () => {
   await expect(roadmap).not.toHaveAttribute('data-unread', '');
   await roadmap.locator('[data-card-open]').click();
   await expect(page.locator('[data-card-notes]')).toContainText('Maybe one page that lists what is next');
-  await expect(page.locator('[data-card-panel] section[aria-label="History"]')).toContainText('Priority: High by you');
+  // The priority rode in the create: the opened card shows it, and the History has the card's one created line and no priority change.
+  const opened = page.locator('[data-card-panel]');
+  await expect(opened.locator('[data-card-priority="high"]')).toHaveAttribute('aria-label', 'Priority: High. Change');
+  await expect(opened.locator('.ib-prio[data-priority="high"]')).toBeVisible();
+  const history = opened.locator('section[aria-label="History"]');
+  await expect(history.locator('li')).toHaveCount(1);
+  await expect(history).toContainText('Created by you');
+  await expect(history).not.toContainText('Priority');
   await expectWholeLanes(page);
   await both(page, 'open-backlog-1440');
   await page.keyboard.press('Escape');
