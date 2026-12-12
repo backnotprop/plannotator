@@ -262,7 +262,10 @@ test.beforeAll(async ({ browser }) => {
   billingSession = new LiveSession(studio, 'ses-billing', 'pi', scratchProject(join(studio.root, 'src'), 'billing-svc'));
   const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 900 }, permissions: browser.browserType().name() === 'chromium' ? ['notifications'] : [] });
   page = await context.newPage();
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit reports a read cut off by a navigation or close as "… due to access control checks": not an error of the page.
+  page.on('pageerror', (error) => {
+    if (!/due to access control checks/.test(error.message)) errors.push(error.message);
+  });
 });
 
 test.afterAll(async () => {
