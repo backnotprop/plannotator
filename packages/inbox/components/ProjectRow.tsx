@@ -416,8 +416,11 @@ export function ProjectNameField(props: {
   emptyResets?: boolean;
   /** The longest name, in characters; a project's when absent (a thread's Rename… takes a thread name's). */
   max?: number;
+  /** What a refusal calls it ("A title cannot be empty."): "name" when absent (a Board card's Rename says "title"). */
+  noun?: string;
 }) {
   const max = props.max ?? INBOX_PROJECT_NAME_MAX;
+  const noun = props.noun ?? 'name';
   const [value, setValue] = useState(props.name);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -461,8 +464,8 @@ export function ProjectNameField(props: {
     }
   };
   const save = async () => {
-    if (typed === '' && !props.emptyResets) return refuse('A name cannot be empty.');
-    if ([...typed].length > max) return refuse(`A name can be at most ${max} characters.`);
+    if (typed === '' && !props.emptyResets) return refuse(`A ${noun} cannot be empty.`);
+    if ([...typed].length > max) return refuse(`A ${noun} can be at most ${max} characters.`);
     if (typed === props.name) return close(true);
     if (matches.length === 1) return combine(matches[0]!);
     if (warning) return props.announce?.(warning);

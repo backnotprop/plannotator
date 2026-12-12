@@ -192,6 +192,17 @@ export function OpenedCard({
           return true;
         }
       }}
+      onRename={async (title) => {
+        // The title, as the notes: the card's own machine saves it (a linked machine's card too), and the history says "Renamed".
+        try {
+          onChanged((await inboxApi.editCard(card.id, { op: 'edit', title })).card);
+          return true;
+        } catch (cause) {
+          if (!(cause instanceof InboxHeldError)) return false;
+          onHeld(cause);
+          return true;
+        }
+      }}
       onLink={async (ref) => {
         try {
           onChanged((await inboxApi.editCard(card.id, { op: 'link', ref })).card);

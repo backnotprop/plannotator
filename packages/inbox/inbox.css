@@ -8039,6 +8039,15 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-crdp-x:hover { color: var(--foreground); background: var(--ib-hover); }
 .ib-crdp-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 20px 18px; display: flex; flex-direction: column; gap: 14px; }
 .ib-crdp-h { margin: 0; font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; line-height: 1.3; overflow-wrap: anywhere; outline: none; }
+/* Rename (a quiet pen after the title): the title becomes the project rename field, as a thread's Rename… does,
+   in the title's own place and type: the field's words sit where the title's were (its border and padding hang
+   outside them) and its height outside the title's line is margin, so nothing below moves. The pen keeps the
+   title's first line height (28 px less its margins). */
+.ib-crdp-title { display: flex; align-items: flex-start; gap: 6px; }
+.ib-crdp-title > .ib-crdp-h { flex: 1; min-width: 0; }
+.ib-crdp-rename { flex: none; width: 28px; height: 28px; margin: -1px -6px -1px 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 7px; background: transparent; color: var(--muted-foreground); cursor: pointer; }
+.ib-crdp-rename:hover { color: var(--foreground); background: var(--ib-hover); }
+.pn-inbox .ib-crdp-h[data-renaming] .ib-proj-rename { width: calc(100% + 11px); height: 36px; margin: -5px 0 -5px -11px; padding: 0 10px; font-size: inherit; font-weight: inherit; letter-spacing: inherit; }
 .ib-crdp-who { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); }
 .ib-crdp-who b { color: var(--foreground); font-weight: 600; }
 .ib-crdp-state { display: inline-flex; align-items: center; gap: 5px; }
@@ -8541,6 +8550,9 @@ dialog.ib-dlg.ib-thc[open] { animation: ib-thc-in 240ms cubic-bezier(0.23, 1, 0.
   .pn-inbox .ib-crdp-top[data-fit~="icon"] .ib-crdp-open { width: 44px; flex-shrink: 0; padding: 0; justify-content: center; }
   .ib-crdp-top[data-fit~="back"] .ib-bback { min-width: 44px; padding: 0; justify-content: center; }
   .ib-crdp-phone .ib-crdp-ask { margin-left: 0; min-height: 44px; }
+  /* Rename on a phone: a 44 px pen that keeps the title's line, and a 44 px field (its 20 px text never zooms). */
+  .ib-crdp-phone .ib-crdp-rename { width: 44px; height: 44px; margin: -9px -8px -9px 0; }
+  .pn-inbox .ib-crdp-phone .ib-crdp-h[data-renaming] .ib-proj-rename { height: 44px; margin-block: -9px; }
   .ib-crdp-phone .ib-crdp-foot { padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .pn-inbox .ib-crdp-phone .ib-crdp-foot .ib-btn { min-height: 44px; }
   .ib-crdp-notesform textarea, .ib-crdp-link input, .ib-crdp-drop input, .ib-ncd-title, .ib-ncd-notes, .ib-ncd-links input { font-size: var(--ib-fs-16-in, 16px); }
