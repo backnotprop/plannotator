@@ -321,6 +321,9 @@ test.if(hasDom)('the opened card: New thread under Threads and Create thread bot
   drawn.rerender({ openCard: 'crd_none' });
   await settle();
   expect($('[data-card-open-thread]')).toBeNull();
+  // No thread: Create thread covers it, so no New thread and no empty Threads section.
+  expect($('[data-card-panel] [data-card-new-thread]')).toBeNull();
+  expect($('[data-card-panel] section[aria-label="Threads"]')).toBeNull();
   const create = $('[data-card-panel] .ib-crdp-top [data-card-create-thread]') as HTMLButtonElement;
   expect(create.textContent).toBe('Create thread');
   expect(create.disabled).toBe(false);
