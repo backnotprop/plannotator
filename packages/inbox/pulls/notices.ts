@@ -176,5 +176,6 @@ export function pullsEmptyWords(
 
 /** The CLIs whose hosts answered this read, for the foot ("From gh on this computer"). */
 export function answeredClis(model: Pick<InboxPullsAnswer, 'hosts'>): string[] {
-  return [...new Set(model.hosts.filter((h) => !h.error).map((h) => h.cli))];
+  // Bitbucket has no CLI: its API, by name.
+  return [...new Set(model.hosts.filter((h) => !h.error).map((h) => (h.cli === 'bitbucket' ? 'Bitbucket' : h.cli)))];
 }
