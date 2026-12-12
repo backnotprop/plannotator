@@ -889,6 +889,21 @@ describe("parseMarkdownToBlocks — heading rule (CommonMark ATX)", () => {
     expect(types("###")).toEqual([["heading", "", 3]]);
   });
 
+  test("a closing run of `#` after a space is dropped", () => {
+    expect(types("# Title #")).toEqual([["heading", "Title", 1]]);
+    expect(types("## Title ##")).toEqual([["heading", "Title", 2]]);
+    expect(types("### Title #####")).toEqual([["heading", "Title", 3]]);
+    expect(types("# Title #\t ")).toEqual([["heading", "Title", 1]]);
+    expect(types("## #")).toEqual([["heading", "", 2]]);
+  });
+
+  test("a `#` that is part of the text stays", () => {
+    expect(types("# C#")).toEqual([["heading", "C#", 1]]);
+    expect(types("# Issue #42")).toEqual([["heading", "Issue #42", 1]]);
+    expect(types("# Title #a")).toEqual([["heading", "Title #a", 1]]);
+    expect(types("# Title \\#")).toEqual([["heading", "Title \\#", 1]]);
+  });
+
   test("inside a quote the same rule applies", () => {
     const [quote] = parseMarkdownToBlocks("> #123 fixed\n> # Title");
     const inner = parseMarkdownToBlocks(quote.content, { frontmatter: false });

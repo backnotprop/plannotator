@@ -578,7 +578,9 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
       blocks.push({
         id: `block-${currentId++}`,
         type: 'heading',
-        content: trimmed.replace(/^#+\s*/, ''),
+        // An optional closing run of `#` after a space is not part of the
+        // text (CommonMark ATX), so `## Title ##` reads `Title` as on GitHub.
+        content: trimmed.replace(/^#+\s*/, '').replace(/(?:^|[ \t]+)#+$/, ''),
         level,
         order: currentId,
         startLine: currentLineNum
