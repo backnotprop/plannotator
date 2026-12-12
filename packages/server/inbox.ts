@@ -9457,6 +9457,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           title: body.title,
           column,
           notes: body.notes,
+          priority: body.priority,
           refs,
           idempotency_key: body.idempotency_key,
           send_thread_id: body.thread_id ?? undefined,

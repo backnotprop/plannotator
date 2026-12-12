@@ -1696,6 +1696,7 @@ export const inboxApi = {
     idempotency_key?: string;
     /** The initiative the Board is filtered to: the new card starts in it. */
     initiative?: string | null;
+    priority?: InboxCardWire['priority'];
   }) => post<{ card: InboxCardWire; replayed: boolean }>(inboxUrl('/cards'), { ...input }),
   /** The card's initiative (an `ini_` id), or none (null); on a linked machine's card, `{ name }` when that machine has no tag of the name yet. */
   setCardInitiative: (id: string, initiative: string | null | { name: string }) =>

@@ -233,6 +233,7 @@ import {
   stripInboxCardRefusedChars,
   type InboxCard,
   type InboxCardColumn,
+  type InboxCardPriority,
   type InboxCardPr,
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
@@ -10562,11 +10563,19 @@ export class InboxStore {
     if (by.kind !== "person") throw new InboxError("card_person_only", "Only the person sets a card's priority.");
     const card = this.cards.get(id);
     if (!card) throw new InboxError("card_not_found", `No card ${id}.`);
+    return this.writeCardPriority(card, this.cardPriority(priority));
+  }
+
+  private cardPriority(priority: unknown): InboxCardPriority | null {
     if (priority !== null && !isInboxCardPriority(priority)) throw new InboxError("validation_error", "priority: urgent, high, medium, low or null.", { field: "priority" });
+    return priority;
+  }
+
+  private writeCardPriority(card: InboxCard, priority: InboxCardPriority | null): InboxCard {
     if (priority === (card.priority ?? null)) return card;
     const at = this.stamp();
     this.appendCard({ ...card, priority, priority_at: at }, at);
-    return this.cards.get(id) ?? card;
+    return this.cards.get(card.id) ?? card;
   }
 
   /**
@@ -10775,6 +10784,8 @@ export class InboxStore {
     refs?: readonly unknown[];
     idempotency_key?: unknown;
     notes?: unknown;
+    /** The person's starting priority. Absent or null leaves the card unprioritized. */
+    priority?: unknown;
     /** The person's message that sends the new card to an agent: checked before the card is written, one line for both. */
     send_thread_id?: unknown;
     /** The person's New card on a Board filtered to an initiative: it starts in that one (an `ini_` id; null or absent: none). */
@@ -10785,6 +10796,8 @@ export class InboxStore {
     const project = this.projectsById.get(input.project_id);
     if (!project) throw new InboxError("project_not_found", `No project ${input.project_id}.`);
     const byAgent = input.by.kind === "agent";
+    if (input.priority !== undefined && byAgent) throw new InboxError("card_person_only", "Only the person sets a card's priority.", { field: "priority" });
+    const priority = input.priority === undefined ? null : this.cardPriority(input.priority);
     const givenInitiative = input.initiative !== undefined && input.initiative !== null;
     if (givenInitiative && byAgent) throw new InboxError("initiative_person_only", "Only the person puts a card in an initiative.", { field: "initiative" });
     const givenName = input.initiative_name !== undefined && input.initiative_name !== null;
@@ -10817,7 +10830,9 @@ export class InboxStore {
       const known = this.cardByKey(project.id, key);
       if (known) {
         if (known.title !== title) throw new InboxError("idempotency_key_reused", "This idempotency_key made another card.", { card_id: known.id });
-        // A retry that sends: the card the key made is sent now if it was not (sendCard is a no-op when it was).
+        // A create already sent to this thread stays where it is, even if the agent moved it on.
+        if (target && known.sent?.thread_id === target.thread) return { card: known, replayed: true };
+        // A retry that sends: send the card the key made if it was not sent to this thread yet.
         if (target) return { card: this.sendCard(known.id, { thread_id: input.send_thread_id }), replayed: true };
         return { card: known, replayed: true };
       }
@@ -10863,6 +10878,7 @@ export class InboxStore {
       aside_from: null,
       idempotency_key: key,
       notes,
+      ...(priority === null ? {} : { priority, priority_at: at }),
       sent: target ? { at, to: target.to, thread_id: target.thread } : null,
       refs,
       ...(column === "done" && !target ? { done_prs: inboxCardDonePrs({ refs, prs }) } : {}),

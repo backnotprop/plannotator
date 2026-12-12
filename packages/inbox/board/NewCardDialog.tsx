@@ -30,7 +30,7 @@ export interface NewCardInput {
   to: ComposeTarget | null;
   /** The initiative the card starts in (the Board's filter, approval "board-initiatives"), or null. */
   initiative: string | null;
-  /** The priority the card starts with, or null for none (applied once the card is made). */
+  /** The priority the card starts with, or null for none: part of the create, so a card made with one has no separate priority entry. */
   priority: InboxCardPriority | null;
 }
 
@@ -67,6 +67,8 @@ export function NewCardDialog({
   fixed = null,
   initiatives = [],
   defaultInitiative = null,
+  held = false,
+  lockedTo = null,
   onClose,
   onCreate,
 }: {
@@ -82,6 +84,13 @@ export function NewCardDialog({
   home: string | null;
   phone: boolean;
   initialMode?: NewCardMode;
+  /** The dialog's save is held: Add waits for it, even after a close and reopen. */
+  held?: boolean;
+  /**
+   * The agent a New card is already on its way to (or sent to): its destination is settled, so the form shows
+   * that instead of controls that would not be saved. Its priority alone still changes.
+   */
+  lockedTo?: string | null;
   onClose: () => void;
   /** Resolves to an error to show, or null when the card was made. */
   onCreate: (input: NewCardInput) => Promise<string | null>;
@@ -119,21 +128,25 @@ export function NewCardDialog({
   // What tells it from another running session that reads the same (compose/sessionApart.ts): To's Tip and spoken name.
   const targetApart = target && targetName && sessions ? (apartTails(composeTargets(sessions.projects), nameOf).get(target.session) ?? null) : null;
   const anyLive = (sessions?.projects ?? []).some((g) => g.sessions.length > 0);
+  // A card already on its way has a destination no control changes; a held save makes Add wait.
+  const locked = lockedTo !== null;
+  const waiting = busy || held;
 
-  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : 'Add to Backlog';
+  const action = locked ? 'Save priority' : mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : 'Add to Backlog';
   const submit = async () => {
+    if (waiting) return;
     const text = title.replace(/\s+/g, ' ').trim();
     if (!text) {
       setError('Give the card a title.');
       titleRef.current?.focus();
       return;
     }
-    if (mode === 'send' && !target) {
+    if (!locked && mode === 'send' && !target) {
       setError(anyLive ? 'Choose an agent to send it to.' : 'No agent is running. Add it to Backlog, and send it from the card when one is.');
       (toRef.current ?? titleRef.current)?.focus();
       return;
     }
-    if (mode !== 'send' && !project) {
+    if (!locked && mode !== 'send' && !project) {
       setError('A card needs a project: an agent’s first message makes one.');
       return;
     }
@@ -181,8 +194,8 @@ export function NewCardDialog({
           )}
           <h2 id={`ib-ncd-t-${uid}`}>{fixed ? 'Send to an agent' : 'New card'}</h2>
           {phone ? (
-            <button type="submit" className="ib-ncd-bar ib-strong" disabled={busy} data-new-card-add="">
-              {mode === 'send' ? 'Send' : 'Add'}
+            <button type="submit" className="ib-ncd-bar ib-strong" disabled={waiting} data-new-card-add="">
+              {locked ? 'Save' : mode === 'send' ? 'Send' : 'Add'}
             </button>
           ) : (
             <button type="button" className="ib-ncd-x" aria-label="Close" onClick={onClose}>
@@ -212,7 +225,7 @@ export function NewCardDialog({
               onKeyDown={(event) => {
                 if (titleHash.onKeyDown(event)) event.stopPropagation();
               }}
-              readOnly={fixed !== null}
+              readOnly={fixed !== null || locked}
               role={titleHash.menu ? 'combobox' : undefined}
               aria-expanded={titleHash.menu ? true : undefined}
               aria-controls={titleHash.menu ? `ib-ncd-hash-t-${uid}` : undefined}
@@ -239,7 +252,7 @@ export function NewCardDialog({
               onKeyDown={(event) => {
                 if (notesHash.onKeyDown(event)) event.stopPropagation();
               }}
-              readOnly={fixed !== null}
+              readOnly={fixed !== null || locked}
               role={notesHash.menu ? 'combobox' : undefined}
               aria-expanded={notesHash.menu ? true : undefined}
               aria-controls={notesHash.menu ? `ib-ncd-hash-n-${uid}` : undefined}
@@ -247,7 +260,7 @@ export function NewCardDialog({
               data-new-card-notes=""
             />
           </div>
-          {fixed === null && (
+          {fixed === null && !locked && (
           <label className="ib-ncd-links">
             <Icon name="link" size={15} />
             <span className="ib-sr">Links</span>
@@ -263,7 +276,12 @@ export function NewCardDialog({
           )}
         </div>
         <div className="ib-ncd-row">
-          {mode === 'send' ? (
+          {locked ? (
+            <span className="ib-ncd-locked" data-new-card-locked={lockedTo ?? ''} role="status">
+              <Icon name="send" size={15} />
+              Already on its way to {lockedTo}. Only its priority changes now.
+            </span>
+          ) : mode === 'send' ? (
             <>
               <span className="ib-ncd-l">To</span>
               {sessions && !anyLive ? (
@@ -298,7 +316,7 @@ export function NewCardDialog({
               <ProjectPicker projects={projects} project={projectRow} home={home} onPick={setProject} />
             </>
           )}
-          {fixed === null && initiativeName && (
+          {fixed === null && !locked && initiativeName && (
             // Made on a Board filtered to an initiative: the card starts in it; × takes it out.
             <span className="ib-bflt-tok ib-ncd-ini" data-new-card-initiative={initiative ?? ''}>
               <Icon name="hash" size={13} />
@@ -311,7 +329,7 @@ export function NewCardDialog({
             </span>
           )}
         </div>
-        {picker && mode === 'send' && (
+        {picker && mode === 'send' && !locked && (
           <div className="ib-ncd-pick">
             <ToPicker
               groups={groups}
@@ -337,21 +355,21 @@ export function NewCardDialog({
           </p>
         )}
         <div className="ib-ncd-foot">
-          {fixed === null && (
+          {fixed === null && !locked && (
             <div className="ib-ncd-modes" role="radiogroup" aria-label="Where it goes">
               {modeButton('backlog', 'board', 'Backlog', 'Backlog')}
               {modeButton('send', 'send', 'Send to an agent', 'Agent')}
             </div>
           )}
-          {fixed === null && <NewCardPriority priority={priority} onPick={setPriority} />}
+          {fixed === null && <NewCardPriority priority={priority} onPick={setPriority} phone={phone} />}
           {!phone && (
             <>
               <span className="ib-bsp" />
               <button type="button" className="ib-btn ib-ghost" onClick={onClose}>
                 Cancel
               </button>
-              <button type="submit" className="ib-btn ib-pri" disabled={busy} data-new-card-add="">
-                {mode === 'send' && <Icon name="send" size={15} />}
+              <button type="submit" className="ib-btn ib-pri" disabled={waiting} data-new-card-add="">
+                {!locked && mode === 'send' && <Icon name="send" size={15} />}
                 {action}
               </button>
             </>
@@ -367,11 +385,12 @@ export function NewCardDialog({
  * group: the same choices, glyphs and words as a card's Priority menu, portaled
  * into the dialog like the project menu (`.pn-inbox` is behind the modal).
  */
-function NewCardPriority({ priority, onPick }: { priority: InboxCardPriority | null; onPick: (priority: InboxCardPriority | null) => void }) {
+function NewCardPriority({ priority, onPick, phone }: { priority: InboxCardPriority | null; onPick: (priority: InboxCardPriority | null) => void; phone: boolean }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
-      <Menu.Trigger className="ib-ncd-prio" data-new-card-priority="" aria-label={`Priority: ${priorityLabel(priority)}. Change`}>
+      <Menu.Trigger ref={trigger} className="ib-ncd-prio" data-new-card-priority="" aria-label={`Priority: ${priorityLabel(priority)}. Change`}>
         <span className="ib-prio" data-priority={priority ?? NO_PRIORITY} aria-hidden="true">
           <PriorityGlyph priority={priority} />
         </span>
@@ -379,8 +398,21 @@ function NewCardPriority({ priority, onPick }: { priority: InboxCardPriority | n
         <Icon name="chevD" size={13} />
       </Menu.Trigger>
       <Menu.Portal container={typeof document !== 'undefined' ? (document.querySelector('dialog[data-dialog="new-card"]') as HTMLElement | null) ?? undefined : undefined}>
-        <Menu.Positioner className="ib-pm-pos" side="top" align="start" sideOffset={4}>
-          <Menu.Popup className="ib-pm ib-bflt-menu" aria-label="Priority" data-new-card-priority-menu="">
+        {phone && <Menu.Backdrop className="ib-pm-scrim" />}
+        <Menu.Positioner className="ib-pm-pos" side="top" align="start" sideOffset={4} data-phone={phone ? '' : undefined}>
+          <Menu.Popup
+            className="ib-pm ib-bflt-menu"
+            aria-label="Priority"
+            data-new-card-priority-menu=""
+            // Escape closes this menu first, not the dialog under it, and puts focus back on Priority.
+            onKeyDownCapture={(event) => {
+              if (event.key !== 'Escape') return;
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+              trigger.current?.focus();
+            }}
+          >
             <PriorityItems card={{ priority }} onPick={onPick} />
           </Menu.Popup>
         </Menu.Positioner>
