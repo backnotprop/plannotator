@@ -30,6 +30,8 @@ const TEXTS: Record<string, unknown> = {
   add_decision: { seq: 10, stage: "started" },
   put_reference: { seq: 11, stage: "started" },
   remove_reference: { seq: 12, stage: "done" },
+  reply_to_comment: { seq: 6, stage: "started" },
+  search: { items: [{ spaceId: "pln_5549", spaceTitle: "Passkeys for sign-in", kind: "item", ref: "s1", label: "Add the passkey table", position: 1, seq: 5, at: "2026-12-12T03:02:48.598Z", by: "Claude Code", snippet: "Add the passkey table" }], counts: { item: 1 }, total: 1, capped: false },
   finish_space: { seq: 14, stage: "done" },
   read_space: {
     id: SPACE,
@@ -48,7 +50,7 @@ interface Seen {
 
 function fakeService() {
   const seen: Seen[] = [];
-  const mode = { device: ["authorization_pending", "approve"], asked: 0, toolError: null as string | null };
+  const mode = { device: ["authorization_pending", "approve"], asked: 0, toolError: null as string | null, html: false, redirectTo: null as string | null };
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -67,11 +69,13 @@ function fakeService() {
         return err(next, "From the document.", "e619b36a-ea6e-4370-b555-3bb5277b31a3");
       }
       if (!authed) return err("unauthorized", "No valid computer token. Sign in again.", "bf852f6b-d978-4e1f-9b19-cb20be51083b", 401);
+      if (mode.redirectTo) return new Response(null, { status: 302, headers: { location: `${mode.redirectTo}${url.pathname}` } });
+      if (mode.html) return new Response("<html>Sign in to the Wi-Fi</html>", { headers: { "content-type": "text/html" } });
       if (url.pathname === "/v1/me") return Response.json({ id: "usr_256d7ab6ceb742339ef93d05c65baabb", name: "Ada", email: "ada@example.com", computer: { id: "67e32744-0835-41a8-8e0e-6e97dbe05b76", name: "ada-mbp" } });
       if (url.pathname.startsWith("/v1/files/")) return Response.json({ sha256: url.pathname.slice(10), size: Number(req.headers.get("content-length")) }, { status: 201 });
       if (url.pathname === "/v1/spaces/pln_missing/events") return err("not_found", "No such space.", "c2ba632e-ab3c-4edc-b3f4-6459ffc75572", 404);
       if (url.pathname === `/v1/spaces/${SPACE}/events`)
-        return Response.json({ items: [{ seq: 3, at: "2026-12-11T05:59:27.031Z", by: { id: "usr_256d", kind: "person", name: "Ada" }, event: { type: "plan.started", agent: { id: "agt_c229", kind: "agent", name: "Claude Code" }, version: 1, comments: [] } }] });
+        return Response.json({ items: [{ seq: 3, at: "2026-12-11T05:59:27.031Z", by: { id: "usr_256d", kind: "person", name: "Ada" }, event: { type: "space.started", agent: { id: "agt_c229", kind: "agent", name: "Claude Code" }, version: 1, comments: [] } }] });
       if (url.pathname === "/mcp") {
         const name = JSON.parse(body).params.name as string;
         const text = mode.toolError ?? JSON.stringify(TEXTS[name]);
@@ -162,16 +166,19 @@ test("each action calls its space tool with spaceId and itemId, as in the docume
     { argv: ["add-decision", "--spaceId", SPACE, "--id", "reask", "--title", "When to ask again", "--chosen", "After a week"], tool: "add_decision", args: { spaceId: SPACE, id: "reask", title: "When to ask again", chosen: "After a week" }, stdout: "seq 10" },
     { argv: ["put-reference", "--spaceId", SPACE, "--url", pull, "--kind", "pull", "--provider", "github", "--key", "acme/harbor#42", "--title", "Passkeys", "--state", "open", "--reviews", "2", "--itemId", "s2"], tool: "put_reference", args: { spaceId: SPACE, url: pull, kind: "pull", provider: "github", key: "acme/harbor#42", title: "Passkeys", state: "open", reviews: 2, itemId: "s2" }, stdout: "seq 11" },
     { argv: ["remove-reference", "--spaceId", SPACE, "--url", pull], tool: "remove_reference", args: { spaceId: SPACE, url: pull }, stdout: "seq 12" },
+    { argv: ["reply-to-comment", "--spaceId", SPACE, "--commentId", "c1", "--text", "Split it.", "--resolve"], tool: "reply_to_comment", args: { spaceId: SPACE, commentId: "c1", text: "Split it.", resolve: true }, stdout: "seq 6" },
+    { argv: ["search", "--query", "passkey", "--space", `${SPACE},pln_5549`, "--kind", "item", "--limit", "5"], tool: "search", args: { query: "passkey", space: [SPACE, "pln_5549"], kind: ["item"], limit: 5 }, stdout: "pln_5549 item s1 (Passkeys for sign-in): Add the passkey table" },
     { argv: ["finish-space", "--spaceId", SPACE, "--json"], tool: "finish_space", args: { spaceId: SPACE }, stdout: '{"seq":14,"stage":"done"}' },
     { argv: ["read-space", "--spaceId", SPACE], tool: "read_space", args: { spaceId: SPACE }, stdout: "s1 todo: Add the passkey table" },
-    { argv: ["wait-for-changes", "--spaceId", SPACE, "--after", "2"], stdout: "3 plan.started by Ada" },
+    { argv: ["wait-for-changes", "--spaceId", SPACE, "--after", "2"], stdout: "3 space.started by Ada" },
   ];
   w.setStdin(markdown);
   for (const c of cases) {
     const from = w.service.seen.length;
     expect(await w.run(...c.argv), c.argv[0]).toBe(0);
-    const { out } = w.read();
+    const { out, err: said } = w.read();
     expect(out, c.argv[0]).toContain(c.stdout);
+    expect(out + said).not.toContain(TOKEN);
     const sent = w.service.seen.slice(from);
     for (const s of sent) {
       expect(s.headers.authorization).toBe(`Bearer ${TOKEN}`);
@@ -214,4 +221,45 @@ test("an error from the service prints code: message and the request id on stder
   expect(await w.run("wait-for-changes", "--spaceId", "pln_missing", "--after", "0")).toBe(1);
   said = w.read();
   expect(said.err).toBe("not_found: No such space. (request c2ba632e-ab3c-4edc-b3f4-6459ffc75572)");
+});
+
+test("a 200 that is not the service's JSON is an error, not a success", async () => {
+  const w = world();
+  await w.run("sign-in");
+  w.read();
+  w.service.mode.html = true;
+  for (const argv of [["post-message", "--spaceId", SPACE, "--text", "Hi."], ["wait-for-changes", "--spaceId", SPACE, "--after", "2"]]) {
+    expect(await w.run(...argv), argv[0]).toBe(1);
+    const said = w.read();
+    expect(said.out).toBe("");
+    expect(said.err).toBe("HTTP 200: not a Plannotator answer");
+  }
+});
+
+test("a redirect is not followed, so the key never goes to another address", async () => {
+  const w = world();
+  await w.run("sign-in");
+  w.read();
+  const elsewhere = fakeService();
+  w.service.mode.redirectTo = elsewhere.origin;
+  expect(await w.run("read-space", "--spaceId", SPACE)).toBe(1);
+  expect(w.read().err).toBe("HTTP 302");
+  expect(elsewhere.seen).toHaveLength(0);
+});
+
+test("usage mistakes exit 2 and call nothing", async () => {
+  const w = world();
+  await w.run("sign-in");
+  w.read();
+  const from = w.service.seen.length;
+  for (const argv of [
+    ["wait-for-changes", "--spaceId", SPACE],
+    ["post-message", '"just text"'],
+    ["post-message", "--spaceId", SPACE, "--text", "Hi.", "--askApproval"],
+    ["post-message", "--spaceId", SPACE, "--text", "Hi.", "--agent", "クロード"],
+  ]) {
+    expect(await w.run(...argv), argv.join(" ")).toBe(2);
+    expect(w.read().err).not.toContain("Couldn't reach");
+  }
+  expect(w.service.seen.length).toBe(from);
 });

@@ -28,18 +28,27 @@ export const SPACE_TOOLS: Record<string, readonly string[]> = {
   add_decision: ["spaceId", "id", "title", "chosen", "turnedDown", "why", "cost", "idempotencyKey"],
   put_reference: ["spaceId", "url", "kind", "provider", "key", "title", "state", "status", "assignee", "reviews", "itemId", "idempotencyKey"],
   remove_reference: ["spaceId", "url", "idempotencyKey"],
+  reply_to_comment: ["spaceId", "commentId", "text", "resolve", "idempotencyKey"],
   finish_space: ["spaceId", "idempotencyKey"],
   read_space: ["spaceId"],
+  search: ["query", "sort", "space", "who", "kind", "from", "to", "status", "limit", "offset"],
   wait_for_changes: ["spaceId", "after", "wait"],
 };
-const NUMBERS = new Set(["version", "size", "reviews", "after", "wait"]);
+const NUMBERS = new Set(["version", "size", "reviews", "after", "wait", "limit", "offset"]);
 const JSON_VALUES = new Set(["phases", "decisions", "choices"]);
+/** Flags that may stand alone for true. */
+const SWITCHES = new Set(["askApproval", "resolve"]);
+/** search's list filters: comma-separated on the command line. */
+const LISTS = new Set(["space", "who", "kind"]);
 const MCP_PROTOCOL = "2026-07-28";
 
 export const SPACE_WORDS = {
   noAddress: "The Plannotator address is not set. Set PLANNOTATOR_ACCOUNT_URL to it, then run 'plannotator space sign-in'.",
   signedOut: "Not signed in to Plannotator. Run 'plannotator space sign-in'.",
   unreachable: (origin: string) => `Couldn't reach Plannotator at ${origin}.`,
+  timedOut: (origin: string) => `No answer from Plannotator at ${origin} within 60 seconds.`,
+  notAnAnswer: (status: number) => `HTTP ${status}: not a Plannotator answer`,
+  badHeader: "--agent and --team must be plain text (Latin-1 letters, digits and punctuation).",
 };
 
 export interface SpaceCommandDeps extends AccountCommandDeps {
@@ -80,12 +89,15 @@ export async function runSpaceCommand(argv: string[], deps: SpaceCommandDeps): P
   for (let i = 0; i < rest.length; i++) {
     const token = rest[i]!;
     if (!token.startsWith("--")) {
+      let value: unknown;
       try {
-        Object.assign(args, JSON.parse(token === "-" ? new TextDecoder().decode(await readStdin()) : token));
-      } catch {
+        value = JSON.parse(token === "-" ? new TextDecoder().decode(await readStdin()) : token);
+      } catch {}
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
         err(`Not a JSON object: ${token}`);
         return 2;
       }
+      Object.assign(args, value);
       continue;
     }
     const name = token.slice(2);
@@ -93,10 +105,14 @@ export async function runSpaceCommand(argv: string[], deps: SpaceCommandDeps): P
       asJson = true;
       continue;
     }
+    if (name !== "agent" && name !== "team" && !params.includes(name)) {
+      err(`${first} takes ${params.map((p) => `--${p}`).join(", ")}; not --${name}.`);
+      return 2;
+    }
     const next = rest[i + 1];
     const hasValue = next !== undefined && !next.startsWith("--");
-    if (name === "askApproval" && (!hasValue || (next !== "true" && next !== "false"))) {
-      args.askApproval = true;
+    if (SWITCHES.has(name) && (!hasValue || (next !== "true" && next !== "false"))) {
+      args[name] = true;
       continue;
     }
     if (!hasValue) {
@@ -106,14 +122,12 @@ export async function runSpaceCommand(argv: string[], deps: SpaceCommandDeps): P
     i += 1;
     if (name === "agent") agent = next;
     else if (name === "team") team = next;
-    else if (!params.includes(name)) {
-      err(`${first} takes ${params.map((p) => `--${p}`).join(", ")}; not --${name}.`);
-      return 2;
-    } else if (next === "-") {
+    else if (next === "-") {
       const bytes = await readStdin();
       args[name] = name === "content" ? bytes : new TextDecoder().decode(bytes);
     } else args[name] = next;
-    if (name === "askApproval") args.askApproval = next === "true";
+    if (SWITCHES.has(name)) args[name] = next === "true";
+    else if (action === "search" && LISTS.has(name) && typeof args[name] === "string") args[name] = (args[name] as string).split(",").map((v) => v.trim()).filter(Boolean);
     else if (NUMBERS.has(name) && typeof args[name] === "string") args[name] = Number(args[name]);
     else if (JSON_VALUES.has(name) && typeof args[name] === "string") {
       try {
@@ -125,6 +139,10 @@ export async function runSpaceCommand(argv: string[], deps: SpaceCommandDeps): P
     }
   }
 
+  if (action === "wait_for_changes" && args.after === undefined) {
+    err("wait-for-changes needs --after: the seq the last call printed.");
+    return 2;
+  }
   const key = await account.computerKey();
   if (!key) {
     err(SPACE_WORDS.signedOut);
@@ -136,23 +154,31 @@ export async function runSpaceCommand(argv: string[], deps: SpaceCommandDeps): P
     "x-plannotator-agent": agent ?? inboxHostSessionFromEnv(env)?.name ?? inboxShellAgentOf(env)?.name ?? "Terminal",
     ...(team ? { "x-plannotator-team": team } : {}),
   };
+  try {
+    new Headers(headers);
+  } catch {
+    err(SPACE_WORDS.badHeader);
+    return 2;
+  }
   const doFetch = deps.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
 
   const request = async (method: string, path: string, extra: Record<string, string> = {}, body?: BodyInit): Promise<Answer> => {
     let res: Response;
     try {
       res = await doFetch(`${origin}${path}`, { method, headers: { ...headers, ...extra }, body, redirect: "manual", signal: AbortSignal.timeout(60_000) });
-    } catch {
-      return { ok: false, line: SPACE_WORDS.unreachable(origin) };
+    } catch (error) {
+      return { ok: false, line: (error as Error)?.name === "TimeoutError" ? SPACE_WORDS.timedOut(origin) : SPACE_WORDS.unreachable(origin) };
     }
     const json = (await res.json().catch(() => null)) as any;
     const requestId = res.headers.get("x-request-id") ?? json?.error?.requestId;
     const id = requestId ? ` (request ${requestId})` : "";
     if (!res.ok) return { ok: false, line: json?.error?.code ? `${json.error.code}: ${json.error.message}${id}` : `HTTP ${res.status}${id}` };
+    if (typeof json !== "object" || json === null) return { ok: false, line: `${SPACE_WORDS.notAnAnswer(res.status)}${id}` };
     if (path !== "/mcp") return { ok: true, body: json };
-    if (json?.error) return { ok: false, line: `${json.error.message ?? "MCP error"}${id}` };
-    const text = String(json?.result?.content?.[0]?.text ?? "");
-    if (json?.result?.isError) return { ok: false, line: `${text}${id}` };
+    if (json.error) return { ok: false, line: `${json.error.message ?? "MCP error"}${id}` };
+    const text = json.result?.content?.[0]?.text;
+    if (typeof text !== "string") return { ok: false, line: `${SPACE_WORDS.notAnAnswer(res.status)}${id}` };
+    if (json.result.isError) return { ok: false, line: `${text}${id}` };
     try {
       return { ok: true, body: JSON.parse(text) };
     } catch {
@@ -187,10 +213,8 @@ export async function runSpaceCommand(argv: string[], deps: SpaceCommandDeps): P
     if (args.after !== undefined) query.set("after", String(args.after));
     query.set("wait", String(args.wait ?? 25));
     answer = await request("GET", `/v1/spaces/${encodeURIComponent(String(args.spaceId ?? ""))}/events?${query}`);
-    if (answer.ok) {
-      const items = Array.isArray(answer.body?.items) ? answer.body.items : [];
-      answer = { ok: true, body: { items, last: items.at(-1)?.seq ?? args.after } };
-    }
+    if (answer.ok && !Array.isArray(answer.body.items)) answer = { ok: false, line: SPACE_WORDS.notAnAnswer(200) };
+    else if (answer.ok) answer = { ok: true, body: { items: answer.body.items, last: answer.body.items.at(-1)?.seq ?? args.after } };
   } else if (action === "put_file" && args.content !== undefined) {
     const bytes = typeof args.content === "string" ? new TextEncoder().encode(args.content) : (args.content as Uint8Array);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -222,6 +246,11 @@ function plainLines(action: string, body: any): string[] {
     const items = Array.isArray(body?.items) ? body.items : [];
     if (!items.length) return ["No space is waiting for you."];
     return items.map((s: any) => `${s.id} handed by ${s.handedBy?.name ?? "?"}: ${s.title}`);
+  }
+  if (action === "search") {
+    const items = Array.isArray(body?.items) ? body.items : [];
+    if (!items.length) return ["Nothing found."];
+    return items.map((m: any) => `${m.spaceId} ${m.kind} ${m.ref} (${m.spaceTitle}): ${m.snippet ?? m.label}`);
   }
   if (action === "wait_for_changes") {
     if (!body.items.length) return [`Nothing new. Wait again with --after ${body.last}.`];
