@@ -115,7 +115,7 @@ import { UsagePeek } from './components/Usage';
 import { ActivityChart } from './components/ActivityChart';
 import { AccountsProvider, useAccounts } from './useAccounts';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
-import { SidebarShell } from './shell/SidebarShell';
+import { SidebarShell } from './shell/sidebar';
 import { InboxList } from './components/InboxList';
 import { useTidy } from './components/Tidy';
 import { openPaneUnsaved } from './components/AttachmentPane';

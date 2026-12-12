@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/core",
-  "version": "0.25.42",
+  "version": "0.25.44",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -36,6 +36,7 @@
     "./crypto": "./crypto.ts",
     "./embed-insert": "./embed-insert.ts",
     "./html-embed": "./html-embed.ts",
+    "./html-diff": "./html-diff.ts",
     "./external-annotation": "./external-annotation.ts",
     "./extract-code-paths": "./extract-code-paths.ts",
     "./favicon": "./favicon.ts",
@@ -122,6 +123,8 @@
     "./inbox-skills-compose": "./inbox-skills-compose.ts",
     "./skill-references-render": "./skill-references-render.ts",
     "./inbox-pull-handoff": "./inbox-pull-handoff.ts",
+    "./inbox-plan-block": "./inbox-plan-block.ts",
+    "./inbox-plan-decisions": "./inbox-plan-decisions.ts",
     "./picture-it-skill": "./picture-it-skill.ts",
     "./picture-it-page": "./picture-it-page.ts",
     "./inbox-reply-draft": "./inbox-reply-draft.ts",
@@ -163,7 +166,8 @@
     "prepack": "bun run --cwd ../.. build:viewer-pin"
   },
   "dependencies": {
-    "croner": "11.0.0"
+    "croner": "11.0.0",
+    "diff": "^8.0.4"
   },
   "devDependencies": {
     "typescript": "~5.8.2"

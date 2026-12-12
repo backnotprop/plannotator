@@ -632,6 +632,7 @@ export const ImageLightbox: React.FC<{
     return (
       <div
         ref={overlayRef}
+        data-pn-portal=""
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
@@ -794,6 +795,7 @@ export const ImageLightbox: React.FC<{
   return (
     <div
       ref={overlayRef}
+      data-pn-portal=""
       tabIndex={-1}
       role="dialog"
       aria-modal="true"

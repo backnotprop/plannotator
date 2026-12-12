@@ -34,6 +34,7 @@ packages/ui/components/Viewer.lazyCommentKeys.test.tsx
 packages/ui/components/Viewer.eagerParts.test.tsx
 packages/ui/components/RegionBoundary.test.tsx
 packages/ui/components/inbox-thread/SnoozeMenu.test.tsx
+packages/ui/components/plan-card/PlanCardView.test.tsx
 packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.test.tsx
 packages/ui/components/inbox-thread/field/ComposerFieldBase.dom.test.tsx
 packages/ui/components/inbox-thread/reply/useReplyComposer.dom.test.tsx
@@ -262,8 +263,10 @@ packages/inbox/sideBySide.test.tsx
 packages/inbox/fileCloseKeepsDraft.test.tsx
 packages/inbox/htmlPageComment.test.tsx
 packages/inbox/listColumn.test.tsx
-packages/inbox/shell/edgeTip.test.tsx
-packages/inbox/shell/sidebarReopen.test.tsx
+packages/ui/components/shell/edgeTip.test.tsx
+packages/ui/components/shell/sidebarPeek.test.tsx
+packages/ui/components/shell/sidebarReopen.test.tsx
+packages/ui/components/shell/sidebarShellAlone.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
@@ -504,6 +507,7 @@ packages/ui/components/blocks/QuestionBlock.host.test.tsx
 packages/ui/components/blocks/QuestionBlock.decisionToggle.test.tsx
 packages/ui/components/blocks/QuestionBlock.decisionAnyQuestion.test.tsx
 packages/ui/components/blocks/QuestionBlock.change.test.tsx
+packages/ui/components/blocks/QuestionBlock.compact.test.tsx
 packages/ui/components/blocks/QuestionScenarios.test.tsx
 packages/ui/components/blocks/TableBlock.phone.test.tsx
 packages/ui/components/blocks/tablePopoutMarks.test.tsx
@@ -1264,6 +1268,7 @@ packages/ui/components/diagram/NativeDiagramReview.chrome.test.tsx
 packages/ui/components/diagram/DiagramCanvas.motion.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.test.tsx
 packages/ui/components/Viewer.commentsReadOnly.diagrams.test.tsx
+packages/ui/components/Viewer.hideDocumentActions.test.tsx
 packages/ui/components/GlobalCommentLabels.test.tsx
 packages/ui/components/Viewer.nativeDiagramMatch.test.tsx
 packages/ui/components/Viewer.nativeDiagramHostDraft.test.tsx

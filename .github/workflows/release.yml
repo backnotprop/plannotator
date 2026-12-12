@@ -1759,6 +1759,14 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # Only the publish script: it skips a version npm already has, so
+      # "Re-run failed jobs" finishes a release that stopped halfway.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/npm-publish-once.sh
+          sparse-checkout-cone-mode: false
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -1773,10 +1781,10 @@ jobs:
           digest-mismatch: error
 
       - name: Publish @plannotator/opencode
-        run: npm publish ./npm-packages/plannotator-opencode.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-opencode.tgz --ignore-scripts --provenance --access public
 
       - name: Publish @plannotator/pi-extension
-        run: npm publish ./npm-packages/plannotator-pi-extension.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-pi-extension.tgz --ignore-scripts --provenance --access public
 
       # Last on purpose, and allowed to fail until npm trusted publishing is
       # set up for @plannotator/dsh (its first version is published by hand).
@@ -1788,11 +1796,11 @@ jobs:
       - name: Publish @plannotator/dsh
         continue-on-error: true
         timeout-minutes: 10
-        run: npm publish ./npm-packages/plannotator-dsh.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-dsh.tgz --ignore-scripts --provenance --access public
 
       - name: Publish @plannotator/cline
         timeout-minutes: 10
-        run: npm publish ./npm-packages/plannotator-cline.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-cline.tgz --ignore-scripts --provenance --access public
 
       # Lenient for the same reason as @plannotator/dsh above: allowed to fail
       # until npm trusted publishing is set up for @plannotator/openclaw (its
@@ -1800,4 +1808,4 @@ jobs:
       - name: Publish @plannotator/openclaw
         continue-on-error: true
         timeout-minutes: 10
-        run: npm publish ./npm-packages/plannotator-openclaw.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-openclaw.tgz --ignore-scripts --provenance --access public

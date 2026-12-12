@@ -19,7 +19,7 @@
  * prefers-reduced-motion: the list changes in one frame.
  */
 
-import { shellSpring } from './shell/shell-motion';
+import { shellSpring } from '@plannotator/ui/components/shell';
 
 /**
  * Where the thread covers the list (a phone, a stacked window): when does the

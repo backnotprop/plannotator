@@ -112,6 +112,7 @@ export function MentionPicker({
   return createPortal(
     <div
       id={id}
+      data-pn-portal=""
       role="listbox"
       aria-label="People"
       data-mention-picker
