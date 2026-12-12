@@ -4,7 +4,7 @@
  * (`POST /api/inbox/cards/:id` `{ op: "edit", title }`), the card takes it and the pen gets its focus back; Escape,
  * leaving the field and the same title close it with nothing sent, and Escape never closes the card; an empty or too
  * long title is refused with nothing sent; a refused save keeps the field and the words typed, and says so. A write
- * held for a linked machine that is away announces no rename; after a slow save, focus the person moved elsewhere
+ * held for a linked machine that is away announces no rename; after a slow successful save, focus the person moved elsewhere
  * stays there. A panel given no rename draws no pen.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -268,7 +268,7 @@ test.skipIf(!hasDom)('a rename held for a linked machine that is away closes the
   expect(said()).toBe('Renamed to “Phone pairing: QR screens”.');
 });
 
-test.skipIf(!hasDom)('a slow save: focus the person moved elsewhere meanwhile stays there', async () => {
+test.skipIf(!hasDom)('a slow successful save: focus the person moved elsewhere meanwhile stays there', async () => {
   let finish: (outcome: 'saved') => void = () => {};
   mount(createElement(CardPanel, panelProps({ onRename: () => new Promise((resolve) => (finish = resolve)) })));
   const input = await rename();

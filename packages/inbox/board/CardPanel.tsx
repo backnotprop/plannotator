@@ -267,7 +267,7 @@ export function CardPanel(props: CardPanelProps) {
                   if (outcome === 'failed') return false;
                   // Said once it is saved; a held write's clock toast says it waits for its machine.
                   if (outcome === 'saved') setSaid(`Renamed to “${title}”.`);
-                  // The pen takes focus back only from the field: a person who moved on during a slow save keeps their place.
+                  // The pen takes focus back only from the field: a person who moved on during a slow save keeps their place (a refused save puts it back in the field, ProjectNameField).
                   stopRenaming(titleRow.current?.contains(document.activeElement) ?? false);
                   return true;
                 }}
