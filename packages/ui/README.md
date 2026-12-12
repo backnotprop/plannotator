@@ -263,6 +263,15 @@ Everything a host needs around `HtmlViewer` to match Plannotator's HTML annotati
 
 See HANDOFF.md § "HTML annotation parity seams".
 
+#### Markers a host draws its own cards by (`markerStates`, `onMarkerLayout`; unreleased)
+
+For a host that shows a comment's card next to its marker on the page, and colours the markers by the comment's state.
+
+- **`markerStates?: Record<string, 'selected' | 'resolved'>`.** A `selected` comment's marker is drawn in `--pn-marker-selected` (number in `--pn-marker-selected-ink`), and its element keeps a 2 px ring of that colour, 4 px off its edge, for as long as it is selected (words stay highlighted); `focus-mark`'s 2 s flash is not drawn over it. A `resolved` comment's marker uses `--pn-marker-resolved` / `--pn-marker-resolved-ink`; every other marker `--pn-marker` / `--pn-marker-ink` (default: the accent and white, as before). The six colours are CSS custom properties read on the viewer's frame, so set them on any ancestor; they go to the page with the theme, so they are read again when the theme changes (a class or style on `<html>`), not when an ancestor changes them later. With the prop, `annotations` is the whole set: a comment added after the page loaded is drawn, and one removed is taken away, so the host needs no `applySharedAnnotations` / `removeHighlight` calls (a comment this viewer created itself is already drawn).
+- **`onMarkerLayout?: (layout) => void`.** `layout.markers` is a `Map` from a comment's id to its marker's centre `{ x, y }`; `layout.selected` is the box `{ left, top, width, height }` of the comment `markerStates` marks `selected`, or `null`. Both are in the frame's own pixels (its viewport; multiply by `frameScale` if the host scales it), so add the frame's offset to place something over it. Called once the page has drawn and again whenever a pass moves something (a scroll, a resize, the page changing), at most once an animation frame (the last report wins), and only with the comments in `annotations`. **The page writes these numbers**, so the viewer never passes on anything outside the frame: a marker outside the frame's box is dropped, and the selected box is cut to it (`null` when nothing is left). The parent also drops a report that is out of contract (more than 512 markers, an id over 256 characters, a coordinate that is not a finite number). `clampMarkerLayout` (exported from `components/html-viewer/HtmlViewer`) is that cut.
+
+Both are new optional bridge messages (`set-marker-states`, `set-marker-layout`, `marker-layout`); an older bridge asset ignores them. Absent → nothing is posted and the page is as before.
+
 #### What a host must change for bridge protocol 2
 
 Bridge protocol 2 takes a person's link clicks off the window. The bridge no longer posts `plannotator-bridge-link-click` on the window, and the viewer no longer takes one from there.
@@ -514,6 +523,10 @@ by). Use it instead of inserting into the Viewer's DOM.
   DOM is exactly the one without the prop.
 
 See HANDOFF.md § "Viewer `belowTitle` (published in ui 0.54.0)".
+
+#### Comment composers in a pane (`Viewer.commentWithin`; unreleased)
+
+`commentWithin?: HTMLElement | null` keeps both of the Viewer's comment composers (a selection's and the global one) inside that element's box, 8 px in from its edges: `CommentPopover` `within`, so a composer is placed and clamped by the box rather than the window, and with no room by its words it becomes a sheet at the box's foot. Pass the pane the document scrolls in. It places the popover; the comment card (`commentCard`) keeps its own `bounds`. Absent → the window, as before.
 
 ### Diagram engine (`components/diagram`; 0.41.0)
 
@@ -820,6 +833,9 @@ See HANDOFF.md § "Decision toggle on any question, and an opener for the host's
 - An `'open'` resolution's `wrap?: (link) => ReactNode`: draws the link inside the host's own hover (its code, say), without the tooltip; the click still calls `open`.
 - `CodeFileView` `lineScroll?: 'vertical'`: a referenced or revealed line is scrolled to up and down only (`scrollCodeLineIntoView`, across Pierre's shadow root), never sliding a long row sideways. Absent: the old scroll, unchanged.
 - `CodeFileView` `commentCard?: 'plain'`: a saved comment's card shows its words as plain text in the sans font (the review app's card: 13 px, soft shadow), with no left bar (a bar reads as a quote), and a sentence-case "Comment · line N" label instead of the uppercase tracked one. Absent: the card is unchanged.
+- `CodeFileView` `lineWidgets?: { line, content, key? }[]` (unreleased): the host's React content in a row under a line, after that line's comment cards, pushing the lines below down (a host's own comment card). Several widgets on one line share its row, in order; give each a `key` when widgets on a line come and go, so a widget's state (an open draft) stays with it. A row's state stays with its line when rows come or go above it. The rows paint above the line numbers, so content placed up and left of its row (as `commentMarkers="bubble"` places its bubble) lands in the gutter beside the line. New content re-renders only the row; Pierre redraws nothing unless a line gains or loses its row, and then no line of code is replaced. Absent: no row.
+- `CodeFileView` `lineDecorations?: { lineStart, lineEnd, bar?, tint? }[]` (unreleased): CSS colours on runs of lines: `bar` is a 2 px bar at the line numbers' right edge (inset 2 px at a run's ends), `tint` is laid over the lines and their numbers. They live in a stylesheet of their own adopted into the file's shadow root (never Pierre's `unsafeCSS`, which would redraw every line), so a change costs a style pass, never a redraw. Where runs overlap the later run wins; a value with `;`, `{`, `}`, `<`, `>`, `\` or `/*` is dropped. Absent: no sheet.
+- `CodeFileView` re-renders without Pierre redrawing: a host that passes a new `onAddAnnotation` on each render no longer hands Pierre new line-click options (unreleased).
 - `CodeFileView` `commentMarkers?: 'bubble'`: each line's saved comments fold behind one bubble in the gutter of their last line (a count for several), closed at first; a click opens them in a row under the line that pushes the code down (an ease-out on the fold's height, none under reduced motion), the bubble again or the card's Hide closes it (focus stays on the bubble; when a line's last comment is deleted, on the next bubble or the file), and choosing a comment (`selectedAnnotationId`) or saving one from the line composer opens its fold. The gutter keeps the bubble's room whenever the file takes comments (`onAddAnnotation`), and on a coarse pointer the bubble takes taps over 44 × 44 px. It adds rules inside the shadow root (`[data-line-annotation] { height: max-content }`: in a fixed-height pane Pierre's grid otherwise gives the row no height and the card covers the next lines). Absent: every comment drawn open under its line, as before.
 
 ### Diff file tree (`components/DiffFileTree`; ui 0.50.0)
