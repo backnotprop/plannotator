@@ -62,6 +62,9 @@ async function mount(props: Partial<HtmlViewerProps>) {
   const frame = host.querySelector('iframe')!;
   // A host's colour, as the frame inherits it in a browser (happy-dom does not inherit custom properties).
   frame.style.setProperty('--pn-marker-selected', 'rgb(1, 2, 3)');
+  // happy-dom lays nothing out: a 800 × 600 frame.
+  Object.defineProperty(frame, 'clientWidth', { configurable: true, value: 800 });
+  Object.defineProperty(frame, 'clientHeight', { configurable: true, value: 600 });
   const posted: Record<string, unknown>[] = [];
   frame.contentWindow!.postMessage = ((message: Record<string, unknown>) => void posted.push(message)) as never;
   await act(async () => {
@@ -72,8 +75,9 @@ async function mount(props: Partial<HtmlViewerProps>) {
     posted,
     ofType: (type: string) => posted.filter((message) => message.type === `plannotator-bridge-${type}`),
     rerender: (next: Partial<HtmlViewerProps>) => act(async () => root.render(draw(next))),
-    fromPage: (data: unknown) => act(async () => {
-      window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data }));
+    fromPage: (...reports: unknown[]) => act(async () => {
+      for (const data of reports) window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data }));
+      await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
     }),
   };
 }
@@ -132,5 +136,32 @@ describe.if(hasDom)('HtmlViewer onMarkerLayout', () => {
     ];
     for (const report of forged) await viewer.fromPage({ type: 'plannotator-bridge-marker-layout', ...report });
     expect(layouts).toEqual([]);
+  });
+
+  test('a page cannot place the host\'s card outside the frame: markers out of it are dropped, the box is cut to it', async () => {
+    const layouts: HtmlMarkerLayout[] = [];
+    const viewer = await mount({ annotations: [pin('one'), pin('two')], onMarkerLayout: (layout) => void layouts.push(layout) });
+    await viewer.fromPage({
+      type: 'plannotator-bridge-marker-layout',
+      markers: [['one', 5000, 10], ['two', 400, -300]],
+      selected: { left: -900, top: 500, width: 99999, height: -40 },
+    });
+    expect([...layouts.at(-1)!.markers]).toEqual([]);
+    expect(layouts.at(-1)!.selected).toBeNull();
+    await viewer.fromPage({
+      type: 'plannotator-bridge-marker-layout',
+      markers: [['one', 799, 599]],
+      selected: { left: -900, top: 500, width: 99999, height: 400 },
+    });
+    expect([...layouts.at(-1)!.markers]).toEqual([['one', { x: 799, y: 599 }]]);
+    expect(layouts.at(-1)!.selected).toEqual({ left: 0, top: 500, width: 800, height: 100 });
+  });
+
+  test('a burst of reports reaches the host once a frame, as the last one', async () => {
+    const layouts: HtmlMarkerLayout[] = [];
+    const viewer = await mount({ annotations: [pin('one')], onMarkerLayout: (layout) => void layouts.push(layout) });
+    await viewer.fromPage(...Array.from({ length: 200 }, (_, i) => ({ type: 'plannotator-bridge-marker-layout', markers: [['one', i, 10]], selected: null })));
+    expect(layouts.length).toBe(1);
+    expect(layouts[0]!.markers.get('one')).toEqual({ x: 199, y: 10 });
   });
 });

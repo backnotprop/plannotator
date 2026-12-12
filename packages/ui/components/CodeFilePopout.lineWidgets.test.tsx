@@ -130,6 +130,33 @@ describe.if(hasDom)('CodeFileView lineWidgets', () => {
     expect(rows().map((row) => row.getAttribute('data-row'))).toEqual(['42', '7', '42']);
   });
 
+  test('a widget\'s state stays with it when widgets come before it, on its line or on a line above', async () => {
+    // A draft the host keeps in its widget: its words are its state.
+    const Draft = ({ words }: { words: string }) => {
+      const [kept] = React.useState(words);
+      return <span data-draft={kept} />;
+    };
+    const drafts = () => [...host!.querySelectorAll('[data-draft]')].map((el) => el.getAttribute('data-draft'));
+    const rerender = await view({ annotations: [], lineWidgets: [{ line: 20, key: 'b', content: <Draft words="B" /> }] });
+    await rerender({
+      annotations: [],
+      lineWidgets: [
+        { line: 20, key: 'a', content: <Draft words="A" /> },
+        { line: 20, key: 'b', content: <Draft words="B" /> },
+      ],
+    });
+    expect(drafts()).toEqual(['A', 'B']);
+    await rerender({
+      annotations: [],
+      lineWidgets: [
+        { line: 3, key: 'c', content: <Draft words="C" /> },
+        { line: 20, key: 'a', content: <Draft words="A" /> },
+        { line: 20, key: 'b', content: <Draft words="B" /> },
+      ],
+    });
+    expect(drafts()).toEqual(['C', 'A', 'B']);
+  });
+
   test('without widgets, only the comment rows are drawn', async () => {
     await view({});
     expect(rows().map((row) => row.getAttribute('data-row'))).toEqual(['42']);
@@ -155,6 +182,7 @@ describe.if(hasDom)('CodeFileView lineDecorations', () => {
       { lineStart: 1, lineEnd: 3, bar: 'red' },
       { lineStart: 3, lineEnd: 3, bar: 'blue' },
       { lineStart: 4, lineEnd: 4, tint: 'red} :host{display:none' },
+      { lineStart: 5, lineEnd: 5, tint: 'red /*' },
     ]);
     const rule = (line: number) => css.split('\n').find((r) => r.includes(`[data-column-number="${line}"]`)) ?? '';
     expect(rule(2)).toContain('linear-gradient(red,red)');
@@ -163,6 +191,7 @@ describe.if(hasDom)('CodeFileView lineDecorations', () => {
     expect(rule(2)).toContain('top 0px');
     expect(rule(3)).toContain('top 2px');
     expect(css).not.toContain(':host');
+    expect(css).not.toContain('/*');
   });
 
   test('a host that passes none adds no sheet', async () => {

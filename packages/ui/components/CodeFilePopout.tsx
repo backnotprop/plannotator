@@ -659,6 +659,8 @@ export interface CodeFileViewProps {
 export interface CodeLineWidget {
   line: number;
   content: React.ReactNode;
+  /** Keeps the content's state with it when widgets on its line come or go before it. Absent: its place. */
+  key?: string;
 }
 
 /** `CodeFileViewProps.lineDecorations`: CSS colours on lines `lineStart` to `lineEnd`. */
@@ -677,7 +679,7 @@ const WIDGET_ROW_CSS = '[data-line-annotation]{z-index:4}\n';
 /** A row Pierre draws under a line: that line's comment cards, or the host's widgets. */
 type CodeRow = { comments: CodeAnnotation[] } | { widgetLine: number };
 
-const CSS_VALUE_UNSAFE = /[;{}<>\\]/;
+const CSS_VALUE_UNSAFE = /[;{}<>\\]|\/\*/;
 
 /** The rules behind `lineDecorations`, one per decorated line. */
 export function lineDecorationCss(decorations: readonly CodeLineDecoration[] | undefined): string {
@@ -835,8 +837,8 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     return [...[...byLine].map(([lineNumber, group]) => ({ lineNumber, metadata: { comments: group } })), ...widgetRows];
   }, [annotations, folds, widgetLines]);
   const widgetsByLine = useMemo(() => {
-    const byLine = new Map<number, React.ReactNode[]>();
-    for (const widget of lineWidgets ?? []) byLine.set(widget.line, [...(byLine.get(widget.line) ?? []), widget.content]);
+    const byLine = new Map<number, CodeLineWidget[]>();
+    for (const widget of lineWidgets ?? []) byLine.set(widget.line, [...(byLine.get(widget.line) ?? []), widget]);
     return byLine;
   }, [lineWidgets]);
 
@@ -1058,9 +1060,10 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     if ('widgetLine' in row) {
       const widgets = widgetsByLine.get(row.widgetLine);
       if (!widgets) return null;
+      // Pierre keys its rows by position: the line's own key keeps a row's state from moving to another line.
       return (
-        <div data-code-line-widget={row.widgetLine}>
-          {widgets.map((content, index) => <React.Fragment key={index}>{content}</React.Fragment>)}
+        <div key={`widget-${row.widgetLine}`} data-code-line-widget={row.widgetLine}>
+          {widgets.map((widget, index) => <React.Fragment key={widget.key ?? `#${index}`}>{widget.content}</React.Fragment>)}
         </div>
       );
     }

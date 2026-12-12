@@ -629,8 +629,10 @@ export interface HtmlViewerProps {
    * `markerStates` marks `selected`, in the frame's own pixels, once the page
    * has drawn and whenever they move (a scroll, a resize, the page
    * changing), for a host that draws its own card by a marker. Only the
-   * comments in `annotations` with a marker on screen are listed. Delivered in
-   * readOnly mode too. Absent → the bridge is never asked.
+   * comments in `annotations` with a marker inside the frame are listed, the
+   * box is cut to the frame, and the host hears at most once a frame: the
+   * page reports these numbers, so they are never trusted beyond the frame.
+   * Delivered in readOnly mode too. Absent → the bridge is never asked.
    */
   onMarkerLayout?: (layout: HtmlMarkerLayout) => void;
 }
@@ -644,6 +646,29 @@ export interface HtmlMarkerLayout {
   markers: ReadonlyMap<string, { x: number; y: number }>;
   /** The selected comment's element (or words), while it shows. */
   selected: { left: number; top: number; width: number; height: number } | null;
+}
+
+/** A page's marker report cut to the frame (`width` × `height`, its own pixels) and to the host's comments. */
+export function clampMarkerLayout(
+  placed: readonly [string, number, number][],
+  selected: HtmlMarkerLayout["selected"],
+  annotations: readonly Annotation[],
+  width: number,
+  height: number,
+): HtmlMarkerLayout {
+  const known = new Set(annotations.map((a) => a.id));
+  const inside = (n: number, max: number) => Number.isFinite(n) && n >= 0 && n <= max;
+  const markers = new Map<string, { x: number; y: number }>();
+  for (const [id, x, y] of placed) if (known.has(id) && inside(x, width) && inside(y, height)) markers.set(id, { x, y });
+  let box: HtmlMarkerLayout["selected"] = null;
+  if (selected && [selected.left, selected.top, selected.width, selected.height].every(Number.isFinite)) {
+    const left = Math.max(0, selected.left);
+    const top = Math.max(0, selected.top);
+    const right = Math.min(width, selected.left + Math.max(0, selected.width));
+    const bottom = Math.min(height, selected.top + Math.max(0, selected.height));
+    if (right > left && bottom > top) box = { left, top, width: right - left, height: bottom - top };
+  }
+  return { markers, selected: box };
 }
 
 /** The colours `markerStates` reads where the viewer sits and hands to the page. */
@@ -1218,12 +1243,22 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     );
     const onMarkerLayoutRef = useRef(onMarkerLayout);
     onMarkerLayoutRef.current = onMarkerLayout;
+    // The page writes these numbers: only what lies inside the frame reaches the host, at most once a frame.
+    const markerLayoutRef = useRef<{ placed: [string, number, number][]; selected: HtmlMarkerLayout["selected"] } | null>(null);
+    const markerLayoutFrameRef = useRef(0);
+    useEffect(() => () => cancelAnimationFrame(markerLayoutFrameRef.current), []);
     const handleMarkerLayout = useCallback(
       (placed: [string, number, number][], selected: HtmlMarkerLayout["selected"]) => {
-        const known = new Set(annotationsRef.current.map((a) => a.id));
-        const markers = new Map<string, { x: number; y: number }>();
-        for (const [id, x, y] of placed) if (known.has(id)) markers.set(id, { x, y });
-        onMarkerLayoutRef.current?.({ markers, selected });
+        markerLayoutRef.current = { placed, selected };
+        if (markerLayoutFrameRef.current) return;
+        markerLayoutFrameRef.current = requestAnimationFrame(() => {
+          markerLayoutFrameRef.current = 0;
+          const report = markerLayoutRef.current;
+          const frame = iframeRef.current;
+          markerLayoutRef.current = null;
+          if (!report || !frame) return;
+          onMarkerLayoutRef.current?.(clampMarkerLayout(report.placed, report.selected, annotationsRef.current, frame.clientWidth, frame.clientHeight));
+        });
       },
       [],
     );
