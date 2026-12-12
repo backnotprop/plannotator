@@ -13,7 +13,7 @@ import { inboxApi } from '../api';
 import { HostMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import { RefMarkIcon } from '../board/RefMark';
-import { StepGlyph } from '../steps/StepsMarks';
+import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { STEP_STATUS_WORDS } from '../steps/model';
 import { peekSteps, type PeekEvent } from './coordinatorPeekModel';
 

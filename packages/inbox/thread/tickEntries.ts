@@ -8,7 +8,8 @@
  * where the mark cannot say it, and what was carried as counts and file names (on an agent's card its message's, on
  * the person's the agent's next reply's). Words for every mark are built only for the screen reader's description.
  */
-import { firstWords, replyWords, skillReactionText } from '@plannotator/core/inbox-folding';
+import { carriesSendSections, firstWords, replyWords, skillReactionText } from '@plannotator/core/inbox-folding';
+import { inboxPlanDidWords } from '@plannotator/core/inbox-actions';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion } from '@plannotator/core/inbox-types';
 import { actionCardState } from '../actions';
 import { pickWords } from '../components/ReplacedQuestion';
@@ -189,7 +190,8 @@ export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: 
   messages.forEach((message, index) => {
     if (isInboxNote(message) || !drawn(message)) return;
     if (message.author.kind === 'person') {
-      const typed = skillReactionText(message) ?? firstLine(message.body);
+      // A plan card's Start or Send back: what the person did, never the lead line the agent reads.
+      const typed = skillReactionText(message) ?? inboxPlanDidWords(message) ?? firstLine(message.body);
       // A reply that sent picks: what the person typed first, else the pick; which question on the muted line, and the
       // pick there too when words lead. Never the store's "Answered 1 question.".
       const picks = sentBy.get(message.id) ?? [];
@@ -201,7 +203,7 @@ export function threadTickEntries(messages: readonly InboxMessageWire[], drawn: 
       }
       const next = nextAgent[index];
       const reply = next ? firstWords(next.body, REPLY_CHARS, REPLY_CHARS * 2) || (next.questions?.[0] ? plainLine(next.questions[0].prompt) : '') : '';
-      entries.push({ id: message.id, title: typed || filesOf(message) || 'Your message', mark: null, sub: reply || null, said: null, carried: carriedBy(next) });
+      entries.push({ id: message.id, title: typed || filesOf(message) || (carriesSendSections(message.body) ? 'Your comments' : 'Your message'), mark: null, sub: reply || null, said: null, carried: carriedBy(next) });
       return;
     }
     // The message's question still open, else its first: a message that still asks something shows it, on its tick too.

@@ -251,6 +251,19 @@ describe.if(hasDom)('diagram canvas motion', () => {
       pointerAt('pointerup', empty(), 504, 300, t0 + 64 + hold);
     });
   };
+  /**
+   * A drag from `from` by `steps`, its moves stamped 8 ms apart, held still 200 ms and let go: a placement, whatever
+   * the clock. (Unstamped, the moves carry the real time they were sent at: on a busy machine they span over 8 ms, the
+   * lift reads as a throw and the drawing coasts on.)
+   */
+  const placeBy = (from: number, steps: number[]) => act(async () => {
+    const t0 = performance.now();
+    let x = from;
+    let t = t0;
+    pointerAt('pointerdown', empty(), x, 300, t);
+    for (const step of steps) pointerAt('pointermove', empty(), (x += step), 300, (t += 8));
+    pointerAt('pointerup', empty(), x, 300, t + 200);
+  });
 
   test('a flick coasts even when the page was too busy to handle its lift at once', async () => {
     await review();
@@ -305,21 +318,13 @@ describe.if(hasDom)('diagram canvas motion', () => {
     // A note makes room: the drawing goes 100 px past its right-hand bound.
     await act(async () => { handle().nudgeBy!(bound + 100 - fit.x, 0); });
     expect(view().x).toBeCloseTo(bound + 100, 5);
-    const drag = async (from: number, steps: number[], lift = true) => {
-      await act(async () => {
-        let x = from;
-        pointer('pointerdown', empty(), x, 300);
-        for (const step of steps) pointer('pointermove', empty(), (x += step), 300);
-        if (lift) pointer('pointerup', empty(), x, 300);
-      });
-    };
     // Half way back, let go: it rests where the hand left it.
-    await drag(500, [-10, -10, -10, -10, -10]);
+    await placeBy(500, [-10, -10, -10, -10, -10]);
     expect(view().x).toBeCloseTo(bound + 50, 5);
     await wait(300);
     expect(view().x).toBeCloseTo(bound + 50, 5);
     // The rest of the way: 50 px of hand, 50 px of drawing, and nothing moves on the lift.
-    await drag(500, [-10, -10, -10, -10, -10]);
+    await placeBy(500, [-10, -10, -10, -10, -10]);
     expect(view().x).toBeCloseTo(bound, 5);
     await wait(300);
     expect(view().x).toBeCloseTo(bound, 5);
@@ -334,11 +339,7 @@ describe.if(hasDom)('diagram canvas motion', () => {
     // Held back: 120 px of the drawing still shows at the frame's right edge.
     expect(view().x).toBeCloseTo(FRAME.width - 120, 5);
     expect(view().scale).toBe(fit.scale);
-    await act(async () => {
-      pointer('pointerdown', empty(), 500, 300);
-      for (let i = 1; i <= 5; i++) pointer('pointermove', empty(), 500 - i * 10, 300);
-      pointer('pointerup', empty(), 450, 300);
-    });
+    await placeBy(500, [-10, -10, -10, -10, -10]);
     expect(view().x).toBeCloseTo(FRAME.width - 170, 5);
     await wait(300);
     expect(view().x).toBeCloseTo(FRAME.width - 170, 5);

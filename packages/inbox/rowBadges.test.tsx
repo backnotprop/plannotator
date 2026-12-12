@@ -480,18 +480,20 @@ describe.if(hasDom)('the marks in the list', () => {
     expect(card()!.dataset.waitCard).toBe('stop');
   });
 
-  test('beside a thread: line 3 ends with the marks, the agents are on line 1', () => {
+  test('beside a thread: the marks end line 3 after a preview, or line 2 with none; the agents are on line 1', () => {
     const el = mount({ narrow: true });
-    const parts = (id: string) =>
-      [...el.querySelector(`.ib-nrow[data-thread-id="${id}"] .ib-l3`)!.children].map((c) =>
+    const parts = (id: string, line: string) =>
+      [...el.querySelector(`.ib-nrow[data-thread-id="${id}"] ${line}`)!.children].map((c) =>
         c.classList.contains('ib-qn') ? `?${face(c as HTMLElement)}:${(c as HTMLElement).dataset.waitStep}` : c.className.split(' ')[0],
       );
     // The preview first (a named thread's subject), then the mark last.
-    expect(parts('msg_stop')).toEqual(['ib-pv', '?2:stop']);
-    expect(parts('msg_hold')).toEqual(['ib-pv', '?1:hold']);
-    // An unnamed thread's subject is its title: no preview, the mark alone; nothing to count: no line 3 at all.
-    expect(parts('msg_wait')).toEqual(['?2:open']);
-    expect(parts('msg_news')).toEqual([]);
+    expect(parts('msg_stop', '.ib-l3')).toEqual(['ib-pv', '?2:stop']);
+    expect(parts('msg_hold', '.ib-l3')).toEqual(['ib-pv', '?1:hold']);
+    // An unnamed thread's subject is its title: no preview, so two lines, the mark at the end of the title's line
+    // (#4581); nothing to count: an empty end.
+    for (const id of ['msg_wait', 'msg_news']) expect(el.querySelector(`.ib-nrow[data-thread-id="${id}"] .ib-l3`)).toBeNull();
+    expect(parts('msg_wait', '.ib-l2 > .ib-lend')).toEqual(['?2:open']);
+    expect(parts('msg_news', '.ib-l2 > .ib-lend')).toEqual([]);
     for (const id of ['msg_stop', 'msg_hold', 'msg_wait', 'msg_pair', 'msg_news']) {
       const l = el.querySelector(`.ib-nrow[data-thread-id="${id}"]`)!;
       expect(l.querySelector('.ib-l3 .ib-mk')).toBeNull();

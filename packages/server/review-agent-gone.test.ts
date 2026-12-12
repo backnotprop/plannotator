@@ -83,6 +83,41 @@ async function openStream(url: string) {
 }
 
 describe("Send when the agent is gone (Bun)", () => {
+  test("a host that can bring its agent back is asked once for overlapping Sends, then the decision is taken", async () => {
+    let presence: "away" | "here" = "away";
+    let revives = 0;
+    const server = await startReviewServer({
+      rawPatch: patch(), gitRef: "HEAD", htmlContent: MINIMAL_HTML,
+      agentPresence: () => presence,
+      reviveAgent: async () => { revives++; await Bun.sleep(50); presence = "here"; },
+    });
+    try {
+      const replies = await Promise.all([send(server.url), send(server.url)]);
+      expect(revives).toBe(1);
+      expect(replies.map((reply) => reply.status).sort()).toEqual([200, 409]);
+      expect(await server.waitForDecision()).toMatchObject({ feedback: "Fix a.ts" });
+    } finally {
+      server.stop();
+    }
+  });
+
+  test("a revive that does not bring it back (or throws) leaves the refusal and the draft", async () => {
+    const server = await startReviewServer({
+      rawPatch: patch(), gitRef: "HEAD", htmlContent: MINIMAL_HTML,
+      agentPresence: () => "away",
+      reviveAgent: async () => { throw new Error("T3 did not answer"); },
+    });
+    try {
+      await saveDraft(server.url);
+      const refused = await send(server.url);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ code: "agent_away" });
+      expect((await (await fetch(`${server.url}/api/draft`)).json()).codeAnnotations).toEqual(DRAFT_COMMENTS);
+    } finally {
+      server.stop();
+    }
+  });
+
   test("is refused with agent_gone; the draft stays, nothing is archived, nothing is decided", async () => {
     const server = await startReviewServer({ rawPatch: patch(), gitRef: "HEAD", htmlContent: MINIMAL_HTML, project: "demo", agentPresence: () => "gone" });
     let decided = false;

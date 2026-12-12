@@ -104,6 +104,9 @@ test("stop: only a thread it started and holds; the engine's own Stop; logged; a
   expect(w.asked.stop).toEqual(["msg_ledger"]);
   // Adopted (the person's or another agent's), another coordinator's, not on its list, no launch here.
   expect(await w.call({ verb: "stop", thread: "msg_harbor" })).toMatchObject({ status: 409, json: { code: "not_started_by_you" } });
+  // A thread it sent to an agent already running: that agent is not one it started, even with a launch line there.
+  w.coordinators.add(w.id, { thread_id: "msg_sent", how: "sent", from_message_id: null });
+  for (const verb of ["stop", "restart"]) expect(await w.call({ verb, thread: "msg_sent" })).toMatchObject({ status: 409, json: { code: "not_started_by_you", error: "You did not start msg_sent, so its agent is not yours to stop or start: tell the person, or release the thread." } });
   expect(await w.call({ verb: "stop", thread: "msg_fern" })).toMatchObject({ status: 409, json: { code: "thread_not_managed" } });
   w.coordinators.add(w.id, { thread_id: "msg_bare", how: "started", from_message_id: null });
   expect(await w.call({ verb: "stop", thread: "msg_bare" })).toMatchObject({ status: 404, json: { code: "launch_not_found" } });
@@ -167,11 +170,14 @@ test("restart of a failed start is Try again; one the person must trust, one gon
     [runOf("failed", { untrusted: true }), "folder_untrusted"],
     [runOf("missing"), "agent_unavailable"],
     [runOf("failed", { no_retry: true }), "cannot_restart"],
+    // A failed turn with nothing to send again: its session is live, so the answer points to tell, not to the person.
+    [runOf("failed", { turn_error: true, no_retry: true }), "not_stopped"],
   ] as const) {
     w.runs.msg_ledger = { run };
     expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 409, json: { code } });
   }
   expect(w.asked.retry.length).toBe(4);
+  expect(w.told).toEqual([]);
 });
 
 test("once the person took the thread over with a session of their own, stop and restart are refused; nothing is asked or told", async () => {

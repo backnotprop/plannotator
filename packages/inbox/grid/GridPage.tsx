@@ -1,5 +1,5 @@
 /**
- * Grid (approval "inbox-agent-grid", round 3; experimental, off by default: Settings → Capabilities → Experimental):
+ * Grid (approval "inbox-agent-grid", round 3; deprecated, off by default: Settings → Capabilities → Deprecated):
  * one page of every agent's work, this computer's and every linked computer's, grouped Needs you, Moving, Not moving,
  * Stale, Landed, Not started and Dropped, with a first line of plain counts and the Since line. The header's funnel
  * narrows the lines (gridFilter.ts, this window's state only); a line's Hide takes it off Grid for good (gridHide.ts),

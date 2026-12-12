@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/core",
-  "version": "0.25.41",
+  "version": "0.25.44",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -36,6 +36,7 @@
     "./crypto": "./crypto.ts",
     "./embed-insert": "./embed-insert.ts",
     "./html-embed": "./html-embed.ts",
+    "./html-diff": "./html-diff.ts",
     "./external-annotation": "./external-annotation.ts",
     "./extract-code-paths": "./extract-code-paths.ts",
     "./favicon": "./favicon.ts",
@@ -57,6 +58,19 @@
     "./markdown-structure": "./markdown-structure.ts",
     "./html-anchor": "./html-anchor.ts",
     "./inbox-types": "./inbox-types.ts",
+    "./inbox-list": "./inbox-list.ts",
+    "./inbox-agent-relay-client": "./inbox-agent-relay-client.ts",
+    "./inbox-attachments": "./inbox-attachments.ts",
+    "./inbox-push-vectors": "./inbox-push-vectors.ts",
+    "./inline-markdown": "./inline-markdown.ts",
+    "./markdown-blocks": "./markdown-blocks.ts",
+    "./markdown-footnotes": "./markdown-footnotes.ts",
+    "./contract/door.json": "./contract/door.json",
+    "./contract/words.json": "./contract/words.json",
+    "./contract/tokens.json": "./contract/tokens.json",
+    "./contract/vectors/questions.json": "./contract/vectors/questions.json",
+    "./fixtures/inbox-relay-vectors.json": "./fixtures/inbox-relay-vectors.json",
+    "./fixtures/inbox-relay-push-v2-vectors.json": "./fixtures/inbox-relay-push-v2-vectors.json",
     "./inbox-swarm-types": "./inbox-swarm-types.ts",
     "./swarm-skill": "./swarm-skill.ts",
     "./inbox-inline-media": "./inbox-inline-media.ts",
@@ -109,6 +123,8 @@
     "./inbox-skills-compose": "./inbox-skills-compose.ts",
     "./skill-references-render": "./skill-references-render.ts",
     "./inbox-pull-handoff": "./inbox-pull-handoff.ts",
+    "./inbox-plan-block": "./inbox-plan-block.ts",
+    "./inbox-plan-decisions": "./inbox-plan-decisions.ts",
     "./picture-it-skill": "./picture-it-skill.ts",
     "./picture-it-page": "./picture-it-page.ts",
     "./inbox-reply-draft": "./inbox-reply-draft.ts",
@@ -129,6 +145,7 @@
     "./workspace-status-types": "./workspace-status-types.ts",
     "./ai-context": "./ai-context.ts",
     "./model-catalog": "./model-catalog.ts",
+    "./child-input": "./child-input.ts",
     "./model-fallbacks": "./model-fallbacks.ts",
     "./types": "./types.ts",
     ".": "./index.ts",
@@ -139,13 +156,18 @@
   },
   "files": [
     "**/*.ts",
-    "!**/*.test.ts"
+    "!**/*.test.ts",
+    "contract/*.json",
+    "contract/vectors/*.json",
+    "fixtures/inbox-relay-vectors.json",
+    "fixtures/inbox-relay-push-v2-vectors.json"
   ],
   "scripts": {
     "prepack": "bun run --cwd ../.. build:viewer-pin"
   },
   "dependencies": {
-    "croner": "11.0.0"
+    "croner": "11.0.0",
+    "diff": "^8.0.4"
   },
   "devDependencies": {
     "typescript": "~5.8.2"

@@ -240,6 +240,11 @@ test.skipIf(!hasDom)('the keys stand down: while typing, with a modifier, on rep
     pane().appendChild(owner);
     await key(inner, { key: 'ArrowRight' });
   }
+  // A native radio outside any radiogroup (a question card with Why among its choices) keeps its arrows too.
+  const radio = document.createElement('input');
+  radio.type = 'radio';
+  pane().appendChild(radio);
+  await key(radio, { key: 'ArrowRight' });
   // A handler already used the arrow.
   const used = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
   used.preventDefault();

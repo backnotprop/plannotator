@@ -173,6 +173,36 @@ export interface InboxHere {
   addresses: readonly (string | null | undefined)[];
 }
 
+/** What Settings says of the addresses this Inbox advertises: its own, the tailnet's, the public one agents are handed. */
+type AdvertisedFrom = { url?: string; tailscale?: { url?: string | null } | null; public_url?: string | null } | null;
+
+let advertised: readonly string[] = [];
+const advertisedListeners = new Set<() => void>();
+
+/**
+ * Keep the addresses this Inbox advertises (from Settings) for whatever reads links without Settings in hand (an
+ * agent's thread links, threadRefs/text.ts). Returns `settings`, so App adopts them where it keeps Settings. A change
+ * is told after this turn, never during a render.
+ */
+export function adoptInboxAddresses<T extends AdvertisedFrom>(settings: T): T {
+  const next = [settings?.url, settings?.tailscale?.url, settings?.public_url].filter((address): address is string => !!address);
+  if (next.length !== advertised.length || next.some((address, i) => address !== advertised[i])) {
+    advertised = next;
+    queueMicrotask(() => {
+      for (const listener of advertisedListeners) listener();
+    });
+  }
+  return settings;
+}
+
+/** The addresses this Inbox advertises, as last adopted (stable until they change). */
+export const inboxAddresses = (): readonly string[] => advertised;
+
+export function onInboxAddresses(listener: () => void): () => void {
+  advertisedListeners.add(listener);
+  return () => advertisedListeners.delete(listener);
+}
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** The pages `routeOf` (App.tsx) reads ahead of a thread or a project: not a route a link opens in place. */

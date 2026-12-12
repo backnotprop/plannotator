@@ -303,6 +303,8 @@ if (broOfferMode) {
       inboxTool: { openclaw: true },
       // Priority (after Snooze in the line): settled by a thread once added to Priority.
       inboxPriorityIntro: { usedAt: settled },
+      // Work and decisions' offer (after Priority in the line): settled by the switch already set.
+      experimental: { threadPane: false },
     }),
   );
   let clock = new Date();
@@ -391,6 +393,14 @@ const leakedIds =
   // The message rail tip (ticks-tip.ts) as shown, so no thread a test opens shows it beside the rail.
   const revealsRail = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsRail?.ticks_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsRail, ticks_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  // Grid's removal notice (reveals.ts `grid_notice`) as shown: once `GRID_REMOVAL_NOTICE_ON` is true, it would open over
+  // a release-numbered mode's window in a world with Grid on.
+  const revealsGrid = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
+  if (revealsGrid?.grid_notice === undefined) Object.assign(settled, { inboxReveals: { ...revealsGrid, grid_notice: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  // Work and decisions' offer (reveals.ts `thread_pane`) as shown: on the release-numbered modes it would open over a
+  // thread with a step in progress or a question open, after the page's idle moment, in a spec about something else.
+  const revealsPane = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
+  if (revealsPane?.thread_pane === undefined) Object.assign(settled, { inboxReveals: { ...revealsPane, thread_pane: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   if (Object.keys(settled).length > 0) writeFileSync(file, JSON.stringify({ ...config, ...settled }));
 }
 const server = await startInboxServer({

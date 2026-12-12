@@ -8,6 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxDecision } from "@plannotator/core/inbox-types";
 import { DECISIONS_MARK, createFarDecisions, farDecisionsOf, mergeDecisions, type DecisionsPeer } from "./inbox-decisions-merged";
+import { FAR_READ_MAX_BYTES } from "./inbox-far-read-cap";
 
 const STUDIO = "ibx_01JZSTVD10000000000000000S";
 const OLDER = "ibx_01JZ0LDER0000000000000000Q";
@@ -86,6 +87,17 @@ describe("the merged read", () => {
     expect((await far.read())[0]!.map((d) => d.id)).toEqual([`${id(1)}/q1`]);
   });
 
+  test("an answer that decodes past the far-read cap is read as a failed read: nothing is taken from it", async () => {
+    // Regression caught: the read took a far answer whole whatever it decoded to.
+    const studio = peer(STUDIO, [DECISIONS_MARK], () => Response.json({ decisions: [decision(2, 2)], pad: "x".repeat(FAR_READ_MAX_BYTES) }));
+    const far = createFarDecisions(() => [studio]);
+    const started = Date.now();
+    expect(await far.read()).toEqual([[]]);
+    // It ended on the refusal, not on the wait for a slow computer.
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(studio.asked).toBe(1);
+  });
+
   test("a door that stalls mid-body never holds a read: the first waits at most its limit, the next answers at once; reads share one ask", async () => {
     let stall = false;
     const studio: DecisionsPeer & { asked: number } = {
@@ -116,6 +128,8 @@ describe("the merged read", () => {
     await far.read();
     await settle();
     expect((await far.read())[0]!.map((d) => d.id)).toEqual([`${id(1)}/q1`]);
+    // The read behind that answer ends first (its body is read in pieces, so not within the same tick).
+    await settle();
     // It stalls again: what it last gave answers at once, and two windows' reads meanwhile ask it once.
     stall = true;
     const before = studio.asked;

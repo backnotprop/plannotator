@@ -14,10 +14,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseInboxThreadPullRefs, type InboxAuthor, type InboxThreadPullsAnswer } from "@plannotator/core/inbox-types";
+import { inboxThreadPullRefError, parseInboxThreadPullRefs, type InboxAuthor, type InboxThreadPullsAnswer } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { createThreadPullStates, createThreadPullsRoute, THREAD_PULLS_ADD_WAIT_MS, threadPullsChangedForWake, type ThreadPullFixture } from "./inbox-thread-pulls";
+import type { ForgeProjectRemote } from "@plannotator/core/forge-ref-card";
+import { createThreadPullStates, createThreadPullsRoute, THREAD_PULLS_ADD_WAIT_MS, threadPullsChangedForWake, type ProjectHostOf, type ThreadPullFixture } from "./inbox-thread-pulls";
 import { createRefCards, type BitbucketRefReader } from "./ref-cards";
 
 /** Let the reads behind an answer land (the stand-in forges answer at once). */
@@ -57,8 +58,9 @@ function world(
     onLiveChange?: (threadIds: readonly string[]) => void;
     bitbucket?: BitbucketRefReader;
     cards?: boolean;
-    projectHost?: (projectId: string) => Promise<string | null>;
+    projectHost?: ProjectHostOf;
     projectHostOf?: (projectId: string) => string | null;
+    projectRemoteOf?: (projectId: string) => ForgeProjectRemote | null;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-pulls-route-"));
@@ -69,7 +71,7 @@ function world(
   const thread = store.sendMessage({ project_id: project.id, author: AGENT, body: "Opened the retry PR.", subject: "Invoice retries" }).message.id;
   const gh = options.gh ?? fakeGh({});
   const refCards = options.bitbucket || options.cards ? createRefCards({ run: gh.run as never, now: () => now, avatar: async () => null, bitbucket: options.bitbucket }) : undefined;
-  const states = createThreadPullStates({ store, run: gh.run as never, ...(refCards ? { refCards } : {}), now: () => now, fixture: options.fixture ?? null, onLiveChange: options.onLiveChange, projectHostOf: options.projectHostOf });
+  const states = createThreadPullStates({ store, run: gh.run as never, ...(refCards ? { refCards } : {}), now: () => now, fixture: options.fixture ?? null, onLiveChange: options.onLiveChange, projectHostOf: options.projectHostOf, projectRemoteOf: options.projectRemoteOf });
   const route = createThreadPullsRoute({
     store,
     states,
@@ -114,10 +116,10 @@ describe("the window's route", () => {
     expect(w.store.threadPulls(w.thread)).toHaveLength(2);
   });
 
-  test("the person's short group/project!n is on the thread's project's own GitLab host, and is looked up only for one", async () => {
+  test("the person's short group/project!n is on the thread's project's own GitLab host, and is looked up only for a short ref", async () => {
     const asked: string[] = [];
     const w = world({ projectHost: async (projectId) => (asked.push(projectId), "gitlab.acme.dev") });
-    await w.post(w.thread, { add: ["o/r#1", "https://gitlab.acme.dev/acme/api/-/merge_requests/2"] });
+    await w.post(w.thread, { add: ["https://github.com/o/r/pull/1", "https://gitlab.acme.dev/acme/api/-/merge_requests/2"] });
     expect(asked).toEqual([]);
     const answer = (await (await w.post(w.thread, { add: ["acme/api!3"] }))!.json()) as InboxThreadPullsAnswer;
     expect(asked).toEqual([w.project.id]);
@@ -151,6 +153,59 @@ describe("the window's route", () => {
     w.agentAdd(w.thread, "acme/api!3");
     await w.post(w.thread, { remove: ["https://gitlab-master.example.com/acme/api/-/merge_requests/3"] });
     expect(w.store.threadPulls(w.thread).map((p) => p.pull)).toEqual(["gitlab.com/acme/api#3:pull"]);
+  });
+
+  test("a short owner/repo#n in a project on a self-hosted Forgejo is refused and never asked of github.com; its URL forms and a GitHub project's are not (#4700)", async () => {
+    const w = world({ projectHost: async () => "forgejo.example.com" });
+    let error: unknown = null;
+    await w.post(w.thread, { add: ["https://github.com/o/r/pull/1", "alice/private-repo#123"] }).catch((e) => (error = e));
+    expect(error).toBeInstanceOf(InboxError);
+    expect([(error as InboxError).code, (error as InboxError).message]).toEqual(["validation_error", inboxThreadPullRefError("alice/private-repo#123")]);
+    expect(w.store.threadPulls(w.thread)).toEqual([]);
+    await settle();
+    expect(w.gh.calls).toEqual([]);
+    // A github.com URL in the same project is still github.com's.
+    await w.post(w.thread, { add: ["https://github.com/o/r/pull/1"] });
+    expect(w.store.threadPulls(w.thread).map((p) => p.pull)).toEqual(["github.com/o/r#1"]);
+
+    const ghe = world({ projectHost: async () => "github.acme.dev" });
+    await ghe.post(ghe.thread, { add: ["o/r#5"] });
+    expect(ghe.store.threadPulls(ghe.thread).map((p) => [p.pull, p.url])).toEqual([["github.acme.dev/o/r#5", "https://github.acme.dev/o/r/pull/5"]]);
+    const github = world({ projectHost: async () => "github.com" });
+    await github.post(github.thread, { add: ["o/r#5"] });
+    expect(github.store.threadPulls(github.thread).map((p) => p.url)).toEqual(["https://github.com/o/r/pull/5"]);
+  });
+
+  test("a PR an older Inbox stored on github.com for a Forgejo project comes off by the short text it shows", async () => {
+    const w = world({ projectHost: async () => "forgejo.example.com" });
+    w.agentAdd(w.thread, "alice/private-repo#123");
+    const before = (await (await w.get(w.thread))!.json()) as InboxThreadPullsAnswer;
+    expect(before.pulls.map((p) => [p.pull, p.ref])).toEqual([["github.com/alice/private-repo#123", "alice/private-repo#123"]]);
+    await w.post(w.thread, { remove: [before.pulls[0]!.ref] });
+    expect(w.store.threadPulls(w.thread)).toEqual([]);
+  });
+
+  test("a github.com row an older Inbox stored for the project's own path on another forge is never asked of github.com; a real github.com PR beside it is", async () => {
+    for (const host of ["forgejo.example.com", "gitlab.acme.dev", "bitbucket.org"]) {
+      const gh = fakeGh({ 412: { state: "OPEN" } });
+      const w = world({ gh, projectRemoteOf: () => ({ host, path: "alice/private-repo" }) });
+      w.agentAdd(w.thread, "alice/private-repo#123", "https://github.com/northwind/billing-svc/pull/412");
+      await w.get(w.thread);
+      await settle();
+      const asked = gh.calls.map((call) => call.join(" "));
+      expect(asked.filter((call) => /private-repo/i.test(call))).toEqual([]);
+      expect(asked.filter((call) => /billing-svc/.test(call))).toHaveLength(1);
+      // It keeps its place and shows what it showed when a read failed: unknown. Nothing is rewritten.
+      const after = (await (await w.get(w.thread))!.json()) as InboxThreadPullsAnswer;
+      expect(after.pulls.map((p) => [p.pull, p.state])).toEqual([["github.com/alice/private-repo#123", "unknown"], ["github.com/northwind/billing-svc#412", "open"]]);
+    }
+    // In a project on github.com the same row is its own PR, and is read.
+    const gh = fakeGh({ 123: { state: "OPEN" } });
+    const github = world({ gh, projectRemoteOf: () => ({ host: "github.com", path: "alice/private-repo" }) });
+    github.agentAdd(github.thread, "alice/private-repo#123");
+    await github.get(github.thread);
+    await settle();
+    expect(gh.calls.filter((call) => call.join(" ").includes("private-repo"))).toHaveLength(1);
   });
 
   test("remove [\"all\"] takes every PR off, and the answer lists them as removed", async () => {

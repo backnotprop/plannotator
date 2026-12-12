@@ -56,7 +56,7 @@ import {
 import { getRepoInfo } from "./repo";
 import { createRefCardsWithLinear, refCardRouteResponse, type RefRunner } from "./ref-cards";
 import { detectProjectName } from "./project";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory } from "./config";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, permissionModeToSave, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory } from "./config";
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, type FeedbackDecision } from "@plannotator/shared/feedback-archive";
 import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
@@ -71,6 +71,7 @@ import { warmFileListCache } from "@plannotator/shared/resolve-file";
 import { createEditorAnnotationHandler } from "./editor-annotations";
 import { createExternalAnnotationHandler } from "./external-annotations";
 import { isWSL } from "./browser";
+import { takePresentation } from "@plannotator/shared/presenter";
 import { agentToolHostForServer, createAIRuntime } from "./ai-runtime";
 import { handleHostControl, resolveHostControlToken, type HostControl } from "./host-control";
 import { countUnsentDraftComments } from "@plannotator/shared/host-control";
@@ -642,6 +643,9 @@ export async function startPlannotatorServer(
               if (body.conventionalLabels !== undefined) toSave.conventionalLabels = body.conventionalLabels;
               if (body.quickLabels !== undefined) toSave.quickLabels = body.quickLabels;
               if (body.pfmReminder !== undefined) toSave.pfmReminder = body.pfmReminder;
+              // The permission mode chosen for after approval (#1052): a known mode or nothing is saved.
+              const permissionMode = permissionModeToSave(body);
+              if (permissionMode) toSave.permissionMode = permissionMode;
               // The cookie switch (#2184): its own write, which never replaces another urlHost;
               // refused in remote mode and --tailscale sessions.
               const cookieHostWrite = cookieHostConfigWrite((body as { cookieHost?: unknown }).cookieHost, isRemote);
@@ -1014,12 +1018,20 @@ export async function startPlannotatorServer(
   const serverUrl = buildAdvertisedUrl(port);
   let stopPromise: Promise<void> | undefined;
   const stop = () => {
-    stopPromise ??= (async () => {
+    if (stopPromise) return stopPromise;
+    // Taken synchronously, before the port is released: a later server on the
+    // same URL must not have its presentation dismissed by this stop.
+    const presentation = takePresentation(serverUrl);
+    stopPromise = (async () => {
       try {
         closeAllFileBrowserWatchers();
         aiRuntime?.dispose();
       } finally {
-        await server.stop(true);
+        try {
+          await server.stop(true);
+        } finally {
+          await presentation?.dismiss();
+        }
       }
     })();
     return stopPromise;

@@ -19,6 +19,7 @@ import {
 import { configStore } from "@plannotator/ui/config";
 import { resetCommentDrafts } from "@plannotator/ui/components/CommentPopover";
 import { GUIDE_PROSE_EXPORT_WORDS } from "./utils/exportFeedback";
+import { GuideAwayContext } from "./components/guide/guideAway";
 
 // Vite-only virtual module (`?worker&inline`): stubbed like App.panelView.test.tsx.
 mock.module("./workerPool", () => ({
@@ -486,5 +487,36 @@ describe.if(hasDom)("Guided Review: a global comment", () => {
     expect(block.querySelector("mark.annotation-highlight")).toBeNull();
 
     expect((await selectWords(block, "Core change.", "Core change")).value).toBe("Which callers break?");
+  });
+
+  test("a comment box open on the guide's text is not drawn over a file outside the review, and comes back with its words", async () => {
+    let setAway: (away: boolean) => void = () => {};
+    function AwayProse() {
+      const [away, set] = React.useState(false);
+      setAway = set;
+      const renderProse = useGuideProseRenderer([], () => true, undefined, null);
+      return (
+        <GuideAwayContext.Provider value={away}>
+          {renderProse!(<p>Core change.</p>, { kind: "chapter", index: 0, title: "Core" })}
+        </GuideAwayContext.Provider>
+      );
+    }
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<AwayProse />);
+    });
+    const block = document.querySelector('[data-guide-prose-comments="0"]')!;
+    await typeInto(await selectWords(block, "Core change.", "Core change"), "Which callers break?");
+
+    // Left for a file outside the review: no box floats over it.
+    await act(async () => setAway(true));
+    expect(document.querySelector("[data-comment-popover]")).toBeNull();
+
+    // Back: the same box, with the words typed.
+    await act(async () => setAway(false));
+    await waitFor(() => !!document.querySelector("[data-comment-popover] textarea"), "the box back");
+    expect(document.querySelector<HTMLTextAreaElement>("[data-comment-popover] textarea")!.value).toBe("Which callers break?");
   });
 });

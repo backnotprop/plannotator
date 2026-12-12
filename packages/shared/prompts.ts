@@ -28,6 +28,7 @@ export const PLAN_TOOL_NAMES: Record<PromptRuntime, string> = {
   "mistral-vibe": "exit_plan_mode",
   "qwen-code": "exit_plan_mode",
   dsh: "exit_plan_mode",
+  zcode: "ExitPlanMode",
 };
 
 export function getPlanToolName(runtime?: PromptRuntime | null): string {

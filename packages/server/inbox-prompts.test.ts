@@ -10,7 +10,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxPromptsSettings } from "@plannotator/core/inbox-types";
-import { INBOX_REMINDER_MAX_CHARS, INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRO_LINE, INBOX_REMINDER_MAX_CHARS, INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE } from "@plannotator/shared/inbox/connection";
+import { INBOX_WRITING_STYLE_MAX } from "@plannotator/shared/inbox/writing-style";
 import { DEFAULT_PLAN_APPROVED_PROMPT, DEFAULT_REVIEW_DENIED_SUFFIX } from "@plannotator/shared/prompts";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -205,6 +206,8 @@ describe("Settings → Prompts", () => {
       { review: { denied: "no" } },
       {},
       { guide: 5 },
+      { writing_style: 5 },
+      { writing_style: ["x"] },
       { inbox: {} },
       { inbox: { reminder: 5 } },
       { inbox: { other: "x" } },
@@ -229,6 +232,32 @@ describe("Settings → Prompts", () => {
     expect(crossSite.status).toBe(403);
     const stale = await post(server, { ...change, serverSession: "not-this-one" });
     expect(stale.status).toBe(409);
+    expect(onDisk()).toEqual({ displayName: "Ann" });
+  });
+
+  test("how agents write to you: the default until set, the person's text cleaned, '' off, null back to the default, over the cap refused", async () => {
+    const { server, onDisk } = await world({ displayName: "Ann", inboxBro: false });
+    const ok = (response: Response) => {
+      expect(response.status).toBe(200);
+      return response.json() as Promise<{ prompts: InboxPromptsSettings }>;
+    };
+    // Bro mode turned off on purpose: off, and the person's own choice.
+    expect((await read(server)).writing_style).toEqual({ text: "", own: true, default: INBOX_BRO_LINE, max: INBOX_WRITING_STYLE_MAX });
+    const saved = await ok(await post(server, { serverSession: server.serverSession, prompts: { writing_style: "  Short answers.\n\n# Lead with the result.  " } }));
+    expect(saved.prompts.writing_style!.text).toBe("Short answers. # Lead with the result.");
+    expect(onDisk().inboxWritingStyle).toBe("Short answers. # Lead with the result.");
+    await ok(await post(server, { serverSession: server.serverSession, prompts: { writing_style: "" } }));
+    expect([onDisk().inboxWritingStyle, (await read(server)).writing_style!.text]).toEqual(["", ""]);
+    const over = await post(server, { serverSession: server.serverSession, prompts: { writing_style: "x".repeat(INBOX_WRITING_STYLE_MAX + 1) } });
+    expect(over.status).toBe(422);
+    expect(onDisk().inboxWritingStyle).toBe("");
+    // Back to the default forgets Bro mode's old off too, so the default is on.
+    await ok(await post(server, { serverSession: server.serverSession, prompts: { writing_style: null } }));
+    expect(onDisk()).toEqual({ displayName: "Ann" });
+    expect((await read(server)).writing_style).toEqual({ text: INBOX_BRO_LINE, own: false, default: INBOX_BRO_LINE, max: INBOX_WRITING_STYLE_MAX });
+    // Another site's page writes nothing.
+    const cross = await post(server, { prompts: { writing_style: "Mine." } }, { Origin: "https://evil.example" });
+    expect(cross.status).toBe(403);
     expect(onDisk()).toEqual({ displayName: "Ann" });
   });
 

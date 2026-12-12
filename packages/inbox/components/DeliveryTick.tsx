@@ -10,8 +10,9 @@
 import type { ReactNode } from 'react';
 import type { InboxRowDelivery } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
-import { rowDeliveryLine, rowDeliverySpoken } from '../rowDelivery';
+import { rowDeliveryAt, rowDeliveryLine, rowDeliverySpoken, rowWait } from '../rowDelivery';
 import { RowTip } from './RowTip';
+import { useMinuteClock } from './Undelivered';
 
 /** Two offset checks: delivered (messaging apps' double tick). */
 function DoubleCheck() {
@@ -43,6 +44,15 @@ function Glyph({ state }: { state: InboxRowDelivery['state'] }) {
 }
 
 export function DeliveryTick({ delivery }: { delivery: InboxRowDelivery }) {
+  // Sending on a clock: the tick turns with the badge, by the same minute clock (only such rows keep one).
+  return delivery.state === 'sending' && rowWait(delivery)?.sending ? <TimedTick delivery={delivery} /> : <DrawTick delivery={delivery} />;
+}
+
+function TimedTick({ delivery }: { delivery: InboxRowDelivery }) {
+  return <DrawTick delivery={rowDeliveryAt(delivery, useMinuteClock(true))} />;
+}
+
+function DrawTick({ delivery }: { delivery: InboxRowDelivery }) {
   return (
     <RowTip content={rowDeliveryLine(delivery)}>
       <span className="ib-tick" data-tick={delivery.state} role="img" aria-label={`${rowDeliverySpoken(delivery)},`}>

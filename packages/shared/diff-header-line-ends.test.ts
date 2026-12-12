@@ -14,6 +14,7 @@ import { describe, expect, test } from "bun:test";
 import { parseDiffToFiles } from "@plannotator/core/diff-files";
 import { extractChangedFiles } from "./code-nav";
 import { countChangedFiles } from "./feedback-archive";
+import { prefixWorkspacePatchPaths } from "./review-workspace-node";
 
 const fileWithLine = (line: string) =>
   [
@@ -77,6 +78,19 @@ describe("a diff --git inside a changed line is content, not a file", () => {
     });
     test(`after ${name}: the feedback archive's file count`, () => {
       expect(countChangedFiles(patch)).toBe(1);
+    });
+  }
+});
+
+describe("a workspace prefix keeps a diff --git inside a changed line as content", () => {
+  for (const [name, separator] of [["a lone CR", "\r"], ["U+2028", String.fromCharCode(0x2028)], ["U+2029", String.fromCharCode(0x2029)]] as const) {
+    const line = `const s = "x${separator}diff --git a/p b/q";`;
+    test(`after ${name}: the changed line is unchanged and the file header is prefixed`, () => {
+      const result = prefixWorkspacePatchPaths(fileWithLine(line), "repo-a");
+      expect(result).toContain("diff --git a/repo-a/src/real.ts b/repo-a/src/real.ts");
+      expect(result).toContain("--- a/repo-a/src/real.ts");
+      expect(result).toContain("+++ b/repo-a/src/real.ts");
+      expect(result.split("\n")).toContain(`+${line}`);
     });
   }
 });

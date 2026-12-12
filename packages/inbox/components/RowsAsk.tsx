@@ -8,7 +8,7 @@
  * owner: "quiet that down").
  */
 import { useEffect, useRef, useState } from 'react';
-import { INBOX_HOST_NAMES } from '@plannotator/core/inbox-types';
+import { INBOX_HOST_NAMES, inboxAgentRuntimeOf } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { sendThreadName, suggestThreadName } from '../compose/model';
@@ -48,7 +48,7 @@ export function RowsAsk({ replyPollMs = REPLY_POLL_MS }: { replyPollMs?: number 
   const sendKey = useRef(newUuid());
 
   const sessions = model
-    ? model.projects.flatMap((group) => group.sessions.map((session) => ({ host: session.host, session: session.session, name: INBOX_HOST_NAMES[session.host] ?? 'An agent', project: group.project.name, label: session.label ?? null })))
+    ? model.projects.flatMap((group) => group.sessions.map((session) => ({ host: session.host, session: session.session, name: INBOX_HOST_NAMES[inboxAgentRuntimeOf(session.host, session.runtime) ?? session.host] ?? 'An agent', project: group.project.name, label: session.label ?? null })))
     : null;
   // Sessions come and go while this is open: the choice holds by its session, and falls to the most recent.
   const agent = sessions ? (sessions.find((session) => session.session === chosen) ?? sessions[0] ?? null) : null;

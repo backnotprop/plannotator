@@ -57,6 +57,7 @@ import {
   type InboxUpload,
 } from "@plannotator/core/inbox-types";
 import { cutText } from "@plannotator/core/inbox-questions";
+import { inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
 import { decideInboxAttachmentKind, inboxAttachmentCurrentInfo, inboxBlobPath, inboxBlobsDir, sentDiagramIdentity, openInboxAttachmentVersion, scanInboxFile } from "./attachments";
 import { InboxError } from "./schema";
 
@@ -341,6 +342,7 @@ export async function receiveInboxUpload(
       ...(options.shownSha256 ? { shown_sha256: options.shownSha256 } : {}),
     };
     recordPendingUpload(inboxDirPath, upload);
+    if (upload.kind === "image") inboxImageBlobStored(inboxDirPath, upload);
     return upload;
   } catch (error) {
     if (out) await out.close().catch(() => {});
@@ -586,5 +588,7 @@ export function sweepInboxUploads(
   } catch {
     // No blobs yet.
   }
+  // Last, once every blob this sweep removes is gone: their copies go with them.
+  removeOrphanInboxBlobCopies(inboxDirPath, now);
   return [...staleIds];
 }

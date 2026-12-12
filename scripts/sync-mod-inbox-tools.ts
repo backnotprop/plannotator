@@ -21,7 +21,7 @@ const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-sync-mod-to
 process.env.PLANNOTATOR_DATA_DIR = dataDir;
 
 const { startInboxServer } = await import("../packages/server/inbox");
-const { mcpAnswerOf, parseInboxToolList } = await import("../packages/shared/inbox/connection");
+const { inboxToolsWithoutStyle, mcpAnswerOf, parseInboxToolList } = await import("../packages/shared/inbox/connection");
 
 const inbox = await startInboxServer({ dataDir, version: "sync", binaryPath: null, phones: false });
 try {
@@ -31,7 +31,9 @@ try {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
   });
   const answer = mcpAnswerOf(await response.text());
-  const tools = parseInboxToolList(answer?.result);
+  // The bundled list is the off words: the mod adds the writing style this computer's config.json says (on by default)
+  // when it uses the list (inboxToolsWithStyle in discoverInboxTools).
+  const tools = inboxToolsWithoutStyle(parseInboxToolList(answer?.result));
   if (tools.length === 0) throw new Error("the Inbox listed no tools");
   const out = resolve(import.meta.dir, "../apps/hook/hooks/mod/inbox-default-tools.ts");
   writeFileSync(

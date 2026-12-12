@@ -26,7 +26,7 @@
  * (recipientNames.ts). Agent marks are the host's (hostMarks.tsx); every
  * word is `words` (words.ts).
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { graphemesOf } from '@plannotator/core/inbox-format';
 import { Icon } from '../../icons';
@@ -339,6 +339,7 @@ function RecipientChip({
   chosen,
   open,
   onClick,
+  onKeyDown,
   labels = NO_LABELS,
   folderOf = NO_FOLDER,
   noun = 'reply',
@@ -351,6 +352,7 @@ function RecipientChip({
   chosen: readonly RecipientRow[];
   open: boolean;
   onClick: () => void;
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
   labels?: SessionLabels;
   folderOf?: (session: string) => string;
   noun?: 'reply' | 'message';
@@ -414,6 +416,7 @@ function RecipientChip({
         // The press must not take focus from the words.
         onMouseDown={(event) => event.preventDefault()}
         onClick={onClick}
+        onKeyDown={onKeyDown}
         {...attrs}
       >
         <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} />
@@ -523,15 +526,70 @@ export function ReplyRecipient({
       // The press must not take focus from the reply field.
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onOpen(!open)}
+      onKeyDown={intoList}
     >
       <Face tile={tile} full={faceWords} short={one ? one.short : faceWords} ended={ended} words={w} />
     </button>
   );
 
+  /** "Add an agent": the heading over the running sessions not in the thread yet and the start row, the `@` list's own. */
+  const addAt = rows.findIndex((row) => row.adds || row.start);
   const list = listOpen ? (
-    <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={w.recipientList(noun)} onMouseDown={(event) => event.preventDefault()} style={spot}>
+    <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={w.recipientList(noun)} onMouseDown={(event) => event.preventDefault()} onKeyDown={moveInList} style={spot}>
       {many?.head?.(false)}
-      {rows.map((row) => {
+      {rows.map((row, at) => {
+        const head = at === addAt ? (
+          <div key="add-head" className="ib-tg-gh" data-recipient-add-head="">
+            {w.recipientAddHead}
+          </div>
+        ) : null;
+        if (row.adds && onToggle) {
+          // Not in the thread yet: a pick adds it beside whoever the reply goes to (never alone), as the `@` tag's "Add instead".
+          const on = chosenIds.includes(row.session);
+          const { agent } = named.get(row.session)!;
+          return [
+            head,
+            <div key={row.session} className="ib-rpick-row" data-recipient-row={row.session} data-recipient-add={row.session} data-on={on ? '' : undefined}>
+              <button
+                type="button"
+                className="ib-rpick-name"
+                disabled={!canAddRecipient(row, chosenIds, rows, max)}
+                onClick={() => {
+                  onToggle(row);
+                  onOpen(false);
+                }}
+              >
+                <span className="ib-atile">
+                  <Mark host={row.host} agent={row.session} />
+                </span>
+                <span className="ib-rpick-ol">
+                  <RecipientRowName name={nameOf(row)} added={null} title={false} />
+                  <span className="ib-rpick-d" dir="auto">
+                    {agent && `${agent} · `}
+                    {folderOf(row.session)}
+                  </span>
+                </span>
+              </button>
+              <button type="button" role="checkbox" aria-checked={on} aria-label={w.recipientAlso(nameOf(row))} className="ib-rpick-tick" data-recipient-tick={row.session} disabled={!canAddRecipient(row, chosenIds, rows, max)} onClick={() => onToggle(row)}>
+                <span>
+                  <Icon name="check" size={12} />
+                </span>
+              </button>
+            </div>,
+          ];
+        }
+        return [head, recipientRow(row)];
+      })}
+      {onTagAnother && (
+        <button type="button" className="ib-rpick-more" data-recipient-tag="" onClick={onTagAnother}>
+          {w.recipientTagAnother}
+        </button>
+      )}
+    </div>
+  ) : null;
+  return listAndFace(list);
+
+  function recipientRow(row: RecipientRow) {
         const on = chosenIds.includes(row.session);
         const { title, agent, added } = named.get(row.session)!;
         const quiet = quietWord(row.state, w);
@@ -652,22 +710,35 @@ export function ReplyRecipient({
             </button>
           </div>
         );
-      })}
-      {onTagAnother && (
-        <button type="button" className="ib-rpick-more" data-recipient-tag="" onClick={onTagAnother}>
-          {w.recipientTagAnother}
-        </button>
-      )}
-    </div>
-  ) : null;
+  }
 
+  /** ↓ ↑ move between the list's rows (a row's name, as Tab reaches it); Enter presses the row, as a button does. */
+  function moveInList(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    // From the chip or pill (the list is portaled away from it, so neither ↓ nor Tab reaches its rows): into the list.
+    const names = [...(pillRef.current?.ownerDocument.getElementById(listId) ?? event.currentTarget).querySelectorAll<HTMLButtonElement>('.ib-rpick-name:not(:disabled), .ib-rpick-more')];
+    if (names.length === 0) return;
+    const at = names.indexOf(event.target as HTMLButtonElement);
+    // Only from a row's name or the chip itself: a rename field or a row's menu inside the list keeps its own ↓ ↑
+    // (taking focus from a rename ends it).
+    if (at < 0 && event.target !== pillRef.current) return;
+    event.preventDefault();
+    const next = event.key === 'ArrowDown' ? (at + 1) % names.length : (at <= 0 ? names.length : at) - 1;
+    names[next]!.focus();
+  }
+  /** The chip's or pill's keys: with its list open, ↓ ↑ go into it. */
+  function intoList(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (listOpen) moveInList(event);
+  }
+
+  function listAndFace(list: ReactNode) {
   // The list portals out of the reply box's own boxes (see useListSpot): nothing renders in place.
   const portal = list && host && spot ? createPortal(list, host) : null;
   if (asWords) return <RecipientChip rows={rows} chosen={chosen} open={false} onClick={() => {}} labels={labels} folderOf={folderOf} noun={noun} words={w} plain />;
   if (chip) {
     return (
       <>
-        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} words={w} />
+        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} onKeyDown={intoList} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} words={w} />
         {portal}
       </>
     );
@@ -685,4 +756,5 @@ export function ReplyRecipient({
       {portal}
     </span>
   );
+  }
 }

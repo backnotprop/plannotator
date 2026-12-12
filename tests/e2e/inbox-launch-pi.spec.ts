@@ -20,7 +20,8 @@
  *     continues it; the reply does.
  *  3. An extension dialog over RPC: answered Cancel at once, and the thread
  *     shows a note from Pi saying so (escaped, one line).
- *     A turn that ends in a provider error: one note from Pi with its words.
+ *     A turn that ends in a provider error: one note from Pi with its words,
+ *     and the line says Pi couldn't answer, with Try again.
  *  4. The way to Terminal for a working Pi: Stop, then ⋯'s Copy attach command
  *     (run here in a plain shell) runs Pi with the Inbox tool on; a reply goes
  *     to that Pi, nothing starts here and ⋯ has no Copy attach command; once it
@@ -310,7 +311,10 @@ test('a turn that ends in a provider error: the thread shows Pi\'s own error in 
     const note = p.locator('article.ib-message[data-author="agent"]').filter({ hasText: 'turn ended with an error: Codex error' });
     await expect(note).toBeVisible({ timeout: 30_000 });
     await expect(note).toContainText('model is not supported when using Codex with a ChatGPT account.');
-    await expect(p.locator('[data-run]')).toHaveCount(0, { timeout: 20_000 });
+    // The line follows the note (the engine reads Pi's failed run on its next sweep): Pi couldn't answer, with Try
+    // again for the message the run was for. Nothing is left Working or Starting, and it is the only line.
+    await expect(p.locator('[data-run="failed"]')).toHaveText(/^Pi couldn't answer\. Your message is kept\.\s*Try again$/, { timeout: 20_000 });
+    await expect(p.locator('[data-run]')).toHaveCount(1);
     const read = await readThread(page, threadId);
     const agents = read.thread.messages.filter((m) => m.author.kind === 'agent');
     expect(agents.map((m) => m.body)).toEqual([`Pi's turn ended with an error: ${error}`]);

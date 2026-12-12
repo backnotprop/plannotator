@@ -503,12 +503,12 @@ describe('ThemeProvider', () => {
     expect(paletteNames()).toContain('Kanagawa Lotus');
   });
 
-  // The switch lands in one frame (owner, 2026-11-02): theme.css's 150 ms `*`
-  // colour transition is held at 0 s while `pn-theme-switching` is on <html>.
-  // What regresses: one path that changes what is shown (Settings' mode
-  // buttons, a palette pick, Match system following the OS) swapping the
-  // classes without the hold, so every element fades again and the page
-  // freezes first; or the hold staying, so hovers stop fading for good.
+  // The switch lands in one frame (owner, 2026-11-02): every transition (a
+  // part's own colour transition, a menu or sheet) is held at 0 s while
+  // `pn-theme-switching` is on <html>. What regresses: one path that changes
+  // what is shown (Settings' mode buttons, a palette pick, Match system
+  // following the OS) swapping the classes without the hold, so those parts
+  // fade again; or the hold staying, so menus and dialogs stop moving for good.
   test.skipIf(!hasDom)('the first paint holds nothing: a class change on <html> after the page drew would restyle every element', async () => {
     stored.set('plannotator-theme', 'dark');
     installMatchMedia(false);

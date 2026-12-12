@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { agentWhenTime } from '../../packages/core/inbox-format';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 
@@ -207,13 +208,18 @@ test("a comment on words in an agent's message: toolbar, composer, highlight, ch
 
   // Send: the agent reads the quote and the comment.
   await page.locator('.ib-rbox textarea').fill('One note on the backoff.');
+  const sentFrom = new Date();
   await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.locator('.ib-rbox')).toHaveCount(0);
   const answer = await claude.nextReply(sent.thread_id as string, 10);
   const body = answer.body as string;
   expect(body).toContain('One note on the backoff.');
   expect(body).toContain('# Feedback on your messages');
-  expect(body).toMatch(new RegExp(`## Feedback on your message from \\d{1,2}:\\d{2} [AP]M \\(${id}\\)`));
+  // The message's time as the agent reads it: "2:58 PM" the same day, "Dec 5, 11:59 PM" when the Send fell past midnight.
+  // The page and this process share the runner's time zone; the Send's "now" lies between the click and the reply.
+  const at = ((await claude.readThread(sent.thread_id as string)) as { messages: { id: string; created_at: string }[] }).messages.find((m) => m.id === id)!.created_at;
+  const heading = (now: Date) => `## Feedback on your message from ${agentWhenTime(at, now)} (${id})`;
+  expect([heading(sentFrom), heading(new Date(answer.created_at as string))]).toContainEqual(body.split('\n').find((line) => line.startsWith('## Feedback on your message from')));
   expect(body).toContain('Feedback on: "two, four and eight seconds"');
   expect(body).toContain('> Cap the total wait too, say 30 seconds.');
   // The words across blocks: under "Feedback on:", in a fence longer than any backtick run in them.

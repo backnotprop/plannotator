@@ -104,6 +104,24 @@ test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line
   expect(document.querySelector('[data-coordinator-list] h2')?.textContent).toBe('Threads');
 });
 
+test.skipIf(!hasDom)('the list holding no thread says what will show there; one thread held, and the line goes', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const empty = () => document.querySelector('[data-coordinator-list] [data-co-empty]');
+  await render(<CoordinatorList coordinator={coordinator({ managed: [] })} lines={linesOf([])} onOpen={() => {}} />);
+  expect(empty()?.textContent).toBe('Threads this coordinator starts or takes on show here.');
+  // A thread let go of is not held: the line stays.
+  const released = { ...LINES[0]!.entry, released_at: iso(MIN) };
+  await rerender(<CoordinatorList coordinator={coordinator({ managed: [released] })} lines={linesOf([])} onOpen={() => {}} />);
+  expect(empty()).not.toBeNull();
+  // Held, even while the list's read of it has not come (no line drawn yet): no empty words.
+  const adopted = line('msg_adopt', 'Docs build', {}, { how: 'adopted', from_message_id: null });
+  await rerender(<CoordinatorList coordinator={coordinator({ managed: [adopted.entry] })} lines={linesOf([])} onOpen={() => {}} />);
+  expect(empty()).toBeNull();
+  await rerender(<CoordinatorList coordinator={coordinator({ managed: [adopted.entry] })} lines={linesOf([adopted])} onOpen={() => {}} />);
+  expect(empty()).toBeNull();
+  expect(document.querySelector('[data-co-row="msg_adopt"]')).not.toBeNull();
+});
+
 test.skipIf(!hasDom)('the hover link: pointing at a thread in the chat steps its row in the list, and the other way', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const { CoordinatorUnder } = await import('./CoordinatorChat');

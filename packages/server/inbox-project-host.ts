@@ -56,7 +56,9 @@ export function shortRefHostWithoutRemote(known: Iterable<string>, remotes: Iter
  * The host a project's short `group/project!45` is read against (`ProjectHostOf`, inbox-thread-pulls.ts
  * `parseProjectPullRefs`): its remote's host, or `shortRefHostWithoutRemote`'s guess when it has no usable one. Waits
  * for the project's first remote read (at most INBOX_REPO_GIT_TIMEOUT_MS); the other projects' remotes are what the
- * cache holds (`peek`, no git).
+ * cache holds (`peek`, no git). A short `owner/repo#123` is read against it too (#4700): the guess is always a GitLab
+ * the Inbox has learned, and in a GitLab project that ref stays on github.com (`parseForgePullRef`) unless it names the
+ * project's own path, which is why the remote's own host comes with its path.
  */
 export function createProjectRepoHost(options: {
   store: Pick<InboxStore, "project" | "listProjects">;
@@ -70,7 +72,9 @@ export function createProjectRepoHost(options: {
     if (!project) return null;
     const repo = repos.get(project.root) ?? (await repos.refresh(project.root));
     if (unnamedForgeHost(repo?.host)) await learn();
-    if (normalizeForgeHost(repo?.host)) return repo!.host;
+    // The remote's own host comes with its path (a short `owner/repo#123` naming it on GitLab is refused, #4700); a
+    // guess never does.
+    if (normalizeForgeHost(repo?.host)) return { host: repo!.host!, path: repo!.display };
     await learn();
     return shortRefHostWithoutRemote(gitlabHostsSnapshot(), store.listProjects().map((one) => repos.peek(one.root)?.host));
   };

@@ -4,14 +4,10 @@ import { closeServer, occupyConsecutivePorts } from "../../../tests/helpers/port
 import { startServerWithSelfPreemption } from "../plannotator-browser.ts";
 import { startAnnotateServer } from "./serverAnnotate.ts";
 
-// A local Pi with PLANNOTATOR_PORT set binds every review on ONE port, and an
-// annotate session also attaches the agent terminal's WebSocket server to its
-// http server. That WebSocket server re-emits every http server "error" as
-// its own, so attaching it BEFORE listen turned the first EADDRINUSE of a
-// second annotate session into an unhandled "error" event that killed the
-// whole Pi process, before the port-in-use retry and the self-preemption that
-// takes the port over could run. (Remote mode never crashed: the agent
-// terminal is off there.)
+// With PLANNOTATOR_PORT set, Pi binds every review on the same port.
+// Bun disables the embedded terminal but must still handle occupied ports
+// and self-preemption. Regression #1733: attaching the terminal WebSocket
+// server before listen re-emitted EADDRINUSE as an unhandled error.
 
 const envKeys = [
 	"PLANNOTATOR_PORT",
@@ -49,8 +45,7 @@ describe("Pi annotate on a fixed local port", () => {
 		const first = await startAnnotateServer(annotateOptions("first"));
 		try {
 			const plan = await fetch(`${first.url}/api/plan`).then((res) => res.json());
-			// The agent terminal (the WebSocket server) is what used to crash.
-			expect(plan.agentTerminal.enabled).toBe(true);
+			expect(plan.agentTerminal).toMatchObject({ enabled: false, reason: "pty-unavailable" });
 
 			await expect(startAnnotateServer(annotateOptions("second"))).rejects.toThrow(
 				`Port ${process.env.PLANNOTATOR_PORT} in use`,
@@ -86,7 +81,7 @@ describe("Pi annotate on a fixed local port", () => {
 			expect(second.port).toBe(port);
 			const plan = await fetch(`${second.url}/api/plan`).then((res) => res.json());
 			expect(plan.plan).toBe("# second");
-			expect(plan.agentTerminal.enabled).toBe(true);
+			expect(plan.agentTerminal).toMatchObject({ enabled: false, reason: "pty-unavailable" });
 		} finally {
 			second.stop();
 			first.stop();

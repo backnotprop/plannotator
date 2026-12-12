@@ -22,6 +22,13 @@ describe('connect snippets', () => {
     );
   });
 
+  test.skipIf(process.platform === 'win32')('a word a shell would expand to a home folder reads back as itself', () => {
+    for (const word of ['~', '~/bin/plannotator', '~root', 'a=~/x']) {
+      const out = spawnSync('/bin/sh', ['-c', `printf '%s' ${shellWord(word)}`], { encoding: 'utf8' });
+      expect(out.stdout).toBe(word);
+    }
+  });
+
   test('a path with spaces stays one word in every command line', () => {
     expect(shellLine(['/Users/a b/.local/bin/plannotator', 'inbox', 'mcp'])).toBe("'/Users/a b/.local/bin/plannotator' inbox mcp");
   });

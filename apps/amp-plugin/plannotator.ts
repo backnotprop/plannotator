@@ -503,6 +503,23 @@ async function notifyInvalidStructuredOutput(
   );
 }
 
+/**
+ * Hand the CLI its input on stdin and close it. A CLI that exits before reading it closes the pipe, and Bun reports
+ * the EPIPE by a throw or by a rejected promise from write() or end(); an unhandled one would end Amp's plugin
+ * process. Every step is caught: the CLI's exit code and stderr decide the result. Inline, not shared code: this
+ * file is installed on its own (README).
+ */
+export function writeInputAndCloseQuietly(sink: { write(chunk: string): unknown; end(): unknown }, input: string): void {
+  for (const step of [() => sink.write(input), () => sink.end()]) {
+    try {
+      const result = step();
+      if (result instanceof Promise) result.catch(() => {});
+    } catch {
+      // The CLI already closed its input.
+    }
+  }
+}
+
 async function runPlannotator(
   amp: PluginAPI,
   ctx: CommandContext,
@@ -536,10 +553,7 @@ async function runPlannotator(
     };
   }
 
-  if (options.stdin && proc.stdin) {
-    proc.stdin.write(options.stdin);
-    proc.stdin.end();
-  }
+  if (options.stdin && proc.stdin) writeInputAndCloseQuietly(proc.stdin, options.stdin);
 
   const exitState: ExitState = { done: false };
   const stdoutPromise = new Response(proc.stdout).text();

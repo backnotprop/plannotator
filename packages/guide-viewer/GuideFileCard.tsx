@@ -5,8 +5,9 @@ import { FileKindIcon } from './FileKindIcon';
 import { useGuideHost, type GuideFileScrollTarget } from './host';
 import { renderInlineMarkdown } from './renderInlineMarkdown';
 import { useGuideFileWindow } from './GuideViewportManager';
+import { pagePlaceHeld } from './pagePlace';
 
-/** The tallest a file's box grows: a longer diff scrolls inside it. */
+/** The tallest a fixed-estimate box grows (guides.show, VS Code): a longer diff scrolls inside it. */
 const MAX_DIFF_HEIGHT = 620;
 /** A fitted box's border and padding around the viewer's own height. */
 const FIT_BOX_CHROME = 2 + 16;
@@ -17,7 +18,7 @@ const TRAILING_ROW_HEIGHT = GUIDE_HUNK_SEPARATOR_HEIGHT;
 const COLLAPSED_HEIGHT = 49;
 
 /** The element the page scrolls in. */
-function pageOf(element: HTMLElement): HTMLElement {
+export function pageOf(element: HTMLElement): HTMLElement {
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
     const overflow = getComputedStyle(parent).overflowY;
     if (overflow === 'auto' || overflow === 'scroll') return parent;
@@ -25,7 +26,7 @@ function pageOf(element: HTMLElement): HTMLElement {
   return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
 }
 
-const pageTopOf = (page: HTMLElement) => (page === document.scrollingElement ? 0 : page.getBoundingClientRect().top);
+export const pageTopOf = (page: HTMLElement) => (page === document.scrollingElement ? 0 : page.getBoundingClientRect().top);
 
 function estimateDiffHeight(patch: string): number {
   const lineCount = patch.split('\n').length;
@@ -97,7 +98,7 @@ interface GuideFileCardProps {
   revealTarget: GuideFileScrollTarget | null;
   onActivate: (filePath: string) => void;
   /**
-   * Size the box to the diff's content (GuideView `fitFileHeights`: the Inbox), with no limit and no scroller of its
+   * Size the box to the diff's content (GuideView `fitFileHeights`: the Inbox, the review app), with no limit and no scroller of its
    * own: the page scrolls. An estimate from the hunks' rows holds the space, then the height the renderer reports.
    * Off: the fixed estimate, as before.
    */
@@ -133,12 +134,14 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   // The reveal a later Collapse all overrides. The renderer opens a folded file for the reveal it mounts with, so a
   // renderer mounted again (below, or back in the outer window) gets no stale reveal; a new reveal still passes.
   const [overriddenReveal, setOverriddenReveal] = useState<GuideFileScrollTarget | null>(null);
+  let turnedByAll: 'fold' | 'open' | null = null;
   if (collapseAll && collapseAll.token !== collapseToken) {
     setCollapseToken(collapseAll.token);
     setOverriddenReveal(revealTarget);
     if (collapseAll.collapsed !== collapsed) {
       setCollapsed(collapseAll.collapsed);
       setMountKey((key) => key + 1);
+      turnedByAll = collapseAll.collapsed ? 'fold' : 'open';
     }
   }
   const fileList = useMemo(() => [file], [file]);
@@ -157,6 +160,11 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   // unmounted so the box does not jump when it leaves the outer window.
   const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
   const measuredRef = useRef<number | null>(null);
+  // Folded by Collapse all, the renderer's reports are the folded box's alone: the open height stays as it was, so that
+  // Expand all gives every box that height back in the same frame, the page is laid out as before, and the reader's
+  // place can be put back exactly (CollapseAllKeepsPlace).
+  const foldedByAllRef = useRef(false);
+  if (turnedByAll) foldedByAllRef.current = turnedByAll === 'fold';
   // Back in the outer window, the CodeView's first report is its layout before its inline comments are drawn: a
   // box that held comments would shrink for a frame and grow back. A first report that shrinks the box waits two
   // frames for the viewer to draw; a growth in that time lands at once and ends the wait, else the latest report lands.
@@ -187,6 +195,7 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   const onContentHeightChange = useCallback((height: number) => {
     const next = height + boxChrome;
     if (collapsedRef.current) setFoldedHeight(next);
+    if (collapsedRef.current && foldedByAllRef.current) return;
     if (!settledRef.current) {
       if (measuredRef.current !== null && next < measuredRef.current) {
         pendingRef.current = next;
@@ -207,7 +216,9 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   }, [applyMeasured, stopWaiting, boxChrome]);
   const target = revealTarget?.filePath === file.path ? revealTarget : null;
   const rendererTarget =
-    target && !(overriddenReveal?.filePath === target.filePath && overriddenReveal.token === target.token) ? target : null;
+    target && !(overriddenReveal?.filePath === target.filePath && overriddenReveal.token === target.token)
+      ? { filePath: target.filePath, token: target.token, ...(target.lines ? { lines: target.lines } : {}) }
+      : null;
   // Folded: the header alone (a flush box has no padding around it).
   const collapsedHeight = flush ? COLLAPSED_HEIGHT - 16 : COLLAPSED_HEIGHT + (fitContent ? FIT_BOX_CHROME - 16 : 0);
   const renderedHeight = collapsed
@@ -231,6 +242,9 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
     setCollapsed(false);
     requestMount();
     onActivate(file.path);
+    // A search match in a drawn file that scrolls with the page: its renderer moves the page to the matched line, and a
+    // jump to the file's top here would take the reader off it (the renderer may have moved the page already).
+    if (fitContent && target.match && mounted) return;
     // Fitting, at once: a page-long ride would mount boxes on the way, and holding the reader's place stops a smooth
     // scroll. Either way the manager then holds the file at its place while the boxes above it settle.
     const raf = requestAnimationFrame(() => jumpTo(fitContent ? { instant: true } : undefined));
@@ -250,15 +264,19 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   // At the end of the page a box that shrinks is the exception: the browser has already brought the page up with it
   // (it cannot stay past its end), so moving it again would leave the reader that far above the end.
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const boxHeightRef = useRef(0);
   useEffect(() => {
     const box = boxRef.current;
     if (!fitContent || !box || typeof ResizeObserver === 'undefined') return;
-    let height = box.offsetHeight;
+    boxHeightRef.current = box.offsetHeight;
     const observer = new ResizeObserver(() => {
-      const before = height;
-      height = box.offsetHeight;
+      const before = boxHeightRef.current;
+      const height = box.offsetHeight;
+      boxHeightRef.current = height;
       if (height === before) return;
       const page = pageOf(box);
+      // Whole file changes every box at once and its holder alone puts the page back (pagePlace.ts).
+      if (pagePlaceHeld(page)) return;
       if (box.getBoundingClientRect().top + before > pageTopOf(page)) return;
       if (height < before && page.scrollHeight - page.clientHeight - page.scrollTop < 1) return;
       page.scrollTop += height - before;
@@ -266,10 +284,15 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
     observer.observe(box);
     return () => observer.disconnect();
   }, [fitContent]);
+  // Collapse all and Expand all change every box in one frame, and CollapseAllKeepsPlace puts the reader back after
+  // them: the observer above takes those heights as they are, or it would move the page a second time.
+  useLayoutEffect(() => {
+    if (fitContent && boxRef.current) boxHeightRef.current = boxRef.current.offsetHeight;
+  }, [fitContent, collapseToken]);
 
   // Folded from its sticky header, the box is gone from under the reader: bring the file to the top of the page, not
   // whatever now sits where they were reading. Before paint, and before the box's new height reaches the observer above.
-  // Not for Collapse all: every box folds then, and the host's bar keeps the place.
+  // Not for Collapse all: every box folds then, and CollapseAllKeepsPlace keeps the place.
   const wasCollapsed = useRef(collapsed);
   const foldedToken = useRef(collapseToken);
   useLayoutEffect(() => {

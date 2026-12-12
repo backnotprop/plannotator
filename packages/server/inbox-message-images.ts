@@ -22,8 +22,14 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, join } from "node:path";
-import { isInboxId, type InboxInlineImage, type InboxMessage } from "@plannotator/core/inbox-types";
+import { isInboxAssistantRelay, isInboxId, type InboxInlineImage, type InboxMessage } from "@plannotator/core/inbox-types";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
+
+/**
+ * Words a cloud agent wrote: its own message, or the person's assistant's passed on in their name (inbox-assistant-relay.ts,
+ * stored as the person's). Nothing they name is read from this computer's folders or captured later.
+ */
+export const isCloudContent = (message: InboxMessage): boolean => isInboxCloudAuthor(message.author) || isInboxAssistantRelay(message);
 import { inboxBlobPath, inboxBlobsDir } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MESSAGE_IMAGE_CSP, inboxMessageShownFileRefsInOrder, readInboxMessageImageAsync, readInboxPictureAsync, type InboxMessageImageResult } from "@plannotator/shared/inbox/message-images";
 import { captureInboxInlineImages, yieldToLoop } from "@plannotator/shared/inbox/inline-images";
@@ -131,7 +137,7 @@ export function inboxPictureFromUpload(inboxDirPath: string, image: InboxInlineI
 async function messagePictureFromContent(inboxDirPath: string, message: InboxMessage, src: string): Promise<InboxMessageImageResult | null> {
   const fromBytes = message.inline_images?.find((image) => image.ref === src && inboxPictureFromUpload(inboxDirPath, image));
   if (fromBytes) return capturedPicture(inboxDirPath, fromBytes);
-  if (isInboxCloudAuthor(message.author)) return { ok: false, status: 404, code: "image_not_attached", error: "A cloud agent's picture shows only from a file it attached when it sent the message." };
+  if (isCloudContent(message)) return { ok: false, status: 404, code: "image_not_attached", error: "A cloud agent's picture shows only from a file it attached when it sent the message." };
   return null;
 }
 
@@ -344,7 +350,7 @@ export function createInboxImageCapture(
     // A cloud agent's message is never captured later: its pictures came with it, as bytes, or not at all.
     // A person's message: only the pictures of what they typed (`inboxMessagePictureBody`).
     const gaps = syncSection("image-capture:gaps", () => store.imageCaptureGaps(threadId, inboxMessageShownFileRefsInOrder))
-      .filter(({ message }) => !isInboxCloudAuthor(message.author))
+      .filter(({ message }) => !isCloudContent(message))
       .map(({ message, refs }) => {
         const own = new Set(inboxMessageShownFileRefsInOrder(inboxMessagePictureBody(message)));
         return { message, refs: refs.filter((ref) => own.has(ref)) };

@@ -781,17 +781,17 @@ test.skipIf(!hasDom)('ended, another live: Send to another session and Archive s
   expect(posted.some((p) => p.path.endsWith(`/messages/${M1}/resolve`) && p.body.resolved === true)).toBe(true);
 });
 
-// A phone draws the pair on a line of its own under Reply and the open questions: it comes last in the markup too, so
-// Tab and a screen reader go in the order on screen (Reply, the open questions, then the pair).
-test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive come after the open questions, last in the row; the first opens the box with the sheet of who gets the reply', async () => {
+// A phone keeps the pair on the row's one line, as a computer does (phoneFootOneRow.test.tsx: no second row of
+// buttons): after Reply, before the open questions, in the markup too, so Tab goes in the order on screen.
+test.skipIf(!hasDom)('ended, on a phone: Send to another session and Archive sit after Reply, before the open questions; the first opens the box with the sheet of who gets the reply', async () => {
   sessions = { sessions: [live('ses_other', 'claude-code')], asker: { session: 'ses_asker', live: false } };
   const el = await render(threadOf(asking()), null, undefined, { phone: true });
   const parts = [...el.querySelector('[data-foot-buttons]')!.children];
   const at = (sel: string) => parts.findIndex((p) => p.matches(sel));
   expect(at('[data-reply-button]')).toBeGreaterThanOrEqual(0);
-  expect(at('[data-open-questions]')).toBeGreaterThan(at('[data-reply-button]'));
-  expect(at('[data-foot-ended]')).toBe(parts.length - 1);
-  const pair = [...parts[parts.length - 1]!.querySelectorAll('button')].map((b) => b.textContent?.trim());
+  expect(at('[data-foot-ended]')).toBeGreaterThan(at('[data-reply-button]'));
+  expect(at('[data-open-questions]')).toBe(at('[data-foot-ended]') + 1);
+  const pair = [...parts[at('[data-foot-ended]')]!.querySelectorAll('button')].map((b) => b.textContent?.trim());
   expect(pair).toEqual(['Send to another session', 'Archive']);
   // The first opens the box with who gets the reply open: on a phone that is the bottom sheet (approval
   // "inbox-phone-composer-picker"), the live session first and the asker, ended, last.

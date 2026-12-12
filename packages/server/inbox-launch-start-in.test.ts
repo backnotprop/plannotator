@@ -91,7 +91,7 @@ describe("New message's Starts in", () => {
 
   test("a choice that can't start the agent is refused in the not-ready words, with nothing written or started", async () => {
     const t = setup("inbox");
-    await expect(t.prepare("codex", "orca", "Six.")).rejects.toMatchObject({ code: "agent_unavailable", message: "Codex can't be started in Orca. Nothing was sent." });
+    await expect(t.prepare("opencode", "orca", "Six.")).rejects.toMatchObject({ code: "agent_unavailable", message: "OpenCode can't be started in Orca. Nothing was sent." });
     await expect(t.prepare("codex", "rex", "Seven.")).rejects.toMatchObject({ code: "agent_unavailable", message: "Codex can't be started in Rex. Nothing was sent." });
     await expect(t.prepare("pi", "orca", "Eight.")).rejects.toMatchObject({ code: "agent_unavailable" });
     expect(t.store.listRows()).toHaveLength(0);
@@ -112,7 +112,7 @@ describe("New message's Starts in", () => {
       const found = block.start_in?.places.find((p) => p.id === id);
       return found && { ...found, agents: [...found.agents].sort() };
     };
-    expect(place("orca")).toEqual({ id: "orca", agents: ["claude-code"], here: true });
+    expect(place("orca")).toEqual({ id: "orca", agents: ["claude-code", "codex"], here: true });
     expect(place("t3")).toEqual({ id: "t3", agents: ["claude-code", "codex", "opencode", "pi"], here: true });
     // Rex's stand-in has no last read to give: Rex is not here, and Settings' own read (which would say yes) is not asked.
     expect(place("rex")).toEqual({ id: "rex", agents: ["claude-code", "opencode", "pi"], here: false });
@@ -179,8 +179,8 @@ describe("New message's Starts in", () => {
 
   test("a refused pick for a folder to create makes no folder: the check runs before anything is made", async () => {
     const t = setup("inbox");
-    const target = t.launch.target({ launch: { agent: "codex", folder: "~/code/harbor-next", create: true, start_in: "orca" } })!;
-    await expect(t.launch.prepare(target, { name: "Harbor next", body: "Start it.", resolveProject: async () => t.project })).rejects.toMatchObject({ code: "agent_unavailable", message: "Codex can't be started in Orca. Nothing was sent." });
+    const target = t.launch.target({ launch: { agent: "pi", folder: "~/code/harbor-next", create: true, start_in: "orca" } })!;
+    await expect(t.launch.prepare(target, { name: "Harbor next", body: "Start it.", resolveProject: async () => t.project })).rejects.toMatchObject({ code: "agent_unavailable", message: "Pi can't be started in Orca. Nothing was sent." });
     expect(existsSync(join(t.home, "code", "harbor-next"))).toBe(false);
     expect(t.store.listRows()).toHaveLength(0);
     expect(t.orcaLaunches()).toHaveLength(0);

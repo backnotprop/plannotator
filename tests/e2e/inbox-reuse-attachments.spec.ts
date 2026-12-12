@@ -202,7 +202,9 @@ async function addFromTile(p: Page, name: string, tap = false) {
 /** The tile's state, read from its ⋯'s item (`idle` | `added`); the menu closed again. */
 async function expectTileState(p: Page, name: string, state: 'idle' | 'added') {
   await expect(await tileReuse(p, name)).toHaveAttribute('data-reuse-state', state);
-  await p.keyboard.press('Escape');
+  // The key goes to the menu itself (the locator focuses it first): pressed at the page it can land in the reply
+  // field, which sets the reply aside, or on the body, which closes the thread, and the tiles are then gone.
+  await tileMenu(p).press('Escape');
   await expect(tileMenu(p)).toHaveCount(0);
 }
 const replyTiles = (p: Page) => p.locator('[data-reply-files] [data-compose-file]');
@@ -833,7 +835,9 @@ async function bigChanged(name: string, tint: [number, number, number]) {
         const response = await route.fetch();
         await route.fulfill({ response, body: (await response.text()).replaceAll(`"sha256":"${hash}"`, `"sha256":"${stat}"`) });
       }),
-    notListedByStat: () => page.unroute(/\/api\/inbox\/threads\/[^/]+\/attachments/),
+    // A plain unroute hands a read still in the handler back to the network, and its fulfill then throws. This is the
+    // page's only route here, so wait for that read to land, then remove it.
+    notListedByStat: () => page.unrouteAll({ behavior: 'wait' }),
   };
 }
 
@@ -876,6 +880,8 @@ test('the draft already holds those bytes under another name: one tile, and the 
   const asked = page.waitForResponse(reuse);
   await add.click();
   await asked;
+  // The claim, before any key is pressed: still one tile.
+  await expect(replyTiles(page)).toHaveCount(1);
   await expectTileState(page, name, 'added');
   await expect(replyTiles(page)).toHaveCount(1);
   await big.notListedByStat();

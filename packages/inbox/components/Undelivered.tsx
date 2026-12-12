@@ -10,8 +10,10 @@
  */
 import { useEffect, useState } from 'react';
 import type { DeliveryLine, RestartNote } from '../deliveryLine';
-import { undeliveredLabel, undeliveredShort, undeliveredWords } from '../deliveryLine';
+import { inboxNotTakenYet } from '@plannotator/core/inbox-types';
+import { sendingText, undeliveredLabel, undeliveredShort, undeliveredWords } from '../deliveryLine';
 import { Icon } from '../icons';
+import { DeliveryLineText } from './DeliveryLineText';
 import { StuckReason } from './RestartNote';
 import { Tip } from './Tip';
 import { TAKE_BACK_LABEL } from '../takeBack';
@@ -47,13 +49,27 @@ export function UndeliveredBadge({ wait, now, full = false }: { wait: Wait; now:
   );
 }
 
-/** "Undelivered 3 min · Claude Code is working · goes in by itself in 2 min", with its own clock. */
+/**
+ * "Undelivered 3 min · Claude Code is working · goes in by itself in 2 min", with its own clock. A reply its session
+ * should take now (`wait.sending`): "Sending to Claude Code…" for its first minute, then "Undelivered 10 min · Claude
+ * Code has not taken it yet".
+ */
 export function UndeliveredText({ wait, name }: { wait: Wait; name: string }) {
   const now = useMinuteClock(true);
+  if (wait.sending) return <NotTakenText wait={wait} name={name} now={now} />;
   const words = undeliveredWords(wait, now);
   return (
     <span className="ib-dl-text">
       <strong>{words.label}</strong> · {name} is working · <span className="ib-m-mute">{words.next}</span>
+    </span>
+  );
+}
+
+function NotTakenText({ wait, name, now }: { wait: Wait; name: string; now: number }) {
+  if (!inboxNotTakenYet(wait, now)) return <span className="ib-dl-text">{sendingText(wait, name)}</span>;
+  return (
+    <span className="ib-dl-text">
+      <strong>{undeliveredLabel(wait.since, now)}</strong> · {name} has not taken it yet
     </span>
   );
 }
@@ -84,9 +100,21 @@ export function UndeliveredBand({
   restart: RestartNote | null;
   restartName: string;
 }) {
-  const stuck = !wait.steerable;
+  // Its session should take it now (idle, or Send now pressed): "Sending" for a minute, drawn as before; then the band,
+  // grey, without "It can't go in sooner" (nothing holds it back: it has not been taken).
+  const now = useMinuteClock(!!wait.sending);
+  if (wait.sending && !inboxNotTakenYet(wait, now)) {
+    return (
+      <div className="ib-delivered" data-delivery="sending" tabIndex={-1}>
+        <DeliveryLineText line={{ state: 'sending', text: sendingText(wait, name) }} icon>
+          {onTakeBack && <TakeBackButton busy={takingBack} onPress={onTakeBack} />}
+        </DeliveryLineText>
+      </div>
+    );
+  }
+  const stuck = !wait.steerable && !wait.sending;
   return (
-    <div className="ib-delivered ib-undl" data-delivery="queued" data-undelivered="" data-stuck={stuck ? '' : undefined} tabIndex={-1}>
+    <div className="ib-delivered ib-undl" data-delivery="queued" data-undelivered="" data-stuck={!wait.steerable ? '' : undefined} tabIndex={-1}>
       <span className="ib-dl-main">
         <Icon name="clock" size={14} />
         <UndeliveredText wait={wait} name={name} />

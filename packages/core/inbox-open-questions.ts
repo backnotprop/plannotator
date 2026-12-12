@@ -159,6 +159,15 @@ export function reaskItemLabel(asked: number): string {
   return asked === 1 ? 'Re-ask in a new message' : 'Re-ask in one new message';
 }
 
+/**
+ * What the thread's "N open questions" button counts, and the questions view's switch beside Artifacts: the
+ * unanswered questions (one picked and not sent is the draft's to count; its row stays) and the open action items.
+ */
+export function openCounts(questions: readonly Pick<OpenQuestion, 'picked'>[], actions: readonly unknown[]): { questions: number; actions: number; total: number } {
+  const unanswered = questions.filter((q) => !q.picked).length;
+  return { questions: unanswered, actions: actions.length, total: unanswered + actions.length };
+}
+
 /** Where a question's card sits, as a row says it. */
 export type OpenQuestionPlace = 'folded' | 'above' | 'below';
 

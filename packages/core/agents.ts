@@ -30,6 +30,7 @@ export const AGENT_CONFIG = {
   'mistral-vibe': { name: 'Mistral Vibe', badge: 'bg-rose-500/15 text-rose-400' },
   'qwen-code':   { name: 'Qwen Code',   badge: 'bg-indigo-500/15 text-indigo-400', aiProviderTypes: ['qwen-sdk'] },
   'dsh':         { name: 'DeepSeek Harness', badge: 'bg-teal-500/15 text-teal-400' },
+  'zcode':       { name: 'ZCode',       badge: 'bg-red-500/15 text-red-400' },
 } as const satisfies Record<string, AgentConfigEntry>;
 
 /** All recognized origin values. */
@@ -45,6 +46,16 @@ export function getAgentName(origin: Origin | null | undefined): string {
 export function getAgentBadge(origin: Origin | null | undefined): string {
   if (origin && origin in AGENT_CONFIG) return AGENT_CONFIG[origin as Origin].badge;
   return 'bg-zinc-500/20 text-zinc-400';
+}
+
+/**
+ * The host whose mark an Inbox agent draws: `oh-my-pi` for a Pi session that runs in Oh My Pi (its `runtime`, as
+ * inbox-types `INBOX_OH_MY_PI_RUNTIME`, or the name "Oh My Pi" its messages are stored under, `inboxRuntimeAgentName`),
+ * else its host as it is. Here and not in inbox-types.ts so the shared UI's icons do not import that file's values.
+ */
+export function inboxMarkHost<H extends string | null | undefined>(host: H, runtime?: unknown, name?: unknown): H | 'oh-my-pi' {
+  if (host !== 'pi') return host;
+  return runtime === 'oh-my-pi' || name === AGENT_CONFIG['oh-my-pi'].name ? 'oh-my-pi' : host;
 }
 
 /** Resolve an origin to matching AI provider types, in preference order. */

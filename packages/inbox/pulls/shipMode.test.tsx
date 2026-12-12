@@ -6,6 +6,7 @@
  *  - a shipping row's menu still offering Ship instead of Ship log and Stop shipping, or Stop not stopping;
  *  - ship mode drawn on a row that does not ship (rows not in ship mode carry none of it);
  *  - stuck without its words, merged keeping the water, an old merge still drawn;
+ *  - a row (or a stack's layer) saying Merged with the open PR icon, while the list still reads its PR open;
  *  - the ship log out of order, without its commits or Stop, or with Stop once the ship ended.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. The log's one read is a stubbed fetch,
@@ -227,6 +228,27 @@ test.skipIf(!hasDom)('stuck says why on the row and keeps the sail; merged keeps
   expect(row('thr_receipt').hasAttribute('data-ship')).toBe(false);
   draw(new Map([[RECEIPT.key, ship(RECEIPT.key, { state: 'stopped', ended_at: ago(60_000) })]]));
   expect(row('thr_receipt').hasAttribute('data-ship')).toBe(false);
+});
+
+test.skipIf(!hasDom)("a row that says Merged shows the merged mark, while the list still reads its PR open (its ship merged it, not the list's Merge)", async () => {
+  const at = ago(5 * 60_000);
+  const [base, top] = LAYERS as [InboxPull, InboxPull];
+  draw(
+    new Map([
+      [RECEIPT.key, ship(RECEIPT.key, { state: 'merged', merged_at: at, ended_at: at })],
+      [base.key, ship(base.key, { state: 'merged', merged_at: at, ended_at: at, thread_id: 'thr_stack' })],
+    ]),
+  );
+  const mark = (el: HTMLElement) => el.querySelector('.ib-rvr-mark [data-card-mark]')?.getAttribute('data-card-mark') ?? null;
+  expect(row('thr_receipt').querySelector('[data-ship-words]')!.textContent).toMatch(/Merged \d/);
+  expect(mark(row('thr_receipt'))).toBe('merged');
+  expect(mark(row('thr_export'))).toBe('open');
+  // A stack's layer row, unfolded: the layer its ship merged says so by its mark too; the one above stays open.
+  await act(async () => $('[data-reviews-stack-toggle="thr_stack"]')!.click());
+  const layer = (p: InboxPull) => $(`[data-reviews-layer="${p.key}"]`)!;
+  expect(layer(base).querySelector('[data-ship-words]')!.textContent).toMatch(/Merged \d/);
+  expect(mark(layer(base))).toBe('merged');
+  expect(mark(layer(top))).toBe('open');
 });
 
 test.skipIf(!hasDom)("a shipped PR's thread, its PR merged (no stack left, the landing only), says Merged under the PR's title", () => {

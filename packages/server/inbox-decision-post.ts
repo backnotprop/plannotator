@@ -16,9 +16,9 @@
  * (not the author, no write access) or a description that would pass the forge's limit posts the comment instead,
  * and the answer's `fallback` says why.
  */
-import { forgeHostTrusted } from "@plannotator/core/forge-ref-card";
+import { forgeHostTrusted, type ForgeProjectRemote } from "@plannotator/core/forge-ref-card";
 import { readGitlabShortMr } from "@plannotator/core/forge-refs";
-import { inboxThreadPullRefOfKey, inboxThreadPullText, parseInboxThreadPullRef, type InboxThreadPull } from "@plannotator/core/inbox-types";
+import { inboxThreadPullRefOfKey, inboxThreadPullText, ownGithubRowOffGithub, parseInboxThreadPullRef, type InboxThreadPull } from "@plannotator/core/inbox-types";
 import { DECISION_POST_COMMENT_MARKER, DECISION_POST_SECTION_END, DECISION_POST_SECTION_START, decisionExportForPost, decisionPostDestinationOf, renderDecisionComment, renderDecisionSection, renderDecisionSummary, type DecisionPostPlatform } from "@plannotator/shared/inbox/decision-post";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { PRMarkedBrokenSectionError, PRMarkedForbiddenError, PRMarkedRaceError, PRMarkedTooLongError, type PRMarkedDestination, type PRMarkedResult } from "@plannotator/shared/pr-marked";
@@ -94,7 +94,16 @@ export async function postThreadDecisions(
   store: InboxStore,
   threadId: string,
   input: { pull: unknown; tz?: unknown },
-  deps: { runtime: PRRuntime; version: string; now?: () => Date; destination?: unknown; signedIn?: (cli: "gh" | "glab") => Promise<ReadonlySet<string>>; agent?: boolean },
+  deps: {
+    runtime: PRRuntime;
+    version: string;
+    now?: () => Date;
+    destination?: unknown;
+    signedIn?: (cli: "gh" | "glab") => Promise<ReadonlySet<string>>;
+    agent?: boolean;
+    /** A project's own origin, host and path (cached): its github.com rows that are never posted to (`ownGithubRowOffGithub`). */
+    projectRemoteOf?: (projectId: string) => ForgeProjectRemote | null;
+  },
 ): Promise<InboxDecisionPostResult> {
   const built = threadDecisionExport(store, threadId, { tz: typeof input.tz === "string" && input.tz ? input.tz : inboxDecisionsZone(), version: deps.version, now: deps.now, agent: deps.agent });
   if (!built) return refused(404, "thread_not_found", "No such thread.");
@@ -103,10 +112,13 @@ export async function postThreadDecisions(
   const pulls = store.threadPulls(threadId);
   const linked = pulls.find((pull) => pull.pull === parsed.key) ?? gitlabRowNamedShort(pulls, input.pull);
   if (!linked) return refused(409, "pull_not_on_thread", "That pull request is not on this thread. Add it to the thread first, then post.");
+  const unsupported = () => refused(422, "forge_unsupported", "Posting decisions works on GitHub and GitLab only.");
+  // A github.com row an older Inbox stored for the project's own path on another forge (#4700): github.com is never asked.
+  if (ownGithubRowOffGithub(linked, deps.projectRemoteOf)) return unsupported();
   const doc = decisionExportForPost(built.doc);
   if (doc.decisions.length + doc.others.length === 0) return refused(409, "no_decisions", "This thread has no questions to post.");
   const ref = prRefOf(linked.pull, linked.url);
-  if (!ref || ref.platform === "bitbucket" || ref.platform === "forgejo" || !canPostMarkedText(ref)) return refused(422, "forge_unsupported", "Posting decisions works on GitHub and GitLab only.");
+  if (!ref || ref.platform === "bitbucket" || ref.platform === "forgejo" || !canPostMarkedText(ref)) return unsupported();
   const platform: DecisionPostPlatform = ref.platform;
   const refText = inboxThreadPullText(linked);
   const host = { platform, host: ref.host };

@@ -76,6 +76,23 @@ The sidebar/panel resize handle exposes seams for hosts that want different edge
 
 Building your own tooltip and removing the built-in double-click reset are host-side concerns (override `onDoubleClick` where you render the handle).
 
+### Sidebar shell (`components/shell`, `sidebar-shell.css`)
+
+The Inbox's sidebar: the open and close spring, drag to resize (click the edge to collapse), the hover peek on a closed sidebar, and the sheet on a phone. Screen code only: no request, no Inbox store.
+
+```tsx
+import { SidebarShell, SidebarTrigger } from "@plannotator/ui/components/shell";
+import "@plannotator/ui/sidebar-shell.css"; // outside any cascade layer
+
+<SidebarShell navigation={<MyNav />}>
+  <main><SidebarTrigger />…</main>
+</SidebarShell>
+```
+
+- **Props.** `navigation` (drawn docked, in the peek and in the sheet) and `children` (the page beside it). Optional: `open` / `onOpenChange` (uncontrolled from `defaultOpen`, true, without them), `widthStorageKey` (the dragged width is saved under it through the `storageBackend` seam; none: nothing is remembered), `toggleShortcut` (a key toggled with ⌘/Ctrl, e.g. `"b"`; none by default, so the shell takes no key), `toggleNotice` (a dot on the trigger while closed), `className`.
+- **Parts.** `SidebarProvider`, `Sidebar`, `SidebarTrigger`, `useSidebar` for a host that lays it out itself; `CollapsibleEdge`, `ResizeHandle`, `useResizablePanel` for another resizable edge; `shellSpring` and `useShellProgress` for motion on the same spring.
+- **Styles.** The parts use the Inbox's `ib-sb-*`, `ib-peek*`, `ib-edge*` and `ib-handle*` classes. `sidebar-shell.css` is their bare structure on the theme's tokens (`--sidebar`, `--background`, `--foreground`, `--muted`, `--muted-foreground`, `--primary`, `--popover`, `--ring`), each with a fallback; your navigation brings its own look. It uses no Tailwind class, so it needs no `@source`. The Inbox does not load it: `inbox.css` draws the same classes in its skin, and `packages/inbox/shell/sidebar.tsx` passes the Inbox's ⌘B and width cookie.
+
 ### Page frame (`components/frame`, `frame.css`)
 
 The rail, edges, versions panel, reading line and phone sheets around a document, with host words, storage and colours passed in. See [`components/frame/README.md`](components/frame/README.md).
@@ -143,6 +160,27 @@ Hover cards beyond GitHub and GitLab, added for the Inbox's Linear cards (#3063)
 - **Bytes are the contract:** `ref.current.getMarkdown()` / `.getOriginalMarkdown()` return the exact input strings (CRLF and trailing whitespace included); `getChangeCount()` / `goToNextChange()` / `goToPreviousChange()` drive review navigation.
 
 Requires `@plannotator/markdown-editor ^0.4.0` and `@plannotator/atomic-editor ^0.8.0` (which adds a `@codemirror/merge` peer — declared by this package). See HANDOFF.md § "Frozen markdown diff (0.28.0)".
+
+### Displayed context on HTML comments
+
+Pass `HtmlViewer` a `displayedContextAttributes` list to capture labels from the
+framed page's `<html>` element. For example, pass
+`[{ key: "state", attribute: "data-demo-state" }]` for a page that sets
+`<html data-demo-state="empty">`. The annotation includes
+`displayedContext: { entries: [{ key: "state", value: "empty" }] }`. The page
+updates the attribute when its state changes. Plannotator does not infer state.
+
+A selection or pin captures its labels when made, including each shift-clicked
+target. A reopened target draft keeps its original snapshot. A global comment
+captures when its composer opens, even when it restores kept words. Saving never
+waits for a snapshot. The same prop works on inline HTML, a `bridgeScriptUrl`
+asset, and a live frame. Omit the prop to keep capture off. The persistence
+helpers and the feedback export keep or print the field only when asked
+(`{ displayedContext: true }`, `includeDisplayedContext: true`).
+
+Labels are page-controlled descriptions, not proof of state. See [Displayed
+context through the host seam](HANDOFF.md#displayed-context-through-the-host-seam)
+for the host example, validation limits, and persistence rules.
 
 ### Raw-HTML annotation viewer (`HtmlViewer`)
 
@@ -224,6 +262,15 @@ Everything a host needs around `HtmlViewer` to match Plannotator's HTML annotati
 - An `ExternalAnnotationTransport` whose `subscribe` emits `snapshot` on a host push keeps `useExternalAnnotations` off its fallback poll.
 
 See HANDOFF.md § "HTML annotation parity seams".
+
+#### Markers a host draws its own cards by (`markerStates`, `onMarkerLayout`; unreleased)
+
+For a host that shows a comment's card next to its marker on the page, and colours the markers by the comment's state.
+
+- **`markerStates?: Record<string, 'selected' | 'resolved'>`.** A `selected` comment's marker is drawn in `--pn-marker-selected` (number in `--pn-marker-selected-ink`), and its element keeps a 2 px ring of that colour, 4 px off its edge, for as long as it is selected (words stay highlighted); `focus-mark`'s 2 s flash is not drawn over it. A `resolved` comment's marker uses `--pn-marker-resolved` / `--pn-marker-resolved-ink`; every other marker `--pn-marker` / `--pn-marker-ink` (default: the accent and white, as before). The six colours are CSS custom properties read on the viewer's frame, so set them on any ancestor; they go to the page with the theme, so they are read again when the theme changes (a class or style on `<html>`), not when an ancestor changes them later. With the prop, `annotations` is the whole set: a comment added after the page loaded is drawn, and one removed is taken away, so the host needs no `applySharedAnnotations` / `removeHighlight` calls (a comment this viewer created itself is already drawn).
+- **`onMarkerLayout?: (layout) => void`.** `layout.markers` is a `Map` from a comment's id to its marker's centre `{ x, y }`; `layout.selected` is the box `{ left, top, width, height }` of the comment `markerStates` marks `selected`, or `null`. Both are in the frame's own pixels (its viewport; multiply by `frameScale` if the host scales it), so add the frame's offset to place something over it. Called once the page has drawn and again whenever a pass moves something (a scroll, a resize, the page changing), at most once an animation frame (the last report wins), and only with the comments in `annotations`. **The page writes these numbers**, so the viewer never passes on anything outside the frame: a marker outside the frame's box is dropped, and the selected box is cut to it (`null` when nothing is left). The parent also drops a report that is out of contract (more than 512 markers, an id over 256 characters, a coordinate that is not a finite number). `clampMarkerLayout` (exported from `components/html-viewer/HtmlViewer`) is that cut.
+
+Both are new optional bridge messages (`set-marker-states`, `set-marker-layout`, `marker-layout`); an older bridge asset ignores them. Absent → nothing is posted and the page is as before.
 
 #### What a host must change for bridge protocol 2
 
@@ -477,6 +524,10 @@ by). Use it instead of inserting into the Viewer's DOM.
 
 See HANDOFF.md § "Viewer `belowTitle` (published in ui 0.54.0)".
 
+#### Comment composers in a pane (`Viewer.commentWithin`; unreleased)
+
+`commentWithin?: HTMLElement | null` keeps both of the Viewer's comment composers (a selection's and the global one) inside that element's box, 8 px in from its edges: `CommentPopover` `within`, so a composer is placed and clamped by the box rather than the window, and with no room by its words it becomes a sheet at the box's foot. Pass the pane the document scrolls in. It places the popover; the comment card (`commentCard`) keeps its own `bounds`. Absent → the window, as before.
+
 ### Diagram engine (`components/diagram`; 0.41.0)
 
 One renderer slot and one canvas render every Mermaid and Graphviz diagram — the fences in `Viewer` (`MermaidBlock`, `GraphvizBlock`), their popout, and whatever a host renders itself. `DiagramViewer` from `@plannotator/ui/components/diagram` takes `kind`, `source`, `theme` (`{ colorTheme, mode, shadowAmount? }`), `comments: DiagramComment[]` and `onCreateComment(anchor, text, additionalTargets)`; pass `onSave(source) => Promise<{ status: 'ok' } | { status: 'stale', currentSource }>` to get the Source pane (left of the canvas on desktop, under it on the phone; `readOnlySource` shows it without Save), and `sourceOpen` to toggle it. Zoom, pan and fit are the canvas's (wheel, drag, `+` `-` `0`, arrow keys); a click opens the composer at the part beneath while a drag pans (4 px threshold, 10 px for a finger), nothing highlights on a plain mouse-over (the ring under the pointer needs the platform modifier held), every edge carries an invisible 14 px hit path in one top layer and a click is resolved by priority over everything under the pointer (node, then edge, then cluster; an edge label is its edge), a click on no part comments on the whole diagram (kind `diagram`), sequence diagrams are addressable (actors, messages, notes, frames), a saved comment paints a ring and a numbered badge from the array order, and every comment re-resolves against each render through the engine's finder (id, then label, then unanchored — reported through `onUnanchoredChange`). The anchor is `DiagramAnchor` from `@plannotator/core/diagram-anchor` (`{ v: 1, family, kind, id | from + to, label, sourceLine }`, document lines), and Plannotator stores it as `Annotation.diagramAnchor`. Runtime slots: `utils/mermaid` (as before) and `utils/graphviz` (new, same shape, `@viz-js/viz` pinned `3.31.0`), each lazy on first use or filled by the host. `DiagramPopout` is the full-size viewer in the `PopoutDialog` chrome. See HANDOFF.md § "Diagram engine (0.41.0)" for every export, the adapter, the sanitizer and the migration notes.
@@ -729,6 +780,12 @@ An agent writes `:::question` (pick one), `:::question-multi` (pick any) or `:::
 
 See HANDOFF.md § "Questions in documents (0.48.0, core 0.25.8)".
 
+**Compact card (optional, `Viewer` `questionCompact` / `QuestionBlock` `compact`; Plannotator passes none).** The prompt and two buttons: one answers with the recommended choice, as Accept recommended does, and one opens the full card.
+
+- It is drawn only for an open question that recommends exactly one choice, with no picture choices, no `Reversible: no`, no `Stakes:` and no note yet; every other question is the full card.
+- Once either button is pressed the full card stays open.
+- Set `accept` (for example `(pick) => <>Go with {pick}</>`) or show the pick through `renderQuestionBelowPrompt`: the compact card hides the choices, so the default "Accept recommended" does not say which choice it takes.
+
 **A host that keeps answers itself (ui 0.49.0, core 0.25.9).** All optional on `Viewer`; Plannotator passes none of them:
 
 - `questionAnswers` (Map or object keyed by the de-duplicated question key): the cards read answers from here instead of from `annotations`.
@@ -776,6 +833,9 @@ See HANDOFF.md § "Decision toggle on any question, and an opener for the host's
 - An `'open'` resolution's `wrap?: (link) => ReactNode`: draws the link inside the host's own hover (its code, say), without the tooltip; the click still calls `open`.
 - `CodeFileView` `lineScroll?: 'vertical'`: a referenced or revealed line is scrolled to up and down only (`scrollCodeLineIntoView`, across Pierre's shadow root), never sliding a long row sideways. Absent: the old scroll, unchanged.
 - `CodeFileView` `commentCard?: 'plain'`: a saved comment's card shows its words as plain text in the sans font (the review app's card: 13 px, soft shadow), with no left bar (a bar reads as a quote), and a sentence-case "Comment · line N" label instead of the uppercase tracked one. Absent: the card is unchanged.
+- `CodeFileView` `lineWidgets?: { line, content, key? }[]` (unreleased): the host's React content in a row under a line, after that line's comment cards, pushing the lines below down (a host's own comment card). Several widgets on one line share its row, in order; give each a `key` when widgets on a line come and go, so a widget's state (an open draft) stays with it. A row's state stays with its line when rows come or go above it. The rows paint above the line numbers, so content placed up and left of its row (as `commentMarkers="bubble"` places its bubble) lands in the gutter beside the line. New content re-renders only the row; Pierre redraws nothing unless a line gains or loses its row, and then no line of code is replaced. Absent: no row.
+- `CodeFileView` `lineDecorations?: { lineStart, lineEnd, bar?, tint? }[]` (unreleased): CSS colours on runs of lines: `bar` is a 2 px bar at the line numbers' right edge (inset 2 px at a run's ends), `tint` is laid over the lines and their numbers. They live in a stylesheet of their own adopted into the file's shadow root (never Pierre's `unsafeCSS`, which would redraw every line), so a change costs a style pass, never a redraw. Where runs overlap the later run wins; a value with `;`, `{`, `}`, `<`, `>`, `\` or `/*` is dropped. Absent: no sheet.
+- `CodeFileView` re-renders without Pierre redrawing: a host that passes a new `onAddAnnotation` on each render no longer hands Pierre new line-click options (unreleased).
 - `CodeFileView` `commentMarkers?: 'bubble'`: each line's saved comments fold behind one bubble in the gutter of their last line (a count for several), closed at first; a click opens them in a row under the line that pushes the code down (an ease-out on the fold's height, none under reduced motion), the bubble again or the card's Hide closes it (focus stays on the bubble; when a line's last comment is deleted, on the next bubble or the file), and choosing a comment (`selectedAnnotationId`) or saving one from the line composer opens its fold. The gutter keeps the bubble's room whenever the file takes comments (`onAddAnnotation`), and on a coarse pointer the bubble takes taps over 44 × 44 px. It adds rules inside the shadow root (`[data-line-annotation] { height: max-content }`: in a fixed-height pane Pierre's grid otherwise gives the row no height and the card covers the next lines). Absent: every comment drawn open under its line, as before.
 
 ### Diff file tree (`components/DiffFileTree`; ui 0.50.0)
@@ -1003,6 +1063,8 @@ npm install @plannotator/ui @plannotator/core
    ```
    Or provide your own fonts and set `--font-sans` / `--font-mono` to match.
    The same policy covers math: KaTeX's stylesheet + fonts are deliberately not in `styles.css` — if you render math, load `katex/dist/katex.min.css` yourself (import, CDN tag, or self-hosted copy; see HANDOFF.md "Math rendering").
+
+   **Using the styles in a host with its own look.** `styles.css` is a whole page's sheet: Tailwind's preflight resets every `button`, heading, list, link and `box-sizing` on the page, `body` takes the UI's font and background, and `ThemeProvider`'s classes on `<html>` set `--background`, `--primary` and the other tokens for the whole page, so a host with its own tokens changes colour. Import `@plannotator/ui/styles.scoped.css` instead and wrap the UI in `<div className="pn-ui">…</div>` (inside `ThemeProvider`). It is the same sheet with all of that kept to `.pn-ui`: the resets, the page rules (they land on `.pn-ui`; the portals below take only their font and colour) and the tokens. Utilities are unchanged and every other rule (print rules too) matches only inside it, so the UI looks exactly as with `styles.css`. The UI's own portals into `<body>` (its Base UI dialogs, tooltips and menus, the selection toolbar, the comment popover, the attach popover and image annotator, the pickers, the table toolbar, the image lightbox, the reference hover card, the code snippet preview) carry `data-pn-portal` and are styled too; your own Base UI portals are left alone. Not marked yet, so unstyled under this sheet: Settings, the announcement dialogs, the permission mode setup, the code file picker, the Vim overlays and the ResizeHandle tip. A part you portal elsewhere needs `pn-ui` on its container. Your own unlayered element rules (say `button { border-radius: 8px }`) beat every layered rule, so they reach into the UI: put them in a cascade layer or keep them off `.pn-ui`. `@keyframes` (`spin`, `pulse`) stay global; a host's same-named ones loaded earlier are replaced. Not yet covered: Mermaid's colours and native diagrams' fonts are read off `<html>`, which holds no UI tokens under this sheet. `ThemeProvider` still sets its classes on `<html>`; the light/dark switch works inside `.pn-ui`.
 4. Import components: `import { Viewer } from "@plannotator/ui/components/Viewer";`
 5. Build with a bundler that compiles TS/TSX (Vite + React 19 + Tailwind v4). The packages ship **source**, so your bundler compiles them — set `moduleResolution: "bundler"`, `allowImportingTsExtensions`, `jsx: "react-jsx"`.
 6. **If you render the Inbox thread parts** (`components/inbox-thread`):
@@ -1020,7 +1082,7 @@ npm install @plannotator/ui @plannotator/core
 - `@plannotator/core` — pure utils + types, zero deps, browser-safe (CI enforces no `node:` imports). Published.
 - `@plannotator/ui` — React components/hooks + theme + `configure()`. Depends on an exact published `@plannotator/core` version. Published.
 - `@plannotator/shared`, `@plannotator/ai` — stay private to the monorepo; `shared` re-exports `core`'s modules via shims so Plannotator's internals are untouched.
-- Currently `@plannotator/ui` 0.71.2 (not yet published) depends exactly on `@plannotator/core` 0.25.41 (not yet published). The newest on npm are ui 0.71.1 on core 0.25.40, published 2026-12-04 from the v0.29.18 tag. ui 0.71.2 also depends exactly on `@plannotator/diagrams` 0.1.0 (on npm). Publish `core` 0.25.41 before `ui` 0.71.2: a ui published first fails to install with ETARGET. `core` is bumped only when something under `packages/core` changes, so `ui` can advance alone. Keep the published core version exact in `packages/ui/package.json`; do not use a `workspace:` protocol there, because a directly published manifest must remain installable outside this monorepo. Bun still links the matching local workspace during development. When both packages change, publish `core` first, then build and publish the UI tarball. `bun run check:sibling-deps @plannotator/ui` (from the repo root; it reads npm) fails while the pinned core isn't on npm. See HANDOFF.md "Publishing & versioning" for the verification command.
+- Currently `@plannotator/ui` 0.71.5 (not yet published) depends exactly on `@plannotator/core` 0.25.44 (not yet published). The newest on npm are ui 0.71.4 on core 0.25.43, published 2026-12-11. ui 0.71.5 also depends exactly on `@plannotator/diagrams` 0.1.0 (on npm). Publish `core` 0.25.44 before `ui` 0.71.5: a ui published first fails to install with ETARGET. `core` is bumped only when something under `packages/core` changes, so `ui` can advance alone. Keep the published core version exact in `packages/ui/package.json`; do not use a `workspace:` protocol there, because a directly published manifest must remain installable outside this monorepo. Bun still links the matching local workspace during development. When both packages change, publish `core` first, then build and publish the UI tarball. `bun run check:sibling-deps @plannotator/ui` (from the repo root; it reads npm) fails while the pinned core isn't on npm. See HANDOFF.md "Publishing & versioning" for the verification command.
 
 ## The one rule
 

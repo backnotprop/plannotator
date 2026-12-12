@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { INBOX_RUN_IN_T3_STOP } from "@plannotator/core/inbox-run-line";
 import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
 import { makeFakeT3Home, type FakeT3Home } from "../../tests/helpers/fake-t3";
+import { NO_BROWSER } from "../../tests/helpers/no-browser";
 import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../tests/helpers/inbox-world";
 
 type Json = Record<string, any>;
@@ -41,6 +42,7 @@ const env = (m: Pick<Machine, "w" | "name">) => ({
   PLANNOTATOR_INBOX_NOTES: "0",
   NO_ANON_PING: "1",
   NO_BROWSER: "1",
+  PLANNOTATOR_BROWSER: NO_BROWSER,
 });
 const base = (m: Machine) => `http://127.0.0.1:${registry(m.w).port}`;
 

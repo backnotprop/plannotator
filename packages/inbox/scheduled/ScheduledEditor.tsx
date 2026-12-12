@@ -90,8 +90,9 @@ export function ScheduledEditor(props: EditorProps) {
   const { id, row, version } = props;
   const isNew = id === 'new';
   // Its computer: a new one's pick (kept with its draft), else the one it lives on. Its agents and folders are that computer's.
+  const [keptAtOpen] = useState(() => (isNew ? readKeptRoutine() : null));
   const [picked, setPicked] = useState<RoutineHome | null>(() => {
-    const kept = isNew ? readKeptRoutine()?.machine : undefined;
+    const kept = keptAtOpen?.machine;
     return (kept && props.homes.find((h) => h.id === kept)) || null;
   });
   const home = (isNew ? picked : null) ?? props.home;
@@ -136,12 +137,21 @@ export function ScheduledEditor(props: EditorProps) {
   // Another computer picked for a new one: a folder is a computer's own, so it starts at that computer's last one (or a
   // new scratch folder), with the agent last started there. After the render, so its create goes to that computer.
   const movedHome = useRef(false);
+  const agentChosen = useRef(keptAtOpen !== null);
   useEffect(() => {
     if (!movedHome.current) return;
     movedHome.current = false;
+    agentChosen.current = false;
     const there = props.defaultsFor(home.id);
     autosave.pick({ folder: there.projectId ? { project_id: there.projectId } : { scratch: true }, ...(there.agent ? { agent: there.agent } : {}) });
   }, [home.id]);
+  // A new routine defaults to an agent that computer can actually start once its live launch block arrives (e.g. a Vibe-only computer).
+  useEffect(() => {
+    if (!isNew || record || agentChosen.current || block?.stale) return;
+    const agents = block?.launch?.agents;
+    if (!agents || agents.length === 0 || agents.some((a) => a.agent === draft.agent)) return;
+    autosave.pick({ agent: agents[0]!.agent, model: undefined, effort: undefined });
+  }, [isNew, record, block, draft.agent]);
 
   const [preview, setPreview] = useState<InboxScheduledPreview | null>(null);
   const asked = useRef(0);
@@ -334,7 +344,17 @@ export function ScheduledEditor(props: EditorProps) {
                 onChange={(event) => autosave.type({ prompt: event.target.value })}
                 onBlur={autosave.flush}
               />
-              <RunsAs block={block} agent={draft.agent} model={draft.model} effort={draft.effort} phone={props.phone} onChange={(next) => autosave.pick({ agent: next.agent, model: next.model, effort: next.effort })} />
+              <RunsAs
+                block={block}
+                agent={draft.agent}
+                model={draft.model}
+                effort={draft.effort}
+                phone={props.phone}
+                onChange={(next) => {
+                  agentChosen.current = true;
+                  autosave.pick({ agent: next.agent, model: next.model, effort: next.effort });
+                }}
+              />
             </div>
           </section>
         </div>

@@ -4,12 +4,15 @@ import { ReviewPanelHeader, reviewPanelBodyProps, type ReviewPanelHeaderModel } 
 import { Avatar } from './Avatar';
 import { OverlayScrollArea, type ScrollMemory } from '@plannotator/ui/components/OverlayScrollArea';
 import { formatRelativeTime } from '@plannotator/ui/utils/aiChatFormat';
+import { Tooltip } from '@plannotator/ui/components/Tooltip';
 
 /**
  * The Commits panel — a pure linear history rail (`git log --first-parent`,
  * newest first) rendered as compact overview cards. It never becomes a file
  * list: clicking a commit opens that commit's own diff (vs its first parent)
- * in the center dock as the all-files view.
+ * in the center dock as the all-files view. Shift-clicking a second commit
+ * picks every commit between the two (both included) and opens them as ONE
+ * diff (`commits:<oldest>..<newest>`); a plain click goes back to one commit.
  *
  * Two labeled groups replace a bare ref divider: "On this branch" (commits not
  * yet reachable from the base) and "In <base>" (shared history) — the split is
@@ -28,7 +31,12 @@ interface CommitsPanelProps {
   error: string | null;
   /** Full sha of the commit whose diff is on screen, if any. */
   activeCommitSha: string | null;
+  /** The run of commits whose combined diff is on screen, if any (both ends
+   * included; `newest` is the higher row). */
+  activeRange?: { oldest: string; newest: string } | null;
   onSelectCommit: (sha: string) => void;
+  /** Shift-click: review every commit between the two picked rows as one diff. */
+  onSelectRange?: (oldest: string, newest: string) => void;
   onShowMore: () => void;
   onRetry: () => void;
   /** The top of the panel, the same header every view draws. */
@@ -37,16 +45,31 @@ interface CommitsPanelProps {
   headLabel?: string;
 }
 
+const RANGE_HINT = 'Shift-click a second commit to review every commit between them as one diff.';
+
+/** Where a selected row sits in the selection: one fill runs down a range, so
+ * only its first row rounds its top and only its last rounds its bottom. */
+type SelectedPart = 'single' | 'first' | 'middle' | 'last';
+
+const SELECTED_SHAPE: Record<SelectedPart, string> = {
+  single: 'rounded-md',
+  first: 'rounded-t-md',
+  middle: '',
+  last: 'rounded-b-md',
+};
+
 const CommitRow: React.FC<{
   commit: CommitListEntry;
-  isActive: boolean;
+  selected: SelectedPart | null;
   headLabel: string;
-  onSelect: () => void;
-}> = ({ commit, isActive, headLabel, onSelect }) => (
+  onSelect: (event: React.MouseEvent) => void;
+}> = ({ commit, selected, headLabel, onSelect }) => (
   <button
     onClick={onSelect}
-    className={`w-full text-left px-2 py-1.5 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/70 ${
-      isActive ? 'bg-[var(--sidebar-fill-strong)]' : 'hover:bg-[var(--sidebar-fill)]'
+    aria-current={selected ? 'true' : undefined}
+    // select-none: a shift-click picks a range and must not also select text.
+    className={`w-full text-left px-2 py-1.5 select-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/70 ${
+      selected ? `bg-[var(--sidebar-fill-strong)] ${SELECTED_SHAPE[selected]}` : 'rounded-md hover:bg-[var(--sidebar-fill)]'
     }`}
     title={`${commit.sha}\n${commit.author} <${commit.authorEmail}>\n${commit.subject}`}
   >
@@ -103,7 +126,9 @@ export const CommitsPanel: React.FC<CommitsPanelProps> = ({
   isLoadingMore,
   error,
   activeCommitSha,
+  activeRange = null,
   onSelectCommit,
+  onSelectRange,
   onShowMore,
   onRetry,
   header,
@@ -113,6 +138,50 @@ export const CommitsPanel: React.FC<CommitsPanelProps> = ({
   // monotone along first parents), so one boundary is exhaustive.
   const boundaryIndex = commits.findIndex((c) => c.isPastBase);
   const showGroups = boundaryIndex !== -1 && !!base;
+
+  // The selected rows, as list indexes (inclusive). A range whose oldest end
+  // is not loaded yet (deeper than "Show more") runs to the end of the list.
+  const selection = React.useMemo((): { top: number; bottom: number } | null => {
+    if (activeRange) {
+      const top = commits.findIndex((c) => c.sha === activeRange.newest);
+      if (top === -1) return null;
+      const bottom = commits.findIndex((c) => c.sha === activeRange.oldest);
+      return { top, bottom: bottom === -1 ? commits.length - 1 : bottom };
+    }
+    const index = commits.findIndex((c) => c.sha === activeCommitSha);
+    return index === -1 ? null : { top: index, bottom: index };
+  }, [commits, activeRange, activeCommitSha]);
+  const selectedPart = (index: number): SelectedPart | null => {
+    if (!selection || index < selection.top || index > selection.bottom) return null;
+    if (selection.top === selection.bottom) return 'single';
+    return index === selection.top ? 'first' : index === selection.bottom ? 'last' : 'middle';
+  };
+
+  // The first commit picked: a shift-click extends the range from here. Kept
+  // only while it is still an end of what is on screen, so a selection made
+  // elsewhere (the HEAD auto-select on entering the view) anchors instead.
+  const anchorRef = React.useRef<string | null>(null);
+  const handleRowClick = (sha: string, event: React.MouseEvent) => {
+    const ends = activeRange ? [activeRange.newest, activeRange.oldest] : activeCommitSha ? [activeCommitSha] : [];
+    const anchor = anchorRef.current && ends.includes(anchorRef.current) ? anchorRef.current : ends[0];
+    const from = event.shiftKey && onSelectRange && anchor ? commits.findIndex((c) => c.sha === anchor) : -1;
+    const to = commits.findIndex((c) => c.sha === sha);
+    if (from === -1 || to === -1 || from === to) {
+      anchorRef.current = sha;
+      onSelectCommit(sha);
+      return;
+    }
+    anchorRef.current = anchor;
+    onSelectRange!(commits[Math.max(from, to)].sha, commits[Math.min(from, to)].sha);
+  };
+  const rangeCount = activeRange && selection && commits[selection.bottom]?.sha === activeRange.oldest
+    ? selection.bottom - selection.top + 1
+    : null;
+  const countLabel = (
+    <span className="text-xs text-muted-foreground tabular-nums" data-commit-count="">
+      {rangeCount ? `${rangeCount} of ` : ''}{commits.length} {commits.length === 1 ? 'commit' : 'commits'}
+    </span>
+  );
 
   return (
     <aside
@@ -124,9 +193,7 @@ export const CommitsPanel: React.FC<CommitsPanelProps> = ({
       {/* The tabs' track is the panel's one line: no second line here. */}
       {commits.length > 0 && (
         <div className="px-4 py-1 flex items-center justify-end flex-shrink-0">
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {commits.length} {commits.length === 1 ? 'commit' : 'commits'}
-          </span>
+          {onSelectRange ? <Tooltip content={RANGE_HINT}>{countLabel}</Tooltip> : countLabel}
         </div>
       )}
 
@@ -163,9 +230,9 @@ export const CommitsPanel: React.FC<CommitsPanelProps> = ({
                   {showGroups && index === boundaryIndex && <BaseBoundary base={base!} />}
                   <CommitRow
                     commit={commit}
-                    isActive={commit.sha === activeCommitSha}
+                    selected={selectedPart(index)}
                     headLabel={headLabel}
-                    onSelect={() => onSelectCommit(commit.sha)}
+                    onSelect={(event) => handleRowClick(commit.sha, event)}
                   />
                 </React.Fragment>
               ))}

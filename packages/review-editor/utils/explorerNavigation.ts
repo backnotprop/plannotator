@@ -12,6 +12,20 @@ export interface NavLocation {
   line?: number;
   /** Going back here also puts this file back in this view (a jump flipped it to Whole file). */
   restoreView?: { path: string; view: 'changes' | 'whole' };
+  /** The open guided review, at the place it was left (a jump to a file outside the review leaves it). */
+  guide?: true;
+}
+
+/** The guided review as a place in the history: going back here shows the guide where it was left. */
+export const GUIDE_NAV_LOCATION: NavLocation = { path: null, guide: true };
+
+/** Focus a frame that is not a control (a pane, the guide's page) for the keys, as the jump history's float does. */
+export function focusAsHome(element: HTMLElement): void {
+  if (!element.hasAttribute('tabindex')) {
+    element.tabIndex = -1;
+    element.addEventListener('blur', () => element.removeAttribute('tabindex'), { once: true });
+  }
+  element.focus({ preventScroll: true });
 }
 
 export interface NavHistory {
@@ -24,7 +38,7 @@ export const MAX_NAV_HISTORY = 50;
 
 export function sameNavLocation(a: NavLocation | null | undefined, b: NavLocation | null | undefined): boolean {
   if (!a || !b) return false;
-  return a.path === b.path && (a.line ?? null) === (b.line ?? null) && !b.restoreView;
+  return a.path === b.path && (a.line ?? null) === (b.line ?? null) && !!a.guide === !!b.guide && !b.restoreView;
 }
 
 /** A jump from `from`: it becomes the newest Back entry; Forward is dropped. */
@@ -117,8 +131,9 @@ export interface JumpCrumb {
   via: JumpVia;
 }
 
-/** "buildFileTree.ts:11", "All changes". */
+/** "buildFileTree.ts:11", "All changes", "Guide". */
 export function navLocationLabel(location: NavLocation): string {
+  if (location.guide) return 'Guide';
   if (location.path == null) return 'All changes';
   const name = location.path.slice(location.path.lastIndexOf('/') + 1);
   return location.line ? `${name}:${location.line}` : name;

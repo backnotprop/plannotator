@@ -4,7 +4,8 @@
  * tools of its own beyond the builder's MCP server: every listed agent reads,
  * searches and runs commands with its own tools, so `fs/*` and `terminal/*`
  * are not advertised. An agent that calls `fs/read_text_file` anyway is
- * served (reading never needs to fail); write and terminal methods, which
+ * served (reading never needs to fail), inside `readRoot` only when the host
+ * sets one (a code review: its folder); write and terminal methods, which
  * were not advertised, answer "method not found". It advertises terminal
  * sign-in (`auth.terminal`), so the agent lists its own login commands for
  * the "Sign in" button. Permission requests go to
@@ -22,8 +23,8 @@
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, sep } from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
   ClientSideConnection,
@@ -104,6 +105,11 @@ export interface AcpStartOptions {
    * SIGKILL after a grace period.
    */
   signal?: AbortSignal;
+  /**
+   * Serve `fs/read_text_file` only for files inside this folder (symlinks
+   * resolved); a read outside it is refused. Default: any file (Guides).
+   */
+  readRoot?: string;
 }
 
 /** `start` gave up: the agent did not answer `initialize` in time, or the caller stopped it. */
@@ -207,13 +213,35 @@ function notOffered(method: string): never {
   throw RequestError.methodNotFound(`${method} (not offered by this client: the agent's own tools do this)`);
 }
 
-/** `fs/read_text_file`: the file's text, from `line` (1-based) for `limit` lines when given. */
-export async function readTextFileForAgent(params: { path: string; line?: number | null; limit?: number | null }): Promise<{ content: string }> {
+/**
+ * `target`'s real path when it lies inside `root` once every symlink is resolved on both sides (`root` itself
+ * only with `allowRoot`), else null: outside, missing or unreadable. The check `fs/read_text_file` makes, and the
+ * one a review applies to the paths an agent's permission requests name (packages/server/acp-review.ts).
+ */
+export async function realPathInside(root: string, target: string, allowRoot = false): Promise<string | null> {
+  const [realRoot, real] = await Promise.all([realpath(root).catch(() => null), realpath(target).catch(() => null)]);
+  if (realRoot === null || real === null) return null;
+  const rel = relative(realRoot, real);
+  if (rel === "") return allowRoot ? real : null;
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) ? null : real;
+}
+
+/**
+ * `fs/read_text_file`: the file's text, from `line` (1-based) for `limit` lines when given. With `root`, only a file
+ * inside that folder once every symlink is resolved (on both sides); anything else is refused and not read.
+ */
+export async function readTextFileForAgent(params: { path: string; line?: number | null; limit?: number | null }, root?: string): Promise<{ content: string }> {
   if (!isAbsolute(params.path)) throw RequestError.invalidParams(undefined, "path must be absolute");
-  const info = await stat(params.path);
+  let file = params.path;
+  if (root !== undefined) {
+    const real = await realPathInside(root, params.path);
+    if (real === null) throw RequestError.invalidParams(undefined, `${params.path} is outside the folder this client reads from`);
+    file = real;
+  }
+  const info = await stat(file);
   if (!info.isFile()) throw RequestError.invalidParams(undefined, `${params.path} is not a file`);
   if (info.size > MAX_CLIENT_READ_BYTES) throw RequestError.invalidParams(undefined, `${params.path} is ${info.size} bytes; the client reads files up to ${MAX_CLIENT_READ_BYTES} bytes`);
-  const text = await readFile(params.path, "utf8");
+  const text = await readFile(file, "utf8");
   if (params.line == null && params.limit == null) return { content: text };
   const lines = text.split("\n");
   const start = Math.max(0, (params.line ?? 1) - 1);
@@ -263,7 +291,7 @@ export class AcpClient {
   private startHint: string | undefined;
   initializeResult: InitializeResponse | null = null;
 
-  private constructor(child: ChildProcess, private readonly handlers: AcpClientHandlers, startHint?: string) {
+  private constructor(child: ChildProcess, private readonly handlers: AcpClientHandlers, startHint?: string, readRoot?: string) {
     this.child = child;
     this.startHint = startHint;
     const input = Writable.toWeb(child.stdin!) as WritableStream<Uint8Array>;
@@ -291,7 +319,7 @@ export class AcpClient {
       // Reading is served even though it is not advertised. Writing and terminals
       // were not advertised; left out, the SDK would answer `fs/write_text_file`
       // with an empty success that wrote nothing, so they say so instead.
-      readTextFile: (params) => readTextFileForAgent(params),
+      readTextFile: (params) => readTextFileForAgent(params, readRoot),
       writeTextFile: async () => notOffered("fs/write_text_file"),
       createTerminal: async () => notOffered("terminal/create"),
       terminalOutput: async () => notOffered("terminal/output"),
@@ -354,7 +382,7 @@ export class AcpClient {
       child.once("spawn", () => resolve(null));
     });
     if (startError) throw new Error(`Could not start ${launch.command}: ${startError.message}`);
-    const client = new AcpClient(child, handlers, launch.startHint);
+    const client = new AcpClient(child, handlers, launch.startHint, options.readRoot);
     // An agent that hangs in `initialize` (a self-update, a sign-in waiting on a prompt) can still be stopped:
     // by a time limit, or by the caller's signal.
     const { signal, initializeTimeoutMs } = options;

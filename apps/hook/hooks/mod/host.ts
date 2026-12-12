@@ -80,6 +80,8 @@ export interface Host {
   readFile(path: string): Promise<string>
   writeFile(path: string, text: string): Promise<void>
   exists(path: string): Promise<boolean>
+  /** The physical path of the folder at `path` (`folderRealPath`), or null when no folder is there. Rejects when the engine would not look. */
+  folderRealPath(path: string): Promise<string | null>
   /** Size in bytes, or null when the path is not a regular file. */
   fileSize(path: string): Promise<number | null>
   storeGet(key: string): Promise<unknown>

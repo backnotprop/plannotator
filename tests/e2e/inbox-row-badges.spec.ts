@@ -431,7 +431,7 @@ test('beside an open thread: the agents\' tiles, the project and the time on lin
   expect(clearance).toBeGreaterThanOrEqual(0);
   expect(await narrow.evaluate((r) => r.getBoundingClientRect().height)).toBe(before);
   await page.mouse.move(5, 5);
-  const rows = await page.evaluate(`[...document.querySelectorAll('.ib-nrow')].map((r) => ({ id: r.dataset.threadId, top: (${topLines.toString()})(r), l3: (${lineThree.toString()})(r.querySelector('.ib-l3')) }))`) as { id: string; top: ReturnType<typeof topLines>; l3: ReturnType<typeof lineThree> }[];
+  const rows = await page.evaluate(`[...document.querySelectorAll('.ib-nrow')].map((r) => ({ id: r.dataset.threadId, top: (${topLines.toString()})(r), l3: (${lineThree.toString()})(r.querySelector(':scope > .ib-l3') ?? r.querySelector(':scope > .ib-l2 > .ib-lend')) }))`) as { id: string; top: ReturnType<typeof topLines>; l3: ReturnType<typeof lineThree> }[];
   expect(rows.length).toBeGreaterThanOrEqual(5);
   for (const r of rows) {
     expectLineThree(r.l3, r.id);
@@ -452,6 +452,8 @@ test('beside an open thread: the agents\' tiles, the project and the time on lin
   await page.mouse.move(5, 5);
   // No name, nothing to count: the subject is the title, and there is no line 3.
   expect(rows.find((r) => r.id === world.news)!.l3.order).toEqual([]);
+  // No name and no preview, one question: two lines, ?1 at the end of the title's line (no line 3).
+  expect(rows.find((r) => r.id === world.lone)!.l3.order).toEqual(['count']);
   // Two agents: two 20 px tiles before the project, the second over the first by 5 px, one name for both.
   const pair = await page.locator(`.ib-nrow[data-thread-id="${world.pair}"] .ib-l1 .ib-atiles > .ib-atile`).evaluateAll((marks) => marks.map((m) => m.getBoundingClientRect().toJSON() as DOMRect));
   expect(pair.length).toBe(2);
@@ -505,6 +507,48 @@ test('beside an open thread: the agents\' tiles, the project and the time on lin
   await expect(page.locator('section.ib-pane')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page).not.toHaveURL(new RegExp(`thread=${world.stopped}`));
+});
+
+// The owner, 2026-12-05: a row showing just its title "needs to fit on two lines", never a third line for its counts,
+// and the list not "weird and staggered". Its off-screen estimate is its height, so scrolling never jumps.
+test('beside an open thread with Grey line "None": every row two lines and one height, the marks at the end of the title\'s line, the estimate its height', async () => {
+  const { page } = world;
+  const health = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const rows = async (look: string[]) => {
+    const res = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: look, serverSession: health.serverSession }) });
+    expect(res.ok, `settings: ${res.status}`).toBe(true);
+  };
+  try {
+    await rows(['smallNames', 'hidePreview']);
+    await page.goto('about:blank');
+    await page.goto(`${world.url}#thread=${world.stopped}`);
+    await expect.poll(() => page.evaluate(`document.querySelectorAll('.ib-lbody .ib-nrow').length > 4 && document.querySelectorAll('.ib-lbody .ib-nrow .ib-pv').length === 0`)).toBe(true);
+    // The rows skip paint until laid out (content-visibility): give the browser a frame or two.
+    await page.waitForTimeout(600);
+    const drawn = (await page.evaluate(`[...document.querySelectorAll('.ib-lbody .ib-rw:has(> .ib-nrow)')].filter((rw) => rw.getBoundingClientRect().height > 0).map((rw) => {
+      const r = rw.querySelector(':scope > .ib-nrow');
+      const title = r.querySelector(':scope > .ib-l2 > .ib-title');
+      const count = r.querySelector('.ib-qn');
+      const box = (el) => (el ? el.getBoundingClientRect().toJSON() : null);
+      return { id: r.dataset.threadId, height: rw.getBoundingClientRect().height, estimate: parseFloat(getComputedStyle(rw).containIntrinsicHeight.replace('auto', '')), line3: !!r.querySelector(':scope > .ib-l3'), title: box(title), titleLines: title ? Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight)) : 0, count: box(count), countLine: count ? count.closest('.ib-lend, .ib-l1, .ib-l2, .ib-l3')?.className.split(' ')[0] : null };
+    })`)) as { id: string; height: number; estimate: number; line3: boolean; title: DOMRect | null; titleLines: number; count: DOMRect | null; countLine: string | null }[];
+    expect(drawn.length).toBeGreaterThanOrEqual(5);
+    expect(new Set(drawn.map((r) => Math.round(r.height * 10) / 10)).size, `one height: ${JSON.stringify(drawn.map((r) => [r.id, r.height]))}`).toBe(1);
+    for (const r of drawn) {
+      expect(r.line3, `row ${r.id}: a line 3`).toBe(false);
+      expect(r.titleLines, `row ${r.id}: the title on one line`).toBe(1);
+      expect(Math.abs(r.estimate - r.height), `row ${r.id}: the estimate ${r.estimate} for a ${r.height} px row`).toBeLessThanOrEqual(1);
+      if (!r.count) continue;
+      // ?N ends the title's line: right of the title, level with it.
+      expect(r.countLine, `row ${r.id}`).toBe('ib-lend');
+      expect(r.count.left, `row ${r.id}: the count right of the title`).toBeGreaterThanOrEqual(r.title!.right - 0.5);
+      const mid = (r.count.top + r.count.bottom) / 2;
+      expect(mid >= r.title!.top - 2 && mid <= r.title!.bottom + 2, `row ${r.id}: the count on the title's line`).toBe(true);
+    }
+    expect(drawn.some((r) => r.count), 'a row with a count').toBe(true);
+  } finally {
+    await rows(['smallNames']);
+  }
 });
 
 test('an iPhone (WebKit): the marks only, no card; three lines, the agents\' tiles and the project, the title, then the preview and ?N', async () => {
@@ -813,7 +857,8 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
     }
     for (const [id, short, full] of expected) {
       await expect(page.locator(`.ib-nrow[data-thread-id="${id}"]`)).toHaveAccessibleName(named(full));
-      const line = await page.locator(`.ib-nrow[data-thread-id="${id}"] .ib-l3`).evaluate((l) => {
+      // A row with no preview (news) has no line 3: its words end the title's line.
+      const line = await page.locator(`.ib-nrow[data-thread-id="${id}"] :is(.ib-l3, .ib-l2 > .ib-lend)`).evaluate((l) => {
         const words = l.querySelector(':scope > .ib-c')!;
         // The preview: a named thread's subject (an unnamed one's subject is its title, on line 2, whole).
         const subject = l.querySelector<HTMLElement>(':scope > .ib-pv');

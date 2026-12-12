@@ -20,7 +20,7 @@ import { drawStepsFit, fitFootRow, laidOutChildren } from '../footFit';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { presenceClass, stepsAsOf, stepsButtonList, stepsButtonMark, stepsCount, stepsName, stepsWaitingNameTail, type StepsAnsweredSince } from './model';
-import { StepGlyph, StepsPie } from './StepsMarks';
+import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsLists, type StepsFolds } from './StepsList';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 

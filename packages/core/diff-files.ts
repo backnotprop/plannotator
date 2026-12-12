@@ -7,7 +7,7 @@
  * Browser-safe and dependency-free.
  */
 
-import { parseDiffFilePathLines, parseDiffGitHeader, parseDiffMetadataPathLines } from "./diff-paths";
+import { hasPatchLine, parseDiffFilePathLines, parseDiffGitHeader, parseDiffMetadataPathLines, patchHeaderLines, splitPatchFiles } from "./diff-paths";
 
 /**
  * Change type derived from the diff's metadata lines. 'modified' is the
@@ -29,7 +29,7 @@ export interface DiffFile {
 /** ANSI CSI sequences (SGR color/bold `\x1b[1;31m`, the bare reset `\x1b[m`, …). */
 const ANSI_CSI = /\x1b\[[0-9;:?]*[A-Za-z]/g;
 /** A file header line that a terminal color code was wrapped around. */
-const COLORED_DIFF_HEADER = /^(?:\x1b\[[0-9;:?]*[A-Za-z])+diff --git /m;
+const COLORED_DIFF_HEADER = /(?:^|\n)(?:\x1b\[[0-9;:?]*[A-Za-z])+diff --git /;
 
 /**
  * True when the patch's own headers carry ANSI color codes, the shape a VCS
@@ -39,7 +39,7 @@ const COLORED_DIFF_HEADER = /^(?:\x1b\[[0-9;:?]*[A-Za-z])+diff --git /m;
  * content sit after a `+`/`-`/space prefix, never at the start of a header.
  */
 export function isColorizedPatch(rawPatch: string): boolean {
-  return rawPatch.includes("\x1b[") && !/^diff --git /m.test(rawPatch) && COLORED_DIFF_HEADER.test(rawPatch);
+  return rawPatch.includes("\x1b[") && !hasPatchLine(rawPatch, "diff --git ") && COLORED_DIFF_HEADER.test(rawPatch);
 }
 
 /**
@@ -53,18 +53,13 @@ export function stripPatchColor(rawPatch: string): string {
 
 /**
  * One chunk per file: a file starts at a `diff --git ` that opens the patch or
- * follows a `\n`. Not a multiline `^`, which also matches after a lone `\r`,
- * U+2028 or U+2029: content holding one of those before `diff --git a/x b/y`
- * would split off a phantom file and cut the real one short. Lines are `\n`
- * lines everywhere else here, so a CRLF patch splits exactly as before.
+ * follows a `\n` (`splitPatchFiles`). Not a multiline `^`, which also matches
+ * after a lone `\r`, U+2028 or U+2029: content holding one of those before
+ * `diff --git a/x b/y` would split off a phantom file and cut the real one
+ * short.
  */
 function splitDiffChunks(rawPatch: string): string[] {
-  const header = "diff --git ";
-  const starts: number[] = rawPatch.startsWith(header) ? [0] : [];
-  for (let at = rawPatch.indexOf(`\n${header}`); at !== -1; at = rawPatch.indexOf(`\n${header}`, at + 1)) {
-    starts.push(at + 1);
-  }
-  return starts.map((start, index) => rawPatch.slice(start, starts[index + 1] ?? rawPatch.length));
+  return splitPatchFiles(rawPatch).files;
 }
 
 /**
@@ -83,6 +78,8 @@ function deriveStatus(lines: string[], oldPath: string, newPath: string): DiffFi
   return oldPath !== newPath ? "renamed" : "modified";
 }
 
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
 /**
  * A patch's added and removed lines, counted only inside its hunks: before a
  * file's first `@@` the `---`/`+++` lines are its headers, and inside a hunk
@@ -97,15 +94,32 @@ export function countPatchChanges(patch: string): { additions: number; deletions
 function countPatchLines(lines: readonly string[]): { additions: number; deletions: number } {
   let additions = 0;
   let deletions = 0;
-  let inHunk = false;
+  let oldLeft = 0;
+  let newLeft = 0;
+  let combined = false;
   for (const line of lines) {
-    // A new file's headers follow its `diff` line; no hunk line starts with `diff`.
-    if (line.startsWith("diff ")) inHunk = false;
-    // `@@ ` heads a hunk, `@@@ ` a combined diff's; no hunk line starts with `@`.
-    else if (line.startsWith("@@")) inHunk = true;
-    else if (!inHunk) continue;
-    else if (line.startsWith("+")) additions += 1;
-    else if (line.startsWith("-")) deletions += 1;
+    if (line.startsWith("diff ")) {
+      oldLeft = newLeft = 0;
+      combined = false;
+    } else if (line.startsWith("@@")) {
+      const header = HUNK_HEADER.exec(line);
+      oldLeft = header ? Number(header[2] ?? "1") : 0;
+      newLeft = header ? Number(header[4] ?? "1") : 0;
+      combined = line.startsWith("@@@");
+    } else if (combined) {
+      if (line.startsWith("+")) additions += 1;
+      if (line.startsWith("-")) deletions += 1;
+    } else if (newLeft > 0 && line.startsWith("+")) {
+      additions += 1;
+      newLeft -= 1;
+    } else if (oldLeft > 0 && line.startsWith("-")) {
+      deletions += 1;
+      oldLeft -= 1;
+    } else if (oldLeft > 0 && newLeft > 0 && (line.startsWith(" ") || line === "" || line === "\r")) {
+      // Git may omit the prefix on an empty context line.
+      oldLeft -= 1;
+      newLeft -= 1;
+    }
   }
   return { additions, deletions };
 }
@@ -146,9 +160,14 @@ export interface PatchBlobIds {
   newId: string;
 }
 
-/** A file's `index` blob ids; null when there is no such line (GitLab's rebuilt patches) or a side does not exist (all zeros). */
+/**
+ * A file's `index` blob ids; null when there is no such line (GitLab's and
+ * GitHub's rebuilt patches) or a side does not exist (all zeros). Read from
+ * the file's header lines only, so a changed line holding a lone CR, U+2028 or
+ * U+2029 before `index <id>..<id>` cannot name the blobs the file is read from.
+ */
 export function patchBlobIds(patch: string): PatchBlobIds | null {
-  const ids = /^index ([0-9a-f]{7,64})\.\.([0-9a-f]{7,64})/m.exec(patch);
+  const ids = patchHeaderLines(patch).map((line) => /^index ([0-9a-f]{7,64})\.\.([0-9a-f]{7,64})/.exec(line)).find((match) => match !== null) ?? null;
   if (!ids || /^0+$/.test(ids[1]!) || /^0+$/.test(ids[2]!)) return null;
   return { oldId: ids[1]!, newId: ids[2]! };
 }
@@ -171,8 +190,6 @@ export interface DiffHunk {
   newEnd: number;
   lines: DiffHunkLine[];
 }
-
-const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
 /**
  * The hunks of one file's patch (a `DiffFile.patch`), in order, with every
@@ -229,11 +246,11 @@ function readHunk(header: RegExpExecArray, rows: readonly string[], from: number
   for (; oldLeft > 0 || newLeft > 0; i += 1) {
     const row = rows[i];
     if (row === undefined) return null;
-    const text = row.slice(1);
     if (row.startsWith("\\")) continue;
-    // Git's diff.suppressBlankEmpty omits the space on an empty context
-    // row. The final split sentinel is not a row in the patch.
-    const contextRow = row.startsWith(" ") || (row === "" && i < rows.length - 1);
+    // A bare blank context row keeps its CR as text, like its sibling rows.
+    const bare = isBareBlankRow(rows, i);
+    const text = bare ? row : row.slice(1);
+    const contextRow = row.startsWith(" ") || bare;
     if (contextRow && oldLeft > 0 && newLeft > 0) {
       hunk.lines.push({ kind: "context", oldLine: oldLine++, newLine: newLine++, text });
       oldLeft -= 1;
@@ -250,6 +267,68 @@ function readHunk(header: RegExpExecArray, rows: readonly string[], from: number
   }
   while (rows[i]?.startsWith("\\")) i += 1;
   return { hunk, next: i };
+}
+
+/**
+ * True for an empty context row written without its leading space: Git's
+ * diff.suppressBlankEmpty drops it, and so do editors that trim trailing
+ * whitespace from a saved patch. In a CRLF patch that row is "\r". The final
+ * split row is not a row in the patch.
+ */
+function isBareBlankRow(rows: readonly string[], i: number): boolean {
+  const row = rows[i];
+  return (row === "" || row === "\r") && i < rows.length - 1;
+}
+
+/**
+ * The patch with a space put back in front of each bare blank context row
+ * inside a hunk, for the diff renderer only: its parser skips a row that does
+ * not start with ` `, `+`, `-` or `\`, so the hunk comes up a row short on
+ * both sides and every later line number is one off. Only rows a hunk header
+ * still counts are touched, so rows outside hunks and the final split row stay
+ * as they are. When a hunk's rows stop fitting its header, the bare rows before
+ * that point keep their new space and the rest of that hunk is left as it is.
+ * A patch with no bare row comes back as the same string; nothing else changes
+ * a byte.
+ */
+export function withBlankContextPrefixes(patch: string): string {
+  const rows = patch.split("\n");
+  let oldLeft = 0;
+  let newLeft = 0;
+  let changed = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (oldLeft > 0 || newLeft > 0) {
+      if (row.startsWith("\\")) continue;
+      const bare = isBareBlankRow(rows, i);
+      if ((row.startsWith(" ") || bare) && oldLeft > 0 && newLeft > 0) {
+        if (bare) {
+          rows[i] = ` ${row}`;
+          changed = true;
+        }
+        oldLeft -= 1;
+        newLeft -= 1;
+        continue;
+      }
+      if (row.startsWith("-") && oldLeft > 0) {
+        oldLeft -= 1;
+        continue;
+      }
+      if (row.startsWith("+") && newLeft > 0) {
+        newLeft -= 1;
+        continue;
+      }
+      // The rows do not fit the header: leave the rest of this hunk alone.
+      oldLeft = 0;
+      newLeft = 0;
+    }
+    const header = HUNK_HEADER.exec(row);
+    if (header) {
+      oldLeft = Number(header[2] ?? "1");
+      newLeft = Number(header[4] ?? "1");
+    }
+  }
+  return changed ? rows.join("\n") : patch;
 }
 
 /** Return true only when the complete source range is represented by one diff hunk. */

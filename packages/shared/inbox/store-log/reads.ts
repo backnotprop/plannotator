@@ -81,6 +81,7 @@ export function everyRead(store: InboxStore, options: EveryReadOptions): Record<
           attachments: store.threadAttachments(id),
           pendingAnnotations: store.pendingAnnotations(id),
           earlierAnnotations: store.earlierAnnotations(id),
+          sentMessageAnnotations: store.sentMessageAnnotations(id),
           replyDraft: store.replyDraft(id),
           decisionExport: store.decisionExportInput(id),
         },

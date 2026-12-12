@@ -7,7 +7,7 @@
  * The rule, the same on the server and in the window: a session is out of the thread while its latest removal stands,
  * and a removal stands until the person writes to that session again after it. Writing to it is a message of the
  * person's after the removal that goes to it: addressed to it (`to`, a hand-off included), a reply to one of its
- * messages (Reply on its message, an answer to its question), or a tag (`@`, "Tag another agent", a tick in the list).
+ * messages (Reply on its message, an answer to its question), or a tag (`@`, "Add an agent", a tick in the list).
  * The Inbox's own notes (a Mark read's set-aside note, a 👍's note, Tidy) are not the person writing, and the removed
  * agent's own posts never bring it back. The past stays: its messages, and what was sent to it before, are unchanged.
  */

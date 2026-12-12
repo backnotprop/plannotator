@@ -84,6 +84,13 @@ describe("inboxRunOf", () => {
     expect(inboxRunOf(evidence({ now: later, seenLive: true, host: "absent", stoppedByPersonAt: later - 10 }))).toMatchObject({ state: "stopped", stopped_by_person: true });
   });
 
+  test.each<{ stop: "the person's" | "a coordinator's" | "none" }>([{ stop: "the person's" }, { stop: "a coordinator's" }, { stop: "none" }])("held after a restart with $stop Stop: the person's Stop wins the line, otherwise it may still run", ({ stop }) => {
+    const later = T0 + INBOX_RUN_START_GRACE_MS + 1;
+    const run = inboxRunOf(evidence({ now: later, seenLive: true, host: "absent", heldAfterBoot: true, stoppedByPersonAt: stop === "the person's" ? later - 10 : null }));
+    expect(run).toMatchObject(stop === "the person's" ? { state: "stopped", stopped_by_person: true } : { state: "stopped", stopped_by_person: false, held: "may_run" });
+    if (stop === "the person's") expect(run?.held).toBeUndefined();
+  });
+
   test("a start that never connected is failed with the plugin hint, while the host still runs it", () => {
     const run = inboxRunOf(evidence({ now: T0 + INBOX_RUN_START_GRACE_MS + 1, host: { status: "idle", state: "running", waitingFor: null } }));
     expect(run?.state).toBe("failed");

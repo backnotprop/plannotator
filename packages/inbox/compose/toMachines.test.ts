@@ -62,9 +62,9 @@ function atlas(over: Partial<ToMachine> = {}): ToMachine {
   };
 }
 
-const browse = (machines: ToMachine[], chosen = HERE, expanded: string[] = []) => toItems({ machines, chosen, query: '', expanded: new Set(expanded), current: null });
-const typed = (machines: ToMachine[], query: string) => toItems({ machines, chosen: HERE, query, expanded: new Set(), current: null });
-/** The list as words: captions, "agent label", "+ agent in project", "agent: Not on …", "N more running". */
+const browse = (machines: ToMachine[], chosen = HERE) => toItems({ machines, chosen, query: '', current: null });
+const typed = (machines: ToMachine[], query: string) => toItems({ machines, chosen: HERE, query, current: null });
+/** The list as words: captions, "agent label", "+ agent in project", "agent: Not on …". */
 function read(items: ToItem[]): string[] {
   return items.map((item) => {
     if (item.type === 'cap') return `[${item.words}]`;
@@ -72,7 +72,6 @@ function read(items: ToItem[]): string[] {
     if (item.type === 'session') return `${item.row.target.host} ${item.row.target.label}`;
     if (item.type === 'start') return `+ ${item.start.name} in ${item.start.project.name}`;
     if (item.type === 'missing') return `${item.name}: Not on ${item.machine.name}`;
-    if (item.type === 'more') return `${item.count} more running`;
     return `! ${item.words}`;
   });
 }
@@ -81,7 +80,7 @@ describe('browsing: one machine at a time', () => {
   test('one machine: Running, then Start new with each agent in the default project; no machine names anywhere', () => {
     expect(read(browse([lumen()]))).toEqual(['[Running]', 'claude-code Colour tokens', 'codex Docs pass', '[Start new]', '+ Claude Code in lantern-web', '+ Codex in lantern-web', '+ Pi in lantern-web']);
     // The project the person is looking at is where a new agent starts.
-    const there = toItems({ machines: [lumen()], chosen: HERE, query: '', expanded: new Set(), current: { id: 'prj_ha', root: null } });
+    const there = toItems({ machines: [lumen()], chosen: HERE, query: '', current: { id: 'prj_ha', root: null } });
     expect(read(there).filter((w) => w.startsWith('+'))).toEqual(['+ Claude Code in harbor-api', '+ Codex in harbor-api', '+ Pi in harbor-api']);
   });
 
@@ -107,16 +106,17 @@ describe('browsing: one machine at a time', () => {
     expect(machineSub(atlas({ asleep: true }))).toMatch(/^asleep since \d{1,2}:\d{2} [AP]M$/);
   });
 
-  test('more than four running: four, then "N more running", which opens the rest; Start new stays in reach', () => {
-    const many = Array.from({ length: 7 }, (_, i) => session('claude-code', `Task ${i + 1}`));
+  test('twelve running: every one listed straight away, none folded under "N more running", then Start new', () => {
+    // The owner, 2026-12-08: "half the time I am clicking more to see more". The list scrolls instead.
+    const many = Array.from({ length: 12 }, (_, i) => session('claude-code', `Task ${i + 1}`));
     const busy = lumen({ groups: groupsOf({ id: 'prj_lw', name: 'lantern-web', root: '/Users/me/lantern-web', sessions: many }) });
-    const shut = read(browse([busy, atlas()]));
-    expect(shut.filter((w) => w.startsWith('claude-code Task'))).toHaveLength(4);
-    expect(shut).toContain('3 more running');
-    expect(shut.indexOf('[Start new]')).toBe(6);
-    const open = read(browse([busy, atlas()], HERE, [HERE]));
-    expect(open.filter((w) => w.startsWith('claude-code Task'))).toHaveLength(7);
-    expect(open).not.toContain('3 more running');
+    const items = browse([busy, atlas()]);
+    const words = read(items);
+    expect(words.filter((w) => w.startsWith('claude-code Task'))).toHaveLength(12);
+    expect(words.indexOf('[Start new]')).toBe(13);
+    // Every running row can be reached with ↓ ↑; nothing else sits between them.
+    expect(items.filter(pickable).filter((i) => i.type === 'session')).toHaveLength(12);
+    expect(new Set(items.map((i) => i.type))).toEqual(new Set(['cap', 'session', 'start']));
   });
 
   test('nothing running there: says so, then its starts', () => {

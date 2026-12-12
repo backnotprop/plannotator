@@ -108,12 +108,24 @@ describe("local review comments", () => {
     expect(read).toEqual({ status: 200, body: { comments: [comment("c1", "One.")], rev: wrote.body.rev } });
     expect(route({ project: "prj_harbor", changes: "uncommitted", comments: [] }, true).status).toBe(400);
     expect(route({ project: "prj_harbor", changes: "uncommitted", rev: 0, comments: [] }, true)).toMatchObject({ status: 409, body: { code: "local_review_stale" } });
-    expect(route({ project: "prj_harbor", changes: "last", branch: "main" }).status).toBe(400);
-    expect(route({ project: "prj_harbor", changes: "last", branch: "main", rev: 0, comments: [] }, true).status).toBe(400);
+    expect(route({ project: "prj_harbor", changes: "uncommitted", branch: "main" }).status).toBe(400);
+    expect(route({ project: "prj_harbor", changes: "uncommitted", branch: "main", rev: 0, comments: [] }, true).status).toBe(400);
     expect(route({ project: "prj_other", changes: "uncommitted" }).status).toBe(400);
     expect(route({ project: "prj_harbor", changes: "branch", branch: "--output=/tmp/x" }).status).toBe(400);
     expect(route({ project: "prj_harbor", changes: "uncommitted", rev: wrote.body.rev, comments: [{ text: "no id" }] }, true).status).toBe(400);
     expect(texts(store.read(localReviewKey("prj_harbor", "uncommitted", null)))).toEqual(["One."]);
+  });
+
+  test("a base naming the project's default branch keys as the work on the default base: a hand-made `&base=main` reads the same comments", () => {
+    const store = createInboxLocalReviews(dataDir());
+    const route = (asked: Record<string, unknown>, write = false) => localReviewCommentsRoute(store, asked, write, () => true, () => true, "main") as { status: number; body: { comments: Record<string, unknown>[] } };
+    const wrote = route({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", rev: 0, comments: [comment("c1", "On the default base.")] }, true);
+    expect(wrote.status).toBe(200);
+    expect(texts(route({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", base: "main" }).body)).toEqual(["On the default base."]);
+    // Another base is still its own work.
+    expect(texts(route({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", base: "release/0.9" }).body)).toEqual([]);
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths", null, "main", "main")?.base).toBeNull();
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths", null, "release/0.9", "main")?.base).toBe("release/0.9");
   });
 
   test("the device door never reaches the route, for a phone or a linked computer", () => {
@@ -147,10 +159,27 @@ describe("local review comments", () => {
   });
 
   test("what a request may name and write", () => {
-    expect(localReviewWorkOf("prj_harbor", "uncommitted", null)).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null });
-    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths")).toEqual({ project: "prj_harbor", changes: "branch", branch: "charlie/berths" });
+    expect(localReviewWorkOf("prj_harbor", "uncommitted", null)).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null, folder: null, base: null });
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths")).toEqual({ project: "prj_harbor", changes: "branch", branch: "charlie/berths", folder: null, base: null });
     expect(localReviewWorkOf("prj_harbor", "branch", null)).toBeNull();
-    expect(localReviewWorkOf("prj_harbor", "last", "main")).toBeNull();
+    // New review's Branch row: a branch's last commit by ref; a worktree's own changes by its folder; a base picked.
+    expect(localReviewWorkOf("prj_harbor", "last", "feat/tide-alerts")).toEqual({ project: "prj_harbor", changes: "last", branch: "feat/tide-alerts", folder: null, base: null });
+    expect(localReviewWorkOf("prj_harbor", "uncommitted", null, "/work/harbor-release-notes")).toEqual({ project: "prj_harbor", changes: "uncommitted", branch: null, folder: "/work/harbor-release-notes", base: null });
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths", null, "release/0.9")?.base).toBe("release/0.9");
+    expect(localReviewWorkOf("prj_harbor", "last", "charlie/berths", null, "release/0.9")).toBeNull();
+    expect(localReviewWorkOf("prj_harbor", "branch", "charlie/berths", null, 42)).toBeNull();
+    expect(localReviewWorkOf("prj_harbor", "branch", null, "/work/harbor-detached")?.folder).toBe("/work/harbor-detached");
+    for (const [changes, branch, folder] of [
+      ["uncommitted", "main", null],
+      ["branch", "main", "/work/harbor-release-notes"],
+      ["uncommitted", null, "relative/harbor"],
+      ["uncommitted", null, "/work/../etc"],
+      ["uncommitted", null, "/work/./harbor"],
+      ["uncommitted", null, "/work/har\0bor"],
+      ["uncommitted", null, 42],
+    ] as const) {
+      expect([changes, branch, folder, localReviewWorkOf("prj_harbor", changes, branch, folder)]).toEqual([changes, branch, folder, null]);
+    }
     expect(localReviewWorkOf("prj_harbor", "staged", null)).toBeNull();
     expect(localReviewWorkOf("", "uncommitted", null)).toBeNull();
     expect(() => localReviewCommentsOf([{ text: "no id" }])).toThrow();
@@ -158,5 +187,34 @@ describe("local review comments", () => {
     expect(() => localReviewCommentsOf(Array.from({ length: LOCAL_REVIEW_COMMENTS_MAX + 1 }, (_, i) => comment(`c${i}`, "x")))).toThrow();
     expect(() => localReviewCommentsOf([comment("c1", "x".repeat(600 * 1024))])).toThrow();
     expect(localReviewCommentsOf([comment("c1", "fine")])).toHaveLength(1);
+  });
+
+  test("a worktree's comments are its own: never on the project's own checkout, whose kept comments stay where they were", () => {
+    const store = createInboxLocalReviews(dataDir());
+    // Kept before the Branch row: the project's own checkout, keyed as it always was.
+    expect(localReviewKey("prj_harbor", "uncommitted", null)).toBe("prj_harbor:uncommitted:");
+    expect(localReviewKey("prj_harbor", "last", null)).toBe("prj_harbor:last:");
+    expect(localReviewKey("prj_harbor", "branch", "charlie/berths")).toBe("prj_harbor:branch:charlie/berths");
+    const route = (asked: Record<string, unknown>, write = false) => localReviewCommentsRoute(store, asked, write, () => true, () => true);
+    expect(route({ project: "prj_harbor", changes: "uncommitted", rev: 0, comments: [comment("own", "On the main checkout.")] }, true).status).toBe(200);
+    expect(route({ project: "prj_harbor", changes: "uncommitted", folder: "/work/harbor-release-notes", rev: 0, comments: [comment("wt", "On the worktree.")] }, true).status).toBe(200);
+    expect(texts(route({ project: "prj_harbor", changes: "uncommitted" }).body as { comments: Record<string, unknown>[] })).toEqual(["On the main checkout."]);
+    expect(texts(route({ project: "prj_harbor", changes: "uncommitted", folder: "/work/harbor-release-notes" }).body as { comments: Record<string, unknown>[] })).toEqual(["On the worktree."]);
+    expect(texts(route({ project: "prj_harbor", changes: "uncommitted", folder: "/work/harbor-uploader-fix" }).body as { comments: Record<string, unknown>[] })).toEqual([]);
+    // A branch's last commit by ref is not the checked-out one's.
+    expect(texts(route({ project: "prj_harbor", changes: "last", branch: "feat/tide-alerts" }).body as { comments: Record<string, unknown>[] })).toEqual([]);
+  });
+
+  test("a whole branch since a base picked is its own work; on the default base (no base named) its key is as before", () => {
+    const store = createInboxLocalReviews(dataDir());
+    expect(localReviewKey("prj_harbor", "branch", "feat/tide-alerts", null, null)).toBe("prj_harbor:branch:feat/tide-alerts");
+    expect(localReviewKey("prj_harbor", "branch", "feat/tide-alerts", null, "release/0.9")).toBe("prj_harbor:branch:feat/tide-alerts@release/0.9");
+    expect(localReviewKey("prj_harbor", "branch", null, "/work/harbor-bisect", "release/0.9")).toBe("prj_harbor:branch:@release/0.9:/work/harbor-bisect");
+    const route = (asked: Record<string, unknown>, write = false) => localReviewCommentsRoute(store, asked, write, () => true, (name) => !name.startsWith("-"));
+    const list = (asked: Record<string, unknown>) => texts(route(asked).body as { comments: Record<string, unknown>[] });
+    expect(route({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts", rev: 0, comments: [comment("m", "Since main.")] }, true).status).toBe(200);
+    expect(route({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts", base: "release/0.9", rev: 0, comments: [comment("r", "Since release.")] }, true).status).toBe(200);
+    expect([list({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts" }), list({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts", base: "release/0.9" })]).toEqual([["Since main."], ["Since release."]]);
+    expect(route({ project: "prj_harbor", changes: "branch", branch: "feat/tide-alerts", base: "--output=/tmp/x" }).status).toBe(400);
   });
 });

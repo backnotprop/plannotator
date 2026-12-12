@@ -37,6 +37,7 @@ import { flushSync } from 'react-dom';
 import { GuideReaderPart, PanePart, PullAllFilesPart, PullChangesTreePart, PullRepoFilePart, ReaderPart, ReviewKeysHere } from '../lazyParts';
 import { buildGuideSnapshot } from '@plannotator/core/guide-format';
 import { patchBlobIds, type DiffFile } from '@plannotator/core/diff-files';
+import { patchHasIndexLine } from './patchIndexLine';
 import { anchorStillMatches, captureAnchor } from '@plannotator/ui/utils/codeAnnotationAnchor';
 import type { KeptComment } from '../guide/platform-post-types';
 import { inboxPullIsOpen, inboxPullRepoKey, type InboxPullDiffAnswer, type InboxPullsAnswer } from '@plannotator/core/inbox-types';
@@ -483,7 +484,7 @@ function LayerReview({ model, modelError, stackId, layerKey, scope: asked, onLay
       if (headMoved) return { oldContent: null, newContent: null };
       const ids = patchBlobIds(patch);
       if (ids) return inboxApi.pullFile(layerKey, on!.scope, path, ids, signal, on!.from);
-      return patchHead && !/^index /m.test(patch) ? inboxApi.pullFile(layerKey, on!.scope, path, { head: patchHead }, signal, on!.from) : { oldContent: null, newContent: null };
+      return patchHead && !patchHasIndexLine(patch) ? inboxApi.pullFile(layerKey, on!.scope, path, { head: patchHead }, signal, on!.from) : { oldContent: null, newContent: null };
     },
     [layerKey, on?.scope, on?.from, headMoved, patchHead], // eslint-disable-line react-hooks/exhaustive-deps
   );

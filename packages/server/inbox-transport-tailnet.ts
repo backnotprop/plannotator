@@ -68,6 +68,22 @@ export function isSameComputerAddress(origin: string): boolean {
   }
 }
 
+/** What the transport asks the far door for: its JSON answers compressed (inbox-encoding.ts); fetch decodes them. */
+export const DOOR_ACCEPT_ENCODING = "br, gzip";
+
+/**
+ * A far answer fetch has decoded keeps the headers of the compressed bytes (`Content-Encoding`, and a `Content-Length`
+ * of the compressed size). The forward (`passAnswer`, inbox-machines.ts) keeps `Content-Length`, so they would describe
+ * a body they are not: they go. An answer that was not encoded is returned as it is.
+ */
+export function decodedAnswer(response: Response): Response {
+  if (!response.headers.has("content-encoding")) return response;
+  const headers = new Headers(response.headers);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 export function tailnetTransport(spec: Extract<InboxTransportSpec, { kind: "tailnet" }>): InboxPeerTransport {
   const origin = spec.url;
   const url = (route: string, search: string) => `${origin}${DOOR}${route}${search}`;
@@ -75,8 +91,10 @@ export function tailnetTransport(spec: Extract<InboxTransportSpec, { kind: "tail
   const direct = isSameComputerAddress(origin) ? directFetchInit : <T extends object>(init: T) => init;
   return {
     spec,
-    request: (route: string, search: string, init: InboxDoorRequest) =>
-      fetch(url(route, search), direct({ method: init.method, headers: init.headers, body: init.body ?? undefined, signal: init.signal, redirect: "error" as const })),
+    request: async (route: string, search: string, init: InboxDoorRequest) =>
+      decodedAnswer(
+        await fetch(url(route, search), direct({ method: init.method, headers: { "Accept-Encoding": DOOR_ACCEPT_ENCODING, ...init.headers }, body: init.body ?? undefined, signal: init.signal, redirect: "error" as const })),
+      ),
     events: (headers: Record<string, string>, search: string, signal: AbortSignal) =>
       fetch(url("events", search), direct({ method: "GET", headers: { Accept: "text/event-stream", ...headers }, signal, redirect: "error" as const })),
     describe: () => new URL(origin).host,

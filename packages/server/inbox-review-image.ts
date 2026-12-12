@@ -24,6 +24,7 @@
  */
 
 import { parseDiffToFiles } from "@plannotator/core/diff-files";
+import { patchHeaderLines } from "@plannotator/core/diff-paths";
 import { createConcurrencyLimiter, handleReviewImageRequest, REVIEW_IMAGE_READ_CONCURRENCY, reviewImageErrorResponse, type ReviewImageResponse } from "@plannotator/shared/review-image";
 import { readDiffSideBytes, readGitObjectBytes, validateFilePath, type DiffSide, type FileBytesRead } from "@plannotator/shared/review-core";
 import type { InboxPullDiffScope } from "@plannotator/core/inbox-types";
@@ -126,9 +127,14 @@ export async function pullReviewImage(options: PullImageOptions): Promise<Review
   return handleReviewImageRequest({ params: options.params, ifNoneMatch: options.ifNoneMatch ?? null, ...source, ...(options.signal ? { signal: options.signal } : {}) });
 }
 
-/** The two blob ids a file's patch names (its `index` line), each null where that side does not exist. */
-function indexIds(patch: string): { old: string | null; new: string | null } | null {
-  const ids = /^index ([0-9a-f]{7,64})\.\.([0-9a-f]{7,64})/m.exec(patch);
+/**
+ * The two blob ids a file's patch names (its `index` line), each null where
+ * that side does not exist. Header lines only: a changed line holding a lone
+ * CR, U+2028 or U+2029 before `index <id>..<id>` cannot name the bytes shown.
+ * Exported for tests.
+ */
+export function indexIds(patch: string): { old: string | null; new: string | null } | null {
+  const ids = patchHeaderLines(patch).map((line) => /^index ([0-9a-f]{7,64})\.\.([0-9a-f]{7,64})/.exec(line)).find((match) => match !== null) ?? null;
   if (!ids) return null;
   const side = (id: string) => (/^0+$/.test(id) ? null : id);
   return { old: side(ids[1]!), new: side(ids[2]!) };
@@ -143,9 +149,12 @@ const insideRepository = (name: string) => {
   }
 };
 
-/** A pure rename (`similarity index 100%`): both sides are the same bytes, under either name. */
-const pureRename = (patch: string, oldPath: string | undefined, filePath: string): oldPath is string =>
-  !!oldPath && oldPath !== filePath && /^similarity index 100%$/m.test(patch);
+/**
+ * A pure rename (`similarity index 100%`, a header line): both sides are the
+ * same bytes, under either name. Exported for tests.
+ */
+export const pureRename = (patch: string, oldPath: string | undefined, filePath: string): oldPath is string =>
+  !!oldPath && oldPath !== filePath && patchHeaderLines(patch).some((line) => /^similarity index 100%\r?$/.test(line));
 
 /** A forge's read of one side of a guide's pull request (`InboxPulls.fileBytes` for that PR), as the routes pass it. */
 export type GuideForgeRead = (side: DiffSide, filePath: string, oldPath: string | undefined, maxBytes: number) => Promise<FileBytesRead>;

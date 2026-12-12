@@ -16,8 +16,10 @@
 //   with inbox.css's per-theme fills.
 // - Antigravity: icon-antigravity.svg, the bytes of APP_ICON_DATA.antigravity
 //   (AppIcon.tsx), one file for both themes as in the app.
+// - ChatGPT dot: the Dot's face the Inbox draws for host cloud-dot, the same
+//   CHATGPT_DOT_FACE_PATH, stroked in the text colour as the app does.
 // inbox-launch.test.ts fails when these files drift from the app's.
-import { GROK_BOT_CIRCLE_PATH, GROK_BOT_EYES_PATH } from '../../../../../packages/ui/components/icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, GROK_BOT_CIRCLE_PATH, GROK_BOT_EYES_PATH } from '../../../../../packages/ui/components/icons/AgentIcons';
 
 interface Props {
   slug: string;
@@ -65,6 +67,8 @@ const glyph = glyphs[slug];
     <span class="ag-mark-hermes" />
   ) : slug === 'grok-bot' ? (
     <svg viewBox="16 16 60 60"><path class="ag-gk-body" d={GROK_BOT_CIRCLE_PATH} /><path class="ag-gk-eyes" d={GROK_BOT_EYES_PATH} /></svg>
+  ) : slug === 'chatgpt-dot' ? (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" data-mark="chatgpt-dot"><path d={CHATGPT_DOT_FACE_PATH} /></svg>
   ) : image?.light ? (
     <>
       <img src={image.src} alt="" class="mark-on-dark" width={size} height={size} loading="lazy" decoding="async" />

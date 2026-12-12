@@ -16,6 +16,7 @@ import { Menu } from '@base-ui/react/menu';
 import type { InboxMessageWire, InboxReaction, InboxThread } from '@plannotator/core/inbox-types';
 import { MessageMenuItems, type CopyMenuHost } from '../components/CopyMenus';
 import { copyAuthor } from '../copyMarkdown';
+import { useSharedAuthorName } from './authorNameContext';
 import { whenTime } from '../format';
 import { flyReaction, ReactionTray, reactedNow, sameReaction } from '../components/ReactionTray';
 import { faceHover, faceStrip, hasSkill, useFaceStrip, type MessageReactApi } from './messageReact';
@@ -98,6 +99,8 @@ function messageAt(target: EventTarget | null): HTMLElement | null {
 
 export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body: RefObject<HTMLElement | null>; api: ReturnType<typeof useMessageReactApi>; copy: { readonly current: CopyMenuHost }; phone: boolean; takeBackOf: (message: InboxMessageWire) => (() => void) | null }) {
   const thread = copy.current.thread;
+  // The menu's name says the author as the thread does ("Claude Code 2"; thread/authorNames.tsx).
+  const sharedName = useSharedAuthorName();
   const strip = useFaceStrip();
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; sheet: boolean } | null>(null);
   const [tray, setTray] = useState<{ id: string; n: number } | null>(null);
@@ -239,7 +242,7 @@ export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body:
 
   const stripMessage = strip && strip.slot.isConnected ? find(strip.messageId) : null;
   const trayMessage = find(tray?.id);
-  const named = menuMessage ? `${copyAuthor(menuMessage)}, ${whenTime(menuMessage.created_at)}` : '';
+  const named = menuMessage ? `${sharedName(menuMessage) ?? copyAuthor(menuMessage)}, ${whenTime(menuMessage.created_at)}` : '';
   return (
     <>
       {stripMessage && api.offered(stripMessage) && createPortal(<FaceStrip message={stripMessage} api={api} />, strip!.slot)}

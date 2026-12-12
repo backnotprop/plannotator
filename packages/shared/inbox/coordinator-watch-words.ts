@@ -21,6 +21,14 @@ export const COORDINATOR_REMINDER_NOTICE =
 /** The closing line under a change note and a digest (v2, in the place of the ordinary wake's closing line). */
 export const COORDINATOR_WATCH_CLOSING = "[state: plannotator inbox coordinator show <thread> · the person's view: plannotator inbox coordinator person · help: plannotator inbox coordinator --help]";
 
+/**
+ * The Inbox's note to a chat's agent the moment the person makes the chat a coordinator (server
+ * inbox-coordinator-made.ts): the whole body. Its wake takes the Inbox's plain notice line (INBOX_MOVED_WAKE_INSTRUCTION,
+ * coordinator-words.ts), not COORDINATOR_WATCH_NOTICE: it is about no thread. Not in the plan (draft, 2026-12-05).
+ */
+export const COORDINATOR_MADE_NOTE =
+  "The person made this chat a coordinator in their Plannotator Inbox: you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words.";
+
 /** At most this many threads named in one note or digest. */
 export const COORDINATOR_WATCH_NOTE_LINES = 10;
 
@@ -174,13 +182,14 @@ export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_r
 /**
  * The recap under the person's words (v1 §5, v2's pointer and reminders), the plan's line exactly: its live threads
  * counted in the plan's five states (a thread whose state is not known, or done, is left out of the counts), its
- * started threads against the person's limit, its reminders. "none open" when it holds none (not in the plan).
+ * started threads against the person's limit, its reminders. "none open" when it holds none (not in the plan), with
+ * the help command, since no `list` is worth running then.
  */
 export function coordinatorRecap(input: { states: readonly CoordinatorRecapState[]; started: { open: number; limit: number }; reminders: number }): string {
   const count = (...states: CoordinatorRecapState[]) => input.states.filter((s) => states.includes(s)).length;
   const started = `${input.started.open} of ${input.started.limit} started threads open.`;
   const reminders = `${input.reminders} reminder${input.reminders === 1 ? "" : "s"} set.`;
-  if (input.states.length === 0) return `[Threads you coordinate now: none open. ${started} ${reminders}]`;
+  if (input.states.length === 0) return `[Threads you coordinate now: none open. ${started} ${reminders} Help: plannotator inbox coordinator --help]`;
   const needs = count("needs_person");
   return `[Threads you coordinate now: ${needs} ${needs === 1 ? "needs" : "need"} the person, ${count("stuck")} stuck, ${count("working")} working, ${count("in_review")} in review, ${count("merged")} merged or shipped. ${started} ${reminders} Each one: plannotator inbox coordinator list]`;
 }

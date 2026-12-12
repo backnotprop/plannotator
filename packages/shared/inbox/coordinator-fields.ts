@@ -9,7 +9,7 @@
  */
 import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
-export { COORDINATOR_START_AGENTS, isCoordinatorStartAgent } from "./coordinator-agents";
+export { COORDINATOR_START_AGENTS, COORDINATOR_WHEN_OFFERED, coordinatorStartAgents, isCoordinatorStartAgent } from "./coordinator-agents";
 
 export const COORDINATOR_CAPS = {
   /** Characters in a held thread's status line. */

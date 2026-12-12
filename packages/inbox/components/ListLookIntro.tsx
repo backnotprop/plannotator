@@ -37,8 +37,8 @@ export function lightScope(lightTheme: string): string {
 
 /** The list's groups as drawn (Quiet folded: its band only). `count`: the group's threads (`rows` may be fewer). */
 export interface ListIntroGroup {
-  /** A group of the person's list as drawn (the Snoozed band is never shown here). */
-  id: Exclude<InboxListGroupId, 'snoozed'>;
+  /** A group of the person's list as drawn (the Snoozed and Done bands are never shown here). */
+  id: Exclude<InboxListGroupId, 'snoozed' | 'done'>;
   label: string;
   count: number;
   rows: readonly InboxListRow[];

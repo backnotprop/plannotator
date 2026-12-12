@@ -13,8 +13,9 @@
  * for non-opted-in documents must go red here.
  */
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { parseHtmlElementContext } from "@plannotator/core/html-anchor";
-import { exportAnnotations } from "../../utils/parser";
+import { parseHtmlElementContext, parseHtmlDisplayedContextAttributes } from "@plannotator/core/html-anchor";
+import { exportAnnotations, exportAnnotationEntry } from "../../utils/parser";
+import { parseBridgeMessage } from "./useHtmlAnnotation";
 import { ANNOTATION_HIGHLIGHT_CSS, BRIDGE_SCRIPT } from "./bridge-script";
 import {
   DIFF_HIGHLIGHT_CSS,
@@ -761,6 +762,53 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     });
     expect(document.body.hasAttribute("tabindex")).toBe(false);
     document.body.replaceChildren();
+  });
+
+  test("a Vim comment carries the root labels only once the parent configured them", async () => {
+    const root = document.documentElement;
+    root.setAttribute("data-demo-state", "keyboard");
+    const selections: Array<Record<string, unknown>> = [];
+    const capture = (event: MessageEvent) => {
+      const data = bridgeMessageData(event);
+      if (data?.type === "plannotator-bridge-selection") selections.push(data);
+    };
+    // A fresh Vim session on the same fixture for each press.
+    const commentOnFirstParagraph = async () => {
+      postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+      document.body.innerHTML = "<h1>Keyboard document</h1><p>First paragraph</p>";
+      postBridge({ type: "plannotator-bridge-set-input-method", method: "pinpoint" });
+      postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: true });
+      postBridge({ type: "plannotator-bridge-focus-vim" });
+      for (const key of ["j", "c"]) {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      return selections.at(-1);
+    };
+    window.addEventListener("message", capture);
+    try {
+      // Not configured (every Plannotator screen): the attribute is on the page, the message has no snapshot.
+      const unconfigured = await commentOnFirstParagraph();
+      expect(unconfigured).toMatchObject({ text: "First paragraph", modeOverride: "comment" });
+      expect(unconfigured).not.toHaveProperty("displayedContext");
+      postBridge({
+        type: "plannotator-bridge-set-displayed-context",
+        attributes: [{ key: "state", attribute: "data-demo-state" }],
+      });
+      const configured = await commentOnFirstParagraph();
+      expect(configured).toMatchObject({
+        text: "First paragraph",
+        modeOverride: "comment",
+        displayedContext: { entries: [{ key: "state", value: "keyboard" }] },
+      });
+    } finally {
+      window.removeEventListener("message", capture);
+      postBridge({ type: "plannotator-bridge-set-displayed-context", attributes: [] });
+      postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+      root.removeAttribute("data-demo-state");
+      document.body.replaceChildren();
+    }
   });
 
   test("Vim HUD mode suppresses the iframe badge and emits handled command DTOs", async () => {
@@ -2164,6 +2212,31 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     return { primaryKey, keys };
   }
 
+  test("pinpoint and shift-click take separate displayed context snapshots", async () => {
+    document.body.innerHTML = '<img id="cart-image" alt="Cart illustration">' + MULTI_MARKUP;
+    const root = document.documentElement;
+    const postConfig = (attributes: unknown) => postBridge({ type: "plannotator-bridge-set-displayed-context", attributes });
+    postConfig([{ key: "state", attribute: "data-demo-state" }]);
+    postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+    postBridge({ type: "plannotator-bridge-set-input-method", method: "pinpoint" });
+    try {
+      root.setAttribute("data-demo-state", "empty");
+      const [pin] = await collectMessages(["plannotator-bridge-selection"], () =>
+        clickAt(document.querySelector("#cart-image")!, 10, 10, false));
+      expect(pin).toMatchObject({ pinpoint: true, displayedContext: { entries: [{ key: "state", value: "empty" }] } });
+      postBridge({ type: "plannotator-bridge-arm-multi-select", key: pin!.targetKey });
+      root.setAttribute("data-demo-state", "full");
+      const [extra] = await collectMessages(["plannotator-bridge-multi-target-added"], () =>
+        clickAt(document.querySelector(".beta")!, 40, 40, true));
+      expect(extra).toMatchObject({ text: "Beta text", displayedContext: { entries: [{ key: "state", value: "full" }] } });
+    } finally {
+      postConfig([]);
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      root.removeAttribute("data-demo-state");
+      document.body.replaceChildren();
+    }
+  });
+
   test("shift-click additional targets carry their own (smaller) element context", async () => {
     document.body.innerHTML = MULTI_MARKUP;
     const { keys } = await startMultiDraft();
@@ -3142,6 +3215,131 @@ describe.if(hasDom)("bridge theme handler (DOM)", () => {
     }
     postBridge({ type: "plannotator-bridge-clear-marks" });
     document.body.replaceChildren();
+  });
+
+  test("a host's marker states and layout: a selected element keeps a ring, and the host hears where each marker is", async () => {
+    document.body.innerHTML = '<p id="one">One</p><p id="two">Two</p>';
+    const one = document.getElementById("one")!;
+    const two = document.getElementById("two")!;
+    one.getBoundingClientRect = () => rectOf(100, 100, 200, 40);
+    two.getBoundingClientRect = () => rectOf(100, 300, 200, 40);
+    const layouts: Record<string, unknown>[] = [];
+    const collect = (event: MessageEvent) => {
+      const message = bridgeMessageData(event);
+      if (message?.type === "plannotator-bridge-marker-layout") layouts.push(message);
+    };
+    window.addEventListener("message", collect);
+    try {
+      await withLayout(async () => {
+        for (const id of ["one", "two"]) {
+          postBridge({
+            type: "plannotator-bridge-find-and-mark",
+            id,
+            originalText: "",
+            annotationType: "comment",
+            anchor: { selector: `#${id}`, tagName: "p" },
+          });
+        }
+        await flushOverlay();
+        expect(layouts).toEqual([]);
+
+        postBridge({ type: "plannotator-bridge-set-marker-layout", active: true });
+        await flushOverlay();
+        expect(layouts.at(-1)).toMatchObject({ markers: [["one", 200, 120], ["two", 200, 320]], selected: null });
+
+        postBridge({ type: "plannotator-bridge-set-marker-states", states: { one: "selected", two: "resolved", three: "bogus" } });
+        await flushOverlay();
+        expect(markersFor("one")[0]!.getAttribute("data-state")).toBe("selected");
+        expect(markersFor("two")[0]!.getAttribute("data-state")).toBe("resolved");
+        const rings = visibleHighlights("pn-hl-ring");
+        expect(rings.map((el) => [el.style.left, el.style.top, el.style.width, el.style.height])).toEqual([["96px", "96px", "208px", "48px"]]);
+        expect(layouts.at(-1)).toMatchObject({ selected: { left: 100, top: 100, width: 200, height: 40 } });
+
+        // The page scrolled: the next pass reports the new place, once.
+        one.getBoundingClientRect = () => rectOf(100, 60, 200, 40);
+        const before = layouts.length;
+        window.dispatchEvent(new Event("scroll"));
+        await flushOverlay();
+        await flushOverlay();
+        expect(layouts.length).toBe(before + 1);
+        expect(layouts.at(-1)).toMatchObject({ markers: [["one", 200, 80], ["two", 200, 320]], selected: { top: 60 } });
+
+        postBridge({ type: "plannotator-bridge-set-marker-states", states: null });
+        await flushOverlay();
+        expect(markersFor("one")[0]!.hasAttribute("data-state")).toBe(false);
+        expect(visibleHighlights("pn-hl-ring")).toEqual([]);
+      });
+    } finally {
+      window.removeEventListener("message", collect);
+      postBridge({ type: "plannotator-bridge-set-marker-layout", active: false });
+      postBridge({ type: "plannotator-bridge-clear-marks" });
+      document.body.replaceChildren();
+    }
+  });
+
+  test("a drag selection exports the root labels from when the real bridge captured it", async () => {
+    document.body.innerHTML = '<p data-demo-missing="nested">Cart items</p>';
+    const root = document.documentElement;
+    root.setAttribute("data-demo-state", "empty");
+    root.setAttribute("data-demo-blank", "");
+    root.setAttribute("data-demo-unconfigured", "private");
+    postBridge({ type: "plannotator-bridge-set-vim-mode", enabled: false });
+    postBridge({ type: "plannotator-bridge-set-input-method", method: "drag" });
+    postBridge({
+      type: "plannotator-bridge-set-displayed-context",
+      attributes: parseHtmlDisplayedContextAttributes([
+        { key: "state", attribute: "data-demo-state" },
+        { key: "missing", attribute: "data-demo-missing" },
+        { key: "blank", attribute: "data-demo-blank" },
+      ]),
+    });
+    function drag() {
+      const p = document.querySelector("p")!;
+      const range = document.createRange();
+      range.selectNodeContents(p);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      p.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+    }
+    const posted: Record<string, unknown>[] = [];
+    const collect = (event: MessageEvent) => {
+      const message = bridgeMessageData(event);
+      if (message?.type === "plannotator-bridge-selection") posted.push(message);
+    };
+    const exportSelection = (message: unknown) => {
+      const selection = parseBridgeMessage(message);
+      if (selection?.type !== "plannotator-bridge-selection") throw new Error("Selection missing");
+      return exportAnnotationEntry(
+        { ...selection, type: "COMMENT", originalText: selection.text, text: "Clarify this" },
+        { includeDisplayedContext: true },
+      );
+    };
+    window.addEventListener("message", collect);
+    try {
+      drag();
+      const first = await waitUntil("the empty cart selection", () => posted[0]);
+      root.setAttribute("data-demo-state", "full");
+      const firstExport = exportSelection(first);
+      expect(firstExport).toContain('Feedback on: "Cart items"');
+      expect(firstExport).toContain("\n- **Displayed context:** `state: empty`\n");
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      drag();
+      const second = await waitUntil("the full cart selection", () => posted[1]);
+      expect(exportSelection(second)).toContain("`state: full`");
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      root.setAttribute("data-demo-state", "x".repeat(161));
+      drag();
+      const overLimit = await waitUntil("the selection with an oversized label", () => posted[2]);
+      expect(overLimit).toMatchObject({ text: "Cart items" });
+      expect(overLimit).not.toHaveProperty("displayedContext");
+    } finally {
+      window.removeEventListener("message", collect);
+      postBridge({ type: "plannotator-bridge-set-displayed-context", attributes: [] });
+      postBridge({ type: "plannotator-bridge-cancel-selection" });
+      for (const attr of ["data-demo-state", "data-demo-blank", "data-demo-unconfigured"]) root.removeAttribute(attr);
+      document.body.replaceChildren();
+    }
   });
 
   test("draft selection highlight is overlay-projected and clears on cancel", async () => {

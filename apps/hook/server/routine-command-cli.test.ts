@@ -192,6 +192,52 @@ describe("what an agent can do from the shell is what the routine tool lets it",
     nothingStarted(w);
   });
 
+  test("a Mistral Vibe shell defaults agent to mistral-vibe, and PLANNOTATOR_VIBE_SESSION matches a /create-routine grant", async () => {
+    const w = await world();
+    // From an interactive Vibe shell (VIBE_SESSION / VIBE_CLI, no PLANNOTATOR_SESSION_TAG) without --agent:
+    // agent defaults to mistral-vibe and the routine arrives off.
+    const fromShell = await w.cli(
+      ["create", "--name", "Vibe lint", "--cron", "0 9 * * 1-5", "--tz", "America/New_York", "--prompt", "Run lint."],
+      { env: { PLANNOTATOR_SESSION_TAG: "", VIBE_SESSION: "1", VIBE_CLI: "rust" } },
+    );
+    expect(fromShell).toMatchObject({ code: 0, stderr: "" });
+    expect(fromShell.stdout).toMatch(/^Made sch_\S+ "Vibe lint": off, .+, mistral-vibe in /);
+    expect(w.server.store.scheduledThreads().find((r) => r.name === "Vibe lint")).toMatchObject({
+      agent: "mistral-vibe",
+      enabled: false,
+      made_by: { host: "mistral-vibe", session: "" },
+    });
+
+    // A launched Vibe session (PLANNOTATOR_VIBE_SESSION) answering a /create-routine request creates it on.
+    const vibeSession = "7c2d9e10-4b3a-4f6e-8d21-0a1b2c3d4e5f";
+    const base = `http://127.0.0.1:${w.server.port}`;
+    const projectId = w.server.store.ensureProject({ name: "acme-api", root: w.project }).id;
+    const thread = w.server.store.sendMessage({
+      project_id: projectId,
+      author: { kind: "agent", host: "mistral-vibe", session: vibeSession, name: "Vibe" },
+      body: "What should run?",
+    }).message.thread_id;
+    const builtin: SkillCatalogEntry = { name: CREATE_ROUTINE_SKILL.name, root: INBOX_BUILTIN_SKILL_ROOT, humanOnly: true, description: CREATE_ROUTINE_SKILL.description };
+    const feedback = composeInboxSkillsBlock([builtin], new Map([[builtin.name, builtinSkillContent(builtin)!]]), INBOX_REPLY_SKILL_AUDIENCE);
+    const sent = await fetch(`${base}/api/inbox/messages/${thread}/reply`, {
+      method: "POST",
+      headers: { Origin: base, "Content-Type": "application/json" },
+      body: JSON.stringify({ serverSession: w.server.serverSession, idempotency_key: "k-vibe-grant", words: "/create-routine once in 2099", questions: [], feedback }),
+    });
+    expect(sent.status).toBe(200);
+
+    const granted = await w.cli(
+      ["create", "--name", "Vibe release check", "--at", "2099-01-05T09:00", "--tz", "America/New_York", "--thread", thread, "--prompt", "Check release.", "--json"],
+      { env: { PLANNOTATOR_SESSION_TAG: "", PLANNOTATOR_VIBE_SESSION: vibeSession, VIBE_SESSION: "1" } },
+    );
+    expect(granted).toMatchObject({ code: 0, stderr: "" });
+    expect(JSON.parse(granted.stdout)).toMatchObject({
+      asked_with_create_routine: true,
+      scheduled: { agent: "mistral-vibe", enabled: true, state: "on" },
+    });
+    nothingStarted(w);
+  });
+
   test("the server's rules hold from the shell, and a refusal writes nothing", async () => {
     const w = await world();
     const base = ["create", "--name", "Too often", "--prompt", "p", "--agent", FAKE];

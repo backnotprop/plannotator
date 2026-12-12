@@ -188,7 +188,8 @@ async function startSwarm(page: Page, words: string, proof?: string): Promise<st
   await expect(to).toHaveAttribute('data-compose-to', CLAUDE.session);
   await dialog.locator('[data-compose-add-agent]').click();
   await dialog.locator(`[data-compose-session="${CODEX.session}"]`).click();
-  await expect(dialog.locator(`[data-compose-also="${CODEX.session}"]`)).toBeVisible();
+  // Two agents: To is one button for both (their marks stacked, "2 agents").
+  await expect(dialog.locator('.ib-cp-to [data-compose-to-several] [data-swarm-to-count]')).toHaveText('2 agents');
   const field = dialog.getByRole('textbox', { name: 'Message' });
   await field.fill(words);
   const badge = dialog.locator('[data-swarm-badge]');
@@ -584,7 +585,9 @@ for (const [width, height] of [[390, 844], [360, 800], [320, 700]] as const) {
     const to = dialog.locator('.ib-cp-foot [data-swarm-to]');
     await expect(to).toBeVisible();
     await expect(to).toHaveAccessibleName('To: Claude Code in ledger and Codex in ledger. Change');
-    await expect(dialog.locator('.ib-cp-foot [data-swarm-badge], .ib-cp-foot [data-compose-add-agent], .ib-cp-foot [data-compose-also]')).toHaveCount(0);
+    await expect(dialog.locator('.ib-cp-foot [data-swarm-badge], .ib-cp-foot [data-compose-add-agent]')).toHaveCount(0);
+    // No mark of an agent beside the button: the row's only marks are its two.
+    await expect(dialog.locator('.ib-cp-foot .ib-atile')).toHaveCount(2);
     // The fullest row: the saved draft's check is in it too.
     await expect(dialog.locator('[data-compose-saved]')).toBeVisible({ timeout: 20_000 });
     const fit = await page.evaluate(() => {

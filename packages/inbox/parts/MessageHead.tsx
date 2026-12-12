@@ -5,7 +5,12 @@ import { SessionEndedMark } from '../components/ReplyRoute';
 import { Tip } from '../components/Tip';
 import { AuthorMark, Icon } from '../icons';
 import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
+import { useStatusOnTop } from '../coordinator/statusOnTop';
+import type { AuthorMenu } from '../thread/authorNames';
 import { labelledAuthorName } from './AuthorName';
+import { authorMenuName } from './AuthorNameMenu';
+import { OwnStartTile, useOwnStartName } from './ownStartMark';
+import { SuperMessageMark } from '../super/rowLook';
 import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
@@ -21,7 +26,10 @@ export type MessageHeadData = {
   nameTip: string;
   named: string | null;
   kind: string | null;
+  /** The quiet part after the name: the session's label, else the model it ran on (thread/speaker.ts `speakerWords`). */
   authorLabel: string | null;
+  /** The name as the agent's menu (parts/AuthorNameMenu.tsx), or null: plain text. */
+  nameMenu: AuthorMenu | null;
   folder: string;
   toLabel: string;
   ended: boolean;
@@ -36,10 +44,20 @@ export type MessageHeadData = {
 
 /**
  * A message's mark, open or folded: an agent's its face; a coordinator's (its stored `coordinator_note`, never its
- * words) the coordinator's face; the person's the reply arrow.
+ * words) the coordinator's face; the person's the reply arrow. In a coordinator's chat its agent's status mark is on
+ * the chat's top face instead (coordinator/statusOnTop.ts).
  */
 export function HeadMark({ message }: { message: InboxMessageWire }) {
-  if (message.author.kind === 'agent') return <AuthorMark author={message.author} big />;
+  const onTop = useStatusOnTop(message.author.kind === 'agent' ? message.author.session : null);
+  const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
+  if (own) return <OwnStartTile name={own} />;
+  if (message.author.kind === 'agent') {
+    const mark = <AuthorMark author={message.author} big noStatus={onTop} />;
+    // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.
+    return message.super_event ? <SuperMessageMark event={message.super_event} otherwise={mark} /> : mark;
+  }
+  // The person's assistant passing their words on: its own mark, as its own messages show it.
+  if (message.coordinator_note?.kind === 'assistant') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big noStatus />;
   if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
   return (
     <span className="ib-mk ib-big">
@@ -81,7 +99,9 @@ export function drawMessageHead(d: MessageHeadData) {
             <HeadMark message={message} />
           </span>
           <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
-            {authorLabel ? (
+            {d.nameMenu ? (
+              authorMenuName({ menu: d.nameMenu, name, named: !!named, quiet: authorLabel, said: d.nameSaid, phone: d.phone, acts })
+            ) : authorLabel ? (
               labelledAuthorName({ agent: name, label: authorLabel, open: true, hidden: hide, onFold: one ? undefined : toggle })
             ) : (
               <span className="ib-fl-nm ib-who" aria-hidden={hide} data-session-name={named ? '' : undefined} onClick={named && !one ? toggle : undefined}>

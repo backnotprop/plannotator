@@ -13,6 +13,10 @@ import type { CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator"
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { summaryLinesShown } from "@plannotator/shared/inbox/coordinator-cleared";
 import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
+import { tellCoordinatorMade, type CoordinatorMadeStore } from "./inbox-coordinator-made";
+import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
+import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
+import { InboxError } from "@plannotator/shared/inbox/schema";
 
 const SESSION = "srv_test";
 const HOST = "127.0.0.1:4100";
@@ -28,27 +32,62 @@ const ROOTS: Record<string, Root> = {
   msg_agent: { id: "msg_agent", thread_id: "msg_agent" },
   msg_typed: { id: "msg_typed", thread_id: "msg_typed", started_by_person: true },
   msg_dry: { id: "msg_dry", thread_id: "msg_dry" },
+  msg_routine: { id: "msg_routine", thread_id: "msg_routine", scheduled_run: { run: 1 } },
+  msg_ghost: { id: "msg_ghost", thread_id: "msg_ghost", ghost_of: "msg_agent" },
+  msg_agent2: { id: "msg_agent2", thread_id: "msg_agent2" },
   msg_a: { id: "msg_a", thread_id: "msg_a" },
   msg_b: { id: "msg_b", thread_id: "msg_b" },
 };
 const PROJECTS = new Set(["prj_a", "prj_b"]);
+// Each thread's owner (`store.threadOwner`): an agent's own thread, a thread the person sent to a session already
+// running (`msg_typed`, no launch), a routine's run and a ghost; `msg_dry` and a launched chat still starting have none.
+const OWNERS: Record<string, { host: string | null; session: string }> = {
+  msg_agent: { host: "claude-code", session: "ses_agent" },
+  // The same agent's second thread.
+  msg_agent2: { host: "claude-code", session: "ses_agent" },
+  msg_typed: { host: "claude-code", session: "ses_running" },
+  msg_routine: { host: "claude-code", session: "ses_routine" },
+  msg_ghost: { host: "claude-code", session: "ses_ghost" },
+};
 
 function setup(start: { on?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-routes-"));
   roots.push(dir);
-  const state = { on: start.on ?? true };
+  // `live`: the chat's agent is live now; `failNote`: the note cannot be written.
+  // `notRunning`: the watch's word for a coordinator whose session is not running; `restarts`: the Restarts it got.
+  const state = { on: start.on ?? true, live: true, failNote: false, notRunning: null as CoordinatorNotRunning | null, restarts: [] as string[], restartFails: false };
   const doors = new WeakSet<Request>();
   const coordinators = createInboxCoordinators(dir);
+  // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
+  const tells: { threadId: string; input: Parameters<CoordinatorMadeStore["tellAsCoordinator"]>[1] }[] = [];
+  const notes: CoordinatorMadeStore = {
+    threadOwner: (threadId) => ({ host: "codex", session: `ses_${threadId}` }),
+    tellAsCoordinator: (threadId, input) => {
+      if (state.failNote) throw new Error("disk full");
+      tells.push({ threadId, input });
+      return null;
+    },
+    look: () => null,
+    chatLive: () => state.live,
+  };
   const route = createInboxCoordinatorRoutes({
     on: () => state.on,
     coordinators,
     root: (threadId) => ROOTS[threadId] ?? null,
+    owner: (threadId) => OWNERS[threadId] ?? null,
     knownAgent: (host) => ["claude-code", "codex", "pi", "opencode"].includes(host),
     projectExists: (id) => PROJECTS.has(id),
     fromDeviceDoor: (req) => doors.has(req),
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
     serverSession: SESSION,
+    onMade: (c) => tellCoordinatorMade(notes, c),
+    notRunning: () => state.notRunning,
+    restart: async (c) => {
+      if (state.restartFails) throw new InboxError("not_restarted", "It could not be started again.");
+      state.restarts.push(c.id);
+      state.notRunning = null;
+    },
   });
   const call = async (path: string, init: { method?: string; body?: Record<string, unknown>; window?: boolean; door?: boolean } = {}) => {
     const window = init.window ?? true;
@@ -66,7 +105,7 @@ function setup(start: { on?: boolean } = {}) {
     if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { dir, state, coordinators, call, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
+  return { dir, state, coordinators, call, tells, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
 }
 
 const END = "/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/end";
@@ -128,11 +167,36 @@ describe("on", () => {
     expect((await call("/api/inbox/coordinators"))?.json.coordinators.length).toBe(1);
   });
 
-  test("the thread must be this computer's, started by the person with a launched agent", async () => {
+  test("a thread the person sent to a running session, and an agent's own thread, become coordinators; the list names their agent", async () => {
+    const { call, tells } = setup();
+    expect(await call("/api/inbox/coordinators", { body: { thread_id: "msg_typed" } })).toMatchObject({ status: 200, json: { coordinator: { thread_id: "msg_typed", chat_agent: { session: "ses_running", host: "claude-code" } } } });
+    expect(await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent" } })).toMatchObject({ status: 200, json: { coordinator: { thread_id: "msg_agent" } } });
+    // Each one's agent is told it is a coordinator now, the same note a launched one gets.
+    expect(tells.map((t) => t.threadId)).toEqual(["msg_typed", "msg_agent"]);
+    const listed = (await call("/api/inbox/coordinators"))?.json.coordinators as { thread_id: string; chat_agent?: { session: string } }[];
+    expect(listed.map((c) => [c.thread_id, c.chat_agent?.session])).toEqual([
+      ["msg_typed", "ses_running"],
+      ["msg_agent", "ses_agent"],
+    ]);
+  });
+
+  test("a session is one coordinator's agent at most: its second thread is refused as held, another session's thread is made", async () => {
+    const { call } = setup();
+    const first = await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent" } });
+    const second = await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent2" } });
+    expect(second).toMatchObject({ status: 409, json: { code: "thread_held", error: "Another coordinator holds that thread.", coordinator_id: first?.json.coordinator.id } });
+    expect(await call("/api/inbox/coordinators", { body: { thread_id: "msg_typed" } })).toMatchObject({ status: 200, json: { coordinator: { thread_id: "msg_typed" } } });
+    // Ended, its agent may be a new coordinator's.
+    await call(`/api/inbox/coordinators/${first?.json.coordinator.id}/end`, { body: {} });
+    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent2" } }))?.status).toBe(200);
+  });
+
+  test("the thread must be this computer's, with an agent in it; never a routine's run or a ghost thread", async () => {
     const { call, file } = setup();
     expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_far" } }))?.json.code).toBe("thread_not_found");
-    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_agent" } }))).toMatchObject({ status: 409, json: { code: "not_a_chat" } });
-    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_typed" } }))?.json.code).toBe("not_a_chat");
+    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_dry" } }))).toMatchObject({ status: 409, json: { code: "not_a_chat", error: "Only a thread with an agent in it can be one." } });
+    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_routine" } }))).toMatchObject({ status: 409, json: { code: "not_a_chat", error: "A routine's run or a Swarm copy of a thread can't be one." } });
+    expect((await call("/api/inbox/coordinators", { body: { thread_id: "msg_ghost" } }))?.json.code).toBe("not_a_chat");
     for (const body of [{}, { thread_id: 5 }, { thread_id: "../x" }, { thread_id: "msg_chat", name: 3 }, { thread_id: "msg_chat", name: "x".repeat(81) }]) {
       expect((await call("/api/inbox/coordinators", { body }))?.status).toBe(422);
     }
@@ -150,6 +214,60 @@ describe("on", () => {
     expect((await call(`/api/inbox/coordinators/${made.id}/end`, { body: {}, window: false }))?.status).toBe(403);
     expect(coordinators.get(made.id)?.ended_at).toBeUndefined();
     expect((await call("/api/inbox/coordinators", { method: "DELETE" }))?.status).toBe(405);
+  });
+});
+
+describe("the chat's agent is told", () => {
+  const MAKE = "/api/inbox/coordinators";
+  test("a make tells the chat's own agent once, in the Inbox's note words, as a note it is woken by", async () => {
+    const { call, tells } = setup();
+    const made = await call(MAKE, { body: { thread_id: "msg_chat", name: "Release desk" } });
+    expect(tells).toEqual([
+      {
+        threadId: "msg_chat",
+        input: {
+          body: COORDINATOR_MADE_NOTE,
+          to: { host: "codex", session: "ses_msg_chat" },
+          coordinator_note: { coordinator: made!.json.coordinator.id, name: "Release desk", host: "codex", kind: "watch" },
+        },
+      },
+    ]);
+  });
+
+  test("making it again, or a retry of the same press, tells it nothing more", async () => {
+    const { call, tells } = setup();
+    await call(MAKE, { body: { thread_id: "msg_chat" } });
+    expect((await call(MAKE, { body: { thread_id: "msg_chat" } }))?.json.code).toBe("already_coordinator");
+    expect((await call(MAKE, { body: { thread_id: "msg_chat", name: "Again" } }))?.status).toBe(409);
+    expect(tells.length).toBe(1);
+  });
+
+  test("nothing is told while the switch is off, through a door, to an agent's own call, or for a refused make", async () => {
+    const { call, tells, state } = setup({ on: false });
+    await call(MAKE, { body: { thread_id: "msg_chat" } });
+    state.on = true;
+    await call(MAKE, { body: { thread_id: "msg_chat" }, door: true });
+    await call(MAKE, { body: { thread_id: "msg_chat" }, window: false });
+    await call(MAKE, { body: { thread_id: "msg_dry" } });
+    await call(MAKE, { body: { thread_id: "msg_routine" } });
+    expect(tells).toEqual([]);
+  });
+
+  test("a chat whose agent is not live gets no note, which would start its session again; the make still stands", async () => {
+    const { call, tells, state, coordinators } = setup();
+    state.live = false;
+    expect((await call(MAKE, { body: { thread_id: "msg_chat" } }))?.status).toBe(200);
+    expect(tells).toEqual([]);
+    expect(coordinators.list().map((c) => c.thread_id)).toEqual(["msg_chat"]);
+  });
+
+  test("a note that cannot be written leaves the make answered and saved, so the window does not retry it", async () => {
+    const { call, state, coordinators } = setup();
+    state.failNote = true;
+    const made = await call(MAKE, { body: { thread_id: "msg_chat" } });
+    expect(made?.status).toBe(200);
+    expect(made?.json).toMatchObject({ ok: true, coordinator: { thread_id: "msg_chat" } });
+    expect(coordinators.list().length).toBe(1);
   });
 });
 
@@ -261,5 +379,52 @@ describe("the person's parts", () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
     expect(await call(at(id, "dev-set"), { body: { summary: "x" } })).toBeNull();
+  });
+});
+
+describe("a coordinator whose own session is not running (coordinator-wake.ts)", () => {
+  const DOWN: CoordinatorNotRunning = { why: "stopped_by_you", threads: 2, reminders: 0, cause: null, agent: "claude-code" };
+
+  test("the read says so for a live coordinator, and Restart (the window's press only) starts it and answers it running", async () => {
+    const { call, coordinators, state } = setup();
+    const id = coordinators.make({ thread_id: "msg_chat", name: null }).id;
+    state.notRunning = DOWN;
+    expect((await call("/api/inbox/coordinators"))!.json.coordinators[0].not_running).toEqual(DOWN);
+    const path = `/api/inbox/coordinators/${id}/restart`;
+    expect((await call(path, { body: {}, window: false }))!.status).toBe(403);
+    expect(state.restarts).toEqual([]);
+    const pressed = await call(path, { body: {} });
+    expect(pressed!.status).toBe(200);
+    expect(state.restarts).toEqual([id]);
+    expect(pressed!.json.coordinator.not_running).toBeUndefined();
+    state.restartFails = true;
+    expect(await call(path, { body: {} })).toMatchObject({ status: 409, json: { code: "not_restarted" } });
+    // Ended: never said, never restarted.
+    coordinators.end(id);
+    state.notRunning = DOWN;
+    expect((await call("/api/inbox/coordinators"))!.json.coordinators[0].not_running).toBeUndefined();
+    expect(await call(path, { body: {} })).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
+  });
+
+  test("every press's answer carries it as the read does, so the warning never goes until it is no longer true", async () => {
+    const { call, coordinators, state } = setup();
+    const id = coordinators.make({ thread_id: "msg_chat", name: null }).id;
+    state.notRunning = DOWN;
+    const instructions = await call(`/api/inbox/coordinators/${id}/instructions`, { body: { instructions: "Keep it short." } });
+    expect(instructions!.json.coordinator.not_running).toEqual(DOWN);
+    const settings = await call(`/api/inbox/coordinators/${id}/settings`, { body: { settings: { looks_after: "all" } } });
+    expect(settings!.json.coordinator.not_running).toEqual(DOWN);
+    const cleared = await call(`/api/inbox/coordinators/${id}/clear`, { body: { lines: ["Ledger is waiting on review."] } });
+    expect(cleared!.json.coordinator.not_running).toEqual(DOWN);
+  });
+
+  test("off, and through a device door: Restart is the plain 404 and starts nothing", async () => {
+    const { call, coordinators, state } = setup();
+    const id = coordinators.make({ thread_id: "msg_chat", name: null }).id;
+    const path = `/api/inbox/coordinators/${id}/restart`;
+    expect((await call(path, { body: {}, door: true }))!.status).toBe(404);
+    state.on = false;
+    expect(await call(path, { body: {} })).toEqual({ status: 404, json: { error: "Not found", code: "not_found" } });
+    expect(state.restarts).toEqual([]);
   });
 });

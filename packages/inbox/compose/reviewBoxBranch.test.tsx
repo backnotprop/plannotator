@@ -87,8 +87,9 @@ test.skipIf(!hasDom)("a branch too large to sum: To stays on the branch's projec
   open(started);
   await settle();
   expect(el('[data-compose-to]').getAttribute('data-compose-to')).toBe('ses_spaces');
-  // Not "No changes": nothing is said of a size that could not be read, and Send stays on.
-  expect(document.querySelector('[data-review-size]')).toBeNull();
+  // Not "No changes": a size that could not be read says why, in the server's words, and Send stays on.
+  expect(el('[data-review-size]').textContent).not.toBe('No changes');
+  expect(el('[data-review-size-failed]').textContent).toBe('This diff is too large to read here.');
   expect(el('[data-compose-send]').classList.contains('ib-dis')).toBe(false);
   await act(async () => el('[data-compose-send]').click());
   await settle();

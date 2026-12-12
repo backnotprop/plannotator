@@ -1,13 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import { GuideAwayContext } from './guideAway';
 import { createPortal } from 'react-dom';
-import type { Annotation, CodeAnnotation, GuideProseAnchor } from '@plannotator/ui/types';
+import type { Annotation, CodeAnnotation, GuideProseAnchor, ImageAttachment } from '@plannotator/ui/types';
 import { AnnotationType } from '@plannotator/ui/types';
 import { CommentPopover, restoreCommentDraft } from '@plannotator/ui/components/CommentPopover';
 import { useAnnotationHighlighter } from '@plannotator/ui/hooks/useAnnotationHighlighter';
 import type { GuideHostValue, GuideProseWhere } from '@plannotator/guide-viewer/host';
 import type { GuideProseComment } from '../../reviewDecision';
 
-type AddProseComment = (text: string, prose: GuideProseComment) => boolean | void;
+type AddProseComment = (text: string, prose: GuideProseComment, images?: ImageAttachment[]) => boolean | void;
 
 /** A comment on the guide's prose, as the text highlighter sees it. */
 function toHighlighterAnnotation(ann: CodeAnnotation, anchor: GuideProseAnchor): Annotation {
@@ -62,6 +63,8 @@ const GuideProseComments: React.FC<{
   children: React.ReactNode;
 }> = ({ where, annotations, onAdd, onSelect, selectedId, children }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Left for a file outside the review: the open box is not drawn over the file; it and its words come back with the guide.
+  const away = useContext(GuideAwayContext);
   const whereKey = where.kind === 'chapter' ? where.index : 'overview';
   const highlighterAnnotations = useMemo(
     () => annotations.flatMap((ann) => (ann.guideProse && isAt(ann.guideProse, where) ? [toHighlighterAnnotation(ann, ann.guideProse)] : [])),
@@ -76,11 +79,12 @@ const GuideProseComments: React.FC<{
   const draftKeyRef = useRef<string | null>(null);
   const handleAdd = useCallback(
     (ann: Annotation) => {
-      const added = !!ann.text?.trim() && onAdd(ann.text, { id: ann.id, guideProse: proseAnchor(ann, whereRef.current) }) !== false;
+      const text = ann.text ?? '';
+      const added = onAdd(text, { id: ann.id, guideProse: proseAnchor(ann, whereRef.current) }, ann.images) !== false;
       if (added) return;
       removeHighlightRef.current(ann.id);
-      // A refused add puts the words back as the draft, so the composer on those words shows them again.
-      if (draftKeyRef.current && ann.text) restoreCommentDraft(draftKeyRef.current, ann.text);
+      // A refused add puts the words and pictures back as the draft, so the composer on those words shows them again.
+      if (draftKeyRef.current) restoreCommentDraft(draftKeyRef.current, text, ann.images);
     },
     [onAdd],
   );
@@ -116,7 +120,7 @@ const GuideProseComments: React.FC<{
   return (
     <div ref={containerRef} className="contents" data-guide-prose-comments={whereKey}>
       {children}
-      {popover &&
+      {popover && !away &&
         createPortal(
           <CommentPopover
             anchorEl={popover.anchorEl}
@@ -124,7 +128,6 @@ const GuideProseComments: React.FC<{
             initialText={popover.initialText}
             draftKey={draftKey ?? undefined}
             isGlobal={false}
-            allowImages={false}
             onSubmit={hook.handleCommentSubmit}
             onClose={hook.handleCommentClose}
           />,

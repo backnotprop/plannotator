@@ -29,10 +29,12 @@ export interface DecisionCardPlace {
   base?: string | null;
 }
 
-/** The srcs the question draws in place: its `Shows:`, its picture choices, its `Prototype:` pages. */
+/** The srcs the question draws in place: its `Shows:` lines, its picture choices, its `Prototype:` pages. */
 function drawnInPlace(question: InboxDecision['question']): string[] {
   return [
     question.shows?.src,
+    // Every thing to look at: the card lists them, so they are not counted again.
+    ...(question.looks ?? []).map((look) => look.src),
     question.prototype?.target,
     ...(question.choices ?? []).flatMap((choice) => [choice.image?.src, choice.prototype?.target]),
   ].filter((src): src is string => typeof src === 'string' && src.trim() !== '');

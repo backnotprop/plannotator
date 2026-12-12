@@ -6,6 +6,7 @@ import { onHiddenWritten, pullsShown, settleHidden, useHiddenChanges } from '../
 import type { Route } from '../app/route';
 import { boardInDocket, boardInProject, boardProjectName, sheetModel } from './sheetModel';
 import { takeDocket, useDocket } from '../pulls/docket';
+import { useHeldWhileMerging } from '../pulls/mergedHere';
 import { onPullsRan } from './bulkActions';
 
 export interface SheetPullsState {
@@ -128,11 +129,12 @@ export function useSheetPulls(enabled: boolean): SheetPullsState {
  * own page (a phone's) and beside a thread opened from Reviews (`project`, `docket`), and its head (the sidebar's
  * summary) counts what it shows.
  */
-export function useBoardInProject(model: InboxPullsAnswer | null, route: Pick<Route, 'page' | 'project' | 'reviews' | 'view'>, names: ReadonlyMap<string, string>, projects: readonly { id: string; name: string }[]) {
+export function useBoardInProject(live: InboxPullsAnswer | null, route: Pick<Route, 'page' | 'project' | 'reviews' | 'view'>, names: ReadonlyMap<string, string>, projects: readonly { id: string; name: string }[]) {
   const own = route.page === 'reviews' || route.page === 'prs';
   const project = own ? (route.project ?? null) : (route.reviews?.project ?? null);
   const docketOn = (own ? route.view : route.reviews?.view) === 'docket';
-  const docket = useDocket();
+  // While rows a Merge from Reviews' picks just took are held merged, the board beside them holds too (mergedHere.ts).
+  const { model, docket } = useHeldWhileMerging({ model: live, docket: useDocket() });
   const board = useMemo(() => (model ? boardInDocket(boardInProject(model, project), docketOn ? docket : null) : null), [model, project, docketOn, docket]);
   const head = useMemo(() => (board ? sheetModel(board, Date.now(), {}).head : null), [board]);
   return { project, docket: docketOn, board, head, name: boardProjectName(project, names, projects) };

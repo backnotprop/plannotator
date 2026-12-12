@@ -634,6 +634,8 @@ test('the top bar holds what the rail held: chapters, the count, files, Overview
   // The gear: code review's popover, with its Whole file (the diffs obey it) and without Hide whitespace.
   await controls.getByRole('button', { name: 'Diff display options' }).click();
   await expect(page.locator('[data-diff-display-popup]').getByRole('switch')).toHaveText(['Wrap long lines', 'Line numbers', 'Backgrounds', 'Whole file', 'Show moved & renamed code']);
+  // It still fades: theme.css's `*` turns every transition off, and `revert-layer` hands a starting-style surface its own back.
+  expect(await page.locator('[data-diff-display-popup]').evaluate((el) => getComputedStyle(el).transitionProperty)).toContain('opacity');
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-diff-display-popup]')).toHaveCount(0);
   await expect(pane).toBeVisible();
@@ -833,6 +835,8 @@ test('a phone at 390 px: one row of one height, and the same menu as a desktop h
     expect(new Set(boxes.map((box) => box.height))).toEqual(new Set([36]));
     expect(new Set(boxes.map((box) => box.y))).toEqual(new Set([boxes[0]!.y]));
     await expect(bar.getByText('Approve', { exact: true })).toBeVisible();
+    // Said once: the word on show is the button's name, with no hidden copy beside it ("Approve Approve").
+    await expect(bar.locator('[data-decision-primary]')).toHaveAccessibleName('Approve');
     await expectBarFits(page);
 
     // The menu names the review and where it comes from, switches the mode, and goes to a chapter.

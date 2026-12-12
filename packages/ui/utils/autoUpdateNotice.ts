@@ -5,11 +5,12 @@
  * /api/diff when the data dir records an install attempt: `updated` once the
  * running binary is the new version, `failed` when the install script exited
  * non-zero. The notice id is stable per attempt; the "seen" marker is a cookie,
- * which is shared across the random ports sessions run on, so the toast shows
- * once whichever app (plan, annotate, review) loads first.
+ * which is shared across the random ports sessions run on, and the server keeps
+ * it too, so the toast shows once whichever app (plan, annotate, review) and
+ * whichever browser loads first.
  */
 
-import { getItem, setItem } from './storage';
+import { firstRunGate, shareFirstRunSeen } from './firstRunSeen';
 
 export interface AutoUpdateNotice {
   id: string;
@@ -44,12 +45,19 @@ export function parseAutoUpdateNotice(value: unknown): AutoUpdateNotice | undefi
 }
 
 /**
- * True the first time a given notice is claimed in this browser, false after.
- * Claiming marks it seen, so a caller shows the toast only when this is true.
+ * True the first time a given notice is claimed, false after. Claiming marks it
+ * seen, so a caller claims it as it shows the toast, and only shows it when this
+ * is true. "Seen" is kept in the cookie and by the server (#1052,
+ * firstRunSeen.ts), so a browser that keeps no cookies does not show it again.
  */
 export function claimAutoUpdateNotice(notice: AutoUpdateNotice): boolean {
-  if (getItem(SEEN_KEY) === notice.id) return false;
-  setItem(SEEN_KEY, notice.id);
+  const gate = firstRunGate(SEEN_KEY, notice.id);
+  if (gate.seen()) {
+    // Shown in this browser before the server kept it: the server learns it now.
+    shareFirstRunSeen();
+    return false;
+  }
+  gate.mark();
   return true;
 }
 

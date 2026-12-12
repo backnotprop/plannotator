@@ -14,6 +14,8 @@ export interface FakeOpenCodeLaunchState {
   /** OpenCode's own agents (`GET /api/agent`); absent, that read fails, as an OpenCode that can't list them. */
   agents?: { id: string; mode: "primary" | "subagent" | "all"; hidden: boolean }[];
   failTurn?: string | null;
+  /** With `failTurn`: the turn fails before the plugin says `delivered` (that comes 400 ms after the turn ended). */
+  deliveredLate?: boolean;
   turnMs?: number;
   /** How long making a session takes (`POST /api/session`). */
   sessionMs?: number;
@@ -106,8 +108,11 @@ async function watch(session) {
     for (const command of commands) {
       if (!command || typeof command.id !== "string" || taken.has(command.id)) continue;
       taken.add(command.id);
-      await post("/api/inbox/bridge/event", { type: "delivered", id: command.id }).catch(() => {});
-      queue = queue.then(() => turn(session, command.body, { id: command.id, registry }));
+      // deliveredLate with failTurn: the turn fails before the plugin says delivered (400 ms after it ended).
+      const late = !!(state().failTurn && state().deliveredLate);
+      const delivered = () => post("/api/inbox/bridge/event", { type: "delivered", id: command.id }).catch(() => {});
+      if (!late) await delivered();
+      queue = queue.then(() => turn(session, command.body, { id: command.id, registry })).then(() => (late ? sleep(400).then(delivered) : undefined));
     }
   }
 }
@@ -118,10 +123,12 @@ async function turn(session, text, command) {
   log({ event: "turn", session, text });
   s.busy = true;
   emit("session.execution.started", { sessionID: session });
+  // "APPROVE": a shell command's ask; "APPROVE:<tool>": the ask before a call of that tool (its action is the tool's id).
+  const tool = /APPROVE:([\w-]+)/.exec(text);
   if (text.includes("APPROVE")) {
     const id = "per_" + Math.random().toString(36).slice(2, 12);
     const decided = new Promise((resolve) => permissions.set(id, resolve));
-    emit("permission.asked", { id, sessionID: session, action: "shell", resources: ["touch approved.txt"], save: ["touch *"] });
+    emit("permission.asked", tool ? { id, sessionID: session, action: tool[1], resources: ["*"], save: ["*"] } : { id, sessionID: session, action: "shell", resources: ["touch approved.txt"], save: ["touch *"] });
     const decision = await decided;
     if (decision === "reject") { s.busy = false; emit("session.execution.interrupted", { sessionID: session }); return; }
   }

@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { leaveRecentView } from './listRecentView';
 import { useCoveredBacks } from './listFilterRecent';
+import { countListSort } from './listUsage';
 import type { ListSort } from './listView';
 
 /** The list the view was turned on in (its place: the sidebar's project, machine, agent and tag), or null: off. */
@@ -43,6 +44,8 @@ export function showSentView(place: string): void {
   if (shownIn === place) return;
   shownIn = place;
   turns += 1;
+  // The anonymous usage totals (listUsage.ts): this order was used today.
+  countListSort('sent');
   emit();
 }
 

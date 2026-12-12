@@ -30,7 +30,7 @@ import { detachedInboxEnv, inboxThreadRef } from "./inbox-command";
 import { fillInboxToolArguments, inboxCallHostSession, inboxHostSessionFromEnv, inboxQwenShimContext, INBOX_SESSION_HOST_NAMES, runInboxMcpShim } from "./inbox-mcp-shim";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, mustSignalInbox, signalProvenInbox, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, mustSignalInbox, signalProvenInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const roots: string[] = [];
@@ -47,10 +47,17 @@ afterAll(() => {
   removeStubbedHtml(stubs);
 });
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0)) await cleanup();
-  await stopProvenInboxes(started.splice(0), { signal: "SIGKILL" });
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  try {
+    for (const cleanup of cleanups.splice(0)) await cleanup();
+  } finally {
+    await stopProvenInboxes(started.splice(0), { signal: "SIGKILL" });
+    for (const root of roots.splice(0)) {
+      // And any no `track()` read: one the `inbox mcp` shim started before its client failed to connect.
+      await stopInboxesUnder(root);
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+}, 30_000);
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis();
 
@@ -71,6 +78,7 @@ interface Sandbox {
 function sandbox(): Sandbox {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-cli-")));
   roots.push(root);
+  stopInboxesUnderWhenGone(root);
   const home = join(root, "home");
   const dataDir = join(home, ".plannotator");
   mkdirSync(home, { recursive: true });

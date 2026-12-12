@@ -38,6 +38,7 @@ import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
 import { inboxMessageImageUrl } from '../images';
 import { choiceName } from '../optionSets';
+import { plainLabel } from '../folding';
 import type { FileRef } from '../fileRefs';
 import { usePickSave } from '../data/actions/picks';
 import { useInboxQueryClient } from '../data/client';
@@ -955,7 +956,7 @@ export function DecisionMode(props: DecisionModeProps) {
       if (q?.state === 'picked' && q.picked_at) return `Picked ${whenTime(q.picked_at)} · in your draft`;
       return null;
     };
-    return { message, projectRoot: held.thread.project.root, repo: held.thread.project.repo ?? null, answers, footerFor };
+    return { message, projectRoot: held.thread.project.root, repo: held.thread.project.repo ?? null, answers, footerFor, threadMessages: held.thread.messages };
   };
 
   /** A picture choice's zoom: the viewer over that question's choices, each named by its choice, on the one zoomed. */
@@ -1308,7 +1309,7 @@ function Overview({ queue, onPick }: { queue: QueueState; onPick: (id: string) =
               return (
                 <li key={dot.id}>
                   <button type="button" className="ib-dm-allrow" data-on={dot.state === 'current' ? '' : undefined} onClick={() => onPick(dot.id)}>
-                    <span className="ib-dm-allp">{d.question.prompt}</span>
+                    <span className="ib-dm-allp">{plainLabel(d.question.prompt)}</span>
                     <span className="ib-dm-alls">{state}</span>
                   </button>
                 </li>

@@ -26,8 +26,8 @@ export function HeldLine({ text, machine, at }: { text: string; machine: HeldMac
   return <OutboxStateLine line={{ tone: 'waiting', text: machine ? heldWords(machine) : text }} machine={machine} foot={at} />;
 }
 
-/** What to do once a held write settled: it landed (`delivered`, with the other computer's answer when known), or not. */
-export type HeldThen = { delivered?: (answer: unknown) => void; lost?: () => void };
+/** What to do once a held write settled: it landed (`delivered`, with the other computer's answer when known), or not (`lost`, with its refusal when it was refused). */
+export type HeldThen = { delivered?: (answer: unknown) => void; lost?: (answer: unknown) => void };
 
 /** `thread`: the thread it was made in; its follow-up runs only while that thread is the one shown. */
 type Held = { for: string; key: string; at: number; machine: HeldMachine; then: HeldThen; thread: string | null };
@@ -93,7 +93,7 @@ export function useHeldWrite(setLine: Dispatch<SetStateAction<string | null>>, o
         // Its answer's ids are that computer's, as a write answered at once (api.ts post).
         if (entry) rememberMachine(idsIn(entry.answer), entry.machine);
         one.then.delivered?.(entry?.answer);
-      } else one.then.lost?.();
+      } else one.then.lost?.(entry.answer);
     }
   }, [entries, helds, machine, setLine]);
   /** The line from a write's failure; true when it was held (on its way, not failed). */

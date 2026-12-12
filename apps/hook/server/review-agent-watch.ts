@@ -79,6 +79,12 @@ export interface AgentWatch {
   presence(): AgentPresence;
   /** For the page and for ending a local review: the agent is surely gone (see the top of this file). */
   ended(): boolean;
+  /**
+   * A mod launch's only: the process its lease names no longer runs, however
+   * fresh the lease (a T3 Code thread's Claude that T3 stopped,
+   * review-t3-wake.ts). False when the lease names no pid.
+   */
+  holderStopped?(): boolean;
 }
 
 /** Whether stdout still has a reader: "closed" only on EPIPE. */
@@ -209,6 +215,10 @@ export function modLeaseAgentWatch(options: {
     ended: () => {
       const seen = look();
       return !!seen && seen.stillFor >= MOD_AGENT_GONE_AFTER_MS && holderGone(seen.lease);
+    },
+    holderStopped: () => {
+      const seen = look();
+      return !!seen && holderGone(seen.lease);
     },
   };
 }

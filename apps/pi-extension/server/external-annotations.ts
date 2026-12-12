@@ -16,6 +16,7 @@ import {
 	HEARTBEAT_INTERVAL_MS,
 	validateReplyTarget,
 	validateAnnotationPatch,
+	validateContextPatch,
 	type StorableAnnotation,
 	type ExternalAnnotationEvent,
 } from "../generated/external-annotation.ts";
@@ -185,6 +186,14 @@ export function createExternalAnnotationHandler(mode: "plan" | "review") {
 				const patch = validateAnnotationPatch(mode, body);
 				if ("error" in patch) {
 					json(res, { error: patch.error }, 400);
+					return true;
+				}
+				const contextProblem = validateContextPatch(
+					store.getAll().find((a) => a.id === id),
+					patch.fields,
+				);
+				if (contextProblem) {
+					json(res, { error: contextProblem }, 400);
 					return true;
 				}
 				// A reply must point at an existing, different annotation and must

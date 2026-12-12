@@ -469,6 +469,15 @@ describe("remembered install flags", () => {
     expect(installerFlagArgs(["skip-claude-plugin"], "win32")).toEqual(["-SkipClaudePlugin"]);
   });
 
+  test("skip-zcode is replayed with each installer's spelling", () => {
+    // Recorded by install.sh / install.ps1 / install.cmd for --skip-zcode
+    // (-SkipZcode), so an auto-update keeps the ZCode opt-out.
+    expect(parseInstallFlags({ v: 1, flags: ["skip-zcode"] })).toEqual({ flags: ["skip-zcode"] });
+    expect(installerFlagArgs(["skip-zcode"], "linux")).toEqual(["--skip-zcode"]);
+    expect(installerFlagArgs(["skip-zcode"], "darwin")).toEqual(["--skip-zcode"]);
+    expect(installerFlagArgs(["skip-zcode"], "win32")).toEqual(["-SkipZcode"]);
+  });
+
   test("flags are spelled for each installer", () => {
     const flags = ["minimal", "with-call-flow", "skip-opencode"] as const;
     expect(installerFlagArgs(flags, "linux")).toEqual(["--minimal", "--with-call-flow", "--skip-opencode"]);

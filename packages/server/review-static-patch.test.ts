@@ -153,6 +153,65 @@ for (const [runtime, startServer] of [
       }
     });
 
+    test("a re-piped patch restores viewed marks only for files whose hunks did not change", async () => {
+      useTempDataDir();
+      const patchCwd = makeTempDir("plannotator-static-patch-cwd-");
+      const fileA = "diff --git a/a.ts b/a.ts\n@@ -1 +1 @@\n-a\n+b\n"
+        + "diff --git a/e.py b/e.py\nnew file mode 100644\n--- /dev/null\n+++ b/e.py\n"
+        + "diff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n";
+      const open = async (rawPatch: string, cwd: string) => {
+        if (runtime === "Pi") await reservePiPort();
+        const server = await startServer({
+          rawPatch,
+          gitRef: "stdin patch",
+          patchCwd: cwd,
+          diffType: "static-patch",
+          origin: runtime === "Pi" ? "pi" : "claude-code",
+          htmlContent: MINIMAL_HTML,
+        });
+        const diff = (await fetch(`${server.url}/api/diff`).then((r) => r.json())) as { snapshotId: string };
+        const endpoint = `${server.url}/api/review-progress?snapshot=${encodeURIComponent(diff.snapshotId)}`;
+        const data = (await fetch(endpoint).then((r) => r.json())) as {
+          available: boolean;
+          key: string;
+          fingerprints: Record<string, string>;
+          viewedFiles: string[];
+        };
+        return { server, endpoint, data };
+      };
+
+      const first = await open(fileA + "diff --git a/b.ts b/b.ts\n@@ -1 +1 @@\n-a\n+b\n", patchCwd);
+      try {
+        expect(first.data.available).toBe(true);
+        const saved = await fetch(first.endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            key: first.data.key,
+            changes: ["a.ts", "e.py", "b.ts"].map((path) => ({ path, viewed: true, fingerprint: first.data.fingerprints[path] })),
+          }),
+        });
+        expect(saved.status).toBe(200);
+      } finally {
+        first.server.stop();
+      }
+
+      const edited = fileA + "diff --git a/b.ts b/b.ts\n@@ -1 +1 @@\n-a\n+c\n";
+      const second = await open(edited, patchCwd);
+      second.server.stop();
+      expect(second.data.viewedFiles).toEqual(["a.ts", "e.py"]);
+      expect(Object.keys(second.data.fingerprints)).not.toContain("img.png");
+
+      // e.g. `git diff; git diff --cached`: a new block for a viewed path is unviewed.
+      const third = await open("diff --git a/a.ts b/a.ts\n@@ -5 +5 @@\n-x\n+y\n" + edited, patchCwd);
+      third.server.stop();
+      expect(third.data.viewedFiles).toEqual(["e.py"]);
+
+      const elsewhere = await open(edited, makeTempDir("plannotator-static-patch-other-"));
+      elsewhere.server.stop();
+      expect(elsewhere.data.viewedFiles).toEqual([]);
+    });
+
     test("an ordinary VCS review carries no advert and keeps file access", async () => {
       useTempDataDir();
       const repoDir = initRepo();

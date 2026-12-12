@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { installFakeOpenCodeLaunch, type FakeOpenCodeLaunchState } from "../../tests/helpers/fake-opencode-launch";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
 import { createInboxLaunch } from "./inbox-launch";
@@ -42,7 +43,8 @@ const cachedPlugin = (home: string, version: string, launches: boolean, generati
   writeFileSync(join(dir, "dist", "server.js"), launches ? `const watch = process.env.${OPENCODE_LAUNCH_ENV};` : "export default {};");
 };
 
-function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; withOpenCode?: boolean; rex?: boolean } = {}) {
+/** `full`: Settings → Agents' "Start new sessions with full permissions" as the person set it (absent: never set). */
+function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; withOpenCode?: boolean; rex?: boolean; full?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-opencode-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -50,7 +52,7 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
   const folder = join(root, "project");
   for (const dir of [home, dataDir, folder, join(home, ".config", "opencode")]) mkdirSync(dir, { recursive: true });
   if (options.plugin !== false) writeFileSync(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ plugins: ["@plannotator/opencode"] }));
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.rex ? { startIn: "rex" } : {}) } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.rex ? { startIn: "rex" } : {}), ...(options.full !== undefined ? { fullPermissions: options.full } : {}) } }));
   // Rex chosen: the tabs it was asked for (a stand-in for inbox-rex.ts; no Rex is reached).
   const rexTabs: { command: string; tab: string }[] = [];
   const before = process.env.PLANNOTATOR_DATA_DIR;
@@ -210,6 +212,57 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect((await t.launch.composeBlock())!.agents.find((a) => a.agent === "opencode")?.choices?.last).toEqual({ model: "opencode/big-pickle", primary_agent: "plan" });
   });
 
+  test("a turn that fails: one note in OpenCode's words, the line says OpenCode couldn't answer, the coordinator's watch reads it as failed, and the next good turn clears it", async () => {
+    const t = setup({ state: { failTurn: "Model not found: opencode/flint-40b-free." } });
+    const root = await t.send("Tidy the readme.");
+    const notes = () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .filter((m) => m.author.kind === "agent" && m.body.startsWith("OpenCode's turn ended"))
+        .map((m) => m.body);
+    await until("the note", () => notes().length > 0);
+    const failed = await until("the line", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "failed" && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true });
+    for (let i = 0; i < 3; i++) t.launch.sweep(i % 2 === 0);
+    expect(notes()).toEqual(["OpenCode's turn ended with an error: Model not found: opencode/flint-40b-free."]);
+    expect(coordinatorWatchStateOf(root.thread_id, failed)).toBe("failed");
+
+    t.fake.set({});
+    const good = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" }).reply!;
+    await until("the reply went in", () => t.fake.turns().some((turn) => turn.text.includes("Try once more.")) && t.store.message(good.id)!.delivery);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    expect(notes()).toHaveLength(1);
+  }, 30_000);
+
+  test("after the server restarts, a turn that fails before the plugin says which item it took offers no Try again: the answered root is never sent again", async () => {
+    const t = setup({ state: { turnMs: 300 } });
+    const root = await t.send("Tidy the readme.");
+    await until("the root taken", async () => (t.launch.sweep(true), t.store.message(root.id)!.delivery && (await t.launch.runOf(root.id))?.state === "working"));
+    await until("the root's turn ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    const launchId = t.store.message(root.id)!.launch!.id;
+    const pid = t.fake.starts()[0]!.pid;
+    expect((await t.stopRoute(launchId))!.status).toBe(200);
+    await until("the server ended", () => !t.fake.alive(pid));
+
+    t.fake.set({ turnMs: 100, failTurn: "No API key for provider openai.", deliveredLate: true });
+    const { reply } = t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
+    await until("a second server", () => t.fake.starts()[1]);
+    await until("the reply said delivered, late", () => t.store.message(reply.id)!.delivery);
+    const failed = await until("the line", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "failed" && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
+    await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
+    expect(t.store.threadMessageIds(root.id).filter((id) => t.store.message(id)!.sent_again_to)).toEqual([]);
+  }, 30_000);
+
   test("Stop ends the server; the next reply starts one that watches the session from the start, and the reply goes in there", async () => {
     const t = setup({ state: { turnMs: 60_000 } });
     const root = await t.send("A long job.");
@@ -279,6 +332,44 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
       t.launch.sweep(true);
       return t.fake.http("POST", /\/permission\/[^/]+\/reply$/).some((call) => call.body?.decision === "once");
     });
+  });
+
+  const replies = (t: ReturnType<typeof setup>) => t.fake.http("POST", /\/permission\/[^/]+\/reply$/).map((call) => call.body?.decision);
+  const cards = (t: ReturnType<typeof setup>, root: { id: string }) => t.store.threadMessageIds(root.id).filter((m) => t.store.message(m)!.author.kind === "agent" && t.store.questionsOf(m).length > 0);
+
+  test("the session's own Inbox tool is allowed once at once, with no card; another tool's ask still draws one", async () => {
+    const t = setup();
+    const root = await t.send("Please APPROVE:plannotator_inbox this.");
+    await until("OpenCode got once", () => replies(t).length === 1);
+    expect(replies(t)).toEqual(["once"]);
+    expect(cards(t, root)).toEqual([]);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+    await until("the first turn over", () => t.fake.turns().length === 1);
+    // A tool whose id only starts like the Inbox's (an MCP server `plannotator` with a tool `inbox_extras`): a card.
+    t.store.sendReply(root.id, { words: "Then APPROVE:plannotator_inbox_extras it.", idempotency_key: "reply-1" });
+    await until("the other tool's card", () => cards(t, root).length === 1);
+    expect(replies(t)).toEqual(["once"]);
+  }, 20_000);
+
+  test("full permissions on: every ask of the session is allowed once at once, with no card, never always", async () => {
+    const t = setup({ full: true });
+    const root = await t.send("Please APPROVE this.");
+    await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    await until("OpenCode got once", () => replies(t).length === 1);
+    t.store.sendReply(root.id, { words: "Then APPROVE:github_create_issue it.", idempotency_key: "reply-1" });
+    await until("the second ask answered", () => replies(t).length === 2);
+    expect(replies(t)).toEqual(["once", "once"]);
+    expect(cards(t, root)).toEqual([]);
+  }, 20_000);
+
+  test("Rex: the tab's OpenCode gets --auto only when the launch has full permissions", async () => {
+    const { host, folder } = bareHost("opencode2");
+    const base = { id: "l1", agent: "opencode", folder, session: "ses_one", session_ref: "ses_one" };
+    const full = await host.rexCommand!({ ...base, full_permissions: true } as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
+    expect(full.ok && full.command).toContain(" opencode2 --standalone --auto --session 'ses_one'");
+    const asks = await host.rexCommand!(base as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
+    expect(asks.ok && asks.command).toContain(" opencode2 --standalone --session 'ses_one'");
   });
 
   test("a plugin that fails to load in the started server fails the start with OpenCode's words, and the server ends", async () => {

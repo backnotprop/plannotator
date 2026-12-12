@@ -17,7 +17,7 @@ const STILL = `
 [data-additions] [data-line][data-semantic-origin] { --pu-lean: 270deg; }
 [data-line][data-semantic-origin][data-semantic-start] { --pu-top: linear-gradient(var(--pu-edge), var(--pu-edge)); }
 [data-line][data-semantic-origin][data-semantic-end] { --pu-bottom: linear-gradient(var(--pu-edge), var(--pu-edge)); }
-path[data-connector-origin] { opacity: 1; fill-opacity: .2; stroke-opacity: .5; stroke-width: 1px; }
+path[data-connector-origin] { opacity: 1; stroke-opacity: .5; stroke-width: 1px; }
 path[data-connector-origin][data-connector-kind="moved"] { stroke: var(--diffs-moved-base); }
 path[data-connector-origin][data-connector-kind="modified"] { stroke: var(--diffs-edited-base); }
 path[data-connector-origin][data-connector-kind="reformatted"] { stroke: var(--diffs-reformatted-base); }

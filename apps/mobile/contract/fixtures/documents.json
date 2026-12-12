@@ -1,5 +1,5 @@
 {
-  "about": "Invented Markdown files for the blocks a document is split into. scripts/mobile/vectors-files.ts runs the window's own parser over these (packages/ui/utils/parser.ts parseMarkdownToBlocks and computeListIndices, with the front matter rule of packages/core/annotatable.ts) and scripts/mobile/vectors.ts writes vectors/documents.json. None holds display math, a raw HTML block or a link reference definition: the phone does not have those parts of the parser yet.",
+  "about": "Invented Markdown files for the blocks a document is split into. scripts/mobile/vectors-files.ts runs the window's own parser over these (packages/core/markdown-blocks.ts parseMarkdownToBlocks and computeListIndices, with the front matter rule of packages/core/annotatable.ts) and scripts/mobile/vectors.ts writes vectors/documents.json. None holds display math, a raw HTML block or a link reference definition: the phone does not have those parts of the parser yet.",
   "documents": [
     {
       "name": "retry-plan.md",

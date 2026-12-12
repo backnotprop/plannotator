@@ -22,7 +22,9 @@ import {
   type AgyAncestor,
 } from "./inbox-antigravity-command";
 import { antigravityPrintRun } from "@plannotator/core/inbox-types";
+import { readAntigravityLinkFile } from "../../../packages/server/inbox-antigravity-link-file";
 import { fillInboxToolArguments, markAgyPrintRun } from "./inbox-mcp-shim";
+import { notifyInboxOfAntigravityLink } from "./inbox-antigravity-notify";
 
 const CONVERSATION = "2cb0b3d5-163d-4a94-a19b-5b564a906739";
 const TOKEN = "7b46aaaa-bbbb-cccc-dddd-eeeeffff0000";
@@ -39,12 +41,17 @@ const AGY: AgyAncestor[] = [
   { pid: process.pid, args: ["/home/x/.local/bin/agy", "--dangerously-skip-permissions"] },
 ];
 
-function run(env: Record<string, string>, ancestors: AgyAncestor[] = AGY, dataDir = mkdtempSync(join(tmpdir(), "plannotator-agy-link-"))) {
+function run(
+  env: Record<string, string>,
+  ancestors: AgyAncestor[] = AGY,
+  dataDir = mkdtempSync(join(tmpdir(), "plannotator-agy-link-")),
+  more: { cwd?: string; notify?: (conversation: string) => Promise<unknown> } = {},
+) {
   roots.push(dataDir);
   const out: string[] = [];
   const err: string[] = [];
   const linkPath = join(dataDir, "inbox", "antigravity", "links", `${CONVERSATION}.json`);
-  const code = runInboxAntigravityCommand([], { env, dataDir, write: (line) => out.push(line), writeError: (line) => err.push(line), ancestors: () => ancestors });
+  const code = runInboxAntigravityCommand([], { env, dataDir, write: (line) => out.push(line), writeError: (line) => err.push(line), ancestors: () => ancestors, notify: async () => {}, ...more });
   return { code, out, err, linkPath, dataDir };
 }
 
@@ -65,6 +72,57 @@ describe("plannotator inbox antigravity", () => {
     expect(statSync(r.linkPath).mode & 0o777).toBe(0o600);
     expect(statSync(join(r.dataDir, "inbox", "antigravity", "links")).mode & 0o777).toBe(0o700);
     expect(JSON.parse(readFileSync(r.linkPath, "utf8"))).toMatchObject({ conversation: CONVERSATION, address: "localhost:56548", token: TOKEN, pid: process.pid });
+    // The Inbox's checked reader (the one every lookup and send goes through) takes what the command wrote.
+    expect(readAntigravityLinkFile(join(r.dataDir, "inbox", "antigravity", "links"), `${CONVERSATION}.json`)).toMatchObject({ token: TOKEN, handover: { conversation: CONVERSATION, pid: process.pid } });
+  });
+
+  test("the hand-over names its folder and its Rex pane, then the running Inbox is told the conversation (never the token)", async () => {
+    const told: { conversation: string; written: boolean }[] = [];
+    const rex = { TERM_PROGRAM: "rex", REX_SESSION: "session:11111111-2222-4333-8444-555555555555", REX_BLOCK: "block:66666666-7777-4888-9999-000000000000" };
+    const dataDir = mkdtempSync(join(tmpdir(), "plannotator-agy-link-"));
+    const linkPath = join(dataDir, "inbox", "antigravity", "links", `${CONVERSATION}.json`);
+    const r = run({ ...cliEnv, ...rex }, AGY, dataDir, {
+      cwd: "/work/ledger",
+      notify: async (conversation) => void told.push({ conversation, written: existsSync(linkPath) }),
+    });
+    expect(await r.code).toBe(0);
+    expect(JSON.parse(readFileSync(r.linkPath, "utf8"))).toMatchObject({ cwd: "/work/ledger", place: { kind: "rex", session: rex.REX_SESSION, block: rex.REX_BLOCK } });
+    expect(told).toEqual([{ conversation: CONVERSATION, written: true }]);
+    expect(r.out).toEqual([INBOX_ANTIGRAVITY_LINKED_TEXT]);
+
+    // Outside a Rex pane (or a terminal inside it that sets its own TERM_PROGRAM): no place.
+    const plain = run({ ...cliEnv, ...rex, TERM_PROGRAM: "tmux" }, AGY, undefined, { cwd: "/work/ledger" });
+    expect(await plain.code).toBe(0);
+    expect(JSON.parse(readFileSync(plain.linkPath, "utf8")).place).toBeUndefined();
+  });
+
+  test("an Inbox that cannot be told changes nothing for the agent: the same words, exit 0", async () => {
+    const r = run(cliEnv, AGY, undefined, { notify: () => Promise.reject(new Error("connection refused")) });
+    expect(await r.code).toBe(0);
+    expect(r.out).toEqual([INBOX_ANTIGRAVITY_LINKED_TEXT]);
+    expect(r.err).toEqual([]);
+    expect(existsSync(r.linkPath)).toBe(true);
+  });
+
+  test("telling the Inbox: the control route with the Inbox token, the conversation only; no Inbox or a failure answers false", async () => {
+    const sent: { url: string; init: RequestInit }[] = [];
+    const fetchStub = (async (url: string, init: RequestInit) => {
+      sent.push({ url, init });
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    expect(await notifyInboxOfAntigravityLink("/nowhere", CONVERSATION, { running: async () => ({ port: 41234, token: "inbox-token" }), fetch: fetchStub })).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toBe("http://127.0.0.1:41234/api/inbox/control/antigravity-link");
+    expect(sent[0]!.init.method).toBe("POST");
+    expect((sent[0]!.init.headers as Record<string, string>).Authorization).toBe("Bearer inbox-token");
+    expect(JSON.parse(String(sent[0]!.init.body))).toEqual({ conversation: CONVERSATION });
+
+    expect(await notifyInboxOfAntigravityLink("/nowhere", CONVERSATION, { running: async () => null, fetch: fetchStub })).toBe(false);
+    expect(sent).toHaveLength(1);
+    const failing = (async () => {
+      throw new Error("refused");
+    }) as unknown as typeof fetch;
+    expect(await notifyInboxOfAntigravityLink("/nowhere", CONVERSATION, { running: async () => ({ port: 41234, token: "inbox-token" }), fetch: failing })).toBe(false);
   });
 
   test("writing a hand-over removes the ones whose agy is gone, and keeps a running one's", async () => {

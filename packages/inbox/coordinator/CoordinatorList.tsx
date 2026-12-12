@@ -17,7 +17,7 @@ import { rowTimeIso } from '../rowDelivery';
 import { titleOf } from '../components/rowParts';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
-import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
+import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, type CoordinatorFace } from './CoordinatorPeek';
 import { peekEvents, peekWorthOpening } from './coordinatorPeekModel';
 
@@ -148,6 +148,12 @@ export function CoordinatorList({ coordinator, lines, onOpen, face = null }: { c
         <span className="ib-co-n">{lines.lines.length}</span>
       </div>
       <div className="ib-co-scroll">
+        {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
+        {heldEntries(coordinator).length === 0 && (
+          <p className="ib-co-empty" data-co-empty="">
+            Threads this coordinator starts or takes on show here.
+          </p>
+        )}
         {lines.groups.map(({ group, lines: inGroup }) => (
           <section key={group} className="ib-co-group" aria-label={GROUP_WORDS[group]} data-co-group-of={group}>
             <h3 className="ib-co-gh">

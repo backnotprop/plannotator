@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { useFittedName } from './fileNameFit';
 import { sliceText } from '@plannotator/core/inbox-questions';
 import { Tip } from './Tip';
 
@@ -16,9 +17,12 @@ import { Tip } from './Tip';
  * (the download card). A cut name gets its whole name in a tooltip (Tip)
  * only while it is cut.
  */
-export function FileName({ name, className, wrap = false }: { name: string; className?: string; wrap?: boolean }) {
+export function FileName({ name, className, wrap = false, ext = false }: { name: string; className?: string; wrap?: boolean; /** Keep only the extension at the end: the start reads as far as it fits ("credentials-mig….sql"), for tiles too narrow to show the start beside the stem's end. */ ext?: boolean }) {
   useEffect(keepNamesWholeOnCopy, []);
-  const [head, tail] = splitFileName(name);
+  const [head, tail] = ext ? splitFileExt(name) : splitFileName(name);
+  const box = useRef<HTMLSpanElement>(null);
+  // `ext`: the cut drawn as one run over the two parts (fileNameFit.ts), so no blank sits before the extension.
+  const fitted = useFittedName(box, ext && !wrap && !!tail, head, tail);
   const cls = `ib-fname${wrap ? ' ib-fname-wrap' : ''}${className ? ` ${className}` : ''}`;
   if (wrap) {
     return (
@@ -42,13 +46,18 @@ export function FileName({ name, className, wrap = false }: { name: string; clas
   // The text content stays the name.
   return (
     <Tip content={name} cut>
-      <span className={cls} dir="auto" data-name={name}>
+      <span ref={box} className={cls} dir="auto" data-name={name} data-fit={fitted === null ? undefined : ''}>
         <span className="ib-fname-h" aria-hidden="true">
           {head}
         </span>
         <span className="ib-fname-t" aria-hidden="true">
           {tail}
         </span>
+        {fitted !== null && (
+          <span className="ib-fname-fit" aria-hidden="true">
+            {fitted}
+          </span>
+        )}
       </span>
     </Tip>
   );
@@ -87,6 +96,15 @@ function onCopy(event: ClipboardEvent): void {
   event.preventDefault();
 }
 
+/** An extension: a dot that is not the first character, 1 to 8 letters or digits after it. */
+const EXT_RE = /^\.[\p{L}\p{N}]{1,8}$/u;
+
+/** The name split before its extension (`["load-test-results", ".png"]`); `["README", ""]` with none. */
+export function splitFileExt(name: string): [string, string] {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && EXT_RE.test(name.slice(dot)) ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+}
+
 /** Names this short are never cut in the middle: there is nothing to keep apart. */
 const SHORT = 16;
 /** The most of the stem kept with the extension. */
@@ -102,7 +120,7 @@ export function splitFileName(name: string): [string, string] {
   if (name.length <= SHORT) return [name, ''];
   const dot = name.lastIndexOf('.');
   // An extension: a dot that is not the first character, 1 to 8 letters or digits after it.
-  const ext = dot > 0 && /^\.[\p{L}\p{N}]{1,8}$/u.test(name.slice(dot)) ? name.slice(dot) : '';
+  const ext = dot > 0 && EXT_RE.test(name.slice(dot)) ? name.slice(dot) : '';
   const stem = ext ? name.slice(0, -ext.length) : name;
   const sep = Math.max(stem.lastIndexOf('-'), stem.lastIndexOf('_'), stem.lastIndexOf(' '), stem.lastIndexOf('.'));
   let keep: string;

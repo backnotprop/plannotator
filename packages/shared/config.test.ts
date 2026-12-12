@@ -1421,6 +1421,13 @@ describe("experimental features", () => {
     expect(parseExperimentalEnv("grid", { PLANNOTATOR_EXPERIMENTAL: "" })).toBeUndefined();
   });
 
+  test("the Inbox assistant is off by default; its Settings switch saves experimental.assistant, and PLANNOTATOR_EXPERIMENTAL still overrides it both ways", () => {
+    expect(resolveExperimental({}, "assistant", {})).toBe(false);
+    expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", {})).toBe(true);
+    expect(resolveExperimental({ experimental: { assistant: false } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "assistant" })).toBe(true);
+    expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "-assistant" })).toBe(false);
+  });
+
   test("the thread pane (Work and decisions) is off by default: named thread-pane in the env var, saved as experimental.threadPane", () => {
     expect(resolveExperimental({}, "thread-pane", {})).toBe(false);
     expect(resolveExperimental({ experimental: { threadPane: true } }, "thread-pane", {})).toBe(true);
@@ -1780,6 +1787,8 @@ describe("machine state lives in state.json, not config.json (#2852)", () => {
       expect(merged("inboxThemeChooser", { notNeededAt: "2026-11-02T00:00:00.000Z" }, { dueAt: "2026-11-01T00:00:00.000Z" }))
         .toEqual({ dueAt: "2026-11-01T00:00:00.000Z", notNeededAt: "2026-11-02T00:00:00.000Z" });
       expect(merged("inboxPriorityIntro", { usedAt: "2026-11-02T00:00:00.000Z" }, {})).toEqual({ usedAt: "2026-11-02T00:00:00.000Z" });
+      // Tags used on a machine that still writes config.json stay used here (the window never hides Add tag again).
+      expect(merged("inboxTagsUsed", { usedAt: "2026-12-08T00:00:00.000Z" }, {})).toEqual({ usedAt: "2026-12-08T00:00:00.000Z" });
     });
 
     test("inboxSound: an old dialogShownFor in config.json never hides a dialog that is due; a newer one does", () => {

@@ -241,8 +241,9 @@ test.beforeAll(async () => {
     `[127 spelling](http://127.0.0.1:${port}/#thread=${T2})`,
     `[hash only](#thread=${T2})`,
     `[missing thread](${origin}/#thread=${NO_SUCH_THREAD})`,
-    `[other port](http://localhost:${otherPort}/#thread=${T2})`,
-    `[tailnet name](${TAILNET_NAME}#thread=${T2})`,
+    // A thread this Inbox does not hold, so it is drawn as written (a thread it holds is drawn as that thread, here).
+    `[other port](http://localhost:${otherPort}/#thread=${NO_SUCH_THREAD})`,
+    `[tailnet name](${TAILNET_NAME}#thread=${NO_SUCH_THREAD})`,
     `[the web](${OUTSIDE})`,
     `[inbox root](${origin}/)`,
   ];
@@ -300,6 +301,9 @@ async function scene(browser: Browser, view: View, run: (scene: Scene) => Promis
   const context = await browser.newContext({ reducedMotion: 'reduce', ...(view === 'phone' ? { ...iPhone, viewport: { width: 390, height: 844 } } : { viewport: { width: 1440, height: 900 } }) });
   await context.route(`${OUTSIDE}**`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>The web</title>' }));
   await context.route(`${TAILNET_NAME}**`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>Another tailnet machine</title>' }));
+  // A click on a link that is not there fails here, not after the whole test's four minutes.
+  context.setDefaultTimeout(20_000);
+  context.setDefaultNavigationTimeout(60_000);
   const tabs: Page[] = [];
   const page = await context.newPage();
   context.on('page', (tab) => tabs.push(tab));
@@ -314,6 +318,15 @@ async function scene(browser: Browser, view: View, run: (scene: Scene) => Promis
 const subject = (page: Page) => page.locator('section.ib-pane h2.ib-subject');
 const linksMessage = (page: Page) => page.locator(`[data-message-id="${world.links}"]`);
 const inMessage = (name: string) => (page: Page) => linksMessage(page).getByRole('link', { name, exact: true });
+/**
+ * An agent's link to a thread is drawn as that thread (threadRefs/): a chip in a sentence, a card on a line of its own,
+ * a link named by the thread as the list names it: its thread name (`second-thread`) here, not its subject. While it
+ * is looked up it carries the agent's words instead, so a match by the name waits for the thread to resolve. `at` counts the
+ * links so named in the order the message writes them: for T2, the Markdown link (a card), the bare URL and the
+ * autolink (chips), `&msg=`, the 127.0.0.1 spelling and the hash-only link (cards).
+ */
+const threadLink = (name: string, at = 0) => (page: Page) => linksMessage(page).getByRole('link', { name: new RegExp(`^${name}\\b`) }).nth(at);
+const toT2 = { markdown: threadLink('second-thread', 0), bare: threadLink('second-thread', 1), autolink: threadLink('second-thread', 2), msg: threadLink('second-thread', 3), loopback: threadLink('second-thread', 4), hash: threadLink('second-thread', 5) };
 const threadUrl = (id: string) => `${world.origin}/#thread=${id}`;
 
 async function openFirstThread(page: Page): Promise<void> {
@@ -335,16 +348,13 @@ async function noTabOpened({ page, tabs }: Scene): Promise<void> {
   expect(tabs.map((tab) => tab.url())).toEqual([]);
 }
 
-/** The bare URL and the autolink draw the same address: the two the message text shows as a URL. */
-const urlLink = (at: number) => (page: Page) => linksMessage(page).locator(`a[href="${threadUrl(world.T2)}"]`).filter({ hasText: 'http' }).nth(at);
-
 const IN_PLACE: { name: string; link: (page: Page) => Locator; to: () => string; shows: RegExp }[] = [
-  { name: 'a Markdown link', link: inMessage('link to T2'), to: () => threadUrl(world.T2), shows: /Second thread/ },
-  { name: 'a bare URL', link: urlLink(0), to: () => threadUrl(world.T2), shows: /Second thread/ },
-  { name: 'an autolink', link: urlLink(1), to: () => threadUrl(world.T2), shows: /Second thread/ },
-  { name: 'a thread in another project', link: inMessage('link to T3'), to: () => threadUrl(world.T3), shows: /Beta thread/ },
-  { name: 'the 127.0.0.1 spelling, on the window\'s own address', link: inMessage('127 spelling'), to: () => threadUrl(world.T2), shows: /Second thread/ },
-  { name: 'a hash-only link', link: inMessage('hash only'), to: () => threadUrl(world.T2), shows: /Second thread/ },
+  { name: 'a Markdown link', link: toT2.markdown, to: () => threadUrl(world.T2), shows: /Second thread/ },
+  { name: 'a bare URL', link: toT2.bare, to: () => threadUrl(world.T2), shows: /Second thread/ },
+  { name: 'an autolink', link: toT2.autolink, to: () => threadUrl(world.T2), shows: /Second thread/ },
+  { name: 'a thread in another project', link: threadLink('beta-thread'), to: () => threadUrl(world.T3), shows: /Beta thread/ },
+  { name: 'the 127.0.0.1 spelling, on the window\'s own address', link: toT2.loopback, to: () => threadUrl(world.T2), shows: /Second thread/ },
+  { name: 'a hash-only link', link: toT2.hash, to: () => threadUrl(world.T2), shows: /Second thread/ },
   { name: 'a link in a question prompt', link: inMessage('T2 in a question'), to: () => threadUrl(world.T2), shows: /Second thread/ },
 ];
 
@@ -370,7 +380,7 @@ for (const view of ['desktop', 'phone'] as const) {
       await scene(browser, view, async (s) => {
         const { page, press } = s;
         await openFirstThread(page);
-        await press(inMessage('link to T2 message')(page));
+        await press(toT2.msg(page));
         await expect(subject(page)).toHaveAccessibleName(/Second thread/, { timeout: 5_000 });
         await expect(page.locator(`[data-message-id="${world.M2}"]`)).toBeInViewport();
         await expect(page).toHaveURL(threadUrl(world.T2));
@@ -394,12 +404,12 @@ for (const view of ['desktop', 'phone'] as const) {
         const { page, press } = s;
         await openFirstThread(page);
         const entries = await page.evaluate(() => history.length);
-        await press(inMessage('link to this thread')(page));
+        await press(threadLink('first-thread', 0)(page));
         await expect(page).toHaveURL(threadUrl(world.T1));
         await expect(subject(page)).toHaveAccessibleName(/First thread/);
 
         const first = page.locator(`[data-message-id="${world.M1}"]`);
-        const link = inMessage('link to this thread message')(page);
+        const link = threadLink('first-thread', 1)(page);
         await link.scrollIntoViewIfNeeded();
         await expect(first).not.toBeInViewport();
         await press(link);
@@ -496,7 +506,7 @@ for (const view of ['desktop', 'phone'] as const) {
         await expect(box).toHaveValue('');
         await box.pressSequentially(words);
         // At once: the draft's save has not run yet.
-        await press(inMessage('link to T2')(page));
+        await press(toT2.markdown(page));
         await expect(subject(page)).toHaveAccessibleName(/Second thread/, { timeout: 5_000 });
         await noTabOpened(s);
         await page.goBack();
@@ -531,7 +541,7 @@ for (const view of ['desktop', 'phone'] as const) {
         s.tabs.length = 0;
 
         await openFirstThread(page);
-        await press(inMessage('missing thread')(page));
+        await press(threadLink('missing thread')(page));
         await expect(page).toHaveURL(threadUrl(NO_SUCH_THREAD), { timeout: 5_000 });
         await expect.poll(() => drawn(page)).toEqual(fromTheAddress);
         console.log(`${view}, no such thread: ${JSON.stringify(fromTheAddress)}`);
@@ -554,7 +564,7 @@ test.describe('phone stack', () => {
       const opened = (from: string) => expect.poll(() => page.evaluate(() => (history.state as { ibFrom?: string } | null)?.ibFrom)).toBe(from);
       await opened('');
 
-      await press(inMessage('link to T2')(page));
+      await press(toT2.markdown(page));
       await expect(subject(page)).toHaveAccessibleName(/Second thread/, { timeout: 5_000 });
       await expect(subject(page)).toBeInViewport();
       await opened(`#thread=${world.T1}`);
@@ -575,7 +585,7 @@ test.describe('the list', () => {
     await scene(browser, 'desktop', async (s) => {
       const { page } = s;
       await page.goto(`${world.origin}/#project=${world.project}&thread=${world.T1}`);
-      await inMessage('link to T2')(page).click();
+      await toT2.markdown(page).click();
       await expect(subject(page)).toHaveAccessibleName(/Second thread/, { timeout: 5_000 });
       await expect(page).toHaveURL(`${world.origin}/#project=${world.project}&thread=${world.T2}`);
       await noTabOpened(s);
@@ -590,9 +600,9 @@ test.describe('still a new tab', () => {
     { name: 'middle', click: { button: 'middle' } },
   ];
   const THREAD_LINKS: { name: string; link: (page: Page) => Locator }[] = [
-    { name: 'a Markdown link', link: inMessage('link to T2') },
-    { name: 'a bare URL', link: urlLink(0) },
-    { name: 'a hash-only link', link: inMessage('hash only') },
+    { name: 'a Markdown link', link: toT2.markdown },
+    { name: 'a bare URL', link: toT2.bare },
+    { name: 'a hash-only link', link: toT2.hash },
   ];
   for (const { name: clickName, click } of CLICKS) {
     for (const { name, link } of THREAD_LINKS) {
@@ -611,8 +621,8 @@ test.describe('still a new tab', () => {
   }
 
   const OUTSIDE_LINKS: { name: string; link: string; to: () => string }[] = [
-    { name: 'another port, a linked machine', link: 'other port', to: () => world.machine },
-    { name: 'another host', link: 'tailnet name', to: () => `${TAILNET_NAME}#thread=${world.T2}` },
+    { name: 'another port, a linked machine', link: 'other port', to: () => world.machine.replace(world.T2, NO_SUCH_THREAD) },
+    { name: 'another host', link: 'tailnet name', to: () => `${TAILNET_NAME}#thread=${NO_SUCH_THREAD}` },
     { name: 'the web', link: 'the web', to: () => OUTSIDE },
     { name: 'the Inbox\'s root, which names no route', link: 'inbox root', to: () => `${world.origin}/` },
   ];
@@ -621,6 +631,8 @@ test.describe('still a new tab', () => {
       test(`${view}: ${name}`, async ({ browser }) => {
         await scene(browser, view, async ({ page, context, press }) => {
           await openFirstThread(page);
+          // Until its thread is looked up, a link to another address is drawn as a card of this Inbox; then as written.
+          await expect(linksMessage(page).locator('[data-tref-state="looking"]')).toHaveCount(0);
           const [tab] = await Promise.all([context.waitForEvent('page', { timeout: 5_000 }), press(inMessage(link)(page))]);
           await expect(tab).toHaveURL(to());
           await expect(page).toHaveURL(threadUrl(world.T1));
@@ -829,7 +841,7 @@ test.describe('left alone', () => {
         window.addEventListener('click', (event) => (window as unknown as { cancelled: boolean[] }).cancelled.push(event.defaultPrevented), true);
       });
       const cancelled = () => page.evaluate(() => (window as unknown as { cancelled: boolean[] }).cancelled);
-      await inMessage('link to T2')(page).click({ modifiers: ['Alt'] });
+      await toT2.markdown(page).click({ modifiers: ['Alt'] });
       await page.waitForTimeout(500);
       await expect(page).toHaveURL(threadUrl(world.T1));
       await page.evaluate((href) => {

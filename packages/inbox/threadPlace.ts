@@ -141,13 +141,18 @@ export function landingBlock(body: HTMLElement, el: HTMLElement): ScrollLogicalP
   return el.getBoundingClientRect().height > body.getBoundingClientRect().height ? 'start' : 'center';
 }
 
-/** Put the place back: its element at the same distance from the top of the view. False when the thread is not laid out. */
-export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
-  if (body.clientHeight === 0 || !laidOut(body)) return false;
+/** The scrollTop that puts the place back: its element at the same distance from the top of the view. */
+export function placeTop(body: HTMLElement, place: ThreadPlace): number {
   let el: HTMLElement | null = place.el !== body && place.el.isConnected && body.contains(place.el) ? place.el : null;
   if (!el && place.selector) el = body.querySelector<HTMLElement>(place.selector);
-  if (el && laidOut(el)) body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset;
-  else body.scrollTop = place.scrollTop;
+  if (el && laidOut(el)) return body.scrollTop + el.getBoundingClientRect().top - body.getBoundingClientRect().top - place.offset;
+  return place.scrollTop;
+}
+
+/** Put the place back (`placeTop`). False when the thread is not laid out. */
+export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
+  if (body.clientHeight === 0 || !laidOut(body)) return false;
+  body.scrollTop = placeTop(body, place);
   return true;
 }
 

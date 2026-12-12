@@ -50,6 +50,11 @@ interface ImageThumbnailProps {
   showRemove?: boolean;
   className?: string;
   file?: boolean;
+  /**
+   * Spans instead of divs, for a thumbnail inside a button or other phrasing content (where a div is invalid HTML).
+   * Laid out the same inside a flex container. Default: divs, as before.
+   */
+  inline?: boolean;
 }
 
 const SIZES = {
@@ -66,16 +71,18 @@ export const ImageThumbnail: React.FC<ImageThumbnailProps> = ({
   showRemove = true,
   className = '',
   file = false,
+  inline = false,
 }) => {
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const sizeClass = SIZES[size];
+  const Box = inline ? 'span' : 'div';
 
   return (
-    <div className={`group relative ${sizeClass} ${className}`}>
+    <Box className={`group relative ${sizeClass} ${className}`}>
       {file ? (
-        <div
+        <Box
           onClick={onClick}
           data-attachment-file=""
           className={`${sizeClass} rounded border border-border bg-muted flex items-center justify-center text-muted-foreground`}
@@ -83,14 +90,14 @@ export const ImageThumbnail: React.FC<ImageThumbnailProps> = ({
           <svg className="w-1/2 h-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
           </svg>
-        </div>
+        </Box>
       ) : <>
       {loading && !error && (
-        <div className={`absolute inset-0 bg-muted rounded animate-pulse`} />
+        <Box className={`absolute inset-0 bg-muted rounded animate-pulse`} />
       )}
 
       {error ? (
-        <div
+        <Box
           className={`${sizeClass} rounded bg-muted flex items-center justify-center text-muted-foreground`}
         >
           <svg
@@ -106,7 +113,7 @@ export const ImageThumbnail: React.FC<ImageThumbnailProps> = ({
               d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z"
             />
           </svg>
-        </div>
+        </Box>
       ) : (
         <img
           src={getImageSrc(path)}
@@ -139,6 +146,6 @@ export const ImageThumbnail: React.FC<ImageThumbnailProps> = ({
           </svg>
         </button>
       )}
-    </div>
+    </Box>
   );
 };

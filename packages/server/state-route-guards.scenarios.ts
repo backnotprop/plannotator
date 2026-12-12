@@ -8,24 +8,26 @@
  * Covered: the guard every server runs before routing (any POST, PUT, PATCH
  * or DELETE from another site is 403 `cross_origin`), and the routes that
  * write files or start processes, which also check `serverSession`:
- * `/api/save-notes` (plan, annotate), `/api/plan/vscode-diff` (plan) and
- * `/api/agents/jobs` (review).
+ * `/api/save-notes` (plan, annotate), `/api/plan/vscode-diff` (plan,
+ * annotate) and `/api/agents/jobs` (review).
  *
  * Nothing real is launched or written outside temp folders: the only notes
  * target is Obsidian into a temp vault (no Bear or Octarine body is ever
- * sent, so no `open` runs), vscode-diff is never given a version it could
- * open, the job launch names a provider that does not exist, and PATH holds
- * only an empty scratch folder while a request is in flight. Requests go
+ * sent, so no `open` runs), the job launch names a provider that does not
+ * exist, and PATH holds only an empty scratch folder while a request is in
+ * flight, except the annotate vscode-diff call, whose PATH holds only a fake
+ * `code` that writes down its arguments. Requests go
  * through node:http so Origin, Host and Sec-Fetch-Site are exactly the ones
  * under test. Every test runs under a temp PLANNOTATOR_DATA_DIR.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { createTestEnvironment } from "../../tests/helpers/environment";
+import { NO_BROWSER } from "../../tests/helpers/no-browser";
 
 export interface StateRouteScenarioServer {
   url: string;
@@ -119,6 +121,7 @@ export function defineStateRouteScenarios(runtime: string, start: StartStateRout
   let serverSession = "";
   let emptyPath = "";
   let vault = "";
+  let started: { kind: StateRouteScenarioKind; options: { root: string; docPath: string; htmlContent: string } } | null = null;
 
   afterEach(() => {
     server?.stop();
@@ -137,7 +140,7 @@ export function defineStateRouteScenarios(runtime: string, start: StartStateRout
     const dir = environment.makeTempDir();
     process.env.PATH = originalPath;
     process.env.PLANNOTATOR_DATA_DIR = join(dir, "data");
-    process.env.PLANNOTATOR_BROWSER = "/usr/bin/true";
+    process.env.PLANNOTATOR_BROWSER = NO_BROWSER;
     if (!options.agentJobs) process.env.PLANNOTATOR_AI = "disabled";
     process.env.PLANNOTATOR_INBOX_CONNECT = "0";
     process.env.PLANNOTATOR_FEEDBACK_HISTORY = "0";
@@ -150,13 +153,26 @@ export function defineStateRouteScenarios(runtime: string, start: StartStateRout
     const docPath = join(root, "notes.md");
     writeFileSync(docPath, "# Notes\n");
     if (options.agentJobs) process.env.PATH = emptyPath;
+    started = { kind, options: { root, docPath, htmlContent: HTML } };
     try {
-      server = await start(kind, { root, docPath, htmlContent: HTML });
+      server = await start(kind, started.options);
     } finally {
       process.env.PATH = originalPath;
     }
-    host = new URL(server.url).host;
-    const first = (await (await fetch(`${server.url}${FIRST_READ[kind]}`)).json()) as { serverSession?: unknown };
+    await adoptSession();
+  }
+
+  /** Stop the session and open the same document again (a new session on it). */
+  async function reopen(): Promise<void> {
+    server?.stop();
+    server = await start(started!.kind, started!.options);
+    await adoptSession();
+  }
+
+  async function adoptSession(): Promise<void> {
+    const kind = started!.kind;
+    host = new URL(server!.url).host;
+    const first = (await (await fetch(`${server!.url}${FIRST_READ[kind]}`)).json()) as { serverSession?: unknown };
     serverSession = typeof first.serverSession === "string" ? first.serverSession : "";
     expect(serverSession).not.toBe("");
   }
@@ -343,6 +359,51 @@ export function defineStateRouteScenarios(runtime: string, start: StartStateRout
         expect(own.status).toBe(400);
         expect(own.body?.error).toBe("Missing baseVersion");
       }
+    });
+  });
+
+  describe(`${runtime} annotate server: POST /api/plan/vscode-diff (#4853)`, () => {
+    /** A fake `code` on an otherwise empty PATH: it writes its arguments to a file. */
+    function fakeCode(): { bin: string; argsFile: string } {
+      const bin = environment.makeTempDir();
+      const argsFile = join(environment.makeTempDir(), "code-args.txt");
+      writeFileSync(join(bin, "code"), `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\n`, { mode: 0o755 });
+      return { bin, argsFile };
+    }
+
+    async function callWithPath(pathEnv: string, body: unknown): Promise<Answer> {
+      const saved = process.env.PATH;
+      process.env.PATH = pathEnv;
+      try {
+        return await send(server!.url, "POST", "/api/plan/vscode-diff", { host, ...sameOrigin() }, JSON.stringify(body));
+      } finally {
+        process.env.PATH = saved;
+      }
+    }
+
+    test("opens the earlier version against the newest one, and guards like the plan route", async () => {
+      await setUp("annotate");
+      // The file changed and was opened again: version 2 is saved.
+      writeFileSync(started!.options.docPath, "# Notes\n\nA second paragraph.\n");
+      await reopen();
+      const { bin, argsFile } = fakeCode();
+
+      for (const headers of FOREIGN) {
+        const answer = await call("POST", "/api/plan/vscode-diff", headers, { baseVersion: 1, serverSession });
+        expect([JSON.stringify(headers), answer.status]).toEqual([JSON.stringify(headers), 403]);
+      }
+      const stale = await callWithPath(bin, { baseVersion: 1, serverSession: "not-this-session" });
+      expect(stale.status).toBe(409);
+      const unknown = await callWithPath(bin, { baseVersion: 9, serverSession });
+      expect([unknown.status, unknown.body?.error]).toEqual([404, "Version 9 not found"]);
+      expect(existsSync(argsFile)).toBe(false);
+
+      const opened = await callWithPath(bin, { baseVersion: 1, serverSession });
+      expect([opened.status, opened.body]).toEqual([200, { ok: true }]);
+      const [flag, basePath, currentPath] = readFileSync(argsFile, "utf8").trim().split("\n");
+      expect(flag).toBe("--diff");
+      expect(readFileSync(basePath, "utf8")).toBe("# Notes\n");
+      expect(readFileSync(currentPath, "utf8")).toBe("# Notes\n\nA second paragraph.\n");
     });
   });
 

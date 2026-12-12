@@ -511,3 +511,13 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     expect(bar() === null).toBe(true);
   });
 });
+
+test("the folded Done band keeps the filter's rows, as Snoozed does: the view never thins its count", async () => {
+  const { recentViewSections } = await import('./listRecentView');
+  const done = { at: hoursAgo(30), how: { kind: 'pulls', merged: ['github.com/acme/harbor#214'], closed: [] } };
+  const listed = listGroups({ sections: [{ id: 'quiet', label: 'Quiet', threads: [{ ...row('t-done', 'harbor', 'quiet'), done }, row('t-ledger', 'ledger', 'quiet', { acted: 1 })] }] as InboxListSection[] });
+  const kept = listed.map((section) => ({ ...section, threads: [...section.threads] }));
+  const shown = recentViewSections(listed, kept, (_listed, recent) => recent, NOW.getTime());
+  expect(shown.find((section) => section.id === 'done')?.threads.map((r) => r.thread_id)).toEqual(['t-done']);
+  expect(shown.find((section) => section.id === 'quiet')?.threads.map((r) => r.thread_id)).toEqual(['t-ledger']);
+});

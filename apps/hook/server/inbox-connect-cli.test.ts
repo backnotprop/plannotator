@@ -15,7 +15,7 @@ import { createFakeAgents, type FakeAgents } from "../../../tests/helpers/fake-a
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { savedConfig } from "../../../tests/helpers/saved-config";
-import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 
 const entry = resolve(import.meta.dir, "index.ts");
 let stubs: string[] = [];
@@ -32,12 +32,17 @@ afterEach(async () => {
     if (running) started.push({ entry: running, root: world.root });
   }
   await stopProvenInboxes(started.splice(0));
-  for (const world of worlds.splice(0)) world.remove();
-});
+  for (const world of worlds.splice(0)) {
+    // And any no registry names: the person's `inbox --no-open` that never wrote one.
+    await stopInboxesUnder(world.root);
+    world.remove();
+  }
+}, 30_000);
 
 function world(): FakeAgents {
   const w = createFakeAgents("plannotator-connect-cli-");
   worlds.push(w);
+  stopInboxesUnderWhenGone(w.root);
   return w;
 }
 

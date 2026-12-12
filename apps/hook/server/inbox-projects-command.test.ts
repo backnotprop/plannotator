@@ -16,7 +16,7 @@ import { mcpAnswerOf } from "@plannotator/shared/inbox/connection";
 import { type InboxRegistryEntry, readInboxRegistry } from "@plannotator/shared/inbox/registry";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopProvenInboxes, waitGone } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes, waitGone } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { formatInboxHelp } from "./inbox-help";
 import { parseProjectsCommand, runInboxProjectsCommand } from "./inbox-projects-command";
@@ -35,8 +35,12 @@ afterAll(() => {
 });
 afterEach(async () => {
   await stopProvenInboxes(started.splice(0), { signal: "SIGKILL" });
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  for (const root of roots.splice(0)) {
+    // And any not yet tracked: one a projects command started after the test last read the registry.
+    await stopInboxesUnder(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis();
 
@@ -45,6 +49,7 @@ const GIT_ENV = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 function sandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-projects-cli-")));
   roots.push(root);
+  stopInboxesUnderWhenGone(root);
   const dataDir = join(root, "home", ".plannotator");
   const docs = join(root, "code", "docs");
   const site = join(root, "code", "docs-site");

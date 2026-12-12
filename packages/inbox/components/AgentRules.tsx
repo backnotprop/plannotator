@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { INBOX_AGENT_LABELS, INBOX_PROMPT_HOSTS, type InboxMcpTier, type InboxPromptHost, type InboxPromptsChange, type InboxPromptsSettings, type InboxRulesUnsent } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
-import { RULES_COUNT_WITHIN, takeRulesEditorWish } from '../agentRules';
+import { RULES_COUNT_WITHIN, rulesWithLanded, takeRulesEditorWish } from '../agentRules';
 import { HostMark, Icon } from '../icons';
 import { usePhone } from '../phone';
 import { Modal } from './Updates';
@@ -157,6 +157,8 @@ function RulesEditor({ rules, first, onClose, onPrompts }: { rules: Rules; first
   const [slot, setSlot] = useState<Slot>(first);
   const saved = (which: Slot) => (which === 'shared' ? rules.shared : rules.runtimes[which]) ?? '';
   const [draft, setDraft] = useState(saved(first));
+  // The slot's rules when the editor opened it: what Save leaves to the person's text (rulesWithLanded).
+  const [opened, setOpened] = useState(saved(first));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -168,9 +170,15 @@ function RulesEditor({ rules, first, onClose, onPrompts }: { rules: Rules; first
   const own = saved(slot) !== '';
   const can = !saving && !over && draft.trim() !== saved(slot).trim() && draft.trim() !== '';
 
-  const write = async (text: string | null) => {
+  const write = async (typed: string | null) => {
     setSaving(true);
     setError(null);
+    // A rule an agent added while this was open ("Don't ask again") is kept: the slot as the Inbox holds it now.
+    const now = await inboxApi.settings().then(
+      (model) => model.prompts?.rules,
+      () => undefined,
+    );
+    const text = now ? rulesWithLanded(typed, opened, slot === 'shared' ? now.shared : now.runtimes[slot]) : typed;
     const change: InboxPromptsChange = slot === 'shared' ? { inbox: { rules: text } } : { inbox: { runtimes: { [slot]: { rules: text } } } };
     try {
       const next = await inboxApi.savePrompts(change);
@@ -184,6 +192,7 @@ function RulesEditor({ rules, first, onClose, onPrompts }: { rules: Rules; first
   const pick = (next: Slot) => {
     setSlot(next);
     setDraft(saved(next));
+    setOpened(saved(next));
     setError(null);
   };
 

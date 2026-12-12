@@ -5,10 +5,10 @@
  * me to click"). Proved against the compiled binary: an agent attaches an
  * image, code, Markdown, an HTML page and a video and shows an image in its
  * text; the person comments on each, draws on the image, and sends from the
- * window. In the sent reply each file's heading opens THAT file beside the
- * thread, the drawing's name shows the drawing, and a file deleted on disk
- * since links to the version that was sent. What the agent got is unchanged
- * (no link in its text). Also at a phone's width.
+ * window. The sent reply draws its comments as rows (parts/SentFeedback), and
+ * each file's row opens THAT file beside the thread, the drawing shows in its
+ * row, and a file deleted on disk since opens the version that was sent. What
+ * the agent got is unchanged (no link in its text). Also at a phone's width.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
@@ -27,7 +27,7 @@ import { codeCommentAnnotation, imageCommentAnnotation, videoCommentAnnotation }
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 
-test('each file the sent reply commented on opens from its heading; a drawing shows; a deleted file opens the version sent', async ({ browser }) => {
+test('each file the sent reply commented on opens from its row; a drawing shows; a deleted file opens the version sent', async ({ browser }) => {
   test.setTimeout(120_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-inbox-reply-links-e2e-');
@@ -102,56 +102,49 @@ test('each file the sent reply commented on opens from its heading; a drawing sh
     const messages = ((await (await fetch(`${url}/api/inbox/threads/${sent.thread_id}`)).json()) as { thread: { messages: { id: string; body: string }[] } }).thread.messages;
     const replyId = messages.find((m) => m.body === body)!.id;
 
+    // The window draws the reply's comments as rows (parts/SentFeedback), one group per file: a row opens its file.
     const sentReply = page.locator(`[data-message-id="${replyId}"]`);
-    const heading = (name: string) => sentReply.locator('h2', { hasText: name }).getByRole('link');
-    const hrefs: Record<string, string> = {
-      'design/checkout.png': idOf('checkout.png'),
-      'src/retry.ts': idOf('retry.ts'),
-      'docs/plan.md': idOf('plan.md'),
-      'proto/admin.html': idOf('admin.html'),
-      'media/walkthrough.mp4': idOf('walkthrough.mp4'),
-      'design/hero.png (image in your': idOf('hero.png'),
-    };
-    // Each heading's link is the window's own deep link to THAT file.
-    for (const [name, id] of Object.entries(hrefs)) {
-      await expect(heading(name)).toHaveAttribute('href', `#thread=${sent.thread_id}&file=${id}`);
+    const row = (name: string) => sentReply.getByRole('group', { name: `On ${name}`, exact: true }).locator('[data-sent-row]').first();
+    const pane = (name: string) => page.locator(`[data-attachment-pane="${idOf(name)}"]`);
+    // Each file the reply commented on has its row, the image the agent's text showed among them.
+    for (const name of ['checkout.png', 'retry.ts', 'plan.md', 'admin.html', 'walkthrough.mp4', 'hero.png']) {
+      await expect(row(name)).toBeVisible({ timeout: 20_000 });
     }
 
-    // A click opens the file beside the thread: the image, then the image the agent's text showed.
-    await heading('design/checkout.png').click();
-    await expect(page.locator(`[data-attachment-pane="${idOf('checkout.png')}"]`)).toBeVisible();
-    await expect(page).toHaveURL(new RegExp(`file=${idOf('checkout.png')}`));
-    await heading('design/hero.png').click();
-    await expect(page.locator(`[data-attachment-pane="${idOf('hero.png')}"]`)).toBeVisible();
+    // A click opens THAT file beside the thread, at the window's own deep link: the image, then the image the agent's text showed.
+    await row('checkout.png').click();
+    await expect(pane('checkout.png')).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`[#&]file=${idOf('checkout.png')}(&|$)`));
+    expect(page.url()).not.toContain('v=sent');
+    await page.goto(`${url}/#thread=${sent.thread_id}`);
+    await row('hero.png').click();
+    await expect(pane('hero.png')).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`[#&]file=${idOf('hero.png')}(&|$)`));
     // Back to the thread alone (the image may have opened full screen).
     await page.goto(`${url}/#thread=${sent.thread_id}`);
     await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
 
-    // The drawing on the image: its name shows it.
-    const drawn = sentReply.getByRole('link', { name: 'checkout markup' });
-    await expect(drawn).toHaveAttribute('href', `/api/inbox/markups/${markup.name}`);
-    // The drawing's data-dir path is the agent's: in its text, not drawn in the window once the name links.
+    // The drawing on the image shows in its row, from the Inbox's own drawings route.
+    await expect(row('checkout.png').locator(`[data-sent-pictures] img[src="/api/inbox/markups/${markup.name}"]`)).toBeVisible();
+    // The drawing's data-dir path is the agent's: in its text, not drawn in the window.
     expect(body).toContain(markup.path);
     await expect(sentReply).not.toContainText(markup.path);
-    await drawn.click();
-    await expect(page.locator(`img[src="/api/inbox/markups/${markup.name}"]`).last()).toBeVisible();
-    await page.keyboard.press('Escape');
 
-    // The code file is deleted on disk: its heading opens the version that was sent, never a dead link.
+    // The code file is deleted on disk: its row opens the version that was sent, never a dead file.
     rmSync(join(project, 'src', 'retry.ts'));
     await page.reload();
-    await expect(heading('src/retry.ts')).toHaveAttribute('href', `#thread=${sent.thread_id}&file=${idOf('retry.ts')}&v=sent`);
-    await heading('src/retry.ts').click();
-    await expect(page.locator(`[data-attachment-pane="${idOf('retry.ts')}"]`)).toBeVisible();
-    await expect(page).toHaveURL(/v=sent/);
-    await expect(page.locator(`[data-attachment-pane="${idOf('retry.ts')}"]`)).toContainText('run()');
+    await row('retry.ts').click();
+    await expect(pane('retry.ts')).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`[#&]file=${idOf('retry.ts')}(&|$)`));
+    await expect(page).toHaveURL(/[#&]v=sent(&|$)/);
+    await expect(pane('retry.ts')).toContainText('run()');
 
-    // A phone's width: the same link opens the file over the thread.
+    // A phone's width: the same row opens the file over the thread.
     await page.goto(`${url}/#thread=${sent.thread_id}`);
     await page.setViewportSize({ width: 390, height: 844 });
-    await heading('docs/plan.md').scrollIntoViewIfNeeded();
-    await heading('docs/plan.md').click();
-    await expect(page.locator(`[data-attachment-pane="${idOf('plan.md')}"]`)).toBeVisible();
+    await row('plan.md').scrollIntoViewIfNeeded();
+    await row('plan.md').click();
+    await expect(pane('plan.md')).toBeVisible();
   } finally {
     await agent.close().catch(() => {});
     await context.close().catch(() => {});

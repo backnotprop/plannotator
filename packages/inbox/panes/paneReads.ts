@@ -2,7 +2,8 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, type ListModel, type ThreadModel } from '../api';
 import { FIRST_LIST_WAIT_MS, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS, UNLISTED_WAIT_MS, type ThreadLoad } from '../app/constants';
-import { dropThread, heldThread, isThreadStale, putThread, showableThread } from '../data/queries/thread';
+import { machineOnline } from '../data/machineStates';
+import { dropThread, heldThread, isThreadStale, putThread, readMark, showableThread, staleThread } from '../data/queries/thread';
 import { deletedHere } from '../data/deletedHere';
 import { sameThreadFiles } from '../data/queries/files';
 import { lookBoundary } from '../folding';
@@ -108,6 +109,14 @@ export function createPaneReads(deps: PaneReadsDeps) {
     change(paneId, { load });
   };
   const shownIn = (threadId: string): PaneId | null => paneOf(deps.panes(), threadId);
+  /**
+   * A linked machine's read that answers from before the copy on screen (that machine's cursor, same session): a slow
+   * read that started before a newer one landed. It is not drawn, so the newer copy is never replaced by an older one.
+   */
+  const olderThanShown = (threadId: string, next: ThreadModel): boolean => {
+    const shown = machineOf(threadId) ? heldThread(client, threadId) : undefined;
+    return !!shown && shown.serverSession === next.serverSession && next.cursor < shown.cursor;
+  };
   const stopLive = (paneId: PaneId) => {
     const r = record(paneId);
     if (r.live) clearTimeout(r.live.timer);
@@ -122,6 +131,8 @@ export function createPaneReads(deps: PaneReadsDeps) {
     const askedOwner = machineOf(threadId);
     const reading = askedIn !== null && !given ? { threadId, controller: new AbortController() } : null;
     if (reading) out.add(reading);
+    // Its place among the stale marks: a linked machine's read sent before one that concerns it lands stale.
+    const sentAt = given ? undefined : readMark();
     try {
       const next = given ?? (await deps.read(threadId, THREAD_READ_TIMEOUT_MS * 2 ** Math.min(failures.get(threadId) ?? 0, 3), reading?.controller.signal));
       failures.delete(threadId);
@@ -130,11 +141,11 @@ export function createPaneReads(deps: PaneReadsDeps) {
       const pane = shownIn(threadId);
       if (pane !== null && record(pane).unlisted?.threadId === threadId) record(pane).unlisted = null;
       const r = pane === null ? null : record(pane);
-      if (pane !== null && r && mine > r.applied) {
+      if (pane !== null && r && mine > r.applied && !olderThanShown(threadId, next)) {
         r.applied = mine;
         const before = r.loaded;
         const reread = before?.thread_id === threadId;
-        const read = putThread(client, threadId, next).thread;
+        const read = putThread(client, threadId, next, sentAt).thread;
         // Every real read reads the thread's files again too (a file edited on disk, an image captured since): the
         // pane reads them by itself when the read changed a message's files (data/queries/files.ts), so a read that
         // did not says so here.
@@ -153,7 +164,13 @@ export function createPaneReads(deps: PaneReadsDeps) {
         // What is new since the last look, from the first read of this thread: it lands before the window records
         // the look, and is kept until the person leaves the thread.
         if (view(pane).look?.threadId !== threadId) change(pane, { look: { threadId, seq: lookBoundary(next.thread), through: latestAgentSeq(next.thread) } });
-      } else perfThreadReadLanded(threadId, null, pane !== null);
+      } else {
+        perfThreadReadLanded(threadId, null, pane !== null);
+        // A linked machine's read not drawn here that is newer than its held copy: a reply carries the newest cursor read
+        // (api.ts `seenThrough`), so that copy is never drawn again as if the person had seen what this read brought.
+        const held = machineOf(threadId) ? heldThread(client, threadId) : undefined;
+        if (held && next.cursor > held.cursor) staleThread(client, threadId);
+      }
       return next.thread;
     } catch (cause) {
       perfThreadOpenDropped(threadId);
@@ -286,9 +303,13 @@ export function createPaneReads(deps: PaneReadsDeps) {
     r.loaded = null;
     // Opened a moment ago and current since (data/queries/thread.ts): drawn at once from the cache while its read goes
     // out again below. What the open does with its first read (the look, what it opened with) waits for that read.
-    // Only this Inbox's own listed threads; a copy that may have missed something is dropped, so it is never drawn.
+    // Only listed threads; a copy that may have missed something is dropped, so it is never drawn. A linked machine's
+    // copy is current as this Inbox's own are: its records and its going away mark it stale (data/apply/stream.ts
+    // `staleMachineRecord`, data/machineStates.ts), as a gap in this Inbox's own stream marks every copy, and it is
+    // drawn only while that machine is online.
     if (newOpen) {
-      const cached = !machineOf(threadId) && listsThread(deps.latest(), threadId) ? showableThread(client, threadId) : null;
+      const owner = machineOf(threadId);
+      const cached = listsThread(deps.latest(), threadId) && (!owner || machineOnline(owner)) ? showableThread(client, threadId) : null;
       if (cached) setLoad(paneId, null);
       else if (heldThread(client, threadId)) dropThread(client, threadId);
     }
@@ -351,6 +372,22 @@ export function createPaneReads(deps: PaneReadsDeps) {
         const due = owed.has(thread) || isThreadStale(client, thread);
         owed.delete(thread);
         if (due) void refreshThread(thread);
+      }
+    },
+    /**
+     * A linked machine is online again (data/machineStates.ts): each of its threads on screen is read now, not at the
+     * end of its retry wait (up to 5 s). An open still waiting for its first read is woken; one on screen reads again.
+     */
+    machineBack: (machine: string) => {
+      for (const pane of deps.panes().panes) {
+        if (!pane.thread || machineOf(pane.thread) !== machine || parked.has(pane.id)) continue;
+        const r = record(pane.id);
+        if (r.wake) {
+          r.wake();
+          continue;
+        }
+        stopLive(pane.id);
+        if (r.loaded?.thread_id === pane.thread) void refreshThread(pane.thread);
       }
     },
     /** The thread was missing here, and the list now names the machine that holds it: its pane reads it there. */

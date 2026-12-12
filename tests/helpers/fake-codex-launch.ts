@@ -4,7 +4,8 @@
  * uses: `initialize`, `account/read`, `account/rateLimits/read`, `thread/start`, `thread/resume`, `thread/name/set`,
  * `turn/start` (a turn started during another one waits for it, or is refused with `refuseSecondTurn`), `turn/steer`,
  * `turn/interrupt`, with `turn/started` and `turn/completed` notifications. A turn whose text holds `APPROVE` asks a
- * command approval first and waits for the answer; one holding `ASK` asks `item/tool/requestUserInput`; one holding
+ * command approval first and waits for the answer; one holding `ELICIT:<server>` asks `mcpServer/elicitation/request`
+ * for a tool of that MCP server; one holding `ASK` asks `item/tool/requestUserInput`; one holding
  * `SLOW` runs until it is interrupted. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
  * never run, and nothing reads the person's `~/.codex`.
  *
@@ -30,10 +31,16 @@ export interface FakeCodexLaunchState {
   turnMs?: number;
   /** Every turn fails with this error message. */
   failTurn?: string | null;
+  /** With `failTurn`: a turn fails as it starts, `turn/start`'s answer and `turn/completed` in one stdout chunk. */
+  failAtOnce?: boolean;
   /** `turn/start` during a turn is refused (as an older Codex might), so the text must be steered in. */
   refuseSecondTurn?: boolean;
   /** `thread/resume` is refused as another Codex holding the thread. */
   heldElsewhere?: boolean;
+  /** `thread/start` and `thread/resume` with `approvalPolicy: "never"` are refused (a company-managed Codex). */
+  refuseNever?: boolean;
+  /** `thread/start` and `thread/resume` whose config sets the Inbox MCP server's tools approval are refused (an older Codex). */
+  refuseToolsApproval?: boolean;
   models?: { id: string; efforts: string[]; hidden?: boolean }[] | "fail";
   /** No `codex` at all: the script exits 127. */
   gone?: boolean;
@@ -107,6 +114,12 @@ function runTurn(turn) {
       const result = await ask("item/commandExecution/requestApproval", { threadId: thread, turnId: turn.id, itemId, command: "touch approved.txt", cwd: process.cwd(), reason: "Make a file" });
       if (active !== turn) return;
     }
+    // "ELICIT:<server>": the elicitation Codex sends before it calls a tool of that MCP server.
+    const elicit = /ELICIT:([\w-]+)/.exec(turn.text);
+    if (elicit) {
+      await ask("mcpServer/elicitation/request", { threadId: thread, turnId: turn.id, serverName: elicit[1], mode: "form", message: "Allow the " + elicit[1] + " MCP server to run tool \"send_message\"?", requestedSchema: { type: "object", properties: {} }, _meta: { codex_approval_kind: "mcp_tool_call" } });
+      if (active !== turn) return;
+    }
     if (turn.text.includes("ASK")) {
       await ask("item/tool/requestUserInput", { threadId: thread, turnId: turn.id, itemId: "ask-" + turn.id, questions: [{ id: "q1", header: "Pick", question: "Which colour?", options: [{ label: "Red" }] }] });
       if (active !== turn) return;
@@ -147,6 +160,7 @@ function handle(msg) {
   const reply = (result) => send({ id: msg.id, result });
   const fail = (message, code) => send({ id: msg.id, error: { code: code ?? -32600, message } });
   const p = msg.params || {};
+  if ((msg.method === "thread/start" || msg.method === "thread/resume") && now.refuseToolsApproval && p.config && p.config["mcp_servers.plannotator-inbox.default_tools_approval_mode"] !== undefined) return fail("unknown config key default_tools_approval_mode");
   switch (msg.method) {
     case "initialize": return reply({ userAgent: "codex/0.165.0", codexHome: process.env.CODEX_HOME || "" });
     case "model/list": {
@@ -163,13 +177,24 @@ function handle(msg) {
       if (now.rateLimits === "fail" || (now.login || "chatgpt") !== "chatgpt") return fail("chatgpt authentication required to read rate limits");
       return reply({ rateLimits: now.rateLimits || { limitId: "codex", primary: { usedPercent: 21, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1900500000 }, planType: now.plan || "plus" }, rateLimitsByLimitId: null });
     }
-    case "thread/start": thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
-    case "thread/resume": if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); thread = p.threadId; return reply({ thread: { id: thread } });
+    case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
+      thread = uuid7(); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
+    case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
+      if (now.heldElsewhere) return fail("thread " + p.threadId + " already has an active writer"); thread = p.threadId; return reply({ thread: { id: thread } });
     case "thread/name/set": return reply({});
     case "turn/start": {
       const turn = { id: "turn-" + (++seq), text: textOf(p.input) };
       if (active && now.refuseSecondTurn) return fail("a turn is already running");
       if (active) { waiting.push(turn); return reply({ turn: { id: turn.id, status: "inProgress", startedAt: null } }); }
+      // failAtOnce with failTurn: the turn fails as it starts, its answer and its end in one stdout write (one chunk).
+      if (now.failTurn && now.failAtOnce) {
+        const lines = [
+          { id: msg.id, result: { turn: { id: turn.id, status: "inProgress", startedAt: Math.floor(Date.now() / 1000) } } },
+          { method: "turn/started", params: { threadId: thread, turn: { id: turn.id, status: "inProgress" } } },
+          { method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status: "failed", error: { message: now.failTurn } } } },
+        ];
+        return process.stdout.write(lines.map((line) => JSON.stringify(line) + "\n").join(""));
+      }
       reply({ turn: { id: turn.id, status: "inProgress", startedAt: Math.floor(Date.now() / 1000) } });
       return runTurn(turn);
     }

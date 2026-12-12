@@ -17,7 +17,7 @@ import { InboxAgentConnection, InboxWake } from "@plannotator/shared/inbox/agent
 import { inboxStatus, isPidAlive, readInboxRegistry, writeInboxRegistry } from "@plannotator/shared/inbox/registry";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, mustSignalInbox, signalProvenInbox, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, mustSignalInbox, signalProvenInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 
 const entry = resolve(import.meta.dir, "index.ts");
@@ -37,8 +37,12 @@ afterEach(async () => {
   // inbox-guard: own child (the stand-ins below are this test's own sleep processes, never an Inbox)
   for (const child of children.splice(0)) child.kill("SIGKILL");
   await stopProvenInboxes(started.splice(0), { signal: "SIGKILL" });
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  for (const root of roots.splice(0)) {
+    // And any no `track()` read: a restart whose test failed before it was tracked.
+    await stopInboxesUnder(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis();
 
@@ -51,6 +55,7 @@ interface Sandbox {
 function sandbox(): Sandbox {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-lifecycle-")));
   roots.push(root);
+  stopInboxesUnderWhenGone(root);
   const home = join(root, "home");
   mkdirSync(home, { recursive: true });
   const dataDir = join(root, "data");

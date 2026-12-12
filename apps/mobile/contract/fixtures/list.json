@@ -1,5 +1,5 @@
 {
-  "about": "Invented list rows: the facts the Inbox places a thread by. scripts/mobile/vectors.ts runs the product's own rules over them (packages/shared/inbox/list.ts, packages/inbox/tabCount.ts) and writes vectors/list.json.",
+  "about": "Invented list rows: the facts the Inbox places a thread by. scripts/mobile/vectors.ts runs the product's own rules over them (packages/core/inbox-list.ts, packages/inbox/tabCount.ts) and writes vectors/list.json.",
   "rows": [
     { "thread_id": "msg_A00000000000000000000001", "note": "a question that stopped the agent", "last_at": "2026-11-18T09:00:00.000Z", "resolved_at": null, "questions": { "open": 1, "picked": 0, "stopped": true, "holds_up": [], "prompt": "Run the migration?" }, "answered_not_sent": false, "sent": null, "unseen": 1 },
     { "thread_id": "msg_A00000000000000000000002", "note": "a question that holds up work, already seen", "last_at": "2026-11-18T09:05:00.000Z", "resolved_at": null, "questions": { "open": 1, "picked": 0, "stopped": false, "holds_up": ["the release"], "prompt": "Which branch?" }, "answered_not_sent": false, "sent": null, "unseen": 0 },

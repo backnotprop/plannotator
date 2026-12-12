@@ -808,8 +808,8 @@ test.skipIf(!hasDom)('the row draws open action items as the box pill and open q
   named.querySelectorAll('[aria-hidden="true"]').forEach((n) => n.remove());
   // (Whitespace collapsed, as an accessible name is.)
   expect(named.textContent!.replace(/\s+/g, ' ')).toContain(' 1 action to do 2 questions ');
-  // Beside a thread and on a phone: at line 3's end, the action pill then `?N`.
-  for (const [narrow, phone, shape, line] of [[true, false, '.ib-nrow', '.ib-l3'], [false, true, '.ib-mrow', '.ib-m3']] as const) {
+  // Beside a thread and on a phone: at line 3's end (beside a thread, a row with no preview: the title's line), the action pill then `?N`.
+  for (const [narrow, phone, shape, line] of [[true, false, '.ib-nrow', '.ib-l3, .ib-l2 > .ib-lend'], [false, true, '.ib-mrow', '.ib-m3']] as const) {
     rerender(list(narrow, phone));
     for (const [id, want] of Object.entries(expected)) expect(counts(rowOf(shape, id))).toEqual(want as never);
     const tail = [...rowOf(shape, 'msg_b').querySelector(line)!.children].slice(-2).map((c) => (c.matches('[data-action-count]') ? 'action' : c.classList.contains('ib-qn') ? 'question' : c.className));

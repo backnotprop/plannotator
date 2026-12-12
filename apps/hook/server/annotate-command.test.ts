@@ -127,6 +127,28 @@ describe("completeAnnotateCommand", () => {
     expect(result.events.slice(-2)).toEqual(["legacy", "exit:0"]);
   });
 
+  // An external presenter's dismissal runs inside the server's async stop: an
+  // exit before it resolves would leave the presented pane open.
+  test("waits for an async server stop before any output or exit", async () => {
+    const events: string[] = [];
+    await completeAnnotateCommand({
+      waitForDecision: async () => ({ exit: false, feedback: "x" }),
+      settleAfterDecision: async () => {},
+      stopServer: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        events.push("dismissed");
+      },
+      requireApproval: false,
+      emitLegacyOutcome: () => {
+        events.push("legacy");
+      },
+      exit: (code) => {
+        events.push(`exit:${code}`);
+      },
+    });
+    expect(events).toEqual(["dismissed", "legacy", "exit:0"]);
+  });
+
   test("supports each strict option independently", async () => {
     const resultFileOnly = await runCompletion(
       { approved: false, feedback: "revise" },

@@ -28,7 +28,7 @@
  * it holds for.
  */
 
-import { forgePullUrl, forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgeRef } from "@plannotator/core/forge-ref-card";
+import { forgePullUrl, forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgeProjectRemote, type ForgeRef } from "@plannotator/core/forge-ref-card";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
 import { inboxPullUrlsIn, inboxThreadPullText, parseInboxThreadPullRef, type InboxThreadPullRef } from "@plannotator/core/inbox-types";
 import { blankCode } from "@plannotator/shared/inbox/message-images";
@@ -195,7 +195,7 @@ function pullRefOf(ref: ForgeRef): InboxThreadPullRef {
  * or inline), quoted lines (`>`: someone else's words) and an issue link.
  * Pure; never throws.
  */
-export function pullsNamedInBody(body: string, projectHost?: string | null, known?: InboxKnownPulls): InboxThreadPullRef[] {
+export function pullsNamedInBody(body: string, projectHost?: ForgeProjectRemote | null, known?: InboxKnownPulls): InboxThreadPullRef[] {
   if (typeof body !== "string" || (!body.includes("https://") && !body.includes("!") && !body.includes("#"))) return [];
   const text = ownWords(body);
   const found: { index: number; ref: InboxThreadPullRef }[] = [];
@@ -243,7 +243,7 @@ export function pullsNotAttached(
   store: InboxStore,
   threadId: string,
   body: string,
-  projectHost?: string | null,
+  projectHost?: ForgeProjectRemote | null,
   known?: InboxKnownPulls,
   passed: readonly string[] = [],
 ): InboxThreadPullRef[] {
@@ -355,7 +355,7 @@ export function quietHint(
     threadId: string;
     body: string;
     replayed: boolean;
-    projectHost?: string | null;
+    projectHost?: ForgeProjectRemote | null;
     known?: InboxKnownPulls;
     /** The thread's project: what the store shows of its PRs counts as known too (`storePullKeys`). */
     projectId?: string;

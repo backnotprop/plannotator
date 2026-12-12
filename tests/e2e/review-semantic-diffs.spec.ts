@@ -296,9 +296,18 @@ test("a file header's sem menu lists that file's changes on hover, and a row lan
     const header = page.locator('[data-file-header]').filter({ hasText: 'users.ts' }).first();
     const badge = header.locator('[data-semantic-file-badge]');
     await expect(badge).toBeVisible({ timeout: 15_000 });
-    await badge.hover();
+    // The menu's rows are the review's semantic list (App.tsx `semanticChanges`), worked out apart from the drawn
+    // files: once it has landed, the sidebar's Semantic diff row shows its count.
+    await expect(page.locator('[data-semantic-diff-count]')).toBeAttached({ timeout: 30_000 });
     const menu = page.locator('[data-semantic-file-popover]');
-    await expect(menu.locator('.semantic-diff-row').filter({ hasText: 'saveUser' })).toBeVisible();
+    // The hover opens the menu, and a pointer leaving the chip closes it (SemanticFileBadge.tsx). The files above
+    // users.ts are drawn again as their semantic results land, which can move its header from under a pointer that
+    // has stopped: the menu then closes and nothing opens it again. So the pointer goes to the chip where it is now,
+    // until the menu it opened stays.
+    await expect(async () => {
+      await badge.hover({ timeout: 2_000 });
+      await expect(menu.locator('.semantic-diff-row').filter({ hasText: 'saveUser' })).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 15_000 });
     await expect(menu.getByRole('switch', { name: 'Show in the diff' })).toHaveAttribute('aria-checked', 'true');
     await shot(page, 'file-menu');
     await menu.locator('.semantic-diff-row').filter({ hasText: 'saveUser' }).first().click();

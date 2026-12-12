@@ -10,11 +10,13 @@ export const INBOX_ORCA_NAME = "Orca";
 
 /**
  * The Inbox's agents that can start as an Orca chat, by the id Orca's `--agent` takes (Orca 1.4.281,
- * src/shared/agent-launch/catalog/tui-agent-config.ts). Claude Code only for now: a Claude in an Orca chat reaches
- * the Inbox through Plannotator's Claude Code mod (CLAUDE_CODE_ENTRYPOINT=orca, #3325). Whether Codex, OpenCode and
- * Pi in an Orca chat reach the Inbox is not known yet, so they start in the background.
+ * src/shared/agent-launch/catalog/tui-agent-config.ts). A Claude in an Orca chat reaches the Inbox through
+ * Plannotator's Claude Code mod (CLAUDE_CODE_ENTRYPOINT=orca, #3325). A Codex there reaches it through the Inbox
+ * tools in the person's own Codex config, the way a Codex started in the background does: its first prompt names
+ * the message to read. OpenCode 2 and Pi start in the background: their Inbox tool is off unless the person turned
+ * it on, and the background start turns it on for its own process, which Orca's CLI can't do for a chat.
  */
-export const INBOX_ORCA_AGENTS: Readonly<Record<string, string>> = { "claude-code": "claude" };
+export const INBOX_ORCA_AGENTS: Readonly<Record<string, string>> = { "claude-code": "claude", codex: "codex" };
 
 /** Settings → Agents, with Orca chosen while it is closed (T3 Code's sentence with Orca's name). */
 export const INBOX_ORCA_NOT_HERE_SETTINGS = "Orca isn't open on this computer now, so new agents start in the background until it is.";

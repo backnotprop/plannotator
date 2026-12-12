@@ -5,8 +5,10 @@
  * store's "Answered N questions." line dropped or the answers section read as words; a "You:" on the line.
  */
 import { describe, expect, test } from "bun:test";
+import { foldSnippet, replyWords, sentCommentWords } from "./inbox-folding";
 import { inboxLastSent, inboxLastSentText, isInboxPersonSend } from "./inbox-last-sent";
-import type { InboxMessage } from "./inbox-types";
+import { inboxRowPreview } from "./inbox-row-preview";
+import type { InboxAnnotationRecord, InboxMessage, InboxMessageWire } from "./inbox-types";
 
 const msg = (created_at: string, extra: Partial<InboxMessage> = {}): InboxMessage =>
   ({ id: `msg_${created_at}`, project_id: "prj_x", thread_id: "msg_t", reply_to: null, author: { kind: "person" }, subject: null, body: "Words.", created_at, resolved_at: null, idempotency_key: null, ...extra }) as InboxMessage;
@@ -87,5 +89,67 @@ describe("a send's line", () => {
     const text = inboxLastSentText({ body: "Go ahead with the Friday window, but hold the database migration until Bob Tully signs off. ".repeat(4) });
     expect(text.length).toBeLessThanOrEqual(161);
     expect(text.endsWith("…")).toBe(true);
+  });
+});
+
+/**
+ * A reply that only comments on attached files, as the window's Send writes it (packages/inbox/attachments.ts
+ * `attachmentFeedback`, output copied as is): the row and the folded line must never read its feedback text as the
+ * person's words ("You: Feedback on the attached files The following feedback is on…", the phone app's report).
+ */
+const FILE_FEEDBACK = (files: readonly [string, string][]) =>
+  [
+    "# Feedback on the attached files",
+    "",
+    "The following feedback is on the files you attached, one section per file and version.",
+    "",
+    ...files.flatMap(([name, comment]) => [`## ${name}`, "", "I've reviewed this document and have 1 piece of feedback:", "", `### 1. Feedback on: "${name}"`, `> ${comment}`, ""]),
+    "---",
+  ].join("\n");
+const ONE = FILE_FEEDBACK([["plan.png", "Crop the header."]]);
+const TWO = FILE_FEEDBACK([["plan.png", "Crop the header."], ["totals.png", "Round the totals."]]);
+const BOILERPLATE = "Feedback on the attached files The following";
+const record = (id: string, text: string, created_at: string): InboxAnnotationRecord =>
+  ({ id, thread_id: "msg_t", message_id: "msg_a", attachment_id: "att_a", path: "/w/plan.png", version: "current", annotation: { id, text }, created_at, updated_at: created_at, removed_at: null, sent_reply_id: "msg_r" }) as unknown as InboxAnnotationRecord;
+const RECORDS = [record("c2", "Round the totals.", "2026-11-20T09:02:00Z"), record("c1", "Crop the header.", "2026-11-20T09:01:00Z")];
+const reply = (body: string): InboxMessageWire => ({ ...msg("2026-11-20T09:05:00Z", { body }), id: "msg_r" }) as InboxMessageWire;
+const row = (body: string, comments?: () => readonly string[]) => inboxRowPreview({ message: reply(body), comments });
+const fold = (body: string, comments?: (id: string) => readonly string[]) => foldSnippet(reply(body), [reply(body)], undefined, comments);
+
+describe("a reply that only comments on files", () => {
+  test("reads as the comments it carried in the row and the folded line, never the Inbox's feedback text", () => {
+    const comments = (id: string) => sentCommentWords(RECORDS, id);
+    expect(replyWords(ONE).trim()).toBe("");
+    expect(row(ONE, () => sentCommentWords(RECORDS.slice(1), "msg_r"))).toBe("You: Crop the header.");
+    expect(row(TWO, () => comments("msg_r"))).toBe("You: Crop the header. Round the totals.");
+    expect(fold(TWO, comments)).toEqual({ kind: "words", text: "Crop the header. Round the totals." });
+  });
+
+  test("with comments the caller cannot read (the phone's list, an older record): says it sent comments, never empty or the feedback text", () => {
+    for (const body of [ONE, TWO]) {
+      expect(row(body)).toBe("You sent comments");
+      expect(fold(body)).toEqual({ kind: "words", text: "Sent comments" });
+    }
+    expect(row(`No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.\n\n${ONE}`)).toBe("You sent comments");
+  });
+
+  test("typed words with comments show the words only; answers unchanged", () => {
+    expect(row(`Ship it Friday.\n\n${TWO}`, () => ["Crop the header."])).toBe("You: Ship it Friday.");
+    expect(fold(`Ship it Friday.\n\n${TWO}`)).toEqual({ kind: "words", text: "Ship it Friday." });
+    expect(replyWords(`Answered 1 question.\n\nGo.\n\n## Answers to your questions\n\n1. Yes\n\n${ONE}`).trim()).toBe("Go.");
+    const answered = [{ kind: "single", prompt: "Ship?", state: "sent", answer: { selected: ["Yes"], skipped: false } }] as never;
+    expect(inboxRowPreview({ message: reply(`Answered 1 question.\n\n## Answers to your questions\n\n1. Yes\n\n${ONE}`), answered, comments: () => ["Crop the header."] })).toBe("You answered: Yes");
+  });
+
+  test("the person's own heading, and the feedback heading inside their code fence, stay their words", () => {
+    const own = "# Release plan\n\nShip Friday.";
+    expect(replyWords(`${own}\n\n${ONE}`).trim()).toBe(own);
+    const fenced = "Paste this:\n\n```md\n# Feedback on the attached files\n\nlooks off\n```";
+    expect(replyWords(fenced)).toBe(fenced);
+    // The row drops code as ever: the person's words before it, not the Send's text after.
+    expect(row(`${fenced}\n\n${ONE}`)).toBe("You: Paste this:");
+    // Not at a blank-line boundary: not the Send's section.
+    expect(replyWords("Notes:\n# Feedback on the attached files\nmine")).toContain("mine");
+    for (const body of [ONE, TWO, `${own}\n\n${ONE}`]) expect(row(body) ?? "").not.toContain(BOILERPLATE);
   });
 });

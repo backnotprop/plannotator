@@ -287,10 +287,14 @@ else if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
   fs.appendFileSync(${JSON.stringify(join(dir, "revoked.log"))}, args[3] + "\\n");
   process.stdout.write("Revoked session " + args[3] + ".\\n");
 } else if (args[0] === "project" && args[1] === "add") {
-  // T3's cli/project.ts: adds the folder as a project, or says it has one there already.
+  // T3's cli/project.ts: adds the folder as a project, or says it has one there already the way a real T3 0.1.15
+  // does: its runtime logs the uncaught error on stdout, a log prefix before it and stack lines after, nothing on stderr.
   if (fs.existsSync(${JSON.stringify(join(dir, "project-add-refused"))})) say("Something went wrong.", 1);
   const root = fs.realpathSync(args[2]);
-  if (projects.includes(root)) say("An active project already exists for '" + root + "'.", 1);
+  if (projects.includes(root)) {
+    process.stdout.write("[11:29:21.860] ERROR (#2): ProjectAlreadyExistsError: An active project already exists for '" + root + "'.\\n    at projectAddMutation (file:///t3/binCli.mjs:9599:26374)\\n    at runProjectMutation (file:///t3/binCli.mjs:9599:27433)\\n");
+    process.exit(1);
+  }
   fs.appendFileSync(addedFile, root + "\\n");
   process.stdout.write("Added project project:" + require("node:path").basename(root) + " (" + require("node:path").basename(root) + ") at " + root + ".\\n");
 } else if (args[0] === "thread" && args[1] === "start") {

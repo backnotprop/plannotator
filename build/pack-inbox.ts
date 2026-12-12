@@ -1,5 +1,48 @@
+import { extname } from 'node:path';
 import type { Plugin } from 'vite';
 import { packApp, PACKED_ASSET_ROUTE_PREFIX, type PackedAsset } from '../packages/shared/packed-app';
+import { PRELOADED_FONTS } from './pack-app';
+
+/**
+ * The fonts and pictures the window's build emits as files (`assetsInlineLimit`, apps/inbox/vite.config.ts) and the
+ * pack serves. SVG is text, so it is compressed as the scripts are; the others are compressed already and go out as
+ * built. A new type fails the build rather than going out with a guessed type.
+ */
+export const INBOX_FILE_TYPES: Record<string, string> = {
+  '.woff2': 'font/woff2',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+};
+
+/**
+ * The sidebar's brand mark (components/TaterMark.tsx), the one picture the first screen draws. Preloaded beside the
+ * fonts so it is in before the sidebar mounts, as it was inside the entry script; only where the sidebar shows. A
+ * phone, held either way, opens on the list without it, so `media` is the exact complement of PHONE_QUERY
+ * (packages/ui/components/inbox-thread/field/phone.ts): not under 768 px wide, and not (at most 500 px tall, under
+ * 1024 px wide and a coarse pointer). Change both together.
+ */
+const NOT_PHONE_MEDIA = '(min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none)';
+const PRELOADED_PICTURES: { name: RegExp; as: string; media: string }[] = [{ name: /^assets\/tater-sidebar-[^/]+\.webp$/, as: 'image', media: NOT_PHONE_MEDIA }];
+
+/**
+ * The head's preloads for the files the first screen draws (the fonts its text is in and the brand mark), read from
+ * the pack, so they arrive with the entry script instead of after it has run. Throws when one is not packed: a
+ * renamed font or picture must not silently drop its preload.
+ */
+export function inboxPreloads(packed: readonly string[]): string {
+  const names = packed.map((path) => path.slice(1));
+  const find = (pattern: RegExp) => {
+    const name = names.find((n) => pattern.test(n));
+    if (!name) throw new Error(`packed-inbox: no file matching ${pattern} to preload`);
+    return name;
+  };
+  const fonts = PRELOADED_FONTS.map((pattern) => `<link rel="preload" as="font" type="font/woff2" crossorigin href="/${find(pattern)}">`);
+  const pictures = PRELOADED_PICTURES.map((p) => `<link rel="preload" as="${p.as}" href="/${find(p.name)}" media="${p.media}">`);
+  return [...fonts, ...pictures].join('\n    ');
+}
 
 /** `\uXXXX` for one UTF-16 code unit. */
 const unit = (code: number) => `\\u${code.toString(16).padStart(4, '0')}`;
@@ -106,9 +149,13 @@ fetch(location.href,{cache:"reload"}).then(go,go);
  * them was parsed and evaluated at page load.
  *
  * Unlike the plan and review apps (build/pack-app.ts), the page keeps its
- * stylesheet inline, with its fonts and pictures as data URLs, exactly as the
- * single-file build had it, so the window paints as before; only `.js` is
- * packed. It has no "updated while open" line and none of their head script's
+ * stylesheet inline, so the window paints without waiting on a second file.
+ * Its fonts and pictures are packed files, not data URLs: inlined, they were
+ * about 730 KB of the page (every KaTeX face and every script of every font,
+ * though the first screen draws two fonts), downloaded again with every
+ * release. As files, the browser fetches a font only when text needs it and
+ * keeps it across releases (same name, same hash). The head preloads what the
+ * first screen draws (`inboxPreloads`). It has no "updated while open" line and none of their head script's
  * theme or load-failed work: only the binary that embeds this file serves it,
  * so no older server ever serves it raw, and the window's own stale-page notice
  * covers an Inbox restarted onto a new release under an open page. Its one script
@@ -151,16 +198,25 @@ export function packedInboxApp(): Plugin {
             const css = output.source;
             html = html.replace(link, () => `<style rel="stylesheet" crossorigin>${css}</style>`);
             stylesheets++;
-          } else if (/^\/assets\/excalidraw\/fonts\/[A-Za-z]+\/[A-Za-z0-9._-]+\.woff2$/.test(path) && typeof output.source !== 'string') {
-            // The canvas's drawing fonts (build/excalidraw-local.ts): Excalidraw fetches them by name when a canvas opens.
-            assets[path] = { type: 'font/woff2', base64: Buffer.from(output.source).toString('base64') };
+          } else if (INBOX_FILE_TYPES[extname(path)]) {
+            // A font or picture (the canvas's drawing fonts among them, build/excalidraw-local.ts): fetched when drawn.
+            const type = INBOX_FILE_TYPES[extname(path)]!;
+            const source = output.source;
+            assets[path] = type === 'image/svg+xml'
+              ? { type, text: typeof source === 'string' ? source : Buffer.from(source).toString('utf8') }
+              : { type, base64: Buffer.from(source).toString('base64') };
           } else {
-            // Fonts and pictures stay data URLs (assetsInlineLimit): a file here would be a request the page never made before.
-            throw new Error(`packed-inbox: ${output.fileName} is not inlined (raise build.assetsInlineLimit)`);
+            throw new Error(`packed-inbox: no content type for ${output.fileName}`);
           }
           delete bundle[output.fileName];
         }
         if (stylesheets !== 1) throw new Error(`packed-inbox: expected one stylesheet, found ${stylesheets}`);
+        // Right after the charset (which must stay in the first 1024 bytes), before the inline stylesheet, so the
+        // browser starts them as it reads the head.
+        const charset = /<meta charset="UTF-8"\s*\/?>/i.exec(html);
+        if (!charset) throw new Error('packed-inbox: index.html has no <meta charset> to put the preloads after');
+        const at = charset.index + charset[0].length;
+        html = `${html.slice(0, at)}\n    ${inboxPreloads(Object.keys(assets))}${html.slice(at)}`;
         const entries = [...html.matchAll(/<script type="module"[^>]*\ssrc="(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]);
         if (entries.length !== 1 || !assets[entries[0]!]) throw new Error(`packed-inbox: expected one packed entry script, found ${JSON.stringify(entries)}`);
         page.source = packApp(html, assets);

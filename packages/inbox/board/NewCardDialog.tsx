@@ -4,12 +4,16 @@ import { Menu } from '@base-ui/react/menu';
 import { INBOX_CARD_TITLE_MAX, type InboxInitiative } from '@plannotator/core/inbox-types';
 import type { ComposeSessionsModel, ProjectFolder } from '../api';
 import { tildePath } from '../format';
-import { HostMark, Icon } from '../icons';
+import { Icon } from '../icons';
 import { Modal } from '../components/Updates';
 import { HashtagFieldMenu } from '../components/HashtagFieldMenu';
 import { useHashtagPicker, useInitiativeTags } from '../hashtags';
-import { SessionDetail, ToPicker } from '../compose/ToPicker';
-import { composeGroups, findTarget, hostLabel, type ComposeTarget } from '../compose/model';
+import { ToPicker } from '../compose/ToPicker';
+import { ToSessionWords } from '../compose/ToSessionWords';
+import { useSessionNames } from '../compose/sessionNames';
+import { toNamedWords } from '../compose/toName';
+import { composeGroups, composeTargets, findTarget, hostLabel, type ComposeTarget } from '../compose/model';
+import { apartTails } from '../compose/sessionApart';
 
 /** Where a New card goes: Backlog by default, or straight to an agent (Todo). The Icebox folded into Backlog (Board columns v2). */
 export type NewCardMode = 'backlog' | 'send';
@@ -89,6 +93,7 @@ export function NewCardDialog({
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nameOf = useSessionNames();
   const titleRef = useRef<HTMLInputElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const toRef = useRef<HTMLButtonElement>(null);
@@ -104,9 +109,12 @@ export function NewCardDialog({
   const projectRow = projects.find((p) => p.id === project) ?? null;
   const groups = useMemo(() => composeGroups(sessions?.projects ?? [], projectRow ? { id: projectRow.id, root: projectRow.root } : null), [sessions, projectRow]);
   const target = sessions ? findTarget(sessions.projects, chosen) : null;
+  const targetName = target && !phone ? nameOf(target) : null;
+  // What tells it from another running session that reads the same (compose/sessionApart.ts): To's Tip and spoken name.
+  const targetApart = target && targetName && sessions ? (apartTails(composeTargets(sessions.projects), nameOf).get(target.session) ?? null) : null;
   const anyLive = (sessions?.projects ?? []).some((g) => g.sessions.length > 0);
 
-  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host)}` : 'Send to an agent') : 'Add to Backlog';
+  const action = mode === 'send' ? (target ? `Send to ${hostLabel(target.host, target.runtime)}` : 'Send to an agent') : 'Add to Backlog';
   const submit = async () => {
     const text = title.replace(/\s+/g, ' ').trim();
     if (!text) {
@@ -265,15 +273,12 @@ export function NewCardDialog({
                   data-compose-to={target ? target.session : 'choose'}
                   aria-haspopup="listbox"
                   aria-expanded={picker}
-                  aria-label={target ? `To: ${hostLabel(target.host)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}. Change` : sessions ? 'To: choose an agent' : 'To: looking for live agents'}
+                  aria-label={target ? `To: ${toNamedWords(target, targetName, null, targetApart)}. Change` : sessions ? 'To: choose an agent' : 'To: looking for live agents'}
                   onClick={() => sessions && setPicker((open) => !open)}
                 >
+                  {/* Named first, as its list names it (compose/sessionNames.tsx); a phone as before. */}
                   {target ? (
-                    <>
-                      <HostMark host={target.host} agent={target.session} />
-                      <b>{hostLabel(target.host)}</b>
-                      <SessionDetail name={target.project.name} root={target.project.root} label={target.label} />
-                    </>
+                    <ToSessionWords target={target} name={targetName} machine={null} apart={targetApart} />
                   ) : (
                     <span className="ib-cp-tod">{sessions ? 'Choose an agent' : 'Looking for live agents…'}</span>
                   )}

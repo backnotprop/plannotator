@@ -33,7 +33,7 @@ describe('footnotes', () => {
     // Every reference points at a note that exists.
     for (const r of found) expect(ids.some(([id]) => id === r.target)).toBe(true);
     expect(html).toContain('Undefined: [^missing].');
-    expect(html).toContain('<code class="px-1.5 py-0.5 rounded bg-muted text-sm font-mono">[^1]</code>');
+    expect(html).toContain('<code class="px-1.5 py-0.5 rounded bg-muted text-sm font-mono [unicode-bidi:isolate]" dir="ltr">[^1]</code>');
     // The definitions are not drawn in the flow, only in the list.
     expect(html).not.toContain('[^1]: First note.');
     expect(html).toContain('role="doc-endnotes"');

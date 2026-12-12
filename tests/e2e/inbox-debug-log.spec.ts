@@ -148,12 +148,18 @@ async function pick(page: Page, count: number, from = 0): Promise<void> {
   }
 }
 
+/**
+ * The file's whole lines. The server writes while this reads, so the last line may be cut off (no newline yet): it is
+ * left for the next read. Every whole line must be JSON: a malformed one still throws.
+ */
 const logOf = (dataDir: string): Line[] => {
   const path = join(dataDir, 'inbox', 'debug.log');
   if (!existsSync(path)) return [];
-  return readFileSync(path, 'utf8')
-    .trim()
+  const text = readFileSync(path, 'utf8');
+  return text
+    .slice(0, text.lastIndexOf('\n') + 1)
     .split('\n')
+    .filter((line) => line !== '')
     .map((line) => JSON.parse(line) as Line);
 };
 

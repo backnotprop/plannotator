@@ -81,17 +81,23 @@ export function recipientState(session: string, model: TaggableModel | null, end
   return found.taggable ? 'live' : 'old';
 }
 
-interface Named extends RecipientPerson {
+export interface Named extends RecipientPerson {
   agent: string;
   folder: string | null;
   given: string | null;
+}
+
+/** A row's name in full and short ("Claude Code (harbor) 2", "harbor 2"). */
+export interface RowName {
+  label: string;
+  short: string;
 }
 
 /**
  * The fallback names of `list`, by session: the agent's name, with the folder when its sessions are in more than one,
  * numbered by order in the same folder ("Claude Code 2"). `taken`: names a number skips (names given to other rows).
  */
-function fallbackNames(list: readonly Named[], taken: ReadonlySet<string> = new Set()): Map<string, { label: string; short: string }> {
+export function fallbackNames(list: readonly Named[], taken: ReadonlySet<string> = new Set()): Map<string, RowName> {
   const used = new Map<string, number>();
   const out = new Map<string, { label: string; short: string }>();
   for (const p of list) {
@@ -116,18 +122,20 @@ function fallbackNames(list: readonly Named[], taken: ReadonlySet<string> = new 
  * the person renamed in the Inbox (`givenNameOf`, agents/agentNames.ts) is that name alone, in full and short: no
  * folder, no number. The others are named among themselves, so the numbering counts only them, and skips a name
  * given to another row. Every row keeps its `fallback`, named over all rows as if none were renamed, which tells two
- * rows apart when their names collide (thread/recipientNames.ts).
+ * rows apart when their names collide (thread/recipientNames.ts). `names`: every row's numbered name, fixed by the
+ * caller (a thread's, thread/threadNames.ts): a rename then renumbers nothing, and the row keeps it as its `fallback`.
  */
 export function recipientRows(
   people: readonly RecipientPerson[],
   folderOf: (session: string) => string | null,
   stateOf: (session: string) => RecipientState,
   givenNameOf: (session: string) => string | null = () => null,
+  names?: ReadonlyMap<string, RowName>,
 ): RecipientRow[] {
   const named: Named[] = people.map((p) => ({ ...p, agent: agentName(p.host, p.name ?? null), folder: folderOf(p.session), given: givenNameOf(p.session) || null }));
-  const fallbacks = fallbackNames(named);
+  const fallbacks = names ?? fallbackNames(named);
   const givenNames = new Set(named.flatMap((p) => (p.given ? [p.given] : [])));
-  const own = fallbackNames(named.filter((p) => !p.given), givenNames);
+  const own = names ?? fallbackNames(named.filter((p) => !p.given), givenNames);
   const rows = named.map((p): RecipientRow => {
     const fallback = fallbacks.get(p.session)!.label;
     const name = p.given ? { label: p.given, short: p.given } : own.get(p.session)!;

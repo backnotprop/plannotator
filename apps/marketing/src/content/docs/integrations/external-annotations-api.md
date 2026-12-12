@@ -20,7 +20,7 @@ Browser UI - annotation appears in real-time
 
 Annotations are stored in an in-memory store on the local Plannotator server. Connected browsers receive updates instantly via Server-Sent Events. If SSE isn't available (e.g., proxy environments), the client automatically falls back to polling. Annotations persist for the session lifetime.
 
-When the user submits feedback (approve, deny, or send), external annotations are included in the exported feedback alongside user-created ones.
+When the user submits feedback (approve, deny, or send), external annotations are included in the exported feedback alongside user-created ones, except code review [context notes](#context-notes-code-review).
 
 ## Quick start
 
@@ -84,6 +84,25 @@ curl -X POST http://localhost:PORT/api/external-annotations \
 ```
 
 Returns `{ "ids": ["<uuid1>", "<uuid2>"] }`.
+
+## Context notes (code review)
+
+Add `"role": "context"` to a code review annotation to give the reviewer context, such as why a change is there, without speaking for them. The note is drawn on its lines (or on its file), but it is not one of the reviewer's comments: it is not counted, saved in their draft, sent to the agent, or posted to GitHub, GitLab or Bitbucket.
+
+```bash
+curl -X POST http://localhost:PORT/api/external-annotations \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "source": "why",
+    "role": "context",
+    "filePath": "src/utils.ts",
+    "lineStart": 10,
+    "lineEnd": 12,
+    "text": "Retries moved here so the caller stops double-counting failures."
+  }'
+```
+
+A context note needs a `filePath`: `"scope": "general"` is refused. The role is set when the note is added; a PATCH cannot change it. Leave `role` out (or send `"feedback"`) for an ordinary annotation.
 
 ## Try the sandbox
 

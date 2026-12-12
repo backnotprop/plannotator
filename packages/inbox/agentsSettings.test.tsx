@@ -190,6 +190,8 @@ test.skipIf(!hasDom)('"Start agents from New message": always shown, saves confi
   // Its own group, first, above the agents.
   expect(el.querySelector('.ib-agents')!.firstElementChild!.hasAttribute('data-launch-enabled-group')).toBe(true);
   expect(enabledRow()!.getAttribute('data-launch-enabled-row')).toBe('on');
+  // Every agent New message can start, Oh My Pi (#3443), Antigravity and Muse Code among them.
+  expect(enabledRow()!.textContent).toContain('Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity and Muse Code');
   expect(launchRows()).toEqual([true, true]);
   const press = async () => {
     await act(async () => (enabledRow()!.querySelector('[role="switch"]') as HTMLButtonElement).click());
@@ -208,6 +210,46 @@ test.skipIf(!hasDom)('"Start agents from New message": always shown, saves confi
   expect(sent.filter((r) => r.method === 'POST').map((r) => r.body)).toEqual([{ enabled: false }, { enabled: true }]);
   expect(enabledRow()!.getAttribute('data-launch-enabled-row')).toBe('on');
   expect(launchRows()).toEqual([true, true]);
+});
+
+test.skipIf(!hasDom)('"Start new sessions with full permissions": one switch in the New message group for every agent, saved as before; Claude Code\'s own notes say they are its', async () => {
+  const off: InboxLaunchSettings = { enabled: true, full_permissions: false, own_mode: false };
+  let state = off;
+  const sent: unknown[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    if ((init?.method ?? 'GET') === 'POST') {
+      sent.push(body);
+      state = { ...state, full_permissions: body.full_permissions };
+    }
+    return new Response(JSON.stringify({ launch: state }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+  const el = mount(model(), off);
+  await settle();
+  const full = () => el.querySelector('[data-launch-full-row]')!;
+  // In the group of "Start agents from New message", never under Claude Code's own row.
+  expect(full().closest('[data-launch-enabled-group]')).not.toBeNull();
+  expect(group(el, 'claude-code').querySelector('[data-launch-full-row]')).toBeNull();
+  expect(rows(full().parentElement!).find((r) => r.k === 'Start new sessions with full permissions')).toMatchObject({ v: 'Asks first', sw: 'false' });
+  expect(full().textContent).toContain('Agents you start from New message work without asking first.');
+  expect(full().querySelector('[data-launch-claude-mode]')!.textContent).toBe('Claude Code: starts in auto mode.');
+  expect(full().querySelector('[data-launch-full-none]')!.textContent).toBe('Pi never asks. T3 Code and Orca use their own setting.');
+
+  await act(async () => (full().querySelector('[role="switch"]') as HTMLButtonElement).click());
+  await settle();
+  expect(sent).toEqual([{ full_permissions: true }]);
+  expect(rows(full().parentElement!).find((r) => r.k === 'Start new sessions with full permissions')).toMatchObject({ v: 'Full permissions', sw: 'true' });
+  // On: Claude Code's mode note goes (it starts in bypass mode like the others start without asking).
+  expect(full().querySelector('[data-launch-claude-mode]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+
+  // Never set and on because Claude Code's own settings say so; its bypass notice not accepted: each line is Claude Code's.
+  const follows = mount(model(), { enabled: true, full_permissions: true, follows: 'claude', needs_consent: true });
+  const lines = [...follows.querySelectorAll('[data-launch-full-row] .block')].map((line) => line.textContent);
+  expect(lines.slice(0, -1).every((line) => line!.startsWith('Claude Code: '))).toBe(true);
+  expect(follows.querySelector('[data-launch-follows]')!.textContent).toContain('Other agents ask first until then.');
 });
 
 test.skipIf(!hasDom)('"Start new agents in": only while Rex is open here or chosen; saves the choice; says which agents start in Rex, and when Rex is away', async () => {
@@ -380,6 +422,28 @@ test.skipIf(!hasDom)('Windows (launch unsupported there): no switch, and no laun
   const el = mount(model(), { enabled: false, full_permissions: false, unsupported: true });
   expect(el.querySelector('[data-launch-enabled-row]')).toBeNull();
   expect(el.querySelector('[data-launch-full-row]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('Windows with launch turned on in config.json: still no "Start agents" switch, and the full permissions switch is there', () => {
+  const el = mount(model(), { enabled: true, full_permissions: false, unsupported: true });
+  expect(el.querySelector('[data-launch-enabled-row]')).toBeNull();
+  const full = el.querySelector('[data-launch-full-row]');
+  expect(full).not.toBeNull();
+  expect(full!.querySelector('[role="switch"]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('the full permissions value says what starts without asking: every agent, none, or only Claude Code while it follows its own bypass setup', () => {
+  const valueOf = (launch: InboxLaunchSettings) => {
+    const el = mount(model(), launch);
+    const row = rows(el.querySelector('[data-launch-full-row]')!.parentElement!).find((r) => r.k === 'Start new sessions with full permissions')!;
+    act(() => root?.unmount());
+    host?.remove();
+    return [row.v, row.sw];
+  };
+  expect(valueOf({ enabled: true, full_permissions: true })).toEqual(['Full permissions', 'true']);
+  expect(valueOf({ enabled: true, full_permissions: false })).toEqual(['Asks first', 'false']);
+  expect(valueOf({ enabled: true, full_permissions: true, follows: 'shell' })).toEqual(['Claude Code only', 'true']);
+  expect(valueOf({ enabled: true, full_permissions: true, follows: 'claude' })).toEqual(['Claude Code only', 'true']);
 });
 
 test.skipIf(!hasDom)('connected under another QWEN_HOME: shown off, where it is, and turning it on asks to move it here', async () => {

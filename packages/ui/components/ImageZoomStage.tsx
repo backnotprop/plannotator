@@ -70,6 +70,35 @@ export interface ZoomDraw {
 /** Fit (the whole image), Actual size (its own pixels), or anything a gesture left. */
 export type ZoomMode = 'fit' | 'actual' | 'zoom';
 
+/**
+ * A smaller copy of the image (`width` pixels wide) drawn in its place while it is sharp enough, laid out at
+ * `size`, the original's own size, so every scale, Actual size and drawn box stays in the original's pixels.
+ * `ratio` is the screen's pixel ratio the copy was chosen for. Once a zoom shows the image at more pixels than the
+ * copy has, the original loads over it and replaces it only once decoded: no empty frame, no shift.
+ */
+export interface ZoomPreview {
+  src: string;
+  width: number;
+  size: ZoomSize;
+  ratio: number;
+}
+
+/** Whether the image drawn at `scale` (1 = Actual size) needs more pixels than the copy has. */
+export function previewNeedsOriginal(preview: ZoomPreview, scale: number): boolean {
+  return scale * preview.size.width * preview.ratio > preview.width * 1.01;
+}
+
+/**
+ * Whether a copy that loaded `width` by `height` has the shape of `preview.size` (within 1%, or a pixel and a half
+ * of rounding). One that does not is another picture than the size says (a file changed since its size was
+ * recorded, a photo turned by EXIF): laid out at that size it would be squashed and every drawn box misplaced.
+ */
+export function previewFits(preview: ZoomPreview, width: number, height: number): boolean {
+  if (!(width > 0 && height > 0 && preview.size.width > 0 && preview.size.height > 0)) return false;
+  const expected = (preview.size.height * width) / preview.size.width;
+  return Math.abs(height - expected) <= Math.max(1.5, expected * 0.01);
+}
+
 /** What the host's capture-phase key handler reaches the stage through. */
 export interface ImageZoomStageHandle {
   /** The focusable stage, to tell whether a key was aimed at it. */
@@ -224,9 +253,29 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
   children?: React.ReactNode;
   /** The "⌘ + scroll to zoom" hint's gate, shared across the viewer's stages; `false` turns the hint off. Absent: once per stage. */
   wheelHint?: WheelHintGate | false;
-}>(function ImageZoomStage({ src, alt, mode, onModeChange, onScaleChange, inset, padding, fitAxis, clear, overlay, onImageLoad, onImageError, onBackgroundTap, className, imageClassName, radius = 6, stageAttributes, label, description, drawing = false, onDraw, onViewChange, children, wheelHint }, ref) {
+  /**
+   * A smaller copy of `src` to draw instead while it is sharp enough (see ZoomPreview). Absent: `src` from the start.
+   * A copy that fails to load, or loads in another shape than `size` (previewFits), is dropped: `src` draws at its own size.
+   */
+  preview?: ZoomPreview;
+  /**
+   * The image's own size when the host knows it before it loads. Used only when it changes while an image is drawn
+   * (the file changed and the host has the new picture decoded): the new size is laid out in the frame the new
+   * picture draws, never the new picture in the old box for a frame.
+   */
+  size?: ZoomSize;
+}>(function ImageZoomStage({ src, alt, mode, onModeChange, onScaleChange, inset, padding, fitAxis, clear, overlay, onImageLoad, onImageError, onBackgroundTap, className, imageClassName, radius = 6, stageAttributes, label, description, drawing = false, onDraw, onViewChange, children, wheelHint, preview: offered, size }, ref) {
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const [dropped, setDropped] = useState(false);
+  const preview = dropped ? undefined : offered;
+  // The original over a preview: 'no' until a zoom needs it, 'loading' (over the copy, unseen), 'shown' once decoded (the copy goes).
+  const [original, setOriginal] = useState<'no' | 'loading' | 'shown'>(preview ? 'no' : 'shown');
+  const originalState = useRef(original);
+  originalState.current = original;
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
+  const originalRef = useRef<HTMLImageElement | null>(null);
   const [dims, setDims] = useState<ZoomSize | null>(null);
   const [failed, setFailed] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
@@ -334,11 +383,27 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     [paint],
   );
 
+  // The original takes the image's transform the moment it mounts over the copy.
+  const attachOriginal = useCallback(
+    (el: HTMLImageElement | null) => {
+      originalRef.current = el;
+      if (el && viewRef.current) paint(el, viewRef.current, false);
+    },
+    [paint],
+  );
+
   const apply = useCallback(
     (view: ZoomViewport, animate = false) => {
       viewRef.current = view;
       if (imgRef.current) paint(imgRef.current, view, animate);
+      if (originalRef.current) paint(originalRef.current, view, animate);
       if (overlayRef.current) paint(overlayRef.current, view, animate);
+      // Zoomed past what the copy can show sharply (Actual size always is): the original loads, under the copy until decoded.
+      const copy = previewRef.current;
+      if (copy && originalState.current === 'no' && dimsRef.current && previewNeedsOriginal(copy, view.scale)) {
+        originalState.current = 'loading';
+        setOriginal('loading');
+      }
       if (dimsRef.current && boxRef.current) setOverflowing(overflows(view, dimsRef.current, boxRef.current));
       callbacks.current.onScaleChange?.(view.scale);
       if (boxRef.current) callbacks.current.onViewChange?.(view, { width: boxRef.current.width, height: boxRef.current.height }, animate && !prefersReducedMotion());
@@ -408,15 +473,40 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clearTop, clearBottom, measure, applyMode, apply]);
 
-  // The image's own size, once it has loaded (or at once when it was cached).
+  // The image's own size once it has loaded (a copy is laid out at the original's: zoom, Actual size and drawn boxes
+  // are in the original's pixels). A copy of another shape, or one that fails, gives way to the original.
+  const dropPreview = () => {
+    previewRef.current = undefined;
+    setDropped(true);
+  };
+  const baseLoaded = (img: HTMLImageElement) => {
+    if (img.naturalWidth <= 0) return;
+    const copy = previewRef.current;
+    if (copy && !previewFits(copy, img.naturalWidth, img.naturalHeight)) return dropPreview();
+    const size = copy?.size ?? { width: img.naturalWidth, height: img.naturalHeight };
+    setDims(size);
+    callbacks.current.onImageLoad?.(size);
+  };
+  // (At once when it was cached.)
   useEffect(() => {
     const img = imgRef.current;
-    if (img && img.complete && img.naturalWidth > 0) {
-      const size = { width: img.naturalWidth, height: img.naturalHeight };
-      setDims(size);
-      callbacks.current.onImageLoad?.(size);
-    }
+    if (img && img.complete) baseLoaded(img);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Another picture than the one laid out (a new copy, or the original once the copy goes), at a size the host knows:
+  // the box changes before this frame paints, with the picture.
+  const known = preview?.size ?? size;
+  useLayoutEffect(() => {
+    const laid = dimsRef.current;
+    if (!known || !laid || (known.width === laid.width && known.height === laid.height)) return;
+    // The original is what shows (the person zoomed): its bytes are the ones laid out, so a late answer about the
+    // copy must not stretch them into another box or throw the zoom away. The next open lays out the new picture.
+    if (original === 'shown' && preview) return;
+    setDims(known);
+    callbacks.current.onImageLoad?.(known);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [known?.width, known?.height, preview?.src]);
 
   useLayoutEffect(() => {
     dimsRef.current = dims;
@@ -738,6 +828,19 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     callbacks.current.onBackgroundTap();
   };
 
+  const imageStyle = (opacity: number): React.CSSProperties => ({
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    maxWidth: 'none',
+    maxHeight: 'none',
+    width: dims ? `${dims.width}px` : undefined,
+    height: dims ? `${dims.height}px` : undefined,
+    transformOrigin: '0 0',
+    opacity,
+    // Beside the image a click closes (zoom-out); on it, a click does nothing.
+    cursor: drawing ? 'crosshair' : onBackgroundTap && !overflowing ? 'default' : undefined,
+  });
   const cursor = drawing ? 'crosshair' : panning ? 'grabbing' : overflowing ? 'grab' : onBackgroundTap ? 'zoom-out' : 'default';
   return (
     <div
@@ -755,39 +858,49 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
       onPointerCancel={(e) => endPointer(e, true)}
       {...stageAttributes}
     >
-      <img
-        ref={imgRef}
-        src={src}
-        alt={alt}
-        draggable={false}
-        onLoad={(e) => {
-          const img = e.currentTarget;
-          if (img.naturalWidth > 0) {
-            const size = { width: img.naturalWidth, height: img.naturalHeight };
-            setDims(size);
-            callbacks.current.onImageLoad?.(size);
-          }
-        }}
-        onError={() => {
-          setFailed(true);
-          callbacks.current.onImageError?.();
-        }}
-        className={imageClassName}
-        style={{
-          position: 'absolute',
-          left: 0,
-          top: 0,
-          maxWidth: 'none',
-          maxHeight: 'none',
-          width: dims ? `${dims.width}px` : undefined,
-          height: dims ? `${dims.height}px` : undefined,
-          transformOrigin: '0 0',
-          opacity: dims ? 1 : 0,
-          // Beside the image a click closes (zoom-out); on it, a click does nothing.
-          cursor: drawing ? 'crosshair' : onBackgroundTap && !overflowing ? 'default' : undefined,
-        }}
-        data-lightbox-image=""
-      />
+      {(!preview || original !== 'shown') && (
+        <img
+          key="base"
+          ref={imgRef}
+          src={preview ? preview.src : src}
+          alt={alt}
+          draggable={false}
+          onLoad={(e) => baseLoaded(e.currentTarget)}
+          onError={() => {
+            if (previewRef.current) return dropPreview();
+            setFailed(true);
+            callbacks.current.onImageError?.();
+          }}
+          className={imageClassName}
+          style={imageStyle(dims ? 1 : 0)}
+          data-lightbox-image=""
+          data-lightbox-copy={preview ? '' : undefined}
+        />
+      )}
+      {preview && original !== 'no' && (
+        <img
+          key="original"
+          ref={attachOriginal}
+          src={src}
+          alt={original === 'shown' ? alt : ''}
+          draggable={false}
+          decoding="async"
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            // Shown only once decoded, so the copy under it is never replaced by an empty frame.
+            const decoded = typeof img.decode === 'function' ? img.decode() : Promise.resolve();
+            decoded.then(
+              () => originalRef.current === img && setOriginal('shown'),
+              () => {},
+            );
+          }}
+          className={imageClassName}
+          style={imageStyle(original === 'shown' && dims ? 1 : 0)}
+          aria-hidden={original === 'shown' ? undefined : true}
+          data-lightbox-image={original === 'shown' ? '' : undefined}
+          data-lightbox-original={original}
+        />
+      )}
       {overlay != null && dims && (
         <div
           ref={attachOverlay}

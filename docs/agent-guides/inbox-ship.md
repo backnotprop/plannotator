@@ -104,8 +104,8 @@ Its who line is the agent, the repository and, once a computer that ships is lin
   - `POST ships/stop` (outbox kind `now`)
   - `POST ships/newer` (outbox kind `set`; only a linked computer's Inbox sends it, never a window)
 - **A merge on a linked machine.** This Inbox's Reviews keeps its own row for a PR whose ship merged on a linked machine, as for one here: the Reviews read takes each linked machine's merged ships as last read (`GET ships` through the door, mark `ships`; `packages/server/inbox-machine-ships.ts`), never waited for, not again within 30 s, only the merged and active ones and only their PR's key, link, number, title and times (`farMergedShip`). A far merge's 6 hours run from when this computer first saw it merged (`farEndedAt`), so another computer's clock ahead or behind never stretches or cuts them. A machine with Code review off answers `409` and none of its ships count; an asleep one's stay as last read. A linked machine reading this list gets this machine's own ships only.
-- **The phone.** The phone layout of the window ships as a desktop does. The native app has no pull routes (they are `machineOnly`), so its ledger row `ship-mode` is `later` (`L-size`).
-- **What does not cross.** A linked machine that is offline or too old to take ships is left out of the list. The native iPhone app has no pull routes (above).
+- **The phone.** The phone layout of the window ships as a desktop does. A phone app has no pull routes (they are `machineOnly`).
+- **What does not cross.** A linked machine that is offline or too old to take ships is left out of the list. A phone app has no pull routes (above).
 
 ### Tests
 

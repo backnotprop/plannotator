@@ -4,8 +4,8 @@
  * opens Pair a phone. `#settings` alone is General on a desktop and the
  * list of sections on a phone. An unknown section reads as `#settings`, so
  * an old or mistyped link still lands in Settings. Capabilities (the owner,
- * 2026-10-27: "above the archive storage about stuff") comes right after
- * Devices: the switches that turn a whole feature on or off, the Board, then
+ * 2026-12-05: "under appearance, it's a core setting") comes right after
+ * Appearance: the switches that turn a whole feature on or off, the Board, then
  * an Experimental group ("Experimental just needs to be within
  * Capabilities"). `#settings/experimental`, Experimental's own page for a
  * while, reads as Capabilities landing on that group, so an old link works.
@@ -22,7 +22,7 @@
  * Activity and becomes `#settings/activity` in place.
  */
 
-export const SETTINGS_SECTIONS = ['general', 'appearance', 'rows', 'reviews', 'agents', 'cloud-agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities', 'activity', 'archived', 'storage', 'about'] as const;
+export const SETTINGS_SECTIONS = ['general', 'appearance', 'capabilities', 'rows', 'reviews', 'agents', 'cloud-agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'activity', 'archived', 'storage', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SETTINGS_SECTION_LABEL: Record<SettingsSection, string> = {

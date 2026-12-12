@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { INBOX_HOST_NAMES, type InboxThread } from '@plannotator/core/inbox-types';
+import { inboxHostName, type InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type LiveSession, type LiveSessionsModel } from '../api';
 import { useAgentNames, withGivenLabels } from '../agents/agentNames';
 import { whenTime, tildePath } from '../format';
@@ -28,12 +28,13 @@ const CONNECTED_HOSTS = new Set(['claude-code', 'claude', 'pi', 'opencode']);
 const REFRESH_MS = 10_000;
 const COUNT_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
-export const hostName = (host: string): string => INBOX_HOST_NAMES[host] ?? host;
+/** A session's agent by name: its host's, or the app's it runs in (`runtime`: "Oh My Pi" on a `pi` session). */
+export const hostName = (host: string, runtime?: unknown): string => inboxHostName(host, runtime);
 
 /** "Two Pi sessions are live in ledger", or "Three sessions are live in ledger" when the hosts differ. */
 function pickerHeading(sessions: readonly LiveSession[], project: string): string {
   const count = COUNT_WORDS[sessions.length] ?? String(sessions.length);
-  const hosts = new Set(sessions.map((s) => hostName(s.host)));
+  const hosts = new Set(sessions.map((s) => hostName(s.host, s.runtime)));
   const which = hosts.size === 1 ? `${[...hosts][0]} sessions` : 'sessions';
   return `${count} ${which} are live in ${project}`;
 }
@@ -50,7 +51,7 @@ export function sessionWords(session: LiveSession): string {
 
 /** What type-ahead in the session picker matches: the host's name, then "started" and the time ("pi started 10:05 am"). */
 function typeaheadLabel(session: LiveSession): string {
-  return `${hostName(session.host)} started ${whenTime(session.started_at)}`.toLowerCase();
+  return `${hostName(session.host, session.runtime)} started ${whenTime(session.started_at)}`.toLowerCase();
 }
 
 export type NewMessageMode = { kind: 'pick' } | { kind: 'none' } | { kind: 'compose'; target: LiveSession } | null;
@@ -291,7 +292,7 @@ export function NewMessageComposer({
   /** The words the key went with: Send again of the same words replays it, edited words are a new message (never dropped by a replay). */
   const keyWords = useRef<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
-  const name = hostName(target.host);
+  const name = hostName(target.host, target.runtime);
   const phone = usePhone();
   const voice = useVoiceSession();
   useEffect(() => textRef.current?.focus(), []);

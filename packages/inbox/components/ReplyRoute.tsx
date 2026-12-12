@@ -4,6 +4,7 @@ import { inboxApi, type LiveSession, type LiveSessionsModel } from '../api';
 import { whenTime } from '../format';
 import { HostMark, Icon } from '../icons';
 import { hostName, sessionWords } from './NewMessage';
+import { addressedHostName } from '../thread/lineNames';
 import { ShortcutHint, useShortcutHintShown } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { pollWhileShown } from '../data/shownPoll';
@@ -273,7 +274,7 @@ export function RouteChoice({
   const hidden = state.rows.length - visible.length;
   const target = state.selected === LEAVE ? null : (selectedRow?.live ?? null);
   const reask = kind === 'reask';
-  const primary = target ? (reask ? `Ask ${hostName(target.host)} to re-ask` : `Send to ${hostName(target.host)}`) : 'Leave it for the next agent';
+  const primary = target ? (reask ? `Ask ${hostName(target.host, target.runtime)} to re-ask` : `Send to ${hostName(target.host, target.runtime)}`) : 'Leave it for the next agent';
   const whyId = `${name}-why`;
   const labelId = `${name}-gl`;
 
@@ -329,7 +330,7 @@ export function RouteChoice({
             <HostMark host={row.live.host} agent={row.live.session} />
             <span>
               <span className="ib-t">
-                {hostName(row.live.host)} · {row.asker ? 'the session that asked' : `started ${whenTime(row.live.started_at)}`}
+                {hostName(row.live.host, row.live.runtime)} · {row.asker ? 'the session that asked' : `started ${whenTime(row.live.started_at)}`}
               </span>
               <span className="ib-d">{row.ended ? 'Ended just now.' : sessionWords(row.live)}</span>
             </span>
@@ -382,14 +383,14 @@ export function routeRace(state: RouteState, ended: string, sent: { went: number
   const rows = state.rows.map((row) => (row.live.session === ended ? { ...row, ended: true } : row));
   const gone = state.rows.find((row) => row.live.session === ended);
   const next = rows.find((row) => !row.ended) ?? null;
-  const error = `${raceWhat(gone?.live.host ?? null, sent)} ${next ? `${hostName(next.live.host)} is selected now.` : 'Leave it for the next agent, or start a session.'}`;
+  const error = `${raceWhat(gone?.live.host ?? null, sent, gone?.live.runtime)} ${next ? `${hostName(next.live.host, next.live.runtime)} is selected now.` : 'Leave it for the next agent, or start a session.'}`;
   return { ...state, rows, selected: next?.live.session ?? LEAVE, error, focus: state.focus + 1 };
 }
 
 /** The race's first words: the session ended before the reply (or all of it) went, and what went. */
-export function raceWhat(host: string | null, sent: { went: number; total: number }): string {
+export function raceWhat(host: string | null, sent: { went: number; total: number }, runtime?: unknown): string {
   // "That Codex session"; with no host known, "That session".
-  const name = host ? `${hostName(host)} ` : '';
+  const name = host ? `${hostName(host, runtime)} ` : '';
   return sent.went > 0
     ? `That ${name}session ended before all of your reply went. ${sent.went} of ${sent.total} agents got their reply; the rest did not.`
     : `That ${name}session ended before your reply went. Nothing was sent.`;
@@ -398,12 +399,12 @@ export function raceWhat(host: string | null, sent: { went: number; total: numbe
 /**
  * "Claude Code (another session)": the host of the session that took a reply
  * the person sent elsewhere, marked when it is the asker's own host, because
- * only then can the person confuse the two.
+ * only then can the person confuse the two. An Oh My Pi session is named so from the thread's messages (`addressedHostName`).
  */
-export function redirectedName(to: { host: string; session: string }, asked: InboxMessageWire | undefined): string {
-  const name = hostName(to.host);
+export function redirectedName(to: { host: string; session: string }, asked: InboxMessageWire | undefined, messages: readonly InboxMessageWire[] = []): string {
+  const name = addressedHostName(to.host, to.session, messages);
   if (!asked || asked.author.kind !== 'agent') return name;
-  const sameHost = asked.author.host !== null && hostName(asked.author.host) === name;
+  const sameHost = asked.author.host !== null && addressedHostName(asked.author.host, asked.author.session, [asked, ...messages]) === name;
   return sameHost && asked.author.session !== to.session ? `${name} (another session)` : name;
 }
 

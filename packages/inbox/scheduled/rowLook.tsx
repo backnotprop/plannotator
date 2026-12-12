@@ -82,3 +82,6 @@ export function ScheduledBadge({ row }: { row: InboxListRow }) {
   );
 }
 export { useScheduled } from './store';
+/** A super thread's row look (super/rowLook.tsx), drawn in the same places as a routine's (InboxList.tsx). */
+export { superLook, superOf, SuperTile, SuperCount } from '../super/rowLook';
+export { useSuperOn } from '../super/superOn';

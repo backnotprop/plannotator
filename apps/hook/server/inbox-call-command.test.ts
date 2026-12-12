@@ -27,11 +27,11 @@ import { codexRolloutDayFolders } from "@plannotator/server/inbox-codex-wake";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { createFakeAgents, type FakeAgents } from "../../../tests/helpers/fake-agents";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { T3_THREAD_ID_FORMS } from "../../../tests/helpers/fake-t3";
 import { INBOX_CALL_ACTIONS, INBOX_CALL_USAGE } from "./cli";
-import { type CallCommandDeps, inboxCallerOf, parseCallCommand, runInboxCallCommand } from "./inbox-call-command";
+import { type CallCommandDeps, inboxCallerOf, inboxShellAgentOf, parseCallCommand, runInboxCallCommand } from "./inbox-call-command";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const HOUR = 60 * 60_000;
@@ -59,14 +59,19 @@ afterEach(async () => {
   // Throws when a fake CLI outlived the test.
   for (const fake of fakes.splice(0)) fake.remove();
   await stopProvenInboxes(detached.splice(0), { signal: "SIGKILL" });
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  for (const root of roots.splice(0)) {
+    // And any not yet tracked: one a call started after the test last read the registry.
+    await stopInboxesUnder(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
 // After the cleanup hooks: a stub's failure stops the hooks registered behind it.
 const agents = stubbedAgentClis();
 
 function sandbox() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-call-")));
   roots.push(root);
+  stopInboxesUnderWhenGone(root);
   const dataDir = join(root, "home", ".plannotator");
   const project = join(root, "code", "billing");
   mkdirSync(project, { recursive: true });
@@ -449,6 +454,18 @@ describe("who is calling", () => {
     expect(caller(null, { PLANNOTATOR_SESSION_TAG: "claude-code:s", CLAUDECODE: "1" })).toEqual({ host: "claude-code", session: "s", name: "Claude Code" });
     expect(caller(null, { QWEN_CODE_SESSION_ID: QWEN_SESSION, QWEN_CODE: "1" })).toEqual({ host: "qwen", session: QWEN_SESSION, name: "Qwen Code" });
     expect(caller(null, { PI_SESSION_ID: "s", OMPCODE: "1" })).toEqual({ host: "pi", session: "s", name: "Pi" });
+    expect(caller(null, { PLANNOTATOR_VIBE_SESSION: "7c2d9e10-4b3a-4f6e-8d21-0a1b2c3d4e5f", VIBE_SESSION: "1", VIBE_CLI: "rust" })).toEqual({
+      host: "mistral-vibe",
+      session: "7c2d9e10-4b3a-4f6e-8d21-0a1b2c3d4e5f",
+      name: "Vibe",
+    });
+    expect(caller(null, { VIBE_SESSION: "1", VIBE_CLI: "rust" })).toBeNull();
+    expect(inboxShellAgentOf({ VIBE_SESSION: "1", VIBE_CLI: "rust" })).toEqual({ name: "Vibe", host: "mistral-vibe" });
+    expect(inboxShellAgentOf({ VIBE_SESSION: "1" })).toEqual({ name: "Vibe", host: "mistral-vibe" });
+    const vibeBesideClaude = inboxCallerOf(null, { PLANNOTATOR_SESSION_TAG: "claude-code:s", VIBE_SESSION: "1", VIBE_CLI: "rust" });
+    expect(vibeBesideClaude.ok ? null : vibeBesideClaude.code).toBe("session_ambiguous");
+    // Both Vibe shell markers count once in the ambiguity message.
+    expect(vibeBesideClaude.ok ? "" : vibeBesideClaude.message.match(/Vibe, which names no session/g)).toHaveLength(1);
     expect(caller(null, { CLAUDECODE: "1" })).toBeNull();
     // DeepSeek Harness: its marker beside its own session is its own shell; DSH_SHELL alone names no session.
     expect(caller(null, { DSH_SHELL: "1", DSH_SESSION_ID: "session-s" })).toEqual({ host: "dsh", session: "session-s", name: "DeepSeek Harness" });

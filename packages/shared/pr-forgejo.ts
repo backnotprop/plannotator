@@ -22,6 +22,7 @@
 
 import { join } from "path";
 import { getPlannotatorDataDir } from "./data-dir";
+import { patchFileStarts } from "@plannotator/core/diff-paths";
 import { getForgejoOrigin } from "./pr-types";
 import type {
   ForgejoPRRef,
@@ -508,9 +509,13 @@ export async function getFjUser(runtime: PRRuntime, ref: ForgejoPRRef): Promise<
 
 // --- Fetch PR ---
 
-/** Number of files in a git-style patch. */
-function countPatchFiles(patch: string): number {
-  return (patch.match(/^diff --git /gm) ?? []).length;
+/**
+ * Number of files in a git-style patch. A file starts only after a `\n`, so a
+ * changed line holding `diff --git ` after a lone CR, U+2028 or U+2029 cannot
+ * make a short diff look complete. Exported for tests.
+ */
+export function countPatchFiles(patch: string): number {
+  return patchFileStarts(patch).length;
 }
 
 export async function fetchFjPR(

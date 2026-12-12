@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { openPackedApp, PACKED_ASSETS_MARKER } from '../packages/shared/packed-app';
+import { openPackedApp, PACKED_ASSETS_MARKER, packedFileStem } from '../packages/shared/packed-app';
 import { DIAGRAM_ENGINE_MODE } from '../packages/ui/utils/diagram-engine';
 
 const root = resolve(import.meta.dir, '..');
@@ -608,7 +608,6 @@ describe('review entry assets', () => {
     // above); on, it is a lazy part like Mermaid.
     ...(DIAGRAM_ENGINE_MODE === 'mermaid' ? {} : { Pele: 'pele-shape-' }),
   };
-  const CANVAS_FONT = /^\/assets\/excalidraw\/fonts\/[A-Za-z]+\/[A-Za-z0-9._-]+\.woff2$/;
   test.skipIf(!existsSync(resolve(root, inboxWindow)))(`${inboxWindow} loads its entry script up front and the review, diagrams and grammars on first use`, async () => {
     const bundle = readFileSync(resolve(root, inboxWindow), 'utf8');
     const app = openPackedApp(bundle);
@@ -631,7 +630,7 @@ describe('review entry assets', () => {
         if (entry.kind === 'import-statement') await load(new URL(entry.path, `http://inbox${asset}`).pathname);
       }
     };
-    for (const m of app.html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) await load(m[1]!);
+    for (const m of app.html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.js)"/g)) await load(m[1]!);
     const all = new Map<string, string>();
     for (const asset of packed) all.set(asset, await text(asset));
     const has = (codes: Iterable<string>, marker: string) => [...codes].some((code) => code.includes(marker));
@@ -639,13 +638,13 @@ describe('review entry assets', () => {
     const facts = {
       // The stylesheet stays in the page, so it paints as the single-file page did; only scripts are packed.
       stylesheetInline: app.html.includes('<style') && !/<link rel="stylesheet"/.test(app.html),
-      // Beside the scripts, only the canvas's drawing fonts (build/excalidraw-local.ts), which Excalidraw fetches by name when a canvas opens.
-      onlyScriptsPacked: packed.every((asset) => asset.endsWith('.js') || CANVAS_FONT.test(asset)),
+      // Beside the scripts, only fonts and pictures (the canvas's drawing fonts among them, build/excalidraw-local.ts).
+      onlyScriptsFontsAndPictures: packed.every((asset) => /\.(?:js|woff2|png|webp|jpg|gif|svg)$/.test(asset)),
       entryScripts: [...app.html.matchAll(/<script type="module"[^>]*\ssrc="\/assets\//g)].length,
       preloadPlaceholder: bundle.includes('__VITE_PRELOAD__'),
       lazyPartsPacked: Object.entries(INBOX_LAZY_MARKERS).filter(([, marker]) => !has(all.values(), marker)).map(([part]) => part),
       lazyPartsUpFront: Object.entries(INBOX_LAZY_MARKERS).filter(([, marker]) => has(upFront.values(), marker)).map(([part]) => part),
-      nonAsciiScripts: [...all].filter(([asset, code]) => !CANVAS_FONT.test(asset) && /[^\x00-\x7f]/.test(code)).map(([asset]) => asset),
+      nonAsciiScripts: [...all].filter(([asset, code]) => asset.endsWith('.js') && /[^\x00-\x7f]/.test(code)).map(([asset]) => asset),
       // The canvas (Excalidraw) arrives only when a canvas is opened: none of it up front.
       canvasUpFront: has(upFront.values(), 'excalidraw-host'),
       canvasPacked: has(all.values(), 'excalidraw-host'),
@@ -653,7 +652,7 @@ describe('review entry assets', () => {
     };
     expect(facts).toEqual({
       stylesheetInline: true,
-      onlyScriptsPacked: true,
+      onlyScriptsFontsAndPictures: true,
       entryScripts: 1,
       preloadPlaceholder: false,
       lazyPartsPacked: [],
@@ -663,6 +662,43 @@ describe('review entry assets', () => {
       canvasPacked: true,
       upFrontUnderAThird: true,
     });
+  });
+
+  // The window's fonts and pictures are files in the pack (build/pack-inbox.ts), fetched when drawn and cached
+  // across releases. As data URLs they were ~730 KB of the page (2.58 MB raw), downloaded before anything
+  // painted and again with every release. Re-inlining (a raised `assetsInlineLimit`) builds and passes
+  // everything else, so this reads the ARTIFACT. Measured 1,854,415 bytes with the files out.
+  // Loose on purpose: the inline-font check below is the real guard against re-inlining; this only catches a big jump.
+  const INBOX_PAGE_CEILING = 2_500_000;
+  test.skipIf(!existsSync(resolve(root, inboxWindow)))(`${inboxWindow} keeps fonts and pictures out of its page, and names only files it packs`, async () => {
+    const app = openPackedApp(readFileSync(resolve(root, inboxWindow), 'utf8'));
+    const inlineFontBytes = [...app.html.matchAll(/data:font\/[^)"']+/g)].reduce((n, m) => n + m[0].length, 0);
+    const named = [...new Set([...app.html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"|url\(["']?(\/assets\/[^)"']+)/g)].map((m) => m[1] ?? m[2]!))];
+    const types: Record<string, string> = { js: 'text/javascript; charset=utf-8', woff2: 'font/woff2', webp: 'image/webp', png: 'image/png', svg: 'image/svg+xml' };
+    const wrong: string[] = [];
+    for (const path of named) {
+      const answer = await app.answer(path, 'GET', null, false);
+      if (answer.status !== 200 || answer.headers['Content-Type'] !== types[path.split('.').pop()!]) wrong.push(`${path} ${answer.status} ${answer.headers['Content-Type']}`);
+    }
+    const preloads = [...app.html.matchAll(/<link rel="preload" as="(font|image)"[^>]*href="\/assets\/([a-z-]+)-[^"]+"/g)].map((m) => `${m[1]} ${m[2]}`);
+    expect({ pageUnderCeiling: app.html.length < INBOX_PAGE_CEILING, inlineFontsUnder16KB: inlineFontBytes < 16_384, namesFonts: named.some((p) => p.endsWith('.woff2')), wrong, preloads }).toEqual({
+      pageUnderCeiling: true,
+      inlineFontsUnder16KB: true,
+      namesFonts: true,
+      wrong: [],
+      preloads: ['font inter-latin-wght-normal', 'font geist-mono-latin-wght-normal', 'image tater-sidebar'],
+    });
+  });
+
+  // A window left open across an update asks for the old release's font and picture names; the server answers by the
+  // name without its hash (packedFileStem). If the bundler's hash ever stops matching that pattern, every old name
+  // would 404 and nothing else would fail, so read the real build's names through the same function.
+  test.skipIf(!existsSync(resolve(root, inboxWindow)))(`every font and picture ${inboxWindow} packs has a name without its hash`, () => {
+    const bundle = readFileSync(resolve(root, inboxWindow), 'utf8');
+    const index = JSON.parse(bundle.slice(bundle.indexOf(PACKED_ASSETS_MARKER) + PACKED_ASSETS_MARKER.length).split('\n', 1)[0]!) as Record<string, unknown>;
+    // Vite's own output, flat under /assets/; the copied excalidraw fonts (/assets/excalidraw/…) keep fixed names.
+    const files = Object.keys(index).filter((p) => /^\/assets\/[^/]+\.(?:woff2|webp|png|jpg|gif|svg)$/.test(p));
+    expect({ some: files.length > 0, unnamed: files.filter((p) => packedFileStem(p) === null) }).toEqual({ some: true, unnamed: [] });
   });
 });
 

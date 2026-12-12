@@ -11,6 +11,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_POLL_PATH, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { inboxViewingLine } from "@plannotator/shared/inbox/uploads";
+import { GHOST_WORDS } from "@plannotator/shared/inbox/ghost-thread";
 import { inboxWakeText as modWakeText } from "../../apps/hook/hooks/mod/inbox-contract";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { agentMessageLine, messageLineText } from "./inbox-mcp-read";
@@ -114,9 +115,10 @@ test("the agent reads one line naming the file on every route; the body stays th
   const stored = (await (await fetch(`${base(server)}/api/inbox/threads/${sent.thread_id}`)).json()) as { thread: { messages: InboxMessage[] } };
   expect(stored.thread.messages.at(-1)!.body).toBe(WORDS);
 
-  // The delivered turn, on the owner's route: the words, then the line, once, for each client's wake.
+  // The delivered turn, on the owner's route: the words, then the line, once, for each client's wake. The tag made the
+  // thread two agents, so the person's first message to the owner names their ghost thread after them (ghost-thread.ts).
   const [command] = await poll(server, "ses-a", project);
-  expect(command!.body).toBe(`${WORDS}\n\n${line}`);
+  expect(command!.body).toBe(`${WORDS}\n\n${line}\n\n${GHOST_WORDS.hint(sent.thread_id)}`);
   for (const wake of [inboxWakeText(command!), modWakeText(command!), codexQueueMessage(command!)]) expect(count(wake, line)).toBe(1);
   // The tagged route.
   const [tagged] = await poll(server, "ses-b", project, "pi");

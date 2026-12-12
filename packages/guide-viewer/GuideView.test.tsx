@@ -13,6 +13,7 @@ function FakeDiffRenderer(props: Record<string, unknown>) {
   return <div data-testid="file-code-view" data-file={files[0]?.path} />;
 }
 import { GuideView, resolveGuideSectionFiles } from './GuideView';
+import { endPagePlaceHold, holdPagePlace } from './pagePlace';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -940,6 +941,22 @@ describe('GuideView bare (the Inbox PR page)', () => {
       }
     }, 15_000);
 
+    // Guards Whole file in the review app's guide: every box changes at once and the hold alone puts the page back
+    // (pagePlace.ts); a box adding its growth too sent the reader to the end of the page. After it, boxes keep the place.
+    test.skipIf(!hasDom)('while Whole file holds the reader\'s line a box above the viewport moves nothing, and after it moves the page again', async () => {
+      const above = await placed(-900, 500);
+      try {
+        const release = holdPagePlace(above.page, () => release());
+        above.grow(620);
+        expect(above.top()).toBe(5_000);
+        endPagePlaceHold(above.page);
+        above.grow(700);
+        expect(above.top()).toBe(5_080);
+      } finally {
+        above.restore();
+      }
+    }, 15_000);
+
     // Guards the end of a long review: a file above the view that draws shorter than its estimate brings the page up
     // with it (a browser never leaves a page past its end), and a second move left End 50 to 100 px short of the end.
     test.skipIf(!hasDom)('at the end of the page, a box above the viewport that shrinks moves nothing: the browser has already', async () => {
@@ -1018,5 +1035,104 @@ describe('GuideView bare (the Inbox PR page)', () => {
     } finally {
       strip.remove();
     }
+  });
+});
+
+describe('GuideView with boxes that fit their diff (the review app)', () => {
+  type Match = { id: string; filePath: string };
+  type CollapseAll = { collapsed: boolean; token: number };
+  const frames = (count: number) =>
+    act(async () => {
+      for (let i = 0; i < count; i++) await new Promise((done) => requestAnimationFrame(done));
+    });
+
+  /** A host whose reveal, search match and Collapse all change as the app's do; `renderer` stands in for the diff. */
+  async function renderHost(files: DiffFile[], renderer: GuideHostValue<Record<string, unknown>>['DiffRenderer'] = FakeDiffRenderer as never) {
+    const guide = makeGuide({ sections: [{ title: 'Core', overview: '', diffs: files.map((file) => ({ file: file.path })) }] });
+    const controls: { match: (match: Match) => void; reveal: (path: string) => void; collapseAll: (next: CollapseAll) => void } = {
+      match: () => {},
+      reveal: () => {},
+      collapseAll: () => {},
+    };
+    function Host() {
+      const [revealFile, setRevealFile] = React.useState<{ path: string; token: number } | null>(null);
+      const [match, setMatch] = React.useState<Match | null>(null);
+      const [collapseAll, setCollapseAll] = React.useState<CollapseAll | undefined>(undefined);
+      const [focusedFile, setFocusedFile] = React.useState<string | null>(null);
+      const onRevealFile = React.useCallback((path: string) => setRevealFile((was) => ({ path, token: (was?.token ?? 0) + 1 })), []);
+      controls.match = setMatch;
+      controls.reveal = onRevealFile;
+      controls.collapseAll = setCollapseAll;
+      const value = {
+        ...makeState({ files, allFilesActiveSearchMatch: match }),
+        DiffRenderer: renderer,
+        revealFile,
+        onRevealFile,
+        ...(collapseAll ? { collapseAll } : {}),
+      };
+      return (
+        <GuideHostProvider value={value}>
+          <GuideView guide={guide} reviewed={guide.reviewed} onToggleReviewed={() => {}} focusedFile={focusedFile} onFocusFile={setFocusedFile} fitFileHeights />
+        </GuideHostProvider>
+      );
+    }
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    await act(async () => {
+      root = createRoot(host!);
+      root.render(<Host />);
+    });
+    return controls;
+  }
+
+  // Guards a search jump in the review app (#4588): the page jumping to the file's top as well as the renderer moving
+  // it to the matched line left the reader at the top with the rows drawn for the match.
+  test.skipIf(!hasDom)('a search match in a drawn file leaves the page to the renderer; any other reveal still jumps to the file', async () => {
+    const jumps: string[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      jumps.push(this.getAttribute('data-guide-file-shell') ?? this.tagName);
+    };
+    try {
+      const app = await renderHost([makeFile('a.ts'), makeFile('b.ts')]);
+      await act(async () => app.match({ id: 'b.ts:addition:1:0:0', filePath: 'b.ts' }));
+      await frames(3);
+      expect(jumps).toEqual([]);
+      const toB = [...latestCodeViewProps].reverse().find((props) => (props.files as DiffFile[])[0]?.path === 'b.ts');
+      expect(toB?.isActive).toBe(true);
+      expect(toB?.fileScrollTarget).toEqual({ filePath: 'b.ts', token: 1 });
+
+      await act(async () => app.reveal('b.ts'));
+      await frames(3);
+      expect(jumps).toEqual(['b.ts']);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  // Guards Expand all putting the reader back (#4588): the folded renderer's reports had left each box the folded
+  // height, so the page came back short and the place was lost.
+  test.skipIf(!hasDom)('Expand all gives each box its open height back before the renderer measures again', async () => {
+    const measuredOpen = new Set<string>();
+    // Reports its height once when open (as a real renderer does when its layout changes), and the header's when folded.
+    function ReportingRenderer(props: Record<string, unknown>) {
+      const path = (props.files as DiffFile[])[0]?.path ?? '';
+      React.useEffect(() => {
+        const report = props.onContentHeightChange as ((height: number) => void) | undefined;
+        if (props.mountCollapsed) report?.(33);
+        else if (!measuredOpen.has(path)) {
+          measuredOpen.add(path);
+          report?.(5_000);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+      return <div data-testid="file-code-view" data-file={path} />;
+    }
+    const app = await renderHost([addedFile('a.ts', 5), addedFile('b.ts', 5)], ReportingRenderer as never);
+    expect(boxHeight('b.ts')).toBe('5018px');
+    await act(async () => app.collapseAll({ collapsed: true, token: 1 }));
+    expect(boxHeight('b.ts')).toBe('51px');
+    await act(async () => app.collapseAll({ collapsed: false, token: 2 }));
+    expect(boxHeight('b.ts')).toBe('5018px');
   });
 });

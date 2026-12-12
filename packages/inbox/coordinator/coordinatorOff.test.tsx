@@ -221,5 +221,5 @@ test.skipIf(!hasDom)('the page hides its own chat only; another chat closing its
   await flush();
   await nextFrame();
   expect(document.querySelector('[data-coordinator-page]')).toBeNull();
-  expectFocusOn(more, 'the chat\'s "…", after Stop being a coordinator');
+  expectFocusOn(more, 'the chat\'s "…", after Stop coordinator');
 });

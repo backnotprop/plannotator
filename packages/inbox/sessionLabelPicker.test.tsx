@@ -1,7 +1,7 @@
 /**
  * The To picker's session labels (approval "inbox-session-label"), as the
- * picker draws them. The failures this catches: a label that does not replace
- * the project on its row, a row without a label that loses its words, the
+ * picker draws them. The failures this catches: a label that does not lead its
+ * row on a computer (name first), a row without a label that loses its words, the
  * phone's second line without its project, the filter not finding a label, and
  * a " · " inside a label being split like a project's parents (the To line would
  * then cut the label's own words first).
@@ -68,21 +68,23 @@ function type(text: string) {
   });
 }
 
-test.skipIf(!hasDom)("a label takes the project's place on its row; the folder stays, and a row with none keeps its words", () => {
+test.skipIf(!hasDom)('a computer: a labelled row leads with its label, its agent and project muted after it (name first, the owner 2026-12-07); a row with none keeps its words', () => {
   picker();
   const named = row('ses_named')!;
-  expect(words(named, '.ib-cp-op')).toBe('Fix login redirect');
-  expect(named.textContent).not.toContain('ai-collab · ');
-  expect(words(named, '.ib-cp-of')).toBe('~/src/ai-collab');
+  expect(words(named, '.ib-cp-oa')).toBe('Fix login redirect');
+  expect(words(named, '.ib-cp-om')).toBe('Claude Code · ai-collab');
+  expect(named.textContent!.indexOf('Fix login redirect')).toBeLessThan(named.textContent!.indexOf('Claude Code'));
   const plain = row('ses_plain')!;
+  expect(words(plain, '.ib-cp-oa')).toBe('Claude Code');
   expect(words(plain, '.ib-cp-op')).toBe('ai-collab');
   expect(plain.querySelector('[data-session-label]')).toBeNull();
   expect(words(plain, '.ib-cp-of')).toBe('~/src/ai-collab');
 });
 
-test.skipIf(!hasDom)('the accessible name says the label and still names the project and folder', () => {
+test.skipIf(!hasDom)('the accessible name says the label first and still names the agent, project and folder', () => {
   picker();
   const name = row('ses_named')!.getAttribute('aria-label')!;
+  expect(name.startsWith('Fix login redirect, Claude Code')).toBe(true);
   for (const part of ['Claude Code', 'Fix login redirect', 'in ai-collab', '~/src/ai-collab']) expect(name).toContain(part);
   // Pinned on purpose: a row without a label reads exactly as before this feature.
   expect(row('ses_plain')!.getAttribute('aria-label')!.startsWith('Claude Code in ai-collab, ~/src/ai-collab')).toBe(true);
@@ -140,7 +142,7 @@ test.skipIf(!hasDom)('To with no label splits the project as it always did', () 
   expect(detail.querySelector('.ib-cp-tdp bdi')!.textContent).toBe('workspaces/worktrees');
 });
 
-test.skipIf(!hasDom)("the Board's New card shares the picker, and its To line says the pick's label too", () => {
+test.skipIf(!hasDom)("the Board's New card shares the picker, and its To line names the pick first, as its list does", () => {
   const folder = { ...PROJECT, key: 'ai-collab-1a2b3c', created_at: '2026-11-01T10:00:00.000Z', threads: 0, unread: 0 };
   render(<NewCardDialog projects={[folder]} defaultProject={PROJECT.id} sessions={{ serverSession: 'srv', home: '/home/me', projects }} home="/home/me" phone={false} initialMode="send" onClose={() => {}} onCreate={async () => null} />);
   const to = () => document.querySelector<HTMLElement>('[data-compose-to]')!;
@@ -150,8 +152,9 @@ test.skipIf(!hasDom)("the Board's New card shares the picker, and its To line sa
   };
 
   pick('ses_named');
-  expect(to().getAttribute('aria-label')).toBe('To: Claude Code, Fix login redirect, in ai-collab. Change');
-  expect(document.querySelector('[data-compose-detail]')!.textContent).toBe('· Fix login redirect · ai-collab');
+  expect(to().getAttribute('aria-label')).toBe('To: Fix login redirect, Claude Code in ai-collab. Change');
+  expect(to().querySelector('[data-compose-to-name]')?.textContent).toBe('Fix login redirect');
+  expect(document.querySelector('[data-compose-detail]')!.textContent).toBe('· ai-collab');
 
   pick('ses_plain');
   expect(to().getAttribute('aria-label')).toBe('To: Claude Code in ai-collab. Change');

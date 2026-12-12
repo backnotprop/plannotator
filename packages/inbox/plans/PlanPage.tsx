@@ -284,7 +284,7 @@ function PlanLoaded({ id, version, diff, phone, doc, file, read, versions, fresh
   return (
     <PlanChromeContext.Provider value={chrome}>
     <FrameGround as="div" colors="theme">
-      <section className="ib-plans ib-plan-page" aria-label={read.plan.name} data-plan-page={id} data-phone={phone ? '' : undefined} data-files={railDocks ? (filesOpen ? 'docked' : 'closed') : phone ? 'phone' : 'sheet'} data-rail={place.docked ? (place.open ? 'docked' : 'closed') : phone ? 'phone' : 'sheet'} data-plan-header={phone && bar.a3 ? (bar.away ? 'name' : 'project') : undefined}>
+      <section className="ib-plans ib-plan-page" aria-label={read.plan.name} data-plan-page={id} data-phone={phone ? '' : undefined} data-files={railDocks ? (filesOpen ? 'docked' : 'closed') : phone ? 'phone' : 'sheet'} data-rail={place.docked ? (place.open ? 'docked' : 'closed') : phone ? 'phone' : 'sheet'} data-plan-header={phone && bar.a3 ? (bar.away ? 'name' : 'project') : undefined} data-plan-editing={bar.editing ? '' : undefined}>
         <FrameBox band={band} rowRef={setRow}>
           <DocumentRailShell
             head={null}

@@ -10,6 +10,7 @@ import { AgentIconDialog, type AgentIconPlace } from './AgentIconDialog';
 import { agentFaceArtReady, agentRigOf, mountAgentMark, showAgentFace, unmountAgentMark } from './motion';
 import { ProjectTile, keptAgentFace, shownAgentFace, useAgentProjectTile, useProjectDefault } from './projectFace';
 import { RexMark, useRexMarkOf } from './rexMark';
+import { useMarkHost } from './ohMyPiMark';
 
 export { loadAgentFaceArt } from './faceArtLoad';
 
@@ -67,7 +68,9 @@ export function AgentMark({
   const projectDefault = useProjectDefault(id);
   const shown = shownAgentFace(kept, projectDefault);
   // Another host's mark (`mark:<host>`): drawn as that host's own mark, its rig and all, here and in the picker.
-  const host = isInboxMarkFace(shown) ? inboxMarkFaceHost(shown) : ownHost;
+  // An Oh My Pi session (host `pi`): Oh My Pi's own mark, which has no rig, so it moves as a whole (ohMyPiMark.ts).
+  const markHost = useMarkHost(ownHost, id) ?? null;
+  const host = isInboxMarkFace(shown) ? inboxMarkFaceHost(shown) : markHost;
   const face = isInboxMarkFace(shown) ? 'agent' : shown;
   // The project's tile is a still in the mark's place; with nothing to draw, the agent's own mark, alive as ever.
   const project = useAgentProjectTile(face === 'project' ? id : null);

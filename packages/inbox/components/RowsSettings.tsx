@@ -179,7 +179,8 @@ const FLASH_PARTS: Partial<Record<RowsControlId, readonly string[]>> = {
  * mark's only in the rows that had one. Badges turned off tint nothing.
  */
 const FLASH_GONE: Partial<Record<RowsControlId, readonly string[]>> = {
-  pulls: ['.ib-l3, .ib-l4, .ib-m3', '.ib-l2-lead, .ib-m1-lead', '.ib-l1, .ib-m1'],
+  // A two-line row's marks end its line 2 (the agents' line, or the title's when the row has no preview).
+  pulls: ['.ib-l3, .ib-l4, .ib-m3', '.ib-l2-lead, .ib-m1-lead, .ib-l2', '.ib-l1, .ib-m1'],
   agents: ['.ib-from'],
   project: ['.ib-from'],
   preview: ['.ib-title, .ib-m2'],

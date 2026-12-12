@@ -5,7 +5,7 @@
  * Shift and a click picks the rows between it and the last one pressed, and an open group's box picks the group.
  * The list's header is the picks' bar (ReviewsPickBar.tsx); Escape or Done ends it, as does another view or project.
  *
- * A pick is a row about open PRs: a stack's row takes its open layers. While picking, a row's box takes its PR icon's
+ * A pick is a row about open PRs (not one a Merge here just took: mergedHere.ts): a stack's row takes its open layers. While picking, a row's box takes its PR icon's
  * place (the 15px slot the docket's and the Reviewed marks take), so no title moves; a picked row is filled, never
  * outlined. A PR a run left out, or one the forge refused, stays picked and says why on its row, in Ship's stuck
  * look, until the next pick or Done.
@@ -16,6 +16,10 @@ import { boxState, useRowPicks } from '../rowPicks';
 import { PickBox } from '../components/PickBar';
 import { rowOpenPulls } from './docket';
 import { useBulkRun } from '../prs/bulkActions';
+import { rowMergedHere, useMergedHereMarks } from './mergedHere';
+
+/** A row can be picked while it is about open PRs that did not just merge here (mergedHere.ts). */
+const pickable = (row: InboxReviewRow, merged: ReturnType<typeof useMergedHereMarks>) => rowOpenPulls(row).length > 0 && !rowMergedHere(row, merged);
 
 /** What a row and a group's heading read while picking. */
 export interface ReviewPicksView {
@@ -33,15 +37,17 @@ export const ReviewPicksContext = createContext<ReviewPicksView | null>(null);
 /** The picks a row reads: picking, and whether it is picked or stayed with a reason. Null while not picking. */
 export function useRowPick(row: InboxReviewRow): { picked: boolean; failed: string | null } | null {
   const picks = useContext(ReviewPicksContext);
-  if (!picks?.on || rowOpenPulls(row).length === 0) return null;
+  const merged = useMergedHereMarks();
+  if (!picks?.on || !pickable(row, merged)) return null;
   return { picked: picks.has(row.id), failed: picks.failedOf(row) };
 }
 
 /** An open group's box, over its heading's left; nothing while not picking or when none of its rows can be picked. */
 export function ReviewGroupBox({ rows, label }: { rows: readonly InboxReviewRow[]; label: string }) {
   const picks = useContext(ReviewPicksContext);
+  const merged = useMergedHereMarks();
   if (!picks?.on) return null;
-  const ids = rows.filter((row) => rowOpenPulls(row).length > 0).map((row) => row.id);
+  const ids = rows.filter((row) => pickable(row, merged)).map((row) => row.id);
   if (ids.length === 0) return null;
   return <PickBox state={boxState(ids, picks.picked)} label={`Select all in ${label}`} onPick={() => picks.all(ids)} />;
 }
@@ -66,7 +72,8 @@ export interface ReviewPicks {
  * project (another one ends picking); `body`: the list's scroll box, whose rows are the order a Shift range runs over.
  */
 export function useReviewPicks(rows: readonly InboxReviewRow[], scope: string, body: RefObject<HTMLElement | null>): ReviewPicks {
-  const byId = useMemo(() => new Map(rows.filter((row) => rowOpenPulls(row).length > 0).map((row) => [row.id, row])), [rows]);
+  const merged = useMergedHereMarks();
+  const byId = useMemo(() => new Map(rows.filter((row) => pickable(row, merged)).map((row) => [row.id, row])), [rows, merged]);
   const picks = useRowPicks(useCallback((id: string) => byId.has(id), [byId]));
   const running = useBulkRun() !== null;
   const [failed, setFailed] = useState<ReadonlyMap<string, string>>(() => new Map());

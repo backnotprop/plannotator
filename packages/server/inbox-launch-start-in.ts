@@ -5,7 +5,7 @@
  * setting, exactly as before.
  */
 import { INBOX_ORCA_AGENTS, INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
-import { INBOX_START_IN_PLACES, isInboxStartIn, type InboxComposeStartIn, type InboxStartIn, type InboxStartInPlace } from "@plannotator/core/inbox-types";
+import { INBOX_START_IN_PLACES, isInboxStartIn, isInboxStartInOwn, type InboxComposeStartIn, type InboxStartIn, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** The places' names, as Settings → Agents says them. */
@@ -25,16 +25,17 @@ export function startInTakes(place: InboxStartInPlace, host: Pick<StartInHost, "
 }
 
 /** `to.launch.start_in`, checked: absent, or `inbox` (in the background) or one of the places. */
-export function startInOfTarget(value: Record<string, unknown>): { start_in?: InboxStartIn } {
+export function startInOfTarget(value: Record<string, unknown>): { start_in?: "inbox" | InboxStartInPlace } {
   if (value.start_in === undefined) return {};
-  if (!isInboxStartIn(value.start_in)) {
+  // `own:<name>` (the person's own start command) never reaches the engine: compose hands it to inbox-own-start.ts.
+  if (!isInboxStartIn(value.start_in) || isInboxStartInOwn(value.start_in)) {
     throw new InboxError("validation_error", `to.launch.start_in: ${["inbox", ...INBOX_START_IN_PLACES].map((p) => `"${p}"`).join(", ")}.`, { field: "to.launch.start_in" });
   }
   return { start_in: value.start_in };
 }
 
 /** A message's choice that can't start this agent is refused before anything is written: never started elsewhere. */
-export function checkStartInPair(startIn: InboxStartIn | undefined, host: StartInHost): void {
+export function checkStartInPair(startIn: "inbox" | InboxStartInPlace | undefined, host: StartInHost): void {
   if (startIn === undefined || startIn === "inbox" || startInTakes(startIn, host)) return;
   throw new InboxError("agent_unavailable", `${host.name} can't be started in ${INBOX_START_IN_NAMES[startIn]}. Nothing was sent.`, { field: "to.launch.start_in" });
 }
