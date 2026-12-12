@@ -418,7 +418,7 @@ export function ProjectNameField(props: {
   max?: number;
   /** What a refusal calls it ("A title cannot be empty."): "name" when absent (a Board card's Rename says "title"). */
   noun?: string;
-  /** Words, not a name (a Board card's title): the browser's own spell check and capitals, as New card's title field. */
+  /** Words, not a name (a Board card's title): spell check and capitals left to the browser's settings, as in New card's title field. */
   prose?: boolean;
 }) {
   const max = props.max ?? INBOX_PROJECT_NAME_MAX;
@@ -441,7 +441,9 @@ export function ProjectNameField(props: {
     field.select();
   }, []);
   const typed = value.replace(/\s+/g, ' ').trim();
-  const matches = props.onCombine && typed !== '' && typed !== props.name && typed !== opened ? projectNameMatches(typed, props.others) : [];
+  // An untouched field (its text as it opened, spaces and all) is no rename: no warning, nothing saved.
+  const untouched = value === opened;
+  const matches = props.onCombine && !untouched && typed !== '' && typed !== props.name && typed !== opened ? projectNameMatches(typed, props.others) : [];
   const warning =
     matches.length === 0
       ? null
@@ -469,6 +471,7 @@ export function ProjectNameField(props: {
     }
   };
   const save = async () => {
+    if (untouched) return close(true);
     if (typed === '' && !props.emptyResets) return refuse(`A ${noun} cannot be empty.`);
     if ([...typed].length > max) return refuse(`A ${noun} can be at most ${max} characters.`);
     if (typed === props.name || typed === opened) return close(true);

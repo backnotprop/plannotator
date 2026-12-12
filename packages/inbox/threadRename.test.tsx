@@ -197,3 +197,21 @@ test.skipIf(!hasDom)("an agent renames the thread while the field is open: Enter
   expect(field()).toBeNull();
   expect(title()).toBe('Rollback drill notes');
 });
+
+test.skipIf(!hasDom)('a stored name with two spaces in it: Enter on the untouched field sends nothing, before and after an agent renames the thread', async () => {
+  const spaced = { ...THREAD, thread_name: 'Harbor  notes' };
+  await render(spaced);
+  await rename();
+  await key(field()!, 'Enter');
+  expect(field()).toBeNull();
+  await rename();
+  act(() => {
+    root!.render(<ThreadPane thread={{ ...spaced, thread_name: 'Fresh notes' }} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
+  });
+  await settle();
+  expect(field()?.value).toBe('Harbor  notes');
+  await key(field()!, 'Enter');
+  expect(posted.filter((p) => p.path.endsWith('/name'))).toEqual([]);
+  expect(field()).toBeNull();
+  expect(title()).toBe('Fresh notes');
+});
