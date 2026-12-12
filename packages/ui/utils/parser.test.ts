@@ -896,6 +896,34 @@ describe("parseMarkdownToBlocks — heading rule (CommonMark ATX)", () => {
   });
 });
 
+describe("parseMarkdownToBlocks — horizontal rules (CommonMark thematic break)", () => {
+  const types = (md: string) => parseMarkdownToBlocks(md).map((b) => b.type);
+
+  test("three or more `-`, `*` or `_` are a rule", () => {
+    for (const md of ["---", "***", "___", "----", "*****", "______"]) {
+      expect(types(md)).toEqual(["hr"]);
+    }
+  });
+
+  test("spaces or tabs between the characters still make a rule", () => {
+    for (const md of ["- - -", "* * *", "_ _ _", "-  -  -", "*\t*\t*", " ** * ** "]) {
+      expect(types(md)).toEqual(["hr"]);
+    }
+  });
+
+  test("`- - -` and `* * *` are a rule, not a list item", () => {
+    expect(types("- a\n- - -\n- b")).toEqual(["list-item", "hr", "list-item"]);
+    expect(types("* * *\ntext")).toEqual(["hr", "paragraph"]);
+  });
+
+  test("mixed characters, two characters or other text are not a rule", () => {
+    expect(types("-*-")).toEqual(["paragraph"]);
+    expect(types("__")).toEqual(["paragraph"]);
+    expect(types("___a")).toEqual(["paragraph"]);
+    expect(types("- - a")).toEqual(["list-item"]);
+  });
+});
+
 describe("parseMarkdownToBlocks — blockquotes", () => {
   test("consecutive '>' lines merge into one blockquote block", () => {
     const md = "> line one\n> line two\n> line three";

@@ -586,8 +586,10 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
       continue;
     }
 
-    // Horizontal Rule
-    if (trimmed === '---' || trimmed === '***') {
+    // Horizontal rule (CommonMark thematic break): three or more of the same
+    // `-`, `*` or `_`, with spaces or tabs between them allowed, so `___`,
+    // `* * *` and `- - -` draw a rule as they do on GitHub.
+    if (/^([-*_])(?:[ \t]*\1){2,}$/.test(trimmed)) {
       flush();
       blocks.push({
         id: `block-${currentId++}`,
