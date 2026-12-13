@@ -22,6 +22,10 @@
 @media (hover: hover) {
   .pn-inbox .sp-sec .ib-secrow:hover > .ib-side-sec { background: var(--ib-side-hover-h, transparent); }
 }
+/* Above the sidebar's scroll on a computer: a long list scrolls in place, so Agents, Projects and the foot keep their room
+   (the 3 px keep the selected row's ring, as .ib-sidescroll does). */
+.pn-inbox .ib-side > .ib-side-item .sp-sec .sp-list { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; padding: 0 3px 3px; margin: 0 -3px -3px; }
+.pn-inbox .ib-side > .ib-side-item .sp-sec .sp-list > .ib-proj { flex-shrink: 0; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .sp-sec .ib-side-sec { height: 44px; font-size: var(--ib-fs-15-5, 15.5px); }
 }

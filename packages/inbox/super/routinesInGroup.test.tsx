@@ -156,6 +156,16 @@ test.skipIf(!hasDom)('a routine picked alone before its first run: its own name,
   expect(location.hash).toBe(`#routine=${SWEEP}`);
 });
 
+test.skipIf(!hasDom)('a routine picked alone that is gone: the normal empty state, never a super thread’s', async () => {
+  adoptSuperOn(true);
+  const { ListFilterEmpty } = await import('../components/ListFilter');
+  writeListFilter({ ...NO_LIST_FILTER, supers: [routineSuperPick('sch_01M9ROUTINEGROUP0000000GO')] });
+  resetListFilterForTests();
+  await draw(<ListFilterEmpty onClear={noop} />);
+  expect($('[data-super-empty]')).toBeNull();
+  expect($('[data-list-filter-empty]')).not.toBeNull();
+});
+
 test.skipIf(!hasDom)('New super thread’s “Prompt on a schedule” opens the new routine editor, offered only where Routines are on', async () => {
   adoptSuperOn(true);
   await draw(<SuperDialogHost />);

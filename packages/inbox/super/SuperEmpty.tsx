@@ -12,12 +12,15 @@ import { SUPER_WORDS as W } from './words';
 import { useScheduled } from '../scheduled/store';
 import { openRoutine } from './RoutineSettingsItem';
 
-/** The super thread the list's filter shows alone, else null. */
+/** The super thread the list's filter shows alone, else null; a routine only while it is known. */
 export function useLoneSuper(): string | null {
   const on = useSuperOn();
   const [filter] = useListFilter();
+  const routines = useScheduled().rows;
   const supers = filter.supers ?? [];
-  return on && supers.length === 1 && pickCount(filter) === 1 ? supers[0]! : null;
+  const lone = on && supers.length === 1 && pickCount(filter) === 1 ? supers[0]! : null;
+  const routineId = lone === null ? null : routineOfSuperPick(lone);
+  return routineId !== null && !routines?.some((r) => r.id === routineId) ? null : lone;
 }
 
 export function SuperEmpty({ id: pick }: { id: string }) {
