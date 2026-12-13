@@ -410,6 +410,16 @@ test.skipIf(!hasDom)("an app's failed check names that app, never GitHub; an exp
   expect(lastCheckSays('connection_expired', null, 'Jira')).toEqual({ words: W.lastExpired('Jira'), action: 'settings' });
 });
 
+test.skipIf(!hasDom)('the open group with no super threads says in one line what they are, as Agents and Projects do', async () => {
+  adoptSuperOn(true);
+  const live = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith('/api/inbox/super') ? Response.json({ super: [], counts: {}, sources: { github } }) : live(input, init))) as typeof fetch;
+  storage.setItem(SUPER_OPEN_COOKIE, '1');
+  await draw(<SuperSection rows={[]} pick={(go) => go} phone={false} />);
+  await settle(50);
+  expect(document.querySelector('[data-super-section] .ib-side-empty')?.textContent).toBe(W.groupEmpty);
+});
+
 test.skipIf(!hasDom)('a paused one says Paused in the sidebar, dimmed, in place of its count, and in its top line', async () => {
   adoptSuperOn(true);
   saved = { enabled: false };

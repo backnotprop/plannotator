@@ -161,6 +161,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
             );
           })}
       </ContextMenu.Trigger>
+        {open && records && list.length === 0 && <div className="ib-side-empty">{W.groupEmpty}</div>}
         <ContextMenu.Portal container={portal ?? undefined}>
           {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
           <ContextMenu.Positioner className="ib-pm-pos" data-phone={phone ? '' : undefined}>

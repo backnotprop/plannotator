@@ -181,6 +181,7 @@ export const SUPER_WORDS = {
   turnOnOf: (name: string) => `Turn on ${name}`,
   groupLabel: 'Super threads',
   groupNew: (n: number) => `${n} new`,
+  groupEmpty: 'Super threads bring what happens in your apps into the Inbox.',
   // The ready-made ones: a name, one line, and their recipe (what they listen for · how they group).
   starterReviews: 'Review requests',
   starterReviewsWhat: 'PRs waiting on you',
