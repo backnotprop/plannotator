@@ -17,14 +17,14 @@ export function AppStack({ marks, kind, id }: { marks: readonly StackMark[]; kin
   const size = kind === 'line' ? 16 : 12;
   const at = (i: number) => ({ '--i': i, zIndex: shown.length - i }) as CSSProperties;
   return (
-    <span id={id} className={`sp-stk sp-stk-${kind}`} style={{ '--n': shown.length - 1 } as CSSProperties} data-super-stack={marks.length}>
+    <span id={id} className={`sp-stk sp-stk-${kind}`} data-super-stack={marks.length}>
       {shown.map((m, i) => (
         <span key={m.key} className={i ? 'sp-stk-i sp-stk-cut' : 'sp-stk-i'} role="img" aria-label={m.name} style={at(i)}>
           <SuperMark source={m.source} icon={m.icon} toolkit={m.toolkit} name={m.name} logo={m.logo} size={size} />
         </span>
       ))}
       {kind === 'line' && rest.length > 0 && (
-        <span className="sp-stk-more" style={at(shown.length - 1)}>
+        <span className="sp-stk-more">
           <span aria-hidden="true">+{rest.length}</span>
           <span className="ib-sr">{rest.map((m) => m.name).join(', ')}</span>
         </span>
