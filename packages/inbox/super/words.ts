@@ -65,7 +65,7 @@ export const SUPER_WORDS = {
   anyAppNone: 'No app by that name.',
   // No Composio key saved (or the saved one refused): one source card that opens a field for it (ComposioKeyRow.tsx).
   moreApps: 'More apps',
-  moreAppsWhat: 'Connect with a Composio key',
+  moreAppsWhat: 'With a Composio key',
   composioKey: 'Composio API key',
   composioKeySave: 'Save',
   composioKeyRefused: 'Composio did not accept that key.',
