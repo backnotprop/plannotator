@@ -5,7 +5,7 @@
  * needs the person); once shipped, "Shipped" stays as the thread's trace. On the thread's own computer (`threadUrl`).
  */
 import { clockTime } from '@plannotator/core/inbox-format';
-import { SHIP_IT_REMIND_MS, shipItOn } from '@plannotator/core/inbox-ship-it';
+import { SHIP_IT_REMIND_MS, shipItOn, shipItWaiting } from '@plannotator/core/inbox-ship-it';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { useEffect, useState } from 'react';
 import { apiPost } from '../api';
@@ -31,7 +31,14 @@ export function ShipItFoot({ thread }: { thread: Pick<InboxThread, 'thread_id' |
       setFailed(error instanceof Error ? error.message : String(error));
     });
   };
-  const failure = failed && <span className="ib-sr" role="status">{`Ship it didn't go through: ${failed}`}</span>;
+  const failure = failed && (
+    <Tip content={failed}>
+      <span className="ib-shipit-failed" role="status" tabIndex={0}>
+        <Icon name="warn" size={14} />
+        <span className="ib-shipit-words">{`Didn't go through: ${failed}`}</span>
+      </span>
+    </Tip>
+  );
   if (record?.shipped && pressed === null) {
     return (
       <Tip content={record.shipped.text || 'Shipped'}>
@@ -47,15 +54,16 @@ export function ShipItFoot({ thread }: { thread: Pick<InboxThread, 'thread_id' |
     if (thread.resolved_at !== null) return failure || null;
     return (
       <>
-        <button type="button" className="ib-shipit" data-ship-it="off" onClick={() => press(true)}>
+        {failure}
+        <button type="button" className="ib-shipit" data-ship-it="off" data-failed={failed ? '' : undefined} onClick={() => press(true)}>
           <SailGlyph size={14} />
           <span>Ship it</span>
         </button>
-        {failure}
       </>
     );
   }
-  const stuck = pressed === null ? (record?.stuck ?? null) : null;
+  // Stuck only while it waits on the person: once they wrote in the thread, it ships again.
+  const stuck = pressed === null && shipItWaiting(record, thread.messages) ? record!.stuck! : null;
   return (
     <span className="ib-shipit" data-ship-it={stuck ? 'stuck' : 'on'}>
       <Tip content={stuck ? stuck.text : `The agent is reminded every ${SHIP_IT_REMIND_MS / 60_000} minutes until it ships; then the thread is archived.`}>

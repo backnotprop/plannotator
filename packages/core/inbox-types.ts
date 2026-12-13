@@ -4424,6 +4424,8 @@ export interface InboxDraft {
   pulls?: { keys: string[]; projects: string[]; ask_line: string };
   /** Compose's Board chip was on (approval "inbox-compose-board-chip"): the Send asks the agent to track the work on the Board. */
   board_request?: true;
+  /** New message's Ship it chip was on (compose/ShipItChip.tsx): the Send starts the thread shipping. */
+  ship_it?: true;
   /**
    * New coordinator's Coordinator chip was pressed (experimental switch `coordinator`): reopened while the switch is on,
    * it is New coordinator again; off, a plain draft that keeps the field. A reader that does not know it passes it by.

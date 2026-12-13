@@ -36,12 +36,10 @@ export function shipItWaiting(shipIt: InboxShipIt | null | undefined, messages: 
 }
 
 /**
- * Where a Ship it row sits. Shipping, it does not ask for the person: Quiet, unless an agent is stopped or held on
- * them (Stopped on you, Holding up work: the agent cannot go on). Stuck, it waits on them: Waiting on you at least.
- * An archived thread stays archived.
+ * Where a Ship it row sits. A row that waits on the person (an agent asks, stops or holds on them) stays where it is,
+ * as any thread that needs them. Otherwise, stuck: Waiting on you; shipping: Quiet. An archived thread stays archived.
  */
 export function inboxSectionWhileShipping(row: Pick<InboxListRow, "section" | "resolved_at" | "back_from_archive">, waiting: boolean): InboxSectionId {
-  if (inboxRowArchived(row)) return row.section;
-  if (waiting) return inboxSectionWaitsOnPerson(row.section) ? row.section : "waiting";
-  return row.section === "stopped" || row.section === "holding" ? row.section : "quiet";
+  if (inboxRowArchived(row) || inboxSectionWaitsOnPerson(row.section)) return row.section;
+  return waiting ? "waiting" : "quiet";
 }

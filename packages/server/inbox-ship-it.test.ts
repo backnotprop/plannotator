@@ -10,13 +10,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
-import { SHIP_IT_INSTRUCTION, SHIP_IT_REMINDER, SHIP_IT_STOP_LINE } from "@plannotator/core/inbox-pull-handoff";
+import { SHIP_IT_INSTRUCTION, SHIP_IT_REMINDER, SHIP_IT_STOP_LINE, shipItAnswers } from "@plannotator/core/inbox-pull-handoff";
 import { SHIP_IT_REMIND_MS } from "@plannotator/core/inbox-ship-it";
 import type { InboxAuthor, InboxListRow } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxCompose } from "./inbox-compose";
 import { registerInboxThreadPullsTool } from "./inbox-mcp-pulls";
-import { createInboxShipIt } from "./inbox-ship-it";
+import { createInboxShipIt, SHIP_IT_NO_AGENT_TEXT } from "./inbox-ship-it";
 
 const AGENT: Extract<InboxAuthor, { kind: "agent" }> = { kind: "agent", host: "claude-code", session: "ses_harbor", name: "Claude Code" };
 const MIN = 60_000;
@@ -40,8 +40,18 @@ function world() {
   };
   let handler: ((input: Record<string, unknown>) => Promise<{ content: { text: string }[] }>) | null = null;
   registerInboxThreadPullsTool({ registerTool: (_n: string, _c: unknown, run: typeof handler) => (handler = run) } as unknown as McpServer, { store, shipItReport: control.report });
-  const ship = async (kind: string, text: string) => (await handler!({ thread_id: thread, ship: { kind, text }, agent_session: "ses_harbor" })).content[0]!.text;
+  const ship = async (kind: string, text: string, session: string | null = "ses_harbor") => (await handler!({ thread_id: thread, ship: { kind, text }, ...(session ? { agent_session: session } : {}) })).content[0]!.text;
   return { dir, store, project, control, thread, all, reminders, row, deliver, later, ship, live, now: () => now };
+}
+
+/** A restart at `at`: a new store and control on the same folder, the clock picked up from what the store holds. */
+function restartAt(dir: string, at: number) {
+  const store = InboxStore.open(dir, { now: () => new Date(at) });
+  const control = createInboxShipIt({ store, agents: { message: (id) => store.message(id), threadMessageIds: (id) => store.threadMessageIds(id), sessionLive: () => true }, now: () => at });
+  control.resume();
+  control.tick();
+  control.close();
+  return { store, reminders: (thread: string) => store.threadMessageIds(thread).map((id) => store.message(id)!).filter((m) => m.ship_note?.kind === "remind") };
 }
 
 describe("Ship it on a thread", () => {
@@ -74,37 +84,73 @@ describe("Ship it on a thread", () => {
     expect(w.reminders()).toHaveLength(2);
     w.deliver(w.reminders()[1]!.id);
 
-    // A restart: a new store and control on the same folder pick the clock up from what the store holds.
     w.control.close();
-    const at = w.now() + SHIP_IT_REMIND_MS + MIN;
-    const again = InboxStore.open(w.dir, { now: () => new Date(at) });
-    const control = createInboxShipIt({ store: again, agents: { message: (id) => again.message(id), threadMessageIds: (id) => again.threadMessageIds(id), sessionLive: () => true }, now: () => at });
-    control.resume();
-    control.tick();
-    control.close();
-    const after = again.threadMessageIds(w.thread).map((id) => again.message(id)!).filter((m) => m.ship_note?.kind === "remind");
-    expect(after).toHaveLength(3);
+    expect(restartAt(w.dir, w.now() + SHIP_IT_REMIND_MS + MIN).reminders(w.thread)).toHaveLength(3);
   });
 
-  test("stuck gives it back to the person and pauses reminders; merged archives it, the trace kept, and reminders end", async () => {
+  test("through thread_pulls, stuck comes back to the person as the agent's question (bold, Waiting on you); answered, it ships again; merged archives it", async () => {
     const w = world();
     w.control.press(w.thread, "press-1");
     w.deliver(w.all().at(-1)!.id);
-    await w.ship("stuck", "Needs the deploy key for harbor");
-    expect(w.row().section).toBe("waiting");
+    expect(await w.ship("stuck", "Needs the deploy key for harbor")).toContain(shipItAnswers.stuck);
+    const asked = w.all().at(-1)!;
+    expect(asked.author).toMatchObject({ kind: "agent", session: "ses_harbor" });
+    const q = w.store.questionsOf(asked.id)[0]!;
+    expect(q.state).toBe("open");
+    expect(w.row()).toMatchObject({ section: "waiting", unread: true });
     expect(w.row().ship_it?.stuck?.text).toBe("Needs the deploy key for harbor");
     w.later(2 * SHIP_IT_REMIND_MS);
     expect(w.reminders()).toHaveLength(0);
-    // The person answers: it ships again, in Quiet, and the clock starts from their words.
+    // The person answers: it ships again, in Quiet, no longer stuck, and the clock starts from their words.
     w.later(MIN);
-    const agentMessage = w.all().filter((m) => m.author.kind === "agent").at(-1)!;
-    w.store.sendReply(agentMessage.id, { words: "Added the key.", questions: [], idempotency_key: "r-1" } as never);
+    w.store.sendReply(asked.id, { questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "text", prompt: q.prompt, selected: [], text: "Added the key." } }], idempotency_key: "r-1" });
     expect(w.row().section).toBe("quiet");
+    expect(w.row().ship_it?.stuck).toBeNull();
 
-    expect(await w.ship("merged", "Merged harbor#12")).toContain("archived");
+    expect(await w.ship("merged", "Merged harbor#12")).toContain(shipItAnswers.shipped);
     expect(w.store.message(w.thread)!.resolved_at).not.toBeNull();
     expect(w.row().ship_it?.shipped?.text).toBe("Merged harbor#12");
     w.later(3 * SHIP_IT_REMIND_MS);
+    expect(w.reminders()).toHaveLength(0);
+  });
+
+  test("a question from the shipping agent brings the thread back to the person, bold, in its own group", () => {
+    const w = world();
+    w.control.press(w.thread, "press-1");
+    expect(w.row().section).toBe("quiet");
+    w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: ":::question\nMerge to main or to release?\n:::", reply_to: w.all().at(-1)!.id });
+    expect(w.row()).toMatchObject({ section: "waiting", unread: true });
+  });
+
+  test("archived by hand, it ships on: reminders keep coming, after a restart too; merged marks it shipped", async () => {
+    const w = world();
+    w.control.press(w.thread, "press-1");
+    w.deliver(w.all().at(-1)!.id);
+    w.store.resolveThread(w.thread, true, "person");
+    w.later(SHIP_IT_REMIND_MS + MIN);
+    expect(w.reminders()).toHaveLength(1);
+    w.deliver(w.reminders()[0]!.id);
+    w.control.close();
+    expect(restartAt(w.dir, w.now() + SHIP_IT_REMIND_MS + MIN).reminders(w.thread)).toHaveLength(2);
+    expect(await w.ship("merged", "Merged harbor#14")).toContain(shipItAnswers.shipped);
+    expect(w.row().ship_it?.shipped?.text).toBe("Merged harbor#14");
+  });
+
+  test("only a session in the thread reports on it: none, or another thread's, is refused and changes nothing", async () => {
+    const w = world();
+    w.store.sendMessage({ project_id: w.project.id, author: { ...AGENT, session: "ses_fern" }, body: "Docs build is green.", subject: "fern-api docs" });
+    w.control.press(w.thread, "press-1");
+    for (const session of [null, "ses_fern"]) expect(await w.ship("merged", "Merged harbor#12", session)).toContain(shipItAnswers.notMember);
+    expect(w.store.message(w.thread)!.resolved_at).toBeNull();
+    expect(w.store.message(w.thread)!.ship_it?.shipped).toBeFalsy();
+  });
+
+  test("no agent to remind (nobody addressed): stuck at once with the reason, not Shipping forever", () => {
+    const w = world();
+    w.control.started({ ...w.store.message(w.thread)!, to: null });
+    w.later(MIN);
+    expect(w.store.message(w.thread)!.ship_it?.stuck?.text).toBe(SHIP_IT_NO_AGENT_TEXT);
+    expect(w.row().section).toBe("waiting");
     expect(w.reminders()).toHaveLength(0);
   });
 

@@ -1,5 +1,7 @@
 /* Ship it at the right of the Reply row (thread/ShipItFoot.tsx), drawn as the routine's mark there (scheduled.css .st-foot-mark). */
 .ib-shipit { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; margin-left: auto; margin-right: -8px; border: 0; border-radius: 7px; background: none; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; flex: none; min-width: 0; max-width: 100%; }
+/* Shipping or stuck: its words give way on a narrow foot (they end in "…"), never pushing past it. */
+span.ib-shipit { flex: 0 1 auto; }
 button.ib-shipit { cursor: pointer; color: var(--foreground); font-weight: 500; }
 button.ib-shipit:hover { background: var(--muted); }
 .ib-shipit svg.ib-ic { width: 14px; height: 14px; stroke-width: 1.7px; flex: none; }
@@ -11,3 +13,6 @@ button.ib-shipit:hover { background: var(--muted); }
 .ib-shipit[data-ship-it="stuck"] .ib-shipit-state { color: var(--ib-sand-ink, var(--foreground)); }
 .ib-shipit-stop { border: 0; background: none; padding: 4px 6px; margin: 0 -6px; border-radius: 6px; font: inherit; color: var(--foreground); font-weight: 500; cursor: pointer; }
 .ib-shipit-stop:hover { background: var(--muted); }
+/* A press that failed: its reason beside the control (ShipItFoot's `failure`), which then sits right after it. */
+.ib-shipit-failed { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive, var(--foreground)); white-space: nowrap; }
+.ib-shipit[data-failed] { margin-left: 8px; }

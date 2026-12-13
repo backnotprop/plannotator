@@ -252,8 +252,8 @@ export function registerInboxThreadPullsTool(server: McpServer, context: InboxPu
             : shipped && "stopped" in shipped
               ? ` ${shipStopLine(shipped.stopped)}${shipIt ?? ""}`
               : shipped
-                ? " Another session is shipping this pull request; nothing was logged."
-                : (shipIt ?? " Nothing is shipping in this thread; nothing was logged.");
+                ? ` Another session is shipping this pull request; nothing was logged.${shipIt ?? ""}`
+                :(shipIt ?? " Nothing is shipping in this thread; nothing was logged.");
         // The session has now seen the thread's PRs: the next wake says only what the person changed after this.
         noteSessionRead(store, reader, root, context.now?.() ?? Date.now());
         const lines = threadPullsText(context, root, reader);

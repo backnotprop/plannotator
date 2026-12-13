@@ -1,0 +1,108 @@
+/**
+ * Ship it in the thread's foot (thread/ShipItFoot.tsx), drawn from the root's `ship_it` as the server writes it. What
+ * regresses: the press not showing at once or not reaching the server; "Stuck" kept after the person answered (the
+ * reminders run again); a shipped thread without its trace; a failed press that flips back with nothing a sighted
+ * person can read.
+ *
+ * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { InboxMessage, InboxShipIt } from '@plannotator/core/inbox-types';
+
+const hasDom = typeof document !== 'undefined';
+const { ShipItFoot } = (hasDom ? await import('./ShipItFoot') : {}) as typeof import('./ShipItFoot');
+
+const THREAD = 'msg_harbor';
+const AGENT = { kind: 'agent' as const, host: 'claude-code', session: 'ses_harbor', name: 'Claude Code' };
+const PERSON = { kind: 'person' as const };
+const message = (id: string, at: string, change: Partial<InboxMessage>) => ({ id, thread_id: THREAD, project_id: 'prj_harbor', author: AGENT, body: 'The retry fix is ready.', created_at: at, ...change }) as InboxMessage;
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+let savedFetch: typeof fetch;
+let posted: { path: string; body: Record<string, unknown> }[] = [];
+let answer: { status: number; body: Record<string, unknown> } = { status: 200, body: { ship_it: null } };
+
+beforeEach(() => {
+  if (!hasDom) return;
+  savedFetch = globalThis.fetch;
+  posted = [];
+  answer = { status: 200, body: { ship_it: null } };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    posted.push({ path: String(input), body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+    return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+});
+
+afterEach(() => {
+  if (!hasDom) return;
+  act(() => root?.unmount());
+  root = null;
+  host?.remove();
+  host = null;
+  globalThis.fetch = savedFetch;
+});
+
+function draw(shipIt: InboxShipIt | null | undefined, after: InboxMessage[] = [], resolved: string | null = null) {
+  const thread = { thread_id: THREAD, resolved_at: resolved, messages: [message(THREAD, '2026-12-13T09:00:00.000Z', { ship_it: shipIt }), ...after] };
+  if (!host) {
+    host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.appendChild(host);
+    root = createRoot(host);
+  }
+  act(() => root!.render(<ShipItFoot thread={thread} />));
+  return host;
+}
+const state = () => host!.querySelector('[data-ship-it]')?.getAttribute('data-ship-it') ?? null;
+const settle = () => act(async () => await new Promise((done) => setTimeout(done, 0)));
+
+const ON: InboxShipIt = { at: '2026-12-13T09:01:00.000Z', agent: { host: 'claude-code', session: 'ses_harbor' }, instruction_id: 'msg_instr' };
+const STUCK = { ...ON, stuck: { at: '2026-12-13T09:20:00.000Z', text: 'Needs the deploy key for harbor' } };
+
+test.skipIf(!hasDom)('Ship it → Shipping · Stop at once → Stuck → shipping again once the person answers → Shipped', async () => {
+  const el = draw(undefined);
+  expect(state()).toBe('off');
+  act(() => el.querySelector<HTMLButtonElement>('[data-ship-it="off"]')!.click());
+  // The press shows at once, before the thread's next read.
+  expect(state()).toBe('on');
+  expect(el.querySelector('.ib-shipit-stop')).not.toBeNull();
+  expect(posted).toHaveLength(1);
+  expect(posted[0]!.path).toBe(`/api/inbox/threads/${THREAD}/ship-it`);
+  expect(posted[0]!.body).toMatchObject({ on: true });
+  await settle();
+
+  draw(ON);
+  expect(state()).toBe('on');
+  draw(STUCK);
+  expect(state()).toBe('stuck');
+  expect(el.textContent).toContain('Needs the deploy key for harbor');
+  // The person wrote in the thread after the stuck: reminders run again, and the foot says Shipping.
+  draw(STUCK, [message('msg_reply', '2026-12-13T09:25:00.000Z', { author: PERSON, body: 'Added the key.' })]);
+  expect(state()).toBe('on');
+  expect(el.textContent).not.toContain('Needs the deploy key');
+
+  draw({ ...ON, shipped: { at: '2026-12-13T10:00:00.000Z', text: 'Merged harbor#12' } }, [], '2026-12-13T10:00:00.000Z');
+  expect(state()).toBe('shipped');
+  expect(el.querySelector('.ib-shipit-stop')).toBeNull();
+});
+
+test.skipIf(!hasDom)('archived by hand while it ships: the foot still says Shipping, with Stop', () => {
+  draw(ON, [], '2026-12-13T09:30:00.000Z');
+  expect(state()).toBe('on');
+  expect(host!.querySelector('.ib-shipit-stop')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('a failed press flips back and says why, where a sighted person sees it', async () => {
+  answer = { status: 503, body: { error: 'The Inbox on Studio is not reachable.' } };
+  const el = draw(undefined);
+  act(() => el.querySelector<HTMLButtonElement>('[data-ship-it="off"]')!.click());
+  await settle();
+  expect(state()).toBe('off');
+  const failed = el.querySelector('.ib-shipit-failed');
+  expect(failed).not.toBeNull();
+  expect(failed!.closest('.ib-sr')).toBeNull();
+  expect(failed!.textContent).toContain('not reachable');
+});

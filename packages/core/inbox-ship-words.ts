@@ -49,6 +49,7 @@ export const shipItAnswers = {
   shipped: " Shipped: the thread is archived.",
   stuck: " The person is told you are stuck.",
   step: " Noted; you are still shipping this thread.",
+  notMember: " Ship it was not changed: only a session in this thread can report on it. Pass your agent_session.",
 };
 
 export const shipStillLine = (pr: string) => `You are still shipping ${pr}.`;

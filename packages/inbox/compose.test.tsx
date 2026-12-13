@@ -926,3 +926,41 @@ test.skipIf(!hasDom)('Board chip: a draft keeps it, whatever the browser chose s
   await until(() => boardChip() !== null, 'the draft opens with the chip');
   expect(boardChip()!.getAttribute('aria-pressed')).toBe('true');
 });
+
+// New message's Ship it (compose/ShipItChip.tsx). What regresses: the tick not reaching the Send, or a draft that
+// drops it (reopened unticked, then sent without it, and nothing says so).
+const shipItChip = () => dialog()!.querySelector<HTMLButtonElement>('[data-compose-ship-it]');
+
+test.skipIf(!hasDom)('Ship it chip: ticked, the Send carries it; a draft keeps it, reopens ticked and sends with it', async () => {
+  await poll('ses_ship_chip', 'claude-code', projects[0]!);
+  const el = await renderApp();
+  await openCompose(el);
+  await until(() => shipItChip() !== null, 'the Ship it chip');
+  expect(shipItChip()!.getAttribute('aria-pressed')).toBe('false');
+  act(() => shipItChip()!.click());
+  await pickTo('ses_ship_chip');
+  type('Ship the harbor retry fix');
+  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  await until(() => dialog() === null, 'sent');
+  expect(posted.find((p) => p.path === '/api/inbox/messages')!.body.ship_it).toBe(true);
+
+  posted = [];
+  await openCompose(el);
+  await until(() => shipItChip() !== null, 'the Ship it chip again');
+  act(() => shipItChip()!.click());
+  await pickTo('ses_ship_chip');
+  type('Ship it draft kept');
+  key('Escape');
+  await until(() => dialog() === null, 'kept as a draft');
+  const kept = (await drafts()).find((d) => d.body.startsWith('Ship it draft kept')) as unknown as { id: string; ship_it?: boolean };
+  expect(kept.ship_it).toBe(true);
+  act(() => (el.querySelector('[data-drafts-nav]') as HTMLButtonElement).click());
+  await until(() => el.querySelector(`[data-draft-id="${kept.id}"]`) !== null, 'the draft row');
+  act(() => (el.querySelector(`[data-draft-id="${kept.id}"] .ib-draft-open`) as HTMLButtonElement).click());
+  await until(() => shipItChip() !== null, 'the draft opens with the chip');
+  expect(shipItChip()!.getAttribute('aria-pressed')).toBe('true');
+  await until(() => dialog()!.querySelector('[data-compose-to="ses_ship_chip"]') !== null, 'the draft keeps To');
+  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  await until(() => dialog() === null, 'the draft sent');
+  expect(posted.filter((p) => p.path === '/api/inbox/messages').at(-1)!.body.ship_it).toBe(true);
+});

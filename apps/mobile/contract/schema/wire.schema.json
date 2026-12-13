@@ -3343,6 +3343,10 @@
           "type": "boolean",
           "const": true
         },
+        "ship_it": {
+          "type": "boolean",
+          "const": true
+        },
         "coordinator": {
           "type": "boolean",
           "const": true
