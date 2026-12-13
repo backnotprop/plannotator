@@ -13435,13 +13435,14 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 }
 
 /* Reactions on every agent message (approval "inbox-reactions-every-message", 2026-11-24; thread/ReactStrip.tsx,
-   thread/MessageReactHost.tsx). The face sits at the end of the text's first line and shows on hover only, by CSS
-   alone: hidden and taking no pointer at rest, so it never covers the text; shown, it blocks only its own box. */
-.ib-message > .ib-msg { position: relative; }
-/* Above the body's own `relative z-50` viewer wrapper, or the text takes the pointer off the face. */
-.ib-rface-slot { position: absolute; top: 0; right: -10px; z-index: 51; height: 1.6em; display: flex; align-items: center; pointer-events: none; }
-.pn-inbox .ib-rface { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 999px; background: var(--card, var(--background)); color: var(--muted-foreground); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 85%, transparent), 0 1px 3px oklch(0 0 0 / 0.08); opacity: 0; transition: opacity 120ms ease-out; cursor: pointer; }
-.pn-inbox .ib-rface:hover { color: var(--foreground); }
+   thread/MessageReactHost.tsx). The face sits in the message head's buttons, between Reply and ⋯, the same size as
+   they are, and shows on hover only, by CSS alone: hidden and taking no pointer at rest; its place is kept, so
+   nothing in the head moves when it shows. Nothing floats over the words or reaches the tick rail. */
+/* Above the body's own `relative z-50` viewer wrapper, so the opened strip is not under the first line. */
+.ib-rface-slot { position: relative; z-index: 51; display: inline-flex; margin: 0 -5px 0 -3px; pointer-events: none; }
+.pn-inbox .ib-rface { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 6px; color: var(--muted-foreground); opacity: 0; transition: opacity 120ms ease-out; cursor: pointer; }
+.pn-inbox .ib-rface > svg { width: 16px; height: 16px; }
+.pn-inbox .ib-rface:hover { background: var(--muted); color: var(--foreground); }
 @media (hover: hover) {
   .pn-inbox .ib-message:hover .ib-rface, .pn-inbox .ib-message:has(:focus-visible) .ib-rface { opacity: 1; pointer-events: auto; }
 }

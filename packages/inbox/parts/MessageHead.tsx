@@ -11,6 +11,7 @@ import { labelledAuthorName } from './AuthorName';
 import { authorMenuName } from './AuthorNameMenu';
 import { OwnStartTile, useOwnStartName } from './ownStartMark';
 import { SuperMessageMark } from '../super/rowLook';
+import { ReactFace } from '../thread/ReactStrip';
 import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
@@ -38,6 +39,8 @@ export type MessageHeadData = {
   filesOpen: boolean;
   changed: number;
   live: boolean;
+  /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none. */
+  face: 'plain' | 'skills' | null;
   acts: MessageActsRef;
   copy: { readonly current: CopyMenuHost };
 };
@@ -163,6 +166,7 @@ export function drawMessageHead(d: MessageHeadData) {
                 </button>
               </Tip>
             )}
+            {d.face && <ReactFace messageId={message.id} plain={d.face === 'plain'} />}
             {more}
           </span>
         </div>

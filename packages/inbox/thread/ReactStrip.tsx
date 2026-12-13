@@ -1,6 +1,6 @@
 /**
  * The small parts of reactions on every agent message (approval "inbox-reactions-every-message", items 3, 4, 5, 6, 9):
- * - `ReactFace`: each agent message's face at the end of the text's first line. Drawn always and shown by CSS alone
+ * - `ReactFace`: each agent message's face in its head's buttons (parts/MessageHead.tsx). Drawn always and shown by CSS alone
  *   (hover or focus inside the message, `inbox.css` `.ib-rface`), so a message adds no listener that measures and no
  *   layout read; React's own delegated handlers tell the one shared host which face the pointer reached.
  * - `FaceStrip`: what the face opens into once the pointer rests on it (`faceHover`): 👍, the person's saved emoji, then the face
@@ -72,8 +72,8 @@ export const offeredCells = (saved: readonly InboxReaction[], plain: boolean): (
 
 /**
  * Each agent message's face: hidden at rest, shown by CSS on hover; the pointer resting on it opens it (no click
- * needed). `plain` false (a question waits): drawn only when a saved emoji carries a skill. The message draws it last,
- * so its opened strip comes after the message's words in reading order; CSS places it at the end of the first line.
+ * needed). `plain` false (a question waits): drawn only when a saved emoji carries a skill. The message's head draws
+ * it between Reply and ⋯, so its opened strip sits with the message's other buttons.
  */
 export function ReactFace({ messageId, plain }: { messageId: string; plain: boolean }) {
   return plain ? <FaceButton messageId={messageId} /> : <SkillsOnlyFace messageId={messageId} />;

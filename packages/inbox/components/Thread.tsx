@@ -191,7 +191,6 @@ export type { ThreadPaneProps };
 import { DeliveredLine, EndedActions } from '../parts/EndedActions';
 import { ReactionTray } from './ReactionTray';
 import { MessageReactHost, useMessageReactApi } from '../thread/MessageReactHost';
-import { ReactFace } from '../thread/ReactStrip';
 import { footAck } from '../thread/footAck';
 import { useHoldPress } from '../holdPress';
 import { threadChipName } from '../threadChip';
@@ -4946,6 +4945,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   filesOpen,
                   changed: fileCount > 0 ? changedCount(messageFiles) : 0,
                   live: liveMessage(message),
+                  face: !phone && reactApi.offered(message) ? (reactApi.plain() ? 'plain' : 'skills') : null,
                   acts,
                   copy: newestCopyHost,
                 }}
@@ -5127,7 +5127,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     onMoved={onChanged}
                   />
                 )}
-                {!phone && reactApi.offered(message) && <ReactFace messageId={message.id} plain={reactApi.plain()} />}
               </div>
               </ArmScope>
             </article>,
