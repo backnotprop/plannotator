@@ -3,7 +3,7 @@
    with one thread, so the engine's host draws nothing of its own: no border, no background, no ring, no header. The
    gutter between the cards is the engine's gap, and a divider sits in it. */
 .ib-layout.pierre-layout { flex: 1; width: auto; min-width: 0; min-height: 0; overflow: visible; isolation: auto; --layout-duration: 200ms; }
-.ib-layout > .pierre-layout-pane { transform: none; overflow: visible; border: 0; border-radius: var(--ib-pane-r); background: transparent; contain: none; }
+.ib-layout > .pierre-layout-pane { transform: none; overflow: visible; border: 0; background: transparent; contain: none; }
 .ib-layout > .pierre-layout-pane:focus-visible { outline: none; }
 .ib-layout .pierre-layout-pane-inner { transform: none; }
 .ib-layout .pierre-layout-content { display: flex; gap: var(--ib-pane-gap); overflow: visible; }
@@ -12,11 +12,9 @@
    so the thread's card and a file beside it lay out as children of that place (inbox.css reaches them through both). */
 .ib-panehost, .ib-panedock { display: contents; }
 /* What `.ib-main > …` gives a thread's card and a file beside it (inbox.css), inside a pane. */
-.ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > :is(.ib-pane, .ib-view) { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); min-height: 0; overflow: var(--ib-clip-s, visible); }
+.ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > :is(.ib-pane, .ib-view) { box-shadow: var(--ib-pane-shadow); min-height: 0; overflow: var(--ib-clip-s, visible); }
 .ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > .ib-pane { flex: 1; min-width: 0; }
 .ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > .ib-view { background: var(--ib-pane-bg-s, var(--background)); }
-/* A pane against the window's right edge runs to it with square right corners, as one thread does (inbox.css). */
-.ib-layout > .pierre-layout-pane[data-layout-edges~="right"], .ib-layout > .pierre-layout-pane[data-layout-edges~="right"] .pierre-layout-content > .ib-panehost > .ib-panedock > :last-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 /* Only a pane against the window's left edge clears the window's buttons (inbox.css `--ib-controls-left`). */
 .ib-layout > .pierre-layout-pane:not([data-layout-edges~="left"]) { --ib-controls-left: 0px; }
 /* The divider: nothing until hovered or dragged, then a hairline in the gutter. */

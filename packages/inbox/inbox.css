@@ -84,12 +84,12 @@
   --ib-ground-s: var(--ib-soft-ground) var(--ib-ground-soft);
   --ib-ground-p: var(--ib-soft-panes) var(--ib-ground-panes);
   --ib-ground: var(--ib-ground-s, var(--ib-ground-p, var(--background)));
-  /* Floating panes (--ib-soft-panes): gutters, corners, the panes' shadow, no rules between them. */
+  /* Floating panes (--ib-soft-panes): a gutter beside the sidebar, round corners there, the panes' shadow. */
   --ib-gutter-s: var(--ib-soft-panes) 4px;
   --ib-gutter: var(--ib-gutter-s, 0px);
-  /* The gap between two panes side by side (the list and its thread, a thread and its file, threads side by side).
-     The window's right edge has no gutter: the pane against it runs to the edge with square right corners (below). */
-  --ib-pane-gap-s: var(--ib-soft-panes) 6px;
+  /* The gap between two panes side by side (the list and its thread, a thread and its file, threads side by side):
+     none, they sit flush, the full height of the window, and run to its right edge. */
+  --ib-pane-gap-s: var(--ib-soft-panes) 0px;
   --ib-pane-gap: var(--ib-pane-gap-s, 0px);
   --ib-pane-r-s: var(--ib-soft-panes) var(--ib-lr-pane);
   --ib-pane-r: var(--ib-pane-r-s, 0px);
@@ -1056,9 +1056,11 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 }
 
 /* main list */
-.ib-main { background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: var(--ib-gutter) 0 var(--ib-gutter) var(--ib-gutter); gap: var(--ib-pane-gap); }
+.ib-main { background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: 0 0 0 var(--ib-gutter); gap: var(--ib-pane-gap); }
 /* Each pane is a card on the ground: the list, a thread, a file beside its thread, Settings, Drafts, What's new. */
-.ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); min-height: 0; }
+.ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { box-shadow: var(--ib-pane-shadow); min-height: 0; }
+/* Only the pane against the sidebar's gutter rounds its corners (a thread or a file covering what is under it in a narrow window). */
+.ib-main > :first-child, .pn-inbox[data-stack~="thread"][data-view="thread"] .ib-main > .ib-listcol + .ib-pane, .pn-inbox[data-stack~="file"][data-view="file"] .ib-main > .ib-pane.ib-withfile + .ib-view { border-radius: var(--ib-pane-r) 0 0 var(--ib-pane-r); }
 /* Each takes the card's colour under the panes switch. Off, today's: the thread pane its own card, a file the
    window's background, and the rest none of their own (an opaque scroller draws its text differently). */
 .ib-main > :is(.ib-listcol, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage) { background: var(--ib-pane-bg-s, transparent); }
@@ -1066,12 +1068,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The list keeps its resize edge in the gutter beside it (never clipped); its scroll box follows the card's corners instead.
    Settings, Drafts and What's new scroll themselves, which clips them to their corners already. */
 .ib-main > :is(.ib-pane, .ib-view:not(.ib-full), .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view:not(.ib-full)) { overflow: var(--ib-clip-s, visible); }
-.ib-main > .ib-listcol > .ib-lbody { border-radius: 0 0 var(--ib-pane-r) var(--ib-pane-r); }
-/* The pane against the window's right edge (the last one drawn: the list alone, a thread, a file beside it, a page) runs
-   to the edge: square right corners, and its ring falls past the edge, so no line doubles the window's. With "Threads
-   side by side" on, the thread's place (panes/paneKeeper.tsx PaneDock) stays last even with no thread in it, and draws
-   nothing then (its pane node is empty): the pane before it, the list or the empty thread panel, is the one at the edge. */
-.ib-main > :last-child, .ib-main > :has(+ .ib-panehost:last-child > .ib-panedock:empty), :where(.ib-main > .ib-panehost:last-child) > .ib-panedock > :last-child, .ib-main > .ib-listcol:is(:last-child, :has(+ .ib-panehost:last-child > .ib-panedock:empty)) > .ib-lbody { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.ib-main > .ib-listcol > .ib-lbody { border-radius: 0 0 0 var(--ib-pane-r); }
 .ib-listcol { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .ib-listcol.ib-narrow { flex: none; width: 380px; border-right: 1px solid var(--ib-pane-line); }
 /* Beside a thread, off phones, the column has the sidebar's resize edge
