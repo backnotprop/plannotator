@@ -5310,9 +5310,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               )}
               {/* The session ended (the note above says so): what the person can do about it, with Reply; one line on a phone too (thread/phoneFootFit.ts). */}
               {endedActions}
-              {/* What is open comes right after the actions (Reply, the reaction, an ended session's two): the open
-                  questions at the buttons' usual gap; the checklist is the edge line at the row's right end (the owner's
-                  pick "D · Edge line", 2026-12-13). The order here is the tab order too. */}
+              {/* What is open comes right after the actions (Reply, the reaction, an ended session's two): the open questions at the buttons'
+                  usual gap; the checklist is the edge line at the row's right end (owner's pick "D · Edge line"). This is the tab order too. */}
               {/* The thread's open questions (approval "inbox-thread-open-questions"): a list that takes the person to each
                   card, with Re-ask at its foot (owner, 2026-10-23: the open questions again, in one message per session). */}
               {openQShown && (
