@@ -17,7 +17,7 @@
 }
 /* A pane like the others (inbox.css `.ib-main > .ib-pane`): the same card, and a header the chat's own height
    (`.ib-phead`, 46 px with its hairline), so both headers share one row. */
-.ib-main > .ib-co-side { box-shadow: var(--ib-pane-shadow); overflow: hidden; }
+.ib-main > .ib-co-side { overflow: hidden; }
 .ib-co-sidehead { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 16px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
 .ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }

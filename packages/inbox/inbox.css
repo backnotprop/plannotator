@@ -1056,9 +1056,10 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 }
 
 /* main list */
-.ib-main { background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: 0 0 0 var(--ib-gutter); gap: var(--ib-pane-gap); }
+/* The panes sit flush, so only a hairline parts them (--ib-pane-line), never a shadow. */
+.ib-main { --ib-pane-line: var(--ib-line); background: var(--ib-main-bg); display: flex; flex: 1; min-width: 0; height: 100%; padding: 0 0 0 var(--ib-gutter); gap: var(--ib-pane-gap); }
 /* Each pane is a card on the ground: the list, a thread, a file beside its thread, Settings, Drafts, What's new. */
-.ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { box-shadow: var(--ib-pane-shadow); min-height: 0; }
+.ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { min-height: 0; }
 /* Only the pane against the sidebar's gutter rounds its corners (a thread or a file covering what is under it in a narrow window). */
 .ib-main > :first-child, .pn-inbox[data-stack~="thread"][data-view="thread"] .ib-main > .ib-listcol + .ib-pane, .pn-inbox[data-stack~="file"][data-view="file"] .ib-main > .ib-pane.ib-withfile + .ib-view { border-radius: var(--ib-pane-r) 0 0 var(--ib-pane-r); }
 /* Each takes the card's colour under the panes switch. Off, today's: the thread pane its own card, a file the

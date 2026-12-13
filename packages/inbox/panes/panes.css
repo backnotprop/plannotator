@@ -12,7 +12,7 @@
    so the thread's card and a file beside it lay out as children of that place (inbox.css reaches them through both). */
 .ib-panehost, .ib-panedock { display: contents; }
 /* What `.ib-main > …` gives a thread's card and a file beside it (inbox.css), inside a pane. */
-.ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > :is(.ib-pane, .ib-view) { box-shadow: var(--ib-pane-shadow); min-height: 0; overflow: var(--ib-clip-s, visible); }
+.ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > :is(.ib-pane, .ib-view) { min-height: 0; overflow: var(--ib-clip-s, visible); }
 .ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > .ib-pane { flex: 1; min-width: 0; }
 .ib-layout .pierre-layout-content > .ib-panehost > .ib-panedock > .ib-view { background: var(--ib-pane-bg-s, var(--background)); }
 /* Only a pane against the window's left edge clears the window's buttons (inbox.css `--ib-controls-left`). */
