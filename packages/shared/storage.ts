@@ -199,6 +199,33 @@ export function getHistoryDir(project: string, slug: string): string {
 }
 
 /**
+ * A denied plan can return in a new process. Keep one port hint beside its
+ * version history, scoped to the same project and resolved history slug.
+ * This neither holds the socket open nor creates a live session entry.
+ */
+export function rememberDeniedPlanPort(project: string, slug: string, port: number): void {
+  try {
+    writeFileSync(join(getHistoryDir(project, slug), "resubmit.port"), String(port));
+  } catch {
+    // A failed hint must never stop the reviewer sending feedback.
+  }
+}
+
+/** Only the next review gets the hint. A missing or malformed hint is harmless. */
+export function takeDeniedPlanPort(project: string, slug: string): number | undefined {
+  try {
+    const file = join(getHistoryDir(project, slug), "resubmit.port");
+    const value = readFileSync(file, "utf8");
+    rmSync(file);
+    const port = Number(value);
+    if (/^\d{1,5}$/.test(value) && port >= 1024 && port <= 65535) return port;
+  } catch {
+    // Most reviews have no previous denial.
+  }
+  return undefined;
+}
+
+/**
  * Determine the next version number by scanning existing files.
  * Returns 1 if no versions exist, otherwise max + 1.
  */

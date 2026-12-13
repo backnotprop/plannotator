@@ -19,6 +19,8 @@ import {
 	type ArchivedPlan,
 	generateSlug,
 	resolveHistorySlug,
+	rememberDeniedPlanPort,
+	takeDeniedPlanPort,
 	getPlanVersion,
 	getPlanVersionPath,
 	getVersionCount,
@@ -353,6 +355,7 @@ export async function startPlanReviewServer(options: {
 	// Editor annotations (in-memory, VS Code integration — skip in archive mode)
 	const editorAnnotations = options.mode !== "archive" ? createEditorAnnotationHandler() : null;
 	const externalAnnotations = options.mode !== "archive" ? createExternalAnnotationHandler("plan") : null;
+	const reusePort = options.mode !== "archive" && !isRemoteSession() && !process.env.PLANNOTATOR_PORT;
 	// Set once bound: "Ask this session" answers only a loopback Host with this port.
 	let boundPort: number | undefined;
 	const aiRuntime = options.mode !== "archive" && resolveAIEnabled()
@@ -841,6 +844,7 @@ export async function startPlanReviewServer(options: {
 			archivePlanDecision("denied", feedback);
 			deleteDraft(draftKey, draftGeneration);
 			planDocumentDrafts?.settle(url.searchParams.get("client"));
+			if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
 			publishDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
 			json(res, { ok: true, savedPath });
 		} else if (url.pathname.startsWith("/api/")) {
@@ -851,7 +855,7 @@ export async function startPlanReviewServer(options: {
 	});
 
 	requestHostGuard.attach(server);
-	const { port, portSource } = await listenOnPort(server);
+	const { port, portSource } = await listenOnPort(server, reusePort ? takeDeniedPlanPort(project, historySlug) : undefined);
 	boundPort = port;
 	// Remote sessions serve the app page compressed (#1617); start gzip (what
 	// browsers ask for over plain http) now so the first load does not wait.
