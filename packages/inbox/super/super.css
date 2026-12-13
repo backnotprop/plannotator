@@ -126,9 +126,11 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-repos > .sp-note { flex-basis: 100%; }
 .sp-repo-in { width: 200px; height: 28px; margin-right: 8px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); }
 .sp-repo-in:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
-.sp-app-v { display: inline-flex; align-items: center; gap: 6px; }
-.sp-app-src { display: inline-flex; align-items: center; height: 30px; margin-right: 16px; font-size: var(--ib-fs-13-5, 13.5px); }
-.sp-app-add { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex-basis: 100%; padding-top: 2px; }
+.sp-app-v { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+.sp-apps { margin-left: -8px; }
+.sp-apps > .sp-pv { margin-left: 0; }
+.sp-app-src { display: inline-flex; align-items: center; height: 30px; padding-left: 8px; margin-right: 8px; font-size: var(--ib-fs-13-5, 13.5px); }
+.sp-app-add { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex-basis: 100%; padding: 2px 0 0 8px; }
 .sp-app-found { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; margin-left: -8px; }
 .sp-app-found > .sp-pv { margin-left: 0; }
 .sp-app-found > .sp-note { padding-left: 8px; }
@@ -289,6 +291,7 @@ p.sp-tried { margin-top: -6px; }
   .sp-rl { font-size: 14px; }
   .sp-pv { height: 40px; font-size: 15px; }
   .sp-app-src { height: 40px; font-size: 15px; }
+  .sp-rl.sp-rl-apps { padding-top: 10px; }
   .sp-try { grid-column: 1 / -1; }
   .sp-try-line { flex-wrap: wrap; row-gap: 6px; }
   .sp-hint { font-size: 13px; }

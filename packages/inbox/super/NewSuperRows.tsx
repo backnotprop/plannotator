@@ -212,7 +212,7 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
       </div>
       {(watching || agentMode) && (
         <>
-          <span className="sp-rl" id={`${ids}-f`}>
+          <span className="sp-rl sp-rl-top sp-rl-apps" id={`${ids}-f`}>
             {W.focusedOn}
           </span>
           <div className="sp-rv">
