@@ -905,8 +905,6 @@ export interface PlannotatorConfig {
     launch_tip?: { shownAt?: string; key?: string; launchedAt?: string };
     /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): held while unseen, stamped once seen, outside the line. */
     sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
-    /** The Group tip (packages/shared/inbox/band-tip.ts): stamped once when shown, or when a band's menu was opened first. */
-    band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
     swarm_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
