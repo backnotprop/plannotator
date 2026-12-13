@@ -74,6 +74,19 @@ test.skipIf(!hasDom)('the settings ask past the server’s cache, once: an app d
   expect(server.calls.filter((c) => /\/composio\/toolkits\?/.test(c.path)).map((c) => new URL(c.path, 'http://x').searchParams.get('fresh'))).toEqual(['1']);
 });
 
+test.skipIf(!hasDom)('an expired connection says it expired and that connecting again fixes it, beside Connect', async () => {
+  server.records = [LINEAR];
+  const live = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (/\/composio\/toolkits\?/.test(String(input))) return Response.json({ toolkits: [{ slug: 'linear', name: 'Linear', connected: false, connection_state: 'expired' }], error: null, error_code: null });
+    return live(input, init);
+  }) as typeof fetch;
+  await openSettings('sch_lin');
+  expect($('[data-super-app-line]')?.getAttribute('data-super-app-line')).toBe('expired');
+  expect($('[data-super-app-line]')?.textContent).toContain(W.appExpired('Linear'));
+  expect($('[data-super-app-connect]')).not.toBeNull();
+});
+
 test.skipIf(!hasDom)('the settings say nothing of the connection while Composio’s answer does not name the app', async () => {
   server.records = [LINEAR];
   server.linear = null;

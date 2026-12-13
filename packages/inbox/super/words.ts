@@ -74,6 +74,7 @@ export const SUPER_WORDS = {
   // A Composio app (AppParts.tsx): its connection line, and Listen for from its own triggers.
   appConnected: (app: string) => `Connected to ${app}.`,
   appNotConnected: (app: string) => `Not connected to ${app}.`,
+  appExpired: (app: string) => `The connection to ${app} expired. Connect again to fix it.`,
   appConnect: 'Connect',
   appConnectOpened: (app: string) => `${app}'s sign-in is open in a new tab.`,
   appListenPick: 'Pick what to listen for',
