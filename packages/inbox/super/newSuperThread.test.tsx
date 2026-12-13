@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
@@ -224,7 +225,7 @@ test.skipIf(!hasDom)('Listen for’s menu is held to the room left and scrolls i
     const items = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
     await act(async () => void menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
     await settle();
-    expect(document.activeElement).toBe(items.at(-1)!);
+    expectFocusOn(items.at(-1), 'the last item of the Listen for menu');
   } finally {
     style.remove();
   }
