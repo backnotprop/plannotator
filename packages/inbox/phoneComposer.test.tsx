@@ -340,9 +340,9 @@ test.skipIf(!hasDom)('a phone: a named session in To reads its name, then its ag
   } finally {
     delete session.label;
   }
-  // happy-dom lays nothing out: the order things give way in is the stylesheet's (the name shrinks only at 1).
+  // happy-dom lays nothing out: the stylesheet gives the agent and project no basis, only the room the name leaves.
   const detail = CSS.slice(CSS.indexOf('.ib-apill:not([data-compose-to="ended"]) > .ib-apill-d {'));
-  expect(detail.slice(0, detail.indexOf('}'))).toContain('flex: 0 1000 auto');
+  expect(detail.slice(0, detail.indexOf('}'))).toContain('flex: 1 1 0;');
 });
 
 test.skipIf(!hasDom)('a phone: a new session shows where it starts on a line over the row, and that line opens the folder menu', async () => {

@@ -223,8 +223,9 @@
   dialog.ib-cp[data-phone] .ib-cp-pcard { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body, :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body { padding: 16px 16px 6px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 8px 10px 10px; border-top: 1px solid var(--ib-line); }
-  /* To's pill: a named session's agent and project give way before its name. */
-  dialog.ib-cp[data-phone] .ib-apill:not([data-compose-to="ended"]) > .ib-apill-d { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* To's pill: a named session's agent and project take only the room the name leaves (no basis of their own), so they
+     give way first and the name is cut only once they are gone. */
+  dialog.ib-cp[data-phone] .ib-apill:not([data-compose-to="ended"]) > .ib-apill-d { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-sp { flex: 1 1 0; min-width: 0; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-dtfoot { display: flex; align-items: center; gap: 8px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic) { position: relative; width: 36px; height: 36px; border-radius: 999px; }

@@ -5387,7 +5387,7 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-cp-tname:focus-within { outline: 2px solid var(--ring); outline-offset: 3px; }
 .ib-cp-tname-box { display: inline-grid; grid-template-columns: minmax(0, max-content); flex: 0 1 auto; min-width: 4ch; }
 .ib-cp-tname-box::after { content: attr(data-value); grid-area: 1 / 1; height: 0; padding-right: 2px; overflow: hidden; visibility: hidden; white-space: pre; }
-.pn-inbox .ib-cp-tname-in { grid-area: 1 / 1; width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; padding: 0; text-overflow: ellipsis; }
+.pn-inbox .ib-cp-tname-in { grid-area: 1 / 1; width: 0; min-width: 100%; border: 0; outline: none; background: transparent; color: inherit; font: inherit; padding: 0; text-overflow: ellipsis; }
 .pn-inbox .ib-cp-tname-in::placeholder { color: var(--muted-foreground); opacity: 0.8; }
 .ib-cp-tname[data-invalid] .ib-cp-tname-box { box-shadow: inset 0 -1.5px 0 var(--destructive); }
 /* While it follows the message: dimmed words and a small "auto" right after them (aria-describedby says the same). */
