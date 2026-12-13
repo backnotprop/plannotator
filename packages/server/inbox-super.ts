@@ -423,6 +423,7 @@ export function createInboxSuperThreads(deps: {
         ...(event.url ? { url: event.url } : {}),
         verdict: "surfaced",
         reason: ctx.reason,
+        ...(ctx.brought ? { by: ctx.brought.by } : {}),
         count,
         thread_id: message.thread_id,
         message_id: message.id,

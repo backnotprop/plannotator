@@ -58,7 +58,7 @@ export const appHeld = (draft: SuperDraft): boolean => draft.app !== null && dra
 /** A watch waits for its words and for who checks. */
 export const watchHeld = (draft: SuperDraft): boolean => !!draft.watch && (!draft.watch.what.trim() || !readerReady(draft.reader));
 
-/** The agent mode waits for both of its rows: Runs as chosen (with a folder for a new agent), and Bring me said. */
+/** The agent mode waits for both of its rows: Runs as chosen, and Bring me said. */
 export const curateHeld = (draft: SuperDraft): boolean => draft.reach === 'needs_me' && (!readerReady(draft.reader) || !draft.prompt.trim());
 
 /** The repos with the field's text added, as the server would read them. */
@@ -126,8 +126,8 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
   const ids = useId();
   const { curate } = useSuperThreads();
   const agentMode = draft.reach === 'needs_me';
-  // A try's matches are for the filters it ran with (`key`): changing them puts the hint back.
-  const key = JSON.stringify(superInputOfDraft(draft).triggers);
+  // A try's matches are for the filters and mode it ran with (`key`): changing them puts the hint back.
+  const key = JSON.stringify([draft.reach, superInputOfDraft(draft).triggers]);
   const [tries, setTries] = useState<{ key: string; tried: Tried } | null>(null);
   const tried = tries?.key === key ? tries.tried : null;
   const tryIt = async () => {
@@ -238,21 +238,25 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
           </div>
         </>
       )}
-      <span className="sp-rl" id={`${ids}-g`}>
-        {W.groupInto}
-      </span>
-      <div className="sp-rv">
-        <ValueMenu text={groupingText} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
-          <Menu.RadioGroup value={draft.grouping} onValueChange={(value: InboxSuperGrouping) => set({ grouping: value })}>
-            {groupings.map((g) => (
-              <Menu.RadioItem key={g.value} value={g.value} closeOnClick className="ib-pmi sp-mi" data-super-grouping={g.value}>
-                <ItemWords label={g.label} what={g.what} />
-                <Tick on={g.value === draft.grouping} />
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-        </ValueMenu>
-      </div>
+      {!watching && (
+        <>
+          <span className="sp-rl" id={`${ids}-g`}>
+            {W.groupInto}
+          </span>
+          <div className="sp-rv">
+            <ValueMenu text={groupingText} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
+              <Menu.RadioGroup value={draft.grouping} onValueChange={(value: InboxSuperGrouping) => set({ grouping: value })}>
+                {groupings.map((g) => (
+                  <Menu.RadioItem key={g.value} value={g.value} closeOnClick className="ib-pmi sp-mi" data-super-grouping={g.value}>
+                    <ItemWords label={g.label} what={g.what} />
+                    <Tick on={g.value === draft.grouping} />
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </ValueMenu>
+          </div>
+        </>
+      )}
       {after}
       {withTry && watching && (
         <div className="sp-rv sp-try">
@@ -270,7 +274,7 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
           </button>
           {!tried && <span className="sp-hint">{draft.app ? W.tryHintApp : agentMode ? W.tryHintAgent : W.tryHint}</span>}
         </span>
-        {tried && <TriedList tried={tried} />}
+        {tried && <TriedList tried={tried} source={draft.app?.name ?? 'GitHub'} />}
       </div>
       )}
     </div>

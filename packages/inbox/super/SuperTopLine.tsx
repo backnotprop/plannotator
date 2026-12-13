@@ -44,14 +44,14 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   const name = record?.name ?? meta.name ?? W.loading;
   const icon = record ? record.icon : meta.icon;
   const app = meta.toolkit ? { toolkit: meta.toolkit, name: meta.toolkit_name ?? meta.toolkit } : recordApp(record);
-  const failed = lastCheckSays(counts?.last_error_code, github);
+  const failed = lastCheckSays(counts?.last_error_code, github, app.toolkit ? (app.name ?? app.toolkit) : null);
   // An agent-curated one says who reads (readerName.ts: the name the brought line uses too); one whose reader the
   // window cannot read says nothing there.
   const readerSaid = useReaderName(record);
   const reader = record?.reach === 'needs_me' ? readerSaid : null;
   // A watch has no events to read: its agent checks on a schedule.
   const watch = record?.triggers?.find((t) => t.kind === 'watch');
-  const how = watch ? W.checksEvery(inboxHostName(record?.agent || 'claude-code'), watch.every_minutes) : reader === null ? W.everyEvent : reader ? W.readsEach(reader) : null;
+  const how = record?.enabled === false ? W.paused : watch ?W.checksEvery(inboxHostName(record?.agent || 'claude-code'), watch.every_minutes) : reader === null ? W.everyEvent : reader ? W.readsEach(reader) : null;
   if (failed) return <SuperCheckLine id={meta.super_id} name={name} mark={<SuperMark source={meta.source} icon={icon} {...app} size={15} />} failed={failed} code={counts?.last_error_code ?? ''} />;
   return (
     <button type="button" className="sp-top" onClick={() => openSuperDialog({ kind: 'edit', id: meta.super_id, name })} aria-label={W.settingsOf(name)} data-super-top={meta.super_id}>
