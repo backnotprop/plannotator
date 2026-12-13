@@ -799,6 +799,35 @@ describe("parseMarkdownToBlocks — ordered lists", () => {
     expect(blocks[1].orderedStart).toBe(6);
   });
 
+  test("a `)` marker is ordered too (`1) step`), as on GitHub", () => {
+    const md = "1) first\n2) second";
+    const blocks = parseMarkdownToBlocks(md);
+    expect(blocks).toHaveLength(2);
+    expect(blocks.map((b) => b.type)).toEqual(["list-item", "list-item"]);
+    expect(blocks[0].ordered).toBe(true);
+    expect(blocks[0].orderedStart).toBe(1);
+    expect(blocks[0].content).toBe("first");
+    expect(blocks[1].orderedStart).toBe(2);
+    expect(blocks[1].content).toBe("second");
+  });
+
+  test("a `+` bullet is an unordered item, checkbox included", () => {
+    const md = "+ one\n+ [x] two";
+    const blocks = parseMarkdownToBlocks(md);
+    expect(blocks).toHaveLength(2);
+    expect(blocks.map((b) => b.type)).toEqual(["list-item", "list-item"]);
+    expect(blocks[0].ordered).toBeUndefined();
+    expect(blocks[0].content).toBe("one");
+    expect(blocks[1].checked).toBe(true);
+    expect(blocks[1].content).toBe("two");
+  });
+
+  test("`+1` and `1)x` with no space after the marker stay text", () => {
+    const blocks = parseMarkdownToBlocks("+1 from me\n1)x");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].type).toBe("paragraph");
+  });
+
   test("bullet markers stay unordered (no ordered flag)", () => {
     const md = "- a\n* b";
     const blocks = parseMarkdownToBlocks(md);
