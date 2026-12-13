@@ -324,6 +324,8 @@ export interface HtmlViewerProps {
    *  markers stay visible and clickable in BOTH modes. Default true (armed)
    *  on both surface kinds. */
   annotateModeActive?: boolean;
+  /** Temporarily hide saved on-page highlight tints and numbered pins without deleting annotations. */
+  marksHidden?: boolean;
   /** Esc final rung (bridge-side or the parent-side listener here): the user
    *  asked to leave Annotate for Interact. The host owns the mode state. */
   onAnnotateModeExit?: () => void;
@@ -800,6 +802,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       mode,
       inputMethod,
       annotateModeActive = true,
+      marksHidden = false,
       onAnnotateModeExit,
       onAnnotateModeToggle,
       onToolsToggle,
@@ -1721,6 +1724,13 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         { type: `${PREFIX}set-annotate-mode`, active: annotateModeActive },
       );
     }, [iframeReadyVersion, annotateModeActive]);
+
+    useEffect(() => {
+      if (iframeReadyVersion === 0) return;
+      postToBridge(
+        { type: `${PREFIX}set-marks-hidden`, hidden: marksHidden },
+      );
+    }, [iframeReadyVersion, marksHidden, postToBridge]);
 
     // The page's forms and in-page links work as in a tab (`pageNavigation`).
     useEffect(() => {
