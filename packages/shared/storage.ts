@@ -129,13 +129,12 @@ export function parseArchiveFilename(filename: string): ArchivedPlan | null {
     return null;
   }
 
-  // Extract date (YYYY-MM-DD) — could be anywhere in the slug
-  const dateMatch = slug.match(/(\d{4}-\d{2}-\d{2})/);
-  const date = dateMatch ? dateMatch[1] : "";
-
-  // Title: remove date, convert hyphens to spaces, trim
-  const title = slug
-    .replace(/\d{4}-\d{2}-\d{2}/, "")
+  // generateSlug appends the decision date. A date in the heading belongs
+  // to the title. Fall back to the old date-first filenames without a suffix.
+  const suffix = /-(\d{4}-\d{2}-\d{2})$/.exec(slug);
+  const date = suffix?.[1] ?? slug.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
+  const heading = suffix ? slug.slice(0, suffix.index) : slug.replace(date, "");
+  const title = heading
     .replace(/^-+|-+$/g, "")
     .replace(/-+/g, " ")
     .trim() || "Untitled Plan";
