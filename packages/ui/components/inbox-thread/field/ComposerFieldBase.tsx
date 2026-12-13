@@ -93,6 +93,8 @@ export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMent
   skillFilter?: (entry: SkillCatalogEntry) => boolean;
   /** The host's own commands this field lists with the skills after a `/` (`ComposerCommand`). Absent: none. Keep its identity stable. */
   commands?: readonly ComposerCommand[];
+  /** Skills of the reply's own recipient, listed and painted with the catalog's (the catalog's own skill of a name stays). Keep its identity stable. */
+  extraSkills?: readonly SkillCatalogEntry[];
   /**
    * The reply box (and full screen's reply): the thread it answers, which takes thread mentions through
    * `parts.useThreadMentions` (the Inbox's replyMentions.tsx, approval "inbox-drag-threads"): a dragged row, the row
@@ -155,6 +157,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   skills: skillsOn = true,
   skillFilter: ownSkillFilter,
   commands,
+  extraSkills,
   mentionThread,
   mentionScope,
   mentionReach,
@@ -200,7 +203,23 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   );
   // The commands as the list's rows: the built-ins' own row ("Plannotator" at its right end), and never a reference.
   const commandRows = useMemo<SkillCatalogEntry[] | undefined>(
-    () => (commands?.length ? commands.map((command) => ({ name: command.name, root: 'plannotator', description: command.description, humanOnly: false })) : undefined),
+    () =>
+      commands?.length
+        ? commands.map((command): SkillCatalogEntry =>
+            command.kind === 'send'
+              ? {
+                  name: command.name,
+                  root: 'universal',
+                  description: command.description,
+                  humanOnly: false,
+                  marks: true,
+                  ...(command.source ? { source: command.source } : {}),
+                  ...(command.firstWordOnly ? { firstWordOnly: true as const } : {}),
+                  ...(command.disabled ? { disabled: command.disabled } : {}),
+                }
+              : { name: command.name, root: 'plannotator', description: command.description, humanOnly: false },
+          )
+        : undefined,
     [commands],
   );
   const runCommand = useCallback((row: SkillCatalogEntry, words: string) => commands?.find((command) => command.name === row.name)?.run(words), [commands]);
@@ -213,6 +232,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
     catalogFilter: skillFilter,
     commands: commandRows,
     onCommand: runCommand,
+    extraCatalog: extraSkills,
     // Plannotator's built-ins are one group at the top of the list (the owner, 2026-11-09), whatever was typed.
     hostRowsFirst: true,
     // A list opens when the person types, not when they delete (the owner, 2026-11-17): Backspace held back over a

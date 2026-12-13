@@ -99,6 +99,8 @@ import { SendToAnotherSession } from '../compose/SendToAnotherSession';
 import { SavedLine } from '../compose/ResumeSession';
 import { addressedHostName, ownerLineNameOf, restartNameOf } from '../thread/lineNames';
 import { COMPOSE_CLONE_EVENT, type ComposeCloneRequest } from '../compose/model';
+import { commandAtSend, commandDelivery, commandMarks } from '../compose/agentCommands';
+import { useReplyCommands } from '../compose/useReplyCommands';
 import { labelOf, useSessionLabels } from '../sessionLabels';
 import { givenName, useAgentNames } from '../agents/agentNames';
 import { usePickSave } from '../data/actions/picks';
@@ -176,8 +178,8 @@ import {
   type TagOption,
 } from '../tags';
 import type { MentionSource } from '@plannotator/ui/utils/mentions';
-import { TAG_TOKEN_CLASS, ThreadSkillFilter, type ComposerCommand } from './ComposerField';
-import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillFilter, inboxSkillsBlock, withSkillsBlock } from '../skills';
+import { TAG_TOKEN_CLASS, ThreadSkillFilter } from './ComposerField';
+import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillFilter, inboxSkillsBlock, skillSourcesWith, withSkillsBlock } from '../skills';
 import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import { type ActionMark } from './ActionChecklist';
 import { Tip } from './Tip';
@@ -222,7 +224,7 @@ import { carriedFile, FilePanePending, fileNamedIn } from '../thread/filePending
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_QUESTIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, commentTags, emptyAnswerFor, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
-import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, SIDE_COMMAND_DESCRIPTION, SIDE_COMMAND_NAME, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
+import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply } from '../thread/replyBox';
 import { AckPill } from '../parts/AckPill';
 import { ThreadBarTitle } from '../thread/ThreadBarTitle';
 import { SkipChip } from '../parts/SkipChip';
@@ -235,6 +237,7 @@ import { ReviewContextLine } from '../thread/ReviewContextLine';
 import { inboxThreadMentions, replyWordsWithMentions, useMentionBoxOpener } from '../threadMentions';
 import { labelledAuthorName } from '../parts/AuthorName';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
+import { CommandResult } from './CommandResult';
 
 export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTarget };
 
@@ -1190,6 +1193,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const rcptKnown = knownRecipients(rcptAim.picked, (id) => rcptAgents.some((r) => r.session === id) || tagOpts.some((o) => o.id === id));
   const rcptPicked = rcptAim.restored && rcptKnown ? aimable(rcptKnown, rcptAlone) : rcptKnown;
   const rcptLead = rcptAim.lead ? [rcptAim.lead] : [];
+  const cmdFirst = handingTo ? null : pillActive ? (rcptPicked?.[0] ?? rcptAim.lead ?? rcptDefault) : rcptDefault;
+  const cmdSession = cmdFirst && !rcptAgents.find((r) => r.session === cmdFirst)?.start ? (live?.sessions?.find((s) => s.session === cmdFirst) ?? null) : null;
+  const { rows: cmdRows, commands: replyCommands } = useReplyCommands({ threadId: thread.thread_id, session: cmdSession, machine, hasFiles: replyFiles.files.length > 0, replyText, boxOpen: () => boxRef.current.open, onSideWords, changeReply: (text) => changeReplyLive.current(text) });
   const rcptIds: string[] = handingTo ? [handingTo.id] : [...new Set([...(rcptPicked ?? rcptLead), ...taggedIds])];
   const rcptChosen: RecipientRow[] = rcptIds.flatMap((id) => {
     const row = rcptAgents.find((r) => r.session === id);
@@ -2192,6 +2198,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       if (answer.draft) {
         setBox({ open: true, text: answer.draft.body });
         takeDraftFiles(answer.draft.files ?? [], answer.draft.body);
+        commandMarks.restoredDraft(thread.thread_id, answer.draft.body, answer.draft.files ?? []);
         announce('This reply changed in another window.');
       } else {
         // Sent or discarded elsewhere: nothing of it is left to show (a file still uploading here keeps the box open).
@@ -2252,6 +2259,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     // draft was read. With words a conflict left here too: this window's files waiting on the choice show, so Keep
     // mine keeps them.
     takeDraftFiles(draftFilesWithMine(replyDraft.draft?.files ?? []), kept, 'add');
+    commandMarks.restoredDraft(thread.thread_id, kept, replyDraft.draft?.files ?? []);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replyDraft.loadedFor, replyDraft.draft, replyDraft.conflict, thread.thread_id]);
 
@@ -3191,6 +3199,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
       for (const id of replyKeysToRenew(sendContents.current, contents)) sendKeys.current.set(id, newUuid());
       sendContents.current = contents;
       sentKeys = { keys: sendKeys.current, contents };
+      const sendCommand = commandAtSend({ thread: sendThread, words, tail: parts[parts.length - 1]!, runNames: cmdRows.runNames, plain: uploads.length === 0 && !parts.some((p) => p.own.length > 0) && (sendTags.get(lastKey) ?? []).length === 0 });
       // The words and the annotations ride the last reply, after its picks;
       // a comment on another session's message rides the reply to it. The
       // skills each reply's words and comments reference ride it too, as one
@@ -3199,7 +3208,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         const { target, own } = part;
         const last = index === parts.length - 1;
         const annotationsFeedback = own.length > 0 ? await buildFeedback(own) : '';
-        const skills = await inboxSkillsBlock([last ? words : '', ...annotationSkillTexts(own)], INBOX_REPLY_SKILL_AUDIENCE, undefined, skillFilter, thread.thread_id);
+        const skills = await inboxSkillsBlock([last ? words : '', ...annotationSkillTexts(own)], INBOX_REPLY_SKILL_AUDIENCE, cmdRows.skills.length > 0 ? skillSourcesWith(cmdRows.skills) : undefined, skillFilter, thread.thread_id);
         const feedback = withSkillsBlock(annotationsFeedback, skills);
         // The agents tagged anywhere in this Send ride the last reply (a tag in a file comment sends the whole reply).
         const tags = sendTags.get(part.key) ?? [];
@@ -3219,6 +3228,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           // The message the words answer (approval "inbox-reply-quote") rides the reply that carries them.
           ...(last && sendQuote && words.trim() !== '' ? { quote: sendQuote } : {}),
           ...(tags.length > 0 ? { tags } : {}),
+          ...(last && sendCommand ? { command: sendCommand } : {}),
           ...(part.key === planKey && planMark ? { plan: planMark } : {}),
           // The reply that carries the box's words: their draft goes with the Send (that draft, or one holding exactly these words when the `updated_at` they were saved as is not known here).
           ...(last && sendClears ? { clear_draft: draftSavedAs ?? '' } : {}),
@@ -3257,6 +3267,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         announce(`Sent to ${replyToNames}.`);
       }
       finishSent(sentUploads, sendClears, sendThread);
+      if (sendCommand) commandMarks.set(sendThread, null);
       if (handedReply) {
         const reply = handedReply;
         const name = handoffName(reply);
@@ -3521,11 +3532,12 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A hand-off inside its Undo window (approval "inbox-tag-handoff") goes to nobody yet: its line says when.
   const heldHandoff = last.author.kind === 'person' && !!last.handoff && !last.handoff.settled_at && !last.handoff.undone_at;
   const cloudLast = last.author.kind === 'person' && (!isInboxNote(last) || isInboxAssistantRelay(last)) && (last.cloud_wake != null || (isInboxCloudHost(lastTo?.host) && !recipientConnection?.polls && !last.delivery)) ? last : null;
-  const delivered: DeliveryLine | null = cloudLast
+  const deliveredLine: DeliveryLine | null = cloudLast
     ? null
     : heldHandoff && deliveredNow
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
       : deliveredNow;
+  const delivered = commandDelivery(deliveredLine, !!last.command);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
   const t3Wait =
     delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
@@ -4155,27 +4167,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   // A board's Add to reply: its words after the draft's, its picture beside them. Its toast's Undo works once and takes out exactly that press's words and file, in the box or, once Cancel or Esc closed it, in the saved draft; a Send, Discard or another thread ends it.
   const changeReplyLive = useRef(changeReply);
   changeReplyLive.current = changeReply;
-  // `/side` in the reply box's "/" list, only where the thread can ask: the words go to the side chat, and the reply
-  // lets go of them only once the chat's box has them (and only if they are still what the reply holds). The files
-  // beside the words stay in the reply: Ask takes none.
-  const replyCommands = useMemo<readonly ComposerCommand[] | undefined>(
-    () =>
-      onSideWords
-        ? [
-            {
-              name: SIDE_COMMAND_NAME,
-              description: SIDE_COMMAND_DESCRIPTION,
-              run: (left) => {
-                const words = left.trim();
-                onSideWords(words, () => {
-                  if (words && replyText.get().trim() === words) changeReplyLive.current('');
-                });
-              },
-            },
-          ]
-        : undefined,
-    [onSideWords, replyText],
-  );
   const canvasReply = useCanvasReply(replyFiles, sending, () => pressSend(), onReplyPartOutcome, replyPart, onReplyPartTaken, (words) => (boxRef.current.open || openBox(), changeReply(words), setError(null), [...replyFiles.files.map((f) => f.name), ...draftFilesWithMine(replyDraft.draft?.files ?? []).map((f) => f.name)])); // the canvas's part: its words in place of the box's, then its files, sketch and own Send
 
   // Mark read: pressed while the thread is marked read, offered while something here waits on the person.
@@ -4492,7 +4483,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     },
     recipients: rcptBox,
     voice: { handle: voice, parts: replyVoiceParts },
-    skills: { onOpen: openSkillsFromBox, noneHint: noSkillsHint, filter: skillFilter, commands: replyCommands },
+    skills: { onOpen: openSkillsFromBox, noneHint: noSkillsHint, filter: skillFilter, commands: replyCommands, extraSkills: cmdRows.skills },
     errorLine: lineError && errorLine, change: changeReply,
     // ⌘/Ctrl+Enter: with the choice open, the shortcut goes to it; else Send (the thread's own Send key never sees it).
     chord: () => {
@@ -4982,7 +4973,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 {message.author.kind === 'person' && message.quote && (
                   <SentQuoteLine message={thread.messages.find((m) => m.id === message.quote!.of)} words={message.quote.words} phone={phone} onJump={() => jumpToQuote(message.quote!)} />
                 )}
-                {voice.others.wrap(<MessageView data={bodyData(message, name)} draw={drawMessageBody} />)}
+                {message.command_result ? <CommandResult result={message.command_result}><MessageView data={bodyData(message, name)} draw={drawMessageBody} /></CommandResult> : voice.others.wrap(<MessageView data={bodyData(message, name)} draw={drawMessageBody} />)}
                 </>
                 )}
                 {(message.attachments?.length ?? 0) > 0 && (

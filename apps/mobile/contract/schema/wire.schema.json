@@ -1006,6 +1006,22 @@
         },
         "seen_through_seq": {
           "type": "integer"
+        },
+        "command": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "args": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "args"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [
@@ -1460,6 +1476,12 @@
         },
         "send_now": {
           "type": "boolean"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxAgentCommand"
+          }
         }
       },
       "required": [
@@ -2127,6 +2149,32 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxAgentCommand": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "run",
+            "skill"
+          ],
+          "x-open": true
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "kind"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/shared/inbox/connection.ts"
     },
     "InboxAgentFace": {
       "type": "string",
@@ -5487,6 +5535,42 @@
         "launch_note": {
           "type": "boolean",
           "const": true
+        },
+        "command": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "args": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "args"
+          ],
+          "additionalProperties": true
+        },
+        "command_result": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "reply": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "reply",
+            "ok"
+          ],
+          "additionalProperties": true
         },
         "swarm_plan": {
           "type": "boolean",

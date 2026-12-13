@@ -94,6 +94,7 @@ import {
 } from './tool'
 import { TurnTracker, type EnteredPrompt } from './turns'
 import { TerminalPrompts } from './terminal-prompts'
+import type { InboxAgentCommand } from './inbox-contract'
 
 /** Persisted in `$.store` so open reviews reattach after a restart or `--resume`. */
 export interface LaunchRecord {
@@ -339,6 +340,8 @@ export interface SessionInfo {
   model?: () => Promise<string | null>
   effort?: () => string | null
   contextPercent?: () => Promise<number | null>
+  commands?: () => Promise<InboxAgentCommand[]>
+  runCommand?: (command: { name: string; args: string }) => Promise<string>
   /** The session's first start, given the link's (`InboxLinkOptions.firstStart`). */
   firstStart?: (startedAt: number) => Promise<number>
   /** The session ids this conversation continues, read for each Inbox poll (`InboxLinkOptions.continues`). */
@@ -463,6 +466,8 @@ export class PlannotatorMod {
           ...(session.model ? { model: session.model } : {}),
           ...(session.effort ? { effort: session.effort } : {}),
           ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
+          ...(session.commands ? { commands: session.commands } : {}),
+          ...(session.runCommand ? { runCommand: session.runCommand } : {}),
           ...(session.firstStart ? { firstStart: session.firstStart } : {}),
           ...(session.continues ? { continues: session.continues } : {}),
           ...(session.handedOver ? { handedOver: session.handedOver } : {}),

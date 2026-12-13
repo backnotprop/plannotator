@@ -40,11 +40,18 @@ import { isAbsolute, join, resolve } from "node:path";
 import {
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
+  INBOX_COMMANDS_POLL_FIELD,
+  INBOX_COMMAND_OUTPUT_EVENT,
+  INBOX_COMMAND_TEXT_MAX,
   INBOX_CONTINUES_POLL_FIELD,
   INBOX_PLACE_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
   inboxClaimName,
+  inboxAgentCommandsKey,
+  parseInboxCommandsWanted,
+  parseInboxRunCommand,
+  type InboxAgentCommand,
   INBOX_TAGS_POLL_FIELD,
   INBOX_TOOL_NAME,
   inboxHealthPeeks,
@@ -538,6 +545,22 @@ export interface InboxWakeTarget {
    * poll repeats it. Null once the prompt is answered or the turn ends. Optional: a host without it never says so.
    */
   blocked?(): InboxBlockedKind | null;
+  /** The commands this session offers in the Inbox's `/` list. Sent on the first poll, when the list changes, and when the Inbox asks again. */
+  commands?(): Promise<InboxAgentCommand[]>;
+  /**
+   * Starts a `run` command and resolves once it started, with the promise of its text. Rejects with `InboxCommandHeld`
+   * when the session cannot take it now, before anything ran. Only called while the session is idle.
+   */
+  runCommand?(command: { name: string; args: string }, reply: InboxReplyCommand): Promise<{ output: Promise<string> }>;
+}
+
+/** A `runCommand` refusal before the command started: the reply waits and is tried again. */
+export class InboxCommandHeld extends Error {
+  readonly commandHeld = true;
+}
+
+function isInboxCommandHeld(error: unknown): boolean {
+  return error instanceof InboxCommandHeld || (typeof error === "object" && error !== null && (error as { commandHeld?: unknown }).commandHeld === true);
 }
 
 /** A poll's `plugin` as Pi, Oh My Pi and OpenCode 2 send it. */
@@ -605,6 +628,11 @@ export class InboxWake {
   /** When `blocked` last changed (INBOX_BLOCKED_AT_FIELD): this link's start until the first change. */
   private blockedAt = Date.now();
   private off = false;
+  /** The command list the Inbox last took (its key), and whether its last answer asked for it again. */
+  private commandsSent: string | null = null;
+  private commandsWanted = false;
+  /** Command results not yet taken by the Inbox. */
+  private readonly outputs = new Map<string, { ok: boolean; text: string }>();
 
   constructor(
     private readonly connection: InboxAgentConnection,
@@ -692,6 +720,7 @@ export class InboxWake {
     this.noteOff();
     this.idleTicks = this.pending.size === 0 || busy !== false ? 0 : this.idleTicks + 1;
     for (const id of [...this.unacked]) await this.acknowledge(id);
+    for (const id of [...this.outputs.keys()]) await this.sendOutput(id);
     const now = Date.now();
     if (now - this.leaseCheckedAt >= INBOX_LEASE_EVERY_MS) this.holdLease(now);
     if (!this.leader) return;
@@ -818,6 +847,14 @@ export class InboxWake {
     } catch {
       plugin = null;
     }
+    let offered: InboxAgentCommand[] | null = null;
+    try {
+      offered = (await this.target.commands?.()) ?? null;
+    } catch {
+      offered = null;
+    }
+    const offeredKey = offered ? inboxAgentCommandsKey(offered) : null;
+    const sendCommands = offered !== null && (offeredKey !== this.commandsSent || this.commandsWanted);
     const place = inboxPlaceFromEnv(this.connection.options.env ?? process.env);
     const response = await this.connection.bridge(
       INBOX_BRIDGE_POLL_PATH,
@@ -842,9 +879,14 @@ export class InboxWake {
         [INBOX_OFF_POLL_FIELD]: this.off,
         // What this process loaded (additive): the Inbox says when the session runs an older one.
         ...(plugin?.version ? { plugin } : {}),
+        ...(sendCommands ? { [INBOX_COMMANDS_POLL_FIELD]: offered } : {}),
       },
       signal,
     );
+    if (response && response.status === 200) {
+      if (sendCommands) this.commandsSent = offeredKey;
+      this.commandsWanted = parseInboxCommandsWanted(response.text);
+    }
     return response && response.status === 200 ? parseInboxBridgeCommands(response.text) : null;
   }
 
@@ -899,7 +941,8 @@ export class InboxWake {
       return;
     }
     const busy = await this.target.isBusy();
-    const steering = busy && urgent && this.steerable;
+    // A command runs once the session is idle, never through a steer.
+    const steering = busy && urgent && this.steerable && !command.command;
     if (busy && !steering) {
       this.idleTicks = 0;
       return;
@@ -923,6 +966,10 @@ export class InboxWake {
     // Who holds it: the Inbox calls it stuck only once this process is gone (never while it may still deliver).
     writeQuietly(join(claim, "by"), this.instanceId);
     writeQuietly(join(claim, "pid"), String(process.pid));
+    if (command.command) {
+      await this.runCommandReply(command, claim);
+      return;
+    }
     if (steering) {
       try {
         await this.target.steer!(inboxWakeText(command), command);
@@ -968,6 +1015,47 @@ export class InboxWake {
     this.settle(command.id);
     this.unacked.add(command.id);
     await this.acknowledge(command.id);
+  }
+
+  /** A `run` command the person picked: marked delivered before it starts, which keeps it to one run. Its text goes to the Inbox when it ends. */
+  private async runCommandReply(command: InboxReplyCommand, claim: string): Promise<void> {
+    const run = parseInboxRunCommand(command.command);
+    writeQuietly(join(claim, "delivered"), new Date().toISOString());
+    let outcome: Promise<{ ok: boolean; text: string }>;
+    try {
+      if (!run || !this.target.runCommand) throw new Error("This session cannot run commands from the Inbox.");
+      const { output } = await this.target.runCommand(run, command);
+      outcome = output.then(
+        (text) => ({ ok: true, text }),
+        (error) => ({ ok: false, text: errorText(error) }),
+      );
+    } catch (error) {
+      if (isInboxCommandHeld(error)) {
+        // Nothing ran: give the claim back, and the reply waits for the next idle tick.
+        try {
+          rmSync(claim, { recursive: true, force: true });
+        } catch {
+          // Another process reports a claim that stays.
+        }
+        return;
+      }
+      outcome = Promise.resolve({ ok: false, text: errorText(error) });
+    }
+    this.settle(command.id);
+    this.unacked.add(command.id);
+    await this.acknowledge(command.id);
+    void outcome.then(async (result) => {
+      this.outputs.set(command.id, { ok: result.ok, text: result.text.slice(0, INBOX_COMMAND_TEXT_MAX) });
+      await this.sendOutput(command.id);
+    });
+  }
+
+  private async sendOutput(id: string): Promise<void> {
+    const output = this.outputs.get(id);
+    if (!output || this.disposed) return;
+    const response = await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: INBOX_COMMAND_OUTPUT_EVENT, id, ...output });
+    if (!response) return;
+    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.outputs.delete(id);
   }
 
   /** Tell the Inbox a reply was delivered (retried every tick until it answers). */

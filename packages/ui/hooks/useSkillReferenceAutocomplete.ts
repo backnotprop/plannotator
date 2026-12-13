@@ -92,6 +92,11 @@ export function useSkillReferenceAutocomplete(options: {
   commands?: readonly SkillCatalogEntry[];
   onCommand?: (command: SkillCatalogEntry, text: string) => void;
   /**
+   * More skills for the catalog (opt-in; the Inbox's recipient's own skills): listed and painted with it, after it. A
+   * catalog skill of the same name stays. Optional. Keep its identity stable across renders.
+   */
+  extraCatalog?: readonly SkillCatalogEntry[];
+  /**
    * Keep the host-served rows (root `plannotator`) together at the top of the list whatever was typed (opt-in; pairs
    * with SkillReferenceMenu's `groupHostRows`, which draws them as their own group). Within each group the filter's
    * order stands. Absent: the filter's order alone, as before.
@@ -112,13 +117,17 @@ export function useSkillReferenceAutocomplete(options: {
    */
   firstActive?: boolean;
 }): UseSkillReferenceAutocompleteResult {
-  const { text, setText, textareaRef, enabled, bareEscapeDismisses = false, catalogFilter, commands, onCommand, hostRowsFirst = false, quietOnDelete = false, firstActive = false } = options;
+  const { text, setText, textareaRef, enabled, bareEscapeDismisses = false, catalogFilter, commands, onCommand, extraCatalog, hostRowsFirst = false, quietOnDelete = false, firstActive = false } = options;
   // Seed from the memory cache only when the surface opted in — a disabled
   // composer must stay inert even after another surface warmed the catalog.
   const [fullCatalog, setCatalog] = useState<SkillCatalogEntry[]>(() =>
     enabled ? getCachedSkillCatalog() : [],
   );
-  const catalog = useMemo(() => (catalogFilter ? fullCatalog.filter(catalogFilter) : fullCatalog), [fullCatalog, catalogFilter]);
+  const catalog = useMemo(() => {
+    const own = new Set(fullCatalog.map((skill) => skill.name));
+    const joined = extraCatalog?.length ? [...fullCatalog, ...extraCatalog.filter((skill) => !own.has(skill.name))] : fullCatalog;
+    return catalogFilter ? joined.filter(catalogFilter) : joined;
+  }, [fullCatalog, extraCatalog, catalogFilter]);
   const [caret, setCaret] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   // Escape dismisses the menu for the trigger it was open on; the same trigger
@@ -160,9 +169,11 @@ export function useSkillReferenceAutocomplete(options: {
 
   const items = useMemo(() => {
     if (!trigger) return [];
-    const found = filterSkillCatalog(trigger.trigger === '/' ? slashList : catalog, trigger.query);
+    const before = text.slice(0, trigger.start).trim();
+    const listed = trigger.trigger === '/' ? slashList.filter((row) => !row.firstWordOnly || before === '') : catalog;
+    const found = filterSkillCatalog(listed, trigger.query);
     return hostRowsFirst ? [...found.filter((row) => row.root === 'plannotator'), ...found.filter((row) => row.root !== 'plannotator')] : found;
-  }, [catalog, hostRowsFirst, slashList, trigger]);
+  }, [catalog, hostRowsFirst, slashList, text, trigger]);
 
   const open = trigger !== null && items.length > 0 && trigger.start !== dismissedStart && trigger.start !== quietStart;
 
@@ -240,9 +251,22 @@ export function useSkillReferenceAutocomplete(options: {
       const el = textareaRef.current;
       if (!trigger || !el) return;
       const item = items[index];
-      if (!item) return;
+      if (!item || item.disabled) return;
       // A picked name is no longer the one being typed: a Backspace after the pick reaches it as a deletion.
       typedStart.current = null;
+      if (commands?.includes(item) && item.marks) {
+        // A command that marks the reply: its name goes into the words as the first word, and the host marks the reply.
+        const inserted = `/${item.name} `;
+        const written = text.slice(0, trigger.start) + inserted + text.slice(el.selectionStart);
+        if (!replaceUndoably(el, trigger.start, el.selectionStart, inserted)) setText(written);
+        setCaret(trigger.start + inserted.length);
+        setActiveIndex(null);
+        setDismissedStart(trigger.start);
+        onCommand?.(item, written);
+        const pending = { el, text: written, caret: trigger.start + inserted.length };
+        pendingCaret.current = pending;
+        return;
+      }
       if (commands?.includes(item)) {
         // A command: the typed trigger goes, nothing is inserted, and focus is the host's to place.
         const rest = text.slice(0, trigger.start) + text.slice(el.selectionStart);

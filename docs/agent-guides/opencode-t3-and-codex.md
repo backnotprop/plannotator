@@ -123,6 +123,12 @@ headed `— Feedback · 2 comments.` under `Files: notes.md, mock.html`, and
 
 In a server the Inbox started (`PLANNOTATOR_INBOX_LAUNCHED=1`), the plugin's wake watches each root session as it is created (`session.created`), not only once it ran, so the Inbox's first message reaches a session that has had no turn; with `PLANNOTATOR_INBOX_LAUNCHED_SESSION` it watches that session from the start (a restart). The rest is "OpenCode" in `inbox-launch.md`. Test: `inbox-v2-wake.test.ts` "OpenCode 2 started by the Inbox".
 
+### OpenCode 2: Agent Commands in the Inbox
+
+The wake's poll sends the session's commands (`InboxWakeTarget.commands`, sent by `InboxWake` on the first poll, when the list changes, and when the answer has `commands_wanted`). `ctx.command.list()` returns prompt templates only (`{ name, description }`, the built-ins `init` and `review` included, and it is empty for about 3 s after a model call: the list is read on every poll and resent when it changes). Each is offered as `run`, because it starts a turn. `compact` is not a command there. `ctx.skill.list()` entries are offered as `skill`, which the model invokes itself. `run` is offered only while the event stream runs and `ctx.session.command` exists (`openCodeAgentCommands`, `inbox-commands.ts`).
+
+A picked `run` command goes through `InboxWake` once the session is idle, never as a steer: the claim is made and `delivered` recorded before `ctx.session.command({ sessionID, name, text: args })` runs, so it runs at most once. A refusal for a reason that passes (a stopped session, a turn running) is `InboxCommandHeld`: the claim is given back and the reply waits. The command starts a turn and doesn't return text. The connection waits for the session's next execution end event (a turn that never shows is checked against `session.wait` after 10 s, a lost end event after 20 s) and posts `command_output` with that turn's last assistant reply (the newest assistant message in `session.context()` that was not there before). A failed or stopped turn posts `ok: false`. Test: `inbox-v2-commands.test.ts`.
+
 ### OpenCode 2: a prompt waiting in the terminal (Inbox)
 
 The plugin's Inbox link says `blocked: { kind }` on its polls and in a `state`
