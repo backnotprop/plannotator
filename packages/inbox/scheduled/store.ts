@@ -9,7 +9,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import type { InboxEvent, SettingsModel } from '../api';
-import { linkedMachinesWith, onLinkedMachines, onLinkedMachinesListed } from '../inboxUrl';
+import { linkedMachineFacts, linkedMachinesWith, onLinkedMachines, onLinkedMachinesListed } from '../inboxUrl';
 import { scheduledApi, setRoutineRowReader, type RoutineComputer } from './client';
 
 /** The mark a linked computer's list carries when its routines can be read and changed from here. */
@@ -65,6 +65,13 @@ export function lastKnownRows(rows: readonly InboxScheduledRow[], computers: rea
 
 /** The row's computer is away (its row is as that computer last said). */
 export const rowAway = (s: Pick<ScheduledSnapshot, 'computers'>, row: Pick<InboxScheduledRow, 'machine'>): boolean => !!row.machine && s.computers.some((c) => c.id === row.machine && c.away);
+
+/** A linked computer's name, as the merged list says it. */
+export const computerName = (machine: string): string => linkedMachineFacts(machine)?.name ?? 'another computer';
+
+/** A linked computer's routine: its computer, said after the routine's name (the Routines page, the Super threads group). Null: this one's. */
+export const routineComputer = (s: Pick<ScheduledSnapshot, 'computers'>, row: Pick<InboxScheduledRow, 'machine'>): string | null =>
+  row.machine ? (rowAway(s, row) ? `${computerName(row.machine)} · away` : computerName(row.machine)) : null;
 
 export function readScheduled(): Promise<void> {
   if (!wanted()) return Promise.resolve();

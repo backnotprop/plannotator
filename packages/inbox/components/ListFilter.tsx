@@ -40,7 +40,7 @@ import { TagIcon } from './InitiativePeek';
 import { CountBadge } from './CountBadge';
 import { useThreadTags } from '../threadTags';
 import { toggledTagPick, withLiveTagPicks } from '../listFilterTags';
-import { useRoutineThreads } from '../listFilterRoutines';
+import { routineIdsOf, useRoutineThreads } from '../listFilterRoutines';
 import { useSentViewShown } from '../listSentView';
 import { sectionIsLong } from '../listFilterSearch';
 import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
@@ -140,7 +140,8 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const liveTags = host?.tags ?? null;
   // Super threads: a saved pick steps aside until the switch reads on, then applies (no reload).
   const superOn = useSuperOn();
-  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn, superOn), liveTags), [source.filter, scoped, tagScoped, routinesOn, superOn, liveTags]);
+  const routineIds = routineIdsOf(routineThreads);
+  const filter = useMemo(() => withLiveTagPicks(appliedFilter(source.filter, scoped, tagScoped, routinesOn, superOn, routineIds), liveTags), [source.filter, scoped, tagScoped, routinesOn, superOn, routineIds, liveTags]);
   // A row's tags as the Tag group reads them: its own and its project's (projectTags.ts).
   const tagsOf = host?.filterTags ?? host?.rowTags;
   const routineTest = isRoutine ?? undefined;

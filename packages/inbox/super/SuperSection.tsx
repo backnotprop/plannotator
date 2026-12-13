@@ -22,14 +22,14 @@ import { formatCount } from '@plannotator/core/inbox-format';
 import { storage } from '@plannotator/ui/utils/storage';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { useListFilter } from '../listFilter';
+import { routineSuperPick, useListFilter } from '../listFilter';
 import { recordApp, SuperMark, superRowStats, todayStart, type SuperRowStats } from './rowLook';
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
 import { openSuperDialog } from './dialogState';
 import { lastCheckSays } from './githubWords';
 import { SUPER_WORDS as W } from './words';
-import { useScheduled } from '../scheduled/store';
+import { routineComputer, useScheduled } from '../scheduled/store';
 import { RoutineSettingsItem } from './RoutineSettingsItem';
 
 export const SUPER_OPEN_COOKIE = 'plannotator-inbox-super-open';
@@ -47,7 +47,9 @@ export function setSuperGroupOpen(open: boolean): void {
 }
 
 type Pick = (run: () => void) => () => void;
-type Entry = SuperRowStats & { routine?: true };
+type Entry = SuperRowStats & { routine?: true; computer?: string | null };
+/** The filter's pick for a row (`ListFilter.supers`). */
+const pickOf = (s: Entry) => (s.routine ? routineSuperPick(s.id) : s.id);
 
 /** `toInbox`: the sidebar's way back to the Inbox list, when another page shows (the filter is the list's). */
 type Props = { rows: readonly InboxListRow[]; pick: Pick; phone: boolean; toInbox?: () => void };
@@ -73,10 +75,10 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
       return toolkit && !s.toolkit ? { ...s, toolkit, toolkit_name: name } : s;
     });
   }, [records, stats]);
-  const scheduled = useScheduled().rows;
+  const scheduled = useScheduled();
   const routines = useMemo(() => {
     const unread = new Set(rows.flatMap((r) => (r.unread ? [r.thread_id] : [])));
-    return (scheduled ?? []).map((r): Entry => ({ id: r.id, name: r.name, unread: r.thread_id && unread.has(r.thread_id) ? 1 : 0, today: 0, routine: true }));
+    return (scheduled.rows ?? []).map((r): Entry => ({ id: r.id, name: r.name, unread: r.thread_id && unread.has(r.thread_id) ? 1 : 0, today: 0, routine: true, computer: routineComputer(scheduled, r) }));
   }, [scheduled, rows]);
   const all: Entry[] = [...list, ...routines];
   const fresh = [...stats.values(), ...routines].filter((s) => s.unread > 0).length;
@@ -130,7 +132,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
       <ContextMenu.Trigger ref={body} className="ib-tags sp-list" id={`${id}-b`} role="group" aria-labelledby={`${id}-h`} data-closed={open ? undefined : ''} {...menu.trigger}>
         {open &&
           all.map((s) => {
-            const current = shown.includes(s.id);
+            const current = shown.includes(pickOf(s));
             // Its last check of GitHub failed: a small mark, what went wrong in its Tip (and its accessible name).
             const failed = s.routine ? null : lastCheckSays(counts[s.id]?.last_error_code, github);
             return (
@@ -140,7 +142,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 className={`ib-proj${s.unread === 0 ? ' ib-proj-quiet' : ''}${current ? ' ib-on' : ''}`}
                 aria-current={current ? 'page' : undefined}
                 aria-pressed={current}
-                onClick={pick(() => toggle(s.id))}
+                onClick={pick(() => toggle(pickOf(s)))}
                 data-super-row={s.id}
                 data-super-routine={s.routine ? '' : undefined}
                 data-menu={aimed === s.id ? '' : undefined}
@@ -150,6 +152,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}
+                  {s.computer && <span className="st-dim-name"> · {s.computer}</span>}
                 </span>
                 {failed && (
                   <Tip content={failed.words}>
@@ -172,7 +175,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
           {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
           <ContextMenu.Positioner className="ib-pm-pos" data-phone={phone ? '' : undefined}>
             <ContextMenu.Popup className="ib-pm" aria-label={target?.name ?? W.loading} data-super-menu={target?.id} {...menu.popup}>
-              {target && (target.routine ?<RoutineSettingsItem id={target.id} name={target.name} open={openSettings} /> : <SuperItems id={target.id} name={target.name} open={openSettings} sep={false} />)}
+              {target && (target.routine ? <RoutineSettingsItem id={target.id} name={target.name} open={openSettings} /> : <SuperItems id={target.id} name={target.name} open={openSettings} sep={false} />)}
             </ContextMenu.Popup>
           </ContextMenu.Positioner>
         </ContextMenu.Portal>

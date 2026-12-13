@@ -4,7 +4,7 @@
  * its Settings, the one way into them while it has no thread to carry its top line or a row's ⋯. Only while the
  * switch is on, and only when that super thread is the filter's only pick (with other picks, "No threads match" stays).
  */
-import { pickCount, useListFilter } from '../listFilter';
+import { pickCount, routineOfSuperPick, useListFilter } from '../listFilter';
 import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
 import { useSuperRecord } from './superStore';
@@ -20,15 +20,17 @@ export function useLoneSuper(): string | null {
   return on && supers.length === 1 && pickCount(filter) === 1 ? supers[0]! : null;
 }
 
-export function SuperEmpty({ id }: { id: string }) {
+export function SuperEmpty({ id: pick }: { id: string }) {
   // A routine of the group (SuperSection.tsx) that has not run yet: its name, and its own editor.
-  const routine = useScheduled().rows?.find((r) => r.id === id);
-  const record = useSuperRecord(id, !routine);
+  const routineId = routineOfSuperPick(pick);
+  const routine = useScheduled().rows?.find((r) => r.id === routineId);
+  const id = routineId ?? pick;
+  const record = useSuperRecord(routineId === null ? id : null, routineId === null);
   const name = routine?.name ?? record?.name ?? W.loading;
   return (
     <div className="ib-empty-list ib-lflt-empty" data-super-empty={id}>
       <b dir="auto">{W.nothingYet(name)}</b>
-      <button type="button" className="ib-btn" aria-label={W.settingsOf(name)} onClick={() => (routine ? openRoutine(id) : openSuperDialog({ kind: 'edit', id, name }))} data-super-empty-settings="">
+      <button type="button" className="ib-btn" aria-label={W.settingsOf(name)} onClick={() => (routineId !== null ? openRoutine(id) : openSuperDialog({ kind: 'edit', id, name }))} data-super-empty-settings="">
         {W.settings}
       </button>
     </div>

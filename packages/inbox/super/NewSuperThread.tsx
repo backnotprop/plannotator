@@ -7,7 +7,7 @@
  * curateApi.ts, else "Coming later."); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
  * line, the recipe). Only what the back end watches today is offered (GitHub and its ready-made ones); the next
  * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. Last, "On this computer": a watch with no app, straight
- * to its schedule; then, where Routines are on, "Run a prompt on a schedule" (the routine editor's new one). The foot: Cancel.
+ * to its schedule; then, where Routines are on, "Prompt on a schedule" (the routine editor's new one). The foot: Cancel.
  *
  * Step 2, the setup (NewSuperRows.tsx): back, the mark (its icon menu), the name, the GitHub connection line
  * (SuperGitHubLine.tsx: Signed in, or Sign in), then the rows and Try it. The foot: Cancel, Start watching (held back

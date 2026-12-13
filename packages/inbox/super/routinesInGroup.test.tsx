@@ -2,7 +2,7 @@
  * Routines inside the Super threads group (view only; the records stay routines). With the switch off nothing moves:
  * the Routines row is offered and the group draws nothing. On: each routine is listed in the group, the Routines row
  * goes, a press shows only that routine's thread, its right-click Settings opens the routine's own editor, and New super
- * thread's "Run a prompt on a schedule" opens the routine editor's new one.
+ * thread's "Prompt on a schedule" opens the routine editor's new one.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
  */
@@ -21,7 +21,8 @@ const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {})
 const { resetScheduledForTests } = (hasDom ? await import('../scheduled/store') : {}) as typeof import('../scheduled/store');
 const { useRoutinesRow } = (hasDom ? await import('../scheduled/ScheduledNav') : {}) as typeof import('../scheduled/ScheduledNav');
 const { routineThreadTest } = (hasDom ? await import('../listFilterRoutines') : {}) as typeof import('../listFilterRoutines');
-const { NO_LIST_FILTER, filterListSections, resetListFilterForTests, useListFilter, writeListFilter } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
+const { SuperEmpty } = (hasDom ? await import('./SuperEmpty') : {}) as typeof import('./SuperEmpty');
+const { NO_LIST_FILTER, filterListSections, resetListFilterForTests, routineSuperPick, useListFilter, writeListFilter } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
 const { setStorageBackend, resetStorageBackend } = (hasDom ? await import('@plannotator/ui/utils/storage') : {}) as typeof import('@plannotator/ui/utils/storage');
 
 const TRIAGE = 'sch_01M9ROUTINEGROUP0000000TR';
@@ -128,7 +129,17 @@ test.skipIf(!hasDom)('a routine’s right-click Settings opens its own routine e
   expect(location.hash).toBe(`#routine=${DEPS}`);
 });
 
-test.skipIf(!hasDom)('New super thread’s “Run a prompt on a schedule” opens the new routine editor, offered only where Routines are on', async () => {
+test.skipIf(!hasDom)('a routine picked alone before its first run: its own name, and Settings opens its routine editor', async () => {
+  adoptSuperOn(true);
+  const SWEEP = 'sch_01M9ROUTINEGROUP0000000SW';
+  resetScheduledForTests([...ROUTINES, { id: SWEEP, name: 'Docs link sweep', enabled: true } as unknown as InboxScheduledRow], true);
+  await draw(<SuperEmpty id={routineSuperPick(SWEEP)} />);
+  expect($(`[data-super-empty="${SWEEP}"] b`)?.textContent).toContain('Docs link sweep');
+  await act(async () => $('[data-super-empty-settings]')!.click());
+  expect(location.hash).toBe(`#routine=${SWEEP}`);
+});
+
+test.skipIf(!hasDom)('New super thread’s “Prompt on a schedule” opens the new routine editor, offered only where Routines are on', async () => {
   adoptSuperOn(true);
   await draw(<SuperDialogHost />);
   act(() => openSuperDialog({ kind: 'new' }));
