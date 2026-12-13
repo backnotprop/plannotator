@@ -192,6 +192,16 @@ export function OpenedCard({
           return true;
         }
       }}
+      onRename={async (title) => {
+        try {
+          onChanged((await inboxApi.editCard(card.id, { op: 'edit', title })).card);
+          return true;
+        } catch (cause) {
+          if (!(cause instanceof InboxHeldError)) return false;
+          onHeld(cause);
+          return true;
+        }
+      }}
       onLink={async (ref) => {
         try {
           onChanged((await inboxApi.editCard(card.id, { op: 'link', ref })).card);
