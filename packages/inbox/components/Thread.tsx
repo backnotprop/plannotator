@@ -191,7 +191,6 @@ export type { ThreadPaneProps };
 import { DeliveredLine, EndedActions } from '../parts/EndedActions';
 import { ReactionTray } from './ReactionTray';
 import { MessageReactHost, useMessageReactApi } from '../thread/MessageReactHost';
-import { ReactFace } from '../thread/ReactStrip';
 import { footAck } from '../thread/footAck';
 import { useHoldPress } from '../holdPress';
 import { threadChipName } from '../threadChip';
@@ -813,14 +812,14 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const foldBand = (run: number): React.ReactNode => {
     const rest = stillHidden(fold.hidden[run]!, fold.shown[run]);
     const total = rest.length;
-    const n = Math.min(FOLD_STEP, total);
+    const n = Math.min(FOLD_STEP, total), runs = earlierRunsLabel(rest, thread.messages);
     return (
       <div className="ib-mfold ib-mfold-steps" key={`fold-${run}`} data-middle-fold="" role="group" aria-label={`${plural(total, 'earlier message')} folded`}>
         <div className="ib-mfold-row">
           <button type="button" className="ib-mfold-b ib-mfold-step" data-fold-head="" data-fold-step="" onClick={() => stepRun(run, false)} aria-label={`Show ${plural(n, 'earlier message')}`}>
             <span>
               <Icon name="arrowUp" size={14} />
-              {earlierRunsLabel(rest, thread.messages) ?? `Show ${formatCount(n)} earlier`}
+              <span className="ib-mfold-n">{runs?.[0] ?? `Show ${formatCount(n)} earlier`}</span>{runs && <span className="ib-mfold-range">{runs[1]}</span>}
               {n < total && <span className="ib-mfold-when"> · {formatCount(total)} hidden</span>}
             </span>
           </button>
@@ -4947,6 +4946,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   filesOpen,
                   changed: fileCount > 0 ? changedCount(messageFiles) : 0,
                   live: liveMessage(message),
+                  face: reactApi.offered(message) ? (reactApi.plain() ? 'plain' : 'skills') : null,
                   acts,
                   copy: newestCopyHost,
                 }}
@@ -5128,7 +5128,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     onMoved={onChanged}
                   />
                 )}
-                {!phone && reactApi.offered(message) && <ReactFace messageId={message.id} plain={reactApi.plain()} />}
               </div>
               </ArmScope>
             </article>,

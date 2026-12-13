@@ -3502,11 +3502,16 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 /* The middle fold opens in steps (approval "inbox-thread-fold-steps"): its pill is the step, "Show all" quiet text beside it. */
 .ib-mfold-row { position: relative; display: flex; align-items: center; justify-content: center; gap: 4px; }
 .ib-mfold-row::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
-.pn-inbox .ib-mfold-steps .ib-mfold-step { width: auto; padding: 0 2px; }
+.pn-inbox .ib-mfold-steps .ib-mfold-step { width: auto; min-width: 0; padding: 0 2px; }
 .ib-mfold-steps .ib-mfold-step::before { content: none; }
-.ib-mfold-when { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* One line at any width: short of room, the date range gives way first, then "· N hidden"; the count and Show all stay whole. */
+.pn-inbox .ib-mfold-step > span { gap: 0; min-width: 0; white-space: nowrap; }
+.ib-mfold-n { flex-shrink: 0; margin-left: 6px; }
+.ib-mfold-range, .ib-mfold-when { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-mfold-range { flex-shrink: 1000000; }
+.ib-mfold-when { margin-left: 6px; color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .pn-inbox .ib-mfold-b:hover .ib-mfold-when { color: inherit; }
-.pn-inbox .ib-mfold-all { position: relative; height: 34px; padding: 0 10px; border-radius: 999px; background: var(--card); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
+.pn-inbox .ib-mfold-all { position: relative; flex-shrink: 0; white-space: nowrap; height: 34px; padding: 0 10px; border-radius: 999px; background: var(--card); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; }
 .pn-inbox .ib-mfold-all:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-mfold-all:focus-visible { outline-offset: -2px; }
 /* The messages a step brought in fade in where the fold was, once; nothing moves. "Show all" does not animate. */
@@ -13442,20 +13447,19 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 }
 
 /* Reactions on every agent message (approval "inbox-reactions-every-message", 2026-11-24; thread/ReactStrip.tsx,
-   thread/MessageReactHost.tsx). The face sits at the end of the text's first line and shows on hover only, by CSS
-   alone: hidden and taking no pointer at rest, so it never covers the text; shown, it blocks only its own box. */
-.ib-message > .ib-msg { position: relative; }
-/* Above the body's own `relative z-50` viewer wrapper, or the text takes the pointer off the face. */
-.ib-rface-slot { position: absolute; top: 0; right: -10px; z-index: 51; height: 1.6em; display: flex; align-items: center; pointer-events: none; }
-.pn-inbox .ib-rface { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border-radius: 999px; background: var(--card, var(--background)); color: var(--muted-foreground); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 85%, transparent), 0 1px 3px oklch(0 0 0 / 0.08); opacity: 0; transition: opacity 120ms ease-out; cursor: pointer; }
-.pn-inbox .ib-rface:hover { color: var(--foreground); }
+   thread/MessageReactHost.tsx). The face sits in the message head's buttons, between Reply and ⋯, the same size as
+   they are, and shows on hover only, by CSS alone: hidden and taking no pointer at rest; its place is kept on every
+   message head, face or not, so times and Reply line up and nothing moves when it shows. Opened, its strip drops
+   below the head, right edge on the face's, so Reply, the time and New stay uncovered. */
+/* Above the body's own `relative z-50` viewer wrapper, so the opened strip is not under the first line. */
+.ib-rface-slot { position: relative; z-index: 51; display: inline-flex; width: 26px; margin: 0 -5px 0 -3px; pointer-events: none; }
+.pn-inbox .ib-rface { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 6px; color: var(--muted-foreground); opacity: 0; transition: opacity 120ms ease-out; cursor: pointer; }
+.pn-inbox .ib-rface > svg { width: 16px; height: 16px; }
+.pn-inbox .ib-rface:hover { background: var(--muted); color: var(--foreground); }
 @media (hover: hover) {
   .pn-inbox .ib-message:hover .ib-rface, .pn-inbox .ib-message:has(:focus-visible) .ib-rface { opacity: 1; pointer-events: auto; }
 }
-.ib-rface-slot:has(.ib-rstrip) .ib-rface { opacity: 0 !important; }
-/* While a press selects text (thread/facePress.ts) the faces let the pointer through to the words under them. */
-.pn-inbox [data-react-pressing] .ib-rface, .pn-inbox [data-react-pressing] .ib-rstrip { pointer-events: none !important; }
-.pn-inbox .ib-rstrip { position: absolute; right: 0; top: 50%; translate: 0 -50%; display: flex; gap: 2px; padding: 3px; border-radius: 14px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow); pointer-events: auto; transform-origin: right center; animation: ib-rstrip-in 160ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+.pn-inbox .ib-rstrip { position: absolute; right: 0; top: calc(100% + 4px); display: flex; gap: 2px; padding: 3px; border-radius: 14px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow); pointer-events: auto; transform-origin: right top; animation: ib-rstrip-in 160ms cubic-bezier(0.23, 1, 0.32, 1) both; }
 @keyframes ib-rstrip-in { from { opacity: 0; transform: scale(0.9); } }
 .pn-inbox .ib-rstrip-c { position: relative; display: grid; place-items: center; width: 36px; height: 34px; padding: 0; border-radius: 10px; color: var(--muted-foreground); cursor: pointer; }
 .pn-inbox .ib-rstrip-c:hover, .pn-inbox .ib-rstrip-c:focus-visible { background: color-mix(in oklch, var(--muted) 85%, transparent); color: var(--foreground); outline: none; }

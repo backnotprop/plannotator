@@ -656,6 +656,12 @@ export interface ViewerProps {
    * absent: no wrapper is drawn and the DOM is exactly as without the prop.
    */
   belowTitle?: React.ReactNode;
+  /**
+   * Opt-in: the box both comment composers stay inside (a host's pane):
+   * `CommentPopover` `within`, placed and clamped by its edges rather than the
+   * window's. Absent → the window, as always.
+   */
+  commentWithin?: HTMLElement | null;
 }
 
 export interface ViewerHandle {
@@ -1124,6 +1130,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onVimHudKeyPanelChange,
   onHostDraft,
   belowTitle,
+  commentWithin,
 }, ref) => {
   // Annotation authoring is off when read-only, and when the host only wants
   // answers (`answerOnly`); question cards and checkboxes follow `readOnly`.
@@ -2738,6 +2745,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               draftKey={`plan:${commentDraftScope}:${hookCommentPopover.draftKey}`}
               onSubmit={hookCommentSubmit}
               onClose={hookCommentClose}
+              within={commentWithin}
               mentionSource={mentionSource}
               allowImages={allowImages}
               skillReferences
@@ -2769,6 +2777,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             }`}
             onSubmit={handleViewerCommentSubmit}
             onClose={handleViewerCommentClose}
+            within={commentWithin}
             mentionSource={mentionSource}
             allowImages={allowImages}
             skillReferences
