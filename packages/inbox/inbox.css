@@ -13436,20 +13436,18 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 
 /* Reactions on every agent message (approval "inbox-reactions-every-message", 2026-11-24; thread/ReactStrip.tsx,
    thread/MessageReactHost.tsx). The face sits in the message head's buttons, between Reply and ⋯, the same size as
-   they are, and shows on hover only, by CSS alone: hidden and taking no pointer at rest; its place is kept, so
-   nothing in the head moves when it shows. Nothing floats over the words or reaches the tick rail. */
+   they are, and shows on hover only, by CSS alone: hidden and taking no pointer at rest; its place is kept on every
+   message head, face or not, so times and Reply line up and nothing moves when it shows. Opened, its strip drops
+   below the head, right edge on the face's, so Reply, the time and New stay uncovered. */
 /* Above the body's own `relative z-50` viewer wrapper, so the opened strip is not under the first line. */
-.ib-rface-slot { position: relative; z-index: 51; display: inline-flex; margin: 0 -5px 0 -3px; pointer-events: none; }
+.ib-rface-slot { position: relative; z-index: 51; display: inline-flex; width: 26px; margin: 0 -5px 0 -3px; pointer-events: none; }
 .pn-inbox .ib-rface { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 6px; color: var(--muted-foreground); opacity: 0; transition: opacity 120ms ease-out; cursor: pointer; }
 .pn-inbox .ib-rface > svg { width: 16px; height: 16px; }
 .pn-inbox .ib-rface:hover { background: var(--muted); color: var(--foreground); }
 @media (hover: hover) {
   .pn-inbox .ib-message:hover .ib-rface, .pn-inbox .ib-message:has(:focus-visible) .ib-rface { opacity: 1; pointer-events: auto; }
 }
-.ib-rface-slot:has(.ib-rstrip) .ib-rface { opacity: 0 !important; }
-/* While a press selects text (thread/facePress.ts) the faces let the pointer through to the words under them. */
-.pn-inbox [data-react-pressing] .ib-rface, .pn-inbox [data-react-pressing] .ib-rstrip { pointer-events: none !important; }
-.pn-inbox .ib-rstrip { position: absolute; right: 0; top: 50%; translate: 0 -50%; display: flex; gap: 2px; padding: 3px; border-radius: 14px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow); pointer-events: auto; transform-origin: right center; animation: ib-rstrip-in 160ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+.pn-inbox .ib-rstrip { position: absolute; right: 0; top: calc(100% + 4px); display: flex; gap: 2px; padding: 3px; border-radius: 14px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow); pointer-events: auto; transform-origin: right top; animation: ib-rstrip-in 160ms cubic-bezier(0.23, 1, 0.32, 1) both; }
 @keyframes ib-rstrip-in { from { opacity: 0; transform: scale(0.9); } }
 .pn-inbox .ib-rstrip-c { position: relative; display: grid; place-items: center; width: 36px; height: 34px; padding: 0; border-radius: 10px; color: var(--muted-foreground); cursor: pointer; }
 .pn-inbox .ib-rstrip-c:hover, .pn-inbox .ib-rstrip-c:focus-visible { background: color-mix(in oklch, var(--muted) 85%, transparent); color: var(--foreground); outline: none; }

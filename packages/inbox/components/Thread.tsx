@@ -4945,7 +4945,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   filesOpen,
                   changed: fileCount > 0 ? changedCount(messageFiles) : 0,
                   live: liveMessage(message),
-                  face: !phone && reactApi.offered(message) ? (reactApi.plain() ? 'plain' : 'skills') : null,
+                  face: reactApi.offered(message) ? (reactApi.plain() ? 'plain' : 'skills') : null,
                   acts,
                   copy: newestCopyHost,
                 }}

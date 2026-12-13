@@ -39,7 +39,7 @@ export type MessageHeadData = {
   filesOpen: boolean;
   changed: number;
   live: boolean;
-  /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none. */
+  /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none (off a phone its place is still kept). */
   face: 'plain' | 'skills' | null;
   acts: MessageActsRef;
   copy: { readonly current: CopyMenuHost };
@@ -166,7 +166,7 @@ export function drawMessageHead(d: MessageHeadData) {
                 </button>
               </Tip>
             )}
-            {d.face && <ReactFace messageId={message.id} plain={d.face === 'plain'} />}
+            {!d.phone && <ReactFace messageId={message.id} face={d.face} />}
             {more}
           </span>
         </div>

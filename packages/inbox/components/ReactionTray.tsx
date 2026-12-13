@@ -549,8 +549,8 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
             </Menu.Trigger>
           )}
           <Menu.Portal container={portal ?? undefined}>
-            {/* A message's face: the tray opens in the face's place, centered on the text's first line, over the text and never over the head row's time, Reply or ⋯. */}
-            <Menu.Positioner className="ib-react-pos" anchor={at} side={anchor ? 'bottom' : 'top'} align={anchor ? 'end' : 'start'} sideOffset={anchor ? ({ anchor: a, positioner: p }) => 6 - (a.height + p.height) / 2 : 10} alignOffset={-6} collisionPadding={12}>
+            {/* A message's face: the tray opens below the head, as its strip does, never over the head row's time, Reply or ⋯. */}
+            <Menu.Positioner className="ib-react-pos" anchor={at} side={anchor ? 'bottom' : 'top'} align={anchor ? 'end' : 'start'} sideOffset={anchor ? 4 : 10} alignOffset={-6} collisionPadding={12}>
               <Menu.Popup
                 ref={popRef}
                 className="ib-react-pop"
