@@ -15,6 +15,9 @@ import { inboxSectionWaitsOnPerson, inboxRowArchived, isInboxNote, type InboxLis
  */
 export const SHIP_IT_REMIND_MS = 5 * 60_000;
 
+/** Simple list's folded pile of threads shipping and waiting on nobody, between Snoozed and Done (the window's listView.ts). */
+export const INBOX_SHIPPING_BAND = { id: "shipping", label: "Shipping" } as const;
+
 /** The `ship_note.ship` of a thread's Ship it notes (never a pull request ship's id). */
 export const shipItNoteOf = (threadId: string): string => `ship-it:${threadId}`;
 

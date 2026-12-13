@@ -21,10 +21,10 @@
  */
 import { useMemo, useSyncExternalStore } from 'react';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
-import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
-import { shipItOn } from '@plannotator/core/inbox-ship-it';
-import { INBOX_DONE_BAND, inboxDoneOrder, inboxRowArchived } from '@plannotator/core/inbox-types';
+import { INBOX_SHIPPING_BAND, shipItOn } from '@plannotator/core/inbox-ship-it';
+import { INBOX_DONE_BAND, inboxRowArchived } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
+import { foldedBand } from './held';
 import { countListViewSwitched } from './listUsage';
 
 export type ListView = 'grouped' | 'list' | 'agents';
@@ -134,7 +134,7 @@ export function flatRows(sections: readonly InboxListSection[], places: ListPlac
   const keys = new Map<string, { key: string; group: InboxListGroupId }>();
   const rows: Array<FlatRow & { key: string }> = [];
   for (const section of sections) {
-    if (section.id === INBOX_SNOOZED_BAND.id || section.id === INBOX_DONE_BAND.id) continue;
+    if (foldedBand(section.id)) continue;
     for (const row of section.threads) {
       const old = places?.keys.get(row.thread_id);
       const holds = old !== undefined && old.group === section.id && (!sorted || row.thread_id === sort.keep);
@@ -151,19 +151,19 @@ const shippingQuiet = (section: InboxListSection, row: InboxListRow) => section.
 
 /**
  * List has no Quiet to put a thread set to Ship it in (core inbox-ship-it.ts): while it ships and waits on nobody, it
- * is drawn in the folded Done band, its lowest pile, and says "Shipping". Asking, stuck or shipped, it is placed as
- * any row. Pure.
+ * is drawn in the folded Shipping band between Snoozed and Done, newest first, there only while it holds a row.
+ * Asking, stuck or shipped, it is placed as any row. Pure.
  */
-export function shippingInDone(sections: readonly InboxListSection[]): readonly InboxListSection[] {
+export function shippingPile(sections: readonly InboxListSection[]): readonly InboxListSection[] {
   const shipping = sections.flatMap((section) => section.threads.filter((row) => shippingQuiet(section, row)));
   if (shipping.length === 0) return sections;
   const out = sections.map((section) => (section.id === 'quiet' ? { ...section, threads: section.threads.filter((row) => !shippingQuiet(section, row)) } : section));
-  const done = out.find((section) => section.id === INBOX_DONE_BAND.id);
-  const threads = [...(done?.threads ?? []), ...shipping].sort(inboxDoneOrder);
-  return done ? out.map((section) => (section === done ? { ...done, threads } : section)) : [...out, { ...INBOX_DONE_BAND, threads }];
+  const at = out.findIndex((section) => section.id === INBOX_DONE_BAND.id);
+  const pile = { ...INBOX_SHIPPING_BAND, threads: shipping.sort((l, r) => r.last_at.localeCompare(l.last_at) || l.thread_id.localeCompare(r.thread_id)) };
+  return at < 0 ? [...out, pile] : [...out.slice(0, at), pile, ...out.slice(at)];
 }
 
-/** The sections List draws: `shippingInDone` while it shows, the sections as they are otherwise. */
+/** The sections List draws: `shippingPile` while it shows, the sections as they are otherwise. */
 export function useListSections(sections: readonly InboxListSection[], asList: boolean): readonly InboxListSection[] {
-  return useMemo(() => (asList ? shippingInDone(sections) : sections), [sections, asList]);
+  return useMemo(() => (asList ? shippingPile(sections) : sections), [sections, asList]);
 }

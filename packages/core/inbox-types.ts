@@ -2775,7 +2775,7 @@ export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
  * them: the window draws them from the row. The window's Archived group under them all (approval
  * "inbox-archived-group") reads its own rows, never the list's.
  */
-export type InboxListGroupId = InboxSectionId | "snoozed" | "done" | "priority" | "archived";
+export type InboxListGroupId = InboxSectionId | "snoozed" | "shipping" | "done" | "priority" | "archived";
 
 /**
  * A list of groups that names every section: one that misses a section (a new id) is a type error naming it, so no
