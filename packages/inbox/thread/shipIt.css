@@ -17,8 +17,7 @@ button.ib-shipit:hover { background: var(--muted); }
 .ib-shipit-failed { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive, var(--foreground)); white-space: nowrap; }
 .ib-shipit[data-failed] { margin-left: 8px; }
 
-/* A phone's Ship it (thread/ShipItPill.tsx): Reply, Looks good and Ship it as one set on one line. */
-.pn-inbox .ib-footbtns:has(> .ib-shippill) { flex-wrap: nowrap; }
+/* A phone's Ship it (thread/ShipItPill.tsx): Reply, Looks good and Ship it as one set. */
 .ib-shippill svg.ib-ic { width: 16px; height: 16px; stroke-width: 1.7px; flex: none; }
 .ib-shippill[data-ship-it="on"] .ib-shp-g { color: var(--ib-sea-600); }
 .pn-inbox .ib-btn.ib-shippill[data-ship-it="stuck"] { color: var(--ib-sand-ink, var(--foreground)); }
@@ -30,6 +29,6 @@ button.ib-shipit:hover { background: var(--muted); }
   .pn-inbox .ib-footbtns:has(> .ib-shippill) > .ib-btn { padding-left: 11px; padding-right: 11px; gap: 6px; }
 }
 /* A failed press: its reason on its own line just above the buttons. */
-.pn-inbox .ib-footbtns:has(> .ib-shipit-failed) { flex-wrap: wrap; }
 .pn-inbox .ib-footbtns > .ib-shipit-failed { order: -1; flex-basis: 100%; margin-left: 0; white-space: normal; }
 .ib-shippill-note { margin: 2px 12px 8px; font-size: var(--ib-fs-15, 15px); line-height: 1.45; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.ib-shippill-list .ib-sheet-row { width: 100%; text-align: left; color: inherit; }

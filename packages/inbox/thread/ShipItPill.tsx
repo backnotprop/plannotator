@@ -45,7 +45,7 @@ export function ShipItPill({ thread }: { thread: ShipItThread }) {
       </button>
       <BottomSheet open={open && on} onClose={() => setOpen(false)} title={stuck ? 'Stuck' : 'Shipping'} host={host} attrs={{ 'data-ship-it-sheet': '' }}>
         <p className="ib-shippill-note">{stuck ? stuck.text : `${SHIP_IT_REMIND}.`}</p>
-        <div className="ib-sheet-list">
+        <div className="ib-sheet-list ib-shippill-list">
           <button
             type="button"
             className="ib-sheet-row"
