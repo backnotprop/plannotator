@@ -12,6 +12,7 @@ import { inboxHostName, type InboxSuperEventMeta } from '@plannotator/core/inbox
 import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { recordApp, SuperMark, todayStart } from './rowLook';
+import { FocusMarks } from './FocusApps';
 import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
 import { pollSuperThread, useSuperCounts, useSuperRecord, useSuperThreads } from './superStore';
@@ -58,6 +59,7 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
       <span className="sp-top-mk" aria-hidden="true">
         <SuperMark source={meta.source} icon={icon} {...app} size={15} />
       </span>
+      <FocusMarks apps={record?.apps ?? []} />
       <b dir="auto">{name}</b>
       <span className="sp-top-d">
         · {how && `${how} · `}

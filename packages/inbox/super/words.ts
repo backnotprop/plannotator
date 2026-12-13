@@ -98,6 +98,8 @@ export const SUPER_WORDS = {
   addRepo: 'Add a repo',
   repoPlaceholder: 'owner/repo',
   removeRepo: (repo: string) => `Remove ${repo}`,
+  focusedOn: 'Focused on',
+  addApp: 'Add an app',
   reasonReviewWhat: 'PRs waiting on your review',
   reasonMentionWhat: 'Where someone mentions you',
   reasonAssignWhat: 'PRs and issues',
