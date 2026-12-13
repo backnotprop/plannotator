@@ -16,7 +16,7 @@ openai    gpt-5.5                   272K     128K     yes       yes
 anthropic claude-opus-4-1           200K     32K      yes       yes
 `;
 
-// Oh My Pi 19.5.1's help (pi-utils cli.ts: `--<flag>=<value>`, padded) and `omp models --json` with every provider,
+// Oh My Pi 19.5.1's help (pi-utils cli.ts: `--<flag>=<value>`, padded) and `omp models --json` with every signed-in provider,
 // each row with all of models-cli.ts `toModelJson`'s fields (built from its source; no real omp run): a model without
 // thinking has `thinking: null`, and an embedding model is listed with `kind: "embedding"` only on `--kind`.
 const OMP_HELP = `FLAGS

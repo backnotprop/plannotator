@@ -60,6 +60,8 @@ const EXTENSION = "@plannotator/pi-extension";
 export const OMP_NOT_INSTALLED = `Plannotator's Pi extension isn't installed for it. Run \`${INBOX_OMP_EXTENSION_INSTALL}\` on this computer, then try again`;
 /** How much of `omp models --json` is kept (UTF-16 code units), as OpenCode's list (`OPENCODE_LIST_OUTPUT_CAP`). */
 export const OMP_MODELS_OUTPUT_CAP = 16 * 1024 * 1024;
+/** How long `omp models --json` may take, as OpenCode's list read (`OPENCODE_LIST_RUN_MS`): a timeout is no lists, asked again later. */
+export const OMP_MODELS_RUN_MS = 30_000;
 /** The stopped line after an Inbox restart. */
 export const OMP_STOPPED_NOTE = piStoppedNote(OMP_NAME);
 
@@ -226,11 +228,9 @@ export const OMP_FLAVOR: PiLaunchFlavor = {
     return [...new Set([env("TMPDIR"), tmpdir(), "/tmp"].filter((t): t is string => !!t).map((temp) => ompSessionDirIn(root, cwd, home, temp)))];
   },
   choices: true,
-  thinkingHelp: /--thinking=<value>/,
-  // Every provider's models, each with all of `toModelJson`'s fields: a big catalog is past the 64 Ki default.
-  modelsArgs: ["models", "--json"],
-  modelsOutputCap: OMP_MODELS_OUTPUT_CAP,
-  parseChoices: parseOmpChoices,
+  // The models of every provider the person is signed in to, each with all of `toModelJson`'s fields: a big catalog is
+  // past the 64 Ki default. A cold cache loads extensions and asks providers, so it gets more time than a help read.
+  lists: { help: /--thinking=<value>/, models: ["models", "--json"], runMs: OMP_MODELS_RUN_MS, outputCap: OMP_MODELS_OUTPUT_CAP, parse: parseOmpChoices },
   launchArgs: ompLaunchArgs,
   approval: ompApprovalAnswer,
   cards: (context, respond, steer) => createOmpApprovalCards({ ...context, agent: OMP, name: OMP_NAME, respond, steer }),

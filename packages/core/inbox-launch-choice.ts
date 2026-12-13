@@ -95,12 +95,11 @@ export function parsePiChoices(help: string, listModels: string | null): Omit<In
 }
 
 /** Oh My Pi 19.5's thinking levels, for when its help can't be read. */
-export const OMP_CHOICES_FALLBACK = { models: [] as string[], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"], effort_word: "Thinking" } as const;
+export const OMP_CHOICES_FALLBACK = { efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"], effort_word: "Thinking" } as const;
 
 /**
  * Oh My Pi's lists: its help's `--thinking=<value>` levels, and `omp models --json` (it has no `--list-models`; models-cli.ts
- * `toModelJson`): a `models` array of `{ provider, id, selector, thinking }`, each model as its `selector` (else
- * provider/id). A model's `thinking` is its own efforts, null without thinking; its levels (`model_efforts`) are the
+ * `toModelJson`): a `models` array of `{ provider, id, selector, thinking }`, each model as its `selector`. A model's `thinking` is its own efforts, null without thinking; its levels (`model_efforts`) are the
  * help's in the help's order: `off` and `auto` (every model takes them, cli-levels.ts `CLI_THINKING_LEVELS`) and its
  * own efforts, none when it has no thinking.
  */
@@ -117,9 +116,8 @@ export function parseOmpChoices(help: string, modelsJson: string | null): Omit<I
   }
   const models: string[] = [];
   const modelEfforts: Record<string, string[]> = {};
-  for (const entry of Array.isArray(entries) ? (entries as { provider?: unknown; id?: unknown; selector?: unknown; thinking?: unknown }[]) : []) {
-    if (typeof entry?.provider !== "string" || typeof entry.id !== "string") continue;
-    const value = inboxLaunchTokenOk(entry.selector) ? entry.selector : `${entry.provider}/${entry.id}`;
+  for (const entry of Array.isArray(entries) ? (entries as { selector?: unknown; thinking?: unknown }[]) : []) {
+    const value = entry?.selector;
     if (!inboxLaunchTokenOk(value) || models.includes(value)) continue;
     models.push(value);
     const own = Array.isArray(entry.thinking) ? entry.thinking : [];

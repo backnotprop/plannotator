@@ -97,13 +97,15 @@ if (args[0] === "--version") {
 
 // Oh My Pi's lists for the model and thinking menus, answered at once (no session): its help's `--thinking=<value>`
 // line, as Oh My Pi 19.5.1 prints it (pi-utils cli.ts), and `omp models --json` (models-cli.ts `toModelJson`, fewer
-// fields). Config `helpNoThinking` leaves the line out; `models: null` makes the list fail.
+// fields). Config `helpNoThinking` leaves the line out; `models: null` makes the list fail; `modelsMs` delays it.
 if (OMP && args[0] === "--help") {
   const thinking = config().helpNoThinking ? "" : "      --thinking=<value>      Set thinking level: off, minimal, low, medium, high, xhigh, max, auto\n";
   process.stdout.write(`FLAGS\n      --tools=<value>         Comma-separated built-in or extension tool names to enable\n${thinking}      --service-tier=<value>  OpenAI service tier for this session (none omits service_tier)\n`);
   process.exit(0);
 }
 if (OMP && args[0] === "models" && args.includes("--json")) {
+  // Config `modelsMs`: a slow list (a cold cache loading extensions and asking providers).
+  if (config().modelsMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config().modelsMs);
   const models = config().models === undefined
     ? [
         { provider: "openai-codex", id: "gpt-5.5", selector: "openai-codex/gpt-5.5", thinking: ["low", "medium", "high", "xhigh"] },

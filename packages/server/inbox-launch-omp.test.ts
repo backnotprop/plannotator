@@ -74,7 +74,7 @@ function testBridge(dataDir: string) {
   };
 }
 
-function setup(config: Parameters<typeof installFakeOmp>[0]["config"] = { noConnect: true }, options: { folderIsHome?: boolean } = {}) {
+function setup(config: Parameters<typeof installFakeOmp>[0]["config"] = { noConnect: true }, options: { folderIsHome?: boolean; listsRunMs?: number } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-omp-")));
   const home = join(root, "home");
   const bin = join(root, "bin");
@@ -103,7 +103,7 @@ function setup(config: Parameters<typeof installFakeOmp>[0]["config"] = { noConn
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "harbor", root: folder });
   const roots = new Map<string, InboxMessage>();
-  const host = createOhMyPiLaunchHost(ctx);
+  const host = createOhMyPiLaunchHost(ctx, { listsRunMs: options.listsRunMs });
   const perms = host.permissions({
     store,
     launchDir: ctx.launchDir,
@@ -120,10 +120,10 @@ function setup(config: Parameters<typeof installFakeOmp>[0]["config"] = { noConn
     rmSync(root, { recursive: true, force: true });
   });
   let n = 0;
-  /** `full`: the launch recorded with full permissions. */
-  const started = async (full = false) => {
+  /** `full`: the launch recorded with full permissions; `choice`: the model and thinking picked in New message. */
+  const started = async (full = false, choice: Pick<InboxLaunchRecord, "model" | "effort"> = {}) => {
     n += 1;
-    const launch: InboxLaunchRecord = { id: `lch_01J0000000000000000000000${n}`, agent: "oh-my-pi", session_ref: null, folder, scratch: false, started_at: new Date().toISOString(), ...(full ? { full_permissions: true as const } : {}) };
+    const launch: InboxLaunchRecord = { id: `lch_01J0000000000000000000000${n}`, agent: "oh-my-pi", session_ref: null, folder, scratch: false, started_at: new Date().toISOString(), ...choice, ...(full ? { full_permissions: true as const } : {}) };
     mkdirSync(ctx.launchDir(launch.id), { recursive: true });
     const message = store.startPersonThread({ project_id: project.id, body: "Tidy the readme.", to: { host: "oh-my-pi", session: `launch:${launch.id}` }, idempotency_key: `send-${n}`, thread_name: n === 1 ? "Tidy the readme" : `Tidy the readme ${n}`, launch }).message;
     roots.set(launch.id, message);
@@ -154,8 +154,8 @@ function setup(config: Parameters<typeof installFakeOmp>[0]["config"] = { noConn
     return again.permissions({ store, launchDir: ctx.launchDir, rootOf: (id) => roots.get(id) ?? null, roots: () => [...roots.values()], displayFolder: (path) => path, host: { stateOf: () => null, readAt: () => 0 }, onChange: () => {} });
   };
   /** A session Oh My Pi saved (its first turn answered), then stopped. */
-  const saved = async () => {
-    const made = await started();
+  const saved = async (choice: Pick<InboxLaunchRecord, "model" | "effort"> = {}) => {
+    const made = await started(false, choice);
     await until("the session file", () => fake.sessionFiles().length >= 1 && fake.sessionFiles().some((file) => file.endsWith(`_${made.session}.jsonl`)));
     await host.stop(made.session);
     fake.configure({ turnOnStart: false });
@@ -342,7 +342,7 @@ describe("Oh My Pi's launch host, against the fake omp", () => {
   });
 
   test("a catalog past the 64 Ki default output cap: every model is still listed", async () => {
-    // Every provider's models with all of `toModelJson`'s fields, as `omp models --json` lists them.
+    // Many signed-in providers' models with all of `toModelJson`'s fields, as `omp models --json` lists them.
     const models = Array.from({ length: 600 }, (_, i) => ({
       provider: `provider-${i % 12}`,
       kind: "chat",
@@ -366,13 +366,22 @@ describe("Oh My Pi's launch host, against the fake omp", () => {
     expect(lists!.models.at(-1)).toBe("provider-11/model-599");
   });
 
-  test("a model and thinking level picked in New message go on argv as --model and --thinking", async () => {
-    const { fake, host, folder, env, overlay } = setup();
-    const launch: InboxLaunchRecord = { id: "lch_01J00000000000000000000099", agent: "oh-my-pi", session_ref: null, folder, scratch: false, started_at: new Date().toISOString(), model: "openai-codex/gpt-5.5", effort: "high" };
-    const result = await host.start(launch, { name: "Tidy the readme", login: env });
-    if (!result.ok) throw new Error(result.text);
-    const [call] = fake.starts();
-    expect(call!.argv).toEqual(["--mode", "rpc", "--allow-home", "--model", "openai-codex/gpt-5.5", "--thinking", "high", ...overlay(launch)]);
+  test("a reply resumes on the launch's model and thinking level: --model and --thinking after --resume", async () => {
+    const { fake, host, saved, overlay } = setup({ noConnect: true, turnOnStart: true, turnError: "401 expired" });
+    const { launch, session } = await saved({ model: "openai-codex/gpt-5.5", effort: "high" });
+    const resumed = await host.resume(launch);
+    expect(resumed.failure).toBeNull();
+    expect(fake.starts().at(-1)!.argv).toEqual(["--mode", "rpc", "--allow-home", "--resume", session, "--model", "openai-codex/gpt-5.5", "--thinking", "high", ...overlay(launch)]);
+  }, 15_000);
+
+  test("a models list slower than its limit is no lists, read again later, never a menu with Default only", async () => {
+    const { fake, host, home } = setup({ noConnect: true, modelsMs: 2_000 }, { listsRunMs: 300 });
+    expect((await host.available()).ok).toBe(true);
+    expect(await host.choices!()).toBeNull();
+    // Both reads run in the home folder, never where the Inbox runs.
+    const reads = fake.calls().filter((call) => call.argv[0] === "--help" || call.argv[0] === "models");
+    expect(reads.map((call) => call.argv[0])).toEqual(["--help", "models"]);
+    expect(reads.every((call) => call.cwd === home)).toBe(true);
   });
 
   test("Stop before Oh My Pi ever answered: it saved no session file, so a reply says there is nothing to continue and starts nothing", async () => {

@@ -96,6 +96,8 @@ export interface FakePiConfig {
   helpNoThinking?: boolean;
   /** Oh My Pi only: what `omp models --json` lists (default: one model with thinking, one without); null: it exits 1. */
   models?: ({ provider: string; id: string; selector: string; thinking: string[] | null } & Record<string, unknown>)[] | null;
+  /** Oh My Pi only: `omp models --json` answers after this many ms. */
+  modelsMs?: number;
 }
 
 export interface FakePiCall {
