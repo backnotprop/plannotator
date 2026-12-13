@@ -12,7 +12,7 @@
  *   note (`SHIP_IT_REMINDER`) to the shipping session, as a reply wakes it. None while the one before waits
  *   undelivered: when it has waited that long and the session has ended for good, the thread is stuck ("The agent's
  *   session ended."), so the person hears of it instead of reminders going nowhere. No agent to remind at all (no
- *   host, a failed launch): stuck at once. None while stuck. Archived by hand, it ships on: only Stop ends it.
+ *   host, a failed launch): stuck at once. None while stuck or while the session's question waits on the person. Archived by hand, it ships on: only Stop ends it.
  *
  * Everything lives in the store (the root's `ship_it`, the notes), so a restart loses nothing: the clock reads the
  * times there on its next tick.
@@ -30,7 +30,7 @@ const TICK_MS = 30_000;
 export const SHIP_IT_ENDED_TEXT = "The agent's session ended.";
 export const SHIP_IT_NO_AGENT_TEXT = "No agent is attached to this thread.";
 
-type Store = Pick<InboxStore, "message" | "threadMessageIds" | "sendReply" | "sendMessage" | "setShipIt" | "tellShip" | "resolveThread" | "isThreadMember" | "listRows">;
+type Store = Pick<InboxStore, "message" | "threadMessageIds" | "questionsOf" | "sendReply" | "sendMessage" | "setShipIt" | "tellShip" | "resolveThread" | "isThreadMember" | "listRows">;
 
 export interface InboxShipItDeps {
   store: Store;
@@ -59,6 +59,14 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
   };
   // The threads shipping now; filled from the store at start, so a restart picks up where it was.
   const shipping = new Set<string>();
+  /** The session waits on the person: its question or action is open and they have written nothing since. */
+  const asking = (all: readonly InboxMessage[], session: string | null): boolean => {
+    for (const m of [...all].reverse()) {
+      if (m.author.kind === "person" && !isInboxNote(m)) return false;
+      if (session && m.author.kind === "agent" && m.author.session === session && store.questionsOf(m.id).some((q) => q.state === "open" || q.state === "picked")) return true;
+    }
+    return false;
+  };
 
   const press = (threadId: string, idempotencyKey: string): InboxShipIt => {
     const root = rootOf(threadId);
@@ -91,9 +99,12 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
   /**
    * The agent's `thread_pulls` `ship` in a Ship it thread: its answer, or null when the thread ships nothing here. Only
    * a session in the thread changes it. Stuck, its words are its question in the thread, so the thread comes back to
-   * the person as any that asks them: its group, bold, notified.
+   * the person as any that asks them: its group, bold, notified; once, while that question is open. `elsewhere`: a
+   * thread that ships nothing here (no PR Ship either) reports for the thread this session ships, so a report made from
+   * a thread it started by mistake still lands.
    */
-  const report = (threadId: string, kind: "step" | "stuck" | "merged", text: string, session: string | null): string | null => {
+  const report = (named: string, kind: "step" | "stuck" | "merged", text: string, session: string | null, elsewhere = false): string | null => {
+    const threadId = elsewhere && session && !shipItOn(store.message(named)?.ship_it) ? ([...shipping].reverse().find((id) => store.isThreadMember(id, session)) ?? named) : named;
     const root = store.message(threadId);
     const shipIt = root?.ship_it;
     if (!shipItOn(shipIt)) return null;
@@ -109,7 +120,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
       const all = messages(threadId);
       const said = [...all].reverse().find((m) => m.author.kind === "agent" && m.author.session === session)?.author;
       const author = said?.kind === "agent" ? said : { kind: "agent" as const, host: shipIt.agent.host, session, name: null };
-      store.sendMessage({ project_id: root!.project_id, author, body: `:::question\n${text.trim() || "I'm stuck."}\n:::`, reply_to: all.at(-1)?.id ?? threadId });
+      if (!asking(all, session)) store.sendMessage({ project_id: root!.project_id, author, body: `:::question\n${text.trim() || "I'm stuck."}\n:::`, reply_to: all.at(-1)?.id ?? threadId });
       store.setShipIt(threadId, { ...shipIt, stuck: { at, text } });
       return shipItAnswers.stuck;
     }
@@ -134,6 +145,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
         if (!(shipIt.agent.host ?? store.message(shipIt.instruction_id)?.to?.host) || shipLaunchFailed(deps.agents, ship)) store.setShipIt(threadId, { ...shipIt, stuck: { at: new Date(at).toISOString(), text: SHIP_IT_NO_AGENT_TEXT } });
         continue;
       }
+      if (asking(all, who.session)) continue;
       const note = shipItNoteOf(threadId);
       const newest = [...all].reverse();
       const last = newest.find((m) => m.ship_note?.ship === note && m.ship_note.kind === "remind");

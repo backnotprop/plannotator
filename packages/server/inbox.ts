@@ -2231,7 +2231,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Ship: the shipping agent's `thread_pulls` `ship` (inbox-ship-watch.ts), only while Code review is on.
     shipStep: (threadId, step, session) => (codeReviewOn() ? shipWatch.step(threadId, step, session) : null),
     // Ship it on a thread (inbox-ship-it.ts), behind no switch: `merged` archives it, `stuck` gives it to the person.
-    shipItReport: (threadId, kind, text, session) => shipIt.report(threadId, kind, text, session),
+    shipItReport: (...args) => shipIt.report(...args),
     // The attach hint's `#12`: the project's cached origin, and a PR the Pull requests list, a hover card or a lookup
     // already read. Never a git or forge call on the send's path: a number not known yet is looked up after it.
     knownPulls: (projectId) => {

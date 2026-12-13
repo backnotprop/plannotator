@@ -13,6 +13,7 @@ import type { InboxMessage, InboxShipIt } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
 const { ShipItFoot } = (hasDom ? await import('./ShipItFoot') : {}) as typeof import('./ShipItFoot');
+const { ArchivedFoot } = (hasDom ? await import('../parts/ArchivedFoot') : {}) as typeof import('../parts/ArchivedFoot');
 
 const THREAD = 'msg_harbor';
 const AGENT = { kind: 'agent' as const, host: 'claude-code', session: 'ses_harbor', name: 'Claude Code' };
@@ -53,7 +54,9 @@ function draw(shipIt: InboxShipIt | null | undefined, after: InboxMessage[] = []
     document.body.appendChild(host);
     root = createRoot(host);
   }
-  act(() => root!.render(<ShipItFoot thread={thread} />));
+  // Archived, it sits at the end of the archived foot, as Thread.tsx draws it.
+  const foot = <ShipItFoot thread={thread} />;
+  act(() => root!.render(resolved ? <ArchivedFoot movedTo={null} shipIt={shipIt} asker="Claude Code" onUnarchive={() => {}} end={foot} /> : foot));
   return host;
 }
 const state = () => host!.querySelector('[data-ship-it]')?.getAttribute('data-ship-it') ?? null;
@@ -89,10 +92,13 @@ test.skipIf(!hasDom)('Ship it → Shipping · Stop at once → Stuck → shippin
   expect(el.querySelector('.ib-shipit-stop')).toBeNull();
 });
 
-test.skipIf(!hasDom)('archived by hand while it ships: the foot still says Shipping, with Stop', () => {
+test.skipIf(!hasDom)('archived by hand while it ships: the foot says Shipping with Stop, not that the next message starts a new thread', () => {
   draw(ON, [], '2026-12-13T09:30:00.000Z');
   expect(state()).toBe('on');
   expect(host!.querySelector('.ib-shipit-stop')).not.toBeNull();
+  expect(host!.textContent).not.toContain('starts a new thread');
+  draw({ ...ON, shipped: { at: '2026-12-13T10:00:00.000Z', text: 'Merged harbor#12' } }, [], '2026-12-13T10:00:00.000Z');
+  expect(host!.textContent).toContain('The next message from Claude Code starts a new thread.');
 });
 
 test.skipIf(!hasDom)('a failed press flips back and says why, where a sighted person sees it', async () => {

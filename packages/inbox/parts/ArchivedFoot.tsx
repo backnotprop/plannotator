@@ -1,9 +1,13 @@
 /** An archived thread's foot: what became of it, and Unarchive. */
-import type { InboxMovedTo } from '@plannotator/core/inbox-types';
+import { shipItOn } from '@plannotator/core/inbox-ship-it';
+import type { InboxMovedTo, InboxShipIt } from '@plannotator/core/inbox-types';
 import type { ReactNode } from 'react';
 
-/** `end`: what sits at the foot's right end (Ship it's "Shipped · time", thread/ShipItFoot.tsx). */
-export function ArchivedFoot({ movedTo, asker, onUnarchive, end }: { movedTo: InboxMovedTo | null | undefined; asker: string; onUnarchive: () => void; end?: ReactNode }) {
+/**
+ * `end`: what sits at the foot's right end (Ship it's mark, thread/ShipItFoot.tsx). Still shipping, the thread stays its
+ * agent's: its next message lands here (store `archivedShipping`), so the foot says no more than Archived.
+ */
+export function ArchivedFoot({ movedTo, shipIt, asker, onUnarchive, end }: { movedTo: InboxMovedTo | null | undefined; shipIt?: InboxShipIt | null; asker: string; onUnarchive: () => void; end?: ReactNode }) {
   return (
     <div className="ib-acts">
       {/* An agent moved this thread's questions to another thread and archived it (resolve_message's moved_to). */}
@@ -20,6 +24,8 @@ export function ArchivedFoot({ movedTo, asker, onUnarchive, end }: { movedTo: In
           )}
           .
         </span>
+      ) : shipItOn(shipIt) ? (
+        <span className="ib-st">Archived.</span>
       ) : (
         <span className="ib-st">Archived. The next message from {asker} starts a new thread.</span>
       )}

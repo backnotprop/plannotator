@@ -40,7 +40,7 @@ function world() {
   };
   let handler: ((input: Record<string, unknown>) => Promise<{ content: { text: string }[] }>) | null = null;
   registerInboxThreadPullsTool({ registerTool: (_n: string, _c: unknown, run: typeof handler) => (handler = run) } as unknown as McpServer, { store, shipItReport: control.report });
-  const ship = async (kind: string, text: string, session: string | null = "ses_harbor") => (await handler!({ thread_id: thread, ship: { kind, text }, ...(session ? { agent_session: session } : {}) })).content[0]!.text;
+  const ship = async (kind: string, text: string, session: string | null = "ses_harbor", threadId = thread) => (await handler!({ thread_id: threadId, ship: { kind, text }, ...(session ? { agent_session: session } : {}) })).content[0]!.text;
   return { dir, store, project, control, thread, all, reminders, row, deliver, later, ship, live, now: () => now };
 }
 
@@ -120,6 +120,45 @@ describe("Ship it on a thread", () => {
     expect(w.row().section).toBe("quiet");
     w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: ":::question\nMerge to main or to release?\n:::", reply_to: w.all().at(-1)!.id });
     expect(w.row()).toMatchObject({ section: "waiting", unread: true });
+  });
+
+  test("while the shipping agent's own question waits on the person, no reminders; they resume once the person writes", () => {
+    const w = world();
+    w.control.press(w.thread, "press-1");
+    w.deliver(w.all().at(-1)!.id);
+    const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: ":::question\nMerge to main or to release?\n:::", reply_to: w.all().at(-1)!.id }).message;
+    w.later(3 * SHIP_IT_REMIND_MS);
+    expect(w.reminders()).toHaveLength(0);
+    w.store.sendReply(asked.id, { words: "Give me a minute.", questions: [], idempotency_key: "r-1" });
+    w.later(SHIP_IT_REMIND_MS + MIN);
+    expect(w.reminders()).toHaveLength(1);
+  });
+
+  test("stuck again while its question is open writes no second question; the thread stays stuck", async () => {
+    const w = world();
+    w.control.press(w.thread, "press-1");
+    const asked = () => w.all().filter((m) => m.author.kind === "agent" && m.body.startsWith(":::question"));
+    expect(await w.ship("stuck", "Needs the deploy key")).toContain(shipItAnswers.stuck);
+    expect(await w.ship("stuck", "Needs the deploy key")).toContain(shipItAnswers.stuck);
+    expect(asked()).toHaveLength(1);
+    expect(w.row().ship_it?.stuck?.text).toBe("Needs the deploy key");
+  });
+
+  test("archived while shipping, the agent's message without reply_to lands in this thread; a report from another thread still ships this one", async () => {
+    const w = world();
+    w.control.press(w.thread, "press-1");
+    w.deliver(w.all().at(-1)!.id);
+    // Open, its message without reply_to starts a thread of its own, as any; a report from there still ships this one.
+    const other = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "Opened harbor#15." }).message.thread_id;
+    expect(other).not.toBe(w.thread);
+    w.store.resolveThread(w.thread, true, "person");
+    expect(w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "CI is green on harbor#15." }).message.thread_id).toBe(w.thread);
+    expect(await w.ship("merged", "Merged harbor#15", "ses_harbor", other)).toContain(shipItAnswers.shipped);
+    expect(w.store.message(w.thread)!.ship_it?.shipped?.text).toBe("Merged harbor#15");
+    w.later(3 * SHIP_IT_REMIND_MS);
+    expect(w.reminders()).toHaveLength(0);
+    // Shipped, the archived thread is no one's: the next message starts a new thread.
+    expect(w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "Anything else?" }).message.thread_id).not.toBe(w.thread);
   });
 
   test("archived by hand, it ships on: reminders keep coming, after a restart too; merged marks it shipped", async () => {
