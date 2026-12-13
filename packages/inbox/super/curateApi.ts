@@ -103,7 +103,7 @@ export function curateInputOf(pick: ReaderPick, prompt: string, clear = false): 
     ...(pick.model || clear ? { model: pick.model ?? '' } : {}),
     ...(pick.effort || clear ? { effort: pick.effort ?? '' } : {}),
     ...(pick.start_in ? { start_in: pick.start_in } : {}),
-    ...(pick.folder ? { folder: pick.folder } : {}),
+    folder: pick.folder ?? { scratch: true },
   };
 }
 

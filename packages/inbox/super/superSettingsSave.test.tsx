@@ -113,6 +113,13 @@ test.skipIf(!hasDom)('a model and effort set back to the default are sent as emp
   expect(input).toMatchObject({ reader: { kind: 'new' }, agent: 'claude-code', model: '', effort: '' });
 });
 
+test.skipIf(!hasDom)('a project folder cleared in the settings is sent as a scratch folder, so the server does not keep the old one', () => {
+  const pick = { kind: 'new' as const, agent: 'claude-code', folder: null };
+  const draft = { name: 'Harbor PRs', icon: 'github', app: null, repos: [], reasons: [], grouping: 'per_item' as const, pending: '', pendingProblem: null, reach: 'needs_me' as const, prompt: 'Reviews.', reader: pick };
+  const input = settingsInputOf(draft, { ...pick, folder: { project_id: 'p_harbor' } }) as Record<string, unknown>;
+  expect(input.folder).toEqual({ scratch: true });
+});
+
 test.skipIf(!hasDom)('Try it’s hint for GitHub’s every event says what the last day would have brought', async () => {
   adoptSuperOn(true);
   await openNew();

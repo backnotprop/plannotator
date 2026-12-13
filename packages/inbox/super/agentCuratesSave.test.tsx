@@ -53,7 +53,7 @@ test.skipIf(!hasDom)('with no project to start in, a new agent starts in a scrat
     const save = $<HTMLButtonElement>('[data-super-save]')!;
     expect(save.disabled).toBe(false);
     await click(save);
-    expect(posted()[0]).toMatchObject({ reach: 'needs_me', reader: { kind: 'new' }, agent: 'claude-code' });
+    expect(posted()[0]).toMatchObject({ reach: 'needs_me', reader: { kind: 'new' }, agent: 'claude-code', folder: { scratch: true } });
   } finally {
     SESSIONS.launch = launch;
   }
