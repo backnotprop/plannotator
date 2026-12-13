@@ -1156,7 +1156,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const errorInDetails = trustInfoOpen && !conflict;
   const status = viaAssistant ? '' : start
     ? startStatusLine(start, held)
-    : statusLine({ target, anyLive, canStart, ended: endedTo, projectName: target?.project.name ?? projectName, loading: loading && !target });
+    : statusLine({ target, anyLive: anyLive || canStart, ended: endedTo, projectName: target?.project.name ?? projectName, loading: loading && !target });
   const endedNote = endedTo ?? (lost && !target ? { host: lost.host, session: lost.session, project_root: lost.project.root, project_name: lost.project.name, started_at: lost.started_at } : null);
 
   // Back from the picker: to the message. In the tour on a phone, to To: a focused message raises the keyboard, and in
@@ -1221,7 +1221,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   // A computer: the To line at the top. A phone has none: To is the pill in the foot's row (`phoneTo`).
   const toRowOf = () => phone || first.asking ? null : (
-    <div ref={toRowRef} className="ib-cp-to" data-start={start ? '' : undefined}>
+    <div ref={toRowRef} className="ib-cp-to" data-start={start ? '' : undefined} data-thread-under={viaAssistant || card ? undefined : ''}>
       <span className="ib-cp-tol">To</span>
       {noAgent ? (
         <span className="ib-cp-none-to" data-compose-to="none">
@@ -1768,7 +1768,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         />
       )}
       {!first.asking && (<>
-      {/* To the Inbox assistant: it, not a name typed here, picks the thread, so no Thread row. */ !viaAssistant && <div className="ib-cp-thread" data-compose-thread-row="">
+      {/* To the Inbox assistant: it, not a name typed here, picks the thread, so no Thread row. */ !viaAssistant && <div className="ib-cp-thread" data-compose-thread-row="" data-to-over={phone || card ? undefined : ''}>
         <span className="ib-cp-tol">Thread</span>
         <ThreadNameChip
           state={nameState}

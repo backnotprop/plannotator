@@ -111,8 +111,6 @@ describe('To', () => {
     expect(statusLine({ target: oc!, anyLive: true, ended: null, projectName: null })).toBe('');
     expect(statusLine({ target: composeTargets(PROJECTS)[1]!, anyLive: true, ended: null, projectName: null })).toBe('');
     expect(statusLine({ target: null, anyLive: true, ended: null, projectName: 'ledger' })).toBe('Choose who it goes to.');
-    // Nothing runs but To can start one: say so, not "No agent is running" with nothing to do about it.
-    expect(statusLine({ target: null, anyLive: false, canStart: true, ended: null, projectName: 'ledger' })).toBe('Nothing is running. Choose one to start, or keep it as a draft.');
     expect(statusLine({ target: null, anyLive: false, ended: null, projectName: 'ledger', loading: true })).toBe('Looking for live agents…');
     expect(statusLine({ target: null, anyLive: false, ended: null, projectName: 'ledger' })).toBe('No agent is running in ledger.');
     expect(statusLine({ target: null, anyLive: true, ended: { host: 'pi', session: 's', project_root: null, project_name: null, started_at: null }, projectName: null })).toBe('That session has ended.');

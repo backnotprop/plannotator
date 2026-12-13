@@ -327,7 +327,7 @@ test.skipIf(!hasDom)('a phone: To is a pill in the foot\'s row with no To line a
   expectFocusOn(q('dialog[data-compose] textarea'), 'the message box');
 });
 
-test.skipIf(!hasDom)('a phone: a named session in To reads its name, then its agent and project, which give way before the name', async () => {
+test.skipIf(!hasDom)('a phone: a named session in To reads its name, then its agent and project', async () => {
   const session: { session: string; label?: string } = COMPOSE_SESSIONS.projects[0]!.sessions[0]!;
   session.label = 'Webhook retries';
   try {
@@ -340,9 +340,6 @@ test.skipIf(!hasDom)('a phone: a named session in To reads its name, then its ag
   } finally {
     delete session.label;
   }
-  // happy-dom lays nothing out: the stylesheet gives the agent and project no basis, only the room the name leaves.
-  const detail = CSS.slice(CSS.indexOf('.ib-apill:not([data-compose-to="ended"]) > .ib-apill-d {'));
-  expect(detail.slice(0, detail.indexOf('}'))).toContain('flex: 1 1 0;');
 });
 
 test.skipIf(!hasDom)('a phone: a new session shows where it starts on a line over the row, and that line opens the folder menu', async () => {

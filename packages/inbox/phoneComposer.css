@@ -2,7 +2,8 @@
  * The phone composer and its picker sheet (approval "inbox-phone-composer-picker").
  *
  * On a phone the reply box is one rounded card that floats 8 px above the keyboard and 8 px from the edges (New
- * message is the sheet's own ground), each with one bottom row: the paperclip, Skills, who gets the words, a spacer, the mic, Send (a round arrow).
+ * message is the sheet's own ground), each with one bottom row: the paperclip, Skills, who gets the words, a spacer,
+ * the mic, Send (a round arrow).
  * Who gets the words opens a bottom sheet (components/BottomSheet.tsx).
  *
  * A computer is untouched: the components here are drawn only on a phone (phone.ts `usePhone`), and every rule that
