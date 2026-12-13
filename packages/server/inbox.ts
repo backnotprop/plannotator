@@ -2964,7 +2964,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       limit,
       threads: scoped.slice(head ? 0 : offset, offset + limit).map((row): InboxListRow => {
         const tags = tagsOf.get(row.thread_id);
-        return withActed(tags ? { ...row, tags } : row);
+        // Ship it (inbox-ship-it.ts): an archived thread still shipping, or shipped, says so here too.
+        return shipIt.row(withActed(tags ? { ...row, tags } : row));
       }),
     };
   };
