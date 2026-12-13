@@ -1215,6 +1215,8 @@ packages/inbox/super/superFilterLoad.test.tsx
 packages/inbox/super/agentCurates.test.tsx
 packages/inbox/super/agentCuratesSave.test.tsx
 packages/inbox/super/superWatch.test.tsx
+packages/inbox/super/superSwitch.test.tsx
+packages/inbox/super/composioKey.test.tsx
 packages/inbox/super/quietList.test.tsx
 packages/inbox/super/appLogo.test.tsx
 packages/inbox/super/curatedTruth.test.tsx

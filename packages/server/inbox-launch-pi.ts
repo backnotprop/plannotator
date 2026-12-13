@@ -58,7 +58,7 @@ import { piSessionClaimFileOf, readPiSessionClaims, type PiSessionClaim } from "
 import { agentVersionRun, createAgentEnvironmentFor } from "./inbox-agents";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { inboxCommandBeforeName, inboxProcessStartedAt } from "./inbox-rex-resume";
-import { launchChoiceArgs, parsePiChoices } from "@plannotator/core/inbox-launch-choice";
+import { launchChoiceArgs, parsePiChoices, type InboxLaunchChoices } from "@plannotator/core/inbox-launch-choice";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
@@ -138,6 +138,12 @@ export interface PiLaunchFlavor {
   sessionDirs(agentDir: string, cwd: string, home: string, env: (name: string) => string | undefined): string[];
   /** The model and effort menus (`--help`, `--list-models`). */
   choices: boolean;
+  /**
+   * Only an agent whose lists are not Pi's (Oh My Pi): what in its `--help` says it takes a thinking level, what lists
+   * its models (after the command), how long that may take and how much of its output is kept (UTF-16 code units), and
+   * the menus from both. Both run in the home folder; a models list that times out is no lists (asked again later).
+   */
+  lists?: { help: RegExp; models: readonly string[]; runMs: number; outputCap: number; parse(help: string, models: string | null): Omit<InboxLaunchChoices, "last"> };
   /**
    * Only an agent that asks before it acts (Oh My Pi): what goes on argv after `argv` for this launch (its own Inbox
    * tool allowed; full permissions when the launch has them), given the launch's own folder for any file it needs.
@@ -514,7 +520,7 @@ function processListing(ps: string): string | null {
 const LISTING_MS = 1_500;
 
 /** Pi (or an agent built on it, `flavor`) as a `LaunchHost`; `close` ends every process it owns. The options are for tests. */
-export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?: number; terminalOpenMs?: number; ps?: string; readyMs?: number } = {}, flavor: PiLaunchFlavor = PI_FLAVOR) {
+export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?: number; terminalOpenMs?: number; ps?: string; readyMs?: number; listsRunMs?: number } = {}, flavor: PiLaunchFlavor = PI_FLAVOR) {
   const { name: NAME, bin: BIN } = flavor;
   const handoffMs = options.handoffMs ?? HANDOFF_MS;
   const readyMs = options.readyMs ?? READY_MS;
@@ -794,7 +800,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     // The last moment a Stop, Delete or Open in Terminal can keep the process from being made at all.
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
     const extra = withLaunchArgs ? (flavor.launchArgs?.(launch, ctx.launchDir(launch.id)) ?? []) : [];
-    const argv = [...flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(PI, { model: launch.model, effort: launch.effort }) : []), ...extra];
+    const argv = [...flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(flavor.agent, { model: launch.model, effort: launch.effort }) : []), ...extra];
     let proc: ReturnType<typeof Bun.spawn>;
     try {
       proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
@@ -994,9 +1000,15 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     const e = await ctx.environment();
     const path = e.which(BIN);
     if (!path) return null;
+    const own = flavor.lists;
+    const cwd = own ? { cwd: ctx.homeDir } : {};
     // Help with no `--thinking` (an older Pi) means no menu.
-    const help = await e.run([path, "--help"], { timeoutMs: LAUNCH_CHOICES_RUN_MS });
-    if (help.exitCode !== 0 || help.timedOut || !/--thinking <level>/.test(help.stdout)) return null;
+    const help = await e.run([path, "--help"], { timeoutMs: LAUNCH_CHOICES_RUN_MS, ...cwd });
+    if (help.exitCode !== 0 || help.timedOut || !(own?.help ?? /--thinking <level>/).test(help.stdout)) return null;
+    if (own) {
+      const models = await e.run([path, ...own.models], { timeoutMs: options.listsRunMs ?? own.runMs, outputCap: own.outputCap, ...cwd });
+      return models.timedOut ? null : own.parse(help.stdout, models.exitCode === 0 ? models.stdout : null);
+    }
     const models = await e.run([path, "--list-models"], { timeoutMs: LAUNCH_CHOICES_RUN_MS });
     return parsePiChoices(help.stdout, models.exitCode === 0 && !models.timedOut ? models.stdout : null);
   });
