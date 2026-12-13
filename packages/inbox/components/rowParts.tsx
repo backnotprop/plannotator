@@ -8,6 +8,7 @@ import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRo
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
+import { shipItOn } from '@plannotator/core/inbox-ship-it';
 import { INBOX_ASSISTANT_WAITING_HOST, inboxHostName, inboxRowBackFromDone } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
@@ -263,7 +264,9 @@ export function countWords(row: InboxListRow, now: number, tickAlone = false, la
   // the words saying why a row is Quiet (Archived, Read, 👍 Looks good). Any other words stay.
   const why = !(tickAlone && rowStatus(row) === 'done');
   // A Quiet row says why it is there: archived (resolved), or marked read.
-  if (why && inboxRowArchived(row)) return same('Archived');
+  // Ship it (core inbox-ship-it.ts): a shipped thread's archive says so; while it ships, so does the row.
+  if (why && inboxRowArchived(row)) return same(row.ship_it?.shipped ? 'Shipped' : 'Archived');
+  if (shipItOn(row.ship_it)) return same(row.ship_it.stuck ? 'Stuck' : 'Shipping');
   // What the person has not sent (approval "inbox-reply-drafts"): "Draft", and "Draft · Your reply, 2 picks" in full.
   if (row.unsent && inboxHasUnsent(row.unsent)) return { short: <DraftLabel unsent={row.unsent} short />, long: <DraftLabel unsent={row.unsent} />, full: `Draft · ${unsentWords(rowUnsent(row.unsent))}` };
   // Marked read with 👍 Looks good: the row says so in place of "Read".

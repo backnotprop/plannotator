@@ -115,6 +115,7 @@ import { useSendReply } from '../data/actions/send';
 import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, replyLanded, sendErrors, unconfirmed, unconfirmedSend, UNCONFIRMED_MS, type UnconfirmedSend } from '../data/actions/sendLanded';
 import { useDrawSend, useSendsDrawn } from '../data/actions/sendDraw';
 import { SendStrip } from '../thread/SendStrip';
+import { ShipItFoot } from '../thread/ShipItFoot';
 import { pickComposerMode } from '../fullScreenComposer';
 import { ReuseContext, sourceOf, type ReuseApi } from '../reuse';
 import { attachedAnnouncement, pastedSignature, useFileDrop } from '../compose/ComposeFiles';
@@ -5355,8 +5356,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   answeredSince={stepsAnswered}
                 />
               )}
-              {/* The in-thread New message button is off (approval "inbox-acknowledge", 2026-10-15): Reply and compose cover it.
-                  Its route, door row and code stay; turn SHOW_NEW_MESSAGE_BUTTON on to bring it back. */}
+              {/* The in-thread New message button is off (approval "inbox-acknowledge", 2026-10-15): Reply and compose cover it. Its route, door row and code stay; turn SHOW_NEW_MESSAGE_BUTTON on to bring it back. */}
               {SHOW_NEW_MESSAGE_BUTTON && !archived && <NewMessageButton live={live} mode={newMessage} onClick={() => void pressNewMessage()} />}
             </div>
             {footStatusShown && (
@@ -5370,8 +5370,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               </div>
             )}
             <ScheduledFoot messages={thread.messages} machine={machine} />
-            {/* What Send and Edit draft are described by, now that the skip lives in the open questions list and a
-                phone draws no status: the draft's words (a phone) and what this Send does with the unanswered questions. */}
+            <ShipItFoot thread={thread} />
+            {/* What Send and Edit draft are described by, now that the skip lives in the open questions list and a phone draws no status: the draft's words (a phone) and what this Send does with the unanswered questions. */}
             {(waiting || draftKept) && phone && (
               <span id={draftNoteId} hidden>
                 {`Draft, ${draftWords}`}

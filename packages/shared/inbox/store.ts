@@ -3792,6 +3792,14 @@ export class InboxStore {
     return this.tellNote(threadId, input.body, input.to, { ship_note: input.ship_note });
   }
 
+  /** Ship it's record on the root (server inbox-ship-it.ts): set, changed, or null once the person turned it off. */
+  setShipIt(threadId: string, shipIt: InboxMessage["ship_it"]): void {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    const at = this.stamp();
+    this.appendMessage({ ...root, ship_it: shipIt }, at);
+  }
+
   /**
    * The person's assistant's passed-on note kept under this scoped key, in any thread (server inbox-assistant-relay.ts):
    * a key is one send wherever it went, as the ordinary send's is.

@@ -739,7 +739,13 @@ export interface InboxMessage {
    * On Ship's note to the shipping agent (inbox-ship.ts): what the watch saw change on the pull request, or the stop
    * line. Stored as the person's message, addressed to that session, so it wakes it like any reply.
    */
-  ship_note?: { ship: string; kind: "watch" | "stop" };
+  ship_note?: { ship: string; kind: "watch" | "stop" | "remind" };
+  /**
+   * On a root: Ship it (core inbox-ship-it.ts). The person pressed Ship it in the thread, or started it with New
+   * message's Ship it: the agent ships it, reminded until it says it shipped. Null once the person turned it off.
+   * Absent otherwise.
+   */
+  ship_it?: InboxShipIt | null;
   /**
    * Written by a coordinator (experimental switch `coordinator`, this computer only), not by the person: the first
    * message of a thread it started (`start`, with a new agent), the first message of a new thread to an agent already
@@ -1477,6 +1483,19 @@ export interface InboxAnsweredInReplyRequest {
 }
 
 /** The agent session a person's New message is addressed to (`InboxMessage.to`). */
+/**
+ * Ship it on a thread (core inbox-ship-it.ts): when the person pressed it, who ships it (the session the instruction
+ * went to: a new session's placeholder until it starts) and the message that carried it; `stuck` while the agent says
+ * it needs the person; `shipped` once it said it shipped (the thread is archived then, and this stays as its trace).
+ */
+export interface InboxShipIt {
+  at: string;
+  agent: { host: string | null; session: string | null };
+  instruction_id: string;
+  stuck?: { at: string; text: string } | null;
+  shipped?: { at: string; text: string } | null;
+}
+
 export interface InboxAddressee {
   /** The connection's host, e.g. `claude-code`. */
   host: string;
@@ -2448,6 +2467,12 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   latest_preview?: string | null;
   section: InboxSectionId;
+  /**
+   * Ship it (core inbox-ship-it.ts): the root's record, on the window's and the phone's rows only. While it ships the
+   * row sits in Quiet (an agent stopped or held on the person stays where it is); stuck, in Waiting on you. Absent
+   * otherwise, and from an older Inbox.
+   */
+  ship_it?: InboxShipIt | null;
   /**
    * The session this thread would reach has ended, as the thread's own note and the delivery line know it (only a
    * host that can tell: a waking connection, not heard from past the grace). Never in Quiet. Absent otherwise.

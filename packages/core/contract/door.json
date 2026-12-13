@@ -273,6 +273,24 @@
       "relay": true
     },
     {
+      "name": "POST threads/:id/ship-it",
+      "method": "POST",
+      "path": "threads/{thread}/ship-it",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadShipIt",
+      "window": "/api/inbox/threads/{thread}/ship-it",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/pin",
       "method": "POST",
       "path": "threads/{thread}/pin",

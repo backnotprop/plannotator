@@ -453,6 +453,7 @@ import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
+import { createInboxShipIt, shipItRoute, type InboxShipItControl } from "./inbox-ship-it";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
@@ -1571,6 +1572,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const threadPullLiveListeners = new Set<(threadIds: readonly string[]) => void>();
   /** A ship changed (inbox-ship-watch.ts): the windows' streams say `event: ships` and each reads the ships again. */
   const shipListeners = new Set<() => void>();
+  // Ship it on a thread (inbox-ship-it.ts): made once Ship's agent rules are (below); the list and the tools read it later.
+  let shipIt!: InboxShipItControl;
   // A `:::run` card's state changed (a run started, ended or was stopped; a secret saved or removed: null, every card).
   const runStateListeners = new Set<(messageIds: readonly string[] | null) => void>();
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
@@ -2227,6 +2230,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     projectHost: projectRepoHost,
     // Ship: the shipping agent's `thread_pulls` `ship` (inbox-ship-watch.ts), only while Code review is on.
     shipStep: (threadId, step, session) => (codeReviewOn() ? shipWatch.step(threadId, step, session) : null),
+    // Ship it on a thread (inbox-ship-it.ts), behind no switch: `merged` archives it, `stuck` gives it to the person.
+    shipItReport: (threadId, kind, text, session) => shipIt.report(threadId, kind, text, session),
     // The attach hint's `#12`: the project's cached origin, and a PR the Pull requests list, a hover card or a lookup
     // already read. Never a git or forge call on the send's path: a number not known yet is looked up after it.
     knownPulls: (projectId) => {
@@ -2536,7 +2541,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const withDone = doneRowDecorator(threadPulls, stepsOn() ? store.allSteps() : null, (id) => store.threadMessageIds(id).flatMap((m) => store.message(m) ?? []));
     const allOwn = store
       .listRows()
-      .map((row) => withDone(withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row)), byThread, now)))))))));
+      // Ship it (inbox-ship-it.ts) after the launch decoration: a shipping thread sits in Quiet while its agent works.
+      .map((row) => withDone(withGrid(withActed(withHidePulls(withTags(withPriority(withPulls(withSnooze(withStepsWaiting(shipIt.row(decorate(pinnedAt.has(row.thread_id) ? { ...row, pinned_at: pinnedAt.get(row.thread_id)! } : row))), byThread, now)))))))));
     const own = hiddenPulls ? allOwn.filter((row) => !hiddenPulls.out(row)) : allOwn;
     hiddenPulls?.keep();
     if (pullsByThread.size > 0) {
@@ -6656,6 +6662,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   shipWatch.resume();
   shipLaunchMoved = () => shipWatch.starting();
+  // Ship it on a thread (inbox-ship-it.ts): who ships it as Ship's rules read it; the clock picks up after a restart.
+  shipIt = createInboxShipIt({ store, agents: shipAgentDeps });
+  shipIt.resume();
   // The coordinator list's Stuck for a stopped agent (`stopped_threads` on the record's answer): when which held threads
   // are stopped moves, a window reads the record again. Looked at once a run line moved, after it settled.
   let heldStoppedKey = "";
@@ -6933,6 +6942,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store,
     serverSession,
     live,
+    // New message's Ship it (inbox-ship-it.ts): the thread starts shipping.
+    shipIt: { started: (message) => shipIt.started(message) },
     // Swarm: New message's other agents, resolved as a reply's tags (this computer's and a linked one's).
     severalAgents: () => (swarmOn() ? (value: unknown) => farTags.targets(value, live.tagTargets) : null),
     resolveProject,
@@ -8909,6 +8920,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await ghostRoute(req, url, { store, serverSession }, readBody, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
+      // Ship it on a thread (inbox-ship-it.ts), behind no switch: a window's, a phone's and a linked computer's (the door).
+      if (path.startsWith("/api/inbox/threads/") && path.endsWith("/ship-it")) {
+        const answer = await shipItRoute(req, path, shipIt, store, readBody, serverSession);
+        if (answer) return answer;
+      }
       // `coordinator` (inbox-coordinator-routes.ts): this computer's window only; the plain 404 while the switch is off.
       if (path.startsWith("/api/inbox/coordinators")) {
         const answer = await coordinatorRoutes(req, path);
@@ -10834,6 +10850,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     pullRisk.stop();
     pullRiskAuto?.stop();
     shipWatch.close();
+    shipIt.close();
     unsubscribeCoordinatorWatch();
     coordinatorWatch?.close();
     coordinatorMadeNotes?.close();

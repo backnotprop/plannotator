@@ -1,0 +1,74 @@
+/**
+ * Ship it, at the right of the thread's Reply row (core inbox-ship-it.ts; server inbox-ship-it.ts). One press sends the
+ * agent the instruction as the person's reply and sets the thread shipping; the Inbox reminds the agent until it says
+ * it shipped, then archives the thread. While it ships the mark reads "Shipping · Stop" ("Stuck: …" when the agent
+ * needs the person); once shipped, "Shipped" stays as the thread's trace. On the thread's own computer (`threadUrl`).
+ */
+import { clockTime } from '@plannotator/core/inbox-format';
+import { SHIP_IT_REMIND_MS, shipItOn } from '@plannotator/core/inbox-ship-it';
+import type { InboxThread } from '@plannotator/core/inbox-types';
+import { useEffect, useState } from 'react';
+import { apiPost } from '../api';
+import { Tip } from '../components/Tip';
+import { Icon } from '../icons';
+import { threadUrl } from '../inboxUrl';
+import { SailGlyph } from '../pulls/ShipRow';
+import './shipIt.css';
+
+const post = (threadId: string, on: boolean) => apiPost(threadUrl(threadId, '/ship-it'), { on, ...(on ? { idempotency_key: crypto.randomUUID() } : {}) });
+
+export function ShipItFoot({ thread }: { thread: Pick<InboxThread, 'thread_id' | 'resolved_at' | 'messages'> }) {
+  const record = thread.messages.find((m) => m.id === thread.thread_id)?.ship_it ?? null;
+  // The press shows at once; the thread's next read (its record) takes over.
+  const [pressed, setPressed] = useState<boolean | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => setPressed(null), [record?.at, record?.stuck?.at, record?.shipped?.at, record === null]);
+  const press = (on: boolean) => {
+    setPressed(on);
+    setFailed(null);
+    post(thread.thread_id, on).catch((error: unknown) => {
+      setPressed(null);
+      setFailed(error instanceof Error ? error.message : String(error));
+    });
+  };
+  const failure = failed && <span className="ib-sr" role="status">{`Ship it didn't go through: ${failed}`}</span>;
+  if (record?.shipped && pressed === null) {
+    return (
+      <Tip content={record.shipped.text || 'Shipped'}>
+        <span className="ib-shipit" data-ship-it="shipped" tabIndex={0}>
+          <SailGlyph size={14} />
+          <span>Shipped · {clockTime(record.shipped.at)}</span>
+        </span>
+      </Tip>
+    );
+  }
+  const on = pressed ?? shipItOn(record);
+  if (!on) {
+    if (thread.resolved_at !== null) return failure || null;
+    return (
+      <>
+        <button type="button" className="ib-shipit" data-ship-it="off" onClick={() => press(true)}>
+          <SailGlyph size={14} />
+          <span>Ship it</span>
+        </button>
+        {failure}
+      </>
+    );
+  }
+  const stuck = pressed === null ? (record?.stuck ?? null) : null;
+  return (
+    <span className="ib-shipit" data-ship-it={stuck ? 'stuck' : 'on'}>
+      <Tip content={stuck ? stuck.text : `The agent is reminded every ${SHIP_IT_REMIND_MS / 60_000} minutes until it ships; then the thread is archived.`}>
+        <span className="ib-shipit-state" tabIndex={0}>
+          {stuck ? <Icon name="warn" size={14} /> : <SailGlyph size={14} />}
+          <span className="ib-shipit-words">{stuck ? `Stuck: ${stuck.text}` : 'Shipping'}</span>
+        </span>
+      </Tip>
+      <span aria-hidden="true">·</span>
+      <button type="button" className="ib-shipit-stop" onClick={() => press(false)} aria-label="Stop shipping">
+        Stop
+      </button>
+      {failure}
+    </span>
+  );
+}

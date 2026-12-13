@@ -7,6 +7,7 @@
  *   `--help` teach it.
  * - The wake lines, the still line, the stop and closed lines: status lines, settled by the coordinator 2026-11-24.
  * - The notes' wake line (`SHIP_NOTE_WAKE_INSTRUCTION`): PROPOSED, AWAITING OWNER APPROVAL.
+ * - Ship it on a thread (below): PROPOSED, AWAITING OWNER APPROVAL.
  */
 
 /** The person's message when they press Ship; the pull request's facts follow it (`shipMessage`, inbox-ship.ts). Approved 2026-11-24. */
@@ -32,6 +33,23 @@ export const shipWakeLines = {
  * answer". PROPOSED, AWAITING OWNER APPROVAL.
  */
 export const SHIP_NOTE_WAKE_INSTRUCTION = "This is a note from Plannotator Inbox about the pull request you are shipping, not a reply from the person. Act on it; it needs no answer here.";
+
+/**
+ * Ship it on a thread (inbox-ship-it.ts): every line an agent reads for it. PROPOSED, AWAITING OWNER APPROVAL. Its
+ * reminder wakes as the Inbox's notice (INBOX_MOVED_WAKE_INSTRUCTION's first line), so it adds no wake line of its own.
+ */
+export const SHIP_IT_INSTRUCTION =
+  "Ship it: I approve. Do whatever it takes to get this shipped (usually that means merged), and don't wait for more from me unless you are truly blocked. I'll remind you every 5 minutes until it ships. When it has shipped, say so with thread_pulls (ship, kind merged, a few words on what shipped); the thread is then archived. If you are truly blocked, say so there (kind stuck) and what you need from me.";
+export const SHIP_IT_REMINDER = "Reminder: you are shipping this thread. Keep going until it has shipped, then say so with thread_pulls (ship, kind merged). Truly blocked? Say so there (kind stuck).";
+export const SHIP_IT_STOP_LINE = "Ship it is off for this thread: no more reminders. Don't merge on your own now; carry on only with what I ask.";
+/** `plannotator inbox --help`'s second line under `thread_pulls` `ship`. */
+export const SHIP_IT_HELP_LINE = "  In a thread the person set to Ship it: `merged` when it has shipped (the thread is archived), `stuck` when you need them.";
+/** `thread_pulls`' answers to a Ship it report. */
+export const shipItAnswers = {
+  shipped: " Shipped: the thread is archived.",
+  stuck: " The person is told you are stuck.",
+  step: " Noted; you are still shipping this thread.",
+};
 
 export const shipStillLine = (pr: string) => `You are still shipping ${pr}.`;
 export const shipStopLine = (pr: string) => `Stop shipping ${pr}. Don't push or merge it; leave it as it is.`;
