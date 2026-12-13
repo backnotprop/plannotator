@@ -3531,7 +3531,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
    Expand all / Fold all. `text-align: left` with `dir="auto"`: a short right-to-left title still sits after the icons
    before it, and a long one still cuts at its logical end. */
 /* The thread's title (its h2, in the bar always): `.ib-subject` is the body heading's type elsewhere (a scheduled message, the tour). */
-.ib-phead h2.ib-phsubj { flex: 1; min-width: 0; margin: 0; padding: 0 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; line-height: inherit; letter-spacing: normal; overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.ib-phead h2.ib-phsubj { flex: 1; min-width: 0; margin: 0; padding: 0 8px; font-size: var(--ib-fs-15, 15px); font-weight: 600; line-height: inherit; letter-spacing: normal; overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 /* The title's words, as wide as they are (at most the box): its tooltip's anchor, so the tip opens under the words. */
 .ib-phsubj-t { display: inline-block; max-width: 100%; vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* After a name, the heading in the same line, muted (thread/ThreadBarTitle.tsx). */
