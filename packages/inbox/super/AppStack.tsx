@@ -1,32 +1,34 @@
 /**
- * The apps a super thread is focused on, as one overlapping stack (owner: "stacked on each other like staggered";
- * "hovering over them can spread them out a little"). The source's mark leads and sits on top; each mark after it
- * hides under the one before, with a cut ring that shows whatever is behind (super.css `.sp-stk`), so it reads on any
- * surface. `line`: the thread's top line, up to `max` marks then "+N", spread on hover or focus. `tile`: a sidebar
- * row's icon box, a diagonal pair.
+ * The apps a super thread is focused on, each on the same small tile, in a row that overlaps evenly; the source's
+ * mark leads (owner's pick, "Even tiles"). Each tile after the first is cut where the one before sits (super.css
+ * `.sp-stk`), so the ring is whatever surface is behind. More than `cap` apps: the last slot says "+N". `line`: the
+ * thread's top line, spread on its button's hover or focus. `tile`: a sidebar row's icon.
  */
-import type { CSSProperties } from 'react';
 import { SuperMark, type SuperMarkOf } from './rowLook';
+import { SUPER_WORDS as W } from './words';
 
 export type StackMark = SuperMarkOf & { key: string; name: string };
 
+const CAP = { line: 4, tile: 3 } as const;
+
+/** The slots a stack of `count` marks takes: its tiles, and "+N" when they do not all fit. */
+export const stackSlots = (count: number, kind: 'line' | 'tile'): number => Math.min(Math.max(count, 1), CAP[kind]);
+
 export function AppStack({ marks, kind, id }: { marks: readonly StackMark[]; kind: 'line' | 'tile'; id?: string }) {
-  const max = kind === 'line' ? 4 : 2;
-  const shown = marks.slice(0, max);
-  const rest = marks.slice(max);
-  const size = kind === 'line' ? 16 : 12;
-  const at = (i: number) => ({ '--i': i, zIndex: shown.length - i }) as CSSProperties;
+  const cap = CAP[kind];
+  const shown = marks.length <= cap ? marks : marks.slice(0, cap - 1);
+  const rest = marks.slice(shown.length);
+  const glyph = kind === 'line' ? 12 : 9;
   return (
     <span id={id} className={`sp-stk sp-stk-${kind}`} data-super-stack={marks.length}>
       {shown.map((m, i) => (
-        <span key={m.key} className={i ? 'sp-stk-i sp-stk-cut' : 'sp-stk-i'} role="img" aria-label={m.name} style={at(i)}>
-          <SuperMark source={m.source} icon={m.icon} toolkit={m.toolkit} name={m.name} logo={m.logo} size={size} />
+        <span key={m.key} className={i ? 'sp-stk-t sp-stk-cut' : 'sp-stk-t'} role="img" aria-label={m.name}>
+          <SuperMark source={m.source} icon={m.icon} toolkit={m.toolkit} name={m.name} logo={m.logo} size={glyph} />
         </span>
       ))}
-      {kind === 'line' && rest.length > 0 && (
-        <span className="sp-stk-more">
-          <span aria-hidden="true">+{rest.length}</span>
-          <span className="ib-sr">{rest.map((m) => m.name).join(', ')}</span>
+      {rest.length > 0 && (
+        <span className="sp-stk-t sp-stk-cut sp-stk-more" role="img" aria-label={W.moreApps(rest.map((m) => m.name))}>
+          +{rest.length}
         </span>
       )}
     </span>

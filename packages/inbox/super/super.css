@@ -11,8 +11,8 @@
 .sp-count { flex: none; margin-left: 6px; padding: 0 6px; min-width: 20px; height: 18px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--muted); }
 
 /* The sidebar group: its rows' marks, and "N new" in the accent colour beside the chevron. */
-.sp-side-mk { display: inline-flex; align-items: center; justify-content: center; width: 18px; flex: none; color: var(--foreground); }
-.sp-side-mk svg.ib-ic { width: 15px; height: 15px; }
+/* Its icon slot: the group's widest stack (`--sp-side-n` tiles, SuperSection.tsx), the first tile centred where other rows' 18px icons sit. */
+.sp-side-mk { display: inline-flex; align-items: center; flex: none; box-sizing: border-box; width: calc(18px + (var(--sp-side-n, 1) - 1) * 12px); padding-left: 1.5px; }
 .ib-side-sec-tail .sp-new { color: var(--primary); font-weight: 600; white-space: nowrap; }
 .sp-list .ib-proj { gap: 8px; }
 
@@ -20,7 +20,7 @@
 .sp-top { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); text-align: left; cursor: pointer; }
 .sp-top > b { font-weight: 600; color: var(--foreground); white-space: nowrap; }
 .sp-top-d { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-top-mk { display: inline-flex; width: 18px; justify-content: center; color: var(--foreground); flex: none; }
+.sp-top-mk { display: inline-flex; flex: none; }
 .sp-top-set { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--foreground); visibility: hidden; flex: none; }
 .sp-top:hover, .sp-top:focus-visible { background: var(--muted); }
 .sp-top:hover .sp-top-set, .sp-top:focus-visible .sp-top-set { visibility: visible; }
@@ -134,22 +134,27 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-app-found { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; margin-left: -8px; }
 .sp-app-found > .sp-pv { margin-left: 0; }
 .sp-app-found > .sp-note { padding-left: 8px; }
-/* AppStack.tsx: each mark after the first loses a ring where the one before sits (a cut, so any surface shows through). */
-.sp-stk { --sp-stk-spread: 0px; --sp-stk-hole: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' rx='5.5'/%3E%3C/svg%3E"); flex: none; }
-.sp-stk-i { display: inline-grid; place-items: center; flex: none; }
-.sp-stk-i.sp-stk-cut { mask: linear-gradient(#000 0 0) 0 0 / 100% 100% no-repeat, var(--sp-stk-hole) var(--sp-stk-at) / var(--sp-stk-hole-size) no-repeat; mask-composite: exclude; }
-/* The spread moves the marks apart (and the name after them) rather than keeping an empty gap at rest for it. */
-.sp-stk-line { display: inline-flex; align-items: center; height: 20px; }
-.sp-stk-line > .sp-stk-i { position: relative; width: 16px; height: 16px; transition: margin-left 180ms cubic-bezier(0.2, 0, 0, 1), mask-position 180ms cubic-bezier(0.2, 0, 0, 1); }
-.sp-stk-line > .sp-stk-cut { margin-left: calc(var(--sp-stk-spread) - 4px); --sp-stk-hole-size: 20px 20px; --sp-stk-at: calc(-14px - var(--sp-stk-spread)) -2px; }
-.sp-stk-more { margin-left: 4px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.sp-stk-line:hover, .sp-top:focus-visible .sp-stk-line { --sp-stk-spread: 6px; }
-/* The sidebar's pair steps down more than across, so the second shows most of itself inside the 18px icon column. */
-.sp-stk-tile { position: relative; display: block; width: 18px; height: 22px; }
-.sp-stk-tile svg.ib-ic { width: 12px; height: 12px; }
-.sp-stk-tile > .sp-stk-i { position: absolute; width: 12px; height: 12px; left: calc(var(--i) * 6px); top: calc(var(--i) * 10px); --sp-stk-hole-size: 16px 16px; --sp-stk-at: -8px -12px; }
+/* AppStack.tsx: even tiles, each `--sp-stk-dx` after the one before; a tile after the first is cut where the one before
+   sits (plus `--sp-stk-r`), so the ring is whatever surface is behind. */
+.sp-stk { --sp-stk-t: 20px; --sp-stk-g: 12px; --sp-stk-rad: 6px; --sp-stk-dx: 16px; --sp-stk-r: 1.5px; --sp-stk-l: 10px; display: inline-flex; align-items: center; flex: none; }
+.sp-stk-t { display: inline-grid; place-items: center; flex: none; box-sizing: border-box; width: var(--sp-stk-t); height: var(--sp-stk-t); border-radius: var(--sp-stk-rad); background: color-mix(in oklch, var(--foreground) 9%, transparent); color: var(--foreground); }
+.sp-stk-t > svg { width: var(--sp-stk-g); height: var(--sp-stk-g); }
+.sp-stk-cut { --sp-stk-hole: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='31'/%3E%3C/svg%3E");
+  margin-left: calc(var(--sp-stk-dx) - var(--sp-stk-t));
+  mask: linear-gradient(#000 0 0), var(--sp-stk-hole) calc(-1 * var(--sp-stk-dx) - var(--sp-stk-r)) calc(-1 * var(--sp-stk-r)) / calc(var(--sp-stk-t) + 2 * var(--sp-stk-r)) calc(var(--sp-stk-t) + 2 * var(--sp-stk-r)) no-repeat;
+  mask-composite: exclude; }
+/* An app with no logo yet: its letter in its colour, on the tile. */
+.sp-stk-t > .sp-applogo:not(.sp-ready) { background: none; color: oklch(0.75 0.12 var(--sp-hue)); font-weight: 700; }
+.light .sp-stk-t > .sp-applogo:not(.sp-ready) { color: oklch(0.5 0.13 var(--sp-hue)); }
+.sp-stk-t .sp-applogo-l { font-size: var(--sp-stk-l); }
+/* "+N" centres in the part of its tile that shows. */
+.sp-stk-more { padding-left: calc(var(--sp-stk-t) - var(--sp-stk-dx) + var(--sp-stk-r)); font-size: var(--sp-stk-l); font-weight: 600; letter-spacing: -0.03em; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+/* The top line spreads them (3px gaps) on its button's hover or focus. */
+.sp-stk-line > .sp-stk-t { transition: margin-left 200ms cubic-bezier(0.2, 0, 0, 1), mask-position 200ms cubic-bezier(0.2, 0, 0, 1), padding-left 200ms cubic-bezier(0.2, 0, 0, 1); }
+.sp-top:not(.sp-top-fail):is(:hover, :focus-visible) .sp-stk-line { --sp-stk-dx: 23px; }
+.sp-stk-tile { --sp-stk-t: 15px; --sp-stk-g: 9px; --sp-stk-rad: 4.5px; --sp-stk-dx: 12px; --sp-stk-r: 1px; --sp-stk-l: 8px; }
 @media (prefers-reduced-motion: reduce) {
-  .sp-stk-line > .sp-stk-i { transition: none; }
+  .sp-stk-line > .sp-stk-t { transition: none; }
 }
 .sp-try { grid-column: 2; margin-top: 12px; }
 .sp-try-line { display: flex; align-items: center; gap: 10px; }

@@ -11,7 +11,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react';
 import { inboxHostName, type InboxSuperEventMeta } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
-import { recordApp, SuperMark, superSourceName, todayStart } from './rowLook';
+import { recordApp, superSourceName, todayStart } from './rowLook';
 import { AppStack, stackMarks } from './AppStack';
 import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
@@ -56,16 +56,10 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   const how = record?.enabled === false ? W.paused : watch ?W.checksEvery(inboxHostName(record?.agent || 'claude-code'), watch.every_minutes) : reader === null ? W.everyEvent : reader ? W.readsEach(reader) : null;
   // The apps it is focused on beside its source: one stack, named to a screen reader as the button's description.
   const marks = stackMarks({ key: 'source', source: meta.source, icon, ...app, name: app.name ?? superSourceName(meta.source) ?? name }, record?.apps ?? []);
-  if (failed) return <SuperCheckLine id={meta.super_id} name={name} mark={<SuperMark source={meta.source} icon={icon} {...app} size={15} />} failed={failed} code={counts?.last_error_code ?? ''} />;
+  if (failed) return <SuperCheckLine id={meta.super_id} name={name} mark={<AppStack marks={marks} kind="line" />} failed={failed} code={counts?.last_error_code ?? ''} />;
   return (
     <button type="button" className="sp-top" onClick={() => openSuperDialog({ kind: 'edit', id: meta.super_id, name })} aria-label={W.settingsOf(name)} aria-describedby={marks.length > 1 ? stackId : undefined} data-super-top={meta.super_id}>
-      {marks.length > 1 ? (
-        <AppStack marks={marks} kind="line" id={stackId} />
-      ) : (
-        <span className="sp-top-mk" aria-hidden="true">
-          <SuperMark source={meta.source} icon={icon} {...app} size={15} />
-        </span>
-      )}
+      <AppStack marks={marks} kind="line" id={stackId} />
       <b dir="auto">{name}</b>
       <span className="sp-top-d">
         · {how && `${how} · `}
