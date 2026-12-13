@@ -223,7 +223,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // Offered once a thread here has a PR, and while a pick of it is remembered (so it can be unticked).
   const pulls = source.filter.pulls.length > 0 || rows.some((row) => rowPullStates(row).length > 0);
   // Offered while Routines are on, once a routine's thread is in the list, and while a pick of it is remembered.
-  const routines = isRoutine !== null && (source.filter.routines.length > 0 || rows.some(isRoutine));
+  const routines = isRoutine !== null && (source.filter.routines.length > 0 || rows.some((row) => isRoutine(row)));
 
   // The menu as data, in its order (the owner, 2026-11-08): what the sidebar cannot do first, Project last (the sidebar
   // has its own). Not seen first: what every row shows, bold or not. A long Agent, Tag or Project section

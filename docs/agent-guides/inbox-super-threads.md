@@ -10,6 +10,17 @@ Gated behind the experimental switch `super` (`PLANNOTATOR_EXPERIMENTAL=super`, 
 - Nothing polls, nothing drains pending events, and nothing emits `event: super-counts` frames.
 - Turning the switch off pauses the in-memory pacer immediately while leaving durable pending items on disk so turning it back on resumes cleanly.
 
+## Routines in the group
+
+While the switch is on, the window shows the person's routines (this computer's and linked computers', as the Routines page lists them) inside the sidebar's Super threads group, after the super threads. A view only: the records stay routines (no `triggers` written), and their clock, `routine` tool, CLI, routes and the phone are as they were; switching off brings the Routines row back.
+
+- Each routine's row (`SuperSection.tsx`): the Routines mark, its name, and 1 when its thread is unread (counted in the group's "N new"). A press sets the list filter's `supers` to the routine's id, which keeps only its thread (`listFilterRoutines.ts`, the Routine group's own thread test). Pressed alone before it has a thread: "Nothing from <name> yet" with Settings (`SuperEmpty.tsx`).
+- Its right-click (or held finger) has one item, "<name> settings", which opens the routine's own editor (`#routine=<id>`, `RoutineSettingsItem.tsx`). Its thread keeps the routine's foot ("Routine · next … · Edit").
+- The sidebar's Routines row and its Customize entry are not offered (`useRoutinesRow` in `scheduled/ScheduledNav.tsx`). `#routines`, `#routine=…` and every link to them still open the page and the editor.
+- New super thread's first step adds "Run a prompt on a schedule" ("Every run replies in one thread") after This computer, only while Routines are on here or on a linked computer; it closes the dialog and opens `#routine=new`.
+
+Test: `packages/inbox/super/routinesInGroup.test.tsx`.
+
 ## New super thread dialog
 
 The sidebar group's "+" opens `packages/inbox/super/NewSuperThread.tsx`: one modal of one fixed size (720 × 588 on a computer, a sheet from under the header on a phone; `super.css` `.sp-new`) that never changes height between its two steps. An existing super thread's settings (`SuperDialog.tsx`) use the same frame and the same rows (below).

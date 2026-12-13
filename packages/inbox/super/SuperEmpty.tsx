@@ -9,6 +9,8 @@ import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
 import { useSuperRecord } from './superStore';
 import { SUPER_WORDS as W } from './words';
+import { useScheduled } from '../scheduled/store';
+import { openRoutine } from './RoutineSettingsItem';
 
 /** The super thread the list's filter shows alone, else null. */
 export function useLoneSuper(): string | null {
@@ -19,12 +21,14 @@ export function useLoneSuper(): string | null {
 }
 
 export function SuperEmpty({ id }: { id: string }) {
-  const record = useSuperRecord(id, true);
-  const name = record?.name ?? W.loading;
+  // A routine of the group (SuperSection.tsx) that has not run yet: its name, and its own editor.
+  const routine = useScheduled().rows?.find((r) => r.id === id);
+  const record = useSuperRecord(id, !routine);
+  const name = routine?.name ?? record?.name ?? W.loading;
   return (
     <div className="ib-empty-list ib-lflt-empty" data-super-empty={id}>
       <b dir="auto">{W.nothingYet(name)}</b>
-      <button type="button" className="ib-btn" aria-label={W.settingsOf(name)} onClick={() => openSuperDialog({ kind: 'edit', id, name })} data-super-empty-settings="">
+      <button type="button" className="ib-btn" aria-label={W.settingsOf(name)} onClick={() => (routine ? openRoutine(id) : openSuperDialog({ kind: 'edit', id, name }))} data-super-empty-settings="">
         {W.settings}
       </button>
     </div>

@@ -78,6 +78,9 @@ export const SUPER_WORDS = {
   onComputer: 'This computer',
   onComputerWhat: 'Logs, jobs, CI',
   onComputerName: 'This computer',
+  // A routine (opens the routine editor's new one).
+  routine: 'Run a prompt on a schedule',
+  routineWhat: 'Every run replies in one thread',
   startersTitle: 'Or try a ready-made one',
   close: 'Close',
   // The second step's rows (label, then a value that opens a menu).

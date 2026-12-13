@@ -23,7 +23,7 @@ import { ScheduledTable, type RowActs } from './ScheduledTable';
 import { farRoutinesOn, putScheduled, readScheduled, rowAway, useScheduledPage } from './store';
 import { timeFrom } from './words';
 
-export { useScheduledOn } from './store';
+export { useRoutinesRow } from './ScheduledNav';
 export { RoutineChangedLine } from './ChangedLine';
 
 /** The capability switch: `loading` until the settings are read; `unsupported` where launch is not (Windows). */

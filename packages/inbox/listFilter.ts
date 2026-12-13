@@ -40,8 +40,8 @@ import { agentName } from './tags';
 export type RowTagsOf = (row: InboxListRow) => readonly string[];
 const ownTags: RowTagsOf = (row) => row.tags ?? [];
 
-/** The row is the thread of one of this computer's routines (listFilterRoutines.ts): the filter's Routine group tests it. */
-export type RowIsRoutine = (row: InboxListRow) => boolean;
+/** The row is the thread of one of this computer's routines (listFilterRoutines.ts), of routine `id` when given. */
+export type RowIsRoutine = (row: InboxListRow, id?: string) => boolean;
 const noRoutine: RowIsRoutine = () => false;
 
 /** The Routine group's picks: a routine's own thread, or every other thread. */
@@ -117,8 +117,8 @@ export interface ListFilter {
   /** Routine picks; empty: every thread. Apply only while Routines are on (`appliedFilter`'s `routinesOn`). */
   routines: readonly RoutinePick[];
   /**
-   * Super thread ids (the sidebar's Super threads group, super/SuperSection.tsx): only their rows (`row.super.id`).
-   * Apply only while Super threads are on (`appliedFilter`); absent from a filter made before them.
+   * Super thread ids (the sidebar's Super threads group, super/SuperSection.tsx): only their rows (`row.super.id`), or a
+   * routine's id there: its thread. Apply only while Super threads are on (`appliedFilter`); absent from a filter made before them.
    */
   supers?: readonly string[];
 }
@@ -214,7 +214,7 @@ export function rowMatches(row: InboxListRow, filter: ListFilter, now: number, s
   if (skip !== 'notSeen' && filter.notSeen && !rowNotSeen(row)) return false;
   if (skip !== 'tags' && filter.tags.length > 0 && !tagsOf(row).some((id) => filter.tags.includes(id))) return false;
   if (skip !== 'routines' && filter.routines.length > 0 && !filter.routines.includes(isRoutine(row) ? 'routine' : 'other')) return false;
-  if (skip !== 'supers' && filter.supers && filter.supers.length > 0 && !(row.super && filter.supers.includes(row.super.id))) return false;
+  if (skip !== 'supers' && filter.supers && filter.supers.length > 0 && !filter.supers.some((id) => row.super?.id === id || isRoutine(row, id))) return false;
   return true;
 }
 

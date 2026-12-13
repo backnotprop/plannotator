@@ -1,0 +1,145 @@
+/**
+ * Routines inside the Super threads group (view only; the records stay routines). With the switch off nothing moves:
+ * the Routines row is offered and the group draws nothing. On: each routine is listed in the group, the Routines row
+ * goes, a press shows only that routine's thread, its right-click Settings opens the routine's own editor, and New super
+ * thread's "Run a prompt on a schedule" opens the routine editor's new one.
+ *
+ * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
+
+const hasDom = typeof document !== 'undefined';
+const { SuperSection, setSuperGroupOpen } = (hasDom ? await import('./SuperSection') : {}) as typeof import('./SuperSection');
+const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
+const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogState') : {}) as typeof import('./dialogState');
+const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
+const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
+const { resetScheduledForTests } = (hasDom ? await import('../scheduled/store') : {}) as typeof import('../scheduled/store');
+const { useRoutinesRow } = (hasDom ? await import('../scheduled/ScheduledNav') : {}) as typeof import('../scheduled/ScheduledNav');
+const { routineThreadTest } = (hasDom ? await import('../listFilterRoutines') : {}) as typeof import('../listFilterRoutines');
+const { NO_LIST_FILTER, filterListSections, resetListFilterForTests, useListFilter, writeListFilter } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
+const { setStorageBackend, resetStorageBackend } = (hasDom ? await import('@plannotator/ui/utils/storage') : {}) as typeof import('@plannotator/ui/utils/storage');
+
+const TRIAGE = 'sch_01M9ROUTINEGROUP0000000TR';
+const DEPS = 'sch_01M9ROUTINEGROUP0000000DE';
+const routine = (id: string, name: string, thread: string) => ({ id, name, enabled: true, thread_id: thread }) as unknown as InboxScheduledRow;
+const ROUTINES = [routine(TRIAGE, 'Morning triage', 'msg_triage'), routine(DEPS, 'Dependency check', 'msg_deps')];
+const now = new Date().toISOString();
+const row = (id: string, extra: Partial<InboxListRow> = {}) => ({ thread_id: id, project: { id: 'prj_1', name: 'harbor' }, last_at: now, unread: false, participants: [], ...extra }) as unknown as InboxListRow;
+const ROWS = [row('msg_triage', { unread: true }), row('msg_deps'), row('msg_other'), row('msg_super', { super: { id: 'sch_01M9SUPER', name: 'harbor PRs', source: 'github' } })];
+
+const stored = new Map<string, string>();
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+let savedFetch: typeof fetch;
+
+beforeEach(() => {
+  if (!hasDom) return;
+  savedFetch = globalThis.fetch;
+  stored.clear();
+  setStorageBackend({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value), removeItem: (key) => void stored.delete(key) });
+  resetSuperStoreForTests();
+  resetScheduledForTests(ROUTINES, true);
+  writeListFilter(NO_LIST_FILTER);
+  resetListFilterForTests();
+  location.hash = '';
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).startsWith('/api/inbox/super')) return Response.json({ super: [], counts: {}, sources: { github: { connected: true, state: 'ok', via: 'gh' } } });
+    return Response.json({ toolkits: [] });
+  }) as typeof fetch;
+});
+
+afterEach(() => {
+  if (!hasDom) return;
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  closeSuperDialog();
+  globalThis.fetch = savedFetch;
+  adoptSuperOn(false);
+  writeListFilter(NO_LIST_FILTER);
+  resetScheduledForTests();
+  resetStorageBackend();
+});
+
+const settle = async (ms = 30) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
+async function draw(node: ReactNode) {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(node));
+  await settle();
+}
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+
+/** The Routines row as App offers it (`onScheduled` is given only while this says yes). */
+function RoutinesRow({ superOn }: { superOn: boolean }) {
+  return <i data-routines-row={String(useRoutinesRow({ scheduled_threads: { on: true }, experimental: { super: { on: superOn } } } as never))} />;
+}
+/** What the list shows under the filter the group's press wrote. */
+function Listed() {
+  const [filter] = useListFilter();
+  const sections = filterListSections([{ key: 'all', threads: ROWS } as unknown as InboxListSection], filter, Date.now(), undefined, undefined, routineThreadTest(ROUTINES)!);
+  return <i data-listed={sections.flatMap((s) => s.threads.map((t) => t.thread_id)).join(',')} />;
+}
+const group = (superOn: boolean) => (
+  <>
+    <RoutinesRow superOn={superOn} />
+    <SuperSection rows={ROWS} pick={(go) => go} phone={false} />
+    <Listed />
+  </>
+);
+
+test.skipIf(!hasDom)('switch off: the Routines row stays and no group lists the routines', async () => {
+  setSuperGroupOpen(true);
+  await draw(group(false));
+  expect($('[data-routines-row]')?.dataset.routinesRow).toBe('true');
+  expect($('[data-super-section]')).toBeNull();
+  expect($('[data-super-routine]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('switch on: the routines are in the group, the Routines row goes, and a press shows only that routine’s thread', async () => {
+  adoptSuperOn(true);
+  setSuperGroupOpen(true);
+  await draw(group(true));
+  expect($('[data-routines-row]')?.dataset.routinesRow).toBe('false');
+  const rows = [...document.querySelectorAll<HTMLElement>('[data-super-routine]')];
+  expect(rows.map((r) => r.textContent)).toEqual(['Morning triage1 new', 'Dependency check']);
+  await act(async () => $(`[data-super-row="${TRIAGE}"]`)!.click());
+  expect($('[data-listed]')?.dataset.listed).toBe('msg_triage');
+  await act(async () => $(`[data-super-row="${TRIAGE}"]`)!.click());
+  expect($('[data-listed]')?.dataset.listed).toBe('msg_triage,msg_deps,msg_other,msg_super');
+});
+
+test.skipIf(!hasDom)('a routine’s right-click Settings opens its own routine editor', async () => {
+  adoptSuperOn(true);
+  setSuperGroupOpen(true);
+  await draw(group(true));
+  await act(async () => void $(`[data-super-row="${DEPS}"]`)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 200 })));
+  await settle();
+  const item = $(`[data-super-menu="${DEPS}"] [data-row-action="routine-settings"]`);
+  expect(item?.textContent).toBe('Dependency check settings');
+  await act(async () => item!.click());
+  expect(location.hash).toBe(`#routine=${DEPS}`);
+});
+
+test.skipIf(!hasDom)('New super thread’s “Run a prompt on a schedule” opens the new routine editor, offered only where Routines are on', async () => {
+  adoptSuperOn(true);
+  await draw(<SuperDialogHost />);
+  act(() => openSuperDialog({ kind: 'new' }));
+  await settle();
+  await act(async () => $('[data-super-source="routine"]')!.click());
+  await settle();
+  expect(location.hash).toBe('#routine=new');
+  expect($('[data-super-modes]')).toBeNull();
+  act(() => resetScheduledForTests(null, false));
+  act(() => openSuperDialog({ kind: 'new' }));
+  await settle();
+  expect($('[data-super-modes]')).not.toBeNull();
+  expect($('[data-super-source="routine"]')).toBeNull();
+});

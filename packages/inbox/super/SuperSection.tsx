@@ -9,6 +9,9 @@
  *
  * A right-click on a super thread (or a finger held on it), as a tag's: its Settings and Pause (SuperMenuItems.tsx),
  * so one with no thread yet (no top line, no row ⋯) has a way into them too. No new key: the platform's menu key.
+ *
+ * The person's routines (scheduled/store.ts, read as the list filter reads them) follow, each with the Routines mark:
+ * a press shows only its thread, as a super thread's does; its right-click Settings opens the routine's own editor.
  */
 import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
@@ -26,6 +29,8 @@ import { useSuperThreads } from './superStore';
 import { openSuperDialog } from './dialogState';
 import { lastCheckSays } from './githubWords';
 import { SUPER_WORDS as W } from './words';
+import { useScheduled } from '../scheduled/store';
+import { RoutineSettingsItem } from './RoutineSettingsItem';
 
 export const SUPER_OPEN_COOKIE = 'plannotator-inbox-super-open';
 const foldListeners = new Set<() => void>();
@@ -42,6 +47,7 @@ export function setSuperGroupOpen(open: boolean): void {
 }
 
 type Pick = (run: () => void) => () => void;
+type Entry = SuperRowStats & { routine?: true };
 
 /** `toInbox`: the sidebar's way back to the Inbox list, when another page shows (the filter is the list's). */
 type Props = { rows: readonly InboxListRow[]; pick: Pick; phone: boolean; toInbox?: () => void };
@@ -67,7 +73,13 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
       return toolkit && !s.toolkit ? { ...s, toolkit, toolkit_name: name } : s;
     });
   }, [records, stats]);
-  const fresh = [...stats.values()].filter((s) => s.unread > 0).length;
+  const scheduled = useScheduled().rows;
+  const routines = useMemo(() => {
+    const unread = new Set(rows.flatMap((r) => (r.unread ? [r.thread_id] : [])));
+    return (scheduled ?? []).map((r): Entry => ({ id: r.id, name: r.name, unread: r.thread_id && unread.has(r.thread_id) ? 1 : 0, today: 0, routine: true }));
+  }, [scheduled, rows]);
+  const all: Entry[] = [...list, ...routines];
+  const fresh = [...stats.values(), ...routines].filter((s) => s.unread > 0).length;
   const toggle = (superId: string) => {
     setFilter({ ...filter, supers: shown.length === 1 && shown[0] === superId ? [] : [superId] });
     toInbox?.();
@@ -80,14 +92,14 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const menu = useContextMenuTrigger({
     itemOf: (target) => (target instanceof Element ? target.closest<HTMLElement>('[data-super-row]') : null),
     idOf: (row) => row.getAttribute('data-super-row'),
-    has: (superId) => list.some((s) => s.id === superId),
+    has: (superId) => all.some((s) => s.id === superId),
     buttonFor: rowFor,
-    slotOf: () => ({ order: list.map((s) => s.id), fallback: () => document.getElementById(`${id}-h`) }),
-    stateOf: (superId) => list.find((s) => s.id === superId)?.name ?? '',
+    slotOf: () => ({ order: all.map((s) => s.id), fallback: () => document.getElementById(`${id}-h`) }),
+    stateOf: (superId) => all.find((s) => s.id === superId)?.name ?? '',
     onTarget: setAimed,
     longPress: true,
   });
-  const target = menu.targetId ? (list.find((s) => s.id === menu.targetId) ?? null) : null;
+  const target = menu.targetId ? (all.find((s) => s.id === menu.targetId) ?? null) : null;
   // Settings: the dialog takes focus, so the menu's close moves none.
   const openSettings = (run: () => void) => {
     menu.keepFocus();
@@ -117,10 +129,10 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
       <ContextMenu.Root {...menu.root}>
       <ContextMenu.Trigger ref={body} className="ib-tags sp-list" id={`${id}-b`} role="group" aria-labelledby={`${id}-h`} data-closed={open ? undefined : ''} {...menu.trigger}>
         {open &&
-          list.map((s) => {
+          all.map((s) => {
             const current = shown.includes(s.id);
             // Its last check of GitHub failed: a small mark, what went wrong in its Tip (and its accessible name).
-            const failed = lastCheckSays(counts[s.id]?.last_error_code, github);
+            const failed = s.routine ? null : lastCheckSays(counts[s.id]?.last_error_code, github);
             return (
               <button
                 key={s.id}
@@ -130,10 +142,11 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 aria-pressed={current}
                 onClick={pick(() => toggle(s.id))}
                 data-super-row={s.id}
+                data-super-routine={s.routine ? '' : undefined}
                 data-menu={aimed === s.id ? '' : undefined}
               >
                 <span className="sp-side-mk" aria-hidden="true">
-                  <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={phone ? 18 : 15} />
+                  {s.routine ? <Icon name="scheduled" /> : <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={phone ? 18 : 15} />}
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}
@@ -159,7 +172,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
           {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
           <ContextMenu.Positioner className="ib-pm-pos" data-phone={phone ? '' : undefined}>
             <ContextMenu.Popup className="ib-pm" aria-label={target?.name ?? W.loading} data-super-menu={target?.id} {...menu.popup}>
-              {target && <SuperItems id={target.id} name={target.name} open={openSettings} sep={false} />}
+              {target && (target.routine ?<RoutineSettingsItem id={target.id} name={target.name} open={openSettings} /> : <SuperItems id={target.id} name={target.name} open={openSettings} sep={false} />)}
             </ContextMenu.Popup>
           </ContextMenu.Positioner>
         </ContextMenu.Portal>
