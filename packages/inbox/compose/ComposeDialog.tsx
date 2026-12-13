@@ -1812,8 +1812,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }}
           idBase={`ib-cp-tname-${uid}`}
         />
-        {co.chip}
-        {boardChip && <BoardChip on={boardOn} onToggle={() => (setBoardOn(!boardOn), rememberComposeBoardChoice(!boardOn))} />}{shipIt.chip}
+        <span className="ib-cp-chips">{co.chip}
+        {boardChip && <BoardChip on={boardOn} onToggle={() => (setBoardOn(!boardOn), rememberComposeBoardChoice(!boardOn))} />}{shipIt.chip}</span>
       </div>}
       {start && !start.project.exists && <FolderMissingNote root={start.project.root} home={startHome} project={start.project.name} agentName={start.name} unplugged={startUnplugged} scratch={!!launch?.scratch} onPick={() => setFolderMenu(true)} />}
       {held && start && <HeldStartNote held={held} name={start.name} />}

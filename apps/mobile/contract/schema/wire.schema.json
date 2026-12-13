@@ -1603,6 +1603,7 @@
               "type": "string",
               "enum": [
                 "replied",
+                "shipping",
                 "wrote_again"
               ],
               "x-open": true

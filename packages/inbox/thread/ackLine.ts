@@ -1,6 +1,7 @@
 /** The line under a 👍 Looks good (parts/AckPill.tsx), pure for the tests. */
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { INBOX_AUTO_SEND_ACK_NOTES, wholeMinutes } from '@plannotator/core/inbox-types';
+import { isShipItReaction } from '@plannotator/core/inbox-ship-it';
 import { whenTime } from '../format';
 import { autoAfterText, deliveryLine, deliveryLinePlainText, TURN_ENDED_TEXT, waitInputs, type RecipientConnection } from '../deliveryLine';
 
@@ -38,6 +39,8 @@ export function ackPillLine(
   // The window ended after the person replied, or the agent wrote again: it was not sent.
   if (ack.not_sent === 'replied') return { state: 'not-sent', text: 'not sent: you replied' };
   if (ack.not_sent === 'wrote_again') return { state: 'not-sent', text: `not sent: ${agent} wrote again` };
+  // A Ship it reaction ships the thread (the server sent the instruction); its own words never go.
+  if (ack.not_sent === 'shipping' || (ack.settled_seq == null && isShipItReaction(ack.reaction))) return { state: 'not-sent', text: 'Shipping' };
   const you = `You, ${time(ack.at)} · `;
   if (ack.settled_seq == null) return { state: 'pending', text: `${you}goes to ${agent} in a few seconds` };
   // A 👍 settled before it was sent through (no note) never reaches a wake: it waits for a read. An agy conversation

@@ -461,9 +461,12 @@ test.skipIf(!hasDom)('the chip turned off: a plain New message (its title, the B
   await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true });
   await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
   expect(inDialog('[data-compose-board]')).toBeNull();
+  // Ship it is a plain thread's: never offered beside a pressed Coordinator, so it can't ride a coordinator's Send.
+  expect(inDialog('[data-compose-ship-it]')).toBeNull();
   act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
   expect(inDialog('h2')?.textContent).toBe('New message');
   expect(inDialog('[data-compose-board]')).not.toBeNull();
+  expect(inDialog('[data-compose-ship-it]')).not.toBeNull();
   // Still there, unpressed: the person can press it again.
   expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('false');
   typeWords();

@@ -215,6 +215,38 @@ describe("Ship it on a thread", () => {
     expect(w.row().section).toBe("waiting");
   });
 
+  test("the Ship it reaction ships as the press does, its own words never go; taking it back does not stop", () => {
+    const w = world();
+    const instructions = () => w.all().filter((m) => m.author.kind === "person" && m.body === SHIP_IT_INSTRUCTION);
+    w.control.reacted(w.store.ackMessage(w.thread, true, { emoji: "🎉" }).message);
+    expect(w.store.message(w.thread)!.ship_it ?? null).toBeNull();
+    w.control.reacted(w.store.ackMessage(w.thread, true, { emoji: "🚢", label: "Ship it" }).message);
+    expect(instructions()).toHaveLength(1);
+    expect(w.store.message(w.thread)!.ship_it?.instruction_id).toBe(instructions()[0]!.id);
+    w.store.ackMessage(w.thread, false);
+    w.deliver(instructions()[0]!.id);
+    w.later(SHIP_IT_REMIND_MS + MIN);
+    expect(w.reminders()).toHaveLength(1);
+    w.control.reacted(w.store.ackMessage(w.thread, true, { emoji: "🚢" }).message);
+    w.later(MIN);
+    w.store.settleAcks(10_000);
+    expect(instructions()).toHaveLength(1);
+    expect(w.store.message(w.thread)!.ack?.not_sent).toBe("shipping");
+    expect(w.all().filter((m) => m.ack_of)).toHaveLength(0);
+  });
+
+  test("already shipping, the Ship it reaction on the agent's next message sends nothing", () => {
+    const w = world();
+    w.control.press(w.thread, "press-1");
+    const next = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "Rebased; checks are running.", reply_to: w.all().at(-1)!.id }).message.id;
+    w.control.reacted(w.store.ackMessage(next, true, { emoji: "🚀", label: "ship it!" }).message);
+    w.later(MIN);
+    w.store.settleAcks(10_000);
+    expect(w.all().filter((m) => m.author.kind === "person" && m.body === SHIP_IT_INSTRUCTION)).toHaveLength(1);
+    expect(w.store.message(next)!.ack).toMatchObject({ reaction: { emoji: "🚀" }, not_sent: "shipping" });
+    expect(w.all().filter((m) => m.ack_of)).toHaveLength(0);
+  });
+
   test("New message's Ship it: the first message carries the instruction and the thread ships", async () => {
     const w = world();
     const compose = createInboxCompose({

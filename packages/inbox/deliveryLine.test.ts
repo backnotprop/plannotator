@@ -202,6 +202,12 @@ describe('a reply another agent read', () => {
   });
 });
 
+test('a Ship it reaction never says it goes to the agent: it ships the thread instead', () => {
+  const ack = { at: '2026-12-13T10:40:00.000Z', settled_seq: null, reaction: { emoji: '🚢', label: 'Ship it' } } as unknown as Parameters<typeof ackPillLine>[0];
+  expect(ackPillLine(ack, 'Claude Code', true, () => '10:40 AM')).toEqual({ state: 'not-sent', text: 'Shipping' });
+  expect(ackPillLine({ ...ack, reaction: { emoji: '🎉' } }, 'Claude Code', true, () => '10:40 AM').text).toContain('goes to Claude Code');
+});
+
 describe('an agy conversation not linked yet (`link`): every line carries its command', () => {
   const link = { busy: null, idle_since: null, send_now: false, link_command: INBOX_ANTIGRAVITY_LINK_COMMAND };
   const plain = `Saved for Antigravity. To wake it, ask the agent to run: ${INBOX_ANTIGRAVITY_LINK_COMMAND}`;

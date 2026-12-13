@@ -9830,6 +9830,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         } else if (body.reaction === null) reaction = null;
         const result = store.ackMessage(ackMatch[1]!, on, on ? reaction : undefined);
         if (on) scheduleAckSettle();
+        if (on) shipIt.reacted(result.message);
         return json(result);
       }
 
