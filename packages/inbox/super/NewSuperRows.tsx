@@ -58,7 +58,7 @@ export const appHeld = (draft: SuperDraft): boolean => draft.app !== null && dra
 /** A watch waits for its words and for who checks. */
 export const watchHeld = (draft: SuperDraft): boolean => !!draft.watch && (!draft.watch.what.trim() || !readerReady(draft.reader));
 
-/** The agent mode waits for both of its rows: Runs as chosen (with a folder for a new agent), and Bring me said. */
+/** The agent mode waits for both of its rows: Runs as chosen, and Bring me said. */
 export const curateHeld = (draft: SuperDraft): boolean => draft.reach === 'needs_me' && (!readerReady(draft.reader) || !draft.prompt.trim());
 
 /** The repos with the field's text added, as the server would read them. */

@@ -26,7 +26,6 @@ export const SUPER_WORDS = {
   startsInPlace: (place: string) => `, starts in ${place}`,
   newPer: (agent: string) => `New ${agent} per event`,
   inFolder: (folder: string) => `in ${folder}`,
-  pickFolder: 'Pick a folder',
   inScratch: 'in a new scratch folder',
   bringMe: 'Bring me',
   // "Bring me"'s grey example, the same for every app; never sent (an empty field holds Start watching and Save).

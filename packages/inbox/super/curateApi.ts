@@ -86,8 +86,8 @@ export function readerStateOf(record: unknown): CurateReaderState {
   return { state: 'ok' };
 }
 
-/** Whether the pick is whole: a session, or a new agent with a folder. */
-export const readerReady = (pick: ReaderPick | null): pick is ReaderPick => !!pick && (pick.kind === 'session' || pick.folder !== null);
+/** Whether an agent is picked (a new agent with no folder starts in a scratch folder, as the server does). */
+export const readerReady = (pick: ReaderPick | null): pick is ReaderPick => !!pick;
 
 /**
  * What Start watching and Save send for the agent mode: exactly the contract's fields. `clear` (a Save): a model or
