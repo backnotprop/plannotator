@@ -134,6 +134,25 @@ test.skipIf(!hasDom)('switch on: a routine’s press shows only that routine’s
   expect($('[data-listed]')?.dataset.listed).toBe('msg_triage,msg_deps,msg_other,msg_super');
 });
 
+test.skipIf(!hasDom)('routines alone keep the group’s empty line away; a routine switched off is never “Paused”, a paused super thread is', async () => {
+  adoptSuperOn(true);
+  setSuperGroupOpen(true);
+  resetScheduledForTests([ROUTINES[0], { ...ROUTINES[1], enabled: false }], true);
+  await draw(group());
+  expect(document.querySelectorAll('[data-super-routine]').length).toBe(2);
+  expect($('[data-super-section] .ib-side-empty')).toBeNull();
+  expect($('[data-super-paused]')).toBeNull();
+  act(() => root!.unmount());
+  resetSuperStoreForTests();
+  resetScheduledForTests(ROUTINES, true);
+  globalThis.fetch = (async () => Response.json({ super: [{ id: 'sch_01M9SUPER', name: 'harbor PRs', enabled: false, triggers: [{ kind: 'github' }] }], counts: {}, sources: { github: { connected: true, state: 'ok', via: 'gh' } } })) as unknown as typeof fetch;
+  root = createRoot(host!);
+  await act(async () => root!.render(group()));
+  await settle();
+  expect($('[data-super-row="sch_01M9SUPER"] [data-super-paused]')).not.toBeNull();
+  expect(document.querySelectorAll('[data-super-routine] [data-super-paused]').length).toBe(0);
+});
+
 test.skipIf(!hasDom)('a routine’s right-click Settings opens its own routine editor', async () => {
   adoptSuperOn(true);
   setSuperGroupOpen(true);

@@ -82,6 +82,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
     return (scheduled.rows ?? []).map((r): Entry => ({ id: r.id, name: r.name, unread: r.thread_id && unread.has(r.thread_id) ? 1 : 0, today: 0, routine: true, computer: routineComputer(scheduled, r) }));
   }, [scheduled, rows]);
   const all: Entry[] = [...list, ...routines];
+  const paused = useMemo(() => new Set(records?.filter((r) => r.enabled === false).map((r) => r.id)), [records]);
   const fresh = [...stats.values(), ...routines].filter((s) => s.unread > 0).length;
   const toggle = (superId: string) => {
     setFilter({ ...filter, supers: shown.length === 1 && shown[0] === superId ? [] : [superId] });
@@ -134,13 +135,14 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
         {open &&
           all.map((s) => {
             const current = shown.includes(pickOf(s));
-            // Its last check of GitHub failed: a small mark, what went wrong in its Tip (and its accessible name).
-            const failed = s.routine ? null : lastCheckSays(counts[s.id]?.last_error_code, github);
+            // A super thread's own: paused, and its last check failed (a small mark, what went wrong in its Tip and accessible name).
+            const off = !s.routine && paused.has(s.id);
+            const failed = s.routine ? null : lastCheckSays(counts[s.id]?.last_error_code, github, s.toolkit ? (s.toolkit_name ?? s.toolkit) : null);
             return (
               <button
                 key={s.id}
                 type="button"
-                className={`ib-proj${s.unread === 0 ? ' ib-proj-quiet' : ''}${current ? ' ib-on' : ''}`}
+                className={`ib-proj${s.unread === 0 || off ? ' ib-proj-quiet' : ''}${current ? ' ib-on' : ''}`}
                 aria-current={current ? 'page' : undefined}
                 aria-pressed={current}
                 onClick={pick(() => toggle(pickOf(s)))}
@@ -162,7 +164,11 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                     </span>
                   </Tip>
                 )}
-                {s.unread > 0 && (
+                {off ? (
+                  <span className="ib-n" data-super-paused="">
+                    {W.paused}
+                  </span>
+                ) : s.unread > 0 && (
                   <span className="ib-n">
                     {formatCount(s.unread)}
                     <span className="ib-sr"> new</span>
@@ -172,6 +178,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
             );
           })}
       </ContextMenu.Trigger>
+        {open && records && list.length === 0 && routines.length === 0 && <div className="ib-side-empty">{W.groupEmpty}</div>}
         <ContextMenu.Portal container={portal ?? undefined}>
           {phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
           <ContextMenu.Positioner className="ib-pm-pos" data-phone={phone ? '' : undefined}>

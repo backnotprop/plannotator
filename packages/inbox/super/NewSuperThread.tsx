@@ -31,7 +31,7 @@ import type { InboxComposioToolkit } from '@plannotator/core/inbox-types';
 import { readComposioApps, readComposioStart, saveComposioKey } from './composioApps';
 import { ComposioKeyRow } from './ComposioKeyRow';
 import { forgetMissingLogos } from './AppLogo';
-import { AppLine } from './AppParts';
+import { AppLine, connectionOf } from './AppParts';
 import { farRoutinesOn, useScheduled } from '../scheduled/store';
 import { openRoutine } from './RoutineSettingsItem';
 
@@ -293,7 +293,7 @@ export function NewSuperThread() {
                   {draft.app ? <span className="sp-icon sp-app-icon"><SuperMark toolkit={draft.app.slug} name={draft.app.name} logo={logoKnown(apps, draft.app.slug)} size={20} /></span> : draft.local ? <span className="sp-icon sp-app-icon"><Icon name="terminal" size={20} /></span> : <SuperIconMenu icon={draft.icon} set={(icon) => set({ icon })} portal={portal} size={20} />}
                   <input id={`${id}-t`} className="sp-name sp-name-new" value={draft.name} maxLength={80} aria-label={W.nameLabel} onChange={(e) => set({ name: e.target.value })} data-super-name="" />
                 </div>
-                {draft.app ? <AppLine app={draft.app} connected={apps.find((a) => a.slug === draft.app!.slug)?.connected ?? null} /> : !draft.local && <SuperGitHubLine github={github} record={null} />}
+                {draft.app ? <AppLine app={draft.app} connected={connectionOf(apps.find((a) => a.slug === draft.app!.slug))} /> : !draft.local && <SuperGitHubLine github={github} record={null} />}
               </div>
               {close}
             </div>
