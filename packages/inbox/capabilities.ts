@@ -13,7 +13,7 @@ import { reloadSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import type { InboxEventHandlers, InboxExperimentalSettings, SettingsModel } from './api';
 
 /** The switches of Settings → Capabilities → Experimental that a row turns (`POST /api/inbox/settings` `{ experimental: { <name> } }`). */
-export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane' | 'coordinator' | 'assistant';
+export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane' | 'coordinator' | 'assistant' | 'super';
 
 export type InboxCapabilities = Parameters<NonNullable<InboxEventHandlers['onCapabilities']>>[0];
 
@@ -25,7 +25,7 @@ type CapabilitySettings = Pick<SettingsModel, 'board' | 'decision_mode' | 'steps
  * server). Read by name; anything else is none.
  */
 export function experimentalOfFrame(value: unknown): InboxExperimentalSettings | undefined {
-  const v = value && typeof value === 'object' ? (value as { decision_mode?: unknown; grid?: unknown; swarm?: unknown; thread_pane?: unknown; coordinator?: unknown; assistant?: unknown }) : null;
+  const v = value && typeof value === 'object' ? (value as { decision_mode?: unknown; grid?: unknown; swarm?: unknown; thread_pane?: unknown; coordinator?: unknown; assistant?: unknown; super?: unknown }) : null;
   const one = (s: unknown) => {
     const x = s && typeof s === 'object' ? (s as { on?: unknown; env?: unknown }) : null;
     return x && typeof x.on === 'boolean' ? { on: x.on, env: typeof x.env === 'boolean' ? x.env : null } : null;
@@ -39,7 +39,9 @@ export function experimentalOfFrame(value: unknown): InboxExperimentalSettings |
   const coordinator = one(v?.coordinator);
   // The Inbox assistant's switch (assistant/AssistantSwitchRow.tsx): absent, it is off here.
   const assistant = one(v?.assistant);
-  return { decision_mode: decisionMode, ...(grid ? { grid } : {}), ...(swarm ? { swarm } : {}), ...(threadPane ? { thread_pane: threadPane } : {}), ...(coordinator ? { coordinator } : {}), ...(assistant ? { assistant } : {}) };
+  // Super threads' switch (super/SuperSwitchRow.tsx): without it here, a save's own frame would turn them off again.
+  const superThreads = one(v?.super);
+  return { decision_mode: decisionMode, ...(grid ? { grid } : {}), ...(swarm ? { swarm } : {}), ...(threadPane ? { thread_pane: threadPane } : {}), ...(coordinator ? { coordinator } : {}), ...(assistant ? { assistant } : {}), ...(superThreads ? { super: superThreads } : {}) };
 }
 
 /** True when the frame names any switch (an empty one: the window reads the settings again instead). */
