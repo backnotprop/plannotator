@@ -145,14 +145,16 @@ test('beside an open thread the two-line rows have no line either', async () => 
   for (const line of await rows.evaluateAll((els) => els.map((e) => getComputedStyle(e).borderBottomColor))) expect(line).toBe('rgba(0, 0, 0, 0)');
   // The open row's pill reads with no lines around it.
   expect(await page.locator('.ib-nrow.ib-sel').evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
-  // Only the rows lose their lines: the thread's own lines (its header's, its foot's) keep today's colour.
-  const lines = () => page.evaluate(() => [getComputedStyle(document.querySelector('.ib-phead')!).borderBottomColor, getComputedStyle(document.querySelector('.ib-pfoot')!).borderTopColor]);
-  const soft = await lines();
+  // Only the rows lose their lines: the thread's foot keeps today's colour. Its header has no line on a computer, as
+  // the list's header has none beside it.
+  const line = () => page.evaluate(() => getComputedStyle(document.querySelector('.ib-pfoot')!).borderTopColor);
+  const soft = await line();
   const back = await todays(page, 'rows');
-  const today = await lines();
+  const today = await line();
   await back();
   expect(soft).toEqual(today);
-  expect(soft[0]).not.toBe('rgba(0, 0, 0, 0)');
+  expect(soft).not.toBe('rgba(0, 0, 0, 0)');
+  expect(await page.locator('section.ib-pane .ib-phead').evaluate((e) => getComputedStyle(e).borderBottomStyle)).toBe('none');
   await shot(page, '2-thread');
 });
 
@@ -238,7 +240,8 @@ test('layout corners are one step smaller; buttons keep theirs', async () => {
   await page.goto(`${world.url}#thread=${world.thread}`);
   await expect(page.locator('section.ib-pane [data-thread-more]')).toBeVisible();
   const r = (selector: string, pseudo?: string) => page.locator(selector).first().evaluate((e, p) => getComputedStyle(e, p ?? null).borderTopLeftRadius, pseudo);
-  expect(await r('.ib-main > .ib-pane')).toBe('10px');
+  // The panes sit flush: only the one against the sidebar's gutter (the list) rounds its corners there.
+  expect(await r('.ib-main > .ib-pane')).toBe('0px');
   expect(await r('.ib-main > .ib-listcol')).toBe('10px');
   expect(await r('.ib-nrow', '::before')).toBe('8px');
   expect(await r('.ib-band')).toBe('8px');

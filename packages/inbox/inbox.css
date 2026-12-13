@@ -7102,9 +7102,16 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   /* Where its room is short (a thread beside its file, side by side) the title steps down a size, so more of it stays
      readable; the buttons keep their place. */
   .ib-phead h2.ib-phsubj { container: ib-bartitle / inline-size; }
+  /* Beside its file the bar is 440 px: the way back shows its chevron alone (its name and tooltip still say where to). */
+  .pn-inbox .ib-main > .ib-pane.ib-withfile > .ib-phead .ib-pback { width: 30px; padding: 0; justify-content: center; }
+  .ib-main > .ib-pane.ib-withfile > .ib-phead .ib-pback-l { display: none; }
 }
+/* `1lh`: the words keep the title's line box, so a smaller title stays centred in the bar. Under 120 px, the bar's type before 2026-12 (13.5 px). */
 @container ib-bartitle (max-width: 240px) {
-  .pn-inbox .ib-phead h2.ib-phsubj > .ib-phsubj-t { font-size: var(--ib-fs-15, 15px); font-weight: 600; letter-spacing: normal; }
+  .pn-inbox .ib-phead h2.ib-phsubj > .ib-phsubj-t { font-size: var(--ib-fs-15, 15px); font-weight: 600; letter-spacing: normal; line-height: 1lh; }
+}
+@container ib-bartitle (max-width: 120px) {
+  .pn-inbox .ib-phead h2.ib-phsubj > .ib-phsubj-t { font-size: var(--ib-fs-13-5, 13.5px); }
 }
 
 .ib-art { padding: 2px 0 28px; }
