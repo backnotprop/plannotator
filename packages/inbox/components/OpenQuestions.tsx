@@ -215,7 +215,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
       if (!force && key === fittedFor.current) return;
       fittedFor.current = key;
       // The checklist button beside it gives way first (its chevron), so these words stay whole longest.
-      const withSteps = buttons.querySelector(':scope > [data-steps-button]') !== null;
+      const withSteps = buttons.querySelector(':scope > [data-steps-line]') !== null;
       const apply = (next: FootFit & { steps?: boolean }) => {
         drawOpenQuestionsForm(button, next);
         drawStepsFit(buttons, next.steps === true);

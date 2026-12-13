@@ -1,26 +1,25 @@
 /**
- * The thread foot's steps button (approval "inbox-thread-steps", A1): "◑ 3/6 ⌃" beside the open questions, opening
- * the steps in a popover on a desktop and a sheet from the bottom edge on a phone, by the open-questions list's
- * rules (its positioner and scrim classes; 44 px targets on a phone). Base UI's Popover carries the keys (Escape
- * closes, focus back to the button) and `aria-expanded`. No keyboard shortcut (the approval's "Out of scope").
+ * The thread foot's checklist (approval "inbox-thread-steps", A1), drawn as the edge line (the owner's pick "D · Edge
+ * line", 2026-12-13): one line of text at the row's right edge, "◉ Step 3 of 6 · Back off 2s, 8s… · 5 min ⌃", a pill
+ * only under the pointer or focus. Pressing it opens the steps in a popover on a desktop and a sheet from the bottom
+ * edge on a phone, by the open-questions list's rules (its positioner and scrim classes; 44 px targets on a phone).
+ * Base UI's Popover carries the keys (Escape closes, focus back to the line) and `aria-expanded`. No keyboard shortcut.
  *
- * The look (approval "inbox-checklist-spinners-2026-11-07", mock 1, and its 11:25Z addendum): the button looks like
- * Reply (its `.ib-btn` surface, theme tokens only) and shows the current step's mark, the amber pause while a step
- * waits on the person, the spinner while one is worked on, else the pie; then the count ("1/4"). It shows the list
- * that waits on the person, else the newest (one list per agent session; the panel shows them all). Freshness is
- * each list's presence class: the spinner turns while its step is in progress, busy or idle, and is still and grey
- * once the session ended, when the head adds "as of <time>".
+ * It shows the list that waits on the person, else the newest (one list per agent session; the panel shows them
+ * all). It moves only when the step changes (the words rise once) and when the session starts or stops (the dot
+ * fills or empties); nothing loops, so an idle session's line is still. A polite live region says the new step.
  */
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import type { InboxStepsWire } from '@plannotator/core/inbox-types';
+import type { InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { agentName } from '../format';
 import { drawStepsFit, fitFootRow, laidOutChildren } from '../footFit';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { presenceClass, stepsAsOf, stepsButtonList, stepsButtonMark, stepsCount, stepsName, stepsWaitingNameTail, type StepsAnsweredSince } from './model';
-import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
+import { presenceClass, stepsButtonList, stepsName, type StepsAnsweredSince } from './model';
+import { stepsEdgeLine, type EdgeMark } from './edgeLine';
+import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsLists, type StepsFolds } from './StepsList';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 
@@ -42,9 +41,17 @@ export interface StepsButtonProps {
   answeredSince?: StepsAnsweredSince;
   /** Opens the thread pane on Working on (threadPane/), when the thread offers it: an icon in the head, beside the Board's. */
   onPane?: (() => void) | null;
+  /** The thread's messages: an idle session is "quiet" since the later of its list's last write and its last message here. */
+  messages?: readonly Pick<InboxMessageWire, 'author' | 'created_at'>[];
 }
 
-export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince, onPane = null }: StepsButtonProps) {
+/** When a session last wrote in the thread, or null. */
+function lastHeardOf(messages: StepsButtonProps['messages'], session: string | null | undefined): string | null {
+  if (!messages || !session) return null;
+  return messages.reduce<string | null>((last, m) => (m.author.kind === 'agent' && m.author.session === session && (!last || m.created_at > last) ? m.created_at : last), null);
+}
+
+export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince, onPane = null, messages }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
   // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
   const [folds, setFolds] = useState<StepsFolds>({});
@@ -57,9 +64,11 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   // The row's fit: read only, this button gives way first (its chevron goes). Beside the open questions button,
   // that button's fit does it (before its own words shorten); alone, this one fits itself, on each render and resize.
   const fittedFor = useRef('');
+  /** The step the line first showed: a later one moves the words once and is said in the live region. */
+  const firstKey = useRef<string | null>(null);
   const fitRef = useRef<() => void>(() => {});
   fitRef.current = () => {
-    const buttons = trigger.current?.parentElement;
+    const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
     if (!buttons || buttons.querySelector('[data-open-questions]')) return;
     const key = `${buttons.getBoundingClientRect().width}|${laidOutChildren(buttons).map((el) => el.textContent ?? '').join('|')}`;
     if (key === fittedFor.current) return;
@@ -68,7 +77,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   };
   useLayoutEffect(() => fitRef.current());
   useLayoutEffect(() => {
-    const buttons = trigger.current?.parentElement;
+    const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
     if (!buttons || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => fitRef.current());
     observer.observe(buttons);
@@ -78,8 +87,10 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   if (!first) return null;
   // Another session's list too: "+1" says it is there (the panel shows them all).
   const more = lists.length - 1;
-  const asOf = stepsAsOf(first);
-  const name = `${stepsName(agentName(first.agent), first)}${stepsWaitingNameTail(first, answeredSince)}${asOf ? `, as of ${asOf}` : ''}${more > 0 ? `, and ${more} more checklist${more === 1 ? '' : 's'}` : ''}`;
+  const line = stepsEdgeLine(first, { answeredSince, lastHeard: lastHeardOf(messages, first.agent.session) });
+  firstKey.current ??= line.key;
+  const moved = line.key !== firstKey.current;
+  const name = [`${stepsName(agentName(first.agent), first)}.`, line.said, line.spokenTail, more > 0 ? `And ${more} more checklist${more === 1 ? '' : 's'}.` : ''].filter(Boolean).join(' ');
   const waitingFor = (list: InboxStepsWire) => {
     const go = onWaiting(list);
     return go
@@ -99,13 +110,56 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
         setOpen(next);
       }}
     >
-      <Popover.Trigger ref={trigger} className={`ib-btn ib-st-btn ${presenceClass(first.presence)}`} data-steps-button="" aria-label={name}>
-        <StepsButtonFace list={first} more={more} answeredSince={answeredSince} />
-      </Popover.Trigger>
+      <span className="ib-st-edge" data-steps-line="">
+        <Popover.Trigger
+          ref={trigger}
+          className={`ib-btn ib-st-line ${presenceClass(first.presence)}`}
+          data-steps-button=""
+          data-steps-state={line.mark}
+          data-phone={phone ? '' : undefined}
+          aria-label={name}
+        >
+          {/* Keyed by the step: a new step draws new words, which rise once (`data-moved`); the first one never moves. */}
+          <span className="ib-st-words" key={line.key} data-moved={moved ? '' : undefined} aria-hidden="true">
+            <EdgeMarkGlyph mark={line.mark} />
+            {line.position && !phone && (
+              <>
+                <span className="ib-st-at">{line.position}</span>
+                <span className="ib-st-dot ib-st-at">·</span>
+              </>
+            )}
+            <span className="ib-st-name" dir="auto">
+              {line.words}
+            </span>
+            {line.tail && (
+              <>
+                <span className="ib-st-dot">·</span>
+                <span className="ib-st-tail" data-steps-tail="">
+                  {line.tail}
+                </span>
+              </>
+            )}
+            {more > 0 && (
+              <span className="ib-st-more" data-steps-more="">
+                +{more}
+              </span>
+            )}
+          </span>
+          {!phone && (
+            <span className="ib-oq-chev" aria-hidden="true">
+              <Icon name="chevU" size={13} />
+            </span>
+          )}
+        </Popover.Trigger>
+        {/* Says the step when it changes, never the time (it ticks once a minute in silence). */}
+        <span className="ib-sr" role="status" aria-live="polite" data-steps-said="">
+          {moved ? line.said : ''}
+        </span>
+      </span>
       <Popover.Portal container={portal ?? undefined}>
         {phone && <Popover.Backdrop className="ib-oq-scrim" data-steps-scrim="" />}
-        <Popover.Positioner className="ib-oq-pos ib-st-pos" side="top" align="start" sideOffset={8} collisionPadding={16} data-phone={phone ? '' : undefined}>
-          <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : name} data-steps-panel="" finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
+        <Popover.Positioner className="ib-oq-pos ib-st-pos" side="top" align={phone ? 'start' : 'end'} sideOffset={8} collisionPadding={16} data-phone={phone ? '' : undefined}>
+          <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel="" finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
             {phone && <div className="ib-st-grab" aria-hidden="true" />}
             <div className="ib-stp-scroll">
               <StepsLists
@@ -168,33 +222,16 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
 }
 
 /**
- * What the button shows: the current step's mark (the amber pause, the spinner, else the pie), the count, "· as of
- * 2:40 PM" once the list's session ended, "+1" for another session's list (the owner said yes to both, approval
- * addendum), and the chevron.
+ * The line's mark: the amber pause and the done check are the list's own marks; otherwise a ring with a dot that
+ * fills while the session works, empties while it is idle and turns grey once it ended (a transition, never a loop).
  */
-function StepsButtonFace({ list, more = 0, now, answeredSince }: { list: Pick<InboxStepsWire, 'steps' | 'presence' | 'updated_at'>; more?: number; now?: Date; answeredSince?: StepsAnsweredSince }) {
-  const { done, total, text } = stepsCount(list);
-  const mark = stepsButtonMark(list, answeredSince);
-  const asOf = stepsAsOf(list, now);
+function EdgeMarkGlyph({ mark }: { mark: EdgeMark }) {
+  if (mark === 'waiting') return <StepGlyph status="waiting" size={14} />;
+  if (mark === 'done') return <StepGlyph status="done" size={14} />;
   return (
-    <>
-      {mark ? <StepGlyph status={mark} size={13} /> : <StepsPie done={done} total={total} size={13} />}
-      <span className="ib-st-num" aria-hidden="true">
-        {text}
-      </span>
-      {asOf && (
-        <span className="ib-st-asof" data-steps-as-of="" aria-hidden="true">
-          as of {asOf}
-        </span>
-      )}
-      {more > 0 && (
-        <span className="ib-st-more" data-steps-more="" aria-hidden="true">
-          +{more}
-        </span>
-      )}
-      <span className="ib-oq-chev" aria-hidden="true">
-        <Icon name="chevU" size={13} />
-      </span>
-    </>
+    <svg className="ib-st-mark" width={14} height={14} viewBox="0 0 14 14" aria-hidden="true" data-edge-mark={mark}>
+      <circle className="r" cx="7" cy="7" r="6" />
+      <circle className="d" cx="7" cy="7" r="3" />
+    </svg>
   );
 }

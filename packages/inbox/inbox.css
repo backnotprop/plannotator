@@ -6958,26 +6958,58 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   --ib-st-turn: 0.9s;
   --ib-st-calm: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
-.pn-inbox .ib-st-btn { gap: 6px; }
 .ib-st-num { font-variant-numeric: tabular-nums; }
-/* Another session's list too: "+1", quieter than the count. */
-.ib-st-more { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; margin-left: -2px; }
-/* The row's fit (footFit.ts): read only, the checklist gives way first, its chevron gone before the open questions'
-   words shorten (the row's `steps` step; `data-steps-fit` from the buttons' own fit); at a phone's `icon` step,
-   the pie and the count alone, closer together. An ended session's "· as of 2:40 PM" goes at the same step (the
-   button's name keeps it, and the list's head shows it). */
-.pn-inbox .ib-footrow[data-fit~="steps"] .ib-st-btn .ib-oq-chev,
-.pn-inbox .ib-footbtns[data-steps-fit] .ib-st-btn .ib-oq-chev,
-.pn-inbox .ib-footrow[data-fit~="steps"] .ib-st-btn .ib-st-asof,
-.pn-inbox .ib-footbtns[data-steps-fit] .ib-st-btn .ib-st-asof { display: none; }
-.pn-inbox .ib-footrow[data-fit~="icon"] .ib-footbtns .ib-st-btn { padding-left: 8px; padding-right: 8px; gap: 4px; }
-.pn-inbox .ib-st-btn[aria-expanded="true"], .pn-inbox .ib-st-btn[data-popup-open] { background: var(--ib-bt-hover-s, var(--ib-btn-rest, var(--card))); }
-.ib-st-btn[aria-expanded="true"] .ib-oq-chev, .ib-st-btn[data-popup-open] .ib-oq-chev { transform: none; }
+/* The edge line (StepsButton.tsx; the owner's pick "D · Edge line", 2026-12-13): the checklist as one line of text at
+   the right of the Reply row. Its slot takes the room the buttons leave and is sized as if empty (`contain`), so the
+   row is laid out the same whatever the step says: it never wraps the row, grows it or moves another button. The line
+   sits at the slot's right end; the step's words end in "…" first. With no checklist there is no slot. */
+.pn-inbox .ib-footbtns:has(> .ib-st-edge) { flex: 1 1 auto; }
+.ib-st-edge { flex: 1 1 0; min-width: 9rem; contain: inline-size; display: flex; justify-content: flex-end; }
+/* Text at rest; Reply's hover surface under the pointer, open, or focused. */
+.pn-inbox .ib-btn.ib-st-line { position: relative; min-width: 0; max-width: min(100%, 34rem); gap: 6px; padding: 0 8px 0 10px; border-color: transparent; background: transparent; font-weight: 450; }
+.pn-inbox .ib-btn.ib-st-line:hover, .pn-inbox .ib-st-line[data-popup-open], .pn-inbox .ib-st-line:focus-visible { background: var(--ib-bt-hover-s, var(--ib-btn-rest, var(--card))); }
+.pn-inbox .ib-st-line:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-st-line[data-popup-open] .ib-oq-chev { transform: none; }
+/* A finger gets 44 px without the row growing. */
+@media (pointer: coarse) { .ib-st-line::after { content: ""; position: absolute; inset: -6px 0; } }
+.ib-st-words { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.ib-st-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
+.ib-st-at, .ib-st-dot, .ib-st-tail { flex: none; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ib-st-line[data-steps-state="waiting"] .ib-st-name, .ib-st-line[data-steps-state="waiting"] .ib-st-tail { color: var(--ib-st-amber); }
+/* Another session's list too: "+1", quieter than the words. */
+.ib-st-more { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+/* The mark: a ring and a dot. Working: both primary. Idle: the dot empties, the ring goes grey. Ended: a grey dot. */
+.ib-st-mark { flex: none; display: block; }
+.ib-st-mark .r { fill: none; stroke-width: 1.5; stroke: color-mix(in oklab, var(--primary) 70%, transparent); transition: stroke 200ms ease; }
+.ib-st-mark .d { fill: var(--primary); transform-box: fill-box; transform-origin: center; transition: transform 220ms var(--ib-st-calm), fill 200ms ease; }
+.ib-st-idle .ib-st-mark .r, .ib-st-ended .ib-st-mark .r { stroke: var(--ib-st-ring); }
+.ib-st-idle .ib-st-mark .d { transform: scale(0); }
+.ib-st-ended .ib-st-mark .d { fill: var(--ib-st-ring); }
+/* A new step: its words rise 6 px into place once. */
+.ib-st-words[data-moved] { animation: ib-st-rise 240ms var(--ib-st-calm) both; }
+@keyframes ib-st-rise { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) {
+  .ib-st-words[data-moved] { animation: none; }
+  .ib-st-mark .r, .ib-st-mark .d { transition: none; }
+}
+/* Short of room (footFit.ts: the row's `steps` step, or the buttons' own `data-steps-fit`): "Step 3 of 6" and the
+   chevron go, as on a phone; the name keeps them. */
+.ib-footrow[data-fit~="steps"] .ib-st-line .ib-st-at, .ib-footbtns[data-steps-fit] .ib-st-line .ib-st-at,
+.ib-footrow[data-fit~="steps"] .ib-st-line .ib-oq-chev, .ib-footbtns[data-steps-fit] .ib-st-line .ib-oq-chev { display: none; }
+.ib-footrow[data-fit~="steps"] .ib-st-edge, .ib-footbtns[data-steps-fit] .ib-st-edge { min-width: 6.5rem; }
+/* A phone: the line keeps the step and its time; 👍 Looks good shows its emoji alone (its name stays whole). */
+.ib-st-line[data-phone] { padding: 0 10px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-st-edge { min-width: 6.5rem; }
+  .ib-footbtns:has(> .ib-st-edge) .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+  .pn-inbox .ib-footbtns:has(> .ib-st-edge) .ib-btn.ib-ack { min-width: 44px; justify-content: center; }
+}
+/* Ship it at the row's end (thread/ShipItFoot.tsx, once it lands): stuck, its words take the room and the line keeps
+   only "Step 3 of 6". */
+.ib-footrow:has(> .ib-shipit[data-ship-it="stuck"]) .ib-st-line :is(.ib-st-name, .ib-st-dot, .ib-st-tail) { display: none; }
 .ib-stpie { flex: none; }
 .ib-stpie .o { fill: none; stroke: color-mix(in oklch, var(--foreground) 30%, transparent); stroke-width: 1.3; }
 .ib-stpie .w { fill: color-mix(in oklch, var(--foreground) 55%, transparent); }
-.ib-st-btn .ib-stpie .o { stroke: currentColor; opacity: 0.55; }
-.ib-st-btn .ib-stpie .w { fill: currentColor; opacity: 0.85; }
 
 .ib-stp { display: flex; flex-direction: column; width: min(392px, calc(100vw - 32px)); max-height: min(70vh, 560px); overflow: hidden; border-radius: 10px; border: 1px solid var(--ib-st-line); background: var(--popover); color: var(--popover-foreground); box-shadow: 0 10px 28px -14px color-mix(in oklch, var(--foreground) 45%, transparent); transform-origin: var(--transform-origin, bottom left); animation: ib-st-in 160ms var(--ib-st-calm) both; outline: none; }
 :root:not(.light) .ib-stp { box-shadow: 0 12px 30px -12px oklch(0 0 0 / 0.55); }

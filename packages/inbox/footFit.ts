@@ -177,7 +177,7 @@ export function fitFootRow<T>(buttons: HTMLElement, candidates: readonly T[], ap
 //   0. keys   the buttons' keycaps (R): drawn for the eye only, so they go before any words
 //             (approval "inbox-keyboard-shortcuts"; the key stays in aria-keyshortcuts and the map)
 //   1. edit   "Edit draft" → "Edit"
-//   2. steps  the checklist button "◑ 10/12 ⌄" → "◑ 10/12": it is read only, so it gives way
+//   2. steps  the checklist's edge line drops "Step 3 of 6" and its chevron: it is read only, so it gives way
 //             before the open questions' words ("it should say both")
 //   3. oq     "2 open questions ⌄" → the icon, "2" and the chevron
 //   4. draft  the pick words after the Draft pill go; the comment count stays,
