@@ -1690,7 +1690,7 @@ export const inboxApi = {
     project?: string | null;
     title: string;
     notes?: string | null;
-    column?: 'backlog' | 'todo';
+    column?: 'backlog' | 'todo' | 'in_progress' | 'in_review' | 'done';
     refs?: string[];
     thread_id?: string;
     idempotency_key?: string;
