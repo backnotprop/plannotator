@@ -67,6 +67,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
       return toolkit && !s.toolkit ? { ...s, toolkit, toolkit_name: name } : s;
     });
   }, [records, stats]);
+  const paused = useMemo(() => new Set(records?.filter((r) => r.enabled === false).map((r) => r.id)), [records]);
   const fresh = [...stats.values()].filter((s) => s.unread > 0).length;
   const toggle = (superId: string) => {
     setFilter({ ...filter, supers: shown.length === 1 && shown[0] === superId ? [] : [superId] });
@@ -119,13 +120,14 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
         {open &&
           list.map((s) => {
             const current = shown.includes(s.id);
+            const off = paused.has(s.id);
             // Its last check of GitHub failed: a small mark, what went wrong in its Tip (and its accessible name).
             const failed = lastCheckSays(counts[s.id]?.last_error_code, github);
             return (
               <button
                 key={s.id}
                 type="button"
-                className={`ib-proj${s.unread === 0 ? ' ib-proj-quiet' : ''}${current ? ' ib-on' : ''}`}
+                className={`ib-proj${s.unread === 0 || off ? ' ib-proj-quiet' : ''}${current ? ' ib-on' : ''}`}
                 aria-current={current ? 'page' : undefined}
                 aria-pressed={current}
                 onClick={pick(() => toggle(s.id))}
@@ -145,7 +147,11 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                     </span>
                   </Tip>
                 )}
-                {s.unread > 0 && (
+                {off ? (
+                  <span className="ib-n" data-super-paused="">
+                    {W.paused}
+                  </span>
+                ) : s.unread > 0 && (
                   <span className="ib-n">
                     {formatCount(s.unread)}
                     <span className="ib-sr"> new</span>

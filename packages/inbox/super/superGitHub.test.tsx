@@ -67,6 +67,7 @@ let savedFetch: typeof fetch;
 let calls: { path: string; method: string; body: Record<string, unknown> | null }[] = [];
 let github: Record<string, unknown> = { connected: true, state: 'ok', via: 'gh', retry_at: null, error: null };
 let lastCode: string | null = null;
+let saved: Record<string, unknown> = {};
 let pollAnswer: Record<string, unknown> = { polled: true, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
 let dryAnswer: () => Promise<Response> = async () => Response.json({});
 let signInAnswer: () => Response = () => Response.json({ ok: true });
@@ -92,6 +93,7 @@ beforeEach(() => {
   calls = [];
   github = { connected: true, state: 'ok', via: 'gh', retry_at: null, error: null };
   lastCode = null;
+  saved = {};
   pollAnswer = { polled: true, queued: 0, deduped: 0, not_modified: false, error: null, error_code: null };
   adoptSuperOn(false);
   resetSuperStoreForTests();
@@ -108,7 +110,7 @@ beforeEach(() => {
     if (path.endsWith('/poll')) return Response.json(pollAnswer);
     if (path.includes('/sources/github/status')) return Response.json(github);
     if (path.includes('/quiet?')) return Response.json({ items: [], next: null, counts: counts() });
-    if (path.startsWith('/api/inbox/super')) return Response.json({ super: [record(HARBOR, 'harbor PRs')], counts: { [HARBOR]: counts(lastCode) }, sources: { github } });
+    if (path.startsWith('/api/inbox/super')) return Response.json({ super: [{ ...record(HARBOR, 'harbor PRs'), ...saved }], counts: { [HARBOR]: counts(lastCode) }, sources: { github } });
     return Response.json({});
   }) as typeof fetch;
 });
@@ -387,6 +389,24 @@ test.skipIf(!hasDom)('a failed last check takes the top line, with one action, a
   expect(superCalls().find((c) => c.path.endsWith('/poll'))?.path).toBe(`/api/inbox/super/${HARBOR}/poll`);
   expect(top.textContent).toContain(W.nextCheck(clockTime(inTenMinutes)!));
   expect(top.querySelectorAll('button').length).toBe(0);
+});
+
+test.skipIf(!hasDom)('a paused one says Paused in the sidebar, dimmed, in place of its count, and in its top line', async () => {
+  adoptSuperOn(true);
+  saved = { enabled: false };
+  storage.setItem(SUPER_OPEN_COOKIE, '1');
+  await draw(
+    <>
+      <SuperSection rows={ROWS} pick={(go) => go} phone={false} />
+      <TopLine />
+    </>,
+  );
+  await settle(50);
+  const row = document.querySelector(`[data-super-row="${HARBOR}"]`)!;
+  expect(row.classList.contains('ib-proj-quiet')).toBe(true);
+  expect(row.querySelector('[data-super-paused]')?.textContent).toBe(W.paused);
+  expect(row.querySelector('.ib-n:not([data-super-paused])')).toBeNull();
+  expect(document.querySelector(`[data-super-top="${HARBOR}"]`)?.textContent).toContain(`· ${W.paused} ·`);
 });
 
 test.skipIf(!hasDom)('a sign-in failure points to the settings; a wait has no action', async () => {

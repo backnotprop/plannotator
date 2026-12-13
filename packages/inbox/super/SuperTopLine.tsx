@@ -51,7 +51,7 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   const reader = record?.reach === 'needs_me' ? readerSaid : null;
   // A watch has no events to read: its agent checks on a schedule.
   const watch = record?.triggers?.find((t) => t.kind === 'watch');
-  const how = watch ? W.checksEvery(inboxHostName(record?.agent || 'claude-code'), watch.every_minutes) : reader === null ? W.everyEvent : reader ? W.readsEach(reader) : null;
+  const how = record?.enabled === false ? W.paused : watch ?W.checksEvery(inboxHostName(record?.agent || 'claude-code'), watch.every_minutes) : reader === null ? W.everyEvent : reader ? W.readsEach(reader) : null;
   if (failed) return <SuperCheckLine id={meta.super_id} name={name} mark={<SuperMark source={meta.source} icon={icon} {...app} size={15} />} failed={failed} code={counts?.last_error_code ?? ''} />;
   return (
     <button type="button" className="sp-top" onClick={() => openSuperDialog({ kind: 'edit', id: meta.super_id, name })} aria-label={W.settingsOf(name)} data-super-top={meta.super_id}>
