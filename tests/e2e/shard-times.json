@@ -76,6 +76,7 @@
   "inbox-compose-to-row.spec.ts": 7,
   "inbox-compose.spec.ts": 93,
   "inbox-contents.spec.ts": 41,
+  "inbox-context-meter-machines.spec.ts": 17,
   "inbox-context-note-width.spec.ts": 1,
   "inbox-copy-file.spec.ts": 28,
   "inbox-copy-highlight.spec.ts": 4,

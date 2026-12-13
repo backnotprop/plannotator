@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { contextLevel, threadContext } from '../agents/model';
 import { useInboxAgents } from '../agentsList';
@@ -18,9 +19,9 @@ const CIRCLE = 2 * Math.PI * R;
  * always shows, so color is never the only signal. Nothing drawn while no live agent of the thread reports one.
  *
  * A leaf: it reads the list's agents itself, so a poll draws only this, never the thread (the pane reads who the
- * agents are, never what moves on each poll).
+ * agents are, never what moves on each poll). Memoized: its props are stable, so the pane's own redraws skip it.
  */
-export function ThreadContextMeter({
+export const ThreadContextMeter = memo(function ThreadContextMeter({
   participants,
   agentContext,
   machine,
@@ -61,4 +62,4 @@ export function ThreadContextMeter({
       </span>
     </Tip>
   );
-}
+});

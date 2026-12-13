@@ -4,6 +4,7 @@ import { Tip } from '../components/Tip';
 import { HeadMark } from '../parts/HeadMark';
 import { ThreadNameField } from './ThreadNameField';
 import { useThreadRenaming } from './threadRename';
+import { ThreadContextMeter } from './ThreadContextMeter';
 
 type TitleThread = Parameters<typeof HeadMark>[0]['thread'];
 
@@ -16,12 +17,26 @@ type TitleThread = Parameters<typeof HeadMark>[0]['thread'];
  *
  * `name`: the name the bar leads with (the list's rule, `threadChipName`; in Reviews, the review's), or null.
  * `heading`: what the body's heading said before it moved here (the review's title, a PR thread's name, the subject).
- * The caller keys it by thread: another thread's title opens closed.
+ * The caller keys it by thread: another thread's title opens closed. After it, with `meter`, the agents' context meter
+ * (thread/ThreadContextMeter.tsx), kept here so the thread pane's big file does not grow.
  *
  * Rename… (the thread's ⋯ menu, its row's menu) turns the title into a field holding the thread's name, or its heading
  * when it has none (thread/ThreadNameField.tsx); closed with Enter or Escape, ⋯ takes focus back.
  */
-export function ThreadBarTitle({ thread, name, heading }: { thread: TitleThread; name: string | null; heading: string }) {
+export function ThreadBarTitle({ meter = false, participants = NO_PARTICIPANTS, agentContext = null, machine = null, ...title }: TitleProps & Partial<MeterProps> & { meter?: boolean }) {
+  return (
+    <>
+      <BarTitle {...title} />
+      {meter && <ThreadContextMeter participants={participants} agentContext={agentContext} machine={machine} />}
+    </>
+  );
+}
+
+type TitleProps = { thread: TitleThread; name: string | null; heading: string };
+type MeterProps = Parameters<typeof ThreadContextMeter>[0];
+const NO_PARTICIPANTS: MeterProps['participants'] = [];
+
+function BarTitle({ thread, name, heading }: TitleProps) {
   const renaming = useThreadRenaming(thread.thread_id);
   const subject = thread.subject ?? '(no subject)';
   // After a name, the heading, unless it says the same words (a PR thread's heading is its name).
