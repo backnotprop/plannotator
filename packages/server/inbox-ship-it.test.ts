@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { SHIP_IT_INSTRUCTION, SHIP_IT_REMINDER, SHIP_IT_STOP_LINE, shipItAnswers } from "@plannotator/core/inbox-pull-handoff";
-import { SHIP_IT_REMIND_MS } from "@plannotator/core/inbox-ship-it";
+import { isShipItReaction, SHIP_IT_REMIND_MS } from "@plannotator/core/inbox-ship-it";
 import type { InboxAuthor, InboxListRow } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxCompose } from "./inbox-compose";
@@ -218,16 +218,16 @@ describe("Ship it on a thread", () => {
   test("the Ship it reaction ships as the press does, its own words never go; taking it back does not stop", () => {
     const w = world();
     const instructions = () => w.all().filter((m) => m.author.kind === "person" && m.body === SHIP_IT_INSTRUCTION);
-    w.control.reacted(w.store.ackMessage(w.thread, true, { emoji: "🎉" }).message);
+    w.control.react(w.thread, { emoji: "🎉" });
     expect(w.store.message(w.thread)!.ship_it ?? null).toBeNull();
-    w.control.reacted(w.store.ackMessage(w.thread, true, { emoji: "🚢", label: "Ship it" }).message);
+    w.control.react(w.thread, { emoji: "🚢", label: "Ship it" });
     expect(instructions()).toHaveLength(1);
     expect(w.store.message(w.thread)!.ship_it?.instruction_id).toBe(instructions()[0]!.id);
     w.store.ackMessage(w.thread, false);
     w.deliver(instructions()[0]!.id);
     w.later(SHIP_IT_REMIND_MS + MIN);
     expect(w.reminders()).toHaveLength(1);
-    w.control.reacted(w.store.ackMessage(w.thread, true, { emoji: "🚢" }).message);
+    w.control.react(w.thread, { emoji: "🚢" });
     w.later(MIN);
     w.store.settleAcks(10_000);
     expect(instructions()).toHaveLength(1);
@@ -239,12 +239,34 @@ describe("Ship it on a thread", () => {
     const w = world();
     w.control.press(w.thread, "press-1");
     const next = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "Rebased; checks are running.", reply_to: w.all().at(-1)!.id }).message.id;
-    w.control.reacted(w.store.ackMessage(next, true, { emoji: "🚀", label: "ship it!" }).message);
+    w.control.react(next, { emoji: "🚀", label: "ship it!" });
     w.later(MIN);
     w.store.settleAcks(10_000);
     expect(w.all().filter((m) => m.author.kind === "person" && m.body === SHIP_IT_INSTRUCTION)).toHaveLength(1);
     expect(w.store.message(next)!.ack).toMatchObject({ reaction: { emoji: "🚀" }, not_sent: "shipping" });
     expect(w.all().filter((m) => m.ack_of)).toHaveLength(0);
+  });
+
+  test("Stop inside the Ship it reaction's window: the stop line goes, the reaction's own words never do", () => {
+    const w = world();
+    w.control.react(w.thread, { emoji: "🚢", label: "Ship it" });
+    w.control.stop(w.thread);
+    w.later(MIN);
+    w.store.settleAcks(10_000);
+    expect(w.store.message(w.thread)!.ack?.not_sent).toBe("shipping");
+    expect(w.all().filter((m) => m.ack_of)).toHaveLength(0);
+    expect(w.all().at(-1)!.body).toBe(SHIP_IT_STOP_LINE);
+  });
+
+  test("a Ship it reaction whose press fails is not kept: the reaction before it stays, nothing ships", () => {
+    const w = world();
+    w.control.react(w.thread, { emoji: "🎉" });
+    w.store.sendReply = () => {
+      throw new Error("disk full");
+    };
+    expect(() => w.control.react(w.thread, { emoji: "🚢", label: "Ship it" })).toThrow("disk full");
+    expect(w.store.message(w.thread)!.ack?.reaction).toEqual({ emoji: "🎉" });
+    expect(w.store.message(w.thread)!.ship_it ?? null).toBeNull();
   });
 
   test("New message's Ship it: the first message carries the instruction and the thread ships", async () => {
@@ -265,5 +287,16 @@ describe("Ship it on a thread", () => {
     expect(root.body).toBe(`Bump the ledger timeout.\n\n${SHIP_IT_INSTRUCTION}`);
     expect(root.ship_it?.instruction_id).toBe(root.id);
     expect(w.control.row(w.store.listRows().find((r) => r.thread_id === answer.thread_id)!).section).toBe("quiet");
+  });
+});
+
+describe("isShipItReaction", () => {
+  test("by its name, whatever the emoji, case or spaces; 🚢 alone; never with a skill (it stays a skill)", () => {
+    expect(isShipItReaction({ emoji: "🎉", label: "  SHIP IT!  " })).toBe(true);
+    expect(isShipItReaction({ emoji: "🚀", label: "Ship  it" })).toBe(true);
+    expect(isShipItReaction({ emoji: "🚢" })).toBe(true);
+    expect(isShipItReaction({ emoji: "🚢", label: "Ferry" })).toBe(false);
+    expect(isShipItReaction({ emoji: "🚢", label: "Ship it", skill: "release" })).toBe(false);
+    expect(isShipItReaction({ emoji: "🚢", label: "Shipit" })).toBe(false);
   });
 });

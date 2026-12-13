@@ -4,7 +4,8 @@
  * - `press`: the thread foot's Ship it. The instruction (`SHIP_IT_INSTRUCTION`) goes into the thread as the person's
  *   reply to its latest agent, as Reply's Send would, and the root gets `ship_it`. Pressed again while it ships, it
  *   sends nothing (another window, a phone): the first press stands.
- * - `reacted`: a Ship it reaction on a message (core `isShipItReaction`): the press, once; its own words never go.
+ * - `react`: the ack route. A Ship it reaction on a message (core `isShipItReaction`): the press, once; its own words
+ *   never go. A press that fails does not keep the reaction.
  * - `started`: New message's Ship it. The instruction rode the first message (inbox-compose.ts); only the record.
  * - `stop`: the foot's Stop. The record goes null and the shipping session is told it is off (`SHIP_IT_STOP_LINE`).
  * - `report`: the agent's `thread_pulls` `ship`: `merged` archives the thread (the record stays as its trace),
@@ -20,7 +21,7 @@
  */
 import { SHIP_IT_INSTRUCTION, SHIP_IT_REMINDER, SHIP_IT_STOP_LINE, shipItAnswers } from "@plannotator/core/inbox-pull-handoff";
 import { inboxSectionWhileShipping, isShipItReaction, SHIP_IT_REMIND_MS, shipItNoteOf, shipItOn, shipItWaiting } from "@plannotator/core/inbox-ship-it";
-import { isInboxNote, type InboxListRow, type InboxMessage, type InboxShipIt } from "@plannotator/core/inbox-types";
+import { isInboxNote, type InboxListRow, type InboxMessage, type InboxReaction, type InboxShipIt } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -31,7 +32,7 @@ const TICK_MS = 30_000;
 export const SHIP_IT_ENDED_TEXT = "The agent's session ended.";
 export const SHIP_IT_NO_AGENT_TEXT = "No agent is attached to this thread.";
 
-type Store = Pick<InboxStore, "message" | "threadMessageIds" | "questionsOf" | "sendReply" | "sendMessage" | "setShipIt" | "tellShip" | "resolveThread" | "isThreadMember" | "listRows">;
+type Store = Pick<InboxStore, "message" | "ackMessage" | "threadMessageIds" |"questionsOf" | "sendReply" | "sendMessage" | "setShipIt" | "tellShip" | "resolveThread" | "isThreadMember" | "listRows">;
 
 export interface InboxShipItDeps {
   store: Store;
@@ -82,9 +83,21 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
     return shipIt;
   };
 
-  /** A reaction just put on a message: a Ship it one ships the thread as the press does (nothing while it ships). */
-  const reacted = (message: Pick<InboxMessage, "thread_id" | "ack">): void => {
-    if (isShipItReaction(message.ack?.reaction) && message.ack?.settled_seq == null) press(message.thread_id, crypto.randomUUID());
+  /**
+   * The person's 👍 or reaction on a message (the ack route): a Ship it one ships the thread as the press does (nothing
+   * while it ships). A press that fails puts the reaction back as it was and throws: it did not go through.
+   */
+  const react = (messageId: string, reaction: InboxReaction | null | undefined): ReturnType<typeof store.ackMessage> => {
+    const was = store.message(messageId)?.ack;
+    const result = store.ackMessage(messageId, true, reaction);
+    if (!isShipItReaction(result.message.ack?.reaction) || result.message.ack?.settled_seq != null) return result;
+    try {
+      press(result.message.thread_id, crypto.randomUUID());
+    } catch (cause) {
+      store.ackMessage(messageId, !!was, was ? (was.reaction ?? null) : undefined);
+      throw cause;
+    }
+    return result;
   };
 
   const started = (first: InboxMessage): void => {
@@ -191,7 +204,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
     timer = null;
   };
 
-  return { press, reacted, started, stop, report, tick, row, resume, close };
+  return { press, react, started, stop, report, tick, row, resume, close };
 }
 
 export type InboxShipItControl = ReturnType<typeof createInboxShipIt>;

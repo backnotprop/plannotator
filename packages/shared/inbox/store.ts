@@ -3997,8 +3997,8 @@ export class InboxStore {
       if (!ack || ack.settled_seq != null || Date.parse(ack.at) + afterMs > now) continue;
       // A reaction on its own is sent, unless the agent asked a question inside its window (as a 👍 on the latest
       // message is not sent once the agent wrote again): no "go" reaches an agent whose question is open.
-      // A Ship it reaction on a thread that ships: the instruction went instead (or had already), never its own words.
-      const shipping = isShipItReaction(ack.reaction) && shipItOn(this.messages.get(message.thread_id)?.ship_it) ? "shipping" : null;
+      // A Ship it reaction: the instruction went instead (or had already), never its own words, even after a Stop.
+      const shipping = isShipItReaction(ack.reaction) ? "shipping" : null;
       const notSent = shipping ?? (ack.standalone ? (this.questionWaits(message.thread_id) ? "wrote_again" : null) : this.ackNotSentReason(message));
       if (notSent) {
         const at = this.stamp();

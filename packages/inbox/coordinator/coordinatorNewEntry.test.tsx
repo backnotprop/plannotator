@@ -475,6 +475,21 @@ test.skipIf(!hasDom)('the chip turned off: a plain New message (its title, the B
   expect([...keptAs.values()].at(-1)?.coordinator).toBeUndefined();
 });
 
+test.skipIf(!hasDom)('Ship it ticked, then Coordinator pressed: the kept draft carries no hidden Ship it', async () => {
+  setCoordinatorsForTest(true, []);
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { drafts: true });
+  await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+  act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
+  act(() => inDialog<HTMLButtonElement>('[data-compose-ship-it]')!.click());
+  act(() => inDialog<HTMLButtonElement>('[data-compose-coordinator]')!.click());
+  expect(inDialog('[data-compose-ship-it]')).toBeNull();
+  typeWords();
+  act(() => void document.querySelector('dialog[data-compose]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  await until(() => [...kept.values()].includes('Look after the harbor release.'), 'the words kept');
+  expect([...keptAs.values()].at(-1)?.coordinator).toBeDefined();
+  expect([...keptAs.values()].at(-1)?.ship_it).toBeUndefined();
+});
+
 /** The open thread already named "launch notes" in harbor. */
 const TAKEN_ROOT = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMB';
 function takenThread() {

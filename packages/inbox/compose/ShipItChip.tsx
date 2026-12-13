@@ -20,5 +20,7 @@ export function useShipItCompose(offered: boolean, kept = false): { chip: ReactE
       </button>
     </Tip>
   ) : null;
-  return { chip, send: offered && on ? { ship_it: true } : {}, draft: on ? { ship_it: true } : {} };
+  // Hidden (a pressed Coordinator, a review box), it neither sends nor stays in the draft.
+  const ticked = offered && on ? { ship_it: true as const } : {};
+  return { chip, send: ticked, draft: ticked };
 }

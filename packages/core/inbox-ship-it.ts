@@ -31,7 +31,7 @@ export const isShipItNote = (message: { ship_note?: { ship: string } | null }): 
  */
 export function isShipItReaction(reaction: { emoji: string; label?: string; skill?: string } | null | undefined): boolean {
   if (!reaction || reaction.skill) return false;
-  const label = reaction.label?.trim().replace(/[.!]+$/, "").toLowerCase();
+  const label = reaction.label?.trim().replace(/[.!]+$/, "").replace(/\s+/g, " ").toLowerCase();
   return label ? label === "ship it" : reaction.emoji.replace(/️/g, "") === "🚢";
 }
 

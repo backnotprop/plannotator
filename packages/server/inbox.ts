@@ -9828,9 +9828,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           if (!isInboxReactionEmoji(emoji)) throw new InboxError("validation_error", "reaction: { emoji: one emoji, label?: string }.", { field: "reaction" });
           reaction = parseInboxReaction(body.reaction);
         } else if (body.reaction === null) reaction = null;
-        const result = store.ackMessage(ackMatch[1]!, on, on ? reaction : undefined);
+        const result = on ? shipIt.react(ackMatch[1]!, reaction) : store.ackMessage(ackMatch[1]!, false);
         if (on) scheduleAckSettle();
-        if (on) shipIt.reacted(result.message);
         return json(result);
       }
 
