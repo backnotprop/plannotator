@@ -63,6 +63,13 @@ export const SUPER_WORDS = {
   anyAppWhat: 'Search every app',
   anyAppSearch: 'Search apps',
   anyAppNone: 'No app by that name.',
+  // No Composio key saved (or the saved one refused): one source card that opens a field for it (ComposioKeyRow.tsx).
+  moreApps: 'More apps',
+  moreAppsWhat: 'Connect with a Composio key',
+  composioKey: 'Composio API key',
+  composioKeySave: 'Save',
+  composioKeyRefused: 'Composio did not accept that key.',
+  composioKeyRemove: 'Remove Composio key',
   // A Composio app (AppParts.tsx): its connection line, and Listen for from its own triggers.
   appConnected: (app: string) => `Connected to ${app}.`,
   appNotConnected: (app: string) => `Not connected to ${app}.`,
