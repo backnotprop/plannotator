@@ -116,6 +116,7 @@ import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, rep
 import { useDrawSend, useSendsDrawn } from '../data/actions/sendDraw';
 import { SendStrip } from '../thread/SendStrip';
 import { ShipItFoot } from '../thread/ShipItFoot';
+import { ShipItPill } from '../thread/ShipItPill';
 import { pickComposerMode } from '../fullScreenComposer';
 import { ReuseContext, sourceOf, type ReuseApi } from '../reuse';
 import { attachedAnnouncement, pastedSignature, useFileDrop } from '../compose/ComposeFiles';
@@ -5294,8 +5295,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 )}
                 <ShortcutHint scope={inboxThreadShortcuts} action="reply" className="ib-kbd ib-btn-kbd" />
               </button>
-              {/* 👍 Looks good beside Reply: sent to the agent after the Undo window; hidden while a question waits.
-                  Before the checklist: the actions first, the status after. */}
+              {/* 👍 Looks good beside Reply: sent to the agent after the Undo window; hidden while a question waits. Before the checklist: the actions first, the status after. */}
               {/* With its tray of reactions (approval "inbox-reaction-tray"): one click still marks it Looks good. */}
               {ackOffered && !waiting && !planWaiting && !draftKept && (
                 <ReactionTray
@@ -5309,11 +5309,11 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   openRequest={trayRequest}
                 />
               )}
+              {phone && <ShipItPill thread={thread} />}
               {/* The session ended (the note above says so): what the person can do about it, with Reply; one line on a phone too (thread/phoneFootFit.ts). */}
               {endedActions}
-              {/* What is open comes right after the actions (Reply, the reaction, an ended session's two): the open
-                  questions, then the checklist, at the buttons' usual gap, never pushed to the bar's far end (the owner,
-                  2026-11-08: "I want them next to the button"). The order here is the tab order too. */}
+              {/* What is open comes right after the actions (Reply, the reaction, a phone's Ship it, an ended session's two): the open
+                  questions, then the checklist, at the buttons' usual gap, never pushed to the bar's far end (the owner, 2026-11-08: "I want them next to the button"). The order here is the tab order too. */}
               {/* The thread's open questions (approval "inbox-thread-open-questions"): a list that takes the person to each
                   card, with Re-ask at its foot (owner, 2026-10-23: the open questions again, in one message per session). */}
               {openQShown && (
@@ -5370,7 +5370,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               </div>
             )}
             <ScheduledFoot messages={thread.messages} machine={machine} />
-            <ShipItFoot thread={thread} />
+            {!phone && <ShipItFoot thread={thread} />}
             {/* What Send and Edit draft are described by, now that the skip lives in the open questions list and a phone draws no status: the draft's words (a phone) and what this Send does with the unanswered questions. */}
             {(waiting || draftKept) && phone && (
               <span id={draftNoteId} hidden>

@@ -17,9 +17,13 @@ import './shipIt.css';
 
 const post = (threadId: string, on: boolean) => apiPost(threadUrl(threadId, '/ship-it'), { on, ...(on ? { idempotency_key: crypto.randomUUID() } : {}) });
 
-export function ShipItFoot({ thread }: { thread: Pick<InboxThread, 'thread_id' | 'resolved_at' | 'messages'> }) {
+export type ShipItThread = Pick<InboxThread, 'thread_id' | 'resolved_at' | 'messages'>;
+
+export const SHIP_IT_REMIND = `The agent is reminded every ${SHIP_IT_REMIND_MS / 60_000} minutes`;
+
+/** The thread's Ship it state, with the press shown at once until the thread's next read (its record) takes over. */
+export function useShipIt(thread: ShipItThread) {
   const record = thread.messages.find((m) => m.id === thread.thread_id)?.ship_it ?? null;
-  // The press shows at once; the thread's next read (its record) takes over.
   const [pressed, setPressed] = useState<boolean | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => setPressed(null), [record?.at, record?.stuck?.at, record?.shipped?.at, record === null]);
@@ -31,6 +35,15 @@ export function ShipItFoot({ thread }: { thread: Pick<InboxThread, 'thread_id' |
       setFailed(error instanceof Error ? error.message : String(error));
     });
   };
+  const on = pressed ?? shipItOn(record);
+  // Stuck only while it waits on the person: once they wrote in the thread, it ships again.
+  const stuck = on && pressed === null && shipItWaiting(record, thread.messages) ? record!.stuck! : null;
+  const shipped = record?.shipped && pressed === null ? record.shipped : null;
+  return { on, stuck, shipped, failed, press };
+}
+
+export function ShipItFoot({ thread }: { thread: ShipItThread }) {
+  const { on, stuck, shipped, failed, press } = useShipIt(thread);
   const failure = failed && (
     <Tip content={failed}>
       <span className="ib-shipit-failed" role="status" tabIndex={0}>
@@ -39,17 +52,16 @@ export function ShipItFoot({ thread }: { thread: Pick<InboxThread, 'thread_id' |
       </span>
     </Tip>
   );
-  if (record?.shipped && pressed === null) {
+  if (shipped) {
     return (
-      <Tip content={record.shipped.text || 'Shipped'}>
+      <Tip content={shipped.text || 'Shipped'}>
         <span className="ib-shipit" data-ship-it="shipped" tabIndex={0}>
           <SailGlyph size={14} />
-          <span>Shipped · {clockTime(record.shipped.at)}</span>
+          <span>Shipped · {clockTime(shipped.at)}</span>
         </span>
       </Tip>
     );
   }
-  const on = pressed ?? shipItOn(record);
   if (!on) {
     if (thread.resolved_at !== null) return failure || null;
     return (
@@ -62,11 +74,9 @@ export function ShipItFoot({ thread }: { thread: Pick<InboxThread, 'thread_id' |
       </>
     );
   }
-  // Stuck only while it waits on the person: once they wrote in the thread, it ships again.
-  const stuck = pressed === null && shipItWaiting(record, thread.messages) ? record!.stuck! : null;
   return (
     <span className="ib-shipit" data-ship-it={stuck ? 'stuck' : 'on'}>
-      <Tip content={stuck ? stuck.text : `The agent is reminded every ${SHIP_IT_REMIND_MS / 60_000} minutes until it ships; then the thread is archived.`}>
+      <Tip content={stuck ? stuck.text : `${SHIP_IT_REMIND} until it ships; then the thread is archived.`}>
         <span className="ib-shipit-state" tabIndex={0}>
           {stuck ? <Icon name="warn" size={14} /> : <SailGlyph size={14} />}
           <span className="ib-shipit-words">{stuck ? `Stuck: ${stuck.text}` : 'Shipping'}</span>

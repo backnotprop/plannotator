@@ -10,10 +10,13 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessage, InboxShipIt } from '@plannotator/core/inbox-types';
+import { expectFocusOn, expectFocusWithin } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ShipItFoot } = (hasDom ? await import('./ShipItFoot') : {}) as typeof import('./ShipItFoot');
 const { ArchivedFoot } = (hasDom ? await import('../parts/ArchivedFoot') : {}) as typeof import('../parts/ArchivedFoot');
+const { ShipItPill } = (hasDom ? await import('./ShipItPill') : {}) as typeof import('./ShipItPill');
+const { BOTTOM_SHEET_MS } = (hasDom ? await import('../components/BottomSheet') : {}) as typeof import('../components/BottomSheet');
 
 const THREAD = 'msg_harbor';
 const AGENT = { kind: 'agent' as const, host: 'claude-code', session: 'ses_harbor', name: 'Claude Code' };
@@ -99,6 +102,72 @@ test.skipIf(!hasDom)('archived by hand while it ships: the foot says Shipping wi
   expect(host!.textContent).not.toContain('starts a new thread');
   draw({ ...ON, shipped: { at: '2026-12-13T10:00:00.000Z', text: 'Merged harbor#12' } }, [], '2026-12-13T10:00:00.000Z');
   expect(host!.textContent).toContain('The next message from Claude Code starts a new thread.');
+});
+
+// A phone: Ship it is the third button of the foot's row (Thread.tsx), and its state opens a sheet with Stop.
+function drawPhone(shipIt: InboxShipIt | null | undefined) {
+  const thread = { thread_id: THREAD, resolved_at: null, messages: [message(THREAD, '2026-12-13T09:00:00.000Z', { ship_it: shipIt })] };
+  if (!host) {
+    host = document.createElement('div');
+    host.className = 'pn-inbox';
+    document.body.appendChild(host);
+    root = createRoot(host);
+  }
+  act(() =>
+    root!.render(
+      <div className="ib-footbtns" data-foot-buttons="">
+        <button type="button" className="ib-btn" data-reply-button="">
+          Reply
+        </button>
+        <ShipItPill thread={thread} />
+      </div>,
+    ),
+  );
+  return host.querySelector<HTMLButtonElement>('.ib-shippill');
+}
+const rowButtons = () => [...host!.querySelectorAll('[data-foot-buttons] > button')].map((b) => b.textContent);
+const sheet = () => document.querySelector<HTMLElement>('[data-ship-it-sheet]');
+const tap = (el: HTMLElement) => act(() => el.click());
+const sheetGone = () => act(async () => await new Promise((done) => setTimeout(done, BOTTOM_SHEET_MS + 20)));
+
+test.skipIf(!hasDom)('a phone: Ship it → Reply and Shipping; Shipping opens a sheet with Stop; stuck shows the reason whole; Stop → Ship it again', async () => {
+  const pill = drawPhone(undefined)!;
+  expect(rowButtons()).toEqual(['Reply', 'Ship it']);
+  tap(pill);
+  expect(posted[0]!.body).toMatchObject({ on: true });
+  expect(rowButtons()).toEqual(['Reply', 'Shipping']);
+  await settle();
+
+  drawPhone(ON);
+  tap(pill);
+  expect(sheet()?.getAttribute('aria-label')).toBe('Shipping');
+  expect(sheet()!.textContent).toContain('reminded every 5 minutes');
+  expectFocusWithin(sheet(), 'the open sheet');
+  act(() => sheet()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expectFocusOn(pill, 'Shipping, once its sheet closes');
+  await sheetGone();
+
+  const reason = 'Needs a maintainer to approve the schema migration in harbor#12; Bob Tully is out today, so it waits on you.';
+  drawPhone({ ...ON, stuck: { at: '2026-12-13T09:20:00.000Z', text: reason } });
+  expect(pill.getAttribute('data-ship-it')).toBe('stuck');
+  expect(rowButtons()).toEqual(['Reply', 'Stuck']);
+  tap(pill);
+  expect(sheet()?.getAttribute('aria-label')).toBe('Stuck');
+  expect(sheet()!.textContent).toContain(reason);
+  tap(sheet()!.querySelector<HTMLElement>('[data-ship-stop]')!);
+  expect(posted.at(-1)!.body).toEqual({ on: false });
+  expect(rowButtons()).toEqual(['Reply', 'Ship it']);
+  expectFocusOn(pill, 'the button, once Stop closed the sheet');
+  await sheetGone();
+  expect(sheet()).toBeNull();
+
+  // A failed press shows why just above the row, and the button is Ship it again.
+  answer = { status: 503, body: { error: 'The Inbox on Studio is not reachable.' } };
+  drawPhone(undefined);
+  tap(pill);
+  await settle();
+  expect(rowButtons()).toEqual(['Reply', 'Ship it']);
+  expect(host!.querySelector('[data-foot-buttons] > .ib-shipit-failed')?.textContent).toContain("Didn't go through");
 });
 
 test.skipIf(!hasDom)('a failed press flips back and says why, where a sighted person sees it', async () => {
