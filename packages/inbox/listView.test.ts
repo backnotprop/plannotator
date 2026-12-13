@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection, InboxListGroupId } from '@plannotator/core/inbox-types';
 import { resetStorageBackend, setStorageBackend } from '@plannotator/ui/utils/storage';
 import { listGroups, refreshHeldRows, settleOwn } from './held';
-import { flatRows, LIST_VIEW_COOKIE, readListView, resetListViewForTests, writeListView, type ListPlaces } from './listView';
+import { flatRows, LIST_VIEW_COOKIE, readListView, resetListViewForTests, shippingInDone, writeListView, type ListPlaces } from './listView';
+import { countWords } from './components/rowParts';
 
 function row(id: string, last_at: string, section: InboxListRow['section'], extra: Partial<InboxListRow> = {}): InboxListRow {
   return { thread_id: id, project: { id: 'prj_a', name: 'a' }, last_at, last_agent_at: last_at, last_author: 'agent', sent: null, section, ...extra } as InboxListRow;
@@ -100,6 +101,39 @@ describe('flatRows', () => {
     const settled = settleOwn(shown, latest);
     const places: ListPlaces = first.places;
     expect(ids(flatRows(settled, places, { epoch: 2, keep: null }).rows)[0]).toBe('new1');
+  });
+});
+
+describe('Ship it in List', () => {
+  const SHIP = { at: T(0), agent: { host: 'claude-code', session: 'ses_a' }, instruction_id: 'ship', stuck: null, shipped: null };
+  const done = { at: T(1), how: { kind: 'pulls' as const, merged: ['acme/harbor#1'], closed: [] } };
+  const asks = (open: number) => ({ open }) as InboxListRow['questions'];
+  const world = (shipping: InboxListRow) =>
+    shippingInDone(listGroups({ sections: groups({ new: [row('new', T(9), 'new', { unread: true })], quiet: [row('ended', T(2), 'quiet', { done, questions: asks(0) }), ...(shipping.section === 'quiet' ? [shipping] : [])], waiting: shipping.section === 'waiting' ? [shipping] : [] }) }));
+  const band = (sections: readonly InboxListSection[]) => sections.find((s) => s.id === 'done')!.threads.map((r) => r.thread_id);
+  const main = (sections: readonly InboxListSection[]) => ids(flatRows(sections, null, { epoch: 0, keep: null }).rows);
+
+  test('a shipping thread leaves the main list for the Done band, saying "Shipping"; the grouped view keeps it in Quiet', () => {
+    const shipping = row('ship', T(8), 'quiet', { ship_it: SHIP, resolved_at: null });
+    const sections = world(shipping);
+    expect(main(sections)).toEqual(['new']);
+    expect(band(sections)).toEqual(['ended', 'ship']);
+    expect(countWords(shipping, Date.parse(T(9)))?.full).toBe('Shipping');
+    expect(listGroups({ sections: groups({ quiet: [shipping] }) }).find((s) => s.id === 'quiet')!.threads.map((r) => r.thread_id)).toEqual(['ship']);
+  });
+
+  test('its agent asks the person something, or says it is stuck: back in the main list', () => {
+    for (const asked of [row('ship', T(8), 'waiting', { ship_it: SHIP, questions: asks(1) }), row('ship', T(8), 'waiting', { ship_it: { ...SHIP, stuck: { at: T(7), text: 'Need a key.' } } })]) {
+      const sections = world(asked);
+      expect(main(sections)).toEqual(['new', 'ship']);
+      expect(band(sections)).toEqual(['ended']);
+    }
+  });
+
+  test('shipped: archived, so not in the Done band (the archive holds it), saying "Shipped"', () => {
+    const shipped = row('ship', T(8), 'quiet', { ship_it: { ...SHIP, shipped: { at: T(8), text: 'Merged.' } }, resolved_at: T(8) });
+    expect(band(world(shipped))).toEqual(['ended']);
+    expect(countWords(shipped, Date.parse(T(9)))?.full).toBe('Shipped');
   });
 });
 

@@ -19,10 +19,11 @@
  *
  * This file holds no routes or server calls, so another host can share the rule.
  */
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
-import { INBOX_DONE_BAND } from '@plannotator/core/inbox-types';
+import { shipItOn } from '@plannotator/core/inbox-ship-it';
+import { INBOX_DONE_BAND, inboxDoneOrder, inboxRowArchived } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
 import { countListViewSwitched } from './listUsage';
 
@@ -144,4 +145,25 @@ export function flatRows(sections: readonly InboxListSection[], places: ListPlac
   }
   rows.sort((left, right) => right.key.localeCompare(left.key) || left.row.thread_id.localeCompare(right.row.thread_id));
   return { rows: rows.map(({ row, drawn }) => ({ row, drawn })), places: { epoch: sort.epoch, keys, by: sort.by } };
+}
+
+const shippingQuiet = (section: InboxListSection, row: InboxListRow) => section.id === 'quiet' && shipItOn(row.ship_it) && !inboxRowArchived(row);
+
+/**
+ * List has no Quiet to put a thread set to Ship it in (core inbox-ship-it.ts): while it ships and waits on nobody, it
+ * is drawn in the folded Done band, its lowest pile, and says "Shipping". Asking, stuck or shipped, it is placed as
+ * any row. Pure.
+ */
+export function shippingInDone(sections: readonly InboxListSection[]): readonly InboxListSection[] {
+  const shipping = sections.flatMap((section) => section.threads.filter((row) => shippingQuiet(section, row)));
+  if (shipping.length === 0) return sections;
+  const out = sections.map((section) => (section.id === 'quiet' ? { ...section, threads: section.threads.filter((row) => !shippingQuiet(section, row)) } : section));
+  const done = out.find((section) => section.id === INBOX_DONE_BAND.id);
+  const threads = [...(done?.threads ?? []), ...shipping].sort(inboxDoneOrder);
+  return done ? out.map((section) => (section === done ? { ...done, threads } : section)) : [...out, { ...INBOX_DONE_BAND, threads }];
+}
+
+/** The sections List draws: `shippingInDone` while it shows, the sections as they are otherwise. */
+export function useListSections(sections: readonly InboxListSection[], asList: boolean): readonly InboxListSection[] {
+  return useMemo(() => (asList ? shippingInDone(sections) : sections), [sections, asList]);
 }
