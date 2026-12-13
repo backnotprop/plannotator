@@ -162,6 +162,17 @@ test.skipIf(!hasDom)('a quiet entry opens as the event with one Bring to Inbox a
   expect($('[data-super-quiet-entry="q1"]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('a quiet entry draws its event as a brought thread does: bold as bold, a link as a link, no markdown marks', async () => {
+  entries = [{ ...ENTRY, body: '**Sentry** · New issue event [AbortError: The user aborted a request\\.](https://acme.sentry.io/issues/48215/)\n> uploader/upload\\.ts · 3 users' }];
+  await draw(['sch_cur']);
+  await click($('[data-super-quiet-entry="q1"]'));
+  const body = $('[data-super-quiet-body]')!;
+  expect(body.querySelector('strong')?.textContent).toBe('Sentry');
+  expect(body.querySelector('a')?.getAttribute('href')).toBe('https://acme.sentry.io/issues/48215/');
+  expect(body.textContent).toContain('uploader/upload.ts');
+  expect(body.textContent).not.toMatch(/\*\*|\\\.|\]\(/);
+});
+
 test.skipIf(!hasDom)('while a quiet entry is open the window holds data-sp-qpane (a phone hides the list by it), and drops it on close', async () => {
   await draw(['sch_cur']);
   host!.className = 'pn-inbox';
