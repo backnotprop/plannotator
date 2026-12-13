@@ -208,6 +208,28 @@ test.skipIf(!hasDom)('Listen for: its menu ticks and unticks kinds, the value sa
   expect(value('listen')).toBe('Checks');
 });
 
+test.skipIf(!hasDom)('Listen for’s menu is held to the room left and scrolls inside, so its last item is reachable', async () => {
+  adoptSuperOn(true);
+  const style = document.createElement('style');
+  style.textContent = await Bun.file(new URL('./super.css', import.meta.url)).text();
+  document.head.appendChild(style);
+  try {
+    await openNew();
+    await click($('[data-super-source="github"]'));
+    await click($('[data-super-value="listen"]'));
+    const menu = $('[data-super-menu="listen"]')!;
+    menu.style.setProperty('--available-height', '240px');
+    expect(getComputedStyle(menu).maxHeight).toBe('240px');
+    expect(getComputedStyle(menu).overflowY).toBe('auto');
+    const items = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+    await act(async () => void menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    await settle();
+    expect(document.activeElement).toBe(items.at(-1)!);
+  } finally {
+    style.remove();
+  }
+});
+
 test.skipIf(!hasDom)('Start watching sends what the rows show: name, repos added, kinds, grouping', async () => {
   adoptSuperOn(true);
   await openNew();
