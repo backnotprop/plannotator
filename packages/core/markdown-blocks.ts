@@ -603,8 +603,10 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
       continue;
     }
 
-    // List Items (Simple detection)
-    const listMatch = trimmed.match(/^(\*|-|(\d+)\.)\s/);
+    // List Items (Simple detection). CommonMark bullets are `-`, `*` and `+`,
+    // and an ordered marker ends in `.` or `)`, so `+ item` and `1) step`
+    // draw as a list, as they do on GitHub.
+    const listMatch = trimmed.match(/^([-*+]|(\d+)[.)])\s/);
     if (listMatch) {
       flush(); // Treat each list item as a separate block for easier annotation
       // Calculate indentation level from leading whitespace
