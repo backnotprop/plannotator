@@ -1,7 +1,9 @@
 /** An archived thread's foot: what became of it, and Unarchive. */
 import type { InboxMovedTo } from '@plannotator/core/inbox-types';
+import type { ReactNode } from 'react';
 
-export function ArchivedFoot({ movedTo, asker, onUnarchive }: { movedTo: InboxMovedTo | null | undefined; asker: string; onUnarchive: () => void }) {
+/** `end`: what sits at the foot's right end (Ship it's "Shipped · time", thread/ShipItFoot.tsx). */
+export function ArchivedFoot({ movedTo, asker, onUnarchive, end }: { movedTo: InboxMovedTo | null | undefined; asker: string; onUnarchive: () => void; end?: ReactNode }) {
   return (
     <div className="ib-acts">
       {/* An agent moved this thread's questions to another thread and archived it (resolve_message's moved_to). */}
@@ -24,6 +26,7 @@ export function ArchivedFoot({ movedTo, asker, onUnarchive }: { movedTo: InboxMo
       <button type="button" className="ib-btn" onClick={onUnarchive}>
         Unarchive
       </button>
+      {end}
     </div>
   );
 }
