@@ -121,8 +121,8 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
           list.map((s) => {
             const current = shown.includes(s.id);
             const off = paused.has(s.id);
-            // Its last check of GitHub failed: a small mark, what went wrong in its Tip (and its accessible name).
-            const failed = lastCheckSays(counts[s.id]?.last_error_code, github);
+            // Its last check failed: a small mark, what went wrong in its Tip (and its accessible name).
+            const failed = lastCheckSays(counts[s.id]?.last_error_code, github, s.toolkit ? (s.toolkit_name ?? s.toolkit) : null);
             return (
               <button
                 key={s.id}

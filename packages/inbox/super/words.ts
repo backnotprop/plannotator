@@ -134,7 +134,8 @@ export const SUPER_WORDS = {
   lastMissing: "GitHub's command-line tool isn't installed on this computer.",
   lastSignedOut: 'Not signed in to GitHub.',
   lastRejected: 'GitHub turned down the sign-in.',
-  lastFailed: 'Could not check GitHub.',
+  lastFailed: (source: string) => `Could not check ${source}.`,
+  lastExpired: (app: string) => `The connection to ${app} expired.`,
   tryAgain: 'Try again',
   // A check asked for too soon after the last one: not a failure.
   nextCheck: (time: string) => `Checked recently. Next check at ${time}.`,

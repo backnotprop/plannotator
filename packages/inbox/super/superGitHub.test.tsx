@@ -379,16 +379,33 @@ test.skipIf(!hasDom)('a failed last check takes the top line, with one action, a
   await settle(50);
   const top = document.querySelector(`[data-super-top="${HARBOR}"]`)!;
   expect(top.getAttribute('data-super-failed')).toBe('network');
-  expect(top.textContent).toContain(W.lastFailed);
+  expect(top.textContent).toContain(W.lastFailed('GitHub'));
   expect(top.textContent).not.toContain('today');
   expect(top.querySelectorAll('button').length).toBe(1);
   const mark = document.querySelector(`[data-super-row="${HARBOR}"] [data-super-row-failed="network"]`);
-  expect(mark?.getAttribute('aria-label')).toBe(W.lastFailed);
+  expect(mark?.getAttribute('aria-label')).toBe(W.lastFailed('GitHub'));
   await click(top.querySelector('[data-super-top-act="retry"]'));
   await settle(50);
   expect(superCalls().find((c) => c.path.endsWith('/poll'))?.path).toBe(`/api/inbox/super/${HARBOR}/poll`);
   expect(top.textContent).toContain(W.nextCheck(clockTime(inTenMinutes)!));
   expect(top.querySelectorAll('button').length).toBe(0);
+});
+
+test.skipIf(!hasDom)("an app's failed check names that app, never GitHub; an expired connection says so and points to the settings", async () => {
+  adoptSuperOn(true);
+  saved = { triggers: [{ kind: 'composio', toolkit: 'jira', toolkit_name: 'Jira', triggers: ['JIRA_NEW_ISSUE_TRIGGER'] }] };
+  lastCode = 'forbidden';
+  storage.setItem(SUPER_OPEN_COOKIE, '1');
+  await draw(
+    <>
+      <SuperSection rows={ROWS} pick={(go) => go} phone={false} />
+      <TopLine />
+    </>,
+  );
+  await settle(50);
+  expect(document.querySelector(`[data-super-row="${HARBOR}"] [data-super-row-failed]`)?.getAttribute('aria-label')).toBe(W.lastFailed('Jira'));
+  expect(document.querySelector(`[data-super-top="${HARBOR}"]`)?.textContent).toContain(W.lastFailed('Jira'));
+  expect(lastCheckSays('connection_expired', null, 'Jira')).toEqual({ words: W.lastExpired('Jira'), action: 'settings' });
 });
 
 test.skipIf(!hasDom)('a paused one says Paused in the sidebar, dimmed, in place of its count, and in its top line', async () => {

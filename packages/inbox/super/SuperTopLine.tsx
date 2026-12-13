@@ -44,7 +44,7 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   const name = record?.name ?? meta.name ?? W.loading;
   const icon = record ? record.icon : meta.icon;
   const app = meta.toolkit ? { toolkit: meta.toolkit, name: meta.toolkit_name ?? meta.toolkit } : recordApp(record);
-  const failed = lastCheckSays(counts?.last_error_code, github);
+  const failed = lastCheckSays(counts?.last_error_code, github, app.toolkit ? (app.name ?? app.toolkit) : null);
   // An agent-curated one says who reads (readerName.ts: the name the brought line uses too); one whose reader the
   // window cannot read says nothing there.
   const readerSaid = useReaderName(record);
