@@ -108,7 +108,7 @@ export function curateInputOf(pick: ReaderPick, prompt: string, clear = false): 
 }
 
 /**
- * Today's counts: brought (the existing `today`) and handled quietly; `quietTotal`, every entry handled quietly and not
+ * Today's counts: brought (`brought_today`, else an older server's `today`) and handled quietly; `quietTotal`, every entry handled quietly and not
  * brought since (the server's `quiet`; null when it sends none); `capped`, the events held over the hourly cap alone
  * (never the ones about to go with the next batch: `waiting` counts those too, so the window does not read it).
  */

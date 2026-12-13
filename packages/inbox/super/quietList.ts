@@ -17,13 +17,13 @@ export function curatedShown(supers: readonly string[] | undefined, records: rea
 }
 
 /**
- * Its threads in the order the groups drew them: "Brought to you" (the agent brought them), then "Landed as they are"
- * (no agent brought them: they came while it could not read, or the person brought them); the Snoozed band stays.
+ * Its threads in the order the groups drew them: "Brought to you" (the agent or the person brought them), then
+ * "Landed as they are" (they came while no agent could read them); the Snoozed band stays.
  */
 export function broughtSections(sections: readonly InboxListSection[]): InboxListSection[] {
   const threads = sections.filter((s) => s.id !== 'snoozed').flatMap((s) => s.threads);
-  const brought: InboxListSection = { id: 'new', label: W.broughtBand, threads: threads.filter((t) => t.super?.brought) };
-  const landed: InboxListSection = { id: 'sent', label: W.landedBand, threads: threads.filter((t) => !t.super?.brought) };
+  const brought: InboxListSection = { id: 'new', label: W.broughtBand, threads: threads.filter((t) => !t.super?.landed) };
+  const landed: InboxListSection = { id: 'landed', label: W.landedBand, threads: threads.filter((t) => t.super?.landed) };
   return [...(landed.threads.length > 0 ? [brought, landed].filter((s) => s.threads.length > 0) : [brought]), ...sections.filter((s) => s.id === 'snoozed')];
 }
 

@@ -191,8 +191,8 @@ export interface InboxListRowSuper {
   grouping?: InboxSuperGrouping;
   /** Total surfaced event occurrences represented in this thread (>= 1). */
   event_count?: number;
-  /** Its newest event was brought by the reading agent (`super_event.brought`). */
-  brought?: true;
+  /** Its newest event landed as it is: no agent read it (a fail-safe `curated_reason`, no `brought`). */
+  landed?: true;
 }
 
 /** Normalized event produced by every `EventAdapter` (GitHub, Composio, etc.). */

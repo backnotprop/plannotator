@@ -23,9 +23,10 @@ const { openQuietEntry } = (hasDom ? await import('./quietList') : {}) as typeof
 const { InboxApiError } = (hasDom ? await import('../apiError') : {}) as typeof import('../apiError');
 const { SuperTopLine } = (hasDom ? await import('./SuperTopLine') : {}) as typeof import('./SuperTopLine');
 const { SUPER_WORDS: W } = (hasDom ? await import('./words') : {}) as typeof import('./words');
+const { parseListGroups } = (hasDom ? await import('../listGroups') : {}) as typeof import('../listGroups');
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
-const { setCurateServerForTests } = (hasDom ? await import('./curateApi') : {}) as typeof import('./curateApi');
+const { curateCountsOf, setCurateServerForTests } = (hasDom ? await import('./curateApi') : {}) as typeof import('./curateApi');
 const { NO_LIST_FILTER, resetListFilterForTests, writeListFilter } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
 
 const ENTRY: QuietEntry = { id: 'q1', source: 'composio', title: 'How do I change my invoice email?', body: 'Bob Tully asks.', who: 'Bob Tully', where: 'Billing', at: new Date().toISOString(), why: 'A how-to the help page answers.', by: { agent: 'claude-code', name: 'Claude Code' } };
@@ -117,8 +118,8 @@ const click = async (el: HTMLElement | null) => {
   await settle();
 };
 
-test.skipIf(!hasDom)('"Brought to you" holds only what the agent brought; what landed as it is has its own band; Snoozed kept apart', () => {
-  const row = (id: string, brought = true) => ({ thread_id: id, super: { id: 'sch_cur', ...(brought ? { brought: true } : {}) } }) as InboxListSection['threads'][number];
+test.skipIf(!hasDom)('"Brought to you" holds what the agent or the person brought; what landed as it is has its own band; Snoozed kept apart', () => {
+  const row = (id: string, brought = true) => ({ thread_id: id, super: { id: 'sch_cur', ...(brought ? {} : { landed: true }) } }) as InboxListSection['threads'][number];
   const sections = [
     { id: 'waiting', label: 'Waiting on you', threads: [row('a')] },
     { id: 'new', label: 'New since you looked', threads: [row('b'), row('c', false)] },
@@ -130,11 +131,22 @@ test.skipIf(!hasDom)('"Brought to you" holds only what the agent brought; what l
     [W.landedBand, ['c']],
     ['Snoozed', ['z']],
   ]);
+  // Its own band id: folding it never folds the Inbox's own bands.
+  expect(new Set(bands.map((s) => s.id)).size).toBe(bands.length);
+  expect(bands.find((s) => s.label === W.landedBand)?.id).toBe('landed');
+  expect([...parseListGroups('landed:5,sent:open')]).toEqual([['landed', { open: false, since: 5 }], ['sent', { open: true }]]);
   expect(broughtSections([{ id: 'new', label: 'New', threads: [row('c', false)] }] as InboxListSection[]).map((s) => s.label)).toEqual([W.landedBand]);
   const records = [record('sch_cur', 'needs_me'), record('sch_every', 'every')] as never[];
   expect(curatedShown(['sch_cur'], records)).not.toBeNull();
   expect(curatedShown(['sch_every'], records)).toBeNull();
   expect(curatedShown(['sch_cur', 'sch_every'], records)).toBeNull();
+});
+
+test.skipIf(!hasDom)('today’s brought count is what the agent brought; an older server that sends only `today` still shows it', () => {
+  const counts = { today: 5, quiet_today: 2, brought_today: 3 } as never;
+  expect(curateCountsOf(counts).brought).toBe(3);
+  expect(curateCountsOf({ today: 5, quiet_today: 2 } as never).brought).toBe(5);
+  expect(curateCountsOf({ today: 5, quiet_today: 2, brought_today: 0 } as never).brought).toBe(0);
 });
 
 test.skipIf(!hasDom)('the quiet band lists the entries for an agent-curated super thread only, and nothing with the switch off', async () => {
