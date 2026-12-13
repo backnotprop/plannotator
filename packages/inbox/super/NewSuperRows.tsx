@@ -274,7 +274,7 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
           </button>
           {!tried && <span className="sp-hint">{draft.app ? W.tryHintApp : agentMode ? W.tryHintAgent : W.tryHint}</span>}
         </span>
-        {tried && <TriedList tried={tried} />}
+        {tried && <TriedList tried={tried} source={draft.app?.name ?? 'GitHub'} />}
       </div>
       )}
     </div>

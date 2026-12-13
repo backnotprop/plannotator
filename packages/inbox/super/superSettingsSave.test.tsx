@@ -156,3 +156,21 @@ test.skipIf(!hasDom)('Try it waits for an app’s trigger, and its hint says it 
   await click($('[data-super-try]'));
   expect(server.calls.some((c) => c.path.endsWith('/super/try'))).toBe(false);
 });
+
+test.skipIf(!hasDom)('Try it for an app says it is checking that app, never GitHub', async () => {
+  adoptSuperOn(true);
+  const live = globalThis.fetch;
+  let release: () => void = () => {};
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/super/try')) return new Promise<Response>((resolve) => (release = () => resolve(Response.json({ dry_run: true, github: { connected: true, state: 'ok', via: 'gh' }, total_fetched: 0, matched: 0, sample: [], error: null, error_code: null }))));
+    return live(input, init);
+  }) as typeof fetch;
+  await openNew();
+  await click($('[data-super-source="app:linear"]'));
+  await settle();
+  await click($('[data-super-value="listen"]'));
+  await click($('[data-super-reason="LINEAR_ISSUE_CREATED"]'));
+  await click($('[data-super-try]'));
+  expect($('[data-super-tried="loading"]')?.textContent).toBe(W.trying('Linear'));
+  await act(async () => release());
+});

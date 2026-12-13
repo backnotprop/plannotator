@@ -308,7 +308,7 @@ test.skipIf(!hasDom)('Try it lists up to five matches under the line, and only e
   await draw(<SuperDialogHost />);
   await openEdit();
   await click(document.querySelector('[data-super-try-it]'));
-  expect(document.querySelector('[data-super-tried="loading"]')?.textContent).toBe(W.connectionReading);
+  expect(document.querySelector('[data-super-tried="loading"]')?.textContent).toBe(W.trying('GitHub'));
   await act(async () => release());
   await settle();
   const tried = document.querySelector('[data-super-tried="matched"]')!;

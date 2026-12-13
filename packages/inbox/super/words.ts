@@ -141,6 +141,7 @@ export const SUPER_WORDS = {
   // A check asked for too soon after the last one: not a failure.
   nextCheck: (time: string) => `Checked recently. Next check at ${time}.`,
   connectionReading: 'Checking GitHub…',
+  trying: (source: string) => `Checking ${source}…`,
   // "Try it": the saved filters against GitHub's recent notifications; nothing is written.
   tryIt: 'Try it',
   tryItTip: 'Checks GitHub with the saved settings. Nothing is added to your Inbox.',

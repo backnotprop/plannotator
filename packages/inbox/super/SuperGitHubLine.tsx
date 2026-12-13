@@ -115,16 +115,17 @@ export function SuperGitHubLine({ github, record }: { github: SuperGitHub | null
           </button>
         )}
       </p>
-      {ok && tried && <TriedList tried={tried} />}
+      {ok && tried && <TriedList tried={tried} source="GitHub" />}
     </>
   );
 }
 
-export function TriedList({ tried }: { tried: Tried }) {
+/** `source`: the app's name, or GitHub. */
+export function TriedList({ tried, source }: { tried: Tried; source: string }) {
   if (tried.state === 'loading') {
     return (
       <p className="sp-note sp-tried" data-super-tried="loading">
-        {W.connectionReading}
+        {W.trying(source)}
       </p>
     );
   }
