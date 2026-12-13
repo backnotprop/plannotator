@@ -180,7 +180,7 @@ export const SUPER_WORDS = {
   settings: 'Settings',
   settingsOf: (name: string) => `${name} settings`,
   // The app stack's "+N", to a screen reader.
-  moreApps: (names: readonly string[]) => `${names.length} more: ${new Intl.ListFormat('en', { type: 'conjunction' }).format(names)}`,
+  stackMore: (names: readonly string[]) => `${names.length} more: ${new Intl.ListFormat('en', { type: 'conjunction' }).format(names)}`,
   nothingYet: (name: string) => `Nothing from ${name} yet`,
   pauseOf: (name: string) => `Pause ${name}`,
   turnOnOf: (name: string) => `Turn on ${name}`,

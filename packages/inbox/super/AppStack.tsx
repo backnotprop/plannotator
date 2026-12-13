@@ -27,7 +27,7 @@ export function AppStack({ marks, kind, id }: { marks: readonly StackMark[]; kin
         </span>
       ))}
       {rest.length > 0 && (
-        <span className="sp-stk-t sp-stk-cut sp-stk-more" role="img" aria-label={W.moreApps(rest.map((m) => m.name))}>
+        <span className="sp-stk-t sp-stk-cut sp-stk-more" role="img" aria-label={W.stackMore(rest.map((m) => m.name))}>
           +{rest.length}
         </span>
       )}
