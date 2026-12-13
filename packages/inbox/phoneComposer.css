@@ -223,7 +223,7 @@
   /* The message is the sheet's own ground, not a card inset in it; a hairline over the row. */
   dialog.ib-cp[data-phone] .ib-cp-pcard { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body, :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body { padding: 16px 16px 6px; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 8px 10px 10px; border-top: 1px solid var(--ib-line); }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 8px 16px 10px 5px; border-top: 1px solid var(--ib-line); }
   /* To's pill: a named session's agent and project take only the room the name leaves (no basis of their own), so they
      give way first and the name is cut only once they are gone. */
   dialog.ib-cp[data-phone] .ib-apill:not([data-compose-to="ended"]) > .ib-apill-d { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }

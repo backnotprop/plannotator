@@ -5052,11 +5052,13 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
   dialog.ib-cp[open]::backdrop { animation: ib-sp-fade 150ms ease-out; }
 }
 /* The To row: its label and the agent's name share one baseline (the button exports its text's baseline). */
-.ib-cp-to { position: relative; display: flex; align-items: baseline; gap: 10px; min-height: 48px; padding: 7px 14px 7px 16px; border-bottom: 1px solid var(--ib-line); flex: none; --ib-cp-tdlh: 20px; }
+.ib-cp-to { position: relative; display: flex; align-items: baseline; gap: 10px; min-height: 48px; padding: 7px 16px; border-bottom: 1px solid var(--ib-line); flex: none; --ib-cp-tdlh: 20px; }
 .ib-cp-to .ib-cp-tol { line-height: var(--ib-cp-tdlh); }
-/* To and Thread are one block: one hairline under the pair, none between. */
+/* To and Thread are one block: one hairline under the pair, none between; their baselines 40 px apart, the hairline 24
+   under Thread's. The thread's name starts where To's name does, after its mark. */
 .ib-cp-to[data-thread-under] { border-bottom: 0; padding-bottom: 0; }
-.ib-cp-thread[data-to-over] { padding-top: 0; }
+.ib-cp-thread[data-to-over] { padding-top: 3px; min-height: 46px; }
+.ib-cp-to:has(.ib-cp-tobtn > .ib-mk:first-child, .ib-cp-tomark) ~ .ib-cp-thread .ib-cp-tnamew { margin-left: 31px; }
 /*
  * The Launch tip (approval "launch-tip", variant Beside; compose/launchTip.ts): the tour's coach card, drawn inside the
  * To row (so inside the modal dialog), beside the box level with To, or under To when the window has no room (or on a
@@ -5105,7 +5107,7 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox dialog.ib-sp[data-phone] .ib-tour-coach.ib-ctip[data-search-tip] .ib-tc-next { height: 44px; padding: 0 16px; }
 .ib-ctip[data-search-tip] .ib-ctip-arrow[data-side="up"] { left: 7px; }
 /* Create thread from a Board card: which card the new thread is for. */
-.ib-cp-card { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--ib-line); font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); flex: none; }
+.ib-cp-card { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--ib-line); font-size: var(--ib-fs-13, 13px); line-height: 20px; color: var(--muted-foreground); flex: none; }
 .ib-cp-card b { color: var(--foreground); font-weight: 600; }
 .ib-cp-tol { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); flex: none; }
 .pn-inbox .ib-cp-tobtn { display: inline-flex; align-items: baseline; gap: 7px; min-width: 0; max-width: 100%; height: 34px; padding: 7px 8px; border-radius: 7px; border: 0; background: transparent; color: var(--foreground); font-size: var(--ib-fs-14, 14px); line-height: var(--ib-cp-tdlh, 20px); text-align: left; }
@@ -5223,7 +5225,7 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* A running agent's state where the check goes. */
 .ib-cp-check[data-compose-state] { width: auto; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 /* To as a sentence: "New Claude Code session ▾ in <project> ▾". */
-.ib-cp-startin { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.ib-cp-startin { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
 .ib-cp-in { color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
 /* A new session's words are a field to name it in (compose/StartName.tsx): today's words, as they looked, are its
    placeholder; the arrow beside it opens the list. The field is as wide as its words (the sizer after it), cut with
@@ -5370,12 +5372,12 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .pn-inbox .ib-pt-side { display: inline-flex; font-size: var(--ib-fs-15, 15px); }
 }
 /* The thread row (ThreadNameChip): under To, its name a text field; aligned with To's agent. */
-.ib-cp-thread { display: flex; align-items: flex-start; gap: 10px; min-height: 42px; padding: 8px 14px 8px 16px; border-bottom: 1px solid var(--ib-line); flex: none; }
+.ib-cp-thread { display: flex; align-items: baseline; gap: 10px; min-height: 42px; padding: 8px 16px; border-bottom: 1px solid var(--ib-line); flex: none; }
 .ib-cp-to .ib-cp-tol, .ib-cp-thread .ib-cp-tol { min-width: 46px; }
 .ib-cp-thread .ib-cp-tol { line-height: 26px; }
 .ib-cp-tnamew { display: inline-flex; align-items: flex-start; gap: 4px 10px; min-width: 0; flex: 1; margin-left: 8px; flex-wrap: wrap; }
 /* The name is plain words on the row, starting where To's mark does; the field is as wide as its words (its sizer). */
-.ib-cp-tname { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 100%; height: 26px; border-radius: 4px; font-size: var(--ib-fs-14, 14px); color: var(--foreground); cursor: text; }
+.ib-cp-tname { display: inline-flex; align-items: baseline; flex: 0 1 auto; min-width: 0; max-width: 100%; height: 26px; padding-top: 3px; line-height: 20px; border-radius: 4px; font-size: var(--ib-fs-14, 14px); color: var(--foreground); cursor: text; }
 .ib-cp-tname:focus-within { outline: 2px solid var(--ring); outline-offset: 3px; }
 .ib-cp-tname-box { display: inline-grid; grid-template-columns: minmax(0, max-content); flex: 0 1 auto; min-width: 4ch; }
 .ib-cp-tname-box::after { content: attr(data-value); grid-area: 1 / 1; height: 0; padding-right: 2px; overflow: hidden; visibility: hidden; white-space: pre; }
@@ -5420,8 +5422,8 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .pn-inbox .ib-cp-conflict .ib-lnk { margin-top: 0; }
 
 /* The footer: attach, the saved line, the status line, Save draft and Send. */
-/* No rule over it: the paperclip's glyph sits on the message's left edge. */
-.ib-cp-foot { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 12px 12px 8px; flex: none; flex-wrap: wrap; }
+/* No rule over it: the paperclip's glyph sits on the message's left edge, Send's right edge on the message's right. */
+.ib-cp-foot { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 16px 12px 6px; flex: none; flex-wrap: wrap; }
 .ib-cp-foot .ib-sp { flex: 1; }
 /* The reply box's paperclip (approval "inbox-reply-attach"): first in the box's toolbar, left of the chips. On a phone
    36 px with a 44 px tap area (the ::after), so phone and desktop put it in the same place. */
@@ -5445,12 +5447,12 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .pn-inbox .ib-cp-clip:hover, .pn-inbox .ib-cp-clip:focus-within { background: var(--muted); color: var(--foreground); }
 /* The Thread row's toggles (Board, Coordinator; approval "inbox-compose-board-chip"), one quiet look: off, muted words
    and an empty box; on, the primary colour, a filled box and a soft tint. */
-.pn-inbox .ib-cp-board { position: relative; display: inline-flex; align-items: center; gap: 7px; flex: none; align-self: flex-start; margin: 0 0 0 auto; height: 26px; padding: 0 10px 0 8px; border: 0; border-radius: 999px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; cursor: pointer; }
+.pn-inbox .ib-cp-board { position: relative; display: inline-flex; align-items: baseline; gap: 7px; flex: none; align-self: baseline; margin: 0 0 0 auto; height: 26px; padding: 4px 10px 4px 8px; line-height: 18px; border: 0; border-radius: 999px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; cursor: pointer; }
 .pn-inbox .ib-cp-board + .ib-cp-board { margin-left: 0; }
 .pn-inbox .ib-cp-board:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
 .pn-inbox .ib-cp-board:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-cp-board[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 13%, transparent); }
-.ib-cp-board-box { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px currentColor; }
+.ib-cp-board-box { display: inline-flex; align-self: center; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px currentColor; }
 .ib-cp-board[aria-pressed="true"] .ib-cp-board-box { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }
 @media (pointer: coarse) { .pn-inbox .ib-cp-board::after { content: ''; position: absolute; inset: -9px -4px; } }
 /* The person's message sent with the Board chip on: a quiet mark after whom it went to. */
@@ -5553,7 +5555,7 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .pn-inbox .ib-cp-tname-go { position: relative; min-height: 32px; }
   .pn-inbox .ib-cp-tname-go::after { content: ''; position: absolute; inset: -6px -8px; }
   .ib-cp-tname-auto { font-size: var(--ib-fs-11, 11px); line-height: 17px; }
-  .ib-cp-tname { position: relative; height: 34px; font-size: var(--ib-fs-16-in, 16px); }
+  .ib-cp-tname { position: relative; height: 34px; padding-top: 4px; line-height: 24px; font-size: var(--ib-fs-16-in, 16px); }
   .ib-cp-tname::after { content: ''; position: absolute; inset: -5px -2px; }
   .pn-inbox .ib-cp-tname-in { position: relative; z-index: 1; }
   /* The foot: one row of 44 px targets, attachments at the left, the mic and the one action at the right, as a reply's
