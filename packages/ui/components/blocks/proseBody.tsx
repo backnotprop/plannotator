@@ -86,7 +86,8 @@ export function renderProseBody(args: {
       flushList();
       continue;
     }
-    const listMatch = line.match(/^\s*(\*|-|\d+\.)\s+(.*)$/);
+    // `-`, `*` and `+` bullets, and `1.` or `1)` numbers, as parseMarkdownToBlocks reads them.
+    const listMatch = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
     if (listMatch) {
       flushPara();
       const ordered = /\d/.test(listMatch[1]);
