@@ -13,6 +13,7 @@
  *                        "qwen-code", "dsh".
  */
 
+import { rememberDeniedPlanPort, takeDeniedPlanPort } from "@plannotator/shared/storage";
 import { crossOriginRefusalBody, isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { likelyAppHtmlEncoding, prewarmAppHtml } from "@plannotator/shared/app-html";
 import { openPackedApp, packedAppResponse } from "@plannotator/shared/packed-app";
@@ -452,6 +453,7 @@ export async function startPlannotatorServer(
   const requestHostGuard = createRequestHostGuard();
   // The launch switch's reader (packages/shared/launch-switch.ts): in the background, never awaited.
   launchSwitchService().start();
+  const reusePort = mode !== "archive" && !isRemote && !process.env.PLANNOTATOR_PORT;
   const server = await startBunServerOnAvailablePort((port) =>
     Bun.serve(withPlannotatorServerHeader({
         hostname: getServerHostname(),
@@ -986,6 +988,7 @@ export async function startPlannotatorServer(
             deleteDraft(draftKey, draftGeneration);
             planDocumentDrafts?.settle(url.searchParams.get("client"));
             decisionSettled = true;
+            if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
             resolveDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
             return Response.json({ ok: true, savedPath });
           }
@@ -1011,6 +1014,7 @@ export async function startPlannotatorServer(
           );
         },
     })),
+    reusePort ? takeDeniedPlanPort(project, historySlug) : undefined,
   );
 
   const port = server.port!;
