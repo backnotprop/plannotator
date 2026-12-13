@@ -74,6 +74,19 @@ test.skipIf(!hasDom)('the settings ask past the server’s cache, once: an app d
   expect(server.calls.filter((c) => /\/composio\/toolkits\?/.test(c.path)).map((c) => new URL(c.path, 'http://x').searchParams.get('fresh'))).toEqual(['1']);
 });
 
+test.skipIf(!hasDom)('an expired connection says it expired and that connecting again fixes it, beside Connect', async () => {
+  server.records = [LINEAR];
+  const live = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (/\/composio\/toolkits\?/.test(String(input))) return Response.json({ toolkits: [{ slug: 'linear', name: 'Linear', connected: false, connection_state: 'expired' }], error: null, error_code: null });
+    return live(input, init);
+  }) as typeof fetch;
+  await openSettings('sch_lin');
+  expect($('[data-super-app-line]')?.getAttribute('data-super-app-line')).toBe('expired');
+  expect($('[data-super-app-line]')?.textContent).toContain(W.appExpired('Linear'));
+  expect($('[data-super-app-connect]')).not.toBeNull();
+});
+
 test.skipIf(!hasDom)('the settings say nothing of the connection while Composio’s answer does not name the app', async () => {
   server.records = [LINEAR];
   server.linear = null;
@@ -100,6 +113,13 @@ test.skipIf(!hasDom)('a model and effort set back to the default are sent as emp
   expect(input).toMatchObject({ reader: { kind: 'new' }, agent: 'claude-code', model: '', effort: '' });
 });
 
+test.skipIf(!hasDom)('a project folder cleared in the settings is sent as a scratch folder, so the server does not keep the old one', () => {
+  const pick = { kind: 'new' as const, agent: 'claude-code', folder: null };
+  const draft = { name: 'Harbor PRs', icon: 'github', app: null, repos: [], reasons: [], grouping: 'per_item' as const, pending: '', pendingProblem: null, reach: 'needs_me' as const, prompt: 'Reviews.', reader: pick };
+  const input = settingsInputOf(draft, { ...pick, folder: { project_id: 'p_harbor' } }) as Record<string, unknown>;
+  expect(input.folder).toEqual({ scratch: true });
+});
+
 test.skipIf(!hasDom)('Try it’s hint for GitHub’s every event says what the last day would have brought', async () => {
   adoptSuperOn(true);
   await openNew();
@@ -115,6 +135,24 @@ test.skipIf(!hasDom)('Try it’s hint in the agent mode says the events would go
   expect($('.sp-try .sp-hint')?.textContent).toBe("Shows which of the last day's events would have gone to the agent. Nothing is added.");
 });
 
+test.skipIf(!hasDom)('switching Mode after Try it clears its results: the hint says what Try it shows in the new mode', async () => {
+  adoptSuperOn(true);
+  const live = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/super/try')) return Response.json({ dry_run: true, github: { connected: true, state: 'ok', via: 'gh' }, total_fetched: 3, matched: 1, sample: [{ key: 'gh:acme/harbor#7', title: 'Fix the retry loop', url: 'https://github.com/acme/harbor/pull/7', repo: 'acme/harbor', at: new Date().toISOString() }], error: null, error_code: null });
+    return live(input, init);
+  }) as typeof fetch;
+  await openNew();
+  await click($('[data-super-source="github"]'));
+  await click($('[data-super-try]'));
+  await settle();
+  expect($('[data-super-tried="matched"]')).not.toBeNull();
+  await click($('[data-super-value="mode"]'));
+  await click($('[data-super-mode-pick="agent"]'));
+  expect($('[data-super-tried]')).toBeNull();
+  expect($('.sp-try .sp-hint')?.textContent).toBe(W.tryHintAgent);
+});
+
 test.skipIf(!hasDom)('Try it waits for an app’s trigger, and its hint says it shows the app’s latest events', async () => {
   adoptSuperOn(true);
   await openNew();
@@ -124,4 +162,22 @@ test.skipIf(!hasDom)('Try it waits for an app’s trigger, and its hint says it 
   expect($<HTMLButtonElement>('[data-super-try]')!.disabled).toBe(true);
   await click($('[data-super-try]'));
   expect(server.calls.some((c) => c.path.endsWith('/super/try'))).toBe(false);
+});
+
+test.skipIf(!hasDom)('Try it for an app says it is checking that app, never GitHub', async () => {
+  adoptSuperOn(true);
+  const live = globalThis.fetch;
+  let release: () => void = () => {};
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/super/try')) return new Promise<Response>((resolve) => (release = () => resolve(Response.json({ dry_run: true, github: { connected: true, state: 'ok', via: 'gh' }, total_fetched: 0, matched: 0, sample: [], error: null, error_code: null }))));
+    return live(input, init);
+  }) as typeof fetch;
+  await openNew();
+  await click($('[data-super-source="app:linear"]'));
+  await settle();
+  await click($('[data-super-value="listen"]'));
+  await click($('[data-super-reason="LINEAR_ISSUE_CREATED"]'));
+  await click($('[data-super-try]'));
+  expect($('[data-super-tried="loading"]')?.textContent).toBe(W.trying('Linear'));
+  await act(async () => release());
 });

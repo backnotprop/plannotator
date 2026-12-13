@@ -9366,6 +9366,7 @@ export class InboxStore {
       reach: live?.reach ?? "every",
       ...(grouping ? { grouping } : {}),
       event_count: Math.max(1, eventCount),
+      ...(meta.curated_reason && !meta.brought ? { landed: true as const } : {}),
     };
   }
 
