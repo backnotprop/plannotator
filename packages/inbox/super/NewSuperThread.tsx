@@ -7,7 +7,7 @@
  * curateApi.ts, else "Coming later."); "Start from one of your sources"; "Or try a ready-made one" (template cards: mark, name, one
  * line, the recipe). Only what the back end watches today is offered (GitHub and its ready-made ones); the next
  * sources join `SOURCES` and `SUPER_STARTERS` as theirs land. Last, "On this computer": a watch with no app, straight
- * to its schedule. With no Composio key (or one refused), "More apps" takes one (ComposioKeyRow.tsx) and the apps
+ * to its schedule. With no Composio key (or one not working), "More apps" takes one (ComposioKeyRow.tsx) and the apps
  * appear; "Any app" ends with Remove Composio key. The foot: Cancel.
  *
  * Step 2, the setup (NewSuperRows.tsx): back, the mark (its icon menu), the name, the GitHub connection line
@@ -82,13 +82,14 @@ export function NewSuperThread() {
   // "Any app": the sources give way to a search over every app Composio has.
   const [anyApp, setAnyApp] = useState(false);
   const composio = apps.length > 0;
-  // No key saved, or the saved one refused: "More apps" asks for one (ComposioKeyRow.tsx).
+  // No apps from Composio (no key, or the saved one not working): "More apps" takes a key (ComposioKeyRow.tsx).
   const [needsKey, setNeedsKey] = useState(false);
+  const [keyProblem, setKeyProblem] = useState<string | null>(null);
   const readApps = (live = () => true) =>
     readComposioStart(50).then(
       (read) => {
         forgetMissingLogos();
-        if (live()) flushSync(() => (setApps(read.apps), setNeedsKey(read.needsKey)));
+        if (live()) flushSync(() => (setApps(read.apps), setNeedsKey(read.needsKey), setKeyProblem(read.problem)));
       },
       () => {},
     );
@@ -104,6 +105,7 @@ export function NewSuperThread() {
     setAnyApp(false);
     setApps([]);
     setNeedsKey(true);
+    setKeyProblem(null);
   };
   const go = (key: string, starter: Starter | null, app: InboxComposioToolkit | null = null) => {
     // An app found by the search joins the read ones, so step 2's line knows whether it is connected.
@@ -225,7 +227,7 @@ export function NewSuperThread() {
                     <span>{W.onComputerWhat}</span>
                   </span>
                 </button>
-                {needsKey && <ComposioKeyRow saved={() => void readApps().then(() => portal?.querySelector<HTMLElement>('[data-super-source="any"]')?.focus())} />}
+                {needsKey && <ComposioKeyRow problem={keyProblem} removed={keyRemoved} saved={() => void readApps().then(() => portal?.querySelector<HTMLElement>('[data-super-source="any"]')?.focus())} />}
               </div>
               <p className="sp-hd sp-hd2">{W.startersTitle}</p>
               <div className="sp-tpls">

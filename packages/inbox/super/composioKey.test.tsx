@@ -20,17 +20,23 @@ useCurateWorld();
 const KEY = 'ak_made_up_harbor_0000';
 let saved: string | null = null;
 let refuse = false;
+let overLimit = false;
+let fail = false;
+const OVER = 'Composio usage limit reached. Check your Composio plan or billing.';
 beforeEach(() => {
   if (!hasDom) return;
   saved = null;
   refuse = false;
+  overLimit = false;
+  fail = false;
   const inner = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null;
     if (path === inboxUrl('/super/sources/composio/key')) {
       server.calls.push({ path, method: init?.method ?? 'GET', body });
-      saved = typeof body?.key === 'string' ? body.key : null;
+      if (fail) return Response.json({ error: 'Invalid key.', code: 'invalid' }, { status: 400 });
+      saved =typeof body?.key === 'string' ? body.key : null;
       return Response.json({ key: { source: saved ? 'saved' : null }, composio: { state: !saved ? 'key_missing' : refuse ? 'key_rejected' : 'ok' } });
     }
     if (path.startsWith(inboxUrl('/super/sources/composio/toolkits/pagerduty/triggers'))) {
@@ -38,6 +44,7 @@ beforeEach(() => {
     }
     if (path.startsWith(inboxUrl('/super/sources/composio/toolkits?'))) {
       server.calls.push({ path, method: 'GET', body: null });
+      if (saved && overLimit) return Response.json({ toolkits: [], error: OVER, error_code: 'quota_exceeded' });
       if (!saved || refuse) return Response.json({ toolkits: [], error: 'No key.', error_code: saved ? 'key_rejected' : 'key_missing' });
       const q = new URL(path, 'http://x').searchParams.get('q') ?? '';
       const apps = [
@@ -88,8 +95,37 @@ test.skipIf(!hasDom)('a key Composio refuses says so and the field stays', async
   await click($('[data-super-key-save]'));
   await settle(50);
   expect($('[data-super-key] [role="alert"]')?.textContent).toBe(W.composioKeyRefused);
-  expect($('[data-super-key-input]')?.getAttribute('value') ?? '').toBe('');
+  expect($<HTMLInputElement>('[data-super-key-input]')!.value).toBe('');
   expect($('[data-super-source="any"]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a saved key over its limit: the card says why; Cancel goes back to it; a failed save clears the field; Remove brings plain More apps', async () => {
+  adoptSuperOn(true);
+  saved = KEY;
+  overLimit = true;
+  await openNew();
+  expect($('[data-super-source="any"]')).toBeNull();
+  expect($('[data-super-key-note]')?.textContent).toBe(OVER);
+  await click($('[data-super-source="composio-key"]'));
+  expect($('[data-super-key] label')?.textContent).toBe(W.composioKey);
+  await click($('[data-super-key-cancel]'));
+  expect($('[data-super-key-input]')).toBeNull();
+  expect($('[data-super-source="composio-key"]')).not.toBeNull();
+
+  await click($('[data-super-source="composio-key"]'));
+  fail = true;
+  await typeKey(KEY);
+  await click($('[data-super-key-save]'));
+  await settle(50);
+  expect($<HTMLInputElement>('[data-super-key-input]')!.value).toBe('');
+  expect($('[data-super-key] [role="alert"]')).not.toBeNull();
+
+  fail = false;
+  await click($('[data-super-key-remove]'));
+  await settle(50);
+  expect(keyPosts().at(-1)).toEqual({ key: null });
+  expect($('[data-super-key-note]')).toBeNull();
+  expect($('[data-super-source="composio-key"]')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('Any app finds an app with no triggers and lands on a check every 10 minutes; Remove Composio key brings More apps back', async () => {

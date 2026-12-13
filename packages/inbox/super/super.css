@@ -78,6 +78,8 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 /* No Composio key: "More apps" opens one field and Save across the sources; "Any app" ends with a way to remove it. */
 .sp-key { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0; }
 .sp-key > .sp-note { flex-basis: 100%; margin: 0; }
+.sp-key > label { font-weight: 600; padding-right: 2px; }
+.sp-srcs > .sp-note { grid-column: 1 / -1; margin: 2px 10px 0; }
 .sp-key-off { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
 /* The ready-made ones: template cards, three across, a step off the surface; the recipe in quiet mono. */
 .sp-tpls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }

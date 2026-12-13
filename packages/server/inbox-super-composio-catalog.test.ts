@@ -3,8 +3,8 @@
  * triggers (PagerDuty: tools only) left out, so a scheduled watch of it can never be started; a connected app pushed
  * past the list's limit by the apps before it in the catalog.
  */
-import { expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createComposioClient } from "./inbox-super-composio";
@@ -16,9 +16,19 @@ const catalog = [
   { slug: "zendesk", name: "Zendesk", meta: { triggers_count: 5 } },
 ];
 
+const tempDirs: string[] = [];
+afterEach(() => {
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+const tempDir = () => {
+  const dir = mkdtempSync(join(tmpdir(), "composio-catalog-"));
+  tempDirs.push(dir);
+  return dir;
+};
+
 const client = () =>
   createComposioClient({
-    dataDir: mkdtempSync(join(tmpdir(), "composio-catalog-")),
+    dataDir: tempDir(),
     apiKey: async () => "ak_made_up_key",
     apiBase: "https://composio.test",
     fetchImpl: (async (input: RequestInfo | URL) => {
