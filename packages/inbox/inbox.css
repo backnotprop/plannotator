@@ -7081,12 +7081,31 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    close. The Artifacts view swaps the messages for a grid of every artifact, newest message first. */
 .ib-pbody[hidden], .ib-pfoot[hidden] { display: none !important; }
 .pn-inbox .ib-iconbtn.ib-artbtn { width: auto; min-width: 30px; gap: 5px; padding: 0 7px; flex: none; }
-/* A count after its icon, one grammar across the bar: what the thread holds (Artifacts, PRs) quiet; what waits on the
-   person (Work and decisions, open questions, new Ghost messages) in full ink. Pressed, the button's accent. */
-.ib-artbtn-n { font-size: var(--ib-fs-12, 12px); font-weight: 500; font-variant-numeric: tabular-nums; }
-.pn-inbox :is(.ib-tp-btn, .ib-qo-switch, .ib-ghostbtn):not([aria-pressed="true"]) > .ib-artbtn-n { color: var(--foreground); font-weight: 600; }
+.ib-artbtn-n { font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .pn-inbox .ib-iconbtn.ib-artbtn[aria-pressed="true"] { background: color-mix(in oklch, var(--primary) 12%, transparent); color: var(--primary); }
 .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 2px; }
+/* Off a phone, a thread bar's count rides small on its icon's top-right corner (the owner, 2026-12-13, "Number on
+   the corner"). Every button stays a 30 px square whatever its count, so nothing moves when 9 becomes 10; a ring of the
+   button's own ground cuts the digits out of the icon's stroke. What waits on the person (Work and decisions, open
+   questions, new Ghost messages) bold in full ink; what the thread holds (Artifacts, PRs) lighter, in the button's colour.
+   A phone keeps its count after the icon. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-phead { --ib-cnt-ground: var(--card); gap: 6px; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn { --ib-cnt-ring: var(--ib-cnt-ground); position: relative; width: 30px; min-width: 30px; padding: 0; gap: 0; justify-content: center; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:hover { --ib-cnt-ring: var(--ib-hb-hover-s, var(--muted)); }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn:is([aria-pressed="true"], [aria-expanded="true"]) { --ib-cnt-ring: color-mix(in oklch, var(--primary) 12%, var(--ib-cnt-ground)); }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > :not(.ib-artbtn-n) { flex: none; translate: -2px 0; }
+  .pn-inbox .ib-phead .ib-iconbtn.ib-artbtn > .ib-artbtn-n { position: absolute; left: 19px; top: 3px; font-size: 10px; line-height: 11px; font-weight: 600; color: inherit; letter-spacing: 0; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
+  .pn-inbox .ib-phead :is(.ib-tp-btn, .ib-qo-switch, .ib-ghostbtn):not([aria-pressed="true"]) > .ib-artbtn-n { color: var(--foreground); font-weight: 700; }
+  .ib-phead .ib-artbtn + .ib-iconbtn, .ib-phead .ib-artbtn + span + .ib-iconbtn { margin-left: 0; }
+  .ib-phead .ib-vsep { margin: 0; }
+  /* Where its room is short (a thread beside its file, side by side) the title steps down a size, so more of it stays
+     readable; the buttons keep their place. */
+  .ib-phead h2.ib-phsubj { container: ib-bartitle / inline-size; }
+}
+@container ib-bartitle (max-width: 240px) {
+  .pn-inbox .ib-phead h2.ib-phsubj > .ib-phsubj-t { font-size: var(--ib-fs-15, 15px); font-weight: 600; letter-spacing: normal; }
+}
 
 .ib-art { padding: 2px 0 28px; }
 .ib-art-load { margin: 24px 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
