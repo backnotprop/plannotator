@@ -382,7 +382,7 @@ export async function startPlanReviewServer(options: {
 	};
 
 	// Lazy cache for in-session archive tab
-	let cachedArchivePlans: ArchivedPlan[] | null = null;
+	let cachedArchive: { customPath?: string; plans: ArchivedPlan[] } | null = null;
 
 	const app = openPackedApp(options.htmlContent, { page: (html) => customThemesPage(html) });
 	const requestHostGuard = createRequestHostGuard();
@@ -409,9 +409,10 @@ export async function startPlanReviewServer(options: {
 			json(res, { error: "Archive is read-only" }, 403);
 		} else if (url.pathname === "/api/archive/plans" && req.method === "GET") {
 			const customPath = url.searchParams.get("customPath") || undefined;
-			if (!cachedArchivePlans)
-				cachedArchivePlans = listArchivedPlans(customPath);
-			json(res, { plans: cachedArchivePlans });
+			if (!cachedArchive || cachedArchive.customPath !== customPath) {
+				cachedArchive = { customPath, plans: listArchivedPlans(customPath) };
+			}
+			json(res, { plans: cachedArchive.plans });
 		} else if (url.pathname === "/api/archive/plan" && req.method === "GET") {
 			const filename = url.searchParams.get("filename");
 			const customPath = url.searchParams.get("customPath") || undefined;

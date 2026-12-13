@@ -339,7 +339,7 @@ export async function startPlannotatorServer(
   let historySlug = "";
 
   // Lazy cache for in-session archive browsing (plan review sidebar tab)
-  let cachedArchivePlans: ReturnType<typeof listArchivedPlans> | null = null;
+  let cachedArchive: { customPath?: string; plans: ArchivedPlan[] } | null = null;
 
   // Plan-specific: repo info, version history, decision promise
   let repoInfo: Awaited<ReturnType<typeof getRepoInfo>> | null = null;
@@ -508,11 +508,13 @@ export async function startPlannotatorServer(
           }
 
           // API: List archived plans (from ~/.plannotator/plans/)
-          // Cached for session lifetime — new plans won't appear during a single review
+          // Keep just the last directory. Clients can have different plan save settings.
           if (url.pathname === "/api/archive/plans" && req.method === "GET") {
             const customPath = url.searchParams.get("customPath") || undefined;
-            if (!cachedArchivePlans) cachedArchivePlans = listArchivedPlans(customPath);
-            return Response.json({ plans: cachedArchivePlans });
+            if (!cachedArchive || cachedArchive.customPath !== customPath) {
+              cachedArchive = { customPath, plans: listArchivedPlans(customPath) };
+            }
+            return Response.json({ plans: cachedArchive.plans });
           }
 
           // API: Get a specific archived plan
