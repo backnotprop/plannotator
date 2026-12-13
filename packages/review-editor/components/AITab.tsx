@@ -11,7 +11,7 @@ import { CopyButton } from './CopyButton';
 import { PermissionCard } from './PermissionCard';
 import { AIConfigBar } from './AIConfigBar';
 import { submitHint } from '@plannotator/ui/utils/platform';
-import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea';
+import { OverlayScrollArea, type OverlayScrollAreaHandle } from '@plannotator/ui/components/OverlayScrollArea';
 import { findSessionBridge, hasNonInterruptibleSession, isSessionBridgeProvider, type AIProviderOption } from '@plannotator/ui/utils/aiProvider';
 import { getProviderMeta } from '@plannotator/ui/components/ProviderIcons';
 import { NewChatButton } from '@plannotator/ui/components/ai/NewChatButton';
@@ -108,6 +108,9 @@ export const AITab: React.FC<AITabProps> = ({
   // as not sent, without touching the agent's own turn.
   const questionInFlight = isStreaming || isCreatingSession;
   const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollAreaRef = useRef<OverlayScrollAreaHandle>(null);
+  const atBottomRef = useRef(true);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   // File chat groups default to expanded; this tracks the ones the user has
   // explicitly collapsed (inverted set), so a freshly-shown file's chat is
   // visible without a click.
@@ -182,12 +185,42 @@ export const AITab: React.FC<AITabProps> = ({
     }
   }, [scrollToQuestionId]);
 
-  // Auto-scroll when new messages arrive or the latest response streams in.
+  const handleTranscriptScroll = useCallback((event: React.UIEvent<HTMLElement>) => {
+    const node = event.currentTarget;
+    const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 24;
+    atBottomRef.current = atBottom;
+    if (atBottom) setShowJumpToLatest(false);
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
+    const viewport = scrollAreaRef.current?.getViewport();
+    if (viewport) {
+      viewport.scrollTop = viewport.scrollHeight;
+    } else if (scrollRef.current) {
+      const last = messages[messages.length - 1];
+      if (last) {
+        const latestQA = scrollRef.current.querySelector(`[data-question-id="${CSS.escape(last.question.id)}"]`);
+        latestQA?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      }
+    }
+    atBottomRef.current = true;
+    setShowJumpToLatest(false);
+  }, [messages]);
+
+  // Auto-scroll when new messages arrive or the latest response streams in,
+  // unless the reader has scrolled up away from the bottom.
   const latestMessage = messages[messages.length - 1];
   const latestResponseText = latestMessage?.response.text ?? '';
   useEffect(() => {
-    if (!scrollRef.current) return;
-    if (latestMessage) {
+    if (!latestMessage) return;
+    if (!atBottomRef.current) {
+      setShowJumpToLatest(true);
+      return;
+    }
+    const viewport = scrollAreaRef.current?.getViewport();
+    if (viewport) {
+      viewport.scrollTop = viewport.scrollHeight;
+    } else if (scrollRef.current) {
       const latestQA = scrollRef.current.querySelector(`[data-question-id="${CSS.escape(latestMessage.question.id)}"]`);
       latestQA?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
@@ -214,6 +247,8 @@ export const AITab: React.FC<AITabProps> = ({
 
   const handleGeneralSubmit = () => {
     if (!generalInput.trim() || !onAskGeneral) return;
+    atBottomRef.current = true;
+    setShowJumpToLatest(false);
     onAskGeneral(generalInput.trim());
     setGeneralInput('');
   };
@@ -252,7 +287,7 @@ export const AITab: React.FC<AITabProps> = ({
           sessionBridge={isSessionBridgeProvider(aiProviders.find(p => p.id === aiConfig?.providerId) ?? findSessionBridge(aiProviders))}
         />
       )}
-      <OverlayScrollArea className="flex-1 min-h-0">
+      <OverlayScrollArea ref={scrollAreaRef} onScroll={handleTranscriptScroll} className="flex-1 min-h-0">
       <div ref={scrollRef} className="p-2">
         {isCreatingSession && messages.length === 0 && (
           <div className="text-xs text-muted-foreground text-center py-4">
@@ -312,6 +347,18 @@ export const AITab: React.FC<AITabProps> = ({
         )}
       </div>
       </OverlayScrollArea>
+
+      {showJumpToLatest && (
+        <div className="flex justify-center border-t border-border/40 bg-background/90 px-2 py-1">
+          <button
+            type="button"
+            onClick={jumpToLatest}
+            className="rounded-full border border-border/60 bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          >
+            Jump to latest ↓
+          </button>
+        </div>
+      )}
 
       {/* Pending permission requests — pinned just above the input/config bar
           so the user sees them right where they act, not buried in the scroll. */}
