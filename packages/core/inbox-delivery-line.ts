@@ -230,18 +230,21 @@ export interface UndeliveredWords {
 }
 
 /**
- * How long a reply has waited, in the Inbox's age units (a board card's "5m", "3h", "2d"): whole minutes under an
- * hour, whole hours under a day, then whole days; never seconds. Null under a minute.
+ * How long since `since`, in the Inbox's age units (a board card's "5m", "3h", "2d"): whole minutes under an hour,
+ * whole hours under a day, then whole days; never seconds. Null under a minute. `spoken` spells every unit out for
+ * an accessible name ("5 minutes"). A reply's wait here; the checklist's edge line too (inbox steps/edgeLine.ts).
  */
-function undeliveredAge(since: string, now: number): { short: string; long: string } | null {
+export function inboxAge(since: string, now: number): { short: string; long: string; spoken: string } | null {
   const minutes = wholeMinutes(since, now);
   if (minutes < 1) return null;
-  if (minutes < 60) return { short: `${minutes}m`, long: `${minutes} min` };
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (minutes < 60) return { short: `${minutes}m`, long: `${minutes} min`, spoken: plural(minutes, 'minute') };
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return { short: `${hours}h`, long: `${hours} hour${hours === 1 ? '' : 's'}` };
+  if (hours < 24) return { short: `${hours}h`, long: plural(hours, 'hour'), spoken: plural(hours, 'hour') };
   const days = Math.floor(hours / 24);
-  return { short: `${days}d`, long: `${days} day${days === 1 ? '' : 's'}` };
+  return { short: `${days}d`, long: plural(days, 'day'), spoken: plural(days, 'day') };
 }
+const undeliveredAge = inboxAge;
 
 /** "Undelivered 3 min", "Undelivered 2 hours", "Undelivered 1 day" ("Undelivered" under a minute). */
 export function undeliveredLabel(since: string, now: number): string {

@@ -7004,9 +7004,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   .ib-footbtns:has(> .ib-st-edge) .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
   .pn-inbox .ib-footbtns:has(> .ib-st-edge) .ib-btn.ib-ack { min-width: 44px; justify-content: center; }
 }
-/* Ship it at the row's end (thread/ShipItFoot.tsx, once it lands): stuck, its words take the room and the line keeps
-   only "Step 3 of 6". */
-.ib-footrow:has(> .ib-shipit[data-ship-it="stuck"]) .ib-st-line :is(.ib-st-name, .ib-st-dot, .ib-st-tail) { display: none; }
 .ib-stpie { flex: none; }
 .ib-stpie .o { fill: none; stroke: color-mix(in oklch, var(--foreground) 30%, transparent); stroke-width: 1.3; }
 .ib-stpie .w { fill: color-mix(in oklch, var(--foreground) 55%, transparent); }

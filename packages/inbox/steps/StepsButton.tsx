@@ -10,11 +10,12 @@
  * fills or empties); nothing loops, so an idle session's line is still. A polite live region says the new step.
  */
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import type { InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { agentName } from '../format';
 import { drawStepsFit, fitFootRow, laidOutChildren } from '../footFit';
+import { pollWhileShown } from '../data/shownPoll';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { presenceClass, stepsButtonList, stepsName, type StepsAnsweredSince } from './model';
@@ -64,8 +65,8 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   // The row's fit: read only, this button gives way first (its chevron goes). Beside the open questions button,
   // that button's fit does it (before its own words shorten); alone, this one fits itself, on each render and resize.
   const fittedFor = useRef('');
-  /** The step the line first showed: a later one moves the words once and is said in the live region. */
-  const firstKey = useRef<string | null>(null);
+  /** The step the line shows, and whether it came by a change (not the first render): a change moves the words once and is said. */
+  const shown = useRef<{ key: string; moved: boolean } | null>(null);
   const fitRef = useRef<() => void>(() => {});
   fitRef.current = () => {
     const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
@@ -84,12 +85,21 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
     return () => observer.disconnect();
   }, [lists.length > 0]);
   const first = stepsButtonList(lists, answeredSince);
-  if (!first) return null;
+  // Read at each render; the minute tick below draws it again while its words follow the clock.
+  const line = first ? stepsEdgeLine(first, { answeredSince, lastHeard: lastHeardOf(messages, first.agent.session) }) : null;
+  const ticks = !!line?.ticks;
+  // The time on the step or "quiet 2 hours" moves with the clock alone, and the minute steps read draws nothing when
+  // the lists come back the same: so a tick here, and only here (not the thread). None while the tab is hidden; drawn
+  // at once when it is shown again; none at all when the line has no time.
+  const [, setTick] = useState(0);
+  useEffect(() => (ticks ? pollWhileShown(() => setTick((n) => n + 1), 60_000) : undefined), [ticks]);
+  if (!first || !line) return null;
   // Another session's list too: "+1" says it is there (the panel shows them all).
   const more = lists.length - 1;
-  const line = stepsEdgeLine(first, { answeredSince, lastHeard: lastHeardOf(messages, first.agent.session) });
-  firstKey.current ??= line.key;
-  const moved = line.key !== firstKey.current;
+  // Any change of the step after the first render (back to an earlier one too) moves the words once and is said.
+  if (shown.current === null) shown.current = { key: line.key, moved: false };
+  else if (shown.current.key !== line.key) shown.current = { key: line.key, moved: true };
+  const moved = shown.current.moved;
   const name = [`${stepsName(agentName(first.agent), first)}.`, line.said, line.spokenTail, more > 0 ? `And ${more} more checklist${more === 1 ? '' : 's'}.` : ''].filter(Boolean).join(' ');
   const waitingFor = (list: InboxStepsWire) => {
     const go = onWaiting(list);
@@ -151,7 +161,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
             </span>
           )}
         </Popover.Trigger>
-        {/* Says the step when it changes, never the time (it ticks once a minute in silence). */}
+        {/* Says the step when it changes, never the time (the minute tick redraws it in silence). */}
         <span className="ib-sr" role="status" aria-live="polite" data-steps-said="">
           {moved ? line.said : ''}
         </span>

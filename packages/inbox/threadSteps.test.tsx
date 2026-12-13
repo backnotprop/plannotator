@@ -15,7 +15,7 @@
  * turning or no "as of", the waiting row going nowhere or to another agent's question, a list that never updates,
  * and a window that misses another window's switch.
  */
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
@@ -29,6 +29,7 @@ import { stepsEdgeLine } from './steps/edgeLine';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
+const { StepsButton } = (hasDom ? await import('./steps/StepsButton') : {}) as typeof import('./steps/StepsButton');
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
@@ -249,8 +250,15 @@ describe('the edge line (steps/edgeLine.ts)', () => {
     expect(shown(stepsEdgeLine(doing('working'), { now: NOW }))).toEqual(['working', 'Step 5 of 6', 'Admin retry view', '6 min']);
     expect(shown(stepsEdgeLine(list('working'), { now: NOW }))).toEqual(['waiting', 'Step 4 of 6', 'Ship it behind a flag', 'Waiting on you']);
     // Quiet counts from the later of the list's last write and the session's last message in the thread.
-    expect(shown(stepsEdgeLine(doing('idle'), { now: NOW }))).toEqual(['idle', 'Step 5 of 6', 'Admin retry view', 'quiet 2 h']);
+    expect(shown(stepsEdgeLine(doing('idle'), { now: NOW }))).toEqual(['idle', 'Step 5 of 6', 'Admin retry view', 'quiet 2 hours']);
     expect(stepsEdgeLine(doing('idle'), { now: NOW, lastHeard: at(14, 20) }).tail).toBe('quiet 30 min');
+    // The Inbox's age units (core inbox-delivery-line.ts `inboxAge`): days from 24 hours; spelled out in the name.
+    expect(stepsEdgeLine(doing('idle'), { now: new Date(2026, 10, 4, 13, 0) }).tail).toBe('quiet 1 day');
+    expect(stepsEdgeLine(doing('idle'), { now: NOW }).spokenTail).toBe('Quiet 2 hours.');
+    expect(stepsEdgeLine(doing('working'), { now: NOW }).spokenTail).toBe('6 minutes on this step.');
+    // Under a minute: no time (as everywhere in the Inbox), nothing invented.
+    expect(stepsEdgeLine(doing('working'), { now: new Date(2026, 10, 3, 14, 44, 30) }).tail).toBeNull();
+    expect(stepsEdgeLine(doing('idle'), { now: new Date(2026, 10, 3, 14, 20, 30), lastHeard: at(14, 20) }).tail).toBe('quiet');
     expect(shown(stepsEdgeLine(doing('ended'), { now: NOW }))).toEqual(['ended', 'Step 5 of 6', 'Admin retry view', 'as of 12:50 PM']);
     expect(shown(stepsEdgeLine(withStatuses(['done', 'done', 'dropped']), { now: NOW }))).toEqual(['done', null, 'All 2 steps done', '1:12 PM']);
     // Nothing in progress: the first step not done, with no time on it.
@@ -429,6 +437,61 @@ test.skipIf(!hasDom)('a new step: the words move once and the live region says t
   expect(said()).toBe('Step 3 of 3 in progress: Replay the failures in staging.');
   expect(button()!.querySelector('[data-moved]')).not.toBeNull();
   expect(button()!.getAttribute('aria-label')).toStartWith("Claude Code's checklist: 2 of 3 steps done. Step 3 of 3 in progress: Replay the failures in staging.");
+  // Back to the step it first showed: a change too, so it is said again.
+  answer = async () => Response.json({ serverSession: 's', on: true, steps: [first] });
+  act(() => bus.emit(M1));
+  await until(() => said() === 'Step 2 of 3 in progress: Retry worker on pg-boss.', 'the first step said again');
+  expect(button()!.querySelector('[data-moved]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('the time on the step follows the clock once a minute with no new read; never while the tab is hidden; none without a time; gone on unmount', () => {
+  const T0 = new Date(2026, 10, 3, 15, 0).getTime();
+  const fresh = withStatuses(['done', 'doing', 'todo']);
+  fresh.steps[1] = { ...fresh.steps[1]!, at: new Date(T0 - 30_000).toISOString() };
+  const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+  const showTab = (state: 'hidden' | 'visible') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  };
+  const tail = () => button()!.querySelector('[data-steps-tail]')?.textContent ?? null;
+  const clockAt = (ms: number) => void setSystemTime(new Date(T0 + ms));
+  jest.useFakeTimers();
+  clockAt(0);
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const draw = (lists: InboxStepsWire[]) => act(() => root!.render(<StepsButton lists={lists} phone={false} onWaiting={() => null} />));
+  try {
+    act(() => void (root = createRoot(host!)));
+    draw([fresh]);
+    expect(tail()).toBeNull();
+    // The fake timers move the clock with them.
+    act(() => void jest.advanceTimersByTime(60_000));
+    expect(tail()).toBe('1 min');
+    expect(said()).toBe('');
+    // Hidden: no timer runs, so the words stay; shown again: drawn at once.
+    showTab('hidden');
+    expect(jest.getTimerCount()).toBe(0);
+    act(() => void jest.advanceTimersByTime(4 * 60_000));
+    expect(tail()).toBe('1 min');
+    showTab('visible');
+    expect(tail()).toBe('5 min');
+    expect(jest.getTimerCount()).toBe(1);
+    // A line with no time (the step waits on the person) runs no tick.
+    draw([list('working')]);
+    expect(tail()).toBe('Waiting on you');
+    expect(jest.getTimerCount()).toBe(0);
+    draw([fresh]);
+    expect(jest.getTimerCount()).toBe(1);
+    act(() => root!.unmount());
+    root = null;
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+    setSystemTime();
+    if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+    else delete (document as unknown as { visibilityState?: unknown }).visibilityState;
+  }
 });
 
 test.skipIf(!hasDom)('the panel: "Checklist 3/6", one row per step in its state, times and notes at the right; the mark turns while the session works', async () => {
@@ -789,9 +852,9 @@ async function withStylesheet(run: () => Promise<void> | void) {
 test.skipIf(!hasDom)('the line follows the list: the first step while fresh, the step in progress with its time, "All 4 steps done"; a phone drops "Step 2 of 4"', async () => {
   const cases: [InboxStepsWire, string, (string | RegExp)[], boolean][] = [
     [withStatuses(['todo', 'todo', 'todo', 'todo']), 'working', ['Step 1 of 4', 'Classify 30 days of failed charges'], false],
-    [withStatuses(['done', 'doing', 'todo', 'todo']), 'working', ['Step 2 of 4', 'Retry worker on pg-boss', /^\d+ (min|h|d)$/], false],
+    [withStatuses(['done', 'doing', 'todo', 'todo']), 'working', ['Step 2 of 4', 'Retry worker on pg-boss', /^\d+ (min|hours?|days?)$/], false],
     [withStatuses(['done', 'done', 'done', 'done']), 'done', ['All 4 steps done', /\S/], false],
-    [withStatuses(['done', 'doing', 'todo', 'todo']), 'working', ['Retry worker on pg-boss', /^\d+ (min|h|d)$/], true],
+    [withStatuses(['done', 'doing', 'todo', 'todo']), 'working', ['Retry worker on pg-boss', /^\d+ (min|hours?|days?)$/], true],
   ];
   for (const [shown, state, words, phone] of cases) {
     answer = async () => Response.json({ serverSession: 's', on: true, steps: [shown] });

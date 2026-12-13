@@ -6,6 +6,7 @@
  */
 
 import { inboxStepsProgress, type InboxStepsWire } from '@plannotator/core/inbox-types';
+import { inboxAge } from '@plannotator/core/inbox-delivery-line';
 import { whenTime } from '../format';
 import { stepsAsOf, stepsListWaits, type StepsAnsweredSince } from './model';
 
@@ -18,24 +19,18 @@ export interface EdgeLine {
   position: string | null;
   /** The current step's words, or "All 6 steps done". */
   words: string;
-  /** "5 min", "quiet 2 h", "as of 5:22 PM", "Waiting on you", the done time; null: nothing. */
+  /** "5 min", "quiet 2 hours", "as of 5:22 PM", "Waiting on you", the done time; null: nothing (under a minute on the step). */
   tail: string | null;
   /** What the step is, without the time: the live region speaks when it changes, and the words move once. */
   key: string;
   /** What the live region says when the step changes: "Step 3 of 6 in progress: …". */
   said: string;
-  /** The time in the button's name: "5 min on this step." */
+  /** The time in the button's name, its units in words: "5 minutes on this step." */
   spokenTail: string;
+  /** Its words change with the clock alone (the time on the step, "quiet 2 hours"): the line is drawn again each minute. */
+  ticks?: boolean;
 }
 
-/** "5 min", "2 h", "3 d"; null under a minute. */
-export function spanWords(ms: number): string | null {
-  const min = Math.floor(ms / 60_000);
-  if (min < 1) return null;
-  if (min < 60) return `${min} min`;
-  const h = Math.floor(min / 60);
-  return h < 48 ? `${h} h` : `${Math.floor(h / 24)} d`;
-}
 
 /**
  * The line for one list. The current step: the waiting one while the list waits on the person, else the one in
@@ -70,10 +65,9 @@ export function stepsEdgeLine(
   }
   if (list.presence === 'idle') {
     const since = [list.updated_at, options.lastHeard ?? ''].sort().at(-1)!;
-    const quiet = spanWords(now.getTime() - Date.parse(since)) ?? '1 min';
-    return { ...base, mark: 'idle', tail: `quiet ${quiet}`, spokenTail: `Quiet ${quiet}.` };
+    const quiet = inboxAge(since, now.getTime());
+    return { ...base, mark: 'idle', tail: quiet ? `quiet ${quiet.long}` : 'quiet', spokenTail: quiet ? `Quiet ${quiet.spoken}.` : 'Quiet.', ticks: true };
   }
-  if (current.status !== 'doing') return { ...base, mark: 'working', tail: null, spokenTail: '' };
-  const on = spanWords(now.getTime() - Date.parse(current.at));
-  return { ...base, mark: 'working', tail: on ?? 'just now', spokenTail: on ? `${on} on this step.` : 'Started just now.' };
+  const on = current.status === 'doing' ? inboxAge(current.at, now.getTime()) : null;
+  return { ...base, mark: 'working', tail: on?.long ?? null, spokenTail: on ? `${on.spoken} on this step.` : '', ticks: current.status === 'doing' };
 }
