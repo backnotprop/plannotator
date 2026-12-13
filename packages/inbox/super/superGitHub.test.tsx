@@ -312,7 +312,9 @@ test.skipIf(!hasDom)('Try it lists up to five matches under the line, and only e
   await act(async () => release());
   await settle();
   const tried = document.querySelector('[data-super-tried="matched"]')!;
-  expect(tried.textContent).toContain('7 of 30 recent notifications match');
+  // Seven match and five are listed: the line says which five, never a count the list does not show.
+  expect(tried.querySelector('.sp-note')?.textContent).toBe(W.tryMatched('7', '30', '5'));
+  expect(W.tryMatched('7', '30', '5')).toContain('The latest 5');
   const items = [...tried.querySelectorAll('[data-super-sample]')];
   expect(items.length).toBe(5);
   expect(items[0]!.textContent).toContain('Fix flaky upload test 1');

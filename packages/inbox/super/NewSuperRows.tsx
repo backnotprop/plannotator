@@ -126,8 +126,8 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
   const ids = useId();
   const { curate } = useSuperThreads();
   const agentMode = draft.reach === 'needs_me';
-  // A try's matches are for the filters it ran with (`key`): changing them puts the hint back.
-  const key = JSON.stringify(superInputOfDraft(draft).triggers);
+  // A try's matches are for the filters and mode it ran with (`key`): changing them puts the hint back.
+  const key = JSON.stringify([draft.reach, superInputOfDraft(draft).triggers]);
   const [tries, setTries] = useState<{ key: string; tried: Tried } | null>(null);
   const tried = tries?.key === key ? tries.tried : null;
   const tryIt = async () => {

@@ -144,9 +144,9 @@ export const SUPER_WORDS = {
   // "Try it": the saved filters against GitHub's recent notifications; nothing is written.
   tryIt: 'Try it',
   tryItTip: 'Checks GitHub with the saved settings. Nothing is added to your Inbox.',
-  tryMatched: (matched: string, total: string) => `${matched} of ${total} recent notifications match`,
-  tryNone: (total: string) => `None of ${total} recent notifications match.`,
-  tryEmpty: 'No recent notifications on GitHub.',
+  tryMatched: (matched: string, total: string, shown: string | null) => `${matched} of ${total} recent events match${shown ? `. The latest ${shown}:` : ''}`,
+  tryNone: (total: string) => `None of ${total} recent events match.`,
+  tryEmpty: 'No recent events.',
   repos: 'Repos',
   repoForm: 'Write each repo as owner/repo, like acme/harbor.',
   reposMany: 'Up to 50 repos.',
