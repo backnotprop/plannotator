@@ -238,21 +238,25 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
           </div>
         </>
       )}
-      <span className="sp-rl" id={`${ids}-g`}>
-        {W.groupInto}
-      </span>
-      <div className="sp-rv">
-        <ValueMenu text={groupingText} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
-          <Menu.RadioGroup value={draft.grouping} onValueChange={(value: InboxSuperGrouping) => set({ grouping: value })}>
-            {groupings.map((g) => (
-              <Menu.RadioItem key={g.value} value={g.value} closeOnClick className="ib-pmi sp-mi" data-super-grouping={g.value}>
-                <ItemWords label={g.label} what={g.what} />
-                <Tick on={g.value === draft.grouping} />
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-        </ValueMenu>
-      </div>
+      {!watching && (
+        <>
+          <span className="sp-rl" id={`${ids}-g`}>
+            {W.groupInto}
+          </span>
+          <div className="sp-rv">
+            <ValueMenu text={groupingText} labelledBy={`${ids}-g`} kind="group" wide popup={popup}>
+              <Menu.RadioGroup value={draft.grouping} onValueChange={(value: InboxSuperGrouping) => set({ grouping: value })}>
+                {groupings.map((g) => (
+                  <Menu.RadioItem key={g.value} value={g.value} closeOnClick className="ib-pmi sp-mi" data-super-grouping={g.value}>
+                    <ItemWords label={g.label} what={g.what} />
+                    <Tick on={g.value === draft.grouping} />
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </ValueMenu>
+          </div>
+        </>
+      )}
       {after}
       {withTry && watching && (
         <div className="sp-rv sp-try">
