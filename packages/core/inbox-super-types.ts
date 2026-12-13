@@ -191,6 +191,8 @@ export interface InboxListRowSuper {
   grouping?: InboxSuperGrouping;
   /** Total surfaced event occurrences represented in this thread (>= 1). */
   event_count?: number;
+  /** Its newest event was brought by the reading agent (`super_event.brought`). */
+  brought?: true;
 }
 
 /** Normalized event produced by every `EventAdapter` (GitHub, Composio, etc.). */
@@ -249,6 +251,8 @@ export interface InboxSuperCountEntry {
   today: number;
   /** Quietly filed events counted for the current local calendar day. */
   quiet_today: number;
+  /** Of `today`, the events the reading agent brought (not those that came as they are, or the person brought). */
+  brought_today?: number;
   /** Events queued for the reading agent: behind the hourly curation cap, or about to go with the next batch. */
   waiting: number;
   /**
@@ -481,6 +485,7 @@ export function emptySuperCounts(): InboxSuperCountEntry {
     deduped: 0,
     today: 0,
     quiet_today: 0,
+    brought_today: 0,
     waiting: 0,
     curating: 0,
     last_event_at: null,

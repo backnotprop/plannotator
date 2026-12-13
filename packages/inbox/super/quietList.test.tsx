@@ -117,18 +117,20 @@ const click = async (el: HTMLElement | null) => {
   await settle();
 };
 
-test('one band for the brought threads, "Brought to you", the Snoozed band kept apart', () => {
-  const row = (id: string) => ({ thread_id: id }) as InboxListSection['threads'][number];
+test.skipIf(!hasDom)('"Brought to you" holds only what the agent brought; what landed as it is has its own band; Snoozed kept apart', () => {
+  const row = (id: string, brought = true) => ({ thread_id: id, super: { id: 'sch_cur', ...(brought ? { brought: true } : {}) } }) as InboxListSection['threads'][number];
   const sections = [
     { id: 'waiting', label: 'Waiting on you', threads: [row('a')] },
-    { id: 'new', label: 'New since you looked', threads: [row('b'), row('c')] },
+    { id: 'new', label: 'New since you looked', threads: [row('b'), row('c', false)] },
     { id: 'snoozed', label: 'Snoozed', threads: [row('z')] },
   ] as InboxListSection[];
   const bands = broughtSections(sections);
   expect(bands.map((s) => [s.label, s.threads.map((r) => r.thread_id)])).toEqual([
-    ['Brought to you', ['a', 'b', 'c']],
+    [W.broughtBand, ['a', 'b']],
+    [W.landedBand, ['c']],
     ['Snoozed', ['z']],
   ]);
+  expect(broughtSections([{ id: 'new', label: 'New', threads: [row('c', false)] }] as InboxListSection[]).map((s) => s.label)).toEqual([W.landedBand]);
   const records = [record('sch_cur', 'needs_me'), record('sch_every', 'every')] as never[];
   expect(curatedShown(['sch_cur'], records)).not.toBeNull();
   expect(curatedShown(['sch_every'], records)).toBeNull();

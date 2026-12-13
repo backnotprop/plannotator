@@ -4916,6 +4916,10 @@
         },
         "event_count": {
           "type": "integer"
+        },
+        "brought": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

@@ -115,7 +115,8 @@ export function curateInputOf(pick: ReaderPick, prompt: string, clear = false): 
 export function curateCountsOf(counts: InboxSuperCountEntry | null | undefined): { brought: number; quiet: number; quietTotal: number | null; capped: number } {
   const c = rec(counts);
   const n = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
-  return { brought: n(c?.today), quiet: n(c?.quiet_today), quietTotal: typeof c?.quiet === 'number' ? n(c.quiet) : null, capped: n(c?.capped) };
+  // `brought_today`: only what the agent brought; an older server sends `today` alone.
+  return { brought: n(typeof c?.brought_today === 'number' ? c.brought_today : c?.today), quiet: n(c?.quiet_today), quietTotal: typeof c?.quiet === 'number' ? n(c.quiet) : null, capped: n(c?.capped) };
 }
 
 export function broughtOf(event: InboxSuperEventMeta | null | undefined): Brought | null {

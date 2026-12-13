@@ -46,6 +46,7 @@ export const SUPER_WORDS = {
   latelyTodayLabel: 'Today',
   latelyToday: (brought: number, quiet: number) => `${brought} brought to you · ${quiet} handled quietly`,
   broughtBand: 'Brought to you',
+  landedBand: 'Landed as they are',
   quietBand: 'Handled quietly',
   bringToInbox: 'Bring to Inbox',
   leftQuiet: (agent: string) => `${agent} left this quiet`,
