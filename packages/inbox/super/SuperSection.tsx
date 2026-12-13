@@ -146,7 +146,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 data-menu={aimed === s.id ? '' : undefined}
               >
                 <span className="sp-side-mk" aria-hidden="true">
-                  {s.routine ? <Icon name="scheduled" /> : <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={phone ? 18 : 15} />}
+                  {s.routine ? <Icon name="scheduled" size={phone ? 18 : 15} /> : <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={phone ? 18 : 15} />}
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}

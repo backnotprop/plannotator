@@ -17,7 +17,7 @@ While the switch is on, the window shows the person's routines (this computer's 
 - Each routine's row (`SuperSection.tsx`): the Routines mark, its name, and 1 when its thread is unread (counted in the group's "N new"). A press sets the list filter's `supers` to the routine's id, which keeps only its thread (`listFilterRoutines.ts`, the Routine group's own thread test). Pressed alone before it has a thread: "Nothing from <name> yet" with Settings (`SuperEmpty.tsx`).
 - Its right-click (or held finger) has one item, "<name> settings", which opens the routine's own editor (`#routine=<id>`, `RoutineSettingsItem.tsx`). Its thread keeps the routine's foot ("Routine · next … · Edit").
 - The sidebar's Routines row and its Customize entry are not offered (`useRoutinesRow` in `scheduled/ScheduledNav.tsx`). `#routines`, `#routine=…` and every link to them still open the page and the editor.
-- New super thread's first step adds "Run a prompt on a schedule" ("Every run replies in one thread") after This computer, only while Routines are on here or on a linked computer; it closes the dialog and opens `#routine=new`.
+- New super thread's first step adds "Run a prompt on a schedule" ("Every run in one thread") after This computer, only while Routines are on here or on a linked computer; it closes the dialog and opens `#routine=new`.
 
 Test: `packages/inbox/super/routinesInGroup.test.tsx`.
 
