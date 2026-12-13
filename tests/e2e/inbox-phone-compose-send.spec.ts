@@ -326,16 +326,15 @@ function headWhole(l: Layout, name: string): void {
 }
 
 /**
- * The owner's gap: the field runs to the foot, and the foot is the end of the card, which stops 8 px over the keyboard
- * or the sheet's bottom (the sheet's own box runs on under the keyboard).
+ * The owner's gap: the field runs to the foot, and the foot is the end of the message's ground, which stops at the
+ * keyboard or the sheet's bottom (the sheet's own box runs on under the keyboard).
  */
 function noGap(l: Layout, name: string): void {
   expect(l.text, `${name}: the field is drawn`).toBeTruthy();
   expect(l.foot.top - l.text!.bottom, `${name}: the gap under the field`).toBeLessThanOrEqual(12);
-  // The card's own 1 px border is all that is under the foot.
   expect(l.card.bottom - l.foot.bottom, `${name}: the foot ends the card`).toBeLessThanOrEqual(1.5);
   expect(l.card.bottom - l.foot.bottom, `${name}: the foot is inside the card`).toBeGreaterThanOrEqual(-0.5);
-  expect(Math.abs(Math.min(l.seen, l.sheet.bottom) - 8 - l.card.bottom), `${name}: the card ends 8 px over the keyboard`).toBeLessThanOrEqual(1);
+  expect(Math.abs(Math.min(l.seen, l.sheet.bottom) - l.card.bottom), `${name}: the card ends at the keyboard`).toBeLessThanOrEqual(1);
 }
 
 /** A picture of the whole window, with a grey box for the stand-in. In the dialog: a modal dialog is the top layer. */
@@ -475,7 +474,7 @@ for (const engine of ENGINES) {
         const sheet = sheetOf(page);
         const field = sheet.locator('[data-compose-text] textarea');
         const status = sheet.locator('[data-compose-status]');
-        await expect(status).toHaveText('Choose an agent to send it.');
+        await expect(status).toHaveText('Choose who it goes to.');
         await expect(field).toHaveAttribute('aria-describedby', (await status.getAttribute('id'))!);
         expect((await status.boundingBox())!.width, 'the status line is not on screen').toBeLessThanOrEqual(1);
         // Nothing written: nothing to save, and Send says it cannot go.
@@ -573,13 +572,13 @@ for (const engine of ENGINES) {
         await field.focus();
         await field.fill(MESSAGE);
         await engine.up(page, 78);
-        // The sheet keeps the whole window and pads its bottom by the strip: its card ends 8 px over it.
+        // The sheet keeps the whole window and pads its bottom by the strip: its card ends on it.
         const card = sheet.locator('[data-compose-pcard]');
         const cardBottom = async () => {
           const box = (await card.boundingBox())!;
           return Math.round(box.y + box.height);
         };
-        await expect.poll(cardBottom).toBe(size.height - 78 - 8);
+        await expect.poll(cardBottom).toBe(size.height - 78);
         expect((await sheet.boundingBox())!.height, 'the sheet covers the window').toBe(size.height);
         await expect(root(page)).not.toHaveAttribute('data-ib-keyboard', /.*/);
         const strip = await read(page);
@@ -589,7 +588,7 @@ for (const engine of ENGINES) {
         expect(strip.thread, 'nothing steps aside for a strip').toBeTruthy();
 
         await keyboardDown(page);
-        await expect.poll(cardBottom).toBe(size.height - 8);
+        await expect.poll(cardBottom).toBe(size.height);
         await page.context().close();
       });
     }

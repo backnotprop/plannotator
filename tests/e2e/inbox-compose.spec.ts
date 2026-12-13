@@ -290,7 +290,7 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 15_000 });
   await expect(to).toHaveAttribute('data-compose-to', 'choose');
   await expect(to).toBeFocused();
-  await expect(dialog.locator('[data-compose-status]')).toHaveText('Choose an agent to send it.');
+  await expect(dialog.locator('[data-compose-status]')).toHaveText('Choose who it goes to.');
   await expect(dialog.locator('[data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
   await to.click();
   await expect(dialog.locator('[data-compose-picker]')).toBeVisible();

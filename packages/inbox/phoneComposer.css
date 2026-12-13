@@ -1,8 +1,8 @@
 /*
  * The phone composer and its picker sheet (approval "inbox-phone-composer-picker").
  *
- * On a phone the reply box and New message are one rounded card that floats 8 px above the keyboard and 8 px from the
- * edges, with one bottom row: the paperclip, Skills, who gets the words, a spacer, the mic, Send (a round arrow).
+ * On a phone the reply box is one rounded card that floats 8 px above the keyboard and 8 px from the edges (New
+ * message is the sheet's own ground), each with one bottom row: the paperclip, Skills, who gets the words, a spacer, the mic, Send (a round arrow).
  * Who gets the words opens a bottom sheet (components/BottomSheet.tsx).
  *
  * A computer is untouched: the components here are drawn only on a phone (phone.ts `usePhone`), and every rule that
@@ -219,15 +219,12 @@
   :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-head:not(:has(.ib-cp-rvrow)) { display: block; border-bottom: 0; }
   :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-head:not(:has(.ib-cp-rvrow)) .ib-cp-bar { grid-template-columns: 1fr auto 1fr; border-bottom: 1px solid var(--ib-line); }
   :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-head:not(:has(.ib-cp-rvrow)) .ib-cp-bar h2 { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
-  dialog.ib-cp[data-phone] .ib-cp-thread { border: 0; }
-  dialog.ib-cp[data-phone] .ib-cp-pcard {
-    display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0 8px 8px; border-radius: 28px;
-    border: 1px solid color-mix(in oklch, var(--foreground) 10%, transparent); background: var(--card);
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.18);
-  }
-  :root.dark dialog.ib-cp[data-phone] .ib-cp-pcard, .dark dialog.ib-cp[data-phone] .ib-cp-pcard { background: color-mix(in oklch, var(--card) 94%, var(--foreground)); box-shadow: 0 10px 28px -14px rgb(0 0 0 / 0.6); }
-  dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body, :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body { padding: 16px 18px 6px; border-radius: 27px 27px 0 0; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 8px 10px 10px; border-top: 0; }
+  /* The message is the sheet's own ground, not a card inset in it; a hairline over the row. */
+  dialog.ib-cp[data-phone] .ib-cp-pcard { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+  dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body, :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body { padding: 16px 16px 6px; }
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 8px 10px 10px; border-top: 1px solid var(--ib-line); }
+  /* To's pill: a named session's agent and project give way before its name. */
+  dialog.ib-cp[data-phone] .ib-apill:not([data-compose-to="ended"]) > .ib-apill-d { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-sp { flex: 1 1 0; min-width: 0; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-dtfoot { display: flex; align-items: center; gap: 8px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic) { position: relative; width: 36px; height: 36px; border-radius: 999px; }

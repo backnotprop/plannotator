@@ -6,7 +6,7 @@
  *
  * - A plain New message opens with To EMPTY and focus on To, so the person
  *   picks the agent before writing (the owner: "I keep sending messages to the
- *   wrong agent"). Send says "Choose an agent to send it." until one is picked.
+ *   wrong agent"). Send says "Choose who it goes to." until one is picked.
  *   To is filled only where the person already chose: a reopened draft, and
  *   "Message <host>" (the palette, the first-run screen) (`composeOpening`).
  *
@@ -1156,7 +1156,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const errorInDetails = trustInfoOpen && !conflict;
   const status = viaAssistant ? '' : start
     ? startStatusLine(start, held)
-    : statusLine({ target, anyLive: anyLive || canStart, ended: endedTo, projectName: target?.project.name ?? projectName, loading: loading && !target });
+    : statusLine({ target, anyLive, canStart, ended: endedTo, projectName: target?.project.name ?? projectName, loading: loading && !target });
   const endedNote = endedTo ?? (lost && !target ? { host: lost.host, session: lost.session, project_root: lost.project.root, project_name: lost.project.name, started_at: lost.started_at } : null);
 
   // Back from the picker: to the message. In the tour on a phone, to To: a focused message raises the keyboard, and in
@@ -1286,7 +1286,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       agent={start ? null : (target?.session ?? endedNote?.session ?? null)}
       // A new session: the agent's name alone; the line over the row says "New <agent> session in <folder>".
       label={viaAssistant ? toName : start ? start.name : target ? (target.label ?? hostLabel(target.host, target.runtime)) : endedNote ? hostLabel(endedNote.host) : model ? 'Choose an agent' : 'Looking for live agents…'}
-      detail={endedNote && !target && !start ? 'ended' : null}
+      detail={endedNote && !target && !start ? 'ended' : !start && target?.label ? `${hostLabel(target.host, target.runtime)} in ${target.project.name}` : null}
       struck={!!endedNote && !target && !start}
       ask={!start && !target && !endedNote && !loading}
       open={picker}

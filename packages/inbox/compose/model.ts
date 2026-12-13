@@ -304,6 +304,8 @@ export function isDirty(now: ComposeSnapshot, saved: ComposeSnapshot, savedExist
 export function statusLine(input: {
   target: ComposeTarget | null;
   anyLive: boolean;
+  /** None runs, but one can be started from To. */
+  canStart?: boolean;
   ended: InboxDraftTo | null;
   projectName: string | null;
   /** The live sessions are not read yet. */
@@ -312,7 +314,8 @@ export function statusLine(input: {
   if (input.loading) return 'Looking for live agents…';
   if (input.target) return '';
   if (input.ended) return 'That session has ended.';
-  if (input.anyLive) return 'Choose an agent to send it.';
+  if (input.anyLive) return 'Choose who it goes to.';
+  if (input.canStart) return 'Nothing is running. Choose one to start, or keep it as a draft.';
   return input.projectName ? `No agent is running in ${input.projectName}.` : 'No agent is running.';
 }
 

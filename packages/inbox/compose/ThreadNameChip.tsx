@@ -1,7 +1,7 @@
 /**
  * Compose's thread chip (the owner's 2026-10-16 note on #1956: "why can't I
- * just type in the little chip?"): the thread's name, drawn as the grey chip
- * the list shows, and a real text field. It follows the message while the
+ * just type in the little chip?"): the thread's name, plain words on the
+ * Thread row, and a real text field. It follows the message while the
  * person has not typed in it (`suggested`, compose's short suggestion), and
  * stops following once they do. Emptied, it follows the message again, but
  * only once focus leaves it, so it never refills under the person's caret; for the same reason a newer suggestion
@@ -9,7 +9,7 @@
  *
  * While it follows the message its words are muted and a small "auto"
  * follows them; a screen reader hears the same through aria-describedby.
- * Nothing to suggest yet: an empty dashed chip saying "Name this thread".
+ * Nothing to suggest yet: the placeholder "Name this thread".
  * `error` (the name is taken, or not a valid name) is said beside it, and
  * `action` (the name is another open thread's: send there instead) is a
  * button after those words, outside them so it is read once, with the
@@ -38,16 +38,6 @@ export function capThreadName(value: string): string {
 }
 
 export const THREAD_NAME_PLACEHOLDER = 'Name this thread';
-
-/** Columns of monospace text: CJK, Hangul and emoji take two. */
-function widthOf(text: string): number {
-  let n = 0;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0;
-    n += (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xff00 && cp <= 0xff60) || cp >= 0x1f300 ? 2 : 1;
-  }
-  return n;
-}
 
 /** Words a pasted name may have before it reads as a sentence (dictation), not a name. */
 export const THREAD_NAME_PASTE_WORDS = 8;
@@ -92,7 +82,6 @@ export function ThreadNameChip(props: {
   const inputRef = useRef<HTMLInputElement>(null);
   const value = clearing && !state.edited ? '' : shownThreadName(state, held ?? suggested);
   const mode = state.edited ? 'edited' : 'auto';
-  const columns = Math.min(40, Math.max(widthOf(value || THREAD_NAME_PLACEHOLDER), 4)) + 1;
   const errorId = `${idBase}-err`;
   const hintId = `${idBase}-hint`;
   const noteId = `${idBase}-note`;
@@ -101,7 +90,7 @@ export function ThreadNameChip(props: {
   return (
     <span className="ib-cp-tnamew">
       <span
-        className="ib-key ib-cp-tname"
+        className="ib-cp-tname"
         data-compose-thread-name={mode}
         data-auto={auto ? '' : undefined}
         data-empty={value === '' ? '' : undefined}
@@ -114,47 +103,49 @@ export function ThreadNameChip(props: {
           inputRef.current?.focus();
         }}
       >
-        <input
-          ref={inputRef}
-          type="text"
-          className="ib-cp-tname-in"
-          aria-label="Thread name"
-          aria-describedby={[error ? errorId : null, hintId, note ? noteId : null].filter(Boolean).join(' ')}
-          aria-invalid={error && !action ? true : undefined}
-          placeholder={THREAD_NAME_PLACEHOLDER}
-          spellCheck={false}
-          autoComplete="off"
-          autoCapitalize="sentences"
-          enterKeyHint="next"
-          dir="auto"
-          value={value}
-          style={{ width: `${columns}ch` }}
-          onChange={(event) => {
-            const next = typeThreadName(capThreadName(event.target.value));
-            setClearing(!next.edited);
-            setNote(null);
-            onChange(next);
-          }}
-          onPaste={(event) => {
-            const text = event.clipboardData.getData('text/plain');
-            if (!text || !pasteOverflows(event.currentTarget.value, text)) return;
-            // Never cut short: the words go to the message, said beside the chip.
-            event.preventDefault();
-            event.stopPropagation();
-            setNote(onOverflow(text) || THREAD_NAME_OVERFLOW_NOTE);
-          }}
-          onFocus={() => setHeld(suggested)}
-          onBlur={() => {
-            setClearing(false);
-            setHeld(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) {
+        {/* As wide as its words (the sizer's ::after), so "auto" follows them. */}
+        <span className="ib-cp-tname-box" data-value={value || THREAD_NAME_PLACEHOLDER}>
+          <input
+            ref={inputRef}
+            type="text"
+            className="ib-cp-tname-in"
+            aria-label="Thread name"
+            aria-describedby={[error ? errorId : null, hintId, note ? noteId : null].filter(Boolean).join(' ')}
+            aria-invalid={error && !action ? true : undefined}
+            placeholder={THREAD_NAME_PLACEHOLDER}
+            spellCheck={false}
+            autoComplete="off"
+            autoCapitalize="sentences"
+            enterKeyHint="next"
+            dir="auto"
+            value={value}
+            onChange={(event) => {
+              const next = typeThreadName(capThreadName(event.target.value));
+              setClearing(!next.edited);
+              setNote(null);
+              onChange(next);
+            }}
+            onPaste={(event) => {
+              const text = event.clipboardData.getData('text/plain');
+              if (!text || !pasteOverflows(event.currentTarget.value, text)) return;
+              // Never cut short: the words go to the message, said beside the chip.
               event.preventDefault();
-              onDone();
-            }
-          }}
-        />
+              event.stopPropagation();
+              setNote(onOverflow(text) || THREAD_NAME_OVERFLOW_NOTE);
+            }}
+            onFocus={() => setHeld(suggested)}
+            onBlur={() => {
+              setClearing(false);
+              setHeld(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.metaKey && !event.ctrlKey) {
+                event.preventDefault();
+                onDone();
+              }
+            }}
+          />
+        </span>
         {auto && (
           <span className="ib-cp-tname-auto" aria-hidden="true">
             auto

@@ -327,6 +327,24 @@ test.skipIf(!hasDom)('a phone: To is a pill in the foot\'s row with no To line a
   expectFocusOn(q('dialog[data-compose] textarea'), 'the message box');
 });
 
+test.skipIf(!hasDom)('a phone: a named session in To reads its name, then its agent and project, which give way before the name', async () => {
+  const session: { session: string; label?: string } = COMPOSE_SESSIONS.projects[0]!.sessions[0]!;
+  session.label = 'Webhook retries';
+  try {
+    await openCompose(true);
+    await click(to());
+    await until(() => q('[data-compose-to-sheet][data-shown] [data-compose-session="ses_claude"]') !== null, 'the To sheet');
+    await click(q('[data-compose-session="ses_claude"]')!);
+    expect(to().querySelector('.ib-apill-n')!.textContent).toBe('Webhook retries');
+    expect(to().querySelector('.ib-apill-d')!.textContent).toBe('Claude Code in acme-web');
+  } finally {
+    delete session.label;
+  }
+  // happy-dom lays nothing out: the order things give way in is the stylesheet's (the name shrinks only at 1).
+  const detail = CSS.slice(CSS.indexOf('.ib-apill:not([data-compose-to="ended"]) > .ib-apill-d {'));
+  expect(detail.slice(0, detail.indexOf('}'))).toContain('flex: 0 1000 auto');
+});
+
 test.skipIf(!hasDom)('a phone: a new session shows where it starts on a line over the row, and that line opens the folder menu', async () => {
   await openCompose(true);
   await click(to());

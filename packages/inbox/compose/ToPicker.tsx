@@ -433,8 +433,10 @@ export function ToPicker({
  * do ("· Fix login redirect · ai-collab"); a " · " inside the label splits nothing. `apart`: what tells the session
  * from another that reads the same (sessionApart.ts): its Tip always opens and says it after the project.
  */
-export function SessionDetail({ name, root, suffix, label, apart }: { name: string; root: string | null; suffix?: string; label?: string; apart?: string | null }) {
+/** `host`: a named session's agent, read before the project ("Claude Code in harbor"). */
+export function SessionDetail({ name, root, suffix, label, apart, host }: { name: string; root: string | null; suffix?: string; label?: string; apart?: string | null; host?: string }) {
   const { folder, parents } = label ? { folder: label, parents: name } : splitProjectName(name);
+  const lead = host ? `${host} in ` : '';
   const whole = `${label ? `${label} · ${name}` : name}${apart ? ` · ${apart}` : ''}`;
   return (
     <Tip content={root ? <ProjectTipText name={whole} root={root} /> : whole} when={apart ? undefined : detailCut}>
@@ -442,9 +444,10 @@ export function SessionDetail({ name, root, suffix, label, apart }: { name: stri
         {/* The spaces read in the text (copy, `textContent`); the gaps draw them. */}
         <span className="ib-cp-tdsep">{'· '}</span>
         <span className="ib-cp-tdw">
-          <bdi className="ib-cp-tdf" data-cut="">
-            {folder}
-          </bdi>
+          <span className="ib-cp-tdf" data-cut="">
+            {lead}
+            <bdi>{folder}</bdi>
+          </span>
           {parents && (
             <span className="ib-cp-tdp" data-cut="">
               {' · '}

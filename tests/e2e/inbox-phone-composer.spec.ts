@@ -244,6 +244,14 @@ async function floats(card: Locator, what: string): Promise<void> {
   expect(Math.abs(c.fromSeen - 8), `the card ends 8 px over ${what}`).toBeLessThanOrEqual(1.5);
 }
 
+/** New message's words and row are the sheet's own ground: edge to edge, ending at `what`. */
+async function fills(card: Locator, what: string): Promise<void> {
+  const c = await cardFacts(card);
+  expect(Math.abs(c.left), 'the card runs to the left edge').toBeLessThanOrEqual(1);
+  expect(Math.abs(c.fromRight), 'the card runs to the right edge').toBeLessThanOrEqual(1);
+  expect(Math.abs(c.fromSeen), `the card ends at ${what}`).toBeLessThanOrEqual(1.5);
+}
+
 /** A control's box, and whether it is what a press at its own centre lands on. */
 const spot = (control: Locator) =>
   control.evaluate((el) => {
@@ -462,7 +470,7 @@ for (const engine of ENGINES) {
       await page.context().close();
     });
 
-    test('new message: To in the foot\'s row, its sheet with the filter unfocused, the card 8 px over the keyboard with the title kept, and it sends', async () => {
+    test('new message: To in the foot\'s row, its sheet with the filter unfocused, the card at the keyboard with the title kept, and it sends', async () => {
       const page = await phone();
       await page.goto(world.url);
       await page.locator('.ib-lhead [data-open-compose]').click();
@@ -476,7 +484,7 @@ for (const engine of ENGINES) {
       await expect(to, 'To does not ask for an agent').toHaveText('Choose an agent');
       await expect(dialog.locator('.ib-cp-to'), 'the To line is still drawn under the title').toHaveCount(0);
       await expect(title).toBeVisible();
-      await floats(card, 'the window\'s bottom');
+      await fills(card, 'the window\'s bottom');
       await to.tap();
       const sheet = dialog.locator('[data-compose-to-sheet]');
       await sheetOpen(sheet);
@@ -496,7 +504,7 @@ for (const engine of ENGINES) {
       expect((await spot(send)).right, 'Send is off the screen').toBeLessThanOrEqual(SIZE.width);
       await expect(field, 'after a pick focus is not in the message').toBeFocused();
       await keyboardUp(page, engine.up);
-      await expect.poll(async () => Math.abs((await cardFacts(card)).fromSeen - 8), { message: 'the card does not end 8 px over the keyboard' }).toBeLessThanOrEqual(1.5);
+      await expect.poll(async () => Math.abs((await cardFacts(card)).fromSeen), { message: 'the card does not end at the keyboard' }).toBeLessThanOrEqual(1.5);
       await expect(title, 'the title went with the keyboard up').toBeVisible();
       const up = await spot(send);
       expect(up.onTop, 'something covers Send with the keyboard up').toBe(true);

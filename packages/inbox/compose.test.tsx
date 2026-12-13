@@ -337,7 +337,7 @@ test.skipIf(!hasDom)('a plain New message opens with To empty and focus on To; S
   expect(toButton().getAttribute('aria-label')).toBe('To: choose an agent');
   expectFocusOn(toButton(), 'To, once sessions are read');
   // Pinned on purpose: the user-facing refusal while To is empty.
-  expect(dialog()!.querySelector('[data-compose-status]')?.textContent).toBe('Choose an agent to send it.');
+  expect(dialog()!.querySelector('[data-compose-status]')?.textContent).toBe('Choose who it goes to.');
   expect(dialog()!.querySelector('[data-compose-send]')?.getAttribute('aria-disabled')).toBe('true');
   // Nothing written yet: Save draft is not offered (an empty compose is never kept).
   expect(dialog()!.querySelector('[data-compose-save]')).toBeNull();

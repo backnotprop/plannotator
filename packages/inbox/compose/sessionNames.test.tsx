@@ -110,7 +110,7 @@ test.skipIf(!hasDom)("To's button names a picked session first, then its project
   );
   const to = (which: string) => host!.querySelector(`[data-to="${which}"]`)!;
   expect(to('named').querySelector('b')?.textContent).toBe('Berth scheduler fix');
-  expect(to('named').querySelector('[data-compose-detail]')?.textContent).toBe('· harbor');
+  expect(to('named').querySelector('[data-compose-detail]')?.textContent).toBe('· Claude Code in harbor');
   expect(to('plain').querySelector('b')?.textContent).toBe('Claude Code');
   expect(to('plain').querySelector('[data-compose-detail]')?.textContent).toBe('· harbor');
 });
@@ -236,7 +236,7 @@ test.skipIf(!hasDom)("two named rows in two worktrees of one repository (one pro
   expect(said('ses_a')).toBe('To: Crane telemetry, Claude Code in harbor, fix-a. Change');
   expect(said('ses_main')).toBe('To: Crane telemetry, Claude Code in harbor. Change');
   act(() => root!.render(<ToSessionWords target={targets[0]!} name="Crane telemetry" machine={null} apart={tails.get('ses_a')} />));
-  expect(host!.querySelector('[data-compose-detail]')?.textContent).toBe('· harbor');
+  expect(host!.querySelector('[data-compose-detail]')?.textContent).toBe('· Claude Code in harbor');
   const detail = host!.querySelector<HTMLElement>('[data-compose-detail]')!;
   // Base UI opens on pointer rest (ui's Tooltip.dom.test.tsx); its popup is portaled to the body.
   await act(async () => {

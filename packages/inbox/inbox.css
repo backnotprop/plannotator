@@ -5060,6 +5060,9 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The To row: its label and the agent's name share one baseline (the button exports its text's baseline). */
 .ib-cp-to { position: relative; display: flex; align-items: baseline; gap: 10px; min-height: 48px; padding: 7px 14px 7px 16px; border-bottom: 1px solid var(--ib-line); flex: none; --ib-cp-tdlh: 20px; }
 .ib-cp-to .ib-cp-tol { line-height: var(--ib-cp-tdlh); }
+/* To and Thread are one block: one hairline under the pair, none between. */
+dialog.ib-cp:has(> .ib-cp-thread) > .ib-cp-to { border-bottom: 0; padding-bottom: 0; }
+dialog.ib-cp:has(> .ib-cp-to) > .ib-cp-thread { padding-top: 0; }
 /*
  * The Launch tip (approval "launch-tip", variant Beside; compose/launchTip.ts): the tour's coach card, drawn inside the
  * To row (so inside the modal dialog), beside the box level with To, or under To when the window has no room (or on a
@@ -5110,7 +5113,7 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* Create thread from a Board card: which card the new thread is for. */
 .ib-cp-card { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--ib-line); font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); flex: none; }
 .ib-cp-card b { color: var(--foreground); font-weight: 600; }
-.ib-cp-tol { color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); flex: none; }
+.ib-cp-tol { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); flex: none; }
 .pn-inbox .ib-cp-tobtn { display: inline-flex; align-items: baseline; gap: 7px; min-width: 0; max-width: 100%; height: 34px; padding: 7px 8px; border-radius: 7px; border: 0; background: transparent; color: var(--foreground); font-size: var(--ib-fs-14, 14px); line-height: var(--ib-cp-tdlh, 20px); text-align: left; }
 .ib-cp-tobtn > .ib-mk, .ib-cp-tobtn > svg.ib-ic, .ib-cp-none-to > svg.ib-ic { align-self: center; }
 .pn-inbox .ib-cp-tobtn:hover:not(:disabled), .pn-inbox .ib-cp-tobtn[aria-expanded="true"], .pn-inbox .ib-cp-tobtn[data-launch-tip] { background: color-mix(in oklch, var(--muted) 70%, transparent); }
@@ -5137,12 +5140,12 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-dsaved { margin-left: auto; flex: none; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
 
 /* The To picker: anchored under the To line, over the message. */
-.ib-cp-picker { position: absolute; top: 46px; left: 72px; z-index: 40; width: min(560px, calc(100% - 64px)); display: flex; flex-direction: column; max-height: min(480px, 62vh); background: var(--popover); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28); overflow: hidden; }
+.ib-cp-picker { position: absolute; top: 46px; left: 72px; z-index: 40; width: min(560px, calc(100% - 64px)); display: flex; flex-direction: column; max-height: min(480px, 62vh); background: var(--popover); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28); overflow: hidden; }
 .ib-cp-filter { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--ib-line); color: var(--muted-foreground); flex: none; }
 .pn-inbox .ib-cp-filter input { flex: 1; min-width: 0; height: 40px; border: 0; outline: none; background: transparent; color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); }
 /* One line per live session; the rows share the list's columns (subgrid), so agent, project and folder line up. */
 .ib-cp-list { overflow-y: auto; overscroll-behavior: contain; padding: 4px 6px 6px; display: grid; grid-template-columns: auto max-content minmax(0, max-content) minmax(min(12ch, 30%), 1fr) max-content minmax(16px, max-content); column-gap: 10px; align-content: start; }
-.ib-cp-opt { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 36px; padding: 0 8px; border-radius: 7px; font-size: var(--ib-fs-13-5, 13.5px); cursor: default; user-select: none; }
+.ib-cp-opt { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 38px; padding: 0 8px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); cursor: default; user-select: none; }
 .ib-cp-opt.ib-hl { background: color-mix(in oklch, var(--muted) 80%, transparent); }
 :root.light .ib-cp-opt.ib-hl { background: var(--muted); }
 .ib-cp-oa { font-weight: 600; color: var(--foreground); white-space: nowrap; }
@@ -5151,6 +5154,8 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The leading folders shrink first; the last name shrinks only once they are gone, with its own ellipsis (never a hard cut). */
 .ib-cp-ofh { flex: 0 1000000 auto; overflow: hidden; text-overflow: ellipsis; min-width: 1ch; white-space: nowrap; }
 .ib-cp-oft { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* To's list says the folder in each row's spoken name, not on the row: it pushed the rows apart. */
+.ib-cp-picker[data-compose-picker] .ib-cp-opt > .ib-cp-of { visibility: hidden; }
 .ib-cp-os { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-variant-numeric: tabular-nums; }
 .ib-cp-check { width: 16px; flex: none; color: var(--primary); display: inline-flex; }
 /* Name first (the owner's pick, 2026-12-07; compose/sessionNames.tsx): a named session's row is its name, then its
@@ -5218,6 +5223,7 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* "Start new" rows: a small "+", the agent's mark and name, "in <project>"; a kind that machine lacks says why at the end. */
 .ib-cp-opt.ib-cp-st { display: flex; align-items: center; gap: 10px; }
 .ib-cp-plus { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 5px; background: var(--ib-fill); color: var(--muted-foreground); }
+.ib-cp-picker[data-compose-picker] .ib-cp-st > .ib-cp-plus { display: none; }
 .ib-cp-stk { flex: none; color: var(--foreground); white-space: nowrap; }
 .ib-cp-stin { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .ib-cp-stend { flex: none; margin-inline-start: auto; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
@@ -5314,9 +5320,9 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-cp-note.ib-warn > svg { color: var(--warning); }
 
 /* The message, its files and the subject it starts with. */
-.ib-cp-body { padding: 12px 16px 10px; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.ib-cp-body { padding: 16px 16px 8px; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
 /* Compose's message: the Inbox composer field (.ib-rtext and its mirror) at compose's metrics; both must match. */
-.pn-inbox .ib-cp-field .ib-rtext, .pn-inbox .ib-cp-field .ib-rmirror { min-height: 150px; max-height: 320px; font-size: var(--ib-fs-15, 15px); line-height: 1.6; padding: 0; }
+.pn-inbox .ib-cp-field .ib-rtext, .pn-inbox .ib-cp-field .ib-rmirror { min-height: 124px; max-height: 320px; font-size: var(--ib-fs-15-5, 15.5px); line-height: 1.6; padding: 0; }
 .ib-cp-field .ib-rtext::placeholder { color: color-mix(in oklch, var(--muted-foreground) 80%, transparent); }
 .ib-cp-field [data-skill-human-only-notice] { padding: 6px 0 0; }
 .ib-cp-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 10px; }
@@ -5371,27 +5377,28 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-pt .ib-pt-size { visibility: visible; }
   .pn-inbox .ib-pt-side { display: inline-flex; font-size: var(--ib-fs-15, 15px); }
 }
-/* The thread row (ThreadNameChip): under To, its chip the list's grey chip and a text field; aligned with To's agent. */
+/* The thread row (ThreadNameChip): under To, its name a text field; aligned with To's agent. */
 .ib-cp-thread { display: flex; align-items: flex-start; gap: 10px; min-height: 42px; padding: 8px 14px 8px 16px; border-bottom: 1px solid var(--ib-line); flex: none; }
 .ib-cp-to .ib-cp-tol, .ib-cp-thread .ib-cp-tol { min-width: 46px; }
 .ib-cp-thread .ib-cp-tol { line-height: 26px; }
 .ib-cp-tnamew { display: inline-flex; align-items: flex-start; gap: 4px 10px; min-width: 0; flex: 1; margin-left: 8px; flex-wrap: wrap; }
-.ib-key.ib-cp-tname { flex: none; align-items: center; height: 26px; padding: 0 7px; max-width: 100%; cursor: text; }
-.ib-key.ib-cp-tname[data-compose-thread-name="edited"] { color: var(--foreground); }
-.ib-key.ib-cp-tname[data-empty] { border-style: dashed; }
-.ib-key.ib-cp-tname:focus-within { border-color: var(--ring); border-style: solid; box-shadow: 0 0 0 1px var(--ring); }
-.ib-key.ib-cp-tname[data-invalid] { border-color: var(--destructive); border-style: solid; }
-.pn-inbox .ib-cp-tname-in { min-width: 0; max-width: 100%; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-12, 12px); padding: 0; text-overflow: ellipsis; }
+/* The name is plain words on the row, starting where To's mark does; the field is as wide as its words (its sizer). */
+.ib-cp-tname { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; max-width: 100%; height: 26px; border-radius: 4px; font-size: var(--ib-fs-14, 14px); color: var(--foreground); cursor: text; }
+.ib-cp-tname:focus-within { outline: 2px solid var(--ring); outline-offset: 3px; }
+.ib-cp-tname-box { display: inline-grid; grid-template-columns: minmax(0, max-content); flex: 0 1 auto; min-width: 4ch; }
+.ib-cp-tname-box::after { content: attr(data-value); grid-area: 1 / 1; height: 0; padding-right: 2px; overflow: hidden; visibility: hidden; white-space: pre; }
+.pn-inbox .ib-cp-tname-in { grid-area: 1 / 1; width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; padding: 0; text-overflow: ellipsis; }
 .pn-inbox .ib-cp-tname-in::placeholder { color: var(--muted-foreground); opacity: 0.8; }
-/* While it follows the message: muted words and a small "auto" (aria-describedby says the same). */
-.ib-key.ib-cp-tname[data-auto] .ib-cp-tname-in { font-style: italic; }
-.ib-cp-tname-auto { flex: none; margin-left: 6px; padding: 0 4px; border-radius: 3px; font-family: var(--font-sans, inherit); font-size: var(--ib-fs-10, 10px); font-style: normal; line-height: 15px; letter-spacing: 0.02em; color: var(--muted-foreground); background: color-mix(in oklch, var(--muted) 80%, transparent); }
+.ib-cp-tname[data-invalid] .ib-cp-tname-box { box-shadow: inset 0 -1.5px 0 var(--destructive); }
+/* While it follows the message: dimmed words and a small "auto" right after them (aria-describedby says the same). */
+.ib-cp-tname[data-auto] { color: color-mix(in oklch, var(--foreground) 72%, transparent); }
+.ib-cp-tname-auto { flex: none; margin-left: 8px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
 .ib-cp-tname-note { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--muted-foreground); min-width: 0; flex: 1 1 200px; }
 .ib-cp-tname-err { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--destructive); min-width: 0; flex: 1 1 200px; }
 /* A taken name's way through: under the notice, the thread it would go to as a pill, then "Send to that thread".
-   With it the notice is an offer: muted words, and the chip marked in the focus ring's colour, not the error's. */
+   With it the notice is an offer: muted words, and the name underlined in the focus ring's colour, not the error's. */
 .ib-cp-tname-err[data-offer] { color: var(--muted-foreground); display: flex; flex-direction: column; gap: 7px; padding-bottom: 2px; flex-basis: 400px; }
-.ib-key.ib-cp-tname[data-offer] { border-color: var(--ring); border-style: solid; }
+.ib-cp-tname[data-offer] .ib-cp-tname-box { box-shadow: inset 0 -1.5px 0 var(--ring); }
 /* One line while both fit; else the action goes under the pill, so the pill's name is cut only when the pill alone is wider than the row. */
 .ib-cp-tname-to { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; max-width: 100%; }
 .pn-inbox .ib-cp-tname-go { flex: none; margin-top: 0; font-size: inherit; white-space: nowrap; }
@@ -5421,7 +5428,8 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .pn-inbox .ib-cp-conflict .ib-lnk { margin-top: 0; }
 
 /* The footer: attach, the saved line, the status line, Save draft and Send. */
-.ib-cp-foot { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 12px 10px 10px; border-top: 1px solid var(--ib-line); flex: none; flex-wrap: wrap; }
+/* No rule over it: the paperclip's glyph sits on the message's left edge. */
+.ib-cp-foot { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 6px 12px 12px 8px; flex: none; flex-wrap: wrap; }
 .ib-cp-foot .ib-sp { flex: 1; }
 /* The reply box's paperclip (approval "inbox-reply-attach"): first in the box's toolbar, left of the chips. On a phone
    36 px with a 44 px tap area (the ::after), so phone and desktop put it in the same place. */
@@ -5443,12 +5451,14 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-panedrop-sub { display: block; margin-top: 2px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-weight: 400; }
 .pn-inbox .ib-cp-clip { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 7px; color: var(--muted-foreground); cursor: pointer; position: relative; }
 .pn-inbox .ib-cp-clip:hover, .pn-inbox .ib-cp-clip:focus-within { background: var(--muted); color: var(--foreground); }
-/* The Board chip (approval "inbox-compose-board-chip", v3): at the right of the Thread row; on = the primary colour, never a caption. */
-.pn-inbox .ib-cp-board { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; align-self: flex-start; margin: 0 0 0 auto; height: 26px; padding: 0 10px 0 7px; border: 0; border-radius: 999px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; box-shadow: inset 0 0 0 1px var(--ib-line); }
-.pn-inbox .ib-cp-board:hover { color: var(--foreground); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 22%, transparent); }
+/* The Thread row's toggles (Board, Coordinator; approval "inbox-compose-board-chip"), one quiet look: off, muted words
+   and an empty ring; on, the primary colour, a filled ring and a soft tint. */
+.pn-inbox .ib-cp-board { position: relative; display: inline-flex; align-items: center; gap: 7px; flex: none; align-self: flex-start; margin: 0 0 0 auto; height: 26px; padding: 0 10px 0 8px; border: 0; border-radius: 999px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 500; cursor: pointer; }
+.pn-inbox .ib-cp-board + .ib-cp-board { margin-left: 0; }
+.pn-inbox .ib-cp-board:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
 .pn-inbox .ib-cp-board:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.pn-inbox .ib-cp-board[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 45%, transparent); }
-.ib-cp-board-box { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px currentColor; }
+.pn-inbox .ib-cp-board[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 13%, transparent); }
+.ib-cp-board-box { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 999px; box-shadow: inset 0 0 0 1.5px color-mix(in oklch, currentColor 70%, transparent); }
 .ib-cp-board[aria-pressed="true"] .ib-cp-board-box { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }
 @media (pointer: coarse) { .pn-inbox .ib-cp-board::after { content: ''; position: absolute; inset: -9px -4px; } }
 /* The person's message sent with the Board chip on: a quiet mark after whom it went to. */
@@ -5551,9 +5561,9 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .pn-inbox .ib-cp-tname-go { position: relative; min-height: 32px; }
   .pn-inbox .ib-cp-tname-go::after { content: ''; position: absolute; inset: -6px -8px; }
   .ib-cp-tname-auto { font-size: var(--ib-fs-11, 11px); line-height: 17px; }
-  .ib-key.ib-cp-tname { position: relative; height: 34px; padding: 0 9px; }
-  .ib-key.ib-cp-tname::after { content: ''; position: absolute; inset: -5px -2px; }
-  .pn-inbox .ib-cp-tname-in { font-size: var(--ib-fs-16-in, 16px); position: relative; z-index: 1; }
+  .ib-cp-tname { position: relative; height: 34px; font-size: var(--ib-fs-16-in, 16px); }
+  .ib-cp-tname::after { content: ''; position: absolute; inset: -5px -2px; }
+  .pn-inbox .ib-cp-tname-in { position: relative; z-index: 1; }
   /* The foot: one row of 44 px targets, attachments at the left, the mic and the one action at the right, as a reply's
      mic is. Whatever else is on the row gives way first, so the action keeps at least 12 px from the buttons on its left. */
   .ib-cp-foot { min-height: 0; padding: 4px 12px 4px 4px; gap: 0; }
@@ -5564,8 +5574,9 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .pn-inbox .ib-cp-send { flex: none; padding: 0 14px; gap: 6px; }
   .pn-inbox .ib-cp-foot .ib-dtfoot + .ib-cp-send { margin-left: 12px; }
   .ib-cp-clipn { display: none; }
-  /* The saved state: the check, the word, the time on one line; what does not fit wraps out of sight whole. */
-  .ib-cp-foot > .ib-cp-savedline { display: flex; flex-wrap: wrap; column-gap: 5px; flex: 0 1 auto; min-width: 14px; height: 20px; margin-left: 6px; overflow: hidden; line-height: 20px; white-space: nowrap; }
+  /* The saved state: the check, the word, the time on one line; what does not fit wraps out of sight whole. It gives
+     way before To's pill, so the session's name keeps the room. */
+  .ib-cp-foot > .ib-cp-savedline { display: flex; flex-wrap: wrap; column-gap: 5px; flex: 0 1000 auto; min-width: 14px; height: 20px; margin-left: 6px; overflow: hidden; line-height: 20px; white-space: nowrap; }
   .ib-cp-foot > .ib-cp-savedline > svg { margin-block: 3px; }
   /* Dictating: the row is the status, as the reply row's is, and the clip and mic stay under the finger. Send is off
      until the words land. On the narrowest phones it is always the bare arrow, its name kept for a screen reader: it

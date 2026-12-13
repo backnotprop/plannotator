@@ -154,7 +154,7 @@ test.skipIf(!hasDom)("the Board's New card shares the picker, and its To line na
   pick('ses_named');
   expect(to().getAttribute('aria-label')).toBe('To: Fix login redirect, Claude Code in ai-collab. Change');
   expect(to().querySelector('[data-compose-to-name]')?.textContent).toBe('Fix login redirect');
-  expect(document.querySelector('[data-compose-detail]')!.textContent).toBe('· ai-collab');
+  expect(document.querySelector('[data-compose-detail]')!.textContent).toBe('· Claude Code in ai-collab');
 
   pick('ses_plain');
   expect(to().getAttribute('aria-label')).toBe('To: Claude Code in ai-collab. Change');

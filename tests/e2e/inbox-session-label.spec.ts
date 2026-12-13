@@ -449,11 +449,11 @@ test('a desktop window: labels in one column, the folder kept, To one line, the 
     await filter.fill('');
     await expect(options(dialog)).toHaveCount(SESSIONS.length);
 
-    // To: the label first, then the project (its mark says the agent), on one line.
+    // To: the label first, then the agent and the project, on one line.
     await pick(dialog, 'ses-login');
     const line = await toLine(dialog);
     expect(line.agent).toBe('Fix login redirect');
-    expect(line.detail).toBe('· ai-collab');
+    expect(line.detail).toBe('· Claude Code in ai-collab');
     // What To says is what it shows: the name first.
     expect(line.name).toBe('To: Fix login redirect, Claude Code in ai-collab. Change');
     expectOneLineTo(line);
@@ -615,7 +615,7 @@ test("the Board's New card shares the picker: its rows show labels, a pick works
       } else {
         // A computer's New card names it first, as its own list does and as New message's To does.
         await expect(to.locator('[data-compose-to-name]')).toHaveText(LONG);
-        await expect(to.locator('[data-compose-detail]')).toHaveText('· ai-collab');
+        await expect(to.locator('[data-compose-detail]')).toHaveText('· Claude Code in ai-collab');
         await expect(to).toHaveAttribute('aria-label', `To: ${LONG}, Claude Code in ai-collab. Change`);
       }
       await shot(page, `board-new-card-to-${width}`);
