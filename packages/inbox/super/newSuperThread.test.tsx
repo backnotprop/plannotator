@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SuperDialogHost } = (hasDom ? await import('./SuperDialog') : {}) as typeof import('./SuperDialog');
@@ -206,6 +207,28 @@ test.skipIf(!hasDom)('Listen for: its menu ticks and unticks kinds, the value sa
   expect(value('listen')).toBe(W.allEvents);
   await click(item('ci_activity'));
   expect(value('listen')).toBe('Checks');
+});
+
+test.skipIf(!hasDom)('Listen for’s menu is held to the room left and scrolls inside, so its last item is reachable', async () => {
+  adoptSuperOn(true);
+  const style = document.createElement('style');
+  style.textContent = await Bun.file(new URL('./super.css', import.meta.url)).text();
+  document.head.appendChild(style);
+  try {
+    await openNew();
+    await click($('[data-super-source="github"]'));
+    await click($('[data-super-value="listen"]'));
+    const menu = $('[data-super-menu="listen"]')!;
+    menu.style.setProperty('--available-height', '240px');
+    expect(getComputedStyle(menu).maxHeight).toBe('240px');
+    expect(getComputedStyle(menu).overflowY).toBe('auto');
+    const items = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+    await act(async () => void menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    await settle();
+    expectFocusOn(items.at(-1), 'the last item of the Listen for menu');
+  } finally {
+    style.remove();
+  }
 });
 
 test.skipIf(!hasDom)('Start watching sends what the rows show: name, repos added, kinds, grouping', async () => {

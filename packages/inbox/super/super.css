@@ -134,8 +134,8 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-new .sp-tried { margin: 8px 0 0; }
 .sp-new .sp-err { margin: 12px 0 0; }
 /* The rows' menus: the window's menu, wider, an item a name over a quiet line. Many: a square box; one: a tick. */
-.sp-pm { width: 292px; }
-.sp-pm.sp-pm-wide { width: 340px; max-height: var(--available-height, 420px); overflow-y: auto; }
+.sp-pm { width: 292px; max-height: var(--available-height, 420px); overflow-y: auto; }
+.sp-pm.sp-pm-wide { width: 340px; }
 .sp-pm .sp-mi { height: auto; align-items: flex-start; gap: 10px; padding: 6px 8px; white-space: normal; line-height: 20px; }
 .sp-mi-t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .sp-mi-t > .sp-mi-w { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 16px; }
