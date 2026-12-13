@@ -17,6 +17,7 @@ import { SUPER_ICONS, SuperMark, superSourceName } from './rowLook';
 import { trySuperFilters, useSuperThreads, type SuperInput } from './superStore';
 import { curateInputOf, readerReady, type CurateReaderState, type ReaderPick } from './curateApi';
 import { BringMeValue, RunsAsValue } from './CurateRows';
+import { FocusApps } from './FocusApps';
 import { reasonsSaid, reposOf, SUPER_GROUPINGS, SUPER_REASONS, superErrorWords, superInputOf } from './superInput';
 import { reposProblem } from './githubWords';
 import { TriedList, type Tried } from './SuperGitHubLine';
@@ -47,6 +48,8 @@ export interface SuperDraft {
   watch?: { every: number; what: string } | null;
   /** A watch of something on this computer, no app and not GitHub ("On this computer"): Listen for offers only the schedule. */
   local?: true;
+  /** "Focused on" (FocusApps.tsx): the apps added beside the source's, which its agent is told of. */
+  apps?: readonly { slug: string; name: string }[];
 }
 
 /** The intervals Listen for's "On a schedule" offers; 10 is the default. */
@@ -75,7 +78,8 @@ export const withPendingAdded = (draft: SuperDraft): SuperDraft => (reposOf(draf
 
 /** `clear` (a Save): a model or effort set back to the default is sent as "" (curateApi.ts `curateInputOf`). */
 export const superInputOfDraft = (draft: SuperDraft, clear = false): SuperInput => {
-  const github = superInputOf({ ...draft, repos: reposWithPending(draft).join(' ') });
+  const apps = (draft.apps ?? []).map((a) => ({ toolkit: a.slug, toolkit_name: a.name }));
+  const github = { ...superInputOf({ ...draft, repos: reposWithPending(draft).join(' ') }), ...(apps.length || clear ? { apps } : {}) };
   if (draft.watch) {
     const by = draft.reader?.kind === 'new' ? draft.reader : null;
     const trigger = { kind: 'watch' as const, what: draft.watch.what.trim(), every_minutes: draft.watch.every, ...(draft.app ? { toolkit: draft.app.slug, toolkit_name: draft.app.name } : {}) };
@@ -86,10 +90,10 @@ export const superInputOfDraft = (draft: SuperDraft, clear = false): SuperInput 
   return draft.reach === 'needs_me' && readerReady(draft.reader) ? { ...input, ...curateInputOf(draft.reader, draft.prompt, clear) } : input;
 };
 
-type Popup = { portal: HTMLElement | null; phone: boolean };
+export type Popup = { portal: HTMLElement | null; phone: boolean };
 
 /** A row's value: quiet words and a chevron; the menu opens under it. */
-function ValueMenu({ text, labelledBy, kind, wide, popup, children }: { text: ReactNode; labelledBy: string; kind: string; wide?: boolean; popup: Popup; children: ReactNode }) {
+export function ValueMenu({ text, labelledBy, kind, wide, popup, children }: { text: ReactNode; labelledBy: string; kind: string; wide?: boolean; popup: Popup; children: ReactNode }) {
   const valueId = useId();
   return (
     <Menu.Root>
@@ -206,6 +210,16 @@ export function NewSuperRows({ draft, set, popup, tryIt: withTry = true, readerS
         </ValueMenu>
         )}
       </div>
+      {(watching || agentMode) && (
+        <>
+          <span className="sp-rl sp-rl-top sp-rl-apps" id={`${ids}-f`}>
+            {W.focusedOn}
+          </span>
+          <div className="sp-rv">
+            <FocusApps draft={draft} set={set} labelledBy={`${ids}-f`} popup={popup} />
+          </div>
+        </>
+      )}
       {draft.watch && (
         <>
           <span className="sp-rl sp-rl-top" id={`${ids}-w`}>

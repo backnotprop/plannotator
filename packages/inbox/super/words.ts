@@ -101,6 +101,8 @@ export const SUPER_WORDS = {
   addRepo: 'Add a repo',
   repoPlaceholder: 'owner/repo',
   removeRepo: (repo: string) => `Remove ${repo}`,
+  focusedOn: 'Focused on',
+  addApp: 'Add an app',
   reasonReviewWhat: 'PRs waiting on your review',
   reasonMentionWhat: 'Where someone mentions you',
   reasonAssignWhat: 'PRs and issues',
@@ -180,6 +182,8 @@ export const SUPER_WORDS = {
   today: (n: string) => `${n} today`,
   settings: 'Settings',
   settingsOf: (name: string) => `${name} settings`,
+  // The app stack's "+N", to a screen reader.
+  stackMore: (names: readonly string[]) => `${names.length} more: ${new Intl.ListFormat('en', { type: 'conjunction' }).format(names)}`,
   nothingYet: (name: string) => `Nothing from ${name} yet`,
   pauseOf: (name: string) => `Pause ${name}`,
   turnOnOf: (name: string) => `Turn on ${name}`,

@@ -14,7 +14,7 @@
  * The person's routines (scheduled/store.ts, read as the list filter reads them) follow, each with the Routines mark:
  * a press shows only its thread, as a super thread's does; its right-click Settings opens the routine's own editor.
  */
-import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { useContextMenuTrigger } from '../components/useContextMenuTrigger';
 import { SuperItems } from './SuperMenuItems';
@@ -24,7 +24,8 @@ import { storage } from '@plannotator/ui/utils/storage';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { routineSuperPick, useListFilter } from '../listFilter';
-import { recordApp, SuperMark, superRowStats, todayStart, type SuperRowStats } from './rowLook';
+import { recordApp, superRowStats, todayStart, type SuperRowStats } from './rowLook';
+import { AppStack, stackMarks, stackSlots } from './AppStack';
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
 import { openSuperDialog } from './dialogState';
@@ -72,8 +73,11 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
     if (!records) return [...stats.values()];
     return records.map((r) => {
       const { toolkit, name } = recordApp(r);
-      const s = stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 };
-      return toolkit && !s.toolkit ? { ...s, toolkit, toolkit_name: name } : s;
+      const had = stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 };
+      const s = toolkit && !had.toolkit ? { ...had, toolkit, toolkit_name: name } : had;
+      // The apps it is focused on beside its source's, for the row's stack.
+      const apps = (r.apps ?? []).filter((a) => a.toolkit !== s.toolkit);
+      return apps.length > 0 ? { ...s, apps } : s;
     });
   }, [records, stats]);
   const scheduled = useScheduled();
@@ -84,6 +88,8 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
   const all: Entry[] = [...list, ...routines];
   const paused = useMemo(() => new Set(records?.filter((r) => r.enabled === false).map((r) => r.id)), [records]);
   const fresh = [...stats.values(), ...routines].filter((s) => s.unread > 0).length;
+  // Every row's icon slot is as wide as the group's widest stack, so the names share one left edge.
+  const slots = Math.max(1, ...list.map((s) => stackSlots(1 + (s.apps?.length ?? 0), 'tile')));
   const toggle = (superId: string) => {
     setFilter({ ...filter, supers: shown.length === 1 && shown[0] === superId ? [] : [superId] });
     toInbox?.();
@@ -150,8 +156,12 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 data-super-routine={s.routine ? '' : undefined}
                 data-menu={aimed === s.id ? '' : undefined}
               >
-                <span className="sp-side-mk" aria-hidden="true">
-                  {s.routine ? <Icon name="scheduled" size={phone ? 18 : 15} /> : <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={phone ? 18 : 15} />}
+                <span className="sp-side-mk" aria-hidden="true" style={{ '--sp-side-n': slots } as CSSProperties}>
+                  {s.routine ? (
+                    <Icon name="scheduled" size={phone ? 18 : 15} />
+                  ) : (
+                    <AppStack marks={stackMarks({ key: 'source', source: s.source, icon: s.icon, toolkit: s.toolkit, name: s.toolkit_name ?? s.name }, s.apps ?? [])} kind="tile" />
+                  )}
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}
