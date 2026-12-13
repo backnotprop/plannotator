@@ -58,7 +58,7 @@ import { piSessionClaimFileOf, readPiSessionClaims, type PiSessionClaim } from "
 import { agentVersionRun, createAgentEnvironmentFor } from "./inbox-agents";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { inboxCommandBeforeName, inboxProcessStartedAt } from "./inbox-rex-resume";
-import { launchChoiceArgs, parsePiChoices } from "@plannotator/core/inbox-launch-choice";
+import { launchChoiceArgs, parsePiChoices, type InboxLaunchChoices } from "@plannotator/core/inbox-launch-choice";
 import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice";
 import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { launchShellSwitches, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
@@ -136,8 +136,16 @@ export interface PiLaunchFlavor {
   extension(env: (name: string) => string | undefined, home: string, agentDir: string): { ok: true } | { ok: false; reason: string; code?: InboxLaunchNotReady };
   /** Its default sessions folders for `cwd` (Delete of a scratch folder purges the session files there whose header names it). */
   sessionDirs(agentDir: string, cwd: string, home: string, env: (name: string) => string | undefined): string[];
-  /** The model and effort menus (`--help`, `--list-models`). */
+  /** The model and effort menus: its `--help` (with a `--thinking` level list) and its models command's output. */
   choices: boolean;
+  /** What in its `--help` says it takes a thinking level (Pi `--thinking <level>`, Oh My Pi `--thinking=<value>`): none, no menus. */
+  thinkingHelp: RegExp;
+  /** What lists its models, after the command (Pi `--list-models`, Oh My Pi `models --json`). */
+  modelsArgs: readonly string[];
+  /** How much of that list's output is kept (UTF-16 code units, the run's `outputCap`): a list cut off reads as no models. */
+  modelsOutputCap: number;
+  /** The menus from its help and that list's output (null: the list could not be read). */
+  parseChoices(help: string, models: string | null): Omit<InboxLaunchChoices, "last">;
   /**
    * Only an agent that asks before it acts (Oh My Pi): what goes on argv after `argv` for this launch (its own Inbox
    * tool allowed; full permissions when the launch has them), given the launch's own folder for any file it needs.
@@ -204,6 +212,10 @@ export const PI_FLAVOR: PiLaunchFlavor = {
     piExtensionListed(piSettingsText(agentDir)) ? { ok: true } : { ok: false, reason: "Plannotator's Pi extension is not installed (pi install npm:@plannotator/pi-extension)" },
   sessionDirs: (agentDir, cwd) => [piSessionDirOf(agentDir, cwd)],
   choices: true,
+  thinkingHelp: /--thinking <level>/,
+  modelsArgs: ["--list-models"],
+  modelsOutputCap: 64 * 1024,
+  parseChoices: parsePiChoices,
 };
 
 // ── Pure helpers (unit-tested) ──
@@ -794,7 +806,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     // The last moment a Stop, Delete or Open in Terminal can keep the process from being made at all.
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
     const extra = withLaunchArgs ? (flavor.launchArgs?.(launch, ctx.launchDir(launch.id)) ?? []) : [];
-    const argv = [...flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(PI, { model: launch.model, effort: launch.effort }) : []), ...extra];
+    const argv = [...flavor.argv(path, session, name, flavor.choices ? launchChoiceArgs(flavor.agent, { model: launch.model, effort: launch.effort }) : []), ...extra];
     let proc: ReturnType<typeof Bun.spawn>;
     try {
       proc = Bun.spawn(argv, { cwd: launch.folder, env, stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
@@ -996,9 +1008,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     if (!path) return null;
     // Help with no `--thinking` (an older Pi) means no menu.
     const help = await e.run([path, "--help"], { timeoutMs: LAUNCH_CHOICES_RUN_MS });
-    if (help.exitCode !== 0 || help.timedOut || !/--thinking <level>/.test(help.stdout)) return null;
-    const models = await e.run([path, "--list-models"], { timeoutMs: LAUNCH_CHOICES_RUN_MS });
-    return parsePiChoices(help.stdout, models.exitCode === 0 && !models.timedOut ? models.stdout : null);
+    if (help.exitCode !== 0 || help.timedOut || !flavor.thinkingHelp.test(help.stdout)) return null;
+    const models = await e.run([path, ...flavor.modelsArgs], { timeoutMs: LAUNCH_CHOICES_RUN_MS, outputCap: flavor.modelsOutputCap });
+    return flavor.parseChoices(help.stdout, models.exitCode === 0 && !models.timedOut ? models.stdout : null);
   });
 
   /** The Pis that run `session` now by `listing` (argv or claim), not one this Inbox runs in the background. */

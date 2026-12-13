@@ -317,10 +317,62 @@ describe("Oh My Pi's launch host, against the fake omp", () => {
     expect(call!.inboxTool).toBe("1");
     expect(names()).toEqual([{ sessionId: session, name: "Tidy the readme" }]);
     expect((await host.sessions())(session)).toEqual({ status: "idle", state: "running", waitingFor: null });
-    // Starting in Rex and the model menus are Pi's only, for now.
+    // Starting in Rex is Pi's only, for now.
     expect(host.rexCommand).toBeUndefined();
-    expect(host.choices).toBeUndefined();
+    expect(host.choices).toBeDefined();
     expect(host.sessionHost).toBe("pi");
+  });
+
+  test("the model and thinking menus: `omp --help`'s levels and `omp models --json`, each model by its selector with its own levels", async () => {
+    const lists = async (config: Parameters<typeof setup>[0]) => {
+      const { host } = setup(config);
+      expect((await host.available()).ok).toBe(true);
+      return host.choices!();
+    };
+    const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"];
+    expect(await lists({ noConnect: true })).toEqual({
+      models: ["openai-codex/gpt-5.5", "openrouter/meta/llama-4"],
+      efforts: levels,
+      effort_word: "Thinking",
+      model_efforts: { "openai-codex/gpt-5.5": ["off", "low", "medium", "high", "xhigh", "auto"], "openrouter/meta/llama-4": [] },
+    });
+    // Help with no `--thinking`: no menus. A models list that fails: the levels only.
+    expect(await lists({ noConnect: true, helpNoThinking: true })).toBeNull();
+    expect(await lists({ noConnect: true, models: null })).toEqual({ models: [], efforts: levels, effort_word: "Thinking" });
+  });
+
+  test("a catalog past the 64 Ki default output cap: every model is still listed", async () => {
+    // Every provider's models with all of `toModelJson`'s fields, as `omp models --json` lists them.
+    const models = Array.from({ length: 600 }, (_, i) => ({
+      provider: `provider-${i % 12}`,
+      kind: "chat",
+      id: `model-${i}`,
+      selector: `provider-${i % 12}/model-${i}`,
+      name: `Model ${i}`,
+      contextWindow: 200000,
+      maxTokens: 64000,
+      reasoning: true,
+      thinking: ["low", "medium", "high"],
+      input: ["text", "image"],
+      cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+      pricingStatus: "known",
+      compat: null,
+    }));
+    expect(JSON.stringify({ models }).length).toBeGreaterThan(64 * 1024);
+    const { host } = setup({ noConnect: true, models });
+    expect((await host.available()).ok).toBe(true);
+    const lists = await host.choices!();
+    expect(lists!.models).toHaveLength(600);
+    expect(lists!.models.at(-1)).toBe("provider-11/model-599");
+  });
+
+  test("a model and thinking level picked in New message go on argv as --model and --thinking", async () => {
+    const { fake, host, folder, env, overlay } = setup();
+    const launch: InboxLaunchRecord = { id: "lch_01J00000000000000000000099", agent: "oh-my-pi", session_ref: null, folder, scratch: false, started_at: new Date().toISOString(), model: "openai-codex/gpt-5.5", effort: "high" };
+    const result = await host.start(launch, { name: "Tidy the readme", login: env });
+    if (!result.ok) throw new Error(result.text);
+    const [call] = fake.starts();
+    expect(call!.argv).toEqual(["--mode", "rpc", "--allow-home", "--model", "openai-codex/gpt-5.5", "--thinking", "high", ...overlay(launch)]);
   });
 
   test("Stop before Oh My Pi ever answered: it saved no session file, so a reply says there is nothing to continue and starts nothing", async () => {

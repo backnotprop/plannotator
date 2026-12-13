@@ -92,6 +92,10 @@ export interface FakePiConfig {
   startMs?: number;
   /** A start with any of these flags on argv exits 1 at once (an older one that does not know them). */
   refuseArgs?: string[];
+  /** Oh My Pi only: `omp --help` leaves out its `--thinking=<value>` line (an Oh My Pi with no thinking flag). */
+  helpNoThinking?: boolean;
+  /** Oh My Pi only: what `omp models --json` lists (default: one model with thinking, one without); null: it exits 1. */
+  models?: ({ provider: string; id: string; selector: string; thinking: string[] | null } & Record<string, unknown>)[] | null;
 }
 
 export interface FakePiCall {
