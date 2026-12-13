@@ -90,11 +90,15 @@ test.afterAll(async () => {
   }
 });
 
-/** A click on a message's face, then its "All reactions": the full tray opens. */
+/**
+ * A click on a message's face, then its "All reactions": the full tray opens. The second click waits for the strip's
+ * opening scale to end: Playwright retries a moving target, and its fourth try scrolls it to the top of the thread.
+ */
 async function allReactionsFrom(page: Page, face: Locator): Promise<void> {
   await face.click({ force: true });
   const all = page.locator('[data-react-strip] [data-react-all]');
   await expect(all).toBeVisible();
+  await page.waitForFunction(() => document.querySelector('[data-react-strip]')?.getAnimations().every((a) => a.playState === 'finished'));
   await all.click();
   await expect(page.locator('[data-reaction-tray]')).toBeVisible();
 }
