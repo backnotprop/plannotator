@@ -850,6 +850,8 @@ export async function startPlannotatorServer(
             let draftGeneration: number | undefined;
             const rawApproveBody = (await req.json().catch(() => ({}))) as Record<string, unknown> | null;
             if (checkServerSession(rawApproveBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
+            // Match Pi: a retry before shutdown must not archive a second decision.
+            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
             if (isStaleRevision(rawApproveBody)) return staleRevisionResponse();
             decisionClaimed = true;
             try {
@@ -951,6 +953,7 @@ export async function startPlannotatorServer(
             let answersOnly = false;
             const rawDenyBody = (await req.json().catch(() => null)) as Record<string, unknown> | null;
             if (checkServerSession(rawDenyBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
+            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
             if (isStaleRevision(rawDenyBody)) return staleRevisionResponse();
             decisionClaimed = true;
             try {
