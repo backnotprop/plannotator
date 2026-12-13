@@ -4380,6 +4380,7 @@
         "priority",
         "quiet",
         "sent",
+        "shipping",
         "snoozed",
         "stopped",
         "tagged",
