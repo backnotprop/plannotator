@@ -96,7 +96,13 @@ export interface WatchToolsDeps {
   accountFor: (toolkit: string) => Promise<{ ok: true; id: string | null; expired?: boolean } | { ok: false; code: string; error: string }>;
   /** The key, only to make sure no answer ever carries it. */
   apiKey: () => Promise<string | null>;
+  /** How long one `list` waits for its apps' tools (the CLI gives up at 60 s); tests shorten it. */
+  listBudgetMs?: number;
 }
+
+/** Apps whose tools one `list` asks Composio for at the same time. */
+const LIST_PARALLEL = 8;
+const LIST_BUDGET_MS = 40_000;
 
 const SLUG = /^[A-Z0-9][A-Z0-9_]{1,159}$/;
 const APP = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -133,29 +139,61 @@ export function createWatchTools(deps: WatchToolsDeps) {
   const named = (toolkits: readonly string[]) => toolkits.map((t) => displayNameForToolkit(t)).join(", ");
 
   /**
+   * The tools that look of each app, a few apps at a time, for at most the list's budget: an app that fails or is not
+   * answered in time is left out and named, so one slow or broken app never costs the others.
+   */
+  const toolsOf = async (apps: readonly string[], search: string) => {
+    const got: (ComposioTool[] | undefined)[] = [];
+    const broken: (ComposioCallResult<unknown> | undefined)[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < apps.length) {
+        const i = next++;
+        const res = await deps.listTools(apps[i]!, search ? { query: search } : {}).catch((e: unknown): ComposioCallResult<ComposioTool[]> => ({ ok: false, error: String(e) }));
+        if (res.ok && res.data) got[i] = res.data.filter((t) => watchToolLooks(t.slug, apps[i]!, t.tags));
+        else broken[i] = res;
+      }
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, deps.listBudgetMs ?? LIST_BUDGET_MS)));
+    await Promise.race([Promise.all(Array.from({ length: Math.min(LIST_PARALLEL, apps.length) }, worker)), late]);
+    clearTimeout(timer);
+    return {
+      tools: apps.flatMap((_, i) => got[i] ?? []),
+      broken: apps.filter((_, i) => broken[i]),
+      unreached: apps.filter((_, i) => !got[i] && !broken[i]),
+      firstError: broken.find(Boolean),
+    };
+  };
+
+  /**
    * `list [--app <app>] [--search <words>]`: the tools that look of the super thread's own apps (or of `--app`), one per
-   * line, then the other connected apps. With no app of its own and no `--app`, the connected apps.
+   * line, then the other connected apps. With no app of its own and no `--app`: with `--search`, every connected app's
+   * tools; without, each connected app with how to list its tools.
    */
   const list = async (raw: Record<string, unknown>): Promise<{ ok: true; text: string }> => {
     const own = scope(raw);
     const search = typeof raw.search === "string" ? raw.search.trim() : "";
     const picked = typeof raw.app === "string" ? raw.app.trim().toLowerCase() : "";
     if (picked && !APP.test(picked)) throw new InboxError("validation_error", "app: an app's slug, as list shows it.", { field: "app" });
-    const all = picked ? [] : await connected();
+    // The thread's own apps are listed even when the connected apps cannot be read.
+    const all = picked ? [] : own.length > 0 ? await connected().catch(() => []) : await connected();
     const apps = picked ? [picked] : own.length > 0 ? own : search ? all : [];
     const others = picked ? [] : all.filter((t) => !apps.includes(t));
-    const also = others.length > 0 ? `${apps.length > 0 ? "Other connected apps" : "Connected apps"}: ${others.join(", ")}. See an app's tools: plannotator inbox composio <run> list --app <app>` : "";
-    if (apps.length === 0) return { ok: true, text: also || "No app is connected in the Inbox." };
-    const looking: ComposioTool[] = [];
-    for (const toolkit of apps) {
-      const res = await deps.listTools(toolkit, search ? { query: search } : {});
-      if (!res.ok || !res.data) return failed(res, `Could not list ${displayNameForToolkit(toolkit)}'s tools.`);
-      looking.push(...res.data.filter((t) => watchToolLooks(t.slug, toolkit, t.tags)));
+    if (apps.length === 0) {
+      if (others.length === 0) return { ok: true, text: "No app is connected in the Inbox." };
+      return { ok: true, text: ["The connected apps' tools, one app at a time:", ...others.map((t) => `plannotator inbox composio <run> list --app ${t}`)].join("\n") };
     }
+    const also = others.length > 0 ? `Other connected apps: ${others.join(", ")}. See an app's tools: plannotator inbox composio <run> list --app <app>` : "";
+    const { tools: looking, broken, unreached, firstError } = await toolsOf(apps, search);
+    if (apps.length === 1 && firstError) return failed(firstError, `Could not list ${displayNameForToolkit(apps[0]!)}'s tools.`);
     const lines = looking.slice(0, WATCH_TOOL_LIST_MAX).map((t) => `${t.slug}: ${t.description || "(no description)"}${t.required.length ? ` (needs: ${t.required.join(", ")})` : ""}`);
-    if (looking.length === 0) lines.push(search ? `No ${named(apps)} tool that looks matches "${search}".` : `${named(apps)} has no tool that only looks.`);
-    const more = looking.length - lines.length;
+    const listed = apps.filter((t) => !broken.includes(t) && !unreached.includes(t));
+    if (looking.length === 0 && listed.length > 0) lines.push(search ? `No ${named(listed)} tool that looks matches "${search}".` : `${named(listed)} has no tool that only looks.`);
+    const more = looking.length - Math.min(looking.length, WATCH_TOOL_LIST_MAX);
     if (more > 0) lines.push(`${more} more. Narrow it: plannotator inbox composio <run> list --search "<words>"`);
+    if (broken.length > 0) lines.push(`Could not list the tools of ${named(broken)}, so they are left out.`);
+    if (unreached.length > 0) lines.push(`Not reached in time: ${unreached.join(", ")}. List one: plannotator inbox composio <run> list --app <app>`);
     if (also) lines.push(also);
     return { ok: true, text: await scrub(lines.join("\n")) };
   };
@@ -170,7 +208,9 @@ export function createWatchTools(deps: WatchToolsDeps) {
     const mine = byPrefix(own);
     if (mine.length > 0) return mine;
     const theirs = byPrefix(await connected());
-    return theirs.length > 0 ? theirs : [...own];
+    if (theirs.length > 0) return theirs;
+    if (own.length === 0) throw new InboxError("connection_missing", `${slug}'s app is not connected in the Inbox.`);
+    return [...own];
   };
 
   /** `run <TOOL_SLUG> '<json>'`: one tool that looks, on the person's connection; its JSON result, cut when long. */

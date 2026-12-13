@@ -21,6 +21,7 @@ import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { useListFilter } from '../listFilter';
 import { recordApp, SuperMark, superRowStats, todayStart, type SuperRowStats } from './rowLook';
+import { AppStack, stackMarks } from './AppStack';
 import { useSuperOn } from './superOn';
 import { useSuperThreads } from './superStore';
 import { openSuperDialog } from './dialogState';
@@ -63,8 +64,11 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
     if (!records) return [...stats.values()];
     return records.map((r) => {
       const { toolkit, name } = recordApp(r);
-      const s = stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 };
-      return toolkit && !s.toolkit ? { ...s, toolkit, toolkit_name: name } : s;
+      const had = stats.get(r.id) ?? { id: r.id, name: r.name, source: r.triggers?.[0]?.kind, ...(r.icon ? { icon: r.icon } : {}), unread: 0, today: 0 };
+      const s = toolkit && !had.toolkit ? { ...had, toolkit, toolkit_name: name } : had;
+      // The apps it is focused on beside its source's, for the row's stack.
+      const apps = (r.apps ?? []).filter((a) => a.toolkit !== s.toolkit);
+      return apps.length > 0 ? { ...s, apps } : s;
     });
   }, [records, stats]);
   const paused = useMemo(() => new Set(records?.filter((r) => r.enabled === false).map((r) => r.id)), [records]);
@@ -135,7 +139,11 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
                 data-menu={aimed === s.id ? '' : undefined}
               >
                 <span className="sp-side-mk" aria-hidden="true">
-                  <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={phone ? 18 : 15} />
+                  {s.apps?.length ? (
+                    <AppStack marks={stackMarks({ key: 'source', source: s.source, icon: s.icon, toolkit: s.toolkit, name: s.toolkit_name ?? s.name }, s.apps)} kind="tile" />
+                  ) : (
+                    <SuperMark source={s.source} icon={s.icon} toolkit={s.toolkit} name={s.toolkit_name} size={phone ? 18 : 15} />
+                  )}
                 </span>
                 <span className="ib-name" dir="auto">
                   {s.name}

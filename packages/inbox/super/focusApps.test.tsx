@@ -9,6 +9,7 @@
 import { expect, test } from 'bun:test';
 import { act } from 'react';
 import { $, $$, click, hasDom, openSettings, server, settle, useCurateWorld } from './agentCurates.fixtures';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 useCurateWorld();
 
@@ -50,12 +51,31 @@ test.skipIf(!hasDom)('an app added from the search is shown and saved beside the
   expect(saved()[0]!.triggers).toEqual(CURATED.triggers);
 });
 
+test.skipIf(!hasDom)("a press on a result adds it as Safari presses (no focus on the button), and focus goes back to Add an app", async () => {
+  server.records = [CURATED];
+  await openSettings('sch_cur');
+  await click($('[data-super-add-app]'));
+  await settle(250);
+  const result = $('[data-super-app-add="linear"]');
+  await act(async () => {
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    result!.dispatchEvent(down);
+    // Safari moves focus nowhere on a click: the field blurs with no related target unless the press kept focus.
+    if (!down.defaultPrevented) $<HTMLInputElement>('[data-super-app-add-input]')!.blur();
+  });
+  await click(result);
+  expect($('[data-super-value="focus-app"]')?.textContent).toBe('Linear');
+  expectFocusOn($('[data-super-add-app]'), 'Add an app after adding');
+});
+
 test.skipIf(!hasDom)('an added app removed from its menu is saved as gone', async () => {
   server.records = [{ ...CURATED, apps: [{ toolkit: 'linear', toolkit_name: 'Linear' }] }];
   await openSettings('sch_cur');
   await click($('[data-super-value="focus-app"]'));
   await click($('[data-super-focus-remove="linear"]'));
   expect($('[data-super-value="focus-app"]')).toBeNull();
+  await settle(50);
+  expectFocusOn($('[data-super-add-app]'), 'Add an app after removing');
   await click($('[data-super-save]'));
   expect(saved()[0]!.apps).toEqual([]);
 });

@@ -40,11 +40,11 @@ export function superWatchWords(input: SuperWatchWordsInput): string {
         ? `It is in ${app}. Use anything that reaches ${app}: its tools if you have them, its command line, its API.`
         : "Use anything that reaches it.";
   // The connected apps' tools through the Inbox (inbox-super-watch-tools.ts): the person's own connection, never a key.
-  // PROPOSED, awaiting the owner's approval: every connected app, not only this watch's.
+  // Approved by the owner 2026-12-13; "the tools of <apps>" for several apps is PROPOSED since.
   const appTools = [
     "",
     app
-      ? `The Inbox runs ${app}'s tools for you on the person's own connection, and those of every other app they connected. List them (add --search "<words>" to narrow, --app <app> for another app), then run one; a tool that changes things is refused:`
+      ? `The Inbox runs ${apps.length > 1 ? `the tools of ${app}` : `${app}'s tools`} for you on the person's own connection, and those of every other app they connected. List them (add --search "<words>" to narrow, --app <app> for another app), then run one; a tool that changes things is refused:`
       : `The Inbox runs the tools of every app the person connected for you, on their own connection. List the apps, then one app's tools with --app <app> (add --search "<words>" to narrow), then run one; a tool that changes things is refused:`,
     `plannotator inbox composio ${input.run} list`,
     `plannotator inbox composio ${input.run} run <TOOL_SLUG> '<json arguments>'`,

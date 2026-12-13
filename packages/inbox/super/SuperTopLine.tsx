@@ -7,12 +7,12 @@
  * before they are read, this thread's own events since midnight (its `super_event` messages, a collapsed one by its count). Off
  * (the switch), or a thread with no super thread's events: nothing.
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { inboxHostName, type InboxSuperEventMeta } from '@plannotator/core/inbox-types';
 import { formatCount } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
-import { recordApp, SuperMark, todayStart } from './rowLook';
-import { FocusMarks } from './FocusApps';
+import { recordApp, SuperMark, superSourceName, todayStart } from './rowLook';
+import { AppStack, stackMarks } from './AppStack';
 import { useSuperOn } from './superOn';
 import { openSuperDialog } from './dialogState';
 import { pollSuperThread, useSuperCounts, useSuperRecord, useSuperThreads } from './superStore';
@@ -38,6 +38,7 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   // The record's name and icon when the window has read it (a rename since these events), else the events' own. An
   // open super thread asks for the read: its counts say the super thread's events today across all its threads.
   const record = useSuperRecord(meta.super_id, true);
+  const stackId = useId();
   const counts = useSuperCounts(meta.super_id);
   const { github } = useSuperThreads();
   // Until the counts are read, this thread's own events today (the server's `today` is the local day, as here).
@@ -53,13 +54,18 @@ export function SuperTopLine({ meta, today: own }: { meta: InboxSuperEventMeta; 
   // A watch has no events to read: its agent checks on a schedule.
   const watch = record?.triggers?.find((t) => t.kind === 'watch');
   const how = record?.enabled === false ? W.paused : watch ?W.checksEvery(inboxHostName(record?.agent || 'claude-code'), watch.every_minutes) : reader === null ? W.everyEvent : reader ? W.readsEach(reader) : null;
+  // The apps it is focused on beside its source: one stack, named to a screen reader as the button's description.
+  const marks = stackMarks({ key: 'source', source: meta.source, icon, ...app, name: app.name ?? superSourceName(meta.source) ?? name }, record?.apps ?? []);
   if (failed) return <SuperCheckLine id={meta.super_id} name={name} mark={<SuperMark source={meta.source} icon={icon} {...app} size={15} />} failed={failed} code={counts?.last_error_code ?? ''} />;
   return (
-    <button type="button" className="sp-top" onClick={() => openSuperDialog({ kind: 'edit', id: meta.super_id, name })} aria-label={W.settingsOf(name)} data-super-top={meta.super_id}>
-      <span className="sp-top-mk" aria-hidden="true">
-        <SuperMark source={meta.source} icon={icon} {...app} size={15} />
-      </span>
-      <FocusMarks apps={record?.apps ?? []} />
+    <button type="button" className="sp-top" onClick={() => openSuperDialog({ kind: 'edit', id: meta.super_id, name })} aria-label={W.settingsOf(name)} aria-describedby={marks.length > 1 ? stackId : undefined} data-super-top={meta.super_id}>
+      {marks.length > 1 ? (
+        <AppStack marks={marks} kind="line" id={stackId} />
+      ) : (
+        <span className="sp-top-mk" aria-hidden="true">
+          <SuperMark source={meta.source} icon={icon} {...app} size={15} />
+        </span>
+      )}
       <b dir="auto">{name}</b>
       <span className="sp-top-d">
         · {how && `${how} · `}

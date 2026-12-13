@@ -14,7 +14,7 @@ import { createInboxSuperThreads } from "./inbox-super";
 import { renderDefaultCuratePrompt, superFocusNames } from "./inbox-super-curate-prompt";
 import { createDayFileSuperLedger, type InboxSuperCurateTicket } from "./inbox-super-ledger";
 import { superThreadsRoute } from "./inbox-super-routes";
-import { WATCH_TOOL_RESULT_MAX, watchToolLooks } from "./inbox-super-watch-tools";
+import { createWatchTools, WATCH_TOOL_RESULT_MAX, watchToolLooks } from "./inbox-super-watch-tools";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -199,9 +199,46 @@ describe("only an agent working for a super thread now", () => {
     await settle();
     const local = w.runOf(w.started.length - 1);
     const { text } = await w.sup.watchComposio({ run: local, action: "list" });
-    expect(text).toContain("pagerduty, slack");
+    expect(text).toContain("plannotator inbox composio <run> list --app pagerduty");
+    expect(text).toContain("plannotator inbox composio <run> list --app slack");
     await w.sup.watchComposio({ run: local, action: "run", tool: "PAGERDUTY_LIST_INCIDENTS" });
     expect(w.calls.some((c) => c.url.pathname === "/api/v3.1/tools/execute/PAGERDUTY_LIST_INCIDENTS")).toBe(true);
+    // An app that is not connected is refused as that, not as a tool that changes things.
+    await expect(w.sup.watchComposio({ run: local, action: "run", tool: "GMAIL_LIST_MESSAGES" })).rejects.toThrow("GMAIL_LIST_MESSAGES's app is not connected in the Inbox.");
+  });
+
+  test("with no app, --search over many apps lists the ones that answer and names the ones that failed or were not reached in time", async () => {
+    const apps = Array.from({ length: 30 }, (_, i) => `app${i}`);
+    let busy = 0;
+    let most = 0;
+    const tools = createWatchTools({
+      working: () => ({ id: "sch_x", name: "x", triggers: [{ kind: "watch", what: "x", every_minutes: 10 }] }) as never,
+      connectedApps: async () => ({ ok: true, toolkits: apps }),
+      listTools: async (toolkit) => {
+        busy += 1;
+        most = Math.max(most, busy);
+        try {
+          if (toolkit === "app3") return { ok: false, error: "boom" };
+          // app29 never answers within the list's budget.
+          await new Promise((r) => setTimeout(r, toolkit === "app29" ? 1_000 : 5));
+          return { ok: true, data: [{ slug: `${toolkit.toUpperCase()}_LIST_THINGS`, description: "List.", tags: [], required: [] }] };
+        } finally {
+          busy -= 1;
+        }
+      },
+      executeTool: async () => ({ ok: false }),
+      accountFor: async () => ({ ok: true, id: null }),
+      apiKey: async () => null,
+      listBudgetMs: 200,
+    });
+    const { text } = await tools.list({ run: "swr_x", search: "things" });
+    expect(text).toContain("APP0_LIST_THINGS");
+    expect(text).toContain("APP28_LIST_THINGS");
+    expect(text).not.toContain("APP3_LIST_THINGS");
+    expect(text).toMatch(/Could not list the tools of App3/i);
+    expect(text).toContain("Not reached in time: app29.");
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(8);
   });
 
   test("the agent reading a curated event looks in the thread's apps and any other connected app, until its verdict", async () => {

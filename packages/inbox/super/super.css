@@ -134,7 +134,21 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-app-found { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; margin-left: -8px; }
 .sp-app-found > .sp-pv { margin-left: 0; }
 .sp-app-found > .sp-note { padding-left: 8px; }
-.sp-top-apps { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+/* AppStack.tsx: each mark after the first loses a ring where the one before sits (a cut, so any surface shows through). */
+.sp-stk { --sp-stk-spread: 0px; --sp-stk-hole: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' rx='5.5'/%3E%3C/svg%3E"); flex: none; }
+.sp-stk-i { display: inline-grid; place-items: center; flex: none; }
+.sp-stk-i.sp-stk-cut { mask: linear-gradient(#000 0 0) 0 0 / 100% 100% no-repeat, var(--sp-stk-hole) var(--sp-stk-at) / var(--sp-stk-hole-size) no-repeat; mask-composite: exclude; }
+.sp-stk-line { display: inline-flex; align-items: center; height: 20px; padding-left: 4px; padding-right: calc(var(--n) * 6px); }
+.sp-stk-line > .sp-stk-i, .sp-stk-line > .sp-stk-more { position: relative; transform: translateX(calc(var(--i) * var(--sp-stk-spread))); transition: transform 180ms cubic-bezier(0.2, 0, 0, 1), mask-position 180ms cubic-bezier(0.2, 0, 0, 1); }
+.sp-stk-line > .sp-stk-i { width: 16px; height: 16px; margin-left: -4px; --sp-stk-hole-size: 20px 20px; --sp-stk-at: calc(-14px - var(--sp-stk-spread)) -2px; }
+.sp-stk-more { margin-left: 4px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.sp-stk-line:hover, .sp-top:focus-visible .sp-stk-line { --sp-stk-spread: 6px; }
+.sp-stk-tile { position: relative; display: block; width: 18px; height: 18px; }
+.sp-stk-tile svg.ib-ic { width: 12px; height: 12px; }
+.sp-stk-tile > .sp-stk-i { position: absolute; width: 12px; height: 12px; left: calc(var(--i) * 6px); top: calc(var(--i) * 6px); --sp-stk-hole-size: 16px 16px; --sp-stk-at: -8px -8px; }
+@media (prefers-reduced-motion: reduce) {
+  .sp-stk-line > .sp-stk-i, .sp-stk-line > .sp-stk-more { transition: none; }
+}
 .sp-try { grid-column: 2; margin-top: 12px; }
 .sp-try-line { display: flex; align-items: center; gap: 10px; }
 .sp-try-btn { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border-radius: 6px; font-size: var(--ib-fs-13, 13px); }
