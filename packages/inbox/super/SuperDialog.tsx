@@ -63,8 +63,10 @@ const draftOf = (record: SuperRecord): SuperDraft => {
   const trigger = record.triggers?.find((t) => t.kind === 'github');
   const app = record.triggers?.find((t) => t.kind === 'composio');
   const watch = record.triggers?.find((t) => t.kind === 'watch');
+  const apps = (record.apps ?? []).map((a) => ({ slug: a.toolkit, name: a.toolkit_name ?? a.toolkit }));
   if (watch) {
     return {
+      apps,
       name: record.name,
       icon: record.icon ?? '',
       app: watch.toolkit ? { slug: watch.toolkit, name: watch.toolkit_name ?? watch.toolkit } : null,
@@ -82,6 +84,7 @@ const draftOf = (record: SuperRecord): SuperDraft => {
     };
   }
   return {
+    apps,
     name: record.name,
     icon: record.icon ?? (app ? '' : 'github'),
     app: app ? { slug: app.toolkit, name: app.toolkit_name ?? app.toolkit } : null,
@@ -134,7 +137,7 @@ function SuperSettings({ titleId, record, github, portal }: { titleId: string; r
   const save = () => {
     const sent = withPendingAdded(draft);
     if (sent !== draft) setDraft(sent);
-    return run(() => saveSuperThread(record.id, settingsInputOf(sent, saved)), closeSuperDialog);
+    return run(() => saveSuperThread(record.id, settingsInputOf(sent, saved, record.triggers)), closeSuperDialog);
   };
   return (
     <>
