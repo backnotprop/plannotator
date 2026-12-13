@@ -87,6 +87,19 @@ export interface InboxSuperWatchTrigger {
 
 export type InboxSuperTrigger = InboxSuperGitHubTrigger | InboxSuperComposioTrigger | InboxSuperWatchTrigger;
 
+/** An app the person said a super thread is focused on, beside its source (`apps` on the record). */
+export interface InboxSuperApp {
+  toolkit: string;
+  toolkit_name?: string;
+}
+
+/** The apps a super thread is focused on: its source's app (an app trigger or a watch's), then the ones added. */
+export function superFocusApps(record: { triggers?: readonly InboxSuperTrigger[]; apps?: readonly InboxSuperApp[] }): InboxSuperApp[] {
+  const source = record.triggers?.find((t) => (t.kind === "composio" || t.kind === "watch") && t.toolkit) as InboxSuperApp | undefined;
+  const all = [...(source ? [{ toolkit: source.toolkit, ...(source.toolkit_name ? { toolkit_name: source.toolkit_name } : {}) }] : []), ...(record.apps ?? [])];
+  return all.filter((app, i) => all.findIndex((a) => a.toolkit === app.toolkit) === i);
+}
+
 /**
  * Who reads incoming events when `reach === "needs_me"` ("An agent curates", window contract):
  * - `{ kind: "session", host, session }`: an existing running session reads every event (batched <= 1/min).
