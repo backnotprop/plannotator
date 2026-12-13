@@ -93,6 +93,12 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-find { display: flex; align-items: center; gap: 6px; margin: 0 0 8px -6px; }
 .sp-find-in { flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--foreground); font: inherit; }
 .sp-find-in:focus { outline: none; border-color: var(--ring); }
+/* No Composio key: "More apps" opens one field and Save across the sources; "Any app" ends with a way to remove it. */
+.sp-key { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0; }
+.sp-key > .sp-note { flex-basis: 100%; margin: 0; }
+.sp-key > label { font-weight: 600; padding-right: 2px; }
+.sp-srcs > .sp-note { grid-column: 1 / -1; margin: 2px 10px 0; }
+.sp-key-off { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
 /* The ready-made ones: template cards, three across, a step off the surface; the recipe in quiet mono. */
 .sp-tpls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sp-tpl { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 8px 11px 9px; border-radius: 9px; border: 1px solid var(--border); background: color-mix(in oklch, var(--muted) 45%, var(--popover)); text-align: left; color: var(--foreground); cursor: pointer; }
