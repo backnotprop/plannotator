@@ -12,7 +12,8 @@
  */
 import { useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { INBOX_SIDEBAR_DEFAULT, inboxSidebarSame, inboxSidebarSpec, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
+import { INBOX_SIDEBAR_DEFAULT, inboxSidebarSame, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
+import { sidebarItemLabel } from '../sidebarItems';
 import { Icon } from '../icons';
 import { openSidebarCustomizer, writeSidebarLayout } from '../sidebarLayout';
 import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
@@ -110,7 +111,7 @@ export function SidebarMenu({ menu, layout, drawn, reviewOnly = false }: { menu:
                     <span className="ib-pmi-box" aria-hidden="true" data-on={on ? '' : undefined}>
                       {on && <Icon name="check" size={11} />}
                     </span>
-                    <span className="ib-pmi-l">{inboxSidebarSpec(item).label}</span>
+                    <span className="ib-pmi-l">{sidebarItemLabel(item)}</span>
                   </Menu.CheckboxItem>
                 );
               })}

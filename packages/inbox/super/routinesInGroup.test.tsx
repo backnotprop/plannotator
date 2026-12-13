@@ -1,7 +1,7 @@
 /**
  * Routines inside the Super threads group (view only; the records stay routines). With the switch off nothing moves:
- * the Routines row is offered and the group draws nothing. On: each routine is listed in the group, the Routines row
- * goes, a press shows only that routine's thread, its right-click Settings opens the routine's own editor, and New super
+ * the Routines row sits between Inbox and Artifacts and the group draws nothing. On: the group takes that row's place,
+ * each routine is listed in it, a press shows only that routine's thread, its right-click Settings opens the routine's own editor, and New super
  * thread's "Prompt on a schedule" opens the routine editor's new one.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
@@ -19,7 +19,8 @@ const { openSuperDialog, closeSuperDialog } = (hasDom ? await import('./dialogSt
 const { adoptSuperOn } = (hasDom ? await import('./superOn') : {}) as typeof import('./superOn');
 const { resetSuperStoreForTests } = (hasDom ? await import('./superStore') : {}) as typeof import('./superStore');
 const { resetScheduledForTests } = (hasDom ? await import('../scheduled/store') : {}) as typeof import('../scheduled/store');
-const { useRoutinesRow } = (hasDom ? await import('../scheduled/ScheduledNav') : {}) as typeof import('../scheduled/ScheduledNav');
+const { Sidebar } = (hasDom ? await import('../components/Sidebar') : {}) as typeof import('../components/Sidebar');
+const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { routineThreadTest } = (hasDom ? await import('../listFilterRoutines') : {}) as typeof import('../listFilterRoutines');
 const { SuperEmpty } = (hasDom ? await import('./SuperEmpty') : {}) as typeof import('./SuperEmpty');
 const { NO_LIST_FILTER, filterListSections, resetListFilterForTests, routineSuperPick, useListFilter, writeListFilter } = (hasDom ? await import('../listFilter') : {}) as typeof import('../listFilter');
@@ -78,37 +79,53 @@ async function draw(node: ReactNode) {
 }
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
 
-/** The Routines row as App offers it (`onScheduled` is given only while this says yes). */
-function RoutinesRow({ superOn }: { superOn: boolean }) {
-  return <i data-routines-row={String(useRoutinesRow({ scheduled_threads: { on: true }, experimental: { super: { on: superOn } } } as never))} />;
-}
 /** What the list shows under the filter the group's press wrote. */
 function Listed() {
   const [filter] = useListFilter();
   const sections = filterListSections([{ key: 'all', threads: ROWS } as unknown as InboxListSection], filter, Date.now(), undefined, undefined, routineThreadTest(ROUTINES)!);
   return <i data-listed={sections.flatMap((s) => s.threads.map((t) => t.thread_id)).join(',')} />;
 }
-const group = (superOn: boolean) => (
+const group = () => (
   <>
-    <RoutinesRow superOn={superOn} />
     <SuperSection rows={ROWS} pick={(go) => go} phone={false} />
     <Listed />
   </>
 );
+const noop = () => {};
+/** The real sidebar as App draws it while the Routines slot is offered (`useRoutinesRow`: Routines on, or the switch). */
+const sidebar = () => (
+  <SidebarProvider>
+    <Sidebar page="inbox" projectId={null} inboxCount={0} projects={[]} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} onScheduled={noop} onArtifacts={noop} agentRows={ROWS} />
+  </SidebarProvider>
+);
+const navOrder = () => [...document.querySelectorAll('[data-sidebar-item]')].map((el) => el.getAttribute('data-sidebar-item'));
 
-test.skipIf(!hasDom)('switch off: the Routines row stays and no group lists the routines', async () => {
+test.skipIf(!hasDom)('switch off: the Routines row sits between Inbox and Artifacts and no group draws', async () => {
   setSuperGroupOpen(true);
-  await draw(group(false));
-  expect($('[data-routines-row]')?.dataset.routinesRow).toBe('true');
+  await draw(sidebar());
+  const order = navOrder();
+  expect(order.slice(order.indexOf('inbox'), order.indexOf('inbox') + 3)).toEqual(['inbox', 'scheduled', 'artifacts']);
+  expect($('[data-sidebar-item="scheduled"] [data-scheduled-nav]')).not.toBeNull();
   expect($('[data-super-section]')).toBeNull();
-  expect($('[data-super-routine]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('switch on: the routines are in the group, the Routines row goes, and a press shows only that routine’s thread', async () => {
+test.skipIf(!hasDom)('switch on: the group takes the Routines row’s place, between Inbox and Artifacts, and none draws under Agents', async () => {
   adoptSuperOn(true);
   setSuperGroupOpen(true);
-  await draw(group(true));
-  expect($('[data-routines-row]')?.dataset.routinesRow).toBe('false');
+  await draw(sidebar());
+  const order = navOrder();
+  expect(order.slice(order.indexOf('inbox'), order.indexOf('inbox') + 3)).toEqual(['inbox', 'scheduled', 'artifacts']);
+  expect($('[data-scheduled-nav]')).toBeNull();
+  const groups = [...document.querySelectorAll<HTMLElement>('[data-super-section]')];
+  expect(groups.length).toBe(1);
+  expect(groups[0].closest('[data-sidebar-item]')?.getAttribute('data-sidebar-item')).toBe('scheduled');
+  expect([...groups[0].querySelectorAll('[data-super-routine]')].map((r) => r.getAttribute('data-super-row'))).toEqual([TRIAGE, DEPS]);
+});
+
+test.skipIf(!hasDom)('switch on: a routine’s press shows only that routine’s thread', async () => {
+  adoptSuperOn(true);
+  setSuperGroupOpen(true);
+  await draw(group());
   const rows = [...document.querySelectorAll<HTMLElement>('[data-super-routine]')];
   expect(rows.map((r) => r.textContent)).toEqual(['Morning triage1 new', 'Dependency check']);
   await act(async () => $(`[data-super-row="${TRIAGE}"]`)!.click());
@@ -120,7 +137,7 @@ test.skipIf(!hasDom)('switch on: the routines are in the group, the Routines row
 test.skipIf(!hasDom)('a routine’s right-click Settings opens its own routine editor', async () => {
   adoptSuperOn(true);
   setSuperGroupOpen(true);
-  await draw(group(true));
+  await draw(group());
   await act(async () => void $(`[data-super-row="${DEPS}"]`)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 200 })));
   await settle();
   const item = $(`[data-super-menu="${DEPS}"] [data-row-action="routine-settings"]`);

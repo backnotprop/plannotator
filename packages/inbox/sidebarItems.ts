@@ -6,8 +6,9 @@
  * off) is the exception: listed with its switch off (sidebarShow.ts `sidebarListedItems`).
  * Agents and Tags have no icon here: the panel draws the sections' own marks (the goggles, the tag's `#`).
  */
-import { INBOX_SIDEBAR_ITEMS, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
+import { INBOX_SIDEBAR_ITEMS, inboxSidebarSpec, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import type { IconName } from './icons';
+import { superOnNow } from './super/superOn';
 
 export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tags'>, IconName> = {
   logo: 'photo',
@@ -29,6 +30,10 @@ export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tag
   help: 'question',
   theme: 'moon',
 };
+
+/** An item's name and icon in Customize sidebar and the sidebar's menu: the Routines slot is Super threads' while they are on (Sidebar.tsx). */
+export const sidebarItemLabel = (item: InboxSidebarItem): string => (item === 'scheduled' && superOnNow() ? 'Super threads' : inboxSidebarSpec(item).label);
+export const sidebarItemIcon = (item: Exclude<InboxSidebarItem, 'agents' | 'tags'>): IconName => (item === 'scheduled' && superOnNow() ? 'superThreads' : SIDEBAR_ITEM_ICON[item]);
 
 export interface SidebarFeatures {
   board: boolean;

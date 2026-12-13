@@ -12,8 +12,8 @@ export function ScheduledNav({ on, onClick }: { on: boolean; onClick: () => void
   );
 }
 
-/** Whether the row (and its Customize entry) is offered: while Super threads are on, the routines are in their group instead. */
+/** Whether the Routines slot (and its Customize entry) draws: the row, or while Super threads are on, their group in its place. */
 export function useRoutinesRow(settings: Pick<SettingsModel, 'scheduled_threads' | 'experimental'> | null, settingsFailed = false): boolean {
   const offered = useScheduledOn(settings, settingsFailed);
-  return offered && settings?.experimental?.super?.on !== true;
+  return offered || settings?.experimental?.super?.on === true;
 }

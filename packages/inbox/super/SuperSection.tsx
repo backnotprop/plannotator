@@ -1,5 +1,6 @@
 /**
- * The sidebar's Super threads group (the owner's pick, "sidebar A": "Sidebar is VIP space"), below Agents. Folded by
+ * The sidebar's Super threads group (the owner's pick, "sidebar A": "Sidebar is VIP space"), in the Routines row's place
+ * (Sidebar.tsx; Customize sidebar's Routines slot), its header a nav row. Folded by
  * default to one line: its name, how many super threads have something new, and "+" (New super thread). Opened, it
  * lists them in place: mark, name, and the count of their rows not seen. One press on a super thread shows only its
  * threads in the main list (the list filter's own mechanics, `ListFilter.supers`); a second press shows every thread.
@@ -108,7 +109,7 @@ function SuperSectionOn({ rows, pick, phone, toInbox }: Props) {
     pick(run)();
   };
   return (
-    <div className="ib-sheet-sec sp-sec" data-sheet-section="super" data-super-section="" data-closed={open ? undefined : ''}>
+    <div className="sp-sec" data-super-section="" data-closed={open ? undefined : ''}>
       <div className="ib-secrow">
         <button type="button" id={`${id}-h`} className="ib-side-sec" aria-expanded={open} aria-controls={`${id}-b`} data-sidebar-section="super" onClick={() => setSuperGroupOpen(!open)}>
           <Icon name="superThreads" />

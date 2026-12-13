@@ -25,7 +25,6 @@ import {
   inboxSidebarPreset,
   inboxSidebarSame,
   inboxSidebarShown,
-  inboxSidebarSpec,
   inboxSidebarStackOf,
   inboxSidebarStep,
   inboxSidebarToStack,
@@ -38,7 +37,7 @@ import { TagIcon } from './InitiativePeek';
 import { useInboxAgents } from '../agentsList';
 import { Icon } from '../icons';
 import { usePhone } from '../phone';
-import { SIDEBAR_ITEM_ICON } from '../sidebarItems';
+import { sidebarItemIcon, sidebarItemLabel } from '../sidebarItems';
 import { closeSidebarCustomizer, readSidebarLayout, useSidebarCustomizerOpen, useSidebarLayout, writeSidebarLayout } from '../sidebarLayout';
 import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
 
@@ -57,7 +56,7 @@ function Grip() {
 
 /** An item's icon; Agents draws the section's own goggles, Tags the tag's `#`. */
 function ItemIcon({ item }: { item: InboxSidebarItem }) {
-  return item === 'agents' ? <GogglesMark /> : item === 'tags' ? <TagIcon className="ib-ic" /> : <Icon name={SIDEBAR_ITEM_ICON[item]} />;
+  return item === 'agents' ? <GogglesMark /> : item === 'tags' ? <TagIcon className="ib-ic" /> : <Icon name={sidebarItemIcon(item)} />;
 }
 
 type Drop = { stack: InboxSidebarStack; index: number };
@@ -248,7 +247,7 @@ export function SidebarCustomizer({
         >
           <Grip />
           <ItemIcon item={drag.item} />
-          {inboxSidebarSpec(drag.item).label}
+          {sidebarItemLabel(drag.item)}
         </div>
       )}
     </>
@@ -302,7 +301,7 @@ function FixedRow({ item, layout, sub }: { item: InboxSidebarItem; layout: Inbox
     <div className={`ib-sbc-row${sub ? ' ib-sbc-sub' : ' ib-sbc-fixed'}`} data-off={inboxSidebarShown(layout, item) ? undefined : ''} data-sbc-fixed={item}>
       <ItemIcon item={item} />
       <span className="ib-sbc-l" id={`ib-sbc-l-${item}`}>
-        {inboxSidebarSpec(item).label}
+        {sidebarItemLabel(item)}
       </span>
       <ShowSwitch item={item} layout={layout} />
     </div>
@@ -334,7 +333,7 @@ function ItemRow({
   const shown = (other: InboxSidebarItem) => listed.has(other);
   const on = sidebarItemOn(item, layout, drawn);
   const stack = inboxSidebarStackOf(layout, item);
-  const name = inboxSidebarSpec(item).label;
+  const name = sidebarItemLabel(item);
   const act = (next: InboxSidebarLayout) => {
     void writeSidebarLayout(next);
   };
