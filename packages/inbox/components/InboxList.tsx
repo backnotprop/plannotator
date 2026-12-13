@@ -55,7 +55,6 @@ import { PickBox, PickMark } from './PickBar';
 import type { BulkWrites } from '../bulkWrites';
 import { FoldedBlocker, GroupBand, newSince } from './GroupBand';
 import { CuratedLine, QuietBand } from '../super/QuietBand';
-import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
@@ -171,8 +170,6 @@ export interface InboxListProps {
   onRowAction?: (row: InboxListRow, action: RowMenuAction) => unknown;
   /** The picks' actions (bulkWrites.ts): rows can be picked, from the row menu, the ⋮ or ⌘ / Shift and a click. Absent: no picking. */
   bulk?: BulkWrites;
-  /** The Group tip (bandTip.ts): a band's one-time tooltip about its menu. Absent: none. */
-  bandTip?: BandTipHost;
   /** A press on a starred row's star. Absent (an older Inbox keeps no pins): the star is only a mark. */
   onUnstar?: (row: InboxListRow) => void;
   /** Snooze a row until a moment, from its menu (approval "inbox-snooze"). Absent (an older Inbox keeps no snoozes): no Snooze. */
@@ -912,11 +909,7 @@ export function InboxList(props: InboxListProps) {
   // Shift+F10 opens a row's menu (the context-menu key too), named on each row for assistive technology.
   const rowKeys = onRowAction ? shortcutAria({ scope: inboxListShortcuts, action: 'rowMenu' }) : undefined;
   // A group band's menu (markAllRead.ts `bandMenuOf`). Not while picking: the band's box is the picks' then.
-  const bands = props.bulk && !pick.on ? bandMenuOf(sections, props.bulk, () => bandTip.menuOpened()) : undefined;
-  // The bands drawn that have a menu now, for the Group tip: none while picking, none while a thread covers the list.
-  const menuBands =
-    bands && props.covered !== true ? (listBands ?? visible).filter((section) => bands.actionsOf(section.id).length > 0).map((section) => section.id) : [];
-  const bandTip = useBandTip(props.bandTip, props.phone === true, menuBands, (id) => bandOnScreen(bodyRef.current, id));
+  const bands = props.bulk && !pick.on ? bandMenuOf(sections, props.bulk) : undefined;
   // The row callbacks keep one identity for the list's life (they call the latest props), so a row whose
   // data did not change is not rendered again when the list is (ListRow is memoized on its row's content).
   const latest = useRef(props);
@@ -1174,10 +1167,6 @@ export function InboxList(props: InboxListProps) {
                   open={open}
                   menu={menuRow === bandMenuId(section.id)}
                   keys={bands && bands.actionsOf(section.id).length > 0 ? rowKeys : undefined}
-                  tip={bandTip.shown?.band === section.id ? bandTip.shown.words : null}
-                  tipEnd={props.phone === true}
-                  onPointed={() => bandTip.pointed(section.id)}
-                  onLeft={() => bandTip.left(section.id)}
                   onToggle={(band) => {
                     // Focus in a row of the group that closes goes to its header, not to the page.
                     const active = document.activeElement;
