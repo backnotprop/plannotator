@@ -41,9 +41,9 @@ function stubFetch() {
   }) as typeof fetch;
 }
 
-function Harness({ on, onClose, draftTo }: { on: boolean; onClose: () => void; draftTo?: { host: string } }) {
+function Harness({ on, onClose, draftTo, preselect }: { on: boolean; onClose: () => void; draftTo?: { host: string }; preselect?: boolean }) {
   store.useAssistantSwitchFromSettings({ experimental: on ? ({ assistant: { on: true, env: null } } as never) : ({} as never) });
-  const picked = store.useAssistantTo(draftTo);
+  const picked = store.useAssistantTo(draftTo, preselect);
   return (
     <div className="pn-inbox">
       <AssistantSettings />
@@ -246,4 +246,14 @@ test.skipIf(!hasDom)('the moving mark pauses while it is off screen, and moves a
   } finally {
     globalThis.IntersectionObserver = realIO;
   }
+});
+
+test.skipIf(!hasDom)('a plain New message preselects Inbox assistant when the switch is on and an agent is configured', async () => {
+  stubFetch();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Harness on={true} onClose={() => {}} preselect />));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  expect(host.querySelector('[data-to="assistant"]')).not.toBeNull();
 });

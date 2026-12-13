@@ -67,14 +67,15 @@ export async function assistantSend(input: { body: string; uploads: string[]; id
 /** A draft saved with "Inbox assistant" in To keeps it so (`to.host`), and opens with it picked again. */
 export const ASSISTANT_DRAFT_TO: InboxDraftTo = { host: INBOX_ASSISTANT_WAITING_HOST, session: 'assistant', project_root: null, project_name: null, started_at: null };
 
-/** New message: whether To names the assistant (a draft saved to it opens with it); the pick ends with the dialog. */
-export function useAssistantTo(draftTo?: { host: string } | null): boolean {
+/** New message: whether To names the assistant (a draft saved to it opens with it, and a plain New message preselects it while ready); the pick ends with the dialog. */
+export function useAssistantTo(draftTo?: { host: string } | null, preselect = false): boolean {
   const on = useAssistantPicked();
+  const ready = useAssistantReady();
   const fromDraft = draftTo?.host === INBOX_ASSISTANT_WAITING_HOST;
   useEffect(() => {
-    if (fromDraft) pickAssistant(true);
-    return () => pickAssistant(false);
-  }, [fromDraft]);
+    if (fromDraft || (preselect && ready)) pickAssistant(true);
+  }, [fromDraft, preselect, ready]);
+  useEffect(() => () => pickAssistant(false), []);
   return on;
 }
 
