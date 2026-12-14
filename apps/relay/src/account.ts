@@ -11,6 +11,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { SIGN_IN_ID } from "./accounts/pass";
+import { indexTie } from "./accounts/tie";
 import type { Env } from "./mailbox";
 
 const MAILBOX_ID = /^mbx_[A-Za-z0-9_-]{22}$/;
@@ -29,9 +30,10 @@ export class Account extends DurableObject<Env> {
     return sql;
   }
 
-  async tie(mailbox: string, sid: string): Promise<void> {
+  /** False, and nothing written, when the account already lists ACCOUNT_TIES_MAX other mailboxes (src/accounts/tie.ts). */
+  async tie(mailbox: string, sid: string): Promise<boolean> {
     if (!MAILBOX_ID.test(mailbox) || !SIGN_IN_ID.test(sid)) throw new Error("not a mailbox or sign-in id");
-    this.table().exec("INSERT INTO ties (mailbox, sid, tied_at) VALUES (?, ?, ?) ON CONFLICT (mailbox) DO UPDATE SET sid = excluded.sid, tied_at = excluded.tied_at", mailbox, sid, Date.now());
+    return indexTie(this.ctx.storage.sql, mailbox, sid, Date.now());
   }
 
   async untie(mailbox: string): Promise<void> {

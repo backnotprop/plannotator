@@ -28,7 +28,7 @@ export interface PassDeps {
 export const passDeps = (env: { ACCOUNT_ORIGIN?: string }): PassDeps => ({ origin: accountOrigin(env.ACCOUNT_ORIGIN), keys: keysFor, now: Date.now });
 
 export interface TieRefusal {
-  status: 401 | 404 | 409 | 503;
+  status: 401 | 404 | 409 | 429 | 503;
   code: string;
 }
 
@@ -80,21 +80,51 @@ export function writeTie(sql: SqlLike, person: Person | null): void {
   sql.exec("UPDATE mailbox SET account_sub = ?, account_sid = ?", person?.sub ?? null, person?.sid ?? null);
 }
 
-/** The Account objects, by account: the index of each account's mailboxes. */
+/** At most this many mailboxes tied to one account; one more is `429 too_many_mailboxes` (an untie makes room). */
+export const ACCOUNT_TIES_MAX = 50;
+export const TOO_MANY: TieRefusal = { status: 429, code: "too_many_mailboxes" };
+
+/** The Account object's index (src/account.ts): `mailbox` listed under `sid`; false, and nothing written, when the account already lists ACCOUNT_TIES_MAX others. */
+export function indexTie(sql: SqlLike, mailbox: string, sid: string, now: number): boolean {
+  sql.exec("CREATE TABLE IF NOT EXISTS ties (mailbox TEXT PRIMARY KEY, sid TEXT NOT NULL, tied_at INTEGER NOT NULL)");
+  const listed = sql.exec("SELECT 1 FROM ties WHERE mailbox = ?", mailbox).toArray().length > 0;
+  if (!listed && Number(sql.exec("SELECT COUNT(*) AS n FROM ties").toArray()[0]?.n) >= ACCOUNT_TIES_MAX) return false;
+  sql.exec("INSERT INTO ties (mailbox, sid, tied_at) VALUES (?, ?, ?) ON CONFLICT (mailbox) DO UPDATE SET sid = excluded.sid, tied_at = excluded.tied_at", mailbox, sid, now);
+  return true;
+}
+
+/** The Account objects, by account: the index of each account's mailboxes. `tie` is false when the account is full. */
 export interface TieIndex {
-  tie(sub: string, mailbox: string, sid: string): Promise<void>;
+  tie(sub: string, mailbox: string, sid: string): Promise<boolean>;
   untie(sub: string, mailbox: string): Promise<void>;
+}
+
+/**
+ * Runs what it is given one at a time, in the order given. A mailbox's claims
+ * and unties go through one: a Durable Object takes other requests while one
+ * awaits the Account object, and an untie landing inside a claim would leave
+ * the mailbox tied but out of its index.
+ */
+export function oneAtATime(): <T>(run: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (run) => {
+    const next = last.then(run, run);
+    last = next.catch(() => {});
+    return next;
+  };
 }
 
 const CONFLICT: TieRefusal = { status: 409, code: "account_conflict" };
 
 /**
  * `POST .../claim` in the mailbox: an untied mailbox, or one tied to the same
- * account (a new sign-in on this computer), is tied to this pass's sign-in;
- * one tied to another account is `409 account_conflict` and stays as it is.
- * The index first: when it cannot be written, nothing is tied
- * (`503 try_again`). Another claim may land while the index is written, so
- * the mailbox is read again before the tie is written.
+ * account (a new sign-in on this computer, or the same one again), is tied to
+ * this pass's sign-in; one tied to another account is `409 account_conflict`
+ * and stays as it is. The index first, every time (so a claim repairs a
+ * missing entry): when it cannot be written, nothing is tied
+ * (`503 try_again`), and when the account is full, `429 too_many_mailboxes`.
+ * Another claim may land while the index is written, so the mailbox is read
+ * again before the tie is written.
  */
 export async function claimMailbox(sql: SqlLike, person: Person, mailbox: string, index: TieIndex): Promise<TieRefusal | null> {
   const before = mailboxTie(sql);
@@ -102,9 +132,11 @@ export async function claimMailbox(sql: SqlLike, person: Person, mailbox: string
     console.log(`relay: claim ${mailbox} 409`);
     return CONFLICT;
   }
-  if (before?.sid === person.sid) return null;
   try {
-    await index.tie(person.sub, mailbox, person.sid);
+    if (!(await index.tie(person.sub, mailbox, person.sid))) {
+      console.log(`relay: claim ${mailbox} 429 full`);
+      return TOO_MANY;
+    }
   } catch {
     console.log(`relay: claim ${mailbox} 503 index`);
     return { status: 503, code: "try_again" };

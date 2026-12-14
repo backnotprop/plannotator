@@ -28,9 +28,17 @@ A paired cloud agent (contract section 13, "Through the relay") is a device regi
 
 ## Accounts
 
-A signed-in Inbox ties its mailbox to the person's Plannotator account with a relay pass, a 15-minute EdDSA JWT from the account service's `POST /v1/relay-token`, sent in `X-Plannotator-Account` (contract section 4, "Accounts"; `src/accounts/`). The relay trusts one account service per Worker, `ACCOUNT_ORIGIN` in `wrangler.toml`: the pass's `iss` must be exactly that origin, its `aud` exactly `plannotator-relay`, its `sub` a `usr_` id, and its signature a key from `<ACCOUNT_ORIGIN>/api/auth/jwks`. The keys are read over https only, within 5 s and 64 KiB, following no redirect; read again for an unknown `kid` at most once a minute, and never used once an hour old.
+A signed-in Inbox ties its mailbox to the person's Plannotator account with a relay pass, a 15-minute EdDSA JWT from the account service's `POST /v1/relay-token`, sent in `X-Plannotator-Account` (contract section 4, "Accounts"; `src/accounts/`). The relay trusts one account service per Worker, `ACCOUNT_ORIGIN` in `wrangler.toml`: the pass's `iss` must be exactly that origin, its `aud` exactly `plannotator-relay`, its `typ` absent or `JWT` (never `at+jwt`), no `scope` or `azp`, its `sub` a `usr_` id, and its signature a key from `<ACCOUNT_ORIGIN>/api/auth/jwks`. The keys are read over https only, within 5 s and 64 KiB, following no redirect; read again for an unknown `kid` at most once a minute, and never used once an hour old. A key set with no usable key leaves the held keys in place.
 
-- `POST /v1/mailboxes` with a pass makes the mailbox tied; `POST /v1/mailboxes/:mbx/claim` (mailbox bearer and a pass) ties an existing one, `409 account_conflict` when it is tied to another account; `DELETE /v1/mailboxes/:mbx/claim` (mailbox bearer) unties it.
+The Inbox sends its pass only to the relay of the account service it signed in at (`relayTakesPass` in `packages/server/inbox-relay.ts`: `https://app.plannotator.ai` to this relay, the staging service to the staging relay, loopback to loopback). A mailbox at any other relay stays untied.
+
+| Route | Auth | Answers |
+| --- | --- | --- |
+| `POST /v1/mailboxes` | optional pass | `201`, tied to the pass's account; `401 pass_invalid`, `503 accounts_unavailable` or `503 try_again`, `429 too_many_mailboxes`: no mailbox (the Inbox then makes it untied) |
+| `POST /v1/mailboxes/:mbx/claim` | mailbox bearer, checked before the pass is read; then a pass | `204` tied (also the same account again, which rewrites its index entry); `409 account_conflict` tied to another account; `429 too_many_mailboxes`; `401 unauthorized`, `404 mailbox_not_found`, `401 pass_required`, `401 pass_invalid`, `503` |
+| `DELETE /v1/mailboxes/:mbx/claim` | mailbox bearer | `204` untied (also when it was not tied); the Inbox sends it when it signs out |
+
+- One account holds at most 50 tied mailboxes (`ACCOUNT_TIES_MAX` in `src/accounts/tie.ts`); one more answers `429 too_many_mailboxes` until one is untied. Claims and unties of one mailbox run one at a time, in arrival order.
 - A request without the header works exactly as before; no other route reads it. A mailbox, a phone and a cloud agent need no account.
 - The tie is written in the mailbox's row (the truth) and in the account's `Account` object (`src/account.ts`), the index of its mailboxes; the index is written first and cleared last, so a reader of the index confirms with the mailbox.
 
@@ -65,7 +73,7 @@ wrangler deploy
 
 `wrangler deploy` also applies the Durable Object migrations in `wrangler.toml` (`v1` the mailboxes, `v2` the `CreateBrake` counts, `v3` the `Account` index).
 
-The staging copy, `plannotator-relay-staging` at its workers.dev address, trusts only the staging account service and shares no storage, route or secret with the relay above: `wrangler deploy --env staging` from this folder. An Inbox signed in to the staging account service needs `PLANNOTATOR_RELAY_URL` pointed at it: the production relay refuses a staging pass (`401 pass_invalid`). To check the brake after a deploy, send 21 or more creates with an invalid body (`-d '{}'`), one `curl` per request so each opens its own connection: the first 20 answer `400`, the rest `429` until the minute ends.
+The staging copy, `plannotator-relay-staging` at its workers.dev address, trusts only the staging account service and shares no storage, route or secret with the relay above: `wrangler deploy --env staging` from this folder. An Inbox signed in to the staging account service needs `PLANNOTATOR_RELAY_URL` pointed at it, exactly `https://plannotator-relay-staging.plannotator.workers.dev` (the address the Inbox sends a staging pass to; if the Worker lands elsewhere, change `PASS_RELAYS` in `packages/server/inbox-relay.ts`). To check the brake after a deploy, send 21 or more creates with an invalid body (`-d '{}'`), one `curl` per request so each opens its own connection: the first 20 answer `400`, the rest `429` until the minute ends.
 
 After a deploy, `./live-check.sh` (not part of CI) checks the live relay: its plain answers, https only, a wrong token gets 401 or 404, and the creation brake answers 429; it makes no mailbox and leaves no data. Run it at most once a minute: it spends that minute's creations from your address.
 

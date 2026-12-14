@@ -43,6 +43,8 @@ export const ACCOUNT_META_FILE = join("inbox", "account.json");
 export const RELAY_PASS_MARGIN_MS = 60_000;
 const RELAY_PASS_LIFE_MS = 15 * 60_000;
 const REQUEST_MS = 15_000;
+/** A sign-out's untie at the relay waits at most this long. */
+const RELAY_UNTIE_MS = 5_000;
 
 /** The one line said when the sign-in service cannot be reached (the commands and the Settings row). */
 export const ACCOUNT_UNREACHABLE = "Couldn't reach the sign-in service.";
@@ -217,21 +219,30 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
 
   /**
    * relay.json's `account` (inbox-relay.ts, the account the mailbox was tied to) goes with the key, even when a
-   * sign-out did not reach the service, so a later sign-in, as anyone, starts clean. An Inbox running in another
-   * process sees the sign-out and drops its copy too.
+   * sign-out did not reach the service, so a later sign-in, as anyone, starts clean. The relay is told too, best
+   * effort (`DELETE <relay>/v1/mailboxes/<id>/claim` with the mailbox's own secret), so a later sign-in as another
+   * account is not refused there. An Inbox running in another process sees the sign-out and drops its copy too.
    */
-  const untieRelay = () => {
+  const untieRelay = async (): Promise<void> => {
     const path = join(metaDir, "relay.json");
+    let rest: Record<string, unknown>;
     try {
       const value = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
       if (!value || typeof value !== "object" || !("account" in value)) return;
-      const { account: _tie, ...rest } = value;
+      const { account: _tie, ...kept } = value;
+      rest = kept;
       const temp = `${path}.${process.pid}.tmp`;
       writeFileSync(temp, `${JSON.stringify(rest, null, 2)}\n`, { mode: 0o600 });
       renameSync(temp, path);
     } catch {
       // No mailbox yet.
+      return;
     }
+    const { url, mailbox_id: id, secret } = rest;
+    if (typeof url !== "string" || typeof id !== "string" || typeof secret !== "string") return;
+    await doFetch(`${url}/v1/mailboxes/${id}/claim`, { method: "DELETE", headers: { Authorization: `Bearer ${secret}` }, redirect: "manual", signal: AbortSignal.timeout(RELAY_UNTIE_MS) })
+      .then((answer) => answer.body?.cancel())
+      .catch(() => {});
   };
 
   /** Removed, expired, or signed out: the key, the metadata and the relay tie go, and nothing else changes. */
@@ -239,7 +250,7 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
     const had = meta() !== null;
     rmSync(metaPath, { force: true });
     await vault.remove(ACCOUNT_VAULT_ACCOUNT).catch(() => {});
-    untieRelay();
+    await untieRelay();
     lastMe = null;
     pass = null;
     passHeldUntil = 0;

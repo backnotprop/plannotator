@@ -86,8 +86,9 @@ function ed25519Public(jwk: Record<string, unknown>): Uint8Array | null {
 
 /**
  * The usable keys of a JWKS document by `kid`; null when it is not a JWKS at
- * all (the held keys then stay). Past JWKS_MAX_KEYS entries only the first are
- * read, and the set still replaces the held one: a key the service withdrew
+ * all. Either, or a set with no usable key, leaves the held keys as they are
+ * (KeySet). Past JWKS_MAX_KEYS entries only the first are read, and a set
+ * with a usable key still replaces the held one: a key the service withdrew
  * is never kept because the document grew.
  */
 export async function usableKeys(doc: unknown): Promise<Map<string, CryptoKey> | null> {
@@ -197,7 +198,8 @@ export class KeySet implements Keys {
     if (!(fresh && this.keys.has(kid)) && this.mayRead(now)) {
       this.triedAt = now;
       const read = await readJwks(this.url, this.fetcher);
-      if (read) {
+      // A set with no usable key is a failed read: the held keys stay (and age out within the hour).
+      if (read && read.size > 0) {
         this.keys = read;
         this.readAt = this.clock();
         readForThis = true;

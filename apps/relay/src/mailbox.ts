@@ -30,7 +30,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Account } from "./account";
 import type { Person } from "./accounts/pass";
-import { accountTag, claimMailbox, tieSchema, untieMailbox, writeTie, type TieIndex, type TieRefusal } from "./accounts/tie";
+import { accountTag, claimMailbox, oneAtATime, tieSchema, TOO_MANY, untieMailbox, writeTie, type TieIndex, type TieRefusal } from "./accounts/tie";
 import type { CreateBrake } from "./create-brake";
 import { apnsBody, sendPush, type ApnsEnvironment } from "./apns";
 import { FcmAuthError, parseServiceAccount, sendFcm } from "./fcm";
@@ -381,7 +381,7 @@ export class Mailbox extends DurableObject<Env> {
     // With a pass: listed in the account's index first, so a mailbox is never tied without being listed.
     if (tie) {
       try {
-        await this.ties().tie(tie.person.sub, tie.mailbox, tie.person.sid);
+        if (!(await this.ties().tie(tie.person.sub, tie.mailbox, tie.person.sid))) return TOO_MANY;
       } catch {
         return { status: 503, code: "try_again" };
       }
@@ -400,8 +400,11 @@ export class Mailbox extends DurableObject<Env> {
     return { tie: (sub, mailbox, sid) => of(sub).tie(mailbox, sid), untie: (sub, mailbox) => of(sub).untie(mailbox) };
   }
 
-  /** The Inbox's own secret, checked against the mailbox's hash: a refusal, or null. */
-  private async owner(secret: string): Promise<TieRefusal | null> {
+  /** Claims and unties of this mailbox, one at a time in arrival order (src/accounts/tie.ts `oneAtATime`). */
+  private readonly tieTurn = oneAtATime();
+
+  /** The Inbox's own secret, checked against the mailbox's hash: a refusal, or null. Also an RPC: the Worker asks it before it reads a pass. */
+  async owner(secret: string): Promise<TieRefusal | null> {
     const hash = this.secretHash();
     if (!hash) return { status: 404, code: "mailbox_not_found" };
     return (await sha256Hex(secret)) === hash ? null : { status: 401, code: "unauthorized" };
@@ -409,15 +412,17 @@ export class Mailbox extends DurableObject<Env> {
 
   /** `POST /v1/mailboxes/:mbx/claim`: an RPC, the mailbox secret and a verified pass (src/accounts/tie.ts). */
   async claim(secret: string, person: Person, mailbox: string): Promise<TieRefusal | null> {
-    return (await this.owner(secret)) ?? claimMailbox(this.sql, person, mailbox, this.ties());
+    return this.tieTurn(async () => (await this.owner(secret)) ?? claimMailbox(this.sql, person, mailbox, this.ties()));
   }
 
   /** `DELETE /v1/mailboxes/:mbx/claim`: an RPC, the mailbox secret alone. Untied already: nothing to do. */
   async untie(secret: string, mailbox: string): Promise<TieRefusal | null> {
-    const refused = await this.owner(secret);
-    if (refused) return refused;
-    await untieMailbox(this.sql, mailbox, this.ties());
-    return null;
+    return this.tieTurn(async () => {
+      const refused = await this.owner(secret);
+      if (refused) return refused;
+      await untieMailbox(this.sql, mailbox, this.ties());
+      return null;
+    });
   }
 
   /** `PUT .../devices/:dev` (7.27): the same hash again changes nothing; another hash starts the device over. */

@@ -55,7 +55,7 @@ import { createInboxAgentRelayApplied } from "./inbox-agent-relay-applied";
 import { AGENT_PLATFORM, type InboxPairRefusal } from "./inbox-devices";
 import { INBOX_PUSH_KINDS_FOR_NEW_APPS, inboxPushCollapseId, type InboxPushKind } from "@plannotator/core/inbox-push";
 import { inboxPushSummary, sizedPushEnvelope } from "./inbox-relay-push";
-import { jwtClaims } from "./plannotator-account";
+import { jwtClaims, PLANNOTATOR_ACCOUNT_ORIGIN } from "./plannotator-account";
 
 /** The header a person's relay pass travels in (relay and sign-in contract, "Tying mailboxes and phones to an account"). */
 export const RELAY_ACCOUNT_HEADER = "X-Plannotator-Account";
@@ -183,6 +183,34 @@ export function relayUrl(env: NodeJS.ProcessEnv = process.env): string {
   return (env.PLANNOTATOR_RELAY_URL?.trim() || DEFAULT_RELAY_URL).replace(/\/+$/, "");
 }
 
+/**
+ * The relay each account service's passes are for: production, and the staging pair (apps/relay/wrangler.toml
+ * `[env.staging]`: the Worker plannotator-relay-staging on the account's workers.dev, trusting the staging service).
+ */
+const PASS_RELAYS: Record<string, string> = {
+  [PLANNOTATOR_ACCOUNT_ORIGIN]: DEFAULT_RELAY_URL,
+  "https://plannotator-edge.plannotator.workers.dev": "https://plannotator-relay-staging.plannotator.workers.dev",
+};
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/**
+ * Whether this computer's relay pass may go to `relay`: only the relay of the account origin it signed in at (both
+ * on this computer for a test or proof). A pass is a bearer of the account for 15 minutes, so any other relay (a
+ * custom PLANNOTATOR_RELAY_URL, or a relay.json naming another host) gets none, and its mailbox stays untied.
+ */
+export function relayTakesPass(accountOrigin: string | null | undefined, relay: string): boolean {
+  let account: URL;
+  let target: URL;
+  try {
+    account = new URL(accountOrigin ?? "");
+    target = new URL(relay);
+  } catch {
+    return false;
+  }
+  if (LOOPBACK.has(account.hostname) && LOOPBACK.has(target.hostname)) return true;
+  return account.origin === accountOrigin && PASS_RELAYS[account.origin] === target.origin;
+}
+
 export function readRelayFile(dataDir: string): InboxRelayFile | null {
   try {
     const value = JSON.parse(readFileSync(join(inboxDir(dataDir), INBOX_RELAY_FILE), "utf8")) as InboxRelayFile;
@@ -296,7 +324,7 @@ export interface InboxRelayContext {
    * This computer's sign-in (plannotator-account.ts). Signed in, its relay pass ties the mailbox (made with it, or
    * claimed once) and goes with each device registered while the mailbox is tied. Absent or signed out: as before.
    */
-  account?: { signedIn: () => boolean; relayToken: () => Promise<string | null>; meta: () => { computer_id: string } | null };
+  account?: { signedIn: () => boolean; relayToken: () => Promise<string | null>; meta: () => { computer_id: string; origin: string } | null };
   /** A device the relay dropped for good (`hello.removed`, `409 device_removed`): deleted here with its pairing and keys. Default: the store's revoke. */
   dropDevice?: (deviceId: string) => void;
 }
@@ -362,12 +390,15 @@ export function createInboxRelay(context: InboxRelayContext) {
   /** The sign-in a claim was last tried for in this run: one try per sign-in per run, whatever it answered. */
   let claimTried: string | null = null;
   let claiming: Promise<void> | null = null;
+  /** An untie sent at the relay and not yet answered: a claim waits for it, so the two never cross. */
+  let untying: Promise<unknown> = Promise.resolve();
   /**
-   * This computer's relay pass, or null (signed out, or the sign-in service not reached: the call goes without it).
+   * This computer's relay pass for the relay at `url`, or null (signed out, a relay that is not its account's own
+   * (`relayTakesPass`), or the sign-in service not reached: the call goes without it).
    * `by`: a phone is pairing, so the pass is waited for only until then (null after; the request carries on).
    */
-  const ownPass = async (by?: number): Promise<string | null> => {
-    if (!context.account?.signedIn()) return null;
+  const ownPass = async (url: string | undefined, by?: number): Promise<string | null> => {
+    if (!context.account?.signedIn() || !url || !relayTakesPass(context.account.meta()?.origin, url)) return null;
     const asked = context.account.relayToken().catch(() => null);
     return by === undefined ? asked : until(asked, by);
   };
@@ -381,11 +412,20 @@ export function createInboxRelay(context: InboxRelayContext) {
     mailbox = tie ? { ...rest, account: tie } : rest;
     writeRelayFile(context.dataDir, mailbox);
   };
-  /** Signed out in another process (`plannotator logout`): this copy of the tie goes too. Never signed in: nothing to do. */
+  /** `DELETE /v1/mailboxes/<id>/claim` with the mailbox's own secret, best effort: the relay unties it too. */
+  const untieAtRelay = (): Promise<unknown> => {
+    if (!mailbox) return Promise.resolve();
+    untying = call("DELETE", mailboxPath("/claim"), mailbox.secret)
+      .then((answer) => log(`untie ${answer.status}`))
+      .catch(() => log("untie failed"));
+    return untying;
+  };
+  /** Signed out in another process (`plannotator logout`): this copy of the tie goes too, and the relay is told. Never signed in: nothing to do. */
   const untieIfSignedOut = () => {
     if (mailbox?.account && context.account && !context.account.signedIn()) {
       saveTie(null);
       conflict = false;
+      void untieAtRelay();
     }
   };
   /** Delete a device the relay dropped for good: here too, with its pairing and keys, and never registered again. */
@@ -399,20 +439,31 @@ export function createInboxRelay(context: InboxRelayContext) {
 
   /**
    * `POST /v1/mailboxes/<id>/claim`, once per sign-in: ties a mailbox made before the person signed in, keeping its id.
-   * Safe to repeat at the relay; here it is tried once per sign-in per run, and remembered in relay.json once it took.
+   * Safe to repeat at the relay; here it is sent once per sign-in per run (a claim still waiting on its pass is not due
+   * again), and remembered in relay.json once it took.
    */
   const claimDue = (): string | null => {
     const sid = context.account?.signedIn() ? (context.account.meta()?.computer_id ?? null) : null;
-    return !mailbox || !sid || claimTried === sid || mailbox.account?.sid === sid ? null : sid;
+    return !mailbox || !sid || claiming || claimTried === sid || mailbox.account?.sid === sid ? null : sid;
   };
   const claim = async (): Promise<void> => {
     const sid = claimDue();
     if (!mailbox || !sid) return;
+    const pass = await ownPass(mailbox.url);
+    // No pass (signed out meanwhile, the sign-in service not reached): not tried, so the next chance tries again.
+    if (!pass || !mailbox) return;
     claimTried = sid;
-    const pass = await ownPass();
-    if (!pass) return;
-    const answer = await call("POST", mailboxPath("/claim"), mailbox.secret, undefined, mailbox.url, pass).catch(() => null);
+    await untying;
+    const post = () => call("POST", mailboxPath("/claim"), mailbox!.secret, undefined, mailbox!.url, pass).catch(() => null);
+    let answer = await post();
     log(`claim ${answer ? `${answer.status}${answer.ok ? "" : ` ${await relayCode(answer)}`}` : "failed"}`);
+    // Tied to another account at the relay while this computer records no tie: a sign-out the relay never heard. This
+    // computer holds the mailbox's secret, so it unties it there and claims once more.
+    if (answer?.status === 409 && !mailbox.account) {
+      await untieAtRelay();
+      answer = await post();
+      log(`claim again ${answer ? answer.status : "failed"}`);
+    }
     if (answer?.status === 204) {
       saveTie(tieOf(pass));
       accountRequired = false;
@@ -440,8 +491,16 @@ export function createInboxRelay(context: InboxRelayContext) {
       const secret = randomBytes(32).toString("base64url");
       try {
         // Signed in: the mailbox is made tied to the account. Without a pass: untied, as before (a claim ties it later).
-        const pass = await ownPass(by);
-        const answer = await call("POST", "/v1/mailboxes", null, { secret_sha256: sha256Hex(secret) }, url, pass);
+        let pass = await ownPass(url, by);
+        const make = () => call("POST", "/v1/mailboxes", null, { secret_sha256: sha256Hex(secret) }, url, pass);
+        let answer = await make();
+        // The pass refused, its keys unreadable, or the account full: made untied once more, never left without a mailbox.
+        const code = answer.ok ? "" : await relayCode(answer);
+        if (pass && ((answer.status === 401 && code === "pass_invalid") || answer.status === 503 || (answer.status === 429 && code === "too_many_mailboxes"))) {
+          log(`mailbox with the pass refused: ${answer.status} ${code}`);
+          pass = null;
+          answer = await make();
+        }
         if (answer.status !== 201) {
           log(`mailbox not made: ${answer.status}`);
           reachable = false;
@@ -488,7 +547,7 @@ export function createInboxRelay(context: InboxRelayContext) {
     const body = agent
       ? { secret_sha256: sha256Hex(relaySecret), cursor, kind: "agent", signal_sha256: sha256Hex(await deriveRelaySignalToken(secret, device.id)) }
       : { secret_sha256: sha256Hex(relaySecret), cursor };
-    const pass = agent ? (mailbox.account ? await ownPass() : null) : (pairing?.accountToken ?? null);
+    const pass = agent ? (mailbox.account ? await ownPass(mailbox.url) : null) : (pairing?.accountToken ?? null);
     const answer = await call("PUT", mailboxPath(`/devices/${device.id}`), mailbox.secret, body, mailbox.url, pass).catch(() => null);
     if (!answer) {
       log(`register ${device.id} failed`);

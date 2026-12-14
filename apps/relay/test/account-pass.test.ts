@@ -7,9 +7,9 @@
  */
 import { beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { accountOrigin, JWKS_MAX_BYTES, JWKS_PATH, KeySet, type Fetcher } from "../src/accounts/keys";
+import { accountOrigin, JWKS_FRESH_MS, JWKS_MAX_BYTES, JWKS_PATH, KeySet, usableKeys, type Fetcher } from "../src/accounts/keys";
 import { verifyPass } from "../src/accounts/pass";
-import { claimMailbox, mailboxTie, tieSchema, untieMailbox, type SqlLike, type TieIndex } from "../src/accounts/tie";
+import { ACCOUNT_TIES_MAX, claimMailbox, indexTie, mailboxTie, oneAtATime, tieSchema, untieMailbox, writeTie, type SqlLike, type TieIndex } from "../src/accounts/tie";
 import { makeKey, passClaims, signToken, type TestKey } from "./stand-in-account";
 
 const ORIGIN = "https://app.plannotator.ai";
@@ -72,6 +72,32 @@ describe("which passes the relay takes", () => {
     expect(await reason(await signToken(key, { ...good, iat: later - 930, exp: later - 30 }))).toBe("taken");
   });
 
+  test("refused too: an access token (at+jwt) even for the relay's audience and life, scope or azp, crit, no kid, HS256, iat or nbf ahead, non-canonical base64url, no jti, too long", async () => {
+    const s = served(() => [key]);
+    const now = Math.floor(s.now());
+    const good = passClaims(ORIGIN, ADA.sub, ADA.sid, now);
+    const reason = async (token: string) => {
+      const verdict = await verifyPass(token, { origin: ORIGIN, keys: s.keys, now: s.now() });
+      return verdict.ok ? "taken" : `${verdict.status} ${verdict.reason}`;
+    };
+    expect(await reason(await signToken(key, good, { alg: "EdDSA", kid: "k1", typ: "JWT" }))).toBe("taken");
+    expect(await reason(await signToken(key, good, { alg: "EdDSA", kid: "k1", typ: "at+jwt" }))).toBe("401 typ");
+    expect(await reason(await signToken(key, { ...good, scope: "relay" }))).toBe("401 scope");
+    expect(await reason(await signToken(key, { ...good, azp: "client" }))).toBe("401 scope");
+    expect(await reason(await signToken(key, good, { alg: "EdDSA", kid: "k1", crit: ["exp"] }))).toBe("401 crit");
+    expect(await reason(await signToken(key, good, { alg: "EdDSA" }))).toBe("401 kid");
+    expect(await reason(await signToken(key, good, { alg: "HS256", kid: "k1" }))).toBe("401 alg");
+    expect(await reason(await signToken(key, { ...good, iat: now + 120, exp: now + 120 + 900 }))).toBe("401 not_yet");
+    expect(await reason(await signToken(key, { ...good, nbf: now + 120 }))).toBe("401 not_yet");
+    expect(await reason(await signToken(key, { ...good, jti: undefined }))).toBe("401 jti");
+    expect(await reason("e".repeat(4097))).toBe("401 too_long");
+    // The signature's last character with a trailing bit set: the same bytes, spelled another way.
+    const token = await signToken(key, good);
+    const last = token.at(-1)!;
+    const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    expect(await reason(token.slice(0, -1) + B64[B64.indexOf(last) + 1])).toBe("401 malformed");
+  });
+
   test("ACCOUNT_ORIGIN is taken only as an exact https origin (or loopback http, for the proof)", () => {
     expect(accountOrigin("https://app.plannotator.ai")).toBe("https://app.plannotator.ai");
     expect(accountOrigin("https://app.plannotator.ai/")).toBeNull();
@@ -106,6 +132,27 @@ describe("the account service's keys", () => {
     expect(await s.keys.key("k1")).toEqual({ missing: "unavailable" });
   });
 
+  test("unusable keys are skipped: a kid listed twice, a key with its private part, a non-Ed25519 key under the right kid", async () => {
+    const third = await makeKey("k3");
+    const kids = async (keys: unknown[]) => [...(await usableKeys({ keys }))!.keys()];
+    expect(await kids([key.jwk, { ...other.jwk, kid: "k1" }, third.jwk])).toEqual(["k3"]);
+    expect(await kids([{ ...key.jwk, d: key.jwk.x }, third.jwk])).toEqual(["k3"]);
+    expect(await kids([{ kty: "EC", crv: "P-256", kid: "k1", x: key.jwk.x, y: key.jwk.x }, { ...key.jwk, crv: "X25519" }, third.jwk])).toEqual(["k3"]);
+    expect(await kids([])).toEqual([]);
+  });
+
+  test("a key set with no usable key (empty, or only bad keys) never replaces the held keys", async () => {
+    let list: unknown[] = [key.jwk];
+    const s = served(() => [], () => Response.json({ keys: list }));
+    expect("key" in (await s.keys.key("k1"))).toBe(true);
+    for (const next of [[], [{ ...key.jwk, d: key.jwk.x }]]) {
+      list = next;
+      s.advance(JWKS_FRESH_MS);
+      expect("key" in (await s.keys.key("k1"))).toBe(true);
+    }
+    expect(s.asked.length).toBe(3);
+  });
+
   test("a redirect or a JWKS past 64 KiB is not read: no keys", async () => {
     const moved = served(() => [], () => new Response(null, { status: 302, headers: { Location: "https://elsewhere.example/jwks" } }));
     expect(await moved.keys.key("k1")).toEqual({ missing: "unavailable" });
@@ -129,15 +176,58 @@ describe("the tie in one mailbox", () => {
     tieSchema(sql);
     const index = new Map<string, Map<string, string>>();
     let failing = false;
+    let full = false;
+    /** How long the index takes to write a tie (the Account object is another Durable Object). */
+    let slowMs = 0;
     const ties: TieIndex = {
       tie: async (sub, mbx, sid) => {
+        if (slowMs) await Bun.sleep(slowMs);
         if (failing) throw new Error("down");
+        if (full) return false;
         index.set(sub, new Map([...(index.get(sub) ?? []), [mbx, sid]]));
+        return true;
       },
       untie: async (sub, mbx) => void index.get(sub)?.delete(mbx),
     };
-    return { sql, index, ties, fail: (on: boolean) => (failing = on) };
+    return { sql, index, ties, fail: (on: boolean) => (failing = on), full: (on: boolean) => (full = on), slow: (ms: number) => (slowMs = ms) };
   }
+
+  test("a claim by the same sign-in again writes the index again: a missing entry is repaired", async () => {
+    const box = mailbox();
+    writeTie(box.sql, ADA);
+    expect(await claimMailbox(box.sql, ADA, MBX, box.ties)).toBeNull();
+    expect(box.index.get(ADA.sub)?.get(MBX)).toBe(ADA.sid);
+  });
+
+  test("an untie arriving while a claim waits on the index runs after it: the mailbox is never left tied and out of its index", async () => {
+    const box = mailbox();
+    await claimMailbox(box.sql, ADA, MBX, box.ties);
+    box.slow(20);
+    const turn = oneAtATime();
+    const later = { sub: ADA.sub, sid: "5e8c1a3d-7b9f-4d2e-a6c4-8b0d2f4a6c35" };
+    await Promise.all([turn(() => claimMailbox(box.sql, later, MBX, box.ties)), turn(() => untieMailbox(box.sql, MBX, box.ties))]);
+    expect(mailboxTie(box.sql)).toBeNull();
+    expect(box.index.get(ADA.sub)?.has(MBX)).toBe(false);
+  });
+
+  test("an account holds at most ACCOUNT_TIES_MAX mailboxes: one more is 429 too_many_mailboxes and ties nothing; one already listed is tied again", async () => {
+    const db = new Database(":memory:");
+    const sql: SqlLike = {
+      exec: (query, ...bindings) => {
+        const rows = db.query(query).all(...(bindings as never[])) as Record<string, unknown>[];
+        return { toArray: () => rows };
+      },
+    };
+    const id =(n: number) => `mbx_${String(n).padStart(22, "0")}`;
+    for (let n = 0; n < ACCOUNT_TIES_MAX; n++) expect(indexTie(sql, id(n), ADA.sid, n)).toBe(true);
+    expect(indexTie(sql, id(ACCOUNT_TIES_MAX), ADA.sid, 99)).toBe(false);
+    expect(indexTie(sql, id(0), "another-sign-in", 100)).toBe(true);
+    expect(sql.exec("SELECT COUNT(*) AS n FROM ties").toArray()[0]!.n).toBe(ACCOUNT_TIES_MAX);
+    const box = mailbox();
+    box.full(true);
+    expect(await claimMailbox(box.sql, ADA, MBX, box.ties)).toEqual({ status: 429, code: "too_many_mailboxes" });
+    expect(mailboxTie(box.sql)).toBeNull();
+  });
 
   test("claim ties an untied mailbox; the same account again moves it to the new sign-in; another account is a 409 and changes nothing", async () => {
     const box = mailbox();

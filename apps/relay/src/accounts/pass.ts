@@ -7,12 +7,14 @@
  * `sid` (the computer), `jti`, `iat`, `exp` = `iat` + 900.
  *
  * Checked in this order, and refused at the first doubt:
- *   401: not a well-formed pass; `alg` other than exactly `EdDSA`; no `kid`;
- *        a `crit` header; a `kid` the JWKS does not hold; a bad signature;
- *        `iss` not exactly ACCOUNT_ORIGIN; `aud` not exactly the one string
- *        "plannotator-relay" (so a token minted for another audience, such as
- *        the account service's door token, whose `aud` is the relay's origin,
- *        is never a pass); `exp` passed or `iat` (or `nbf`) ahead, each with
+ *   401: not a well-formed pass; `alg` other than exactly `EdDSA`; a `typ`
+ *        other than absent or "JWT" (an `at+jwt` access token is never a
+ *        pass); no `kid`; a `crit` header; a `kid` the JWKS does not hold; a
+ *        bad signature; `iss` not exactly ACCOUNT_ORIGIN; `aud` not exactly
+ *        the one string "plannotator-relay" (so a token minted for another
+ *        audience, such as the account service's door token, whose `aud` is
+ *        the relay's origin, is never a pass); a `scope` or `azp` claim (an
+ *        access token's); `exp` passed or `iat` (or `nbf`) ahead, each with
  *        CLOCK_SKEW_SECONDS of clock difference; a life longer than 15
  *        minutes; `sub` not a `usr_` id; `sid` or `jti` missing.
  *   503: the JWKS could not be read and no key is held for the pass, or the
@@ -89,6 +91,8 @@ export async function verifyPass(token: string, at: Checking): Promise<({ ok: tr
   const header = headerBytes && jsonObject(headerBytes);
   if (!header) return refused("malformed");
   if (header.alg !== "EdDSA") return refused("alg");
+  // An access token (`at+jwt`, RFC 9068) or any other typed token is never a pass.
+  if (header.typ !== undefined && header.typ !== "JWT") return refused("typ");
   if ("crit" in header) return refused("crit");
   const kid = header.kid;
   if (typeof kid !== "string" || kid.length === 0 || kid.length > KID_MAX) return refused("kid");
@@ -110,6 +114,7 @@ export async function verifyPass(token: string, at: Checking): Promise<({ ok: tr
   if (!claims) return refused("malformed");
   if (typeof claims.iss !== "string" || !same(claims.iss, at.origin)) return refused("iss");
   if (typeof claims.aud !== "string" || !same(claims.aud, PASS_AUDIENCE)) return refused("aud");
+  if ("scope" in claims || "azp" in claims) return refused("scope");
   const { exp, iat, nbf } = claims;
   if (!isTime(exp) || !isTime(iat)) return refused("times");
   if (at.now >= exp + CLOCK_SKEW_SECONDS) return refused("expired");

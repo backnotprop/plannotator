@@ -7,7 +7,10 @@
  * header goes only on its mailbox's create and claim and on its cloud agents, never on a phone. Nothing leaves loopback.
  */
 import { afterEach, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { phonePass, relayAccountWorld, waitFor } from "../../tests/helpers/relay-account-world";
+import { relayTakesPass } from "./inbox-relay";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -130,16 +133,92 @@ test("a tied mailbox and no pass to give a cloud agent (signed out here, still t
   expect(w.client.accountRequired()).toBe(false);
 });
 
-test("signing out unties the mailbox here: the next registration goes without a header", async () => {
+test("signing out unties the mailbox here and at the relay (DELETE .../claim with the mailbox secret): the next registration goes without a header", async () => {
   const w = world();
   await w.signIn();
   await w.client.paired(w.phone(), phonePass("usr_charlie"));
   expect(w.relayFile().account).toBeDefined();
+  expect(w.relayState.tiedTo).toBe("usr_charlie");
   await w.account.signOut();
   w.client.accountChanged();
   expect(w.relayFile().account).toBeUndefined();
-  w.relayState.tiedTo = null;
+  const untie = w.seen.find((s) => s.method === "DELETE" && s.path === "/v1/mailboxes/mbx_test/claim");
+  expect(untie?.auth).toStartWith("Bearer ");
+  expect(untie?.pass).toBeNull();
+  expect(w.relayState.tiedTo).toBeNull();
   const agent = w.phone("agent");
   await w.client.paired(agent);
   expect(w.puts(agent.id)[0]!.pass).toBeNull();
+});
+
+test("signed out in another process: the Inbox's next connect unties at the relay too", async () => {
+  const w = world();
+  await w.signIn();
+  await w.client.paired(w.phone(), phonePass("usr_charlie"));
+  w.client.start();
+  await waitFor(w.socketOpen, "no socket");
+  // Another process forgot the sign-in (its own untie never reached the relay).
+  rmSync(join(w.dataDir, "inbox", "account.json"));
+  w.dropSocket();
+  await waitFor(() => w.relayState.tiedTo === null, "never untied at the relay");
+  expect(w.relayFile().account).toBeUndefined();
+});
+
+test("a claim answered 409 while this computer records no tie (a sign-out the relay never heard): untied there, then claimed once more", async () => {
+  const w = world();
+  await w.client.paired(w.phone());
+  w.relayState.tiedTo = "usr_bob";
+  const me = await w.signIn();
+  w.client.accountChanged();
+  await waitFor(() => w.relayFile().account !== undefined, "never claimed");
+  expect(w.relayFile().account).toEqual({ sub: "usr_charlie", sid: me.computer.id });
+  expect(w.seen.filter((s) => s.path === "/v1/mailboxes/mbx_test/claim").map((s) => s.method)).toEqual(["POST", "DELETE", "POST"]);
+  expect(w.client.accountConflict()).toBe(false);
+});
+
+test("a create whose pass is refused (401 pass_invalid) or whose keys are unreadable (503): made untied without the pass, then claimed", async () => {
+  for (const refusal of [() => Response.json({ code: "pass_invalid" }, { status: 401 }), () => Response.json({ code: "accounts_unavailable" }, { status: 503 })]) {
+    const w = world();
+    await w.signIn();
+    w.relayState.create = (pass) => (pass ? refusal() : null);
+    expect(await w.client.paired(w.phone(), phonePass("usr_charlie"))).toEqual({ url: expect.any(String), mailbox_id: "mbx_test" });
+    expect(w.seen.filter((s) => s.path === "/v1/mailboxes").map((s) => s.pass !== null)).toEqual([true, false]);
+    await waitFor(() => w.relayFile().account !== undefined, "never claimed");
+  }
+});
+
+test("a claim with no pass in hand (the sign-in service down) is tried again at the next chance, not given up for this sign-in", async () => {
+  const w = world();
+  await w.client.paired(w.phone());
+  await w.signIn();
+  w.service.mode.down = true;
+  w.client.accountChanged();
+  await Bun.sleep(100);
+  expect(w.claims()).toHaveLength(0);
+  w.service.mode.down = false;
+  w.client.accountChanged();
+  await waitFor(() => w.relayFile().account !== undefined, "never claimed once the service came back");
+});
+
+test("this computer's pass goes only to its account service's own relay: any other relay gets none", () => {
+  const cases: [string | null, string, boolean][] = [
+    ["https://app.plannotator.ai", "https://relay.plannotator.ai", true],
+    ["https://app.plannotator.ai", "https://relay.plannotator.ai/", true],
+    ["https://app.plannotator.ai", "https://relay.example.com", false],
+    ["https://app.plannotator.ai", "http://relay.plannotator.ai", false],
+    ["https://app.plannotator.ai", "https://relay.plannotator.ai.example.com", false],
+    ["https://app.plannotator.ai", "https://plannotator-relay-staging.plannotator.workers.dev", false],
+    ["https://app.plannotator.ai", "http://127.0.0.1:8787", false],
+    ["https://plannotator-edge.plannotator.workers.dev", "https://plannotator-relay-staging.plannotator.workers.dev", true],
+    ["https://plannotator-edge.plannotator.workers.dev", "https://relay.plannotator.ai", false],
+    ["https://accounts.example.com", "https://relay.plannotator.ai", false],
+    ["https://app.plannotator.ai/path", "https://relay.plannotator.ai", false],
+    // Both on this computer: a test or a proof.
+    ["http://127.0.0.1:4100", "http://127.0.0.1:8787", true],
+    ["http://localhost:4100", "http://[::1]:8787", true],
+    ["http://127.0.0.1:4100", "https://relay.plannotator.ai", false],
+    [null, "https://relay.plannotator.ai", false],
+    ["https://app.plannotator.ai", "not a url", false],
+  ];
+  for (const [origin, relay, takes] of cases) expect([origin, relay, relayTakesPass(origin, relay)]).toEqual([origin, relay, takes]);
 });

@@ -26,8 +26,9 @@
  *
  * Account ties (src/accounts/tie.ts), the Inbox's relay pass in `X-Plannotator-Account`:
  *   POST   /v1/mailboxes                optional pass: the mailbox is made tied to its account
- *   POST   /v1/mailboxes/:mbx/claim     Inbox bearer and a pass: tie an existing mailbox (204; 409 another account)
+ *   POST   /v1/mailboxes/:mbx/claim     Inbox bearer, then a pass: tie an existing mailbox (204; 409 another account)
  *   DELETE /v1/mailboxes/:mbx/claim     Inbox bearer: untie it (204, also when untied)
+ * An account holds at most ACCOUNT_TIES_MAX (50) mailboxes: one more is 429 too_many_mailboxes.
  * No other route reads the header.
  *
  * Owner-deployed (`wrangler deploy` from this folder, never from CI); lanes
@@ -103,7 +104,7 @@ function mailboxId(): string {
 }
 
 /**
- * `POST .../claim` (mailbox secret and a relay pass): ties the mailbox to the pass's account, `204`.
+ * `POST .../claim` (mailbox secret, checked first, and a relay pass): ties the mailbox to the pass's account, `204`.
  * `DELETE .../claim` (mailbox secret alone): unties it, `204`, also when it was not tied.
  */
 async function claimRoute(req: Request, env: Env, stub: DurableObjectStub<Mailbox>, mailbox: string): Promise<Response> {
@@ -114,6 +115,9 @@ async function claimRoute(req: Request, env: Env, stub: DurableObjectStub<Mailbo
   if (req.method === "DELETE") refused = await stub.untie(secret, mailbox);
   else {
     if (!req.headers.has(ACCOUNT_HEADER)) return refuse(401, "pass_required");
+    // The mailbox's own secret first: no pass is read, and no key fetched, for a caller who does not hold the mailbox.
+    const notOwner = await stub.owner(secret);
+    if (notOwner) return refuse(notOwner.status, notOwner.code);
     const presented = await presentedPass(req, passDeps(env));
     if ("refusal" in presented) return refuse(presented.refusal.status, presented.refusal.code);
     refused = await stub.claim(secret, presented.person!, mailbox);

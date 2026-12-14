@@ -7,8 +7,9 @@
  *
  * The stand-in relay, per the contract: a device PUT with a pass ties the device to that pass's `sub` and `sid`
  * (403 `wrong_account` when the mailbox is tied to another `sub`); without one, a device already registered keeps its
- * tie, and a first registration in a tied mailbox gets 401 `account_required`. `state.put` and `state.claim` override
- * the answer (a 503, a 403, a redirect).
+ * tie, and a first registration in a tied mailbox gets 401 `account_required`. A claim by another `sub` than the tie's
+ * is 409 `account_conflict`; `DELETE .../claim` unties. `state.put`, `state.claim` and `state.create` override the
+ * answer (a 503, a 403, a redirect).
  */
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -66,6 +67,8 @@ export function relayAccountWorld(cleanup: (() => void)[], options: { phones?: b
     helloRemoved: [] as string[],
     put: null as null | ((dev: string, pass: string | null) => Response | Promise<Response> | null),
     claim: null as null | (() => Response),
+    /** Answers a create (with the pass it carried) instead of the stand-in; null: made as usual. */
+    create: null as null | ((pass: string | null) => Response | null),
   };
   let inbox: ServerWebSocket<unknown> | null = null;
   const relay = Bun.serve({
@@ -77,13 +80,20 @@ export function relayAccountWorld(cleanup: (() => void)[], options: { phones?: b
       seen.push({ method: req.method, path, auth: req.headers.get("authorization"), pass });
       if (path.endsWith("/socket")) return server.upgrade(req) ? undefined : new Response(null, { status: 400 });
       if (req.method === "POST" && path === "/v1/mailboxes") {
+        const override = relayState.create?.(pass);
+        if (override) return override;
         relayState.tiedTo = claimsOf(pass).sub ?? null;
         return Response.json({ mailbox_id: "mbx_test" }, { status: 201 });
       }
       if (req.method === "POST" && path === "/v1/mailboxes/mbx_test/claim") {
         if (relayState.claim) return relayState.claim();
         if (!pass) return Response.json({ code: "unauthorized" }, { status: 401 });
+        if (relayState.tiedTo && claimsOf(pass).sub !== relayState.tiedTo) return Response.json({ code: "account_conflict" }, { status: 409 });
         relayState.tiedTo = claimsOf(pass).sub ?? null;
+        return new Response(null, { status: 204 });
+      }
+      if (req.method === "DELETE" && path === "/v1/mailboxes/mbx_test/claim") {
+        relayState.tiedTo = null;
         return new Response(null, { status: 204 });
       }
       if (req.method === "PUT") {

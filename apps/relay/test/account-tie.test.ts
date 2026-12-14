@@ -70,6 +70,14 @@ describe("a mailbox tied to an account, under wrangler dev", () => {
     service?.stop();
   });
 
+  // First: no pass seen yet, so the keys are read for this one, and a kid they lack is refused for good.
+  test("an unknown kid on the first pass the relay sees: the keys are read for it, 401 pass_invalid", async () => {
+    const unknown = await make(random(), await signToken(rogue, passClaims(service.origin, ADA.sub, ADA.sid), { alg: "EdDSA", kid: "k9" }));
+    expect(unknown.status).toBe(401);
+    expect(((await unknown.json()) as Json).code).toBe("pass_invalid");
+    expect(service.hits()).toBe(1);
+  });
+
   test("made with a pass: tied in the mailbox and listed in the account's index", async () => {
     const id = await made(random(), await pass(ADA));
     expect(tieOf(id)).toEqual(ADA);
@@ -88,12 +96,13 @@ describe("a mailbox tied to an account, under wrangler dev", () => {
     expect((await helloOf(relay.url, id, secret)).devices).toEqual([expect.objectContaining({ device_id: PHONE })]);
   });
 
-  test("a pass that fails any check makes no mailbox: wrong iss, wrong aud, a door-style token, expired, a bad signature, an unknown kid, alg none", async () => {
+  test("a pass that fails any check makes no mailbox: wrong iss, wrong aud, a door-style token, an at+jwt access token, expired, a bad signature, alg none", async () => {
     const now = Math.floor(Date.now() / 1000);
     const bad = [
       await pass(ADA, { iss: "https://app.plannotator.ai" }),
       await pass(ADA, { aud: "plannotator" }),
       await pass(ADA, { aud: "https://relay.plannotator.ai", scope: "inbox.door", sid: undefined }),
+      await signToken(key, passClaims(service.origin, ADA.sub, ADA.sid), { alg: "EdDSA", kid: "k1", typ: "at+jwt" }),
       await pass(ADA, { iat: now - 1000, exp: now - 100 }),
       await pass(ADA, {}, rogue),
       (await signToken(key, passClaims(service.origin, ADA.sub, ADA.sid), { alg: "none", kid: "k1" })).replace(/\.[^.]+$/, "."),
@@ -103,9 +112,19 @@ describe("a mailbox tied to an account, under wrangler dev", () => {
       expect(answer.status).toBe(401);
       expect(((await answer.json()) as Json).code).toBe("pass_invalid");
     }
-    // An unknown kid: 401 once the keys were read for it, 503 (try again) inside the minute after the last read.
-    const unknown = await make(random(), await signToken(rogue, passClaims(service.origin, ADA.sub, ADA.sid), { alg: "EdDSA", kid: "k9" }));
-    expect([401, 503]).toContain(unknown.status);
+  });
+
+  test("a claim checks the mailbox secret before the pass: no pass is read, and no key fetched, for a wrong secret or an unknown mailbox", async () => {
+    const id = await made(random());
+    const before = service.hits();
+    const unknownKid = await signToken(rogue, passClaims(service.origin, ADA.sub, ADA.sid), { alg: "EdDSA", kid: "k8" });
+    const wrong = await claim(id, random(), unknownKid);
+    expect(wrong.status).toBe(401);
+    expect(((await wrong.json()) as Json).code).toBe("unauthorized");
+    const missing = await claim("mbx_AAAAAAAAAAAAAAAAAAAAAA", random(), unknownKid);
+    expect(missing.status).toBe(404);
+    expect(((await missing.json()) as Json).code).toBe("mailbox_not_found");
+    expect(service.hits()).toBe(before);
   });
 
   test("claim ties a mailbox made before; the same account again is 204; another account is 409 and changes nothing; untie frees it", async () => {
@@ -143,5 +162,34 @@ describe("a mailbox tied to an account, under wrangler dev", () => {
     }
     for (const who of [ADA, BOB]) expect(log.includes(who.sub)).toBe(false);
     expect(log).toMatch(/relay: tie mbx_\S+ account [0-9a-f]{12}/);
+  });
+});
+
+describe("a relay with no account service configured, under wrangler dev", () => {
+  let relay: Relay;
+  let key: TestKey;
+  // Not an origin (never empty, which would fall back to wrangler.toml's production value): no key is ever fetched.
+  beforeAll(async () => {
+    key = await makeKey("k1");
+    relay = await startRelay("account-unset", { ACCOUNT_ORIGIN: "not-configured" });
+  });
+  afterAll(async () => {
+    await relay?.stop();
+  });
+
+  test("a pass answers 503 accounts_unavailable on create and claim; without one, a mailbox is made as before", async () => {
+    const token = await signToken(key, passClaims("https://app.plannotator.ai", ADA.sub, ADA.sid));
+    const secret = random();
+    const create = (pass?: string) =>
+      fetch(`${relay.url}/v1/mailboxes`, { method: "POST", headers: pass ? { "X-Plannotator-Account": pass } : {}, body: JSON.stringify({ secret_sha256: sha256(secret) }) });
+    const refused = await create(token);
+    expect(refused.status).toBe(503);
+    expect(((await refused.json()) as Json).code).toBe("accounts_unavailable");
+    const made = await create();
+    expect(made.status).toBe(201);
+    const id = ((await made.json()) as Json).mailbox_id as string;
+    const claim = await fetch(`${relay.url}/v1/mailboxes/${id}/claim`, { method: "POST", headers: { Authorization: `Bearer ${secret}`, "X-Plannotator-Account": token } });
+    expect(claim.status).toBe(503);
+    expect(((await claim.json()) as Json).code).toBe("accounts_unavailable");
   });
 });
