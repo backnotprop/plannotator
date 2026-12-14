@@ -513,7 +513,7 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     await until("stopped once it closed", () => !fake.alive(pid));
   }, 30_000);
 
-  test("a watcher file whose pid another program now has does not keep the idle server", async () => {
+  test("a watcher file whose pid another program now has, or Copy attach command's words read, does not keep the idle server", async () => {
     const { host, folder, fake, home } = bareHost("opencode2", { idleMs: 300 });
     cachedPlugin(home, "0.30.0", true, "1794443408253", true);
     const made = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
@@ -521,6 +521,8 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     const list = fake.starts()[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH!;
     // A Terminal closed long ago; its pid is now this test's own process.
     writeFileSync(`${list}.watch.${made.session}.${process.pid}`, String(process.pid));
+    // The window reads Copy attach command's words with every run state: no Terminal opens from that.
+    for (let i = 0; i < 50; i++) host.attach({ id: "l1", agent: "opencode", folder, session_ref: made.session } as unknown as InboxLaunchRecord);
     await host.stop(made.session);
     await until("the idle server stopped", () => !fake.alive(fake.starts()[0]!.pid));
   }, 30_000);

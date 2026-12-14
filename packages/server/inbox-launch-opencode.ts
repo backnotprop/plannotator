@@ -885,12 +885,15 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       writeRecords();
       for (const file of [record.watchFile, openCodeWatchSeenFile(record.watchFile), openCodeSecretFile(record.watchFile)]) rmSync(file, { force: true });
       watchersOf(server);
+      opening.delete(server);
+      seen.delete(server);
       threads?.onChange();
     });
   };
-  const watchCommand = (s: OpenCodeServer) => {
+  /** `opens`: Open in Terminal is opening one now (Copy attach command's words are only read). */
+  const watchCommand = (s: OpenCodeServer, opens = false) => {
     const server = s.shared!;
-    opening.set(server, [...(opening.get(server) ?? []), Date.now() + WATCHER_OPENING_MS]);
+    if (opens) opening.set(server, [...(opening.get(server) ?? []).filter((until) => until > Date.now()), Date.now() + WATCHER_OPENING_MS]);
     return openCodeWatchCommand(binName, s.folder, s.session!, server.url, openCodeSecretFile(server.watchFile!), openCodeWatcherPrefix(server.watchFile!, s.session!));
   };
   const makeCurrent = (server: OpenCodeServer) => {
@@ -1515,7 +1518,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       if (!session) return `cd ${shellQuote(launch.folder)} && ${binName}`;
       const watching = running(session);
       // On the shared server the Inbox goes on: Terminal watches beside it, nothing is handed over.
-      if (watching?.shared) return watchCommand(watching);
+      if (watching?.shared) return watchCommand(watching, true);
       const mark = spawning.get(session);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const s = running(session);
