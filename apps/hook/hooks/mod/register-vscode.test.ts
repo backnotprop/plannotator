@@ -21,7 +21,7 @@ import { removeStubbedHtml, stubHookDistHtml } from '../../../../tests/helpers/h
 import { NO_BROWSER } from '../../../../tests/helpers/no-browser'
 import { inboxRegistryPathOf, inboxSessionDirOf, INBOX_OWNER_WAIT_MS, INBOX_TICK_MS } from './inbox'
 import { BRIDGE_EVENT_PATH, BRIDGE_POLL_PATH } from './bridge'
-import { inboxAskBridgeBase, INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from './inbox-contract'
+import { inboxAskBridgeBase, INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_STEPS_EVENT, INBOX_STEPS_WANTED_FIELD } from './inbox-contract'
 import { MOD_HEAL_EVERY_MS } from './self-heal'
 
 type Hook = ($: unknown, e: unknown, next: (e: unknown) => unknown) => unknown
@@ -94,6 +94,8 @@ function engine(
     toolList?: 'missing' | 'hangs'
     /** An Inbox Ask AI question waiting on this session: the poll says `ask_waits`, and its bridge hands it out once. */
     ask?: { askId: string; text: string }
+    /** The Inbox started this session: every poll answer asks for its steps (the rolling lines). */
+    stepsWanted?: boolean
   } = {},
 ) {
   const shared = options.shared ?? machine()
@@ -203,7 +205,7 @@ function engine(
           const answer = (value: unknown) => ({ status: 200, ok: true, headers: {}, text: JSON.stringify(value) })
           if (path === INBOX_BRIDGE_POLL_PATH) {
             if (shared.pollDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, shared.pollDelayMs))
-            return answer({ commands: shared.replyWaiting && !world.delivered.includes(REPLY.id) ? [shared.reply] : [], ...(options.ask && !askHanded ? { ask_waits: true } : {}) })
+            return answer({ commands: shared.replyWaiting && !world.delivered.includes(REPLY.id) ? [shared.reply] : [], ...(options.ask && !askHanded ? { ask_waits: true } : {}), ...(options.stepsWanted ? { [INBOX_STEPS_WANTED_FIELD]: true } : {}) })
           }
           if (options.ask && path === `${inboxAskBridgeBase(sessionId)}${BRIDGE_POLL_PATH}`) {
             // A few real milliseconds, as the Inbox's poll waits: the client polls again at once.
@@ -1208,4 +1210,57 @@ describe("the plugin's classic plan hook, in the environment the mod leaves the 
     expect(run.stdout).toBe('')
     expect(run.stderr).toContain('http://')
   }, 30_000)
+})
+
+// The rolling lines (inbox-launch.md, "The rolling lines"): a session the Inbox started sends what its main loop does
+// through the real hooks; a subagent's steps and a session the Inbox did not start send nothing.
+describe('the rolling lines from a Claude Code session the Inbox started', () => {
+  const run = async (name: string, stepsWanted: boolean) => {
+    const shared = { ...machine(), replyWaiting: false }
+    const { hook, world } = await started(name, {}, { shared, stepsWanted }, TERMINAL_START)
+    await world.ticks(3)
+    const stream = (chunks: object[]) =>
+      async function* () {
+        yield* chunks
+      }
+    const drain = async (gen: unknown) => {
+      for await (const _chunk of gen as AsyncGenerator<unknown>) void _chunk
+    }
+    await hook('turn.start')(world.$, { turnId: 'turn-1', text: 'Fix the sync.' }, pass)
+    await drain(hook('turn.step')(world.$, { turnId: 'turn-1', index: 0 }, stream([
+      { kind: 'thinking', text: 'Run the tests first.' },
+      { kind: 'tool', index: 1, id: 'toolu_1', name: 'Bash' },
+      { kind: 'input', index: 1, json: '{"command":"bun test"}' },
+      { kind: 'stop', stopReason: 'tool_use' },
+    ])))
+    // A subagent's own request and call: not the session's steps.
+    await drain(hook('turn.step')(world.$, { turnId: 'sub-1', index: 0, agentId: 'agent-1' }, stream([{ kind: 'tool', index: 1, id: 'toolu_sub', name: 'Read' }])))
+    await hook('tool.call')(world.$, { tool: 'Read', tool_use_id: 'toolu_sub', agentId: 'agent-1', file_path: '/w/a.ts' }, async () => ({ result: {} }))
+    // As the engine answers an errored call: what the model read in `text`, the error text in `result`.
+    const answer = await hook('tool.call')(world.$, { tool: 'Bash', tool_use_id: 'toolu_1', command: 'bun test' }, async () => ({ result: 'Exit code 1\n3 pass\n1 fail', text: 'Exit code 1\n3 pass\n1 fail', isError: true }))
+    await hook('turn.complete')(world.$, { turnId: 'turn-1', answer: 'Done.' }, pass)
+    await world.ticks(1)
+    await settle()
+    const sent = world.fetches.filter((f) => f.path === INBOX_BRIDGE_EVENT_PATH && f.body?.type === INBOX_BRIDGE_STEPS_EVENT).flatMap((f) => f.body.events)
+    await hook('session.end')(world.$, { sessionId: SESSION }, pass)
+    return { sent, answer }
+  }
+
+  test('its turn, words, tool with its input and the tool’s end go to the Inbox, and the call’s result is untouched', async () => {
+    const { sent, answer } = await run('rolling-lines', true)
+    expect(answer).toEqual({ result: 'Exit code 1\n3 pass\n1 fail', text: 'Exit code 1\n3 pass\n1 fail', isError: true })
+    expect(sent).toEqual([
+      { kind: 'turn_start' },
+      { kind: 'words', as: 'thinking', text: 'Run the tests first.' },
+      { kind: 'tool', id: 'toolu_1', name: 'Bash' },
+      { kind: 'tool', id: 'toolu_1', name: 'Bash', input: { command: 'bun test' } },
+      { kind: 'tool_end', id: 'toolu_1', failed: true, detail: '1 fail' },
+      { kind: 'turn_end' },
+    ])
+  })
+
+  test('a session the Inbox did not start sends none', async () => {
+    const { sent } = await run('rolling-lines-off', false)
+    expect(sent).toEqual([])
+  })
 })

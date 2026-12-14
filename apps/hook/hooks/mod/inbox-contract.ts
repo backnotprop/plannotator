@@ -2214,6 +2214,26 @@ export function parseInboxAskWaits(text: string): boolean {
   }
 }
 
+/** On every poll answer to a Claude Code session the Inbox started: send `steps` events. Older peers never meet it. */
+export const INBOX_STEPS_WANTED_FIELD = 'steps_wanted'
+
+export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
+
+export type InboxBridgeStep =
+  | { kind: 'turn_start' }
+  | { kind: 'turn_end' }
+  | { kind: 'words'; as: 'thinking' | 'writing'; text: string }
+  | { kind: 'tool'; id: string; name: string; input?: unknown }
+  | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string }
+
+export function parseInboxStepsWanted(text: string): boolean {
+  try {
+    return (JSON.parse(text) as Record<string, unknown>)[INBOX_STEPS_WANTED_FIELD] === true
+  } catch {
+    return false
+  }
+}
+
 /**
  * The poll field (`true`) by which a Claude Code connection says it reloads
  * Plannotator by itself (`/reload-plugins`, owner approval "cc-auto-reload")
