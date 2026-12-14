@@ -77,6 +77,28 @@ function read(items: ToItem[]): string[] {
 }
 
 describe('browsing: one machine at a time', () => {
+  test('coordinator workers on either machine are searchable but absent from Running and its counts', () => {
+    const machines = [lumen(), atlas()];
+    for (const machine of machines) {
+      const worker = machine.groups[0]!.sessions[0]!;
+      worker.coordinator_started = true;
+      expect(liveCount(machine)).toBe(1);
+      const rows = browse(machines, machine.key).filter((item) => item.type === 'session');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.key).not.toBe(worker.session);
+      expect(typed(machines, worker.label!).filter(pickable).map((item) => item.key)).toEqual([worker.session]);
+    }
+  });
+
+  test('a machine with only workers still offers starts, and the Board still offers its sessions', () => {
+    const machine = lumen();
+    for (const s of machine.groups[0]!.sessions) s.coordinator_started = true;
+    expect(liveCount(machine)).toBe(0);
+    expect(browse([machine]).filter(pickable).map((item) => item.type)).toEqual(['start', 'start', 'start']);
+    const board = toItems({ machines: [{ ...machine, launch: null }], chosen: HERE, query: '', current: null, includeWorkers: true });
+    expect(board.filter(pickable)).toHaveLength(2);
+  });
+
   test('one machine: Running, then Start new with each agent in the default project; no machine names anywhere', () => {
     expect(read(browse([lumen()]))).toEqual(['[Running]', 'claude-code Colour tokens', 'codex Docs pass', '[Start new]', '+ Claude Code in lantern-web', '+ Codex in lantern-web', '+ Pi in lantern-web']);
     // The project the person is looking at is where a new agent starts.

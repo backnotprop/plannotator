@@ -15,8 +15,8 @@
  *    which every worker inherits, so a spec that passes the runner's PATH on
  *    finds a stub before any real agent CLI. When the run ends, any stub that
  *    was called fails the run: a spec reached for an agent CLI and would have
- *    run the real one without this folder. `cswap list --json` alone is let
- *    through, because every Inbox window makes it. A spec that builds its own PATH
+ *    run the real one without this folder. The usage reads every Inbox window
+ *    makes are let through (`WINDOW_READS`): the stub answers them too. A spec that builds its own PATH
  *    gets none of this: it gives its Inbox PLANNOTATOR_TEST_SANDBOX (no agent
  *    lookups at all), or fakes of its own and no system folder that holds
  *    agents (tests/agent-cli-stubs.test.ts checks).
@@ -86,7 +86,14 @@ export function agentCliCalls(dir: string): string[] {
   return readFileSync(file, 'utf8').split('\n').filter(Boolean);
 }
 
-/** Playwright globalSetup: stubs first on the runner's PATH; the returned teardown fails the run if any was called, but for a window's `cswap list --json`. */
+/**
+ * The usage reads every Inbox window makes when it opens (the Accounts row): claude-swap's list, and OpenCode 2's
+ * limits (`OPENCODE_USAGE_ARGS`, as `opencode2` or as an OpenCode 2 `opencode`). tests/agent-cli-stubs.test.ts keeps
+ * them equal to the server's.
+ */
+export const WINDOW_READS: readonly string[] = ['cswap list --json', ...['opencode2', 'opencode'].map((bin) => `${bin} api --standalone GET /api/experimental/usage/limits`)];
+
+/** Playwright globalSetup: stubs first on the runner's PATH; the returned teardown fails the run if any was called, but for a window's usage reads (`WINDOW_READS`). */
 export default async function guardAgentClis(): Promise<() => Promise<void>> {
   const existing = process.env[AGENT_CLI_STUBS_ENV];
   if (existing && (process.env.PATH ?? '').split(delimiter)[0] === existing) return async () => {};
@@ -94,8 +101,8 @@ export default async function guardAgentClis(): Promise<() => Promise<void>> {
   process.env.PATH = [dir, process.env.PATH ?? ''].filter(Boolean).join(delimiter);
   process.env[AGENT_CLI_STUBS_ENV] = dir;
   return async () => {
-    // Every Inbox window reads usage when it opens, and on the runner's PATH that read lands here and answers "not installed". The stub comes first, so no real one ran.
-    const calls = agentCliCalls(dir).filter((call) => call !== 'cswap list --json');
+    // Every Inbox window reads usage when it opens, and on the runner's PATH those reads land here and answer "not installed". The stub comes first, so no real one ran.
+    const calls = agentCliCalls(dir).filter((call) => !WINDOW_READS.includes(call));
     // Only the log goes: the stubs stay (in the OS temp dir), so an Inbox a crashed spec left running still finds a stub.
     rmSync(join(dir, LOG), { force: true });
     if (calls.length > 0) {
