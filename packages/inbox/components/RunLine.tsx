@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { inboxRunInRex, inboxRunInT3, type InboxRun } from '@plannotator/core/inbox-types';
 import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
 import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxRunSilenceWords, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
@@ -65,6 +65,7 @@ function AgentRunLine({
   ofMessage = true,
   onChanged,
   onChangeUrl,
+  lead,
 }: {
   run: InboxRun;
   canOpen: boolean;
@@ -75,6 +76,8 @@ function AgentRunLine({
   ofMessage?: boolean;
   onChanged: () => void;
   onChangeUrl?: (url: string) => void;
+  /** Drawn in place of the spinner while it works: the coordinator chat's face. */
+  lead?: ReactNode;
 }) {
   const [busy, setBusy] = useState<null | 'stop' | 'open' | 'retry' | 'trust'>(null);
   const [error, setError] = useState<string | null>(null);
@@ -481,7 +484,7 @@ function AgentRunLine({
   return (
     <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
       <span className="ib-run-main">
-        {icon === 'spin' ? <span className="ib-run-spin" aria-hidden="true" /> : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
+        {icon === 'spin' ? (lead ?? <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}
           {run.rex?.unavailable && (run.state === 'starting' || run.state === 'working') && (

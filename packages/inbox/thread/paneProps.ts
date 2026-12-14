@@ -90,6 +90,8 @@ export interface ThreadPaneProps {
   onOpenCanvas?: (() => void) | null;
   sketchHeader?: ReactNode;
   coordinatorChat?: boolean;
+  /** The coordinator chat's face, at the feed's foot while it works. */
+  runLead?: ReactNode;
   coordinatorWorker?: boolean;
   onPaneFocus?: () => void;
   /** What `sketchHeader` draws, as a key: a phone's header gives way again when it changes (a coordinator's face and name swapped in). */

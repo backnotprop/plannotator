@@ -168,6 +168,9 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
   expect(shape.footWorking, '"Claude Code is working" at the foot').toBe(true);
   expect(shape.footAfterEveryMessage && shape.footIsLast, 'the work line is the feed\'s last thing').toBe(true);
+  // While it works its face is at the foot, not in the header.
+  await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toBeVisible();
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeHidden();
   // The person's bubble ends where the coordinator's text ends, and starts well right of it.
   expect(shape.person!.left).toBeGreaterThan(shape.agent!.left + 120);
   expect(Math.abs(shape.person!.right - shape.agent!.right)).toBeLessThan(40);
@@ -239,8 +242,11 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await shoot(phone, 'phone');
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
-  expect(errors).toEqual([]);
+  // Its turn ends: the foot empties and the face is back in the header.
   fake.configure({ hold: false });
+  await expect(pane.locator('[data-co-run-foot]')).toHaveCount(0, { timeout: 60_000 });
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
+  expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
   await desk.close();

@@ -7,7 +7,7 @@ import type { ThreadSlotHost } from '../thread/slotHost';
 import type { ThreadPaneProps } from '../thread/paneProps';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { useCoordinatorTags } from './coordinatorTags';
-import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
+import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorRunFacePart, CoordinatorSidePart } from './coordinatorLazy';
 import { StatusOnTop } from './statusOnTop';
 
 /** The heading opens the recap drawn with the notice's existing worker data. */
@@ -26,7 +26,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'runLead' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string };
 
@@ -96,7 +96,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         <PaneScopeContext.Provider value={workerFocus || covered ? { ...scope, active: false } : scope}>
           {cloneElement(pane, {
             notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
-            coordinatorChat: true, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+            coordinatorChat: true, runLead: coordinator ? <CoordinatorBoundary retry={CoordinatorRunFacePart.retry}><CoordinatorRunFacePart.Part coordinator={coordinator} thread={thread} /></CoordinatorBoundary> : undefined, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
             landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
             onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
             covered: covered || pane.props.covered, parked: covered || pane.props.parked,
