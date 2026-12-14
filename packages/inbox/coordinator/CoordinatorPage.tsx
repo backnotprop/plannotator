@@ -3,13 +3,15 @@
  * drawn page, 2026-12-03): the person's own instructions (kept in the Inbox, edited in place), how it runs (the agent
  * that runs it, CoordinatorAgent.tsx; the one it starts threads with, how many at once, what it looks after), its recent
  * activity, and Stop coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
- * chat. Reminders are not drawn yet: nothing sets one.
+ * chat. On a phone its header is every phone screen's: Back first, named by the chat, then the title. Reminders are not
+ * drawn yet: nothing sets one.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorSettings } from '../../shared/inbox/coordinator-types';
 import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorStartAgents } from '../../shared/inbox/coordinator-fields';
 import { HostMark, Icon } from '../icons';
+import { usePhone } from '../phone';
 import { shortTime } from '../format';
 import { hostName } from '../components/NewMessage';
 import { titleOf } from '../components/rowParts';
@@ -188,7 +190,15 @@ function Activity({ coordinator, lines, onOpen }: { coordinator: InboxCoordinato
 
 export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { coordinator: InboxCoordinator; name: string; agent: string | null; lines: CoordinatorLines; onOpen: (thread: string) => void }) {
   const back = useRef<HTMLButtonElement>(null);
-  useEffect(() => back.current?.focus(), []);
+  const phone = usePhone();
+  // Never scrolled to: the window is the screen, and a focus that scrolls it leaves the page pushed off its edge.
+  // The phone's Back and the desktop's are two buttons: a window that crosses between them keeps focus on the one drawn.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current && document.activeElement !== document.body) return;
+    opened.current = true;
+    back.current?.focus({ preventScroll: true });
+  }, [phone]);
   const chat = coordinator.thread_id;
   // Back to chat, or the chat is a coordinator's no more: the page closes and focus goes to the chat's "…".
   const close = () => {
@@ -200,8 +210,14 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
       {/* The page takes this chat's place only: its own pane hides, any other pane (split view) stays. */}
       <style>{`.pn-inbox section.ib-pane[data-thread-id="${CSS.escape(chat)}"]:not(.ib-co-page){display:none}`}</style>
       <header className="ib-co-pagehead">
+        {phone && (
+          <button ref={back} type="button" className="ib-pback" onClick={close} aria-label={`Back to ${name}`} data-co-back="">
+            <Icon name="chevL" size={20} />
+            <span className="ib-pback-l" dir="auto">{name}</span>
+          </button>
+        )}
         <h2>
-          <span>{name}</span>
+          <span dir="auto">{name}</span>
           <Icon name="chevR" size={14} />
           <span>Instructions and setup</span>
         </h2>
@@ -215,10 +231,12 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
           )}
           <span>{`coordinator since ${shortTime(coordinator.created_at)}`}</span>
         </span>
-        <button ref={back} type="button" className="ib-co-btn ib-co-back" onClick={close} data-co-back="">
-          <Icon name="back" size={14} />
-          Back to chat
-        </button>
+        {!phone && (
+          <button ref={back} type="button" className="ib-co-btn ib-co-back" onClick={close} data-co-back="">
+            <Icon name="back" size={14} />
+            Back to chat
+          </button>
+        )}
       </header>
       <div className="ib-co-pagebody">
         <div className="ib-co-pagemain">

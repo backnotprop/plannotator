@@ -228,5 +228,12 @@ test('a phone: the same menu as a sheet', async () => {
   await openSwitch();
   await expect(menu().locator('[data-co-agent-start="claude-code"]')).toBeVisible();
   await shot('08-phone-menu');
+  // The new agent's models fill the phone's screen, as New message's do.
+  await menu().locator('[data-co-agent-start="claude-code"]').click();
+  await setup().locator('[data-co-agent-new="claude-code"] [data-compose-choice]').click();
+  const picker = setup().locator('.ib-cp-picker[data-phone]');
+  await expect(picker).toBeVisible();
+  expect(await picker.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+  await shot('09-phone-models');
   expect(errors).toEqual([]);
 });

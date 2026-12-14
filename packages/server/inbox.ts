@@ -464,6 +464,7 @@ import { agentStopped } from "./inbox-coordinator-stop";
 import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
 import { createPullRisk, type PullRiskOptions } from "./inbox-pull-risk";
@@ -6648,7 +6649,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     coordinators,
     root: (threadId) => store.message(threadId),
     owner: (threadId) => store.threadOwner(threadId),
-    knownAgent: (host) => (INBOX_WAKING_HOSTS as readonly string[]).includes(host),
+    // Every agent its page offers ("Starts new threads with"), and any the Inbox can wake.
+    knownAgent: (host) => coordinatorStartAgents(() => true).includes(host) || (INBOX_WAKING_HOSTS as readonly string[]).includes(host),
     projectExists: (id) => store.project(id) !== null,
     // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
     stopped: (threadId) => agentStopped(launch.threadRun(threadId)),
