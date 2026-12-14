@@ -45,6 +45,7 @@ import {
 } from "@plannotator/shared/inbox/agent-link";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool, inboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { SESSION_BRIDGE_EVENT_PATH } from "@plannotator/ai/session-bridge-pull";
 import { runPullSessionBridgeClient } from "@plannotator/ai/session-bridge-pull-client";
 import { createOpenCodeMessageId, createOpenCodeSessionBridge, isAskTurnActive } from "./opencode-session-bridge";
 import type { V2ContextLike } from "./v2-client";
@@ -129,6 +130,9 @@ export const STEER_IDLE_GRACE_MS = 3_000;
  * session is busy costs nothing (a queued turn would wait for idle too).
  */
 export const STEER_WATCH_MS = 2_000;
+
+/** While an Ask AI answer still runs in a process that let go of the session, how often it looks whether it ended. */
+export const ASK_RELEASE_CHECK_MS = 1_000;
 
 /**
  * The line a fallback queued turn ends with: the steer row it stands in for
@@ -764,13 +768,48 @@ class OpenCode2Wakes {
     };
   }
 
-  /** One Ask AI client for the session, until the Inbox closes its bridge, the wake ends or this plugin unloads. */
+  /**
+   * One Ask AI client for the session, until the Inbox closes its bridge, this plugin unloads, or the wake lets go
+   * (disposed, or another process holds the session now). Letting go waits for an answer still running here, then
+   * says `gone` on the bridge, as the Claude Code mod's `leave` does, so the next question makes a new bridge and goes
+   * to the process that polls. Questions run as turns only: during a plan review the session says `blocked` (as Claude
+   * Code's does) instead of answering with a tool-less one-off.
+   */
   private async runAsk(sessionID: string, input: { baseUrl: string; token: string; signal: AbortSignal }): Promise<void> {
-    const bridge = createOpenCodeSessionBridge({ ctx: this.v2, sessionID });
+    const bridge = createOpenCodeSessionBridge({ ctx: this.v2, sessionID, modes: { turn: true, transient: false } });
+    const stop = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const letGo = () => {
+      if (stop.signal.aborted) return;
+      if (this.controller.signal.aborted || !isAskTurnActive(sessionID)) stop.abort();
+      else timer = setTimeout(letGo, ASK_RELEASE_CHECK_MS);
+    };
+    if (input.signal.aborted) letGo();
+    else input.signal.addEventListener("abort", letGo, { once: true });
+    const unload = () => stop.abort();
+    this.controller.signal.addEventListener("abort", unload, { once: true });
     try {
-      await runPullSessionBridgeClient({ baseUrl: input.baseUrl, token: input.token, bridge, signal: AbortSignal.any([input.signal, this.controller.signal]) });
+      await runPullSessionBridgeClient({
+        baseUrl: input.baseUrl,
+        token: input.token,
+        bridge,
+        signal: stop.signal,
+        log: (message) => console.error(`[Plannotator] Ask AI: ${message}`),
+      });
     } finally {
+      clearTimeout(timer);
+      input.signal.removeEventListener("abort", letGo);
+      this.controller.signal.removeEventListener("abort", unload);
       bridge.dispose();
+      // Only when this side let go: after the Inbox closed the bridge, a new one at the same address may be another client's.
+      if (stop.signal.aborted) {
+        await fetch(`${input.baseUrl}${SESSION_BRIDGE_EVENT_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${input.token}` },
+          body: JSON.stringify({ type: "status", status: "gone" }),
+          signal: AbortSignal.timeout(3_000),
+        }).catch(() => undefined);
+      }
     }
   }
 

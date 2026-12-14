@@ -6,14 +6,15 @@
  *  - a second client started while one runs (every poll answer repeats `ask_waits` until the client connects), so two
  *    clients would answer the same question;
  *  - a client that stopped never started again for the next question;
- *  - a client left running after the wake is disposed.
+ *  - a client left running after the wake is disposed, or after another process took the session over (it polls now,
+ *    and the next question must reach its client, not this one).
  * A stand-in connection records what would go to the Inbox: no Inbox, no server, no agent.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { InboxAgentConnection, InboxWake, type InboxWakeTarget } from "./agent-link";
+import { INBOX_LEASE_EVERY_MS, InboxAgentConnection, InboxWake, inboxLeaseFileOf, type InboxWakeTarget } from "./agent-link";
 import { INBOX_ASK_POLL_FIELD, INBOX_ASK_WAITS_FIELD, INBOX_BRIDGE_POLL_PATH } from "./connection";
 
 const dirs: string[] = [];
@@ -44,7 +45,7 @@ function wakeOf(ask: InboxWakeTarget["ask"], waits: () => boolean) {
   const wake = new InboxWake(connection, "ses-1", target, 5);
   wakes.push(wake);
   wake.start();
-  return { wake, polls };
+  return { wake, polls, dataDir };
 }
 
 const until = async (what: () => boolean) => {
@@ -111,6 +112,25 @@ describe("Ask AI through the shared link", () => {
     wake.dispose();
     expect(signal!.aborted).toBe(true);
   });
+
+  test("another process taking the session over releases the running client", async () => {
+    let signal: AbortSignal | null = null;
+    const { dataDir } = wakeOf(
+      (bridge) =>
+        new Promise<void>(() => {
+          signal = bridge.signal;
+        }),
+      () => true,
+    );
+    await until(() => signal !== null);
+    expect(signal!.aborted).toBe(false);
+    // The person works in another OpenCode process on this session: it holds the lease, touched later.
+    const lease = inboxLeaseFileOf(dataDir, "opencode", "ses-1");
+    mkdirSync(join(lease, ".."), { recursive: true });
+    writeFileSync(lease, JSON.stringify({ owner: "other-process", at: Date.now(), touchedAt: Date.now() + 60_000 }));
+    for (let i = 0; i < (INBOX_LEASE_EVERY_MS + 2_000) / 50 && !signal!.aborted; i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(signal!.aborted).toBe(true);
+  }, 20_000);
 
   test("a host without a client never says `ask`, and a waiting question starts nothing", async () => {
     const { polls } = wakeOf(undefined, () => true);

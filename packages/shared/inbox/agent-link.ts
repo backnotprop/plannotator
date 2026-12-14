@@ -357,13 +357,13 @@ export class InboxAgentConnection {
     return { missing: true, exitCode: null, output: "" };
   }
 
-  /** One bridge request for `session` (bearer token from the registry, re-read every time); null when the Inbox did not answer. */
   /** Where this session's Ask AI client talks to the running Inbox (`inboxAskBridgeBase`), with its token; null with no Inbox. */
   askBridge(session: string): { baseUrl: string; token: string } | null {
     const registry = readRegistry(this.dataDir);
     return registry ? { baseUrl: `http://127.0.0.1:${registry.port}${inboxAskBridgeBase(session)}`, token: registry.token } : null;
   }
 
+  /** One bridge request for `session` (bearer token from the registry, re-read every time); null when the Inbox did not answer. */
   async bridge(path: string, session: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<{ status: number; text: string } | null> {
     const registry = readRegistry(this.dataDir);
     if (!registry) return null;
@@ -553,7 +553,9 @@ export interface InboxWakeTarget {
    * Ask AI on a thread this session owns ("Live answers come from the running session" in inbox-messages.md): run
    * the question client against the Inbox's ask bridge for this session (`baseUrl`, with the Inbox's `token`) and
    * resolve when it stops. Called when a poll answer says a question waits (`ask_waits`) and no client of this wake
-   * runs; `signal` aborts when the wake is disposed. Optional: a host without it never says `ask`
+   * runs. `signal` aborts when the wake is disposed, or when another process takes the session over (it polls now,
+   * and the next question goes to its client): a client still answering may finish that answer first, then lets go
+   * (status `gone`), as the Claude Code mod's does. Optional: a host without it never says `ask`
    * (INBOX_ASK_POLL_FIELD), so the Inbox never routes a question to it.
    */
   ask?(bridge: { baseUrl: string; token: string; signal: AbortSignal }): Promise<void>;
@@ -596,6 +598,8 @@ export class InboxWake {
   private readonly abort = new AbortController();
   /** An Ask AI client of this wake runs (`startAsk`). */
   private asking = false;
+  /** Aborted when this process stops holding the session while its Ask AI client runs. */
+  private askRelease: AbortController | null = null;
   /** Handed out by the Inbox and not yet settled here, in arrival order. */
   private readonly pending = new Map<string, InboxReplyCommand>();
   /** Send now could not go into the running turn: these wait for idle, as before. */
@@ -687,6 +691,8 @@ export class InboxWake {
     const foreign = !!lease?.owner && lease.owner !== this.instanceId && Math.abs(now - lease.at) < INBOX_LEASE_STALE_MS;
     if (foreign && lease && lease.touchedAt >= this.touchedAt) {
       this.leader = false;
+      // Another process polls for the session now: the next question goes to its client.
+      this.askRelease?.abort();
       return false;
     }
     writeLease(this.leaseFile, { owner: this.instanceId, at: now, touchedAt: this.touchedAt });
@@ -806,12 +812,6 @@ export class InboxWake {
   }
 
   /**
-   * The replies and messages waiting for this session (waitMs 0: now). The
-   * poll says where the session works and whether a turn runs
-   * (`project_path`, `started_at`, `busy`, `idle_since`), as the Claude Code
-   * mod's does, for the Inbox's live sessions.
-   */
-  /**
    * A question from Ask AI waits on this session: the host's client runs on the Inbox's ask bridge, one at a time.
    * Only the lease holder polls, so only it gets here. Once the client stops, the next `ask_waits` starts another.
    */
@@ -821,9 +821,11 @@ export class InboxWake {
     const bridge = this.connection.askBridge(this.sessionId);
     if (!bridge) return;
     this.asking = true;
+    const release = new AbortController();
+    this.askRelease = release;
     let run: Promise<void>;
     try {
-      run = ask.call(this.target, { ...bridge, signal: this.abort.signal });
+      run = ask.call(this.target, { ...bridge, signal: AbortSignal.any([this.abort.signal, release.signal]) });
     } catch (error) {
       run = Promise.reject(error);
     }
@@ -831,9 +833,16 @@ export class InboxWake {
       .catch((error) => this.target.notify(`Ask AI stopped: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => {
         this.asking = false;
+        if (this.askRelease === release) this.askRelease = null;
       });
   }
 
+  /**
+   * The replies and messages waiting for this session (waitMs 0: now). The
+   * poll says where the session works and whether a turn runs
+   * (`project_path`, `started_at`, `busy`, `idle_since`), as the Claude Code
+   * mod's does, for the Inbox's live sessions.
+   */
   private async pendingNow(waitMs: number): Promise<InboxReplyCommand[] | null> {
     const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(waitMs + 10_000)]);
     let projectPath: string | null | undefined = null;
