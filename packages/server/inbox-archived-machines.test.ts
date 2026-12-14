@@ -127,12 +127,16 @@ describe("the Archived group across linked machines", () => {
       expect((((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.marks ?? []) as string[]).toContain("rules");
       const asked = ((await client.callTool({ name: "send_message", arguments: { project_path: project, agent_session: "ses_b", body: ":::question\nMerge it?\n\n- [ ] Yes\n- [ ] No\n:::" } })) as { structuredContent: { message_id: string } }).structuredContent.message_id;
       const key = b.store.questionsOf(asked)[0]!.key;
-      expect((await forward(a.port, bId, `messages/${asked}/questions/${key}/dont-ask`, { rule: "Merge when checks pass." })).status).toBe(200);
+      // Sent now or not at all, from a press in A's window (its Origin and page session), as the run routes are.
+      const serverSession = (await get(a.port, "/api/inbox/health")).serverSession;
+      const press = (route: string, body: Json) =>
+        fetch(`${at(a.port)}/api/inbox/m/${bId}/${route}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(a.port) }, body: JSON.stringify({ serverSession, ...body }) });
+      expect((await press(`messages/${asked}/questions/${key}/dont-ask`, { rule: "Merge when checks pass." })).status).toBe(200);
       expect(b.store.questionsOf(asked)[0]!.dont_ask?.rule).toMatchObject({ text: "Merge when checks pass.", by: "person" });
       await client.callTool({ name: "add_rule", arguments: { rule: "Bring pictures before UI decisions.", agent_session: "ses_b" } });
       expect(b.store.message(asked)!.rule_added?.text).toBe("Bring pictures before UI decisions.");
       expect(loadConfig().prompts?.inbox?.rules).toBe("Merge when checks pass.\nBring pictures before UI decisions.");
-      expect((await forward(a.port, bId, `messages/${asked}/rule-added`, { undo: true })).status).toBe(200);
+      expect((await press(`messages/${asked}/rule-added`, { undo: true })).status).toBe(200);
       expect(b.store.message(asked)!.rule_added).toBeNull();
       expect(loadConfig().prompts?.inbox?.rules).toBe("Merge when checks pass.");
 
