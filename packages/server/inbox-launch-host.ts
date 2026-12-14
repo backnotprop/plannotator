@@ -447,7 +447,7 @@ export interface LaunchHost {
   sessions(): Promise<LaunchSessions | null>;
   /** The session connected to the Inbox now; null when not. `polls` must rise whenever it shows new life (Stop waits for a higher count). */
   live(session: string): LaunchLive | null;
-  /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), null when not known. */
+  /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms); null: can't tell (nothing found to read). */
   outputAt?(launch: InboxLaunchRecord, session: string): number | null;
   /**
    * Whether `resume` can take a session this Inbox never started (one the person ran in a terminal): `session` is one

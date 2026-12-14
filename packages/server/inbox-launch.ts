@@ -900,9 +900,12 @@ export function createInboxLaunch(options: {
     if (launch && (stopOnRecord(launch) || launch.held_reply)) store.settleLaunch(rootId, { stopped: null });
   };
 
-  /** A busy session's last output from the host's `outputAt` (Claude Code's transcript), when its `live` can't tell it. */
-  const withOutput = (host: LaunchHost, launch: InboxLaunchRecord, session: string, state: LaunchLive | null): LaunchLive | null =>
-    state?.busy === true && state.lastOutputAt === undefined && host.outputAt ? { ...state, lastOutputAt: host.outputAt(launch, session) } : state;
+  /** A busy session's last output from the host's `outputAt` (Claude Code's transcript), when its `live` can't tell it; none found: still can't tell. */
+  const withOutput = (host: LaunchHost, launch: InboxLaunchRecord, session: string, state: LaunchLive | null): LaunchLive | null => {
+    if (state?.busy !== true || state.lastOutputAt !== undefined || !host.outputAt) return state;
+    const at = host.outputAt(launch, session);
+    return at === null ? state : { ...state, lastOutputAt: at };
+  };
 
   /** The host's live state of a launched root's session, with Stop counted at once. */
   const liveOf = (host: LaunchHost, root: InboxMessage, memo: Memo) => {

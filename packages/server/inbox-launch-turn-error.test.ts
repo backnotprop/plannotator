@@ -394,6 +394,23 @@ describe("the note's words", () => {
   });
 });
 
+describe("a working turn gone silent, by the host's transcript read (Claude Code's)", () => {
+  test("no transcript found can't tell: no output time, never silent; one found counts from its last write", async () => {
+    const w = world();
+    const { root, session } = await w.started();
+    let output: number | null = null;
+    w.fake.host.outputAt = () => output;
+    w.fake.poll(session, true, w.clock.now);
+    w.clock.now += 12 * 60_000;
+    const quiet = await w.launch().runOf(root.id);
+    expect(quiet?.state).toBe("working");
+    expect(quiet?.last_output_at).toBeUndefined();
+    expect(quiet?.silent).toBeUndefined();
+    output = w.clock.now - 11 * 60_000;
+    expect(await w.launch().runOf(root.id)).toMatchObject({ state: "working", last_output_at: new Date(output).toISOString(), silent: true });
+  });
+});
+
 describe("Claude Code's transcript", () => {
   const entry = (record: Record<string, unknown>) => JSON.stringify(record);
   const prompt = (text: string) => entry({ type: "user", uuid: "u-1", message: { role: "user", content: text } });

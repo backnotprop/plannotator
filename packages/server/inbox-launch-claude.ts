@@ -902,7 +902,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     /** The mod's bridge poll. */
     live: (session: string) => ctx.bridge.runStateOf(session),
 
-    /** When its transcript was last written: Claude Code appends every message and tool call of a turn to it. */
+    /** When its transcript was last written: Claude Code appends every message and tool call of a turn to it. Null: no transcript found, so it can't tell. */
     outputAt(launch: InboxLaunchRecord, session: string): number | null {
       const configDir = claudeConfigDir(claudeFiles());
       for (const folder of new Set([launch.folder, folderReal(launch.folder)])) {
