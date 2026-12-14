@@ -6815,7 +6815,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const inApp = (l: InboxLaunchRecord | null | undefined): l is InboxLaunchRecord => !!l && (inboxLaunchInT3(l) || inboxLaunchInOrca(l));
     const own = launch.launchOfThread(threadId);
     // Never given to another agent, and its own has not written here yet: T3 Code or Orca runs it, so it may have written elsewhere first.
-    if (inApp(own) && own.agent === host && owner.host !== host && !store.hasCoordinatorSwitch(threadId)) return false;
+    // Not Claude Code: T3 Code's writes as its T3 thread, the owner already.
+    if (inApp(own) && own.agent !== "claude-code" && own.agent === host && owner.host !== host && !store.hasCoordinatorSwitch(threadId)) return false;
     const first = store.firstThreadsBySession().get(session);
     const onlyHere = !first || first.id === threadId;
     // The person cancelled it before it took the chat: what it still writes (T3 Code and Orca run on) never takes it.

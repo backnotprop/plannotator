@@ -110,6 +110,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
       HOME: home,
       SHELL: fake.shell,
       PLANNOTATOR_DATA_DIR: dataDir,
+      PLANNOTATOR_TEST_SANDBOX: root,
       PLANNOTATOR_EXPERIMENTAL: 'coordinator',
       PLANNOTATOR_BROWSER: NO_BROWSER,
       NO_BROWSER,
@@ -129,7 +130,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   url = started.stdout.trim();
   mkdirSync(join(home, 'harbor'), { recursive: true });
   folder = realpathSync(join(home, 'harbor'));
-  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: folder, env: { PATH: '/usr/bin:/bin', HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: folder, env: { PATH: '/usr/bin:/bin', PLANNOTATOR_TEST_SANDBOX: root, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
 
   // Pi runs the coordinator; another Pi session works beside it.
   ({ thread_id: chat } = await tool({ subject: 'Release week', body: 'Three threads are moving: the changelog, the download page and the signing fix. The signing fix waits on you.', agent_host: 'pi', agent_session: PI }));

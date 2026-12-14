@@ -734,8 +734,11 @@ export function createInboxLaunch(options: {
     const at = all.findIndex((m) => m.id === note.id);
     const before = new Set(all.slice(0, at).flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])));
     const rivals = all.filter((m) => m.id !== note.id && m.launch?.agent === note.launch!.agent && isAppOwned(m.launch));
-    const answered = new Set(all.flatMap((m) => (m.author.kind === "agent" && m.author.session && m.reply_to === note.id ? [m.author.session] : [])));
-    return all.filter((m) => m.author.kind !== "agent" || !m.author.session || (!before.has(m.author.session) && (answered.has(m.author.session) || (rivals.length === 0 && answered.size === 0))));
+    // The first of its kind to answer the note is it, whoever answers later (Claude Code in T3 Code writes as its T3 thread).
+    const ofKind = (host: string | null | undefined) => host === note.launch!.agent || (note.launch!.agent === "claude-code" && host === t3.agent);
+    const answered = all.find((m) => m.author.kind === "agent" && m.reply_to === note.id && ofKind(m.author.host) && !before.has(m.author.session ?? ""))?.author;
+    const it = answered?.kind === "agent" ? answered.session : null;
+    return all.filter((m) => m.author.kind !== "agent" || !m.author.session || (it ? m.author.session === it : rivals.length === 0 && !before.has(m.author.session)));
   };
   /** The agent a T3 start of this root's launch put in its thread, once it wrote there (`t3LaunchWriterOf`); null otherwise. */
   const t3WriterOf = (root: InboxMessage): { host: string; session: string } | null => {

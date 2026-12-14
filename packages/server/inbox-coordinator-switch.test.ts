@@ -467,6 +467,37 @@ describe("an agent T3 Code or Orca runs, which writes under an id of its own", (
     codex(w, "codex-new", "Catching up.", note);
     await until(() => w.store.threadOwner(chat.id)?.session === "codex-new", "the chat to follow it");
     expect([await status(w, "codex-new"), await status(w, "codex-other")]).toEqual([200, 403]);
+    // The newcomer answering the note later changes nothing.
+    codex(w, "codex-other", "I can help.", note);
+    await Bun.sleep(20);
+    expect(w.store.threadOwner(chat.id)?.session).toBe("codex-new");
+  });
+
+  test("its conversation went on under a new id: a late word from the old id never takes the chat back", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    const note = await startIn(w, chat.id, "orca", "orca-1");
+    codex(w, "codex-1", "Catching up.", note);
+    await until(() => w.store.threadOwner(chat.id)?.session === "codex-1", "the chat to move");
+    await w.poll("codex-2", "codex", { continues: ["codex-1"] });
+    codex(w, "codex-2", "Carrying on.", note);
+    await until(() => w.store.threadOwner(chat.id)?.session === "codex-2", "the chat to follow it");
+    codex(w, "codex-1", "One last thing.", note);
+    await Bun.sleep(20);
+    expect(w.store.threadOwner(chat.id)?.session).toBe("codex-2");
+  });
+
+  test("never switched, Claude Code in T3 Code: another Claude's words never take the chat from it", async () => {
+    const w = await world();
+    const OWN = "0d7cf2a4-95d4-4b39-8f3a-2f1f6d1f7a10";
+    const launch = { id: "lch_own", agent: "claude-code", session_ref: null, folder: w.folder, scratch: false, started_at: new Date(Date.now() - 500).toISOString(), t3: {} } as unknown as InboxLaunchRecord;
+    const chat = w.store.startPersonThread({ project_id: w.project.id, body: "Keep the release moving.", to: { host: "claude-code", session: "launch:lch_own" }, launch, idempotency_key: "chat" }).message.id;
+    w.store.settleLaunch(chat, { to: { host: "t3", session: OWN }, session_ref: OWN, delivered: true });
+    w.say(OWN, "On it.", chat, "t3");
+    expect((await w.window("/api/inbox/coordinators", { thread_id: chat })).status).toBe(200);
+    w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "claude-code", session: "ses-worker", name: "Claude Code" }, subject: "Rounding", body: "Started." });
+    w.say("ses-worker", "The rounding is fixed.", chat);
+    expect(w.store.threadOwner(chat)?.session).toBe(OWN);
   });
 
   test("never switched: its own agent has the chat also when it wrote in another thread first", async () => {

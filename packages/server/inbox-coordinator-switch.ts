@@ -176,9 +176,11 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
     const writers = store.writersSince(note);
     const wrote = writers[0];
     const inApp = deps.launch.appWriterOf(note.id);
-    // Taken for a newcomer that wrote first: put right once the agent itself answers the note.
-    const mistaken = wrote?.session === inApp && writers.some((w) => w.session === owner.session);
-    if (inApp && inApp !== owner.session && (!note.handoff?.as || mistaken)) return store.rebindCoordinatorSwitch(note.id, { host: note.launch!.agent, session: inApp });
+    if (inApp && inApp !== owner.session) {
+      // Taken for a newcomer that wrote first: put right once the agent itself answers the note. Never back to an id its conversation went on from.
+      const mistaken = wrote?.session === inApp && writers.some((w) => w.session === owner.session) && !deps.continues(owner.session).includes(inApp);
+      if (!note.handoff?.as || mistaken) return store.rebindCoordinatorSwitch(note.id, writers.find((w) => w.session === inApp) ?? { host: note.launch!.agent, session: inApp });
+    }
     if (wrote && wrote.session !== owner.session && deps.continues(wrote.session).includes(owner.session)) store.rebindCoordinatorSwitch(note.id, wrote);
   };
 
