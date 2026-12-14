@@ -591,6 +591,8 @@ class OpenCode2Wakes {
   watch(sessionID: string): void {
     // A disposed generation (OpenCode unloaded this plugin) starts no wake: its polls would report the old version.
     if (this.controller.signal.aborted) return;
+    // On the Inbox's shared server only the listed sessions are this plugin's: never one it ran on its own (Rex's, or one stopped).
+    if (this.launch.watchFile && !this.listed.has(sessionID)) return;
     this.seen.add(sessionID);
     const known = this.wakes.get(sessionID);
     if (known) {
@@ -689,15 +691,19 @@ class OpenCode2Wakes {
         stamp = "gone";
       }
       const sessions = new Set(parseOpenCodeWatchList(text));
-      for (const session of sessions) if (!this.listed.has(session)) this.watch(session);
+      const added = [...sessions].filter((session) => !this.listed.has(session));
       for (const session of [...this.listed]) {
         if (sessions.has(session)) continue;
+        this.listed.delete(session);
+        for (const entry of [...this.steering.values()]) if (entry.sessionID === session) entry.settle("abandoned");
         this.wakes.get(session)?.dispose();
         this.wakes.delete(session);
         this.seen.delete(session);
       }
-      this.listed.clear();
-      for (const session of sessions) this.listed.add(session);
+      for (const session of added) {
+        this.listed.add(session);
+        this.watch(session);
+      }
       try {
         const seen = openCodeWatchSeenFile(file);
         writeFileSync(`${seen}.${process.pid}.tmp`, JSON.stringify({ sessions: [...sessions] }), { mode: 0o600 });

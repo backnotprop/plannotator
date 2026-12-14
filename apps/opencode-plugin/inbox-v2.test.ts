@@ -589,6 +589,10 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
     // Taken off the list: the plugin says it let go, and a reply to it waits for the Inbox.
     writeFileSync(watchFile, JSON.stringify({ sessions: [sessions[1]] }));
     await waitFor("the plugin to say it let go", () => !(JSON.parse(readFileSync(seenFile, "utf8")).sessions as string[]).includes(sessions[0]!), 10_000);
+    // A turn of it still runs on this server (Rex's tab, a steer promoted after Stop): the plugin does not take it back.
+    await inFolder(w.project, "POST", `/api/session/${sessions[0]}/prompt`, { text: "Tidy the imports." });
+    await waitFor("that turn at the model", () => m.requests.some((request) => lastMessage(request).text === "Tidy the imports."), 60_000);
+    await inFolder(w.project, "POST", `/api/experimental/session/${sessions[0]}/wait`, {});
     await personSends(w, sent[0]!.message_id, "One more thing.");
     await Bun.sleep(5_000);
     expect(wakeRows(host, sessions[0]!)).toHaveLength(1);

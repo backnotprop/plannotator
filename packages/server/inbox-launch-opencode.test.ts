@@ -9,7 +9,7 @@ import { installFakeOpenCodeLaunch, type FakeOpenCodeLaunchState } from "../../t
 import { stubBridge } from "../../tests/helpers/stub-bridge";
 import { createInboxLaunch } from "./inbox-launch";
 import { OPENCODE_FORM_ELSEWHERE, OPENCODE_LAUNCH_ENV, OPENCODE_LAUNCH_WATCH_ENV, parseOpenCodeWatchList } from "@plannotator/shared/inbox/opencode-launch";
-import { createOpenCodeLaunchHost, installedOpenCodePlugin, openCodeSpawnEnv, openCodeWatchListFile } from "./inbox-launch-opencode";
+import { createOpenCodeLaunchHost, installedOpenCodePlugin, openCodeSpawnEnv } from "./inbox-launch-opencode";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import type { LaunchHostContext } from "./inbox-launch-host";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
@@ -57,6 +57,8 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.rex ? { startIn: "rex" } : {}), ...(options.full !== undefined ? { fullPermissions: options.full } : {}) } }));
   // Rex chosen: the tabs it was asked for (a stand-in for inbox-rex.ts; no Rex is reached).
   const rexTabs: { command: string; tab: string }[] = [];
+  // What the person's login shell sets besides the base (a key added to their shell rc).
+  let login: Record<string, string> = {};
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {
@@ -81,7 +83,7 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", OPENCODE: "1", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1" }),
+    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", OPENCODE: "1", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...login }),
     ownEnv: () => ({ HOME: home, PATH: path }),
     installDirs: [],
     displayFolder: (p) => p,
@@ -102,16 +104,17 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
       : {}),
   });
   cleanup.push(() => launch.stop());
+  let sent = 0;
   const send = async (body: string, choice: { model?: string; effort?: string; primary_agent?: string } = {}) => {
     const target = launch.target({ launch: { agent: "opencode", project_id: project.id, ...choice } })!;
     const prepared = await launch.prepare(target, { name: "Tidy", body, resolveProject: async () => project });
-    const message = store.startPersonThread({ project_id: project.id, body, to: prepared.to, idempotency_key: `send-${body}`, thread_name: "Tidy", launch: prepared.launch }).message;
+    const message = store.startPersonThread({ project_id: project.id, body, to: prepared.to, idempotency_key: `send-${body}`, thread_name: sent++ ? `Tidy ${sent}` : "Tidy", launch: prepared.launch }).message;
     launch.begin(message);
     return message;
   };
   const stopRoute = (launchId: string) =>
     launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/stop`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/stop`, "local");
-  return { home, store, project, folder, dataDir, fake, launch, send, stopRoute, rexTabs };
+  return { home, store, project, folder, dataDir, fake, launch, send, stopRoute, rexTabs, setLogin: (next: Record<string, string>) => (login = next) };
 }
 
 /** The OpenCode host alone, its CLI on PATH as `name` (OpenCode 2 may be installed as `opencode`). */
@@ -331,10 +334,12 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     const starts = t.fake.starts();
     expect(starts).toHaveLength(1);
     expect(starts[0]!.cwd).toBe(t.home);
-    expect(starts[0]!.env).toMatchObject({ PLANNOTATOR_INBOX_LAUNCHED: "1", PLANNOTATOR_INBOX_LAUNCHED_WATCH: openCodeWatchListFile(t.dataDir) });
+    expect(starts[0]!.env).toMatchObject({ PLANNOTATOR_INBOX_LAUNCHED: "1" });
+    const list = starts[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH!;
+    expect(list.startsWith(join(t.dataDir, "inbox"))).toBe(true);
     expect(starts[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_SESSION).toBeUndefined();
     expect(t.fake.http("POST", /^\/api\/session$/).map((call) => call.body.location.directory)).toEqual([t.folder, other]);
-    expect(parseOpenCodeWatchList(readFileSync(openCodeWatchListFile(t.dataDir), "utf8")).sort()).toEqual([sessionOne, sessionTwo].sort());
+    expect(parseOpenCodeWatchList(readFileSync(list, "utf8")).sort()).toEqual([sessionOne, sessionTwo].sort());
     await until("both roots went in", () => [sessionOne, sessionTwo].every((session) => t.fake.turns().some((turn) => turn.session === session)));
   }, 30_000);
 
@@ -360,6 +365,23 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(t.fake.http("POST", /^\/api\/session$/)).toHaveLength(1);
   }, 30_000);
 
+  test("on the shared server, a session started after the login env changed gets a server with that env; the old one ends with its last session", async () => {
+    const t = setup({ shares: true, state: { turnMs: 60_000 } });
+    const one = await t.send("A long job.");
+    await until("the first session", () => t.store.message(one.id)!.launch!.session_ref);
+    t.setLogin({ LOGIN_ONLY: "rotated" });
+    const two = await t.send("Another job.");
+    await until("the second session", () => t.store.message(two.id)!.launch!.session_ref);
+    const [first, second] = t.fake.starts();
+    expect(first!.env.LOGIN_ONLY).toBe("from-login");
+    expect(second!.env.LOGIN_ONLY).toBe("rotated");
+    expect(second!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH).not.toBe(first!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH);
+    expect(t.fake.alive(first!.pid)).toBe(true);
+    expect((await t.stopRoute(t.store.message(one.id)!.launch!.id))!.status).toBe(200);
+    await until("the old server ended", () => !t.fake.alive(first!.pid));
+    expect(t.fake.alive(second!.pid)).toBe(true);
+  }, 30_000);
+
   test("on the shared server, Open in Terminal lets that session go at once and the server runs on; the Inbox closing ends it", async () => {
     const { host, folder, fake, home, dataDir } = bareHost("opencode2");
     cachedPlugin(home, "0.30.0", true, "1794443408253", true);
@@ -367,12 +389,13 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     const made = await host.start(launch, { name: "Tidy", login: {} });
     if (!made.ok) throw new Error(made.text);
     const pid = fake.starts()[0]!.pid;
-    expect(parseOpenCodeWatchList(readFileSync(openCodeWatchListFile(dataDir), "utf8"))).toEqual([made.session]);
+    const list = fake.starts()[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH!;
+    expect(parseOpenCodeWatchList(readFileSync(list, "utf8"))).toEqual([made.session]);
     const command = host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord);
     // Nothing to wait for: the server runs on, so Terminal opens the session at once.
     expect(command).toContain(made.session);
     expect(command).not.toContain(String(pid));
-    await until("taken off the list", () => (parseOpenCodeWatchList(readFileSync(openCodeWatchListFile(dataDir), "utf8")).length === 0 ? true : null));
+    await until("taken off the list", () => (parseOpenCodeWatchList(readFileSync(list, "utf8")).length === 0 ? true : null));
     expect(fake.alive(pid)).toBe(true);
     host.close();
     await until("the shared server ended with the Inbox", () => !fake.alive(pid));
