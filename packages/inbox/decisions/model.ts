@@ -51,13 +51,14 @@ export function threadDecisions(decisions: readonly InboxDecision[], threadId: s
 export interface DecisionWatch {
   on: boolean;
   threads: Set<string>;
-  worker?: string;
+  /** Expanded worker disclosures and their single-card sittings can overlap in split panes. */
+  workers: Map<string, number>;
   counts: ReadonlyMap<string, number>;
   readFor: ReadonlySet<string>;
 }
 
 export function newDecisionWatch(): DecisionWatch {
-  return { on: false, threads: new Set(), counts: new Map(), readFor: new Set() };
+  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set() };
 }
 
 /**
@@ -65,11 +66,11 @@ export function newDecisionWatch(): DecisionWatch {
  * thread (`watch.counts` and `watch.readFor`, replaced). The read lists every open decision in the store (a large
  * store: thousands, megabytes); held whole, it was memory every window paid all day, decision mode opened or not.
  */
-export function keepWatched(all: readonly InboxDecision[], watch: DecisionWatch): InboxDecision[] {
+export function keepWatched(all: readonly InboxDecision[], watch: DecisionWatch, snoozed?: readonly string[]): InboxDecision[] {
   const kept: InboxDecision[] = [];
   const counts = new Map<string, number>();
   for (const decision of all) {
-    counts.set(decision.thread.id, (counts.get(decision.thread.id) ?? 0) + 1);
+    if (!snoozed?.includes(decision.thread.id)) counts.set(decision.thread.id, (counts.get(decision.thread.id) ?? 0) + 1);
     if (watch.threads.has(decision.thread.id)) kept.push(decision);
   }
   watch.counts = counts;

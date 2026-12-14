@@ -88,7 +88,10 @@ export function useDecideSitting({
   const watch = (threadId: string) => {
     if (watched.has(threadId)) return;
     // Bounded: past 64 the set starts over, and the threads still on screen join again (one read each).
-    if (watched.size >= 64) watched.clear();
+    if (watched.size >= 64) {
+      watched.clear();
+      for (const id of decisionWatch.current.workers.keys()) watched.add(id);
+    }
     watched.add(threadId);
     queueMicrotask(() => void refreshDecisions());
   };
@@ -161,19 +164,27 @@ export function useDecideSitting({
       target?.focus({ preventScroll: true });
     });
   };
-  // Watch only an expanded worker. A waiting Re-ask can exclude just one question on a multi-agent thread.
+  // A disclosure can coexist with a second pane and a tucked sitting, even for the same worker.
   const watchWorker = useCallback((threadId: string) => {
     const current = decisionWatch.current;
-    current.worker = threadId;
-    if (current.threads.size >= 64) current.threads.clear();
-    current.threads.add(threadId);
-    void refreshDecisions();
-    return () => {
-      if (current.worker !== threadId) return;
-      delete current.worker;
+    const count = current.workers.get(threadId) ?? 0;
+    current.workers.set(threadId, count + 1);
+    if (!count) {
+      if (current.threads.size >= 64) current.threads = new Set(current.workers.keys());
+      current.threads.add(threadId);
       void refreshDecisions();
+    }
+    return () => {
+      const left = (current.workers.get(threadId) ?? 1) - 1;
+      if (left) current.workers.set(threadId, left);
+      else {
+        current.workers.delete(threadId);
+        void refreshDecisions();
+      }
     };
   }, [decisionWatch, refreshDecisions]);
+  const worker = decide?.question ? decide.thread : null;
+  useEffect(() => worker ? watchWorker(worker) : undefined, [watchWorker, worker]);
   const decideQuestion = decisionModeOn && !decide?.tucked ? {
     watch: watchWorker,
     available: (thread: string, id: string) => !!decisions?.some((d) => d.thread.id === thread && d.id === id),

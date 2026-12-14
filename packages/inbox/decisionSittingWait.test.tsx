@@ -73,6 +73,8 @@ let host: HTMLElement | null = null;
 let realFetch: typeof fetch;
 let answer: Answer;
 let reads = 0;
+let workerReads: string[] = [];
+let observeWorker: ((id: string) => () => void) | undefined;
 
 beforeEach(() => {
   realFetch = globalThis.fetch;
@@ -80,6 +82,8 @@ beforeEach(() => {
   globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
   answer = () => Promise.resolve({ decisions: ALL });
   reads = 0;
+  workerReads = [];
+  observeWorker = undefined;
 });
 
 afterEach(() => {
@@ -99,7 +103,8 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
   const refreshDecisions = useCallback(
     () =>
       readKeptDecisions(
-        () => {
+        (workers) => {
+          workerReads = workers;
           reads += 1;
           return answer();
         },
@@ -120,6 +125,7 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
     refreshList: async () => null,
     route: { page: 'inbox', thread: paneOpen ? T : null, file: null, ref: null },
   });
+  observeWorker = decideQuestion?.watch;
   const entry = paneOpen ? decideInThread(T) : null;
   return (
     <>
@@ -131,6 +137,7 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
       {paneOpen && decideQuestion?.available(T, ALL[1]!.id) && (
         <button data-one="" onClick={(event) => decideQuestion.open(T, ALL[1]!.id, event.currentTarget)}>Open second</button>
       )}
+      {decide && <button data-tuck="" onClick={() => setDecide({ ...decide, tucked: !decide.tucked })}>Toggle sitting</button>}
       {decide && (
         <DecisionMode
           open={!decide.tucked}
@@ -247,4 +254,32 @@ test.skipIf(!hasDom)('a coordinator can decide just the second worker question a
   act(() => q('[data-decision-close]')!.click());
   await flush();
   expect(await until(() => document.activeElement === opener, 500)).toBe(true);
+});
+
+test.skipIf(!hasDom)('two disclosures and a tucked sitting each keep their worker until the last one closes', async () => {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<Window paneOpen />);
+  });
+  await flush();
+  let first!: () => void;
+  let other!: () => void;
+  await act(async () => {
+    first = observeWorker!(T);
+    other = observeWorker!('msg_other');
+  });
+  expect(workerReads).toEqual([T, 'msg_other']);
+  await act(async () => q('[data-one]')!.click());
+  await act(async () => {
+    q('[data-tuck]')!.click();
+    first();
+    other();
+  });
+  expect(workerReads).toEqual([T]);
+  await act(async () => q('[data-tuck]')!.click());
+  expect(q('[data-decision-card]')?.getAttribute('data-decision-card')).toBe(ALL[1]!.id);
+  await act(async () => q('[data-decision-close]')!.click());
+  expect(workerReads).toEqual([]);
 });
