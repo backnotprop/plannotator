@@ -274,6 +274,22 @@ describe('Plannotator Inbox launch switch', () => {
     }
   });
 
+  // Mistral Vibe's pixel M is the cells the Inbox draws, never the initial.
+  test('the Mistral Vibe mark is the Inbox app\'s and its pages show it', async () => {
+    const { VIBE_MARK_CELLS } = await import('../../packages/ui/components/icons/AgentIcons');
+    for (const page of [agentsPath, 'inbox/agents/mistral-vibe/index.html']) {
+      const html = await read(dist.on, page);
+      for (const c of VIBE_MARK_CELLS) expect(html, page).toContain(`d="${c.d}"`);
+    }
+  });
+
+  // An agent with its own page is set up there, not again on the Any MCP agent page.
+  test('the Any MCP agent page names no agent that has its own page', () => {
+    const any = LISTED_AGENTS.find((a) => a.slug === 'other-mcp-agents')!;
+    const words = [any.lede, ...any.setup.map((s) => `${s.do} ${s.see ?? ''}`), ...any.other.map((o) => o.title)].join('\n');
+    for (const agent of LISTED_AGENTS) if (agent !== any) expect(words, agent.name).not.toContain(agent.name);
+  });
+
   // Each tier's line on the overview says what every agent in it has. The
   // keys behind it must be exactly the columns where none of the tier's
   // agents answers no, so the words can't claim what one of them lacks.
