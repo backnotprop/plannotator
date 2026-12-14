@@ -350,7 +350,18 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     return { text, question: null };
   }
 
-  return { route, press, addByAgent, attachPending };
+  /**
+   * The message as the window reads it: a row whose change no longer stands (its line since replaced or taken out, or
+   * a removed line back) is marked `gone`, so it shows no Undo that would do nothing.
+   */
+  function asTheyStand<T extends InboxMessage>(message: T): T {
+    if (!message.rule_added?.length) return message;
+    const rules = inboxRulesModel(deps.loadConfig(), deps.wakes());
+    const holds = (row: InboxRuleAdded, line: string) => row.slots.some((slot) => linesOf(slot === "shared" ? rules.shared : rules.runtimes[slot]).includes(line));
+    return { ...message, rule_added: message.rule_added.map((row) => (row.undone_at || (row.text !== "" ? holds(row, row.text) : !holds(row, row.was ?? "")) ? row : { ...row, gone: true as const })) };
+  }
+
+  return { route, press, addByAgent, attachPending, asTheyStand };
 }
 
 export type InboxDontAskSetup = ReturnType<typeof createInboxDontAsk>;

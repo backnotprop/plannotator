@@ -17,6 +17,9 @@ function RuleRow({ messageId, row, live }: { messageId: string; row: InboxRuleAd
   const [open, setOpen] = useState(false);
   if (undone) return null;
   const removed = row.text === '';
+  // Its change no longer stands (the line replaced or taken out since, or the removed line back): no Undo, and a line
+  // no longer in the rules is struck through.
+  const gone = row.gone === true;
   const undo = async () => {
     setBusy(true);
     setError(null);
@@ -33,7 +36,7 @@ function RuleRow({ messageId, row, live }: { messageId: string; row: InboxRuleAd
     <div className="mt-1.5" data-rule-added="">
       <span className="ib-da-added">
         {removed ? 'Removed from your rules' : 'Added to your rules'}
-        {live && (
+        {live && !gone && (
           <>
             {' ·'}
             <button type="button" className="ib-da-b ib-da-undo" disabled={busy} onClick={() => void undo()}>
@@ -42,7 +45,7 @@ function RuleRow({ messageId, row, live }: { messageId: string; row: InboxRuleAd
           </>
         )}
       </span>
-      <button type="button" className="ib-da-rule" aria-expanded={open} data-open={open || undefined} onClick={() => setOpen(!open)}>
+      <button type="button" className="ib-da-rule" aria-expanded={open} data-open={open || undefined} data-gone={(gone && !removed) || undefined} onClick={() => setOpen(!open)}>
         {removed ? row.was : row.text}
         {open && !removed && row.was !== null && <del className="ib-da-was">{row.was}</del>}
       </button>

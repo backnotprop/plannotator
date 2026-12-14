@@ -269,6 +269,25 @@ test.skipIf(!hasDom)('read messages fold to lines; the new, the last and one hol
   expect(holdings(again, 'msg_A3')).toEqual(['picks=1 pick in your draft']);
 });
 
+test.skipIf(!hasDom)('an older message whose rule change the person has not seen opens with its row showing, no click; once seen it folds again', async () => {
+  const row = { id: 'rul_1', text: 'Merge once checks pass; do not ask.', was: null, by: 'agent' as const, at: '2026-10-10T16:00:00.000Z', slots: ['shared' as const] };
+  const withRow = (ruleSeq: number) => {
+    const thread = seven();
+    thread.messages[1] = { ...thread.messages[1]!, rule_added: [row], rule_seq: ruleSeq };
+    return thread;
+  };
+  // Saved after the person's last look (seq 13): the reply it sits under stays open, even inside the read run.
+  const el = await render(withRow(16));
+  expect(shown(el)).toEqual(['msg_A1:line', 'msg_P1:open', 'msg_A2:line', 'fold', 'msg_A3:line', 'msg_P3:line', 'divider', 'msg_A4:open']);
+  expect(article(el, 'msg_P1')!.querySelector('[data-rule-added]')!.textContent).toContain('Added to your rules');
+  expect(article(el, 'msg_P1')!.querySelector('[data-rule-added]')!.textContent).toContain(row.text);
+  act(() => root!.unmount());
+  host!.remove();
+  // Seen before the last look: the thread folds as it would without it.
+  const seen = await render(withRow(12));
+  expect(shown(seen)).toEqual(['msg_A1:line', 'fold', 'msg_A3:line', 'msg_P3:line', 'divider', 'msg_A4:open']);
+});
+
 test.skipIf(!hasDom)("a folded line's snippet is the person's answers when every question is answered, else the message's first words; and it says what the message holds", async () => {
   const el = await render(seven());
   act(() => (el.querySelector('[data-middle-fold] button') as HTMLButtonElement).click());

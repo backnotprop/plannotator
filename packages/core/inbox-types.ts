@@ -2340,6 +2340,11 @@ export interface InboxRuleAdded {
   index?: Partial<Record<"shared" | InboxPromptHost, number>>;
   kept?: true;
   undone_at?: string | null;
+  /**
+   * On the window's thread read only: the change no longer stands (its line was replaced or taken out since, or a
+   * removed line is back), so the row shows the line as it is now and no Undo. Absent from an older Inbox.
+   */
+  gone?: true;
 }
 
 /**
@@ -2436,6 +2441,12 @@ export interface InboxMessageWire extends InboxMessage {
    * the window records the next look. Absent from an older Inbox.
    */
   seq?: number;
+  /**
+   * On `GET /api/inbox/threads/:id` only: the seq of the line that last added a row to `rule_added`. Newer than the
+   * person's last look, the message opens unfolded (core `planFolds`), so the row shows with no click. Absent when the
+   * message has no row, and from an older Inbox.
+   */
+  rule_seq?: number;
   /**
    * On a person's reply, on `GET /api/inbox/threads/:id` only: how many of
    * the person's annotations (on attached files or a guided review's diffs)

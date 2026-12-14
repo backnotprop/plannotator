@@ -5093,6 +5093,9 @@
         "seq": {
           "type": "integer"
         },
+        "rule_seq": {
+          "type": "integer"
+        },
         "sent_annotations": {
           "type": "number"
         },
@@ -7803,6 +7806,10 @@
               "type": "null"
             }
           ]
+        },
+        "gone": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

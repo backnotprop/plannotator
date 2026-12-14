@@ -2625,6 +2625,7 @@ export class InboxStore {
         return {
           ...message,
           ...(seq === undefined ? {} : { seq }),
+          ...(this.ruleRowSeq.has(message.id) ? { rule_seq: this.ruleRowSeq.get(message.id)! } : {}),
           ...(message.author.kind === "person" ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
           // The person's own words as typed, when the store kept them apart (`sendReply`): the window draws them as they are.
           ...(message.author.kind === "person" && typeof this.messages.get(message.id)?.own_words === "string" ? { own_words: this.messages.get(message.id)!.own_words } : {}),

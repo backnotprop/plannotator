@@ -221,6 +221,21 @@ describe("add_rule", () => {
     expect(w.sharedRules()).toBe(`Be brief.\n${RULE}\nMerge when green.`);
   });
 
+  test("a row whose change no longer stands reads gone (no Undo that would do nothing); one that stands does not", async () => {
+    const w = world({ rules: { shared: "Be brief.\nMerge when green." } });
+    w.pick();
+    const reply = w.send();
+    await w.dontAsk.addByAgent({ rule: RULE, reply_to: reply.id, agent_session: "ses-charlie" });
+    await w.dontAsk.addByAgent({ rule: "", replaces: "Be brief.", reply_to: reply.id, agent_session: "ses-charlie" });
+    const gone = () => w.dontAsk.asTheyStand(w.store.message(reply.id)!).rule_added!.map((row) => row.gone ?? false);
+    expect(gone()).toEqual([false, false]);
+    // Later the added line is replaced, and the removed one is written back (Settings, another agent, a linked machine).
+    await w.dontAsk.addByAgent({ rule: "Deploy staging yourself.", replaces: RULE, agent_session: "ses-charlie" });
+    w.memory.saveRules({ inbox: { rules: `${w.sharedRules()}\nBe brief.` } });
+    // The replacement's own row (on the same newest message) still stands.
+    expect(gone()).toEqual([true, true, false]);
+  });
+
   test("Undo of a replacement whose new line was already a rule restores exactly the rules before it", async () => {
     const w = world({ rules: { shared: "Be brief.\nMerge when green.\nShip on Fridays." } });
     w.pick();

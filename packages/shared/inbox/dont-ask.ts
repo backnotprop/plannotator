@@ -41,11 +41,8 @@ export const INBOX_ADD_RULE_NO_SESSION = "add_rule: run it from your session (ag
 /** The line is in their rules already. */
 export const INBOX_ADD_RULE_ALREADY = "add_rule: they already have that rule.";
 
-/** The first line of the paragraph a session's next wake or tool result carries after the person's rules changed. */
-export const INBOX_RULES_CHANGED_LINE = "Their rules changed since this session started. These replace the ones you had:";
-
-/** The same paragraph when the rules were cleared. */
-export const INBOX_RULES_CLEARED_LINE = "The person cleared their rules; the ones you had no longer hold.";
+/** The "rules changed" paragraph's lines, in the connection contract (a wake's words never pass for them there). */
+export { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "./connection";
 
 /** The longest rule line, in characters. */
 export const INBOX_DONT_ASK_RULE_MAX = 500;

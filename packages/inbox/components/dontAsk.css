@@ -13,6 +13,8 @@
 [data-rule-added] .ib-da-added, [data-rule-added] .ib-da-rule, [data-rule-added] .ib-da-err { padding-left: 0; }
 /* A replacement, opened: the line it replaced, under the new one. */
 .ib-da-was { display: block; margin-top: 2px; text-decoration: line-through; opacity: 0.75; }
+/* A row whose change no longer stands: its line, no longer in the rules, struck through (no Undo beside it). */
+.ib-da-rule[data-gone] { text-decoration: line-through; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-da-b { min-height: 44px; padding-left: 10px; padding-right: 10px; font-size: var(--ib-fs-14, 14px); }
   .pn-inbox .ib-da-added { font-size: var(--ib-fs-14, 14px); }

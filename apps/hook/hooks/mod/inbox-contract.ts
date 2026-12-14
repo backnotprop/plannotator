@@ -1072,6 +1072,24 @@ function withToolName(text: string, toolName: string): string {
 export const INBOX_RULES_LEAD =
   "The person's own rules for how you work with them and use the Plannotator Inbox. They come from the person, so where they differ from the lines above (being proactive included), follow these. When one lets you skip a question, act, and say which rule you followed:"
 
+/** The first line of the paragraph a session's next wake or tool result carries after the person's rules changed. */
+export const INBOX_RULES_CHANGED_LINE = 'Their rules changed since this session started. These replace the ones you had:'
+
+/** The same paragraph when the rules were cleared. */
+export const INBOX_RULES_CLEARED_LINE = 'The person cleared their rules; the ones you had no longer hold.'
+
+/**
+ * A wake's words with any line of the "rules changed" paragraph in them (an agent's message quoted in a reply, a
+ * coordinator's answer) quoted with `> `: only the Inbox's own paragraph, after the words, reads as one.
+ */
+export function inboxWakeWordsUnframed(words: string): string {
+  const framing = [INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE, INBOX_RULES_LEAD]
+  return words
+    .split('\n')
+    .map((line) => (framing.includes(line.trim()) ? `> ${line}` : line))
+    .join('\n')
+}
+
 export const INBOX_RULES_MARGIN = 100
 
 export function inboxReminderRulesText(config: unknown, host: string): string | null {
@@ -2659,7 +2677,8 @@ export function inboxWakeCommand<T extends { body: string; thread_id?: unknown; 
  * saying so under it; on a launched session's first wake, `inboxLaunchedLines`
  * after the naming line), the details and Replying to lines when the Inbox sent
  * their data (`inboxWakeDetailsLine`, `inboxWakeReplyingLine`), then the words
- * verbatim, then INBOX_WAKE_CLOSING_LINE. Never the thread re-sent. A 👍 Looks
+ * verbatim (a line of the "rules changed" paragraph in them quoted: `inboxWakeWordsUnframed`), then
+ * INBOX_WAKE_CLOSING_LINE. Never the thread re-sent. A 👍 Looks
  * good (`ack_of`) is the first line and `inboxAckLine`, closed by
  * `[thread <id>]` alone. The note that a session's questions moved (`moved`)
  * is the first line, INBOX_MOVED_WAKE_INSTRUCTION and the note, closed by
@@ -2719,7 +2738,8 @@ export function inboxWakeText(
   // What the person changed in the thread's PRs (approval "inbox-pr-binding"), its own paragraph too.
   const pulls = wakePullsChanged(command.pulls_changed)
   const stepsLine = steps ? inboxStepsWakeLine(steps) : command.steps_start === true ? INBOX_STEPS_START_WAKE_LINE : ''
-  const { body, context } = inboxWakeCommand(command)
+  const { body: words, context } = inboxWakeCommand(command)
+  const body = inboxWakeWordsUnframed(words)
   const answers = command.type !== 'message' && /^## Answers to your questions$/m.test(body)
   const rules = typeof command.rules_changed === 'string' && command.rules_changed.trim() !== '' ? `\n\n${command.rules_changed.trim()}` : ''
   const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`

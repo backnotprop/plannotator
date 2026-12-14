@@ -12,7 +12,9 @@
  *
  * A linked machine that sends an empty or broken list can only take out the rules the two had agreed on, and the list
  * before any merge that took rules out is kept (`inboxRulesPrevious`). An Inbox from before this sends no `rules`
- * and reads none: it keeps its own list until it updates.
+ * and reads none: it keeps its own list until it updates. A list older than one already merged from that machine
+ * (its `stamp`) is not merged again. A change here, which writes no record, says `event: rules` to a linked machine
+ * that asks, so it reads this list again at once.
  */
 import { INBOX_PROMPT_HOSTS, type InboxPromptHost, type InboxPromptsChange } from "@plannotator/core/inbox-types";
 
@@ -21,9 +23,14 @@ export interface RuleSlots {
   runtimes: Record<InboxPromptHost, string | null>;
 }
 
-/** What a list says about the rules. */
+/**
+ * What a list says about the rules. `stamp`: moves forward with every change of the rules on that machine
+ * (`inboxRulesStamp`), so a list read late, older than one already merged, is not merged again (it would bring back
+ * a rule taken out since). Absent from an earlier build: no such check.
+ */
 export interface SharedRules {
   rules: RuleSlots;
+  stamp?: number;
 }
 
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
@@ -43,7 +50,8 @@ export function rulesOfConfig(config: unknown): RuleSlots {
 export function readSharedRules(value: unknown): SharedRules | null {
   const rules = record(record(value)?.rules);
   if (!rules || (rules.shared != null && typeof rules.shared !== "string")) return null;
-  return { rules: slotsOf(rules.shared, record(rules.runtimes), (slot) => slot) };
+  const stamp = record(value)?.stamp;
+  return { rules: slotsOf(rules.shared, record(rules.runtimes), (slot) => slot), ...(Number.isSafeInteger(stamp) ? { stamp: stamp as number } : {}) };
 }
 
 /** The rules in a slot's text: a line at the margin and the indented (or blank) lines under it, as written. */
@@ -104,38 +112,65 @@ const lost = (before: RuleSlots, after: RuleSlots) =>
     return ruleUnits(slot).some((unit) => !kept.includes(unit));
   });
 
+/** What this Inbox last agreed with a linked machine, and the stamp of that machine's list it last merged. */
+type Base = RuleSlots & { stamp?: number };
+
 export interface RulesSharedHost {
-  loadConfig: () => { inboxRulesBases?: unknown };
-  saveConfig: (patch: { inboxRulesBases?: Record<string, RuleSlots>; inboxRulesPrevious?: { rules: RuleSlots; at: string } }) => unknown;
+  loadConfig: () => { inboxRulesBases?: unknown; inboxRulesStamp?: unknown };
+  saveConfig: (patch: { inboxRulesBases?: Record<string, Base>; inboxRulesPrevious?: { rules: RuleSlots; at: string }; inboxRulesStamp?: number }) => unknown;
   savePrompts: (change: InboxPromptsChange) => void;
   /** Rewrites every agent note Plannotator wrote, as Settings' Save does. */
   refreshNotes: () => Promise<unknown>;
+  now?: () => number;
 }
 
 export function createRulesShared(host: RulesSharedHost) {
-  const state = (): SharedRules => ({ rules: rulesOfConfig(host.loadConfig()) });
-  const bases = (): Record<string, RuleSlots> => {
+  const stampNow = (): number => {
+    const held = host.loadConfig().inboxRulesStamp;
+    return Number.isSafeInteger(held) ? (held as number) : 0;
+  };
+  const state = (): SharedRules => ({ rules: rulesOfConfig(host.loadConfig()), stamp: stampNow() });
+  /** The rules changed here: the stamp moves past every earlier one (and the clock, so a config restored from before still moves on). */
+  const stamped = () => host.saveConfig({ inboxRulesStamp: Math.max(stampNow() + 1, (host.now ?? Date.now)()) });
+  const listeners = new Set<() => void>();
+  const changed = () => {
+    stamped();
+    for (const listener of listeners) listener();
+  };
+  const bases = (): Record<string, Base> => {
     const all = record(host.loadConfig().inboxRulesBases) ?? {};
     return Object.fromEntries(Object.entries(all).flatMap(([peer, value]) => {
-      const read = readSharedRules({ rules: value });
-      return read ? [[peer, read.rules]] : [];
+      const read = readSharedRules({ rules: value, stamp: record(value)?.stamp });
+      return read ? [[peer, { ...read.rules, ...(read.stamp !== undefined ? { stamp: read.stamp } : {}) }]] : [];
     }));
   };
   return {
     state,
+    /** Told when the rules change here (a save, a merge): a linked machine that asks (`rules=1`) reads this list again. */
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     /** Any change of the prompts here (Settings, an agent's `add_rule`, an Undo): linked machines merge it in. */
     save(change: InboxPromptsChange): void {
       host.savePrompts(change);
+      changed();
     },
     /** A linked machine's rules, read in its list: merged three ways against what the two last agreed on. */
     adopt(peer: string, far: SharedRules): boolean {
       const mine = state().rules;
       const all = bases();
-      const next = settleSharedRules(mine, far.rules, all[peer] ?? null);
-      if (!all[peer] || !same(all[peer]!, next.base)) host.saveConfig({ inboxRulesBases: { ...all, [peer]: next.base } });
+      const held = all[peer];
+      // Read late, older than a list of that machine already merged: nothing in it is news.
+      if (far.stamp !== undefined && held?.stamp !== undefined && far.stamp < held.stamp) return false;
+      const { stamp: _seen, ...base } = held ?? ({} as Base);
+      const next = settleSharedRules(mine, far.rules, held ? base : null);
+      const nextBase: Base = { ...next.base, ...(far.stamp !== undefined ? { stamp: far.stamp } : {}) };
+      if (!held || !same(held, nextBase)) host.saveConfig({ inboxRulesBases: { ...all, [peer]: nextBase } });
       if (same(next.rules, mine)) return false;
       if (lost(mine, next.rules)) host.saveConfig({ inboxRulesPrevious: { rules: mine, at: new Date().toISOString() } });
       host.savePrompts(sharedRulesChange(next.rules));
+      changed();
       void host.refreshNotes().catch(() => {});
       return true;
     },

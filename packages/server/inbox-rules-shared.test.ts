@@ -74,6 +74,33 @@ describe("three-way merge", () => {
     expect(readSharedRules(undefined)).toBeNull();
   });
 
+  test("a list read late, older than one already merged, cannot bring back a rule taken out since", () => {
+    const a = machine("Be brief.\nMerge when green.");
+    const b = machine();
+    settle({ a, b });
+    const older = a.list();
+    a.type("Be brief.");
+    settle({ a, b });
+    expect(b.rules()).toBe("Be brief.");
+    expect(b.shared.adopt("a", older)).toBe(false);
+    expect(b.rules()).toBe("Be brief.");
+  });
+
+  test("a hand edit of config.json is merged on the next read; each change here tells a linked machine to read again", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    let told = 0;
+    b.shared.subscribe(() => told++);
+    a.config.prompts!.inbox!.rules = "Be brief.\nTyped into config.json.";
+    settle({ a, b });
+    expect(b.rules()).toBe("Be brief.\nTyped into config.json.");
+    // The merge changed B's rules: B's own linked machines hear it.
+    expect(told).toBe(1);
+    b.type("Be brief.");
+    expect(told).toBe(2);
+  });
+
   test("three machines settle on the same list with every side's additions", () => {
     const [a, b, c] = [machine("One."), machine("Two."), machine("Three.")];
     settle({ a, b, c });
