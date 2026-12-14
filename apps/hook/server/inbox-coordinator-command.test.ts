@@ -12,6 +12,16 @@ import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
 
 describe("parse", () => {
+  test("an ask takes a stable key, a source on creation and the three request states", () => {
+    const args = ["ask", "mac", "--name", "Clean install", "--from", "msg_one", "--state", "in-progress", "--json"];
+    expect(parseCoordinatorCommand(args)).toMatchObject({ ok: true, json: true, call: { verb: "ask", key: "mac", from: "msg_one", name: "Clean install", state: "in-progress" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--state", "complete"])).toMatchObject({ ok: true, call: { key: "mac", state: "complete" } });
+    expect(parseCoordinatorCommand(["asks"])).toMatchObject({ ok: true, call: { verb: "asks" } });
+    for (const argv of [["ask", "mac"], ["ask", "a b", "--state", "open"], ["ask", "mac", "--state", "working"], ["asks", "--from", "msg_one"], ["list", "--state", "complete"]]) {
+      expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    }
+  });
+
   test("each verb's words and flags", () => {
     const call = (argv: string[]) => {
       const parsed = parseCoordinatorCommand(argv);
