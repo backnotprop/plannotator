@@ -12444,8 +12444,6 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 /* A name is a small tooltip over its emoji, after a short rest (a sweep along the row shows none). */
 .ib-react-pop[data-reaction-tray] .ib-react-cell[data-tip]::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translate(-50%, 3px); padding: 3px 8px; border-radius: 7px; background: var(--foreground); color: var(--background); font-size: var(--ib-fs-12, 12px); font-weight: 550; line-height: 1.35; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 120ms ease-out, transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ib-react-pop[data-reaction-tray] .ib-react-cell[data-tip][data-highlighted]::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 380ms; }
-/* Opened by a resting pointer, nothing highlighted yet: the 👍's name shows at once (the foot's 👍 shows no words). */
-.ib-react-pop[data-reaction-tray]:not(:has(.ib-react-cell[data-highlighted])) .ib-react-cell[data-reaction="looks-good"][data-tip]::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 0s; }
 @media (hover: hover) and (pointer: fine) {
   .ib-react-pop[data-reaction-tray] .ib-react-cell[data-highlighted] .ib-react-e:not(.ib-react-hole) { transform: translateY(-3px) scale(1.18); }
 }
