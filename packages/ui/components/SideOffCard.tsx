@@ -28,7 +28,8 @@ export function SideOffCard({ icon, off, action }: { icon: React.ReactNode; off:
             data-pn-touch-target="true"
             data-pn-touch-target-icon="true"
             data-annotation-side=""
-            className="p-1.5 rounded-md transition-colors text-foreground opacity-40 cursor-default"
+            // As the off Side without a card (AnnotationToolbar): its mark gray and dimmed.
+            className="p-1.5 rounded-md transition-colors text-foreground grayscale opacity-[0.55] cursor-default"
           />
         }
       >
