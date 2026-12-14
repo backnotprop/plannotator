@@ -153,7 +153,7 @@ test('beside an open thread the two-line rows have no line either', async () => 
   const today = await line();
   await back();
   expect(soft).toEqual(today);
-  expect(await page.locator('section.ib-pane .ib-phead').evaluate((e) => getComputedStyle(e).borderBottomStyle)).toBe('none');
+  expect(await page.locator('section.ib-pane .ib-phead').evaluate((e) => getComputedStyle(e).borderBottomWidth)).toBe('0px');
   await shot(page, '2-thread');
 });
 
