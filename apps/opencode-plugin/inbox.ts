@@ -130,7 +130,6 @@ export const STEER_IDLE_GRACE_MS = 3_000;
  */
 export const STEER_WATCH_MS = 2_000;
 
-/** How often a shared server's plugin looks whether the Inbox's watch list changed (a stat; read only on a change). */
 export const WATCH_LIST_MS = 250;
 
 /**
@@ -672,13 +671,8 @@ class OpenCode2Wakes {
     if (this.wakes.has(sessionID)) this.titles.set(sessionID, openCodeSessionLabel(title));
   }
 
-  /** The sessions the shared server's watch list named at the last read (`follow`). */
   private readonly listed = new Set<string>();
 
-  /**
-   * An Inbox's shared server: watch every session its list names (`OPENCODE_LAUNCH_WATCH_ENV`), also one that has not
-   * run here yet, and let go of one taken off it (stopped, or opened in Terminal). Read now and whenever it changes.
-   */
   private follow(file: string): void {
     let stamp = "";
     const read = () => {
@@ -704,7 +698,6 @@ class OpenCode2Wakes {
       }
       this.listed.clear();
       for (const session of sessions) this.listed.add(session);
-      // Said back, so the Inbox knows no poll of a session let go follows.
       try {
         const seen = openCodeWatchSeenFile(file);
         writeFileSync(`${seen}.${process.pid}.tmp`, JSON.stringify({ sessions: [...sessions] }), { mode: 0o600 });

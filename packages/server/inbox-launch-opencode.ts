@@ -40,11 +40,7 @@ export function parseOpenCodeVersion(stdout: string): string | null {
   return /(\d+\.\d+\.\d+)/.exec(stdout)?.[1] ?? null;
 }
 
-/**
- * The newest Plannotator OpenCode plugin in OpenCode's package cache, and what it can do: `launches`, start sessions
- * from the Inbox (it reads OPENCODE_LAUNCH_ENV); `shares`, live on the Inbox's one shared server (it follows the
- * watch list, OPENCODE_LAUNCH_WATCH_ENV). Without `shares` the Inbox runs one server per session, as before.
- */
+/** `shares`: the plugin follows the shared server's watch list; without it, one server per session. */
 export function installedOpenCodePlugin(cacheHome: string): { version: string; launches: boolean; shares: boolean } | null {
   const root = join(cacheHome, "opencode", "npm", "@plannotator");
   let specs: string[] = [];
@@ -385,22 +381,14 @@ interface OpenCodeServer {
   events: AbortController;
   /** Its env's credential-like values (its own password, the login's keys): never quoted on a line (`openCodeReason`). */
   hidden: string[];
-  /**
-   * A session on the Inbox's shared server: that server (its process, address and events are the session's own
-   * fields too). Ending the session lets it go there (`release`); the server goes on for the others. Absent: the
-   * session's own server, or the shared server itself.
-   */
+  /** Set on a session that runs on the shared server: ending it only takes it off the watch list. */
   shared?: OpenCodeServer;
-  /** The shared server's sessions, by id (on the shared server only). */
   hosts?: Map<string, OpenCodeServer>;
-  /** A session on the shared server: resolves its `ended` when it is let go. */
   release?: (code: number) => void;
 }
 
-/** How long letting a session go on the shared server waits for its plugin to say so (`letGoSeen`). */
 export const LET_GO_MS = 3_000;
 
-/** The Inbox's watch list for its shared OpenCode server (`OPENCODE_LAUNCH_WATCH_ENV`), in its data dir. */
 export const openCodeWatchListFile = (dataDir: string) => join(dataDir, "inbox", "opencode-sessions.json");
 
 /** A turn's start and its ends: no tool of the turn before is still open. */
@@ -535,7 +523,6 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
               const event = JSON.parse(data) as { type?: unknown; data?: Record<string, any> };
               if (!s.hosts) onEvent(s, event);
               else {
-                // The shared server: each event to the session it names.
                 const sessionID = openCodeEventData(event.type, event.data)?.sessionID;
                 const h = typeof sessionID === "string" ? s.hosts.get(sessionID) : undefined;
                 if (h && !h.exited) onEvent(h, event);
@@ -550,11 +537,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
 
   type SpawnResult = { ok: true; server: OpenCodeServer } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string };
 
-  /**
-   * Starts one `opencode serve` and waits until it answers and Plannotator's plugin is loaded in it. `launchId` names
-   * the launch it is for ("" for the shared server, which logs to the Inbox's log); `session`, the session its plugin
-   * watches from the start (a session's own server resumed).
-   */
+  /** `launchId` "" is the shared server. */
   const boot = async (o: { launchId: string; folder: string; cwd: string; session: string | null; env: LaunchEnv; password: string; path: string; log: (text: string) => void }): Promise<SpawnResult> => {
     const port = await freePort();
     let proc: ReturnType<typeof Bun.spawn>;
@@ -616,7 +599,6 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     return { ok: true, server: s };
   };
 
-  /** A session's own server (an older plugin, which can't share one): its plugin watches `session` from the start. */
   const spawnServer = async (launch: InboxLaunchRecord, session: string | null, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
     const password = randomBytes(24).toString("base64url");
     const env = openCodeSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg(), session, password);
@@ -626,11 +608,6 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     return boot({ launchId: launch.id, folder: launch.folder, cwd: launch.folder, session, env, password, path, log: (text) => ctx.startLog(launch.id, text) });
   };
 
-  /**
-   * The Inbox's one shared OpenCode server, for every session it starts or continues while its plugin can share one
-   * (`installedOpenCodePlugin().shares`): started on first need, from the home folder, every request naming its
-   * session's folder. Its plugin watches the sessions the watch list names (`writeWatchList`).
-   */
   let shared: OpenCodeServer | null = null;
   let sharing: Promise<SpawnResult> | null = null;
   const sharesNow = () => installedOpenCodePlugin(cacheHome())?.shares === true;
@@ -660,7 +637,6 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const server = result.server;
       server.hosts = new Map();
       shared = server;
-      // The shared server ended (on its own, or the Inbox closing): so did every session on it.
       void server.ended.then((code) => {
         for (const h of server.hosts!.values()) {
           if (h.exited) continue;
@@ -681,7 +657,6 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     });
     return sharing;
   };
-  /** A session on the shared server, for `launch`: its requests name the launch's folder. */
   const hostOn = (server: OpenCodeServer, launch: InboxLaunchRecord, session: string | null): OpenCodeServer => {
     let release!: (code: number) => void;
     const ended = new Promise<number>((done) => (release = done));
@@ -693,10 +668,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     }
     return h;
   };
-  /**
-   * Until the shared server's plugin says it no longer watches `session` (its `.seen` file), at most LET_GO_MS: its
-   * last polls would otherwise read as the session started again by hand. The server ending lets go of it too.
-   */
+  // Until the plugin stops polling it, its last polls would read as the session started again by hand.
   const letGoSeen = async (server: OpenCodeServer, session: string) => {
     const seen = openCodeWatchSeenFile(openCodeWatchListFile(ctx.dataDir));
     const until = Date.now() + LET_GO_MS;
@@ -710,7 +682,6 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     }
     if (!server.exited) ctx.log(`opencode: the shared server's plugin did not say it let go of ${session} within ${LET_GO_MS} ms`);
   };
-  /** Lets a session on the shared server go: off its watch list (its plugin lets go of it too); the server goes on. */
   const letGo = (h: OpenCodeServer, why: Ending) => {
     if (h.exited) return;
     h.ending ??= why;
@@ -752,7 +723,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const nothing = (text: string): ResumeResult => ({ exitCode: 0, text, failure: null });
 
   /** OpenCode's session for a launch, on a server made for it: `start` keeps that server, `rexCommand` ends it. */
-  /** `unwatched`: made for another process to run (Rex's tab): never on the shared server's watch list. */
+  // `unwatched`: Rex's tab runs it, not the shared server.
   const makeSession = async (launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; unwatched?: boolean }): Promise<{ ok: true; session: string; server: OpenCodeServer } | ({ ok: false } & LaunchStartFailure)> => {
     const sharing = sharesNow();
     const result = sharing ? await sharedServer(input.login) : await spawnServer(launch, null, input.login, () => false);
@@ -1103,7 +1074,6 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         const sharing = sharesNow();
         const result = sharing ? await sharedServer(login) : await spawnServer(launch, session, login, () => mark.cancel !== null);
         if (sharing && result.ok && !mark.cancel) {
-          // On the shared server: its plugin watches the session once the watch list names it.
           hostOn(result.server, launch, session);
           ctx.startLog(launch.id, `session ${session} on the shared opencode serve at ${result.server.url}`);
         }
@@ -1148,7 +1118,6 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const s = running(session);
       if (!s) return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
       void end(s, "handoff");
-      // On the shared server only this session is let go (its turn stopped): Terminal opens it at once.
       if (s.shared) return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
       return openCodeHandoffCommand(binName, launch.folder, session, s.proc.pid, dataDirArg());
     },

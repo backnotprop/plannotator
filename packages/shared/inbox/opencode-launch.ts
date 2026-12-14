@@ -30,15 +30,9 @@ export function openCodeEventData(type: unknown, data: Record<string, unknown> |
 export const OPENCODE_FORM_ELSEWHERE =
   "Nobody sees this question here: the person follows this session in the Plannotator Inbox. Ask it there with the plannotator_inbox tool (send_message, one :::question block per question), go on with what doesn't need the answer, and end your turn if nothing is left: their answer comes back as your next message.";
 
-/**
- * Where an Inbox's shared OpenCode server finds the sessions it hosts (an absolute file path): the Inbox writes the
- * list (`{ "sessions": [<id>, ...] }`) and the plugin there watches each listed session, polls for it and wakes it,
- * also one that has not run on this server yet (a session made on an earlier server, continued here). A session
- * taken off the list is let go (stopped, or opened in Terminal).
- */
+/** The Inbox's shared server: the file listing the sessions its plugin watches (`{ "sessions": [...] }`). */
 export const OPENCODE_LAUNCH_WATCH_ENV = "PLANNOTATOR_INBOX_LAUNCHED_WATCH";
 
-/** The sessions a watch list names (valid ids only, each once); none for anything unreadable. */
 export function parseOpenCodeWatchList(text: string | null): string[] {
   try {
     const sessions = (JSON.parse(text ?? "") as { sessions?: unknown }).sessions;
@@ -48,13 +42,9 @@ export function parseOpenCodeWatchList(text: string | null): string[] {
   }
 }
 
-/**
- * Where the shared server's plugin says which sessions it watches now (the same `{ "sessions": [...] }`), written
- * each time it applied the list: the Inbox waits on it before it counts a session let go (no poll of it follows).
- */
+/** What the plugin watches now, written after each read of the list: the Inbox waits on it before a session counts as let go. */
 export const openCodeWatchSeenFile = (watchFile: string) => `${watchFile}.seen`;
 
-/** The watch list a launched plugin follows, from its env: null unless an absolute path. */
 export function openCodeWatchFile(env: Readonly<Record<string, string | undefined>>): string | null {
   const file = env[OPENCODE_LAUNCH_WATCH_ENV];
   return typeof file === "string" && isAbsolute(file) ? file : null;
