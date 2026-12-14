@@ -7091,6 +7091,9 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* 👍 shows no words, on a phone too (they stay its name, and its tip says them to the keyboard). */
 .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 .pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { padding-inline: 10px; justify-content: center; }
+/* Apple's 👍 inks only the left ~3/4 of its advance: trim the advance to the ink, so the glyph sits centred between its
+   seams with Reply's inner gap. A whole-pixel size keeps the bitmap on the centre line at every text size. */
+.pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji { margin-inline: -0.04em -0.29em; font-size: round(var(--ib-fs-15, 15px), 1px); }
 /* The answers' segments. One after another takes the row's gap back (8 px, 6 px tight: `.ib-footbtns`'s literal gaps,
    change them together) and draws the seam. Padding never depends on the 👍's press. */
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn),

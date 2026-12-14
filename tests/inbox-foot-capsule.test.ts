@@ -87,6 +87,18 @@ describe('the uniform foot', () => {
     expect(gone.map((r) => r.selector)).toEqual([]);
   });
 
+  test("the 👍 sits centred between its seams: one padding both sides, its words take no width, and its glyph's empty right side is trimmed", () => {
+    const own = (part: string) => rules.filter((r) => r.selectors.some((s) => s.includes('.ib-footbtns') && s.endsWith(part)));
+    const pads = own('.ib-ack').flatMap((r) => r.nodes.flatMap((n) => (n.type === 'decl' && n.prop.startsWith('padding') ? [n.toString()] : [])));
+    expect(pads).toEqual(['padding-inline: 10px']);
+    expect(own('.ib-ack-l').map((r) => decl(r, 'position'))).toEqual(['position: absolute']);
+    // Apple's 👍 inks the left ~0.04em to ~0.98em of its 1.27em advance (measured in the window, 2026-12-14).
+    const trim = own('.ib-ack-emoji').map((r) => decl(r, 'margin-inline')).find(Boolean);
+    const [start, end] = (trim ?? '').replace('margin-inline: ', '').split(' ').map(parseFloat);
+    expect(start).toBeLessThan(0);
+    expect(end).toBeLessThan(start!);
+  });
+
   test('a pressed 👍 is its own pill: the seam on it, and its reach hiding the seams beside it, hold only while it is unpressed', () => {
     const thumbReached = (s: string) => compounds(s).some((c) => /\.ib-(ack|react)\b/.test(c) && /:hover|:focus-visible/.test(c));
     const joins = rules.flatMap((r) => r.selectors.filter((s) => s.endsWith('::before') && ((thumb(s) && decl(r, 'content')) || thumbReached(s))));
