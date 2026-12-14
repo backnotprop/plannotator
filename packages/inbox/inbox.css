@@ -1643,6 +1643,8 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 .ib-cfield { position: relative; }
 .ib-rtext.pn-ref-input { color: transparent; }
 .ib-rtext.pn-ref-input.pn-ref-composing { color: var(--foreground); }
+/* Selected words look as they do over the mirror: the text under theme.css's 30% primary wash. */
+.ib-rtext.pn-ref-input.pn-ref-composing::selection { color: color-mix(in srgb, var(--foreground) 70%, var(--primary)); }
 .ib-cfield [data-skill-human-only-notice] { padding: 0 12px 6px; margin-top: -2px; }
 /* The skill picker (ComposerField's FloatingSkillMenu): portaled to the Inbox's root (compose: into its dialog) and
    hung off a box laid over the field (compose: the caret's line), so no scrolling foot, clipping pane or stacking
@@ -2234,41 +2236,50 @@ button.ib-acct-r:focus-visible .ib-acct-sw { opacity: 0.72; }
 .ib-acct-quiet { display: flex; align-items: center; min-height: 34px; margin-left: 28px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-acct-quiet > p { margin: 0; color: var(--foreground); }
 p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
-/* The sidebar's Usage row and its peek (Usage.tsx): nothing here has a color of its own until a limit reaches 90%. */
-.ib-nav[data-usage-nav][data-open] { background: var(--ib-side-hover-h, var(--muted)); }
+/* The sidebar's Accounts row (AccountsPage.tsx): plain until a limit reaches 90%, then that figure with its tool's mark. */
 .ib-usage-fig { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; color: color-mix(in oklab, var(--warning) 70%, var(--foreground)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib-usage-fig .ib-mk path { fill: currentColor; }
-.ib-tidy.ib-usage { width: 264px; padding: 5px; font-size: var(--ib-fs-13-5, 13.5px); }
-.ib-usage-row { display: block; width: 100%; padding: 7px 8px 9px; border: 0; border-radius: var(--ib-rl-sm-s, 7px); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-@media (hover: hover) { .ib-usage-row:hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); } }
-.pn-inbox .ib-usage-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.ib-usage-who { display: flex; align-items: center; gap: 6px; min-height: 18px; min-width: 0; font-weight: 550; }
-.ib-usage-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-usage-note { margin-left: auto; flex: none; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; color: var(--muted-foreground); }
-.ib-usage-note[data-high] { font-weight: 550; color: color-mix(in oklab, var(--warning) 70%, var(--foreground)); }
-.pn-inbox .ib-usage-go { margin-left: auto; flex: none; width: 12px; height: 12px; color: var(--muted-foreground); opacity: 0.6; }
-.pn-inbox .ib-usage-note + .ib-usage-go { margin-left: 0; }
-.ib-usage-row:hover .ib-usage-go { opacity: 1; }
-.ib-usage-lines { display: grid; grid-template-columns: minmax(34px, 72px) minmax(0, 1fr) 30px; gap: 5px 8px; align-items: center; margin-top: 7px; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
-.ib-usage-lines[data-reset] { grid-template-columns: minmax(34px, 72px) minmax(0, 1fr) 30px auto; }
-.ib-usage-k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
-.ib-usage-v { font-weight: 550; text-align: right; }
-.ib-usage-v[data-high] { color: color-mix(in oklab, var(--warning) 70%, var(--foreground)); }
-.ib-usage-tr { display: block; height: 4px; border-radius: 99px; background: color-mix(in oklch, var(--foreground) 10%, transparent); overflow: hidden; }
-.ib-usage-tr::after { content: ""; display: block; height: 100%; width: var(--ib-acct-w); border-radius: 99px; background: color-mix(in oklch, var(--foreground) 45%, transparent); }
-.ib-usage-tr[data-high]::after { background: var(--warning); }
-.ib-usage-t { display: none; color: var(--muted-foreground); font-size: var(--ib-fs-11-5, 11.5px); text-align: right; white-space: nowrap; }
-.ib-usage-lines[data-reset] .ib-usage-t { display: block; }
-/* A reading that can't be trusted: muted, as Settings mutes it. */
-.ib-usage-lines[data-muted] .ib-usage-v { font-weight: 400; color: var(--muted-foreground); }
-.ib-usage-lines[data-muted] .ib-usage-tr::after { background: color-mix(in oklch, var(--foreground) 20%, transparent); }
-/* A phone: the same content in the bottom sheet Tidy uses, at a phone's sizes. */
-.ib-tidy-pos[data-phone] .ib-usage-row { padding: 10px 8px 12px; }
-.ib-tidy-pos[data-phone] .ib-usage-who { gap: 8px; }
-.ib-tidy-pos[data-phone] .ib-usage-note { font-size: var(--ib-fs-14, 14px); }
-.ib-tidy-pos[data-phone] .ib-usage-lines { gap: 9px 10px; font-size: var(--ib-fs-14, 14px); grid-template-columns: minmax(40px, 84px) minmax(0, 1fr) 40px; }
-.ib-tidy-pos[data-phone] .ib-usage-lines[data-reset] { grid-template-columns: minmax(40px, 84px) minmax(0, 1fr) 40px auto; }
-.ib-tidy-pos[data-phone] .ib-usage-t { font-size: var(--ib-fs-13, 13px); }
+/* Accounts page (AccountsPage.tsx). */
+.ib-ov { --ib-ov-cols: minmax(150px, 1.15fr) repeat(3, minmax(120px, 1fr)); max-width: 1080px; }
+.ib-ov-bar { display: flex; align-items: center; gap: 14px; margin: 10px 0 22px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.pn-inbox .ib-ov-refresh { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 4px 2px; color: var(--muted-foreground); font: inherit; cursor: pointer; }
+.pn-inbox .ib-ov-refresh:hover:not(:disabled) { color: var(--foreground); }
+.pn-inbox .ib-ov-refresh:disabled { opacity: 0.5; cursor: default; }
+.ib-ov-empty, .ib-ov-line { margin: 10px 0 0; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-ov-tool { margin-bottom: 28px; }
+.ib-ov-th, .ib-ov-row { display: grid; grid-template-columns: var(--ib-ov-cols); column-gap: 24px; }
+.ib-ov-th { align-items: end; padding-bottom: 8px; border-bottom: 1px solid var(--ib-hair, var(--border)); }
+.ib-ov-tn { display: flex; align-items: center; gap: 9px; font-size: var(--ib-fs-14, 14px); font-weight: 600; color: var(--foreground); }
+.ib-ov-cl { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 500; }
+.ib-ov-row { align-items: center; padding: 12px 0; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+.ib-ov-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ib-ov-nm { display: flex; align-items: baseline; gap: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); overflow-wrap: anywhere; }
+.ib-ov-plan { font-weight: 400; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
+.ib-ov-sub { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
+.ib-ov-row[data-stale] .ib-ov-sub { color: var(--warning); }
+.ib-ov-m { display: grid; grid-template-columns: minmax(0, 1fr) 40px; column-gap: 10px; row-gap: 3px; align-items: center; min-width: 0; }
+.ib-ov-k { display: none; grid-column: 1 / 3; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 500; }
+.ib-ov-tr { display: block; height: 4px; border-radius: 99px; background: color-mix(in oklch, var(--foreground) 10%, transparent); overflow: hidden; }
+.ib-ov-tr::after { content: ""; display: block; height: 100%; width: var(--ib-ov-w); border-radius: 99px; background: color-mix(in oklch, var(--foreground) 45%, transparent); }
+.ib-ov-pct { text-align: right; font-size: var(--ib-fs-13, 13px); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--foreground); }
+.ib-ov-rs { grid-column: 1 / 3; min-height: 16px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ib-ov-m[data-high] .ib-ov-tr::after { background: var(--warning); }
+.ib-ov-m[data-high] .ib-ov-pct, .ib-ov-m[data-high] .ib-ov-rs { color: var(--warning); }
+.ib-ov-m[data-expired] .ib-ov-pct { color: var(--muted-foreground); font-weight: 400; }
+.ib-ov-none { grid-column: 1 / 3; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-ov-problem { grid-column: 2 / -1; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-ov-problem code { font-size: 0.95em; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  /* The phone's .ib-dpage has no inset. */
+  .ib-ov > :not(.ib-dh) { margin-inline: 16px; }
+  .ib-ov .ib-ov-bar { margin-top: 4px; }
+  .ib-ov-th { grid-template-columns: 1fr; }
+  .ib-ov-cl { display: none; }
+  .ib-ov-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; column-gap: 18px; padding: 14px 0; }
+  .ib-ov-who, .ib-ov-problem { grid-column: 1 / -1; }
+  .ib-ov-k { display: block; }
+}
+
 .ib-arcblock .ib-arcnone { margin: 14px 0 8px; }
 .ib-arcblock .ib-arcghead { border-bottom: 0; margin: 14px 0 6px; }
 
@@ -3919,7 +3930,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   /* One screen at a time: the pane is the screen, edge to edge, with no card around it. */
   .ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { border-radius: 0; box-shadow: none; }
   .ib-main > .ib-listcol > .ib-lbody { border-radius: 0; }
-  body:has(.pn-inbox) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) { font-size: 16px !important; }
+  body:has(.pn-inbox) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select, [data-pn-mobile-editable-mirror]) { font-size: 16px !important; }
   .ib-lbody, .ib-pbody, .ib-spage, .ib-dpage, .ib-docscroll, .ib-gbody, .ib-wn { overscroll-behavior: contain; }
 
   /* one screen at a time: the list stays mounted under an open thread (its scroll kept for Back) */
@@ -4589,6 +4600,9 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-cn p { margin: 4px 0 0; color: var(--muted-foreground); line-height: 1.55; max-width: 620px; }
 .ib-cn p b { color: var(--foreground); font-weight: 650; }
 .ib-cn .ib-cn-err { color: var(--destructive); font-size: var(--ib-fs-13, 13px); }
+/* What a one-click Connect writes (handbook decision 0036): one quiet line under the step's words. */
+.ib-cn .ib-cn-writes { margin-top: 8px; font-size: var(--ib-fs-13, 13px); }
+.ib-cn-writes code { font-family: var(--font-mono); font-size: 0.92em; }
 .ib-cn-acts { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
 .ib-cn-blk { display: flex; flex-direction: column; gap: 8px; max-width: 640px; min-width: 0; }
 .ib-cn-body { margin-top: 12px; }
@@ -5322,6 +5336,11 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-cp-fopt > svg.ib-ic { color: var(--muted-foreground); }
 .ib-cp-fopt s { color: var(--muted-foreground); }
 /* Last, under a line: "New scratch folder" (· trust it once, while the agent does not trust its root). */
+/* Ticking several (FolderMenu `ticks`): the Board chip's box on each row, and "Sits here" at the row's end. */
+.ib-cp-tick { color: var(--muted-foreground); }
+.ib-cp-tick[data-on] { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }
+.ib-cp-folders .ib-cp-list:has(.ib-cp-tick) { grid-template-columns: auto minmax(0, max-content) minmax(min(12ch, 30%), 1fr) max-content; }
+.ib-cp-check[data-sits] { width: auto; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .ib-cp-folders .ib-cp-list > .ib-cp-cap-line { grid-column: 1 / -1; margin: 4px 2px; }
 .ib-cp-scratch .ib-cp-trust { color: var(--muted-foreground); }
 /* Under an untrusted scratch row: what the first start asks (the root is the folder to trust). */
@@ -6014,7 +6033,9 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .question-block [data-question-tile] > label[data-question-option], .pn-inbox .question-block [data-question-tile] > label[data-question-option]:hover, .pn-inbox .question-block [data-question-tile] > label[data-question-option]:has(input:checked) { background: transparent; border-radius: 0; }
 /* Ledger. Let the prompt lead. Status, facts and the reason are text, leaving the
    selected row and the footer action as the only filled controls. */
-.pn-inbox fieldset[data-question-layout="ledger"] { padding: 16px clamp(15px, 1.3vw, 19px) 12px; }
+/* The side inset grows with the window, but a card in a column under about 380 px (the percentage: the card's column)
+   tapers to 14 px, so its footer keeps one row at 300 px and phone pictures go two across from a 360 px window. */
+.pn-inbox fieldset[data-question-layout="ledger"] { padding: 16px min(clamp(15px, 1.3vw, 19px), max(14px, 10% - 19px)) 12px; }
 .pn-inbox [data-question-heading] > [data-question-part="prompt"] { flex: 1; min-width: 0; font-size: var(--ib-fs-17, 17px); font-weight: 640; letter-spacing: -0.02em; }
 .pn-inbox [data-question-heading] > [data-question-tag] {
   margin-top: 3px; padding: 0; border: none; background: none; color: var(--muted-foreground);
@@ -7039,7 +7060,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    out the same whatever the step says: it never wraps the row, grows it or moves another button. The line sits at the
    slot's start, after the answers ("Uniform A"); the step's words end in "…" first. With no checklist there is no slot. */
 .pn-inbox .ib-footbtns:has(> .ib-st-edge) { flex: 1 1 auto; }
-.ib-st-edge { flex: 1 1 0; min-width: 9rem; contain: inline-size; display: flex; justify-content: flex-start; }
+.ib-st-edge { flex: 1 1 0; min-width: calc(9rem - var(--ib-st-room, 0px)); contain: inline-size; display: flex; justify-content: flex-start; }
 .pn-inbox .ib-btn.ib-st-line { position: relative; min-width: 0; max-width: min(100%, 34rem); gap: 6px; padding: 0 8px 0 10px; font-weight: 450; }
 .ib-st-line[data-popup-open] .ib-oq-chev { transform: none; }
 /* A finger gets 44 px without the row growing. */
@@ -7094,38 +7115,38 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    chevron go, as on a phone; the name keeps them. */
 .ib-footrow[data-fit~="steps"] .ib-st-line .ib-st-at, .ib-footbtns[data-steps-fit] .ib-st-line .ib-st-at,
 .ib-footrow[data-fit~="steps"] .ib-st-line .ib-oq-chev, .ib-footbtns[data-steps-fit] .ib-st-line .ib-oq-chev { display: none; }
-.ib-footrow[data-fit~="steps"] .ib-st-edge, .ib-footbtns[data-steps-fit] .ib-st-edge { min-width: 6.5rem; }
+.ib-footrow[data-fit~="steps"] .ib-st-edge, .ib-footbtns[data-steps-fit] .ib-st-edge { min-width: calc(6.5rem - var(--ib-st-room, 0px)); }
 /* A phone: the line keeps the step and its time. */
 .ib-st-line[data-phone] { padding: 0 10px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-st-edge { min-width: 6.5rem; }
+  .ib-st-edge { min-width: calc(6.5rem - var(--ib-st-room, 0px)); }
 }
 /* One centre line for the foot row: every mark (icons, the step mark, the keycap, the 👍's box) sits on the text's
    x-height centre. Flex centring puts a mark on the centre of Inter's content area, which is its cap-height centre;
    the x-height centre is 0.04em lower (measured for Inter at the foot's sizes, 0.53 px at 13.5 px; not exact by
    construction, so another font may sit a few tenths of a pixel off). */
-.pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-stg, [data-plan-book], .ib-btn-kbd, .ib-ack-emoji, .ib-oq-chev) { translate: 0 0.04em; }
-.pn-inbox .ib-pfoot .ib-footrow .ib-oq-chev > .ib-ic { translate: none; }
-/* The thread foot as one system (the owner's pick "Uniform A", 2026-12-14). At rest every control is words on one
-   baseline, packed at the start: no fill, no edge (a pressed 👍 keeps its tint for its undo seconds). Reached (the
-   pointer, or keyboard focus: a mouse click's lingering focus is not a reach) a quiet pill paints behind words that do
-   not move: only colours change. Amber needs the person, the shimmer works, a muted check is done. The answers (Send,
-   Reply or Edit draft, 👍, the open questions, Plan) are one group of segments with a seam between; reaching one gives
-   it its own pill and hides the seams that touch it. A hairline starts each further group (an ended session's
-   actions, the step line, the draft note). An open list or checklist shows only its turned chevron. */
+.pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-stg, [data-plan-book], .ib-btn-kbd, .ib-ack-emoji) { translate: 0 0.04em; }
+/* The chevron and Reply's arrow draw their ink low in their box already: moved down too, they sat 0.5-0.8 px under
+   the words' x-height centre (measured 12-15 px at 2x and 3x); unmoved, within 0.3 px. */
+.pn-inbox .ib-pfoot .ib-footrow :is(.ib-oq-chev > .ib-ic, .ib-ic[data-icon="reply"]) { translate: none; }
+/* The thread foot as one system (the owner's picks "Uniform A" and "No pipes, groups set apart", 2026-12-14). At rest
+   every control is words on one baseline, packed at the start: no fill, no edge, no line between (a pressed 👍 keeps
+   its tint for its undo seconds). Reached (the pointer, or keyboard focus: a mouse click's lingering focus is not a
+   reach) a pill paints behind words that do not move; held down, the pill deepens and gives a little. Amber needs the
+   person, the shimmer works, a muted check is done. Space alone groups the row: the answers (Send, Reply or Edit
+   draft, 👍) sit close, and each further group (the open questions, an ended session's actions, the step line, the
+   draft note) starts `--ib-foot-group` further on. An open list or checklist shows only its turned chevron. */
 .pn-inbox .ib-pfoot {
-  --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
-  --ib-foot-group: 16px;
-  /* The reached pill: a tint of the text over the foot, so it shows on every theme (some themes' --muted is no
-     darker than their --card). Strengths match the default theme's earlier muted pill. */
-  --ib-foot-reach: color-mix(in oklab, var(--foreground) 3%, transparent);
-  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+  /* The pill: a tint of the text over the foot, so it shows on every theme (some themes' --muted is no darker than
+     their --card), at about 1.2:1 against the foot in dark and light themes alike (Material 3's hover layer is 8%);
+     held, a step deeper. */
+  --ib-foot-reach: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 12%, transparent);
   --ib-foot-send: color-mix(in oklab, var(--primary) 82%, var(--foreground));
 }
 :root.light .pn-inbox .ib-pfoot {
-  --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 65%, transparent);
-  --ib-foot-reach: color-mix(in oklab, var(--foreground) 6.5%, transparent);
-  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --ib-foot-reach: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 14%, transparent);
 }
 :root:not(.light) .pn-inbox .ib-pfoot { --ib-foot-send: color-mix(in oklab, var(--primary) 70%, white); }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { border-color: transparent; background: transparent; box-shadow: none; border-radius: 999px; }
@@ -7133,56 +7154,59 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-pri { color: var(--ib-foot-send); font-weight: 600; }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):focus-visible { background: var(--ib-foot-reach); }
 @media (hover: hover) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):hover { background: var(--ib-foot-reach); } }
+/* Held down (a finger too): the pill deepens and the control gives a little, back at once on release. Not Reply's
+   hold to talk, which has its own press. */
+.pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):active { background: var(--ib-foot-reach-on); }
+@media (prefers-reduced-motion: no-preference) {
+  .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not([data-reply-hold]) { transition: scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [data-reply-hold]):active { scale: 0.97; }
+}
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:focus-visible { position: relative; z-index: 2; outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[aria-expanded="true"] { color: var(--ib-ft-fg-s); }
 /* 👍 shows no words, on a phone too (they stay its name, and its tip says them to the keyboard). */
 .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 .pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { padding-inline: 10px; justify-content: center; }
-/* The answers' segments. One after another takes the row's gap back (8 px, 6 px tight: `.ib-footbtns`'s literal gaps,
-   change them together) and draws the seam. Padding never depends on the 👍's press. */
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn),
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { position: relative; margin-inline-start: -8px; }
-.pn-inbox .ib-footrow[data-fit~="tight"] .ib-footbtns > :is(.ib-react, .ib-oq-btn),
-.pn-inbox .ib-footrow[data-fit~="tight"] .ib-footbtns > .ib-pri ~ [data-reply-button],
-.pn-inbox .ib-footbtns:has(> [data-fit-tight]) > :is(.ib-react, .ib-oq-btn),
-.pn-inbox .ib-footbtns:has(> [data-fit-tight]) > .ib-pri ~ [data-reply-button] { margin-inline-start: -6px; }
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { padding-inline-start: 10px; }
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri,
-.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(+ .ib-react),
-.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(~ .ib-oq-btn),
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn:not(.ib-pc-chip):has(~ .ib-pc-chip) { padding-inline-end: 10px; }
-/* A pressed 👍 is its own green pill: no seam. */
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button]::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]))::before { content: ""; position: absolute; z-index: 1; inset-inline-start: -0.5px; top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: var(--ib-foot-hair); pointer-events: none; }
-/* The segment you reach is its own pill; its neighbours stay words, and the seams that touch it step aside until you
-   leave (a hairline against the pill's round end reads as a bracket). */
-.pn-inbox .ib-pfoot .ib-footbtns > :is([data-reply-button], .ib-oq-btn):focus-visible::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:is(.ib-pri, [data-reply-button], .ib-oq-btn):focus-visible + :is(.ib-react, .ib-oq-btn)::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri:focus-visible ~ [data-reply-button]::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):focus-visible)::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):focus-visible) + .ib-oq-btn::before { opacity: 0; }
-@media (hover: hover) {
-  .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-ack:not([aria-pressed="true"]):hover { background: var(--ib-foot-reach-on); }
-  .pn-inbox .ib-pfoot .ib-footbtns > :is([data-reply-button], .ib-oq-btn):not(:disabled):hover::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover + :is(.ib-react, .ib-oq-btn)::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri:not(:disabled):hover ~ [data-reply-button]::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):hover)::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):hover) + .ib-oq-btn::before { opacity: 0; }
+/* Apple's 👍 inks only the left ~3/4 of its advance, on its right in either direction: trim the advance to the ink, so
+   the glyph sits centred in its pill with Reply's inner gap (ReactionTray.tsx marks it; other emoji and other
+   platforms' 👍 fill their advance). A whole-pixel size keeps the bitmap on the centre line at every text size. */
+.pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji[data-apple-thumb] { margin-left: -0.04em; margin-right: -0.29em; }
+@supports (font-size: round(1px, 1px)) {
+  .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji { font-size: round(var(--ib-fs-15, 15px), 1px); }
 }
-/* The groups after the answers: a 1 × 14 hairline in the middle of the group gap. */
+/* Space groups the row (the owner's pick "No pipes, groups set apart", 2026-12-14). Every control after the first
+   takes the row's gap back (`--ib-foot-gap`: the literal 8 px gap, 6 px tight; change them together), so neighbours'
+   boxes meet and their pills never overlap; where they meet each pads 10 px inside its 1 px edge (the draft note has
+   no edge: 11 px), 22 px word to word. A group (the open questions, an ended session's actions, the step line, the
+   draft note) then starts `--ib-foot-group` further on: 12 px. Short of room (the step's name cut, footFit.ts
+   `markFootClose`, or the row's fit narrowing the step line or the spacing) it is 6 px, and the step line's least width
+   gives that space back (`--ib-st-room`), so the step name and the open questions' words keep the room they had with
+   hairlines. Padding never depends on the 👍's press. */
+.pn-inbox .ib-pfoot .ib-footrow { --ib-foot-gap: 8px; --ib-foot-group: 12px; }
+.pn-inbox .ib-pfoot .ib-footrow[data-fit~="tight"], .pn-inbox .ib-pfoot .ib-footbtns:has(> [data-fit-tight]) { --ib-foot-gap: 6px; }
+.pn-inbox .ib-pfoot .ib-footrow:is([data-fit~="tight"], [data-fit~="steps"]),
+.pn-inbox .ib-pfoot .ib-footbtns:is([data-foot-close], [data-steps-fit], :has(> [data-fit-tight])) { --ib-foot-group: 6px; }
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-st-edge { --ib-st-room: var(--ib-foot-group); }
+.pn-inbox .ib-pfoot .ib-footbtns:has(> :is(.ib-oq-btn, .ib-footended)) > .ib-st-edge { --ib-st-room: calc(2 * var(--ib-foot-group)); }
+.pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-oq-btn):has(> .ib-footended) > .ib-st-edge { --ib-st-room: calc(3 * var(--ib-foot-group)); }
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn),
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { margin-inline-start: calc(-1 * var(--ib-foot-gap)); }
+/* Siblings by `~`, never `+`: an open list puts Base UI's focus guards beside its button, and a rule that read the
+   button's neighbour would let the row jump while the list is open. */
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge),
-.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { position: relative; margin-inline-start: var(--ib-foot-group); }
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)::before,
-.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus::before { content: ""; position: absolute; inset-inline-start: calc(-1 * (var(--ib-foot-group) + 8px) / 2 - 0.5px); top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: var(--ib-foot-hair); pointer-events: none; }
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn:not(.ib-oq-btn ~ .ib-oq-btn),
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { position: relative; margin-inline-start: calc(var(--ib-foot-group) - var(--ib-foot-gap)); }
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button],
+.pn-inbox .ib-pfoot .ib-footended > .ib-btn:first-child { padding-inline-start: 10px; }
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { padding-inline-start: 11px; }
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:has(~ :is(.ib-btn, .ib-react, .ib-footended, .ib-st-edge)),
+.pn-inbox .ib-pfoot .ib-footbtns:has(+ .ib-footstatus) > .ib-btn,
+.pn-inbox .ib-pfoot .ib-footbtns:has(+ .ib-footstatus) > .ib-st-edge > .ib-btn,
+.pn-inbox .ib-pfoot .ib-footended > .ib-btn:last-child { padding-inline-end: 10px; }
 /* A group the row wrapped onto a line of its own (footFit.ts `markFootWraps`) starts at the line's start: moved over
-   its gap, not rid of it, so the row breaks where it did. */
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped],
-.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped] { inset-inline-start: calc(-1 * var(--ib-foot-group)); }
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped]::before,
-.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped]::before { content: none; }
+   its space, not rid of it, so the row breaks where it did. */
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped] { inset-inline-start: calc(var(--ib-foot-gap) - var(--ib-foot-group)); }
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped] { inset-inline-start: calc(var(--ib-foot-gap) - var(--ib-foot-group) - 11px); }
 /* Needs the person: a question that holds up work or stopped the agent turns the item amber, its keycap with it. */
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] { color: var(--ib-st-amber-text); }
 /* Its leading "?" is a mark, not words: the mark amber, which light themes do not darken to near black. */
@@ -7190,7 +7214,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] .ib-kbd { color: inherit; border-color: color-mix(in oklch, var(--ib-st-amber) 45%, transparent); }
 .pn-inbox .ib-oq-btn[data-label-form="count"] .ib-oq-why { display: none; }
 /* Say it once: beside the open questions (or Plan), a step that waits on the person drops "· Waiting on you". */
-.pn-inbox .ib-footbtns:has(> .ib-oq-btn) .ib-st-line[data-steps-state="waiting"] :is(.ib-st-tail, .ib-st-dot:has(+ .ib-st-tail)) { display: none; }
+.pn-inbox .ib-footbtns:has(> .ib-oq-btn) .ib-st-line[data-steps-state="waiting"] .ib-st-trail { display: none; }
 /* Settled (quiet, ended, done): muted words. */
 .pn-inbox .ib-st-line:is([data-steps-state="idle"], [data-steps-state="ended"], [data-steps-state="done"]) .ib-st-name { color: var(--muted-foreground); }
 /* The draft note: words on the row's baseline, in the row's type; "Draft" in the ink of the words beside it. */
@@ -7199,7 +7223,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-draft-foot .ib-draft-pill { height: auto; padding: 0; background: transparent; color: var(--foreground); font-size: inherit; font-weight: 500; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-draft-foot .ib-st { font-size: inherit; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox .ib-pfoot { --ib-foot-group: 8px; }
   .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn.ib-pri { flex: none; }
   .pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { min-width: 44px; }
 }
@@ -7216,9 +7239,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { transition: none; } }
 @media (forced-colors: active) {
   .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:is(:hover, :focus-visible) { border-color: ButtonText; }
-  .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn, .ib-footended, .ib-st-edge)::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button]::before,
-  .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus::before { background: ButtonText; }
 }
 .ib-stpie { flex: none; }
 .ib-stpie .o { fill: none; stroke: color-mix(in oklch, var(--foreground) 30%, transparent); stroke-width: 1.3; }
@@ -12343,6 +12363,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* A phone's folder row: the folder icon, then the project's name on the same line (it dropped under the icon). */
   .ib-cp-picker[data-phone] .ib-cp-fopt { grid-template-areas: "mark agent agent check"; }
+  .ib-cp-picker[data-phone] .ib-cp-fopt:has(> .ib-cp-tick) { grid-template-columns: auto minmax(0, 1fr) max-content; grid-template-areas: "mark agent check"; }
   .ib-cp-picker[data-phone] .ib-cp-fopt > svg.ib-ic { grid-area: mark; }
   .ib-cp-picker[data-phone] .ib-cp-fopt .ib-cp-op { grid-area: agent; color: var(--foreground); font-size: var(--ib-fs-15, 15px); }
   .ib-cp-picker[data-phone] .ib-cp-fnotice .ib-cp-op { color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
@@ -13563,6 +13584,22 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-sb-sheet-in .ib-secrow .ib-proj-sort { position: static; flex: none; width: 44px; height: 44px; opacity: 1; border-radius: 10px; }
 .pn-inbox .ib-sb-sheet-in .ib-secrow .ib-proj-sort .ib-ic { width: 20px; height: 20px; }
 .pn-inbox .ib-sb-sheet-in .ib-agentsec { display: flex; flex-direction: column; flex: none; }
+
+/* One rule above the two text headings. Keep the disclosure beside each label even with a waiting count. */
+[data-coordinator-group]::before { content: ""; height: 1px; margin: 11px 8px 8px; background: var(--ib-hair); }
+.pn-inbox .ib-sidescroll:has(> [data-coordinator-group]) [data-sheet-section="projects"] .ib-secrow { margin-top: 1px; }
+.pn-inbox .ib-sidescroll [data-coordinator-group] > .ib-secrow { margin-top: 0; }
+.pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec > .ib-secrow { margin-top: 6px; }
+.pn-inbox .ib-sidescroll [data-coordinator-group][data-closed] + .ib-agentsec > .ib-secrow { margin-top: 1px; }
+.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec { gap: 6px; font-weight: 560; }
+.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec > .ib-side-sec-tail { margin-left: 0; display: inline-flex; align-items: center; gap: 6px; }
+.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec svg.ib-side-sec-chev { visibility: visible; }
+@media (min-width: 768px) and (hover: hover) {
+  .pn-inbox .ib-sidescroll [data-coordinator-group] .ib-proj-sort,
+  .pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec [data-agents-add="agent"] { right: 4px; }
+  .pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec [data-agents-add="machine"] { right: 30px; }
+}
+
 /* Rows: 44 px at least, and a name in full on up to two lines. */
 .pn-inbox .ib-sb-sheet-in .ib-side :is(.ib-proj, .ib-pin) { height: auto; min-height: 44px; padding-top: 12px; padding-bottom: 12px; }
 .pn-inbox .ib-sb-sheet-in .ib-side :is(.ib-proj, .ib-pin) .ib-name { flex: 1 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; overflow-wrap: anywhere; line-height: 1.34; text-align: start; }
@@ -13782,3 +13819,33 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-apv-err { flex-shrink: 1; min-width: 0; color: var(--destructive); font-size: var(--ib-fs-12, 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-inbox .ib-apv-phone { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--success); color: var(--success-foreground, #fff); font-size: var(--ib-fs-15, 15px); font-weight: 500; }
 .pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }
+
+/* Rolling lines (parts/RunSteps.tsx). */
+.ib-rs { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+.pn-inbox .ib-rs-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
+.pn-inbox .ib-rs-reel:focus-visible, .pn-inbox .ib-rs-close:focus-visible, .pn-inbox .ib-rs-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-rs-row { position: absolute; left: 0; right: 0; top: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
+.ib-rs-row .ib-rs-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-rs-row i, .ib-rs-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
+.ib-rs-row[data-s="-1"] { transform: translateY(-21px); opacity: 0; }
+.ib-rs-row[data-s="0"] { transform: translateY(0); opacity: .55; }
+.ib-rs-row[data-s="1"] { transform: translateY(21px); opacity: 1; color: var(--foreground); animation: ib-rs-in .34s cubic-bezier(.22, 1, .36, 1); }
+.ib-rs-row.ib-rs-dt { transform: translateY(42px); opacity: .55; animation: ib-rs-dt .5s ease-out; }
+.ib-rs-row[data-failed] .ib-rs-label { color: var(--destructive); }
+@keyframes ib-rs-in { from { transform: translateY(42px); opacity: 0; } }
+@keyframes ib-rs-dt { 0%, 60% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ib-rs-row { transition: opacity .2s; }
+  .ib-rs-row[data-s="1"], .ib-rs-row.ib-rs-dt { animation: ib-rs-fade .2s; }
+  @keyframes ib-rs-fade { from { opacity: 0; } }
+}
+.ib-rs-list { list-style: none; margin: 2px 0 0; padding: 0; max-width: 560px; max-height: 240px; overflow: auto; }
+.ib-rs-list li { display: flex; flex-wrap: wrap; gap: 0 10px; line-height: 21px; }
+.ib-rs-list li .ib-rs-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.ib-rs-list li[data-current] .ib-rs-label { color: var(--foreground); }
+.ib-rs-list li[data-failed] .ib-rs-label { color: var(--destructive); }
+.ib-rs-list .ib-rs-detail { order: 3; flex: 1 0 100%; padding-left: 12px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-rs-list .ib-rs-more { opacity: .7; }
+.pn-inbox .ib-rs-close, .pn-inbox .ib-rs-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
+.pn-inbox .ib-rs-close:hover, .pn-inbox .ib-rs-sum:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ib-rs-done { margin-top: 8px; padding-left: 0; }

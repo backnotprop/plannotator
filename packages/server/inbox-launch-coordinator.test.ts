@@ -173,6 +173,27 @@ test("the person's own Stop still reads as theirs, a coordinator's stop after it
   await expect(launch.stopThread("msg_nothing")).rejects.toThrow(/did not start/);
 });
 
+for (const restarted of [false, true]) {
+  test(`two replies wait at the person's Stop and they take back the newer${restarted ? ", after an Inbox restart" : ""}: the older is still held, and nothing starts until they write again`, async () => {
+    const { store, clock, thread, fresh, personStop, fake } = await started();
+    clock.now += 1_000;
+    store.sendReply(thread.id, { words: "Also check refunds.", idempotency_key: "reply-older" });
+    clock.now += 1_000;
+    const newer = store.sendReply(thread.id, { words: "And the totals.", idempotency_key: "reply-newer" }).reply;
+    await personStop();
+    clock.now += 10 * 60_000;
+    const now = restarted ? fresh() : { host: fake };
+    const starts = () => now.host.calls.filter((call) => call.startsWith("resume") || call.startsWith("start ")).length;
+    const before = starts();
+    store.takeBack(newer.id);
+    await Bun.sleep(150);
+    expect(starts()).toBe(before);
+    clock.now += 1_000;
+    store.sendReply(thread.id, { words: "Go on.", idempotency_key: "reply-go" });
+    await until(() => now.host.calls.includes("resume f1"));
+  });
+}
+
 test("the person's Stop outlives an Inbox restart: still theirs, a coordinator still refused, the reply it held still held", async () => {
   const { store, clock, thread, fresh, personStop } = await started();
   // A reply of theirs waits when they press Stop: it is held for their next reply, never a start of its own.
@@ -403,7 +424,7 @@ function watchOver(w: Awaited<ReturnType<typeof started>>) {
     clearTimer: () => {},
   });
   restore.push(() => watch.close());
-  w.hooks.onStart = (threadId) => watch.chatStarted(threadId);
+  w.hooks.onStart = (threadId) => watch.agentStarted(threadId);
   return { watch, c, coordinators };
 }
 

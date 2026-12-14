@@ -121,6 +121,7 @@ packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorNewEntry.test.tsx
 packages/inbox/coordinator/coordinatorNotRunning.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
+packages/inbox/coordinator/coordinatorPassedUp.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx
 packages/inbox/coordinator/coordinatorPresence.test.tsx
 packages/inbox/coordinator/coordinatorScreen.test.tsx
@@ -268,6 +269,7 @@ packages/ui/components/shell/sidebarPeek.test.tsx
 packages/ui/components/shell/sidebarReopen.test.tsx
 packages/ui/components/shell/sidebarShellAlone.test.tsx
 packages/ui/components/space/space.dom.test.tsx
+packages/ui/components/space/space.people.dom.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
@@ -299,6 +301,7 @@ packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx
 packages/inbox/runLineClone.test.tsx
 packages/inbox/runLineOrca.test.tsx
+packages/inbox/runLineSilence.test.tsx
 packages/inbox/sessionLabelPicker.test.tsx
 packages/inbox/toPickerAntigravity.test.tsx
 packages/inbox/sessionLabels.test.tsx
@@ -409,6 +412,8 @@ packages/inbox/ask/askReadsOnce.test.tsx
 packages/inbox/ask/askSameAnswer.test.tsx
 packages/inbox/floaters/floaters.test.tsx
 packages/inbox/ask/side.test.tsx
+packages/inbox/ask/sideOff.test.tsx
+packages/inbox/ask/sideDebug.test.tsx
 packages/inbox/ask/sideCommand.test.tsx
 packages/inbox/ask/sideCorner.test.tsx
 packages/inbox/ask/sideCircleClose.test.tsx
@@ -783,6 +788,7 @@ packages/ui/components/MarkdownContentsRail.hover.test.tsx
 packages/ui/components/DeferredMarkdownContentsRail.test.ts
 packages/ui/components/CommentPopover.overlayGutter.test.tsx
 packages/ui/components/ComposerTokenTextarea.perKey.test.tsx
+packages/ui/components/ComposerTokenTextarea.plainGlyphs.test.tsx
 packages/ui/components/CommentPopover.multiTarget.test.tsx
 packages/ui/aiProviderConfigPersistence.test.tsx
 packages/ui/components/sidebar/SidebarContainer.mobile.test.tsx
@@ -1287,3 +1293,4 @@ packages/review-editor/components/FileTree.samePath.test.tsx
 packages/ui/components/Viewer.commentWithin.test.tsx
 packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
+packages/inbox/runLineSteps.test.tsx

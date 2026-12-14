@@ -455,6 +455,10 @@ interface PiProcess {
   exited: boolean;
   exitCode: number | null;
   busy: boolean;
+  /** When it last wrote an RPC event other than an answer or a run's start (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
+  /** This run's tools started and not yet ended (`tool_execution_start` / `_end`): `LaunchLive.callOpen`. */
+  openTools: Set<string>;
   ending: PiEnding | null;
   waiters: Map<string, (event: Record<string, unknown>) => void>;
   stderr: string;
@@ -717,6 +721,11 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       }
       return;
     }
+    ctx.steps?.pi(p.launchId, event);
+    if (event.type !== "agent_start") p.outputAt = Date.now();
+    if (typeof event.toolCallId === "string" && event.type === "tool_execution_start") p.openTools.add(event.toolCallId);
+    else if (typeof event.toolCallId === "string" && event.type === "tool_execution_end") p.openTools.delete(event.toolCallId);
+    else if (event.type === "agent_start" || event.type === "agent_settled") p.openTools.clear();
     if (event.type === "agent_start") {
       p.busy = true;
       // A retry or continuation: its own end decides.
@@ -812,11 +821,12 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
     // Full as its record says: a new session that came up only without its flags is recorded not full (`start`), a
     // resume keeps the record as it is, so its approvals are answered as that record says.
     const full = launch.full_permissions === true && (withLaunchArgs || session !== null);
-    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now(), full };
+    const p: PiProcess = { launchId: launch.id, session: session ?? `launch:${launch.id}`, proc, exited: false, exitCode: null, busy: false, openTools: new Set(), ending: null, waiters: new Map(), stderr: "", ended: null as never, pollsAtExit: null, turnError: null, itemsSince: Date.now(), full };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
       p.busy = false;
+      ctx.steps?.turnEnd(p.launchId);
       p.pollsAtExit = ctx.bridge.runStateOf(p.session)?.polls ?? 0;
       noteWritten(launch.id);
       cards?.processEnded(p);
@@ -1130,7 +1140,9 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       const real = ctx.bridge.runStateOf(session);
       if (real) {
         pollsSeen.set(session, Math.max(pollsSeen.get(session) ?? 0, real.polls));
-        return real;
+        // Its output is known only on the Inbox's own process: a Pi open in a terminal can't tell.
+        const p = running(session);
+        return p ? { ...real, lastOutputAt: p.outputAt ?? null, callOpen: p.openTools.size > 0 } : real;
       }
       if (handingOff(session) || heldElsewhere(session)) return { busy: null, busySince: null, polls: (pollsSeen.get(session) ?? 0) + 1 };
       return null;

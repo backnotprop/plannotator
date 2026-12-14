@@ -40,7 +40,9 @@ import {
 } from "../../tests/helpers/inbox-world";
 import { expectMeasuredCost } from "../../tests/helpers/inbox-tool-cost";
 import { openCode2PlanReminder } from "./plan-reminder";
+import { OPENCODE_LAUNCH_WATCH_ENV } from "@plannotator/shared/inbox/opencode-launch";
 import { lastMessage, messageText, startScriptedModel, type ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "../../tests/helpers/scripted-model";
+import { aiSession, postAsk, readAsk, runQuery, type AskAnswer } from "../../tests/helpers/inbox-ask-window";
 
 const opencodeBin = process.env.OPENCODE2_BIN;
 const tarball = process.env.OPENCODE_PLUGIN_TARBALL;
@@ -486,6 +488,157 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
     const answered = (await thread(w, asked.thread_id)).messages.at(-1);
     expect(answered?.author).toMatchObject({ kind: "agent", session });
     w.proof(`a prompt typed into the wake's turn took it over: 1 wake row, 0 interrupts; the wake's answer (reply_to ${replyId}) landed in the thread: Replied`);
+  }, 900_000);
+
+  test("OpenCode's own question waits on the person in its terminal: the Inbox shows the session waiting on a question until it is answered", async () => {
+    const w = createInboxWorld("plannotator-inbox-oc2-", "07-own-question-blocked", "opencode2");
+    worlds.push(w);
+    knob(w, true);
+    startInbox(w);
+    // The model's step after the answer is held, so "no longer waiting" is the answer's doing, not the turn's end.
+    const after = gate();
+    const m = model((request) => {
+      const last = lastMessage(request);
+      if (last.role === "user" && last.text === "hello") return { text: "Hi." };
+      if (last.role === "user" && last.text === "Pick a colour with me.") {
+        return { toolCall: { name: "question", arguments: { questions: [{ question: "Red or blue?", header: "Colour", options: [{ label: "Red", description: "r" }, { label: "Blue", description: "b" }] }] } } };
+      }
+      if (last.role === "tool") return { text: "Noted.", hold: after.promise };
+      return null;
+    });
+    const host = await openOpenCode(w, m);
+    const session = await newSession(host);
+    await type(host, session, "hello");
+    await idle(host, session);
+    const { port } = registry(w);
+    // The agent's status mark in the Agents list: waiting on the person in its terminal, and on what.
+    const blocked = async () => {
+      const found: { id?: string; status_mark?: { state: string; kind?: string; where?: string } }[] = [];
+      const walk = (value: unknown): void => {
+        if (Array.isArray(value)) value.forEach(walk);
+        else if (value && typeof value === "object") {
+          if ((value as { id?: unknown }).id === session && "status_mark" in value) found.push(value as (typeof found)[number]);
+          Object.values(value).forEach(walk);
+        }
+      };
+      walk(await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads`)).json());
+      const mark = found[0]?.status_mark;
+      return mark?.state === "blocked" && mark.where === "terminal" ? (mark.kind ?? null) : null;
+    };
+    await type(host, session, "Pick a colour with me.");
+    // OpenCode 2.3 sends this event nested (`{ form: { id, sessionID, ... } }`): read flat, it was dropped.
+    const created = await waitFor("OpenCode's form", () => host.events.find((event) => event.type === "form.created"), 60_000);
+    const form = (created.data as { form: { id: string } }).form;
+    await waitFor("the session waiting on a question", async () => ((await blocked()) === "question" ? true : null), 30_000);
+    await host.api("POST", `/api/session/${session}/form/${form.id}/reply`, { answer: { q0: "Red" } });
+    await waitFor("the model's next step, held", () => (m.requests.some((request) => lastMessage(request).role === "tool") ? true : null), 30_000);
+    await waitFor("no longer waiting, while the turn still runs", async () => ((await blocked()) === null ? true : null), 30_000);
+    expect(host.events.some((event) => event.type === "session.execution.succeeded" && event.data?.sessionID === session && host.events.indexOf(event) > host.events.indexOf(created))).toBe(false);
+    after.release();
+    await idle(host, session);
+    w.proof(`form ${form.id}: the Inbox showed session ${session} waiting on a question until it was answered`);
+  }, 300_000);
+
+  test("the Inbox's shared server: sessions in two folders on one OpenCode, each listed, each reply delivered once; one taken off the list is let go", async () => {
+    const w = createInboxWorld("plannotator-inbox-oc2-", "05-shared-server", "opencode2");
+    worlds.push(w);
+    knob(w, true);
+    startInbox(w);
+    const watchFile = path.join(w.dataDir, "inbox", "opencode-sessions.json");
+    const seenFile = `${watchFile}.seen`;
+    mkdirSync(path.dirname(watchFile), { recursive: true });
+    writeFileSync(watchFile, JSON.stringify({ sessions: [] }));
+    const other = path.join(w.root, "second-project");
+    mkdirSync(other, { recursive: true });
+    const m = model((request) => {
+      const last = lastMessage(request);
+      const wake = /^Plannotator Inbox: .* \((msg_[^)]+)\)$/.exec(last.text.split("\n", 1)[0] ?? "");
+      return last.role === "user" && wake ? { text: "Noted." } : null;
+    });
+    const host = await openOpenCode(w, m, { env: { PLANNOTATOR_INBOX_LAUNCHED: "1", [OPENCODE_LAUNCH_WATCH_ENV]: watchFile } });
+    // A session in each folder, as the Inbox makes them on its one server.
+    const inFolder = async <T,>(folder: string, method: string, route: string, body?: unknown): Promise<T> => {
+      const response = await fetch(`${host.url}${route}`, { method, headers: { ...AUTH, "x-opencode-directory": encodeURIComponent(folder), "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const text = await response.text();
+      if (!response.ok) throw new Error(`${method} ${route} answered ${response.status}: ${text}`);
+      return (text ? JSON.parse(text) : null) as T;
+    };
+    const sessions: string[] = [];
+    for (const folder of [w.project, other]) {
+      const session = (await inFolder<{ data: { id: string } }>(folder, "POST", "/api/session", { location: { directory: folder } })).data.id;
+      sessions.push(session);
+      writeFileSync(watchFile, JSON.stringify({ sessions }));
+      await waitFor("the plugin to say it watches the session", () => existsSync(seenFile) && (JSON.parse(readFileSync(seenFile, "utf8")).sessions as string[]).includes(session), 30_000);
+      await inFolder(folder, "POST", `/api/session/${session}/prompt`, { text: "Ask the person what to do on a 409." });
+      await waitFor("the send_message result", () => m.requests.filter((request) => lastMessage(request).role === "tool").length === sessions.length, 60_000);
+      await inFolder(folder, "POST", `/api/experimental/session/${session}/wait`, {});
+    }
+    const sent = m.requests.map((request) => lastMessage(request)).filter((last) => last.role === "tool" && last.text.includes('"message_id"')).map((last) => JSON.parse(last.text.slice(last.text.indexOf("{"))) as { message_id: string; thread_id: string });
+    expect(sent).toHaveLength(2);
+    // Each thread is its session's own, in its own folder.
+    expect((await thread(w, sent[0]!.thread_id)).project.root).toBe(w.project);
+    expect((await thread(w, sent[1]!.thread_id)).project.root).toBe(other);
+
+    // A reply to each: one wake turn in each session, never two.
+    const replies = [await personSends(w, sent[0]!.message_id, "Retry with the same key."), await personSends(w, sent[1]!.message_id, "Log the body.")];
+    await waitFor("both wakes at the model", () => wakeRequests(m).length >= 2, 60_000);
+    await Bun.sleep(4_000);
+    expect(wakeRequests(m).map((text) => /\((msg_[^)]+)\)$/.exec(text.split("\n", 1)[0]!)?.[1]).sort()).toEqual([...replies].sort());
+    for (const session of sessions) expect(wakeRows(host, session)).toHaveLength(1);
+    w.proof(`one server, sessions ${sessions.join(" and ")} in two folders: each reply woke its own session once`);
+
+    // Taken off the list: the plugin says it let go, and a reply to it waits for the Inbox.
+    writeFileSync(watchFile, JSON.stringify({ sessions: [sessions[1]] }));
+    await waitFor("the plugin to say it let go", () => !(JSON.parse(readFileSync(seenFile, "utf8")).sessions as string[]).includes(sessions[0]!), 10_000);
+    // A turn of it still runs on this server (Rex's tab, a steer promoted after Stop): the plugin does not take it back.
+    await inFolder(w.project, "POST", `/api/session/${sessions[0]}/prompt`, { text: "Tidy the imports." });
+    await waitFor("that turn at the model", () => m.requests.some((request) => lastMessage(request).text === "Tidy the imports."), 60_000);
+    await inFolder(w.project, "POST", `/api/experimental/session/${sessions[0]}/wait`, {});
+    await personSends(w, sent[0]!.message_id, "One more thing.");
+    await Bun.sleep(5_000);
+    expect(wakeRows(host, sessions[0]!)).toHaveLength(1);
+    w.proof(`${sessions[0]} taken off the list: no wake after 5 s`);
+
+    // Listed again (the Inbox continues it here): the waiting reply goes in, once.
+    writeFileSync(watchFile, JSON.stringify({ sessions }));
+    await waitFor("the waiting reply to go in", () => wakeRows(host, sessions[0]!).length === 2, 60_000);
+    await Bun.sleep(3_000);
+    expect(wakeRows(host, sessions[0]!)).toHaveLength(2);
+    w.proof(`${sessions[0]} listed again: the waiting reply went in once`);
+  }, 900_000);
+
+  test("Ask AI on the thread: the question runs as a turn of the session that owns it, and its answer streams to the window and is saved", async () => {
+    const w = createInboxWorld("plannotator-inbox-oc2-", "02b-ask-ai", "opencode2");
+    worlds.push(w);
+    knob(w, true);
+    startInbox(w);
+    const QUESTION_ASKED = "Which key does a retry reuse?";
+    const ANSWER = "A retry reuses the same idempotency key.";
+    const m = model((request) => {
+      const last = lastMessage(request);
+      return last.role === "user" && last.text.includes(QUESTION_ASKED) ? { text: ANSWER } : null;
+    });
+    const host = await openOpenCode(w, m);
+    const session = await newSession(host);
+    await type(host, session, "Ask the person what to do on a 409.");
+    await waitFor("the send_message result", () => m.requests.some((request) => lastMessage(request).role === "tool"), 60_000);
+    await idle(host, session);
+    const asked = sentFrom(m);
+    const inbox = JSON.parse(readFileSync(path.join(w.dataDir, "inbox", "inbox.json"), "utf8")) as { port: number; serverSession: string };
+
+    // The session's polls said it can answer: the window offers Ask on its thread.
+    await waitFor("the thread to offer Ask", async () => ((await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/threads/${asked.thread_id}/ask`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { can_ask?: boolean }).can_ask === true, 30_000);
+    const posted = await postAsk(inbox, asked.thread_id, "turn-0001", QUESTION_ASKED);
+    expect(posted.status).toBe(200);
+    const providerId = ((await posted.json()) as AskAnswer).provider_id!;
+    const query = runQuery(inbox, await aiSession(inbox, providerId, asked.thread_id), QUESTION_ASKED);
+    await waitFor("the answer to stream to the window", () => query.messages.some((message) => message.type === "result" || message.type === "done") || query.messages.map((message) => message.delta ?? "").join("").includes(ANSWER), 90_000);
+    expect(query.messages.map((message) => message.delta ?? "").join("")).toContain(ANSWER);
+    // The question was a turn of the owning session (the model saw it there), and the answer is saved with the thread.
+    expect(m.requests.some((request) => lastMessage(request).text.includes(QUESTION_ASKED))).toBe(true);
+    const saved = await waitFor("the saved answer", async () => (await readAsk(inbox, asked.thread_id)).conversation?.turns.find((turn) => turn.id === "turn-0001")?.answer);
+    expect(saved).toContain(ANSWER);
+    w.proof(`Ask AI on thread ${asked.thread_id}: the question ran in OpenCode session ${session}; the window streamed and saved: ${saved}`);
   }, 900_000);
 
   test("two OpenCode 2 servers on one session: the reply goes to the one the person works in, once", async () => {

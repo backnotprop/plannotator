@@ -18,6 +18,8 @@ export interface SpaceLabels {
   readonly workingOn: (step: string) => string;
   readonly quietFor: (minutes: number) => string;
   readonly closeTab: (tab: string) => string;
+  /** Read after a tab's name while an agent works on its document. */
+  readonly liveTab: string;
   readonly thread: string;
   readonly decisions: string;
   /** "1 question for you": a list draws as separate runs of text. */
@@ -39,6 +41,29 @@ export interface SpaceLabels {
   readonly linkFailed: string;
   readonly addLink: string;
   readonly addLinkHelp: string;
+  readonly all: string;
+  readonly questionsFilter: string;
+  readonly noQuestions: string;
+  readonly nothingYet: string;
+  readonly noDecisions: string;
+  readonly turnedDown: (option: string) => string;
+  readonly loadingEarlier: string;
+  /** The line above the first item the reader has not seen. */
+  readonly newMarker: string;
+  readonly writeToEveryone: string;
+  readonly send: string;
+  readonly question: string;
+  readonly questionForYou: string;
+  /** The name of the All / Questions / Decisions choice. */
+  readonly threadFilter: string;
+  /** A send that failed without saying why. */
+  readonly notSent: string;
+  readonly earlierFailed: string;
+  readonly tryAgain: string;
+  /** After the asker's pick among a question's choices. */
+  readonly recommended: string;
+  /** A video attachment's name, read out. */
+  readonly videoAttachment: (name: string) => string;
 }
 
 const count = new Intl.NumberFormat();
@@ -66,6 +91,7 @@ export const defaultSpaceLabels: SpaceLabels = {
   quietFor: (minutes) =>
     minutes < 60 ? `Quiet for ${String(minutes)} min` : `Quiet for ${String(Math.floor(minutes / 60))} h`,
   closeTab: (tab) => `Close ${tab}`,
+  liveTab: "an agent is working on it",
   thread: "Thread",
   decisions: "Decisions",
   questions: (n, forYou) => {
@@ -87,6 +113,24 @@ export const defaultSpaceLabels: SpaceLabels = {
   linkFailed: "That didn’t work. Try again.",
   addLink: "Add link",
   addLinkHelp: "Add a link to a pull request, issue or ticket",
+  all: "All",
+  questionsFilter: "Questions",
+  noQuestions: "No questions yet.",
+  nothingYet: "Nothing here yet.",
+  noDecisions: "No key decisions yet.",
+  turnedDown: (option) => `Turned down: ${option}`,
+  loadingEarlier: "Loading earlier messages",
+  newMarker: "New",
+  writeToEveryone: "Write to everyone on this plan",
+  send: "Send",
+  question: "Question",
+  questionForYou: "Question for you",
+  threadFilter: "Show",
+  notSent: "Not sent. Try again.",
+  earlierFailed: "Couldn't load earlier messages.",
+  tryAgain: "Try again",
+  recommended: "(recommended)",
+  videoAttachment: (name) => `${name}, video`,
 };
 
 export type SpaceLabelsInput = Partial<Omit<SpaceLabels, "stepStatus" | "fileKinds">> & {

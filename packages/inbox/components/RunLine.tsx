@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { inboxRunInRex, inboxRunInT3, type InboxRun } from '@plannotator/core/inbox-types';
+import { useState, type ReactNode } from 'react';
+import { inboxRunInRex, inboxRunInT3, type InboxLaunchAgent, type InboxRun } from '@plannotator/core/inbox-types';
 import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
-import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
+import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxRunSilenceWords, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
@@ -12,6 +12,8 @@ import { Tip } from './Tip';
 import { OwnRunLine } from './OwnRunLine';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
+import { useRunSteps } from '../data/runSteps';
+import { RunStepsDone, RunStepsReel, stepCount } from '../parts/RunSteps';
 
 /** "4 min" since `since`; nothing under a minute (never "1 min" a few seconds in). */
 function minutesSince(since: string | null, now: number): string | null {
@@ -51,6 +53,11 @@ const STOP_TIP = 'Stops the session. Commands it started in the background keep 
  * network) and keeps the message, with Try again (and Copy clone command, or Change the URL); a cancelled one says
  * nothing was kept; a repo that brings hooks, MCP servers or settings waits for Trust and start.
  */
+export function RunLineAfter({ launchId, agent }: { launchId: string; agent: InboxLaunchAgent }) {
+  const steps = useRunSteps(launchId, null);
+  return steps && steps.ended_at !== undefined ? <RunStepsDone steps={steps} name={hostLabel(agent)} /> : null;
+}
+
 export function RunLine(props: Parameters<typeof AgentRunLine>[0]) {
   // Started by the person's own start command (config.json `inboxStarts`): its own short line (OwnRunLine.tsx).
   return props.run.own ? <OwnRunLine run={props.run} own={props.run.own} machine={props.machine ?? null} onChanged={props.onChanged} /> : <AgentRunLine {...props} />;
@@ -65,6 +72,7 @@ function AgentRunLine({
   ofMessage = true,
   onChanged,
   onChangeUrl,
+  lead,
 }: {
   run: InboxRun;
   canOpen: boolean;
@@ -75,6 +83,8 @@ function AgentRunLine({
   ofMessage?: boolean;
   onChanged: () => void;
   onChangeUrl?: (url: string) => void;
+  /** Drawn in place of the spinner while it works: the coordinator chat's face. */
+  lead?: ReactNode;
 }) {
   const [busy, setBusy] = useState<null | 'stop' | 'open' | 'retry' | 'trust'>(null);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +104,8 @@ function AgentRunLine({
   const now = useMinuteClock(ticking);
   const name = hostLabel(run.agent);
   const minutes = ticking ? minutesSince(run.since, now) : null;
+  const steps = useRunSteps(run.state === 'working' ? run.launch_id : null, machine);
+  const turnSteps = steps && steps.ended_at === undefined && steps.count > 0 ? steps : null;
 
   const act = async (what: 'stop' | 'open' | 'retry' | 'trust') => {
     setBusy(what);
@@ -300,14 +312,18 @@ function AgentRunLine({
         </button>
       );
       break;
-    case 'working':
+    case 'working': {
+      // A turn known to have gone quiet says so (core inbox-run-line.ts has the words).
+      const silence = inboxRunSilenceWords(run, now);
       text = (
         <>
-          {name} is working{minutes ? ` · ${minutes}` : ''}
+          {name} is working{minutes ? ` · ${minutes}` : ''}{turnSteps ? ` · ${stepCount(turnSteps.count)}` : ''}
+          {silence ? <span data-run-silent=""> · {silence}</span> : null}
         </>
       );
       actions = stopHere;
       break;
+    }
     case 'waiting_answer':
       // A permission prompt asked above, as a question card (screen 09): answering it is the action.
       text = (
@@ -477,7 +493,7 @@ function AgentRunLine({
   return (
     <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
       <span className="ib-run-main">
-        {icon === 'spin' ? <span className="ib-run-spin" aria-hidden="true" /> : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
+        {icon === 'spin' ? (lead ?? <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}
           {run.rex?.unavailable && (run.state === 'starting' || run.state === 'working') && (
@@ -518,6 +534,7 @@ function AgentRunLine({
         </span>
       </span>
       {actions && <span className="ib-run-acts">{actions}</span>}
+      {run.state === 'working' && turnSteps && <RunStepsReel steps={turnSteps} />}
       {held.view(error, (text) => (
         <p className="ib-error" role="alert" data-run-error="">
           {text}

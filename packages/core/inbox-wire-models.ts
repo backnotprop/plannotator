@@ -189,6 +189,8 @@ export interface ListModel extends ListTagsFields {
    * from an older Inbox: the window then offers no snooze.
    */
   snoozed?: InboxListRow[];
+  /** This window's managed rows outside the regular sections and Snoozed band. Never counted in the Inbox. */
+  coordinator_rows?: InboxListRow[];
   /**
    * The sidebar's pinned threads (approval "inbox-pinned-threads"), in pin
    * order, whatever the project filter (an archived thread stays pinned).

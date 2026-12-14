@@ -14,6 +14,7 @@ export const INBOX_CLOUD_HOSTS = {
   hermes: "cloud-hermes",
   openclaw: "cloud-openclaw",
   "chatgpt-dot": "cloud-dot",
+  devin: "cloud-devin",
   other: INBOX_CLOUD_HOST,
 } as const;
 
@@ -27,7 +28,7 @@ export const INBOX_CLOUD_WAKE_TIMEOUT_MS = 15_000;
 
 export const INBOX_CLOUD_TEXT_MAX = 60_000;
 
-export const INBOX_CLOUD_PRESETS = ["claude-routine", "claude-environment", "grok-bot", "muse", "hermes", "openclaw", "chatgpt-dot", "other"] as const;
+export const INBOX_CLOUD_PRESETS = ["claude-routine", "claude-environment", "grok-bot", "muse", "hermes", "openclaw", "chatgpt-dot", "devin", "other"] as const;
 export type InboxCloudPreset = (typeof INBOX_CLOUD_PRESETS)[number];
 
 export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>> = {
@@ -38,6 +39,7 @@ export const INBOX_CLOUD_PRESET_NAMES: Readonly<Record<InboxCloudPreset, string>
   hermes: "Hermes Agent",
   openclaw: "OpenClaw",
   "chatgpt-dot": "ChatGPT dot",
+  devin: "Devin automation",
   other: "Other",
 };
 
@@ -49,6 +51,7 @@ export const INBOX_CLOUD_PRESET_LABELS: Readonly<Record<InboxCloudPreset, string
   hermes: "Hermes Agent",
   openclaw: "OpenClaw",
   "chatgpt-dot": "ChatGPT dot",
+  devin: "Devin",
   other: "Other",
 };
 
@@ -63,6 +66,7 @@ export const INBOX_CLOUD_WAKE_ROUTES: Readonly<Record<InboxCloudPreset, InboxClo
   hermes: "webhook",
   openclaw: "webhook",
   "chatgpt-dot": "webhook",
+  devin: "webhook",
   other: "webhook",
 };
 
@@ -342,7 +346,8 @@ export function inboxCloudTestBody(preset: InboxCloudPreset, name: string): Reco
 
 export function inboxCloudWakeHeaders(preset: InboxCloudPreset, key: string): Record<string, string> {
   return {
-    Authorization: `Bearer ${key}`,
+    // A Devin automation's Webhook trigger takes its secret in `X-Webhook-Secret` (docs.devin.ai/product-guides/automations).
+    ...(preset === "devin" ? { "X-Webhook-Secret": key } : { Authorization: `Bearer ${key}` }),
     "Content-Type": "application/json",
     ...(preset === "claude-routine" ? { "anthropic-version": "2023-06-01" } : {}),
   };

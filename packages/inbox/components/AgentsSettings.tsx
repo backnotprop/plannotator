@@ -6,6 +6,7 @@ import {
   type InboxAgentRow,
   type InboxAgentsModel,
   type InboxCodexAccount,
+  type InboxOpenCodeUsage,
   type InboxHostSessions,
   type InboxNoteAgentId,
   type InboxOpenSession,
@@ -21,7 +22,7 @@ import { T3AgentGroup } from './T3AgentGroup';
 import { CommandLine, CopyCommand, Fold, OpenCodeQuiet, OpenCodeWords, openCodeCommand, ReloadCopy, ReloadLead, type ReloadSpec } from './RestartNote';
 import type { InboxReloadRuntime } from '@plannotator/core/inbox-types';
 import { clockTime, dateTime, dayWords, formatCount } from '../format';
-import { codexAccountLine } from '../codexAccount';
+import { codexAccountLine, openCodeUsageLine, readOpenCodeUsage } from '../codexAccount';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
@@ -428,6 +429,27 @@ function CodexAccountRow() {
       data={{ 'data-codex-account': account?.state === 'signed_in' ? account.kind : 'signed_out' }}
     />
   );
+}
+
+/**
+ * OpenCode's usage, read-only (`GET /api/inbox/opencode/usage`, asked once when the row shows): OpenCode Go and how
+ * much of its windows is used. No row until the read answers, nor without a Console login: OpenCode may well use other
+ * providers, and has nothing to say here then.
+ */
+function OpenCodeUsageRow() {
+  const [usage, setUsage] = useState<InboxOpenCodeUsage | null>(null);
+  useEffect(() => {
+    let live = true;
+    readOpenCodeUsage()
+      .then((read) => live && setUsage(read.usage))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const line = openCodeUsageLine(usage);
+  if (!line) return null;
+  return <Row k="Usage" v={line.value} sub={line.limits} data={{ 'data-opencode-usage': usage?.state === 'signed_in' && usage.go ? 'go' : 'console' }} />;
 }
 
 function AgentGroup({
@@ -1025,6 +1047,7 @@ export function AgentsSettings({
             {...((row.id === 'pi' || row.id === 'oh-my-pi') && piAndOmp ? { shared: SHARED_SWITCH_WORDS } : {})}
             {...(row.id === 'claude-code' && launchState?.enabled ? { extra: <><LaunchSettingsFile launch={launchState} busy={launchBusy} onLaunch={takeLaunch} onError={setError} />{scratchRow}</> } : {})}
             {...(row.id === 'codex' && row.detected ? { extra: <CodexAccountRow /> } : {})}
+            {...(row.id === 'opencode' && row.detected ? { extra: <OpenCodeUsageRow /> } : {})}
             {...(model.sessions && (row.id === 'claude-code' || row.id === 'pi' || row.id === 'opencode') && model.sessions[row.id] ? { sessions: model.sessions[row.id] } : {})}
           />
           {row.id === t3After && model.t3 && <T3AgentGroup t3={model.t3} />}

@@ -1,18 +1,10 @@
-/**
- * A Threads row opened in place (docs/agent-guides/inbox-coordinator.md; the owner's pick "One quiet fill", with their
- * note "fill is fine only when open"): the open row and this peek share the selected row's fill; above a hairline the
- * steps still to do (a step's note after its words), below it the last two things that happened, each with its time
- * after its words (a merge has none) and who did it as a small mark. Either part may be empty, and then so is the
- * hairline; both empty, nothing is drawn and the peek closes itself (`onEmpty`). The steps are read once when the peek
- * opens (and again only when the row's own count moves), never for a closed row; the read is aborted when the peek
- * closes, the row changes or the list goes, and given up after the thread PR reads' time (`inboxApi.threadSteps`).
- */
 import { useEffect, useState } from 'react';
 import type { InboxStep, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { HostMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import { RefMarkIcon } from '../board/RefMark';
+import { Comment16, Pierre } from '@plannotator/ui/components/space/pierre';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { STEP_STATUS_WORDS } from '../steps/model';
 import { peekSteps, type PeekEvent } from './coordinatorPeekModel';
@@ -64,13 +56,16 @@ function Who({ who, face }: { who: PeekEvent['who']; face: CoordinatorFace | nul
   return face ? <HostMark host={face.host} agent={face.session} /> : <Icon name="layers" size={13} />;
 }
 
+export function OpenThread({ onOpen }: { onOpen: () => void }) {
+  return <button type="button" className="ib-co-open-thread" onClick={onOpen}><Pierre icon={Comment16} />Open thread</button>;
+}
+
 export function CoordinatorPeek({
   id,
   threadId,
   count,
   events,
   face,
-  onEmpty,
   children,
   read = inboxApi.threadSteps,
 }: {
@@ -79,20 +74,13 @@ export function CoordinatorPeek({
   count: string;
   events: readonly PeekEvent[];
   face: CoordinatorFace | null;
-  /** The read came back with no step to do and there is no event: nothing to show, so the row closes it. */
-  onEmpty: () => void;
   read?: ReadSteps;
   children?: React.ReactNode;
 }) {
   const { got, failed, retry } = usePeekSteps(threadId, count, read);
   const steps = got?.steps ?? [];
-  const empty = !children && !failed && steps.length === 0 && events.length === 0;
-  const settledEmpty = !!got && empty;
-  useEffect(() => {
-    if (settledEmpty) onEmpty();
-  }, [settledEmpty, onEmpty]);
   return (
-    <div className="ib-co-peek" id={id} data-co-peek={threadId} hidden={empty}>
+    <div className="ib-co-peek" id={id} data-co-peek={threadId}>
       {children}
       {failed && <div className="ib-co-retry" role="status">Couldn’t load steps. <button type="button" className="ib-co-link" onClick={retry}>Retry</button></div>}
       {steps.length > 0 && (

@@ -218,7 +218,7 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
     "  plannotator guide import --guide <guide.json> --patch <diff.patch> | --snapshot <snapshot.json> [--pr <url>]",
     "  plannotator sessions",
     "  plannotator data-dir",
-    "  plannotator inbox [--background | --no-open | --open [<thread>]] [--tailscale]",
+    "  plannotator inbox [--background | --no-open | --open [<thread>]] [--no-connect] [--tailscale]",
     "  plannotator inbox mcp [--t3]",
     "  plannotator inbox status [--json] | stop | restart",
     "  plannotator inbox projects [combine <project id> --into <project id> | undo <project id>] [--json]",
@@ -803,7 +803,7 @@ export const INBOX_CALL_USAGE = [
  */
 export const INBOX_COMMAND_USAGE = [
   "Usage:",
-  "  plannotator inbox [--background | --no-open | --open [<thread>]] [--tailscale]",
+  "  plannotator inbox [--background | --no-open | --open [<thread>]] [--no-connect] [--tailscale]",
   "  plannotator inbox mcp [--t3]",
   "  plannotator inbox status [--json]",
   "  plannotator inbox stop",
@@ -830,6 +830,7 @@ export const INBOX_COMMAND_USAGE = [
   "                                  print its URL and exit (refused until the Inbox",
   "                                  is turned on: plannotator inbox --open)",
   "  plannotator inbox --no-open     Run it here without opening a browser",
+  "  plannotator inbox --no-connect  Start or open it without connecting any agent",
   "  plannotator inbox --open        Open it in the browser and print its URL, starting it",
   "                                  detached first when it is not running. Never blocks:",
   "                                  what the /plannotator-inbox commands run, and how to",

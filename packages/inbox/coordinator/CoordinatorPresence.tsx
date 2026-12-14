@@ -1,21 +1,24 @@
 /**
  * A coordinator's presence (docs/agent-guides/inbox-coordinator.md; owner's pick "presence 2", 2026-12-03), in the
  * coordinator's chunk:
- * - `CoordinatorFace`: its face is its chat's agent's face, kept and picked as every agent's is (agents/agentFaces.ts,
- *   the face picker and "Animate it": the 48 px face is that agent's own animated mark, agents/AgentMark.tsx); none
- *   picked, the agent's own mark. While a pass runs, the Inbox's working arc turns round it (still under reduced motion).
+ * - `CoordinatorFace`: a Totman in the sidebar and header unless the person picked a face. The 48 px recap
+ *   keeps the agent's own animated mark and picker. While a pass runs, the working arc turns round the face.
  *   Its agent's status mark (working, waiting on the person, stopped…) sits on its corner, here and in the header,
  *   not on its messages' marks (statusOnTop.ts).
  * - `CoordinatorPresence`: the recap's greeting, pass state and clearable summary.
  * - `CoordinatorTitle`: the identity that stays in the pane header while reading the chat.
  */
-import { useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
+import { useAgentFace } from '../agents/agentFaces';
+import { totmanForChat } from './totman';
 import { AgentMark } from '../agents/AgentMark';
+import { mountAgentMark, unmountAgentMark } from '../agents/motion';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
 import { chatAgentHost, StillFace, useChatAgent } from './CoordinatorStillFace';
 import { presenceGreeting, presenceStateWords } from './presenceWords';
@@ -39,12 +42,48 @@ export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_na
  * read. `checking`: the working arc turns round it. `status`: its agent's status mark on its corner, the one its
  * messages' marks carry elsewhere (agents/rexMark.tsx; statusOnTop.ts).
  */
-export function CoordinatorFace({ chat, host, name, size, checking = false, status }: { chat: string; host: string | null; name: string; size: 48 | 30 | 20; checking?: boolean; status?: boolean }) {
+/** The chat's Totman in the agent marks' moving layer (motion.ts): it moves as a whole, like a host's plain mark. */
+function MovingTotman({ chat }: { chat: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [plain, setPlain] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    setPlain(mountAgentMark(el, { rig: null, face: 'agent', size: 24, seed: chat }));
+    return () => {
+      setPlain(null);
+      unmountAgentMark(el);
+    };
+  }, [chat]);
+  return (
+    <>
+      <span ref={ref} className="am" aria-hidden="true" data-co-moving="" />
+      {plain && createPortal(<img className="ib-co-totman" alt="" draggable={false} src={totmanForChat(chat)} />, plain)}
+    </>
+  );
+}
+
+/** `moving`: the face itself moves (the chat's foot while it works), so no arc goes round it. */
+export function CoordinatorFace({ chat, host, name, size, checking = false, moving = false, status }: { chat: string; host: string | null; name: string; size: 48 | 30 | 20; checking?: boolean; moving?: boolean; status?: boolean }) {
   const agent = useChatAgent(chat);
+  const picked = useAgentFace(agent?.id);
   const mark = useRexMarkOf(status && agent ? agent.id : null);
+  if (moving) {
+    return (
+      <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-moving="">
+        {picked === 'agent' || !agent ? <MovingTotman chat={chat} /> : <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} />}
+      </span>
+    );
+  }
   return (
     <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-checking={checking ? '' : undefined}>
-      {size === 48 && agent ? <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} /> : <StillFace agent={agent} host={host} />}
+      {size !== 48 && picked === 'agent' ? (
+        <img className="ib-co-totman" alt="" draggable={false} src={totmanForChat(chat)} />
+      ) : size === 48 && agent ? (
+        <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} />
+      ) : (
+        <StillFace agent={agent} host={host} />
+      )}
       {checking && (
         <svg className="ib-co-arc" viewBox="0 0 100 100" aria-hidden="true">
           <circle cx="50" cy="50" r="47" />

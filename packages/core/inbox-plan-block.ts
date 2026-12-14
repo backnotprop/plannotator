@@ -293,6 +293,8 @@ export interface InboxPlanMessageLike {
   author: { kind: string; session?: string | null; host?: string | null };
   body: string;
   plan_result?: InboxPlanResult | null;
+  /** The person's coordinator answered for them (`answer` / `plan`): not a reply of the person's to the plan. */
+  coordinator_note?: { kind: string } | null;
 }
 
 export type InboxPlanStateName = "open" | "started" | "sent_back" | "superseded";
@@ -336,7 +338,9 @@ export function inboxPlanStates(
     const result = later.find((m) => m.author.kind === "person" && m.plan_result?.message_id === message.id)?.plan_result ?? null;
     const newer = plans.some((p) => p.index > index && sessionOf(p.message) === sessionOf(message));
     state.result = result;
-    state.replied = later.some((m) => m.author.kind === "person" && !isNote(m));
+    // The person's own reply since answers it in words; their coordinator's answer to a question does not (its plan
+    // press is the result above).
+    state.replied = later.some((m) => m.author.kind === "person" && !isNote(m) && m.coordinator_note?.kind !== "answer" && m.coordinator_note?.kind !== "plan");
     state.state = result ? (result.outcome === "send_back" ? "sent_back" : "started") : newer ? "superseded" : "open";
   }
   return out;

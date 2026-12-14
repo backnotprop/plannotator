@@ -459,6 +459,8 @@ describe("who is calling", () => {
       session: "7c2d9e10-4b3a-4f6e-8d21-0a1b2c3d4e5f",
       name: "Vibe",
     });
+    // An Antigravity session the Inbox started: its shell carries the session, so no `--session` is needed.
+    expect(caller(null, { PLANNOTATOR_ANTIGRAVITY_SESSION: "5f2c7a10-4b3a-4f6e-8d21-0a1b2c3d4e5f" })).toMatchObject({ host: "antigravity", session: "5f2c7a10-4b3a-4f6e-8d21-0a1b2c3d4e5f" });
     expect(caller(null, { VIBE_SESSION: "1", VIBE_CLI: "rust" })).toBeNull();
     expect(inboxShellAgentOf({ VIBE_SESSION: "1", VIBE_CLI: "rust" })).toEqual({ name: "Vibe", host: "mistral-vibe" });
     expect(inboxShellAgentOf({ VIBE_SESSION: "1" })).toEqual({ name: "Vibe", host: "mistral-vibe" });

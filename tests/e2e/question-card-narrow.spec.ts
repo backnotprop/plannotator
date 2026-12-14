@@ -244,13 +244,15 @@ async function tapProblems(page: Page, scope = 'body'): Promise<string[]> {
   return out;
 }
 
-/** Pin every card under `scope` to `width` px (a column that wide), or back to its column (null). */
-async function cardWidth(page: Page, width: number | null, scope = 'body'): Promise<void> {
-  await page.evaluate(({ width, scope, card }) => {
+/** Pin every card under `scope` to `width` px (a column that wide), or back to its column (null). `column` pins the
+ *  card's column too: the Inbox card's side inset follows its column's width. */
+async function cardWidth(page: Page, width: number | null, scope = 'body', column = false): Promise<void> {
+  await page.evaluate(({ width, scope, card, column }) => {
     document.querySelectorAll<HTMLElement>(`${scope} ${card}`).forEach((el) => {
       el.style.width = width === null ? '' : `${width}px`;
+      if (column) el.parentElement!.style.width = el.style.width;
     });
-  }, { width, scope, card: CARD });
+  }, { width, scope, card: CARD, column });
   await page.waitForTimeout(60);
 }
 
@@ -558,12 +560,12 @@ test('the Inbox: a thread full width, beside a file, on a phone, and the Decide 
       // the Inbox's own footer wraps in reverse (#2206), so Accept recommended goes above Add note and Skip there,
       // as on main; the reading-order check is off for that.
       for (const width of [300, 280]) {
-        await cardWidth(page, width, pane);
+        await cardWidth(page, width, pane, true);
         check(await footerProblems(page, { scope: pane, oneRow: width >= 300, order: false }), `Inbox thread, cards ${width} px wide`).toEqual([]);
         await page.locator(`${pane} ${CARD}`).first().scrollIntoViewIfNeeded();
         await shot(page, `inbox-card-${width}-${value}`, `${pane} ${CARD} >> nth=0`);
       }
-      await cardWidth(page, null, pane);
+      await cardWidth(page, null, pane, true);
       // A touch screen outside the Inbox's phone layout (a tablet), cards narrow enough to wrap: a tap inside a
       // drawn footer button reaches that button.
       {

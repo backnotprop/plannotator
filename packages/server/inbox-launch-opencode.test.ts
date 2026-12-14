@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
@@ -8,7 +8,7 @@ import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-s
 import { installFakeOpenCodeLaunch, type FakeOpenCodeLaunchState } from "../../tests/helpers/fake-opencode-launch";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
 import { createInboxLaunch } from "./inbox-launch";
-import { OPENCODE_LAUNCH_ENV } from "@plannotator/shared/inbox/opencode-launch";
+import { OPENCODE_FORM_ELSEWHERE, OPENCODE_LAUNCH_ENV, OPENCODE_LAUNCH_WATCH_ENV, parseOpenCodeWatchList } from "@plannotator/shared/inbox/opencode-launch";
 import { createOpenCodeLaunchHost, installedOpenCodePlugin, openCodeSpawnEnv } from "./inbox-launch-opencode";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import type { LaunchHostContext } from "./inbox-launch-host";
@@ -36,15 +36,16 @@ const listedChoices = (t: ReturnType<typeof setup>) =>
     return choices && choices.models.length > 0 ? choices : null;
   });
 
-const cachedPlugin = (home: string, version: string, launches: boolean, generation = "1794443408253") => {
+const cachedPlugin = (home: string, version: string, launches: boolean, generation = "1794443408253", shares = false) => {
   const dir = join(home, ".cache", "opencode", "npm", "@plannotator", "opencode@latest", generation, "node_modules", "@plannotator", "opencode");
   mkdirSync(join(dir, "dist"), { recursive: true });
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@plannotator/opencode", version }));
-  writeFileSync(join(dir, "dist", "server.js"), launches ? `const watch = process.env.${OPENCODE_LAUNCH_ENV};` : "export default {};");
+  writeFileSync(join(dir, "dist", "server.js"), launches ? `const watch = process.env.${OPENCODE_LAUNCH_ENV};${shares ? ` const list = process.env.${OPENCODE_LAUNCH_WATCH_ENV};` : ""}` : "export default {};");
 };
 
 /** `full`: Settings → Agents' "Start new sessions with full permissions" as the person set it (absent: never set). */
-function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; withOpenCode?: boolean; rex?: boolean; full?: boolean } = {}) {
+/** `shares`: the installed plugin can live on the Inbox's shared server (else one server per session, as an older plugin). */
+function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; withOpenCode?: boolean; rex?: boolean; full?: boolean; shares?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-opencode-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -52,9 +53,12 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
   const folder = join(root, "project");
   for (const dir of [home, dataDir, folder, join(home, ".config", "opencode")]) mkdirSync(dir, { recursive: true });
   if (options.plugin !== false) writeFileSync(join(home, ".config", "opencode", "opencode.json"), JSON.stringify({ plugins: ["@plannotator/opencode"] }));
+  if (options.shares) cachedPlugin(home, "0.30.0", true, "1794443408253", true);
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.rex ? { startIn: "rex" } : {}), ...(options.full !== undefined ? { fullPermissions: options.full } : {}) } }));
   // Rex chosen: the tabs it was asked for (a stand-in for inbox-rex.ts; no Rex is reached).
   const rexTabs: { command: string; tab: string }[] = [];
+  // What the person's login shell sets besides the base (a key added to their shell rc).
+  let login: Record<string, string> = {};
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {
@@ -79,7 +83,7 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
     serverSession: "srv",
     homeDir: home,
     platform: process.platform,
-    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", OPENCODE: "1", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1" }),
+    loginEnv: async () => ({ HOME: home, PATH: path, LOGIN_ONLY: "from-login", OPENCODE: "1", PLANNOTATOR_PORT: "1", PLANNOTATOR_TEST_SANDBOX: "1", ...login }),
     ownEnv: () => ({ HOME: home, PATH: path }),
     installDirs: [],
     displayFolder: (p) => p,
@@ -100,16 +104,17 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
       : {}),
   });
   cleanup.push(() => launch.stop());
+  let sent = 0;
   const send = async (body: string, choice: { model?: string; effort?: string; primary_agent?: string } = {}) => {
     const target = launch.target({ launch: { agent: "opencode", project_id: project.id, ...choice } })!;
     const prepared = await launch.prepare(target, { name: "Tidy", body, resolveProject: async () => project });
-    const message = store.startPersonThread({ project_id: project.id, body, to: prepared.to, idempotency_key: `send-${body}`, thread_name: "Tidy", launch: prepared.launch }).message;
+    const message = store.startPersonThread({ project_id: project.id, body, to: prepared.to, idempotency_key: `send-${body}`, thread_name: sent++ ? `Tidy ${sent}` : "Tidy", launch: prepared.launch }).message;
     launch.begin(message);
     return message;
   };
   const stopRoute = (launchId: string) =>
     launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/stop`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/stop`, "local");
-  return { home, store, project, folder, dataDir, fake, launch, send, stopRoute, rexTabs };
+  return { home, store, project, folder, dataDir, fake, launch, send, stopRoute, rexTabs, setLogin: (next: Record<string, string>) => (login = next) };
 }
 
 /** The OpenCode host alone, its CLI on PATH as `name` (OpenCode 2 may be installed as `opencode`). */
@@ -146,7 +151,7 @@ function bareHost(name: "opencode" | "opencode2", state: FakeOpenCodeLaunchState
   } as unknown as LaunchHostContext;
   const host = createOpenCodeLaunchHost(ctx);
   cleanup.push(() => host.close());
-  return { host, folder, fake };
+  return { host, folder, fake, home, dataDir };
 }
 
 describe("OpenCode through the launch engine, against the fake opencode2", () => {
@@ -263,6 +268,38 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(t.store.threadMessageIds(root.id).filter((id) => t.store.message(id)!.sent_again_to)).toEqual([]);
   }, 30_000);
 
+  test("silent: never while a tool call runs (a Plannotator review waiting on the person); 12 quiet min after it ends, yes", async () => {
+    const t = setup({ state: { turnMs: 60_000 } });
+    cleanup.push(() => setSystemTime());
+    const root = await t.send("A OPENCALL job.");
+    await until("its open call", async () => (await t.launch.runOf(root.id))?.last_output_at);
+    const later = async (min: number) => {
+      setSystemTime(new Date(Date.now() + min * 60_000));
+      return until("working by the next poll", async () => ((await t.launch.runOf(root.id))?.state === "working" ? t.launch.runOf(root.id) : null));
+    };
+    expect((await later(12))?.silent).toBeUndefined();
+    t.fake.set({ turnMs: 60_000, speak: true });
+    await until("the call ended", async () => Date.parse((await t.launch.runOf(root.id))?.last_output_at ?? "") === Date.now());
+    expect((await later(12))?.silent).toBe(true);
+  }, 30_000);
+
+  test("on the shared server, a session's output is heard through the server's one stream: its run has the last output time", async () => {
+    const t = setup({ shares: true, state: { turnMs: 60_000 } });
+    const root = await t.send("A OPENCALL job.");
+    await until("its open call", async () => (await t.launch.runOf(root.id))?.last_output_at);
+  }, 30_000);
+
+  test("silent: never once its event stream ends while the server and the turn keep running (it can't tell)", async () => {
+    const t = setup({ state: { turnMs: 60_000 } });
+    cleanup.push(() => setSystemTime());
+    const root = await t.send("A CLOSESTREAM job.");
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    await Bun.sleep(500);
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    const run = await until("working by the next poll", async () => ((await t.launch.runOf(root.id))?.state === "working" ? t.launch.runOf(root.id) : null));
+    expect(run?.silent).toBeUndefined();
+  }, 30_000);
+
   test("Stop ends the server; the next reply starts one that watches the session from the start, and the reply goes in there", async () => {
     const t = setup({ state: { turnMs: 60_000 } });
     const root = await t.send("A long job.");
@@ -279,6 +316,109 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(again.env.PLANNOTATOR_INBOX_LAUNCHED_SESSION).toBe(session);
     await until("the reply went in on it", () => t.fake.turns().some((turn) => turn.pid === again.pid && turn.text.includes("Please go on.")));
     expect(t.fake.http("POST", /^\/api\/session$/)).toHaveLength(1);
+  }, 30_000);
+
+  test("a plugin that can share: every session runs on one server from the home folder, each in its own folder, each listed for its plugin", async () => {
+    const t = setup({ shares: true });
+    const other = join(t.home, "..", "second");
+    mkdirSync(other, { recursive: true });
+    const second = t.store.ensureProject({ name: "second", root: other });
+    const one = await t.send("Tidy the readme.");
+    const sessionOne = await until("the first session", () => t.store.message(one.id)!.launch!.session_ref);
+    const target = t.launch.target({ launch: { agent: "opencode", project_id: second.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Lint", body: "Lint it.", resolveProject: async () => second });
+    const two = t.store.startPersonThread({ project_id: second.id, body: "Lint it.", to: prepared.to, idempotency_key: "send-two", thread_name: "Lint", launch: prepared.launch }).message;
+    t.launch.begin(two);
+    const sessionTwo = await until("the second session", () => t.store.message(two.id)!.launch!.session_ref);
+
+    const starts = t.fake.starts();
+    expect(starts).toHaveLength(1);
+    expect(starts[0]!.cwd).toBe(t.home);
+    expect(starts[0]!.env).toMatchObject({ PLANNOTATOR_INBOX_LAUNCHED: "1" });
+    const list = starts[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH!;
+    expect(list.startsWith(join(t.dataDir, "inbox"))).toBe(true);
+    expect(starts[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_SESSION).toBeUndefined();
+    expect(t.fake.http("POST", /^\/api\/session$/).map((call) => call.body.location.directory)).toEqual([t.folder, other]);
+    expect(parseOpenCodeWatchList(readFileSync(list, "utf8")).sort()).toEqual([sessionOne, sessionTwo].sort());
+    await until("both roots went in", () => [sessionOne, sessionTwo].every((session) => t.fake.turns().some((turn) => turn.session === session)));
+  }, 30_000);
+
+  test("on the shared server, Stop lets one session go and the server runs on; the next reply lists it again and goes in there", async () => {
+    // Its plugin rereads the list slowly: polls it made before it read the Stop must not read as the session back.
+    const t = setup({ shares: true, state: { turnMs: 60_000, listEveryMs: 1_500 } });
+    const root = await t.send("A long job.");
+    const session = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    await until("its plugin watches it", () => t.fake.calls().some((c) => c.event === "listed" && c.session === session));
+    const pid = t.fake.starts()[0]!.pid;
+    expect((await t.stopRoute(t.store.message(root.id)!.launch!.id))!.status).toBe(200);
+    expect(t.fake.http("POST", /\/interrupt$/)).toHaveLength(1);
+    // Stop returned only once the plugin said it let go.
+    expect(t.fake.calls().some((c) => c.event === "unlisted" && c.session === session)).toBe(true);
+    await until("taken off the list", () => t.fake.calls().some((c) => c.event === "unlisted" && c.session === session));
+    expect(t.fake.alive(pid)).toBe(true);
+
+    t.fake.set({ turnMs: 100, listEveryMs: 1_500 });
+    t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
+    await until("the reply went in on the same server", () => t.fake.turns().some((turn) => turn.pid === pid && turn.text.includes("Please go on.")));
+    expect(t.fake.starts()).toHaveLength(1);
+    expect(t.fake.http("POST", /^\/api\/session$/)).toHaveLength(1);
+  }, 30_000);
+
+  test("on the shared server, a session started after the login env changed gets a server with that env; the old one ends with its last session", async () => {
+    const t = setup({ shares: true, state: { turnMs: 60_000 } });
+    t.setLogin({ STARSHIP_SESSION_KEY: "a1" });
+    const one = await t.send("A long job.");
+    await until("the first session", () => t.store.message(one.id)!.launch!.session_ref);
+    // A prompt tool's new value per shell: still the same server.
+    t.setLogin({ STARSHIP_SESSION_KEY: "b2" });
+    const same = await t.send("A small job.");
+    await until("the second session", () => t.store.message(same.id)!.launch!.session_ref);
+    expect(t.fake.starts()).toHaveLength(1);
+    expect((await t.stopRoute(t.store.message(same.id)!.launch!.id))!.status).toBe(200);
+    t.setLogin({ ANTHROPIC_API_KEY: "sk-added" });
+    const two = await t.send("Another job.");
+    await until("the third session", () => t.store.message(two.id)!.launch!.session_ref);
+    const [first, second] = t.fake.starts();
+    expect(first!.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(second!.env.ANTHROPIC_API_KEY).toBe("sk-added");
+    expect(second!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH).not.toBe(first!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH);
+    expect(t.fake.alive(first!.pid)).toBe(true);
+    expect((await t.stopRoute(t.store.message(one.id)!.launch!.id))!.status).toBe(200);
+    await until("the old server ended", () => !t.fake.alive(first!.pid));
+    expect(t.fake.alive(second!.pid)).toBe(true);
+  }, 30_000);
+
+  test("a newer login env's server does not end the older one under a start still making its session there", async () => {
+    const t = setup({ shares: true, state: { sessionMs: 1_500, turnMs: 60_000 } });
+    const one = await t.send("A long job.");
+    await until("the first session being made", () => t.fake.http("POST", /^\/api\/session$/).length === 1 || null);
+    t.setLogin({ ANTHROPIC_API_KEY: "sk-added" });
+    const two = await t.send("Another job.");
+    await until("the second server", () => t.fake.starts()[1]);
+    await until("the first session", () => t.store.message(one.id)!.launch!.session_ref);
+    await until("the second session", () => t.store.message(two.id)!.launch!.session_ref);
+    expect(t.fake.alive(t.fake.starts()[0]!.pid)).toBe(true);
+    expect(t.store.message(one.id)!.launch!.error ?? null).toBeNull();
+  }, 30_000);
+
+  test("on the shared server, Open in Terminal lets that session go at once and the server runs on; the Inbox closing ends it", async () => {
+    const { host, folder, fake, home, dataDir } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    const launch = { id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord;
+    const made = await host.start(launch, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const pid = fake.starts()[0]!.pid;
+    const list = fake.starts()[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH!;
+    expect(parseOpenCodeWatchList(readFileSync(list, "utf8"))).toEqual([made.session]);
+    const command = host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord);
+    // Nothing to wait for: the server runs on, so Terminal opens the session at once.
+    expect(command).toContain(made.session);
+    expect(command).not.toContain(String(pid));
+    await until("taken off the list", () => (parseOpenCodeWatchList(readFileSync(list, "utf8")).length === 0 ? true : null));
+    expect(fake.alive(pid)).toBe(true);
+    host.close();
+    await until("the shared server ended with the Inbox", () => !fake.alive(pid));
   }, 30_000);
 
   test("Rex chosen: the session is made with the picked model on a server that then ends, and a Rex tab runs OpenCode's own UI on it, the plugin watching that session", async () => {
@@ -315,6 +455,28 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     await until("its session asked for", () => fake.http("POST", /^\/api\/session$/).length > 0);
     host.close();
     await until("that server ended", () => !fake.alive(server!.pid));
+  });
+
+  const formNotes = (t: ReturnType<typeof setup>, root: { id: string }) =>
+    t.store.threadMessageIds(root.id).map((m) => t.store.message(m)!.body).filter((body) => body.startsWith("OpenCode asked something the Inbox can't show yet"));
+
+  test("OpenCode's own question form is sent on to the Inbox: cancelled with words for the model, and no note in the thread", async () => {
+    const t = setup();
+    const root = await t.send("Please ASK me something.");
+    const cancel = await until("the form cancelled", () => t.fake.http("DELETE", /^\/api\/session\/[^/]+\/form\/frm_[^/]+$/)[0] ?? null);
+    // With the words, OpenCode gives them to the model as the tool's result and the turn goes on (without, it ends).
+    expect(cancel.query?.message).toBe(OPENCODE_FORM_ELSEWHERE);
+    // A note would be written in the same step as the cancel, so it would be there by now.
+    expect(formNotes(t, root)).toEqual([]);
+  });
+
+  test("any other form (web search's provider pick) is cancelled plainly, and the thread says so", async () => {
+    const t = setup();
+    const root = await t.send("Please WEBSEARCH this.");
+    const cancel = await until("the form cancelled", () => t.fake.http("DELETE", /^\/api\/session\/[^/]+\/form\/frm_[^/]+$/)[0] ?? null);
+    expect(cancel.query).toBeUndefined();
+    await until("the note", () => (formNotes(t, root).length ? true : null));
+    expect(formNotes(t, root)).toEqual(["OpenCode asked something the Inbox can't show yet (“Choose a web search provider”); answered Cancel."]);
   });
 
   test("a permission OpenCode asks is the card: Allow once and Deny, and Allow once answers once", async () => {
@@ -423,8 +585,11 @@ describe("OpenCode host pieces", () => {
     cleanup.push(() => rmSync(home, { recursive: true, force: true }));
     expect(installedOpenCodePlugin(join(home, ".cache"))).toBeNull();
     cachedPlugin(home, "0.28.61", false);
-    expect(installedOpenCodePlugin(join(home, ".cache"))).toEqual({ version: "0.28.61", launches: false });
+    expect(installedOpenCodePlugin(join(home, ".cache"))).toEqual({ version: "0.28.61", launches: false, shares: false });
     cachedPlugin(home, "0.29.0", true, "1794443999999");
-    expect(installedOpenCodePlugin(join(home, ".cache"))).toEqual({ version: "0.29.0", launches: true });
+    expect(installedOpenCodePlugin(join(home, ".cache"))).toEqual({ version: "0.29.0", launches: true, shares: false });
+    // A plugin that follows the shared server's watch list.
+    cachedPlugin(home, "0.30.0", true, "1794444999999", true);
+    expect(installedOpenCodePlugin(join(home, ".cache"))).toEqual({ version: "0.30.0", launches: true, shares: true });
   });
 });

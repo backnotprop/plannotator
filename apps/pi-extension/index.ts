@@ -2830,6 +2830,8 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 	// returns nothing.
 	return setupPiInbox(pi, {
 		isAskActive: () => sessionBridgeHub.hasActiveAsk,
+		// Side questions come over the Inbox's own loopback bridge (its token), so remote mode does not turn them off.
+		askBridge: (ctx) => sessionBridgeHub.createBridge(ctx, getPiSessionIdentity(ctx)),
 		claimUpdateNotice: (version) => autoReload.claimNotice(version),
 	});
 }

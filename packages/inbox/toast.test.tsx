@@ -13,6 +13,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { markReadToast } from './markRead';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { InboxToast, splitErrorAction, toastSpeech, type InboxToastModel } from './components/Toast';
+import { setKeyHints } from './shortcuts/prefs';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -99,6 +100,7 @@ function phoneWindow(touch: boolean) {
 }
 
 afterEach(() => {
+  if (hasDom) setKeyHints(false);
   if (hasDom) window.matchMedia = realMatchMedia!;
   if (hasDom) delete (document.documentElement as { clientWidth?: number }).clientWidth;
   act(() => root?.unmount());
@@ -174,6 +176,7 @@ test.skipIf(!hasDom)('desktop warning: one line (icon, lead, detail), Reply and 
   let dismissed = 0;
   const { warn, ...copy } = markReadToast(row({ questions: questions({ stopped: true }) }), 'open');
   expect(warn).toBe(true);
+  setKeyHints(true); // Show keys on buttons (off by default)
   const toast = show({ ...copy, icon: 'warn', onUndo: () => undone++, onReply: () => replied++ }, false, undefined, () => dismissed++);
   expect(toast.classList.contains('ib-toast-warn')).toBe(true);
   expect(toast.classList.contains('ib-toast-wrap')).toBe(false);
@@ -353,6 +356,7 @@ test.skipIf(!hasDom)('a phone: one tap of a finger on Undo undoes, with or witho
 
 test.skipIf(!hasDom)('a narrow desktop window (the phone layout, a mouse) keeps Reply and Undo\'s Z: no foot holds Reply there, and the keys work', () => {
   phoneWindow(false);
+  setKeyHints(true); // Show keys on buttons (off by default)
   let replied = 0;
   const toast = show({ icon: 'check', lead: 'Marked read', phoneLead: 'Read', detail: 'Moves to Quiet', onUndo: () => {}, onReply: () => replied++ }, true, undefined, () => {});
   expect(toast.classList.contains('ib-toast-phone')).toBe(true);

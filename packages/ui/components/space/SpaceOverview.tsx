@@ -1,15 +1,39 @@
 import { Menu } from "@base-ui/react/menu";
-import { type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { HostTitle } from "../HostTitle";
+import { useSpaceLiveEffects } from "./live";
 import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
-import { type SpaceFileKind, SpaceFileIcon } from "./marks";
-import { Pierre } from "./pierre";
+import { SpaceFileIcon } from "./fileMarks";
+import type { SpaceFileKind } from "./marks";
+import { Pierre, type PierreIcon } from "./pierre";
+import {
+  BrandGithub16,
+  BrandLinear16,
+  CircleCheck16,
+  Comment16,
+  CommentSolid10,
+  EllipsisSolid16,
+  Link16,
+  Plus16,
+} from "./pierreIcons";
 
 export interface SpaceFile {
   readonly path: string;
   /** "Full plan · 3 comments". */
   readonly subtitle: string;
   readonly kind: SpaceFileKind;
+  /** An agent reading or writing this file now (see @plannotator/contract/activity). */
+  readonly live?: SpaceFileLive | undefined;
+}
+
+export interface SpaceFileLive {
+  /** "Claude Code · writing": shown in place of the subtitle. */
+  readonly text: string;
+  /** The agent's mark, after the text. */
+  readonly mark?: ReactNode | undefined;
+  readonly doing: "reading" | "writing";
+  /** Writes so far (`editSeq`): each new one replays the rebuild. */
+  readonly writes: number;
 }
 
 export type SpaceArtifactFace =
@@ -115,26 +139,82 @@ const EntryRow = ({
   </button>
 );
 
-const Mark = ({ name }: { name: "Comment16" | "CircleCheck16" }) => (
+const Mark = ({ icon }: { icon: PierreIcon }) => (
   <span className="pn-space-mark" data-tone="icon">
-    <Pierre name={name} />
+    <Pierre icon={icon} />
   </span>
 );
 
-/** A file as a card; the default for `renderFile`. */
-export const SpaceFileCard = ({ file, onOpen }: { file: SpaceFile; onOpen: () => void }) => (
-  <HostTitle title={file.path}>
-    <button type="button" className="pn-space-file-card" onClick={onOpen}>
-      <span className="pn-space-file-box">
-        <SpaceFileIcon path={file.path} kind={file.kind} size={16} />
-      </span>
-      <span className="pn-space-file-text">
-        <span className="pn-space-file-name">{file.path.split("/").at(-1) ?? file.path}</span>
-        <span className="pn-space-file-sub">{file.subtitle}</span>
-      </span>
-    </button>
-  </HostTitle>
-);
+/** A file as a card; the default for `renderFile`. While an agent works in it, the card goes live. */
+export const SpaceFileCard = ({
+  file,
+  onOpen,
+  fixed = false,
+}: {
+  file: SpaceFile;
+  onOpen: () => void;
+  /** A fixed width (264px) rather than its column's. */
+  fixed?: boolean | undefined;
+}) => {
+  const self = useRef<HTMLButtonElement>(null);
+  const { live } = file;
+  const loaded = useSpaceLiveEffects(live !== undefined);
+  const fx = live === undefined ? undefined : loaded;
+  const writes = live?.doing === "writing" ? live.writes : undefined;
+  const seen = useRef(writes ?? 0);
+  const [replay, setReplay] = useState<number>();
+
+  useLayoutEffect(() => {
+    if (live === undefined) {
+      seen.current = 0;
+
+      setReplay(undefined);
+
+      return;
+    }
+
+    if (writes !== undefined && writes > seen.current) {
+      seen.current = writes;
+
+      setReplay(writes);
+    }
+  }, [live, writes]);
+
+  return (
+    <HostTitle title={file.path}>
+      <button ref={self} type="button" className="pn-space-file-card" data-fixed={fixed ? "" : undefined} onClick={onOpen}>
+        <span data-part="" data-box="" className="pn-space-file-box">
+          <span className={fx === undefined ? "pn-space-file-glyph" : "pn-space-file-glyph pn-space-file-glyph-off"}>
+            <SpaceFileIcon path={file.path} kind={file.kind} size={16} />
+          </span>
+          {fx !== undefined && <fx.IconMatrix />}
+        </span>
+        <span data-part="" className="pn-space-file-text">
+          <span data-line="" className="pn-space-file-name">
+            {file.path.split("/").at(-1) ?? file.path}
+          </span>
+          {live === undefined ? (
+            <span className="pn-space-file-sub">{file.subtitle}</span>
+          ) : fx === undefined ? (
+            <span className="pn-space-live-writing">{live.text}</span>
+          ) : (
+            <fx.Writing text={live.text} />
+          )}
+        </span>
+        {fx !== undefined && live !== undefined && (
+          <>
+            {live.mark !== undefined && (
+              <span data-part="" className="pn-space-file-mark">
+                {live.mark}
+              </span>
+            )}
+            {live.doing === "writing" && replay !== undefined && <fx.Rebuild key={replay} card={self} />}
+          </>
+        )}
+      </button>
+    </HostTitle>
+  );
+};
 
 const Picture = ({ src, onFail }: { src: string; onFail: () => void }) => {
   const [ready, setReady] = useState(false);
@@ -229,7 +309,7 @@ const Artifacts = ({
                   {item.comments > 0 && (
                     <span className="pn-space-art-badge">
                       <span className="pn-space-mark" data-tone="icon">
-                        <Pierre name="CommentSolid10" />
+                        <Pierre icon={CommentSolid10} />
                       </span>
                       <span aria-hidden>{item.comments}</span>
                       <span className="pn-space-sr">{labels.openComments(item.comments)}</span>
@@ -276,17 +356,17 @@ const BitbucketMark = () => (
   </svg>
 );
 
-const RefIcon = ({ provider }: { provider: string }) => {
-  if (provider === "github") return <Pierre name="BrandGithub16" className="pn-space-ref-icon" />;
+export const RefIcon = ({ provider }: { provider: string }) => {
+  if (provider === "github") return <Pierre icon={BrandGithub16} className="pn-space-ref-icon" />;
 
-  if (provider === "linear") return <Pierre name="BrandLinear16" className="pn-space-ref-icon" />;
+  if (provider === "linear") return <Pierre icon={BrandLinear16} className="pn-space-ref-icon" />;
 
   if (provider === "gitlab" || provider === "bitbucket")
     return (
       <span className="pn-space-ref-platform">{provider === "gitlab" ? <GitLabMark /> : <BitbucketMark />}</span>
     );
 
-  return <Pierre name="Link16" className="pn-space-ref-icon" />;
+  return <Pierre icon={Link16} className="pn-space-ref-icon" />;
 };
 
 const copy = (url: string) => {
@@ -314,7 +394,7 @@ const RowMenu = ({
     <Menu.Root modal={false}>
       <Menu.Trigger aria-label={labels.linkMenu(link.key)} className="pn-space-link-more-button">
         <span className="pn-space-mark" data-tone="icon">
-          <Pierre name="EllipsisSolid16" />
+          <Pierre icon={EllipsisSolid16} />
         </span>
       </Menu.Trigger>
       <Menu.Portal container={container}>
@@ -496,7 +576,7 @@ const Links = ({
             }}
           >
             <span className="pn-space-mark" data-tone="icon">
-              <Pierre name="Plus16" />
+              <Pierre icon={Plus16} />
             </span>
             <input
               value={text}
@@ -570,7 +650,7 @@ export const SpaceOverview = ({
         {people}
         <div className="pn-space-ov-rows">
           <EntryRow
-            icon={<Mark name="Comment16" />}
+            icon={<Mark icon={Comment16} />}
             title={labels.thread}
             onOpen={() => {
               onOpenThread("all");
@@ -599,7 +679,7 @@ export const SpaceOverview = ({
             </div>
           )}
           <EntryRow
-            icon={<Mark name="CircleCheck16" />}
+            icon={<Mark icon={CircleCheck16} />}
             title={labels.decisions}
             onOpen={() => {
               onOpenThread("decisions");
