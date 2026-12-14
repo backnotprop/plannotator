@@ -419,21 +419,35 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(t.store.message(one.id)!.launch!.error ?? null).toBeNull();
   }, 30_000);
 
-  test("on the shared server, Open in Terminal lets that session go at once and the server runs on", async () => {
-    const { host, folder, fake, home } = bareHost("opencode2");
+  test("on the shared server, Open in Terminal watches beside the Inbox: the session stays the Inbox's, the password never on the command line, and the server is not stopped under the Terminal", async () => {
+    const { host, folder, fake, home, dataDir } = bareHost("opencode2", { idleMs: 300 });
     cachedPlugin(home, "0.30.0", true, "1794443408253", true);
     const launch = { id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord;
     const made = await host.start(launch, { name: "Tidy", login: {} });
     if (!made.ok) throw new Error(made.text);
     const pid = fake.starts()[0]!.pid;
     const list = fake.starts()[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH!;
-    expect(parseOpenCodeWatchList(readFileSync(list, "utf8"))).toEqual([made.session]);
+    const record = JSON.parse(readFileSync(join(dataDir, "inbox", "opencode-server.json"), "utf8")).servers[0] as { url: string; password: string };
     const command = host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord);
-    // Nothing to wait for: the server runs on, so Terminal opens the session at once.
+    expect(command).toContain(record.url);
     expect(command).toContain(made.session);
-    expect(command).not.toContain(String(pid));
-    await until("taken off the list", () => (parseOpenCodeWatchList(readFileSync(list, "utf8")).length === 0 ? true : null));
+    expect(command).not.toContain(record.password);
+    expect(host.attach({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)).toBe(command);
+
+    const terminal = Bun.spawn(["/bin/sh", "-c", command], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
+    const screen = await until("OpenCode's screen on the server", () => fake.calls().find((c) => c.event === "cli" && c.argv.includes("--server")) as { password?: string | null } | undefined);
+    expect(screen.password).toBe(record.password);
+    await Bun.sleep(400);
+    expect(parseOpenCodeWatchList(readFileSync(list, "utf8"))).toEqual([made.session]);
+    expect(((await host.sessions())(made.session) as { state?: string }).state).toBe("running");
+
+    // Stopped in the Inbox while the Terminal is open: the server stays for it, and stops once it is closed.
+    await host.stop(made.session);
+    await Bun.sleep(900);
     expect(fake.alive(pid)).toBe(true);
+    terminal.kill("SIGTERM");
+    await until("the server stopped once the Terminal closed", () => !fake.alive(pid));
   }, 30_000);
 
   test("the shared server outlives the Inbox: the next one adopts it with its sessions, and it stops a while after its last session left", async () => {

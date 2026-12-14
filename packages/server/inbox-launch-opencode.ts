@@ -98,6 +98,18 @@ export function openCodeAttachCommand(bin: string, folder: string, session: stri
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} && ${openCodeTerminalRun(bin, session, dataDir)}`)}`;
 }
 
+/**
+ * A Terminal on the Inbox's shared server: OpenCode's own screen on the session the Inbox goes on running. The
+ * password comes from the server's 0600 file, never the command line; the shell's pid, kept by `exec`, says a
+ * watcher is there, so the server is not stopped under it.
+ */
+export function openCodeWatchCommand(bin: string, folder: string, session: string, url: string, secretFile: string, watcherFile: string): string {
+  return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} && . ${shellQuote(secretFile)} && echo $$ > ${shellQuote(watcherFile)} && exec ${bin} --server ${shellQuote(url)} --session ${shellQuote(session)}`)}`;
+}
+
+export const openCodeSecretFile = (watchFile: string) => `${watchFile}.env`;
+export const openCodeWatcherFile = (watchFile: string, session: string) => `${watchFile}.watch.${session}`;
+
 export function openCodeHandoffCommand(bin: string, folder: string, session: string, pid: number, dataDir: string | null = null): string {
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} || exit 1; while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; ${openCodeTerminalRun(bin, session, dataDir)}`)}`;
 }
@@ -751,14 +763,30 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       ctx.log(`opencode: could not write the watch list: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+  /** How many Terminals watch a session on `server` now (a file whose pid is gone, or the server's, is removed). */
+  const watchersOf = (server: OpenCodeServer): number => {
+    const prefix = `${basename(server.watchFile!)}.watch.`;
+    let live = 0;
+    try {
+      for (const name of readdirSync(listDir)) {
+        if (!name.startsWith(prefix)) continue;
+        const pid = Number(readFileSync(join(listDir, name), "utf8").trim());
+        if (!server.exited && Number.isInteger(pid) && pid > 0 && pidAlive(pid)) live++;
+        else rmSync(join(listDir, name), { force: true });
+      }
+    } catch {}
+    return live;
+  };
   const idleTimers = new Map<OpenCodeServer, ReturnType<typeof setTimeout>>();
   const retireIfIdle = (server: OpenCodeServer) => {
     if (server.exited || server.members!.size > 0) return;
-    if (server !== shared) return void end(server, "close");
+    if (server !== shared && watchersOf(server) === 0) return void end(server, "close");
     if (idleTimers.has(server)) return;
     const timer = setTimeout(() => {
       idleTimers.delete(server);
       if (closed || server.members!.size > 0) return;
+      // A Terminal still on it: looked at again a while later.
+      if (watchersOf(server) > 0) return retireIfIdle(server);
       // No start may take a server that is stopping.
       if (shared === server) shared = null;
       void end(server, "close");
@@ -797,6 +825,9 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     server.envKey = record.envKey;
     records.set(server, record);
     writeRecords();
+    try {
+      writeFileSync(openCodeSecretFile(record.watchFile), `export OPENCODE_PASSWORD=${shellQuote(record.password)}\n`, { mode: 0o600 });
+    } catch {}
     void server.ended.then((code) => {
       clearTimeout(idleTimers.get(server));
       idleTimers.delete(server);
@@ -812,9 +843,14 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       if (shared === server) shared = null;
       records.delete(server);
       writeRecords();
-      for (const file of [record.watchFile, openCodeWatchSeenFile(record.watchFile)]) rmSync(file, { force: true });
+      for (const file of [record.watchFile, openCodeWatchSeenFile(record.watchFile), openCodeSecretFile(record.watchFile)]) rmSync(file, { force: true });
+      watchersOf(server);
       threads?.onChange();
     });
+  };
+  const watchCommand = (s: OpenCodeServer) => {
+    const server = s.shared!;
+    return openCodeWatchCommand(binName, s.folder, s.session!, server.url, openCodeSecretFile(server.watchFile!), openCodeWatcherFile(server.watchFile!, s.session!));
   };
   const makeCurrent = (server: OpenCodeServer) => {
     const old = shared;
@@ -900,7 +936,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     writeRecords();
     try {
       for (const name of readdirSync(listDir)) {
-        if (/^opencode-sessions-[0-9a-f]+\.json/.test(name) && !keep.has(name.replace(/\.seen$/, ""))) rmSync(join(listDir, name), { force: true });
+        if (/^opencode-sessions-[0-9a-f]+\.json/.test(name) && !keep.has(name.replace(/\.(seen|env|watch\..+)$/, ""))) rmSync(join(listDir, name), { force: true });
       }
     } catch {}
     return Promise.all(checks).then(() => undefined);
@@ -1428,7 +1464,9 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
 
     attach(launch: InboxLaunchRecord): string | null {
       const session = launch.session_ref;
-      if (!session || running(session) || spawning.has(session)) return null;
+      const s = session ? running(session) : undefined;
+      if (s?.shared) return watchCommand(s);
+      if (!session || s || spawning.has(session)) return null;
       return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
     },
     terminal(launch: InboxLaunchRecord): string {
@@ -1438,8 +1476,9 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const s = running(session);
       if (!s) return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
+      // On the shared server the Inbox goes on: Terminal watches beside it, nothing is handed over.
+      if (s.shared) return watchCommand(s);
       void end(s, "handoff");
-      if (s.shared) return openCodeAttachCommand(binName, launch.folder, session, dataDirArg());
       return openCodeHandoffCommand(binName, launch.folder, session, s.proc.pid, dataDirArg());
     },
 
@@ -1484,7 +1523,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       for (const s of new Set([...procs.values(), ...serving])) {
         if (s.exited) continue;
         // A shared server with sessions outlives this Inbox, with them: the next one adopts them.
-        if (s.shared || (s.hosts && s.members!.size > 0)) {
+        if (s.shared || (s.hosts && (s.members!.size > 0 || watchersOf(s) > 0))) {
           s.events.abort();
           continue;
         }
