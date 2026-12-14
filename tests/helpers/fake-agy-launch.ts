@@ -2,7 +2,8 @@
  * A fake `agy` for launch (packages/server/inbox-launch-antigravity.ts): a scratch `bin/agy` whose `acp` subcommand
  * speaks the subset of the Agent Client Protocol a launch uses, shaped as Antigravity's ACP page describes it:
  * `initialize` (it names itself "Antigravity ACP Server"), `session/new`, `session/load`, `session/prompt` (answered
- * when the turn ends; a second prompt during a turn is refused), `session/cancel`. Each turn sends a
+ * when the turn ends; a second prompt during a turn goes into it as agy 1.5.30 was seen to: the first is answered
+ * `end_turn` at once and the work goes on under the second; `secondPrompt` makes it otherwise), `session/cancel`. Each turn sends a
  * `session_info_update` with a title. A turn whose text holds `APPROVE` sends a shell command and one holding `INBOXTOOL`
  * an MCP call to the Inbox's server, each as a `tool_call` and then `session/request_permission` (Allow / Deny), waiting
  * for the answer; one holding `SLOW` runs until cancelled. Both calls have the shapes agy 1.5.26 was seen to send:
@@ -46,6 +47,8 @@ export interface FakeAgyLaunchState {
   noSkipFlag?: boolean;
   /** It takes `additionalDirectories` (agy 1.5.30 says so in `initialize`). */
   takesFolders?: boolean;
+  /** A prompt during a turn is refused (an agy that can't take one), ends the process, or is never answered. */
+  secondPrompt?: "refuse" | "exit" | "ignore";
   /** How long a turn runs (ms). */
   turnMs?: number;
   /** The title each turn sends (`session_info_update`); null: none. */
@@ -272,8 +275,12 @@ function handle(msg) {
       for (const r of now.replay || []) update({ sessionUpdate: "tool_call", toolCallId: r.toolCallId, title: r.title, kind: r.kind || "execute", status: r.status || "completed", _meta: null, rawInput: r.rawInput, ...(r.name ? { name: r.name, args: r.rawInput } : {}) });
       return reply({});
     case "session/prompt": {
-      if (active) return fail("a prompt is already running");
-      return void runTurn({ rpcId: msg.id, text: textOf(p.prompt), cancelled: false });
+      if (active && now.secondPrompt === "refuse") return fail("a prompt is already running");
+      if (active && now.secondPrompt === "exit") return stop("crashed");
+      if (active && now.secondPrompt === "ignore") return;
+      const before = active;
+      if (before) finish(before, { stopReason: "end_turn" });
+      return void runTurn({ rpcId: msg.id, text: textOf(p.prompt) + (before && before.text.includes("SLOW") ? " SLOW" : ""), cancelled: false });
     }
     default: return fail("Method not found: " + msg.method, -32601);
   }

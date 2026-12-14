@@ -373,7 +373,8 @@ export function createInboxLaunch(options: {
   onChange: () => void;
   /**
    * A thread's agent begins starting, by any path: a first start, Try again, Trust folder, a clone, a reply's (or a
-   * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes).
+   * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes, and
+   * the ACP agents' wakes look again, since what waits for a start is not retried by itself).
    */
   onStart?: (threadId: string) => void;
   /** The argv that runs this Plannotator (the permission hook's command): the Inbox's own `selfCommand`. */
@@ -3445,7 +3446,7 @@ ${result.text}`);
      * reply starts it again (`maybeRespawn`, so a Stop holds across an Inbox restart too), and a deleted launch's
      * session never gets it.
      */
-    async deliver(agent: string, session: string, text: string | LaunchTurnText, item?: string): Promise<LaunchDelivery> {
+    async deliver(agent: string, session: string, text: string | LaunchTurnText, item?: string, how?: { now?: boolean }): Promise<LaunchDelivery> {
       if (!Object.hasOwn(hosts, agent)) return "queue";
       const host = hosts[agent]!;
       if (!host.deliver) return "queue";
@@ -3457,7 +3458,7 @@ ${result.text}`);
       if (launch.deleted_at || stopping.has(launch.id) || deleting.has(launch.id)) return "hold";
       if (!liveOf(host, root, memoOf(launch)) && !respawning.has(launch.id)) return "hold";
       const controller = new AbortController();
-      const call = host.deliver(launch, text, controller.signal, item).catch((error: unknown): LaunchHostDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
+      const call = host.deliver(launch, text, controller.signal, item, how).catch((error: unknown): LaunchHostDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
       const one = { controller, done: call };
       const under = delivering.get(launch.id) ?? delivering.set(launch.id, new Set()).get(launch.id)!;
       under.add(one);
@@ -3474,11 +3475,18 @@ ${result.text}`);
       if (result === "handoff") {
         const memo = memoOf(launch);
         if (memo.openReply) memo.heldReply = memo.openReply;
-        // Tried again later: a held one waits then too, as its session is not running.
-        result = { failed: "opened in Terminal" };
+        // An ACP agent's waits for the next start (`onStart` has its wake look again): a retry's wait would keep the
+        // person's next reply behind it. Codex's is tried again later: a held one waits then too. So is one Send now
+        // was putting into the turn, so that its mark goes.
+        result = agent === "codex" || how?.now ? { failed: "opened in Terminal" } : "hold";
       }
       options.onChange();
       return result;
+    },
+
+    /** Whether Send now can put an item into the running turn of `agent`'s launched `session` (its host's `steerable`). */
+    steerable(agent: string, session: string): boolean {
+      return (Object.hasOwn(hosts, agent) && hosts[agent]!.steerable?.(session)) || false;
     },
 
     /** Whether `agent` can start here now (its host's own check, the 30 s answer New message uses); null for no such host, or one not offered. */

@@ -22,7 +22,7 @@
  *
  * Every run goes through `AgentEnvironment` (packages/server/inbox-agents.ts):
  * its own process group, no stdin, a time limit. On the limit only the CLI
- * itself is killed, never its group: any of these calls may be the one that
+ * itself is killed, never its group: a start or a respawn may be the call that
  * starts the person's shared supervisor (`claude daemon run`), and killing
  * that would end every background session they have. Tests put a fake
  * `claude` first on PATH (tests/helpers/fake-claude/).
@@ -79,6 +79,15 @@ const COMMAND_TIMEOUT_MS = 15_000;
  * other call keeps, and the cut JSON read as no host at all. 32 Mi is about 120 000 sessions.
  */
 export const CLAUDE_AGENTS_OUTPUT_CAP = 32 * 1024 * 1024;
+/**
+ * Set for `claude agents --json --all` alone, so it never renews the person's login. With the login due (its last
+ * 5 minutes, or lapsed), that command starts the renewal, which uses up the single-use refresh token, and exits before
+ * it saves the new login: the next session is signed out (every try on Linux, 2.1.301 to 2.1.346; on a Mac it began
+ * one but exited before sending it). A token in the env stands in for the saved login, so nothing is renewed; the list
+ * is read from files and stays the same. Safe here because the list does not start the supervisor (run on 2.1.346);
+ * never for a call that may start it or a session (`--bg`, `respawn`): those would try to sign in with it.
+ */
+export const CLAUDE_LIST_ENV = { CLAUDE_CODE_OAUTH_TOKEN: "plannotator-placeholder-not-a-login" } as const;
 /** How long a signed-in (or unreadable) `claude auth status` answer is kept. */
 export const CLAUDE_AUTH_TTL_MS = 30_000;
 /** A signed-out one, briefly: compose's reads don't run the CLI each time, and signing in shows within seconds. */
@@ -470,12 +479,12 @@ export function createClaudeHost(options: {
   log?: (line: string) => void;
 }) {
   const log = options.log ?? ((line: string) => console.error(line));
-  const run = async (argv: string[], cwd: string | undefined, timeoutMs = COMMAND_TIMEOUT_MS, environment?: AgentEnvironment, outputCap?: number) => {
+  const run = async (argv: string[], cwd: string | undefined, timeoutMs = COMMAND_TIMEOUT_MS, environment?: AgentEnvironment, more: { outputCap?: number; env?: Readonly<Record<string, string>> } = {}) => {
     const e = environment ?? (await options.environment());
     // A start's own env may not reach `claude` (its shell read failed): the plain env also searches Claude's install folders.
     const claude = e.which("claude") ?? (environment ? (await options.environment()).which("claude") : null);
     if (!claude) return { result: { exitCode: 127, timedOut: false, stdout: "", stderr: "claude is not on PATH" } as AgentRunResult, missing: true };
-    return { result: await e.run([claude, ...argv], { timeoutMs, killGroup: false, ...(cwd ? { cwd } : {}), ...(outputCap ? { outputCap } : {}) }), missing: false };
+    return { result: await e.run([claude, ...argv], { timeoutMs, killGroup: false, ...(cwd ? { cwd } : {}), ...more }), missing: false };
   };
 
   /**
@@ -484,7 +493,7 @@ export function createClaudeHost(options: {
    * every session not removed, so it keeps far more than other calls (`CLAUDE_AGENTS_OUTPUT_CAP`).
    */
   const agents = async (cwd?: string): Promise<ClaudeAgent[] | null> => {
-    const { result, missing } = await run(["agents", "--json", "--all", ...(cwd ? ["--cwd", cwd] : [])], cwd, COMMAND_TIMEOUT_MS, undefined, CLAUDE_AGENTS_OUTPUT_CAP);
+    const { result, missing } = await run(["agents", "--json", "--all", ...(cwd ? ["--cwd", cwd] : [])], cwd, COMMAND_TIMEOUT_MS, undefined, { outputCap: CLAUDE_AGENTS_OUTPUT_CAP, env: CLAUDE_LIST_ENV });
     const where = cwd ? ` --cwd ${cwd}` : "";
     const bytes = Buffer.byteLength(result.stdout, "utf8");
     if (result.exitCode !== 0) {

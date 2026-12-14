@@ -16,6 +16,7 @@
  *   permission prompt is never the new one's state;
  * - who is refused, and that nothing is written then.
  */
+import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -700,4 +701,15 @@ test("another agent's words in the chat do not make it the coordinator, and the 
   expect((await w.command(OLD, { verb: "list" })).status).toBe(200);
   expect((await w.command("ses-worker", { verb: "list" })).code).toBe("not_a_coordinator");
   expect((await w.reply(first.id, "Thanks. What next?")).to?.session ?? w.store.threadOwner(chat.id)?.session).toBe(OLD);
+});
+
+test("every agent the page offers for \"Starts new threads with\" is kept, the ones the Inbox cannot wake too", async () => {
+  const w = await world();
+  await withRunningCoordinator(w);
+  const { id } = await w.record();
+  for (const agent of coordinatorStartAgents(() => true)) {
+    expect([agent, (await w.window(`/api/inbox/coordinators/${id}/settings`, { settings: { starts_with: agent } })).status]).toEqual([agent, 200]);
+    expect((await w.record()).settings?.starts_with).toBe(agent);
+  }
+  expect((await w.window(`/api/inbox/coordinators/${id}/settings`, { settings: { starts_with: "nobody" } })).status).toBe(422);
 });

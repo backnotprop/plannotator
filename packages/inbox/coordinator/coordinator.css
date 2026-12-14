@@ -374,11 +374,12 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 /* Title and meta share one baseline (the header's items align by baseline from a fixed top inset); Back to chat is
    centred in the header's height. */
 .ib-co-pagehead { flex: none; display: flex; align-items: baseline; gap: 12px; box-sizing: border-box; height: 46px; padding: 13px 16px 0 20px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); min-width: 0; }
-.ib-co-pagehead h2 { margin: 0; display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-15, 15px); font-weight: 600; white-space: nowrap; }
-.ib-co-pagehead h2 > :last-child { color: var(--muted-foreground); font-weight: 550; }
+.ib-co-pagehead h2 { margin: 0; min-width: 0; display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-15, 15px); font-weight: 600; white-space: nowrap; }
+.ib-co-pagehead h2 > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-co-pagehead h2 > :last-child { flex: none; color: var(--muted-foreground); font-weight: 550; }
 .ib-co-pagehead h2 .ib-ic { color: var(--muted-foreground); }
-/* Mark, agent, a middle dot, the date: one line, its text on the title's baseline. */
-.ib-co-meta { display: inline-flex; align-items: baseline; gap: 5px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1; white-space: nowrap; overflow: hidden; min-width: 0; }
+/* Mark, agent, a middle dot, the date: one line, its text on the title's baseline. It gives way before the name does. */
+.ib-co-meta { flex-shrink: 1000; display: inline-flex; align-items: baseline; gap: 5px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1; white-space: nowrap; overflow: hidden; min-width: 0; }
 .ib-co-meta .ib-mk { transform: scale(0.82); align-self: center; }
 .pn-inbox .ib-co-back { margin-left: auto; flex: none; align-self: center; margin-top: -13px; }
 .ib-co-pagebody { flex: 1; min-height: 0; display: flex; overflow: hidden; }
@@ -399,13 +400,15 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-fail { color: var(--co-red); font-size: var(--ib-fs-12-5, 12.5px); }
 /* "How it runs": a hairline above each row (as the chat's header line), labels on the heading's left edge, values on
    one right edge (each choice's chevron ends there). */
+.ib-co-set > span:first-child { flex: none; }
 .ib-co-set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 38px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); white-space: nowrap; }
 .pn-inbox .ib-co-pick {
-  display: inline-flex; align-items: center; gap: 6px; height: 26px; margin-right: -6px; padding: 0 6px; border: 0; border-radius: var(--ib-r8-s, 6px);
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 26px; margin-right: -6px; padding: 0 6px; border: 0; border-radius: var(--ib-r8-s, 6px);
   background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); cursor: pointer;
 }
 .pn-inbox .ib-co-pick:hover, .pn-inbox .ib-co-pick[data-popup-open] { background: var(--muted); }
 .pn-inbox .ib-co-pick:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
+.ib-co-pickl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-co-pick > .ib-ic { flex: none; color: var(--muted-foreground); }
 .ib-co-pick > .ib-mk { transform: scale(0.82); }
 .ib-co-stop { margin-top: auto; display: flex; align-items: baseline; gap: 10px; padding: 14px 0 18px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); white-space: nowrap; }
@@ -415,13 +418,33 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-act ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .ib-co-act li { display: flex; align-items: center; gap: 10px; min-height: 30px; }
 .ib-co-act li > .ib-ic { flex: none; color: var(--muted-foreground); }
-.ib-co-act li > span { flex: 1; min-width: 0; }
+.ib-co-act li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ib-co-act time { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
-@media (max-width: 767px) {
-  .ib-co-pagebody { flex-direction: column; overflow-y: auto; }
+/* A phone (phone.ts's query): one column under a thread's own phone header (inbox.css `.ib-phead`, its height and safe
+   area), and every control takes a 44 px touch: the boxed buttons are drawn 36 px, the rest of it around them (from inside their 1 px border). */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  /* The list under it is hidden, so the page is the column at the window's own buttons (inbox.css "Window controls"). */
+  .ib-main > .ib-co-page { --ib-controls-left: inherit; }
+  .ib-co-pagehead { align-items: center; gap: 4px; height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(0px, var(--ib-controls-left, 0px)); }
+  .ib-co-pagehead h2 { flex: 1; }
+  .ib-co-pagehead h2 > :last-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--foreground); font-weight: 600; }
+  .ib-co-pagehead :is(h2 > :not(:last-child), .ib-co-meta) { display: none; }
+  .ib-co-pagebody { flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
   .ib-co-pagemain { padding: 16px 16px 0; overflow: visible; }
-  .ib-co-act { width: auto; border-left: 0; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); padding: 16px; overflow: visible; }
-  .ib-co-pagehead .ib-co-meta { display: none; }
+  .ib-co-act { width: auto; border-left: 0; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); overflow: visible; }
+  .pn-inbox .ib-co-page .ib-co-btn { position: relative; height: 36px; padding-inline: 14px; }
+  .pn-inbox .ib-co-page .ib-co-btn::after { content: ''; position: absolute; inset: -5px -1px; }
+  .ib-co-page .ib-co-editbar { margin-block: 12px; }
+  .ib-co-set { min-height: 48px; }
+  .pn-inbox .ib-co-page .ib-co-pick { height: 44px; }
+  .ib-co-stop { flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 6px 0 10px; }
+  .pn-inbox .ib-co-stopbtn { min-height: 44px; }
+  .ib-co-act li { min-height: 44px; }
+  .pn-inbox .ib-co-switching :is(.ib-co-link, .ib-run-btn) { position: relative; }
+  .pn-inbox .ib-co-switching .ib-co-link::after { content: ''; position: absolute; inset: -14px -10px; }
+  .pn-inbox .ib-co-switching .ib-run-btn::after { content: ''; position: absolute; inset: -11px -2px; }
+  /* Cancel's touch, 14 px up from its words, stays off the run line's own buttons. */
+  .pn-inbox .ib-co-switching > .ib-co-hint { margin-top: 14px; }
 }
 
 /* A Threads row's peek (CoordinatorPeek.tsx; the owner's pick "One quiet fill": "fill is fine only when open"). Only
@@ -468,7 +491,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-agnewl { display: inline-flex; align-items: center; gap: 6px; }
 .ib-co-agnewl > .ib-mk { transform: scale(0.82); }
 .ib-co-agnewb { display: inline-flex; gap: 6px; margin-left: auto; }
-.ib-co-agnew > .ib-cp-picker.ib-cp-lch { top: 34px; right: 0; width: min(400px, 100%); }
+.ib-co-agnew > .ib-cp-picker.ib-cp-lch:where(:not([data-phone])) { top: 34px; right: 0; width: min(400px, 100%); }
 .ib-co-agerr { margin: 0 0 10px; }
 .ib-co-switching { margin: 2px 0 14px; }
 .ib-co-set ~ .ib-co-switching { margin: 0 0 12px; }
