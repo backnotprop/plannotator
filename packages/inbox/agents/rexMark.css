@@ -5,9 +5,10 @@
  * duration is divided by the tempo and every delay is minus the phase of that duration, so a room of marks never
  * moves in step.
  *
- * Nesting: .ib-rxm (placed over the icon's corner, never moves; the only part the pointer reaches) > .ib-rxm-l (a layer: arrival, the answered pop,
+ * Nesting: .ib-rxm (placed over the icon's corner, never moves) > .ib-rxm-l (a layer: arrival, the answered pop,
  * the extra pop) > .ib-rxm-jump > .ib-rxm-a > .ib-rxm-b (the body's beats) > shape, .ib-rxm-arc, .ib-rxm-ga >
- * .ib-rxm-gb > .ib-rxm-g (the glyph, lagging, with its kind's character).
+ * .ib-rxm-gb > .ib-rxm-g (the glyph, lagging, with its kind's character). Last, .ib-rxm-hit: still and empty, the
+ * only part the pointer reaches (the mark's tooltip); a press on it is its row's.
  *
  * Z-order: the mark is above every tile of its pile (z-index 6); a pile with a mark isolates, and so does a lone
  * icon's box, so no mark rises over anything outside its icon or pile (a sticky bar, a menu). No tile gets a
@@ -18,12 +19,13 @@
 .ib-mk:has(> .ib-rxm):not(:is(.ib-atiles, .ib-ss-pile) .ib-mk),
 .am-btn:has(> .ib-rxm) { isolation: isolate; }
 .ib-rxm {
-  position: absolute; z-index: 6; overflow: visible;
+  position: absolute; z-index: 6; pointer-events: none; overflow: visible;
   right: calc(var(--rx-r, -3px) - var(--rx-dx, 0px));
   --rx-halo: var(--card);
 }
-/* The mark's still box takes the pointer (its tooltip); the moving layers inside never do. A press on it is its row's. */
-.ib-rxm > * { pointer-events: none; }
+.ib-rxm-hit { position: absolute; inset: 0; pointer-events: auto; }
+/* A sidebar mark with no picker (AgentMark.tsx `picks="none"`) lets every press through to its row, the mark's too. */
+.am-btn[data-picks="none"] .ib-rxm-hit { pointer-events: none; }
 /* A waiting mark rises above its pile's other marks (it gathers on the corner, over the last tile's own). */
 .ib-rxm[data-rx-wait] { z-index: 7; }
 .ib-rxm svg { display: block; overflow: visible; }

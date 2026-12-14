@@ -38,6 +38,8 @@ const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as type
 const { layoutRexPile, REX_MARK_WORDS } = (hasDom ? await import('./rexMark') : {}) as typeof import('./rexMark');
 const { RowAgentTiles } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
 const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
+const { TooltipProvider } = (hasDom ? await import('@plannotator/ui/components/Tooltip') : {}) as typeof import('@plannotator/ui/components/Tooltip');
+const { openTooltips } = await import('../testing/tooltip');
 
 let root: Root | null = null;
 let realFetch: typeof fetch;
@@ -107,8 +109,8 @@ test.skipIf(!hasDom)('each status draws its own mark, named by the state words a
   expect(REX_MARK_WORDS.working).toBe('Working');
 });
 
-const tipText = () => document.querySelector('[data-pn-tooltip]')?.textContent ?? null;
 const wait = (ms: number) => act(async () => await new Promise((done) => setTimeout(done, ms)));
+/** The pointer comes onto `target` and rests there (the mark's tooltip mounts in the task after, then opens). */
 async function pointAt(target: Element) {
   await act(async () => {
     target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
@@ -117,15 +119,9 @@ async function pointAt(target: Element) {
   });
   await wait(300);
 }
-/** Focus from the keyboard: happy-dom has no `:focus-visible`, so the host says it matches. */
-async function keyboardFocus(host: HTMLElement) {
-  const own = host.matches.bind(host);
-  host.matches = ((selector: string) => selector === ':focus-visible' || own(selector)) as typeof host.matches;
-  await act(async () => host.focus());
-  await wait(0);
-}
+const hitOf = (el: Element) => el.querySelector<HTMLElement>('.ib-rxm-hit')!;
 
-test.skipIf(!hasDom)('each kind of mark: pointing at it, or keyboard focus on its row, shows its words in the app tooltip', async () => {
+test.skipIf(!hasDom)('each kind of mark: pointing at it shows its words in the app tooltip, never the browser title', async () => {
   const cases: [InboxRexMark, string][] = [
     [{ state: 'working' }, 'Working'],
     [{ state: 'blocked', kind: 'question' }, 'Asking a question'],
@@ -145,69 +141,97 @@ test.skipIf(!hasDom)('each kind of mark: pointing at it, or keyboard focus on it
       </button>,
     );
     const shown = el.querySelector<HTMLElement>('.ib-rxm')!;
-    expect([shown.getAttribute('aria-label'), shown.hasAttribute('title'), tipText()]).toEqual([words, false, null]);
-    await pointAt(shown);
-    expect(tipText()).toBe(words);
-    act(() => root!.unmount());
-    document.body.innerHTML = '';
-    // Keyboard focus on the row it sits in.
-    const again = draw(
-      <button type="button" data-row="">
-        <HostMark host="claude-code" agent="ses_t" />
-        Release notes
-      </button>,
-    );
-    const row = again.querySelector<HTMLElement>('[data-row]')!;
-    await keyboardFocus(row);
-    expectFocusOn(row, 'the row');
-    expect(tipText()).toBe(words);
-    await act(async () => row.blur());
-    await wait(250);
-    expect(tipText()).toBe(null);
+    expect([shown.getAttribute('aria-label'), shown.hasAttribute('title'), openTooltips()]).toEqual([words, false, []]);
+    await pointAt(hitOf(el));
+    expect(openTooltips()).toEqual([words]);
     act(() => root!.unmount());
     document.body.innerHTML = '';
   }
 }, 30_000);
 
-test.skipIf(!hasDom)("the sidebar's mark: pointing at the status mark shows its words and does not open the face picker; its button's keyboard focus shows them too", async () => {
+test.skipIf(!hasDom)("the sidebar's mark: pointing at it shows its words and no face picker, which opens once the pointer moves onto the face; a press on it is the face button's; keyboard focus on the button shows its words until Escape, which still reaches the window", async () => {
   setInboxAgents(list([agent('ses_s', { state: 'blocked', kind: 'permission' })]));
   const el = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
   const button = el.querySelector<HTMLElement>('[data-agent-icon="ses_s"]')!;
   const mark = button.querySelector<HTMLElement>('.ib-rxm')!;
-  await act(async () => {
-    mark.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-    mark.dispatchEvent(new MouseEvent('mouseenter'));
-    mark.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
-    mark.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
-  });
+  // Past the face button's edge the mark takes no pointer: a press there is still the sidebar row's.
+  expect([hitOf(button).style.bottom, hitOf(button).style.right]).toEqual([`${-parseFloat(mark.style.bottom)}px`, `${-parseFloat(mark.style.getPropertyValue('--rx-r'))}px`]);
+  await pointAt(hitOf(button));
+  await act(async () => hitOf(button).dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
   await wait(600);
-  expect([tipText(), button.hasAttribute('data-fan-open')]).toEqual(['Asking for permission', false]);
+  expect([openTooltips(), button.hasAttribute('data-fan-open')]).toEqual([['Asking for permission'], false]);
+  // From the mark onto the face: the picker opens after its dwell.
+  await act(async () => button.querySelector('.am')!.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+  await wait(600);
+  expect(button.hasAttribute('data-fan-open')).toBe(true);
   act(() => root!.unmount());
   document.body.innerHTML = '';
+
+  // A click on the mark is a click on the face button: the picker.
+  const pressed = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
+  await act(async () => hitOf(pressed).click());
+  expect(pressed.querySelector('[data-agent-icon="ses_s"]')!.hasAttribute('data-fan-open')).toBe(true);
+  act(() => root!.unmount());
+  document.body.innerHTML = '';
+
   const again = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
   const own = again.querySelector<HTMLElement>('[data-agent-icon="ses_s"]')!;
-  await keyboardFocus(own);
+  // happy-dom matches :focus-visible for every focus: a keyboard focus.
+  await act(async () => own.focus());
+  await wait(50);
   expectFocusOn(own, "the sidebar's mark");
-  expect(tipText()).toBe('Asking for permission');
+  expect(openTooltips()).toEqual(['Asking for permission']);
+  let reached: boolean | null = null;
+  const onKey = (event: KeyboardEvent) => void (reached = !event.defaultPrevented);
+  window.addEventListener('keydown', onKey);
+  await act(async () => own.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  window.removeEventListener('keydown', onKey);
+  await wait(300);
+  expect([reached, openTooltips()]).toEqual([true, []]);
+  expectFocusOn(own, 'Escape keeps focus');
 });
 
-test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and tooltip say each tile's mark (the tile itself is hidden from a screen reader)", async () => {
-  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), agent('ses_w', { state: 'working' })]));
-  const participants = [
-    { host: 'claude-code', session: 'ses_p', name: 'Claude Code' },
-    { host: 'codex', session: 'ses_w', name: 'Codex' },
+test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and tooltip say each tile's state; two sessions of one agent say a state only when both show it", async () => {
+  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), agent('ses_w', { state: 'working' }), agent('ses_v', { state: 'working' })]));
+  const claude = (session: string) => ({ host: 'claude-code', session, name: 'Claude Code' });
+  const cases: [{ host: string; session: string; name: string }[], string][] = [
+    [[claude('ses_p'), { host: 'codex', session: 'ses_w', name: 'Codex' }], 'Claude Code, Asking for permission and Codex, Working'],
+    [[claude('ses_w'), claude('ses_v')], '2 Claude Code sessions, Working'],
+    [[claude('ses_w'), claude('ses_p')], '2 Claude Code sessions'],
   ];
-  const said = 'Claude Code, Asking for permission and Codex, Working';
-  for (const inList of [true, false]) {
-    const tiles = <RowAgentTiles participants={participants} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }} />;
-    const el = draw(inList ? <ListRows>{tiles}</ListRows> : tiles);
-    const named = el.querySelector<HTMLElement>('[data-row-agents]')!;
-    expect(named.getAttribute('aria-label')).toBe(said);
-    await pointAt(named);
-    expect(tipText()).toBe(said);
-    act(() => root!.unmount());
-    document.body.innerHTML = '';
+  for (const [participants, said] of cases) {
+    for (const inList of [true, false]) {
+      const tiles = <RowAgentTiles participants={participants} agent={{ kind: 'agent', host: 'claude-code', session: participants[0]!.session, name: 'Claude Code' }} />;
+      const el = draw(inList ? <ListRows>{tiles}</ListRows> : tiles);
+      const named = el.querySelector<HTMLElement>('[data-row-agents]')!;
+      expect(named.getAttribute('aria-label')).toBe(said);
+      await pointAt(named);
+      expect(openTooltips()).toEqual([said]);
+      act(() => root!.unmount());
+      document.body.innerHTML = '';
+    }
   }
+});
+
+test.skipIf(!hasDom)("in a list row, pointing at a tile's mark opens the mark's tooltip alone; moving onto it from the tiles closes theirs", async () => {
+  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' })]));
+  const tiles = () => <RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_p', name: 'Claude Code' }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }} />;
+  // Straight onto the mark: its tooltip mounts (the trigger drawn again) and opens; the tiles' waits.
+  const el = draw(<ListRows>{tiles()}</ListRows>);
+  await pointAt(hitOf(el));
+  expect(openTooltips()).toEqual(['Asking for permission']);
+  act(() => root!.unmount());
+  document.body.innerHTML = '';
+  // The tiles' tooltip open, then the pointer moves onto the mark: one tooltip, the mark's.
+  const moved = draw(
+    <TooltipProvider>
+      <ListRows>{tiles()}</ListRows>
+    </TooltipProvider>,
+  );
+  await pointAt(moved.querySelector('[data-row-agents]')!);
+  expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
+  await pointAt(hitOf(moved));
+  expect(openTooltips()).toEqual(['Asking for permission']);
 });
 
 test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record stale) has exactly today's icon; a mark goes when its record does", () => {

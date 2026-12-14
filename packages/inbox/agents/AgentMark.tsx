@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { inboxMarkFaceHost, isInboxMarkFace, type InboxAgent } from '@plannotator/core/inbox-types';
 import { HostMark } from '../icons';
@@ -9,7 +9,8 @@ import { FAN_DWELL_MS, FAN_PRESS_MS, FaceFan, type FaceSources, type FanOpenedBy
 import { AgentIconDialog, type AgentIconPlace } from './AgentIconDialog';
 import { agentFaceArtReady, agentRigOf, mountAgentMark, showAgentFace, unmountAgentMark } from './motion';
 import { ProjectTile, keptAgentFace, shownAgentFace, useAgentProjectTile, useProjectDefault } from './projectFace';
-import { RexMark, useRexMarkOf } from './rexMark';
+import { RexMark, useRexMarkOf, type ShownMark } from './rexMark';
+import { useKeyboardOn } from '../components/keyboardOn';
 import { useMarkHost } from './ohMyPiMark';
 
 export { loadAgentFaceArt } from './faceArtLoad';
@@ -40,6 +41,11 @@ export type AgentMarkSize = 24 | 44;
 
 const onStatusMark = (event: PointerEvent) => event.target instanceof Element && event.target.closest('.ib-rxm') !== null;
 
+/** The sidebar's status mark: its words show while its face button has keyboard focus too (keyboardOn.ts). */
+function SideRexMark({ mark, seed, button }: { mark: ShownMark; seed: string; button: RefObject<HTMLButtonElement | null> }) {
+  return <RexMark mark={mark} seed={seed} size={24} side open={useKeyboardOn(button)} />;
+}
+
 export function AgentMark({
   id,
   host: ownHost,
@@ -65,7 +71,7 @@ export function AgentMark({
   // Started in Rex: its pane's status on the mark's corner (rexMark.tsx); any other agent: none.
   const rexMark = useRexMarkOf(agent?.session ?? id, statusMarks);
   // Its corner mark is drawn for the 24 px mark only.
-  const rex = rexMark && size === 24 ? <RexMark mark={rexMark} seed={id} size={24} side /> : null;
+  const rex = rexMark && size === 24 ? <SideRexMark mark={rexMark} seed={id} button={button} /> : null;
   // Agent icons "From the project name" (Settings → Rows): no face picked draws the project's tile (projectFace.tsx).
   const projectDefault = useProjectDefault(id);
   const shown = shownAgentFace(kept, projectDefault);

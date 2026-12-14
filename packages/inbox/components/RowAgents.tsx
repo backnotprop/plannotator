@@ -1,3 +1,4 @@
+import { cloneElement, memo, useRef, type ReactElement, type Ref } from 'react';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
@@ -5,6 +6,7 @@ import { listedRexMark, rexMarkWords, useListRexMarks, useRowRexMarks } from '..
 import { labelOf, shortLabel, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { agentName } from '../tags';
 import { RowTip } from './RowTip';
+import { useKeyboardOn } from './keyboardOn';
 import { useListSessionLabels } from './RowSlot';
 import { rowIsScript, SCRIPT_AUTHOR_NAME } from '../scriptAuthor';
 
@@ -20,7 +22,7 @@ export function rowScriptOf(row: Pick<InboxListRow, 'participants'>, agent: RowA
 }
 
 /** Not while the pointer is on a tile's status mark, which opens its own tooltip (agents/rexMark.tsx). */
-const offStatusMark = (tiles: Element) => tiles.querySelector('.ib-rxm:hover') === null;
+const offStatusMark = (tiles: Element) => tiles.querySelector('.ib-rxm[data-rx-on]') === null;
 
 /** The tiles' tooltip: the agents in words; a script's says where it posted ("Script in billing-svc"). */
 export function scriptTip(words: string, script: RowScript | undefined): string {
@@ -55,6 +57,8 @@ export interface RowAgentGroup {
   sessions: number;
   /** Its first session: its tile shows that agent's chosen face (agents/agentFaces.ts). */
   session?: string | null;
+  /** Every session's id ('' for one with none), first to join first: the state the words say is theirs (`rowAgentWords`). */
+  ids?: string[];
   /** The labels of its sessions that have one (issue #2450), first to join first; absent or empty: none named. */
   labels?: string[];
   /** A script's post (scriptAuthor.ts): the terminal mark, named "Script". */
@@ -85,8 +89,9 @@ export function rowAgentGroups(
     const group = groups.find((g) => g.name === name);
     if (group) {
       group.sessions++;
+      group.ids?.push(session.session ?? '');
       if (label) group.labels = [...(group.labels ?? []), label];
-    } else groups.push({ host: session.host, mark: inboxMarkHost(session.host, undefined, session.name), name, sessions: 1, ...(session.session ? { session: session.session } : {}), ...(label ? { labels: [label] } : {}) });
+    } else groups.push({ host: session.host, mark: inboxMarkHost(session.host, undefined, session.name), name, sessions: 1, ...(session.session ? { session: session.session } : {}), ids: [session.session ?? ''], ...(label ? { labels: [label] } : {}) });
   }
   return groups;
 }
@@ -108,12 +113,41 @@ export function shownAgentGroups(groups: readonly RowAgentGroup[]): { shown: rea
 export function rowAgentWords(groups: readonly RowAgentGroup[], marks?: ReadonlyMap<string, string> | null): string {
   const words = groups.map((g) => {
     const said = groupWords(g);
-    // Its tile's status mark (agents/rexMark.tsx), in the words the mark's own tooltip says.
-    const mark = marks ? listedRexMark(marks, g.session) : null;
-    return mark ? `${said}, ${rexMarkWords(mark)}` : said;
+    const state = marks ? groupState(g, marks) : null;
+    return state ? `${said}, ${state}` : said;
   });
   return words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
+
+/**
+ * Its tile's status mark (agents/rexMark.tsx) in the words the mark's own tooltip says, when every session of the
+ * group shows that same mark; else none (the tile shows its first session's).
+ */
+function groupState(g: RowAgentGroup, marks: ReadonlyMap<string, string>): string | null {
+  const [first, ...rest] = g.ids ?? [];
+  const key = first ? marks.get(first) : undefined;
+  if (!key || rest.some((id) => marks.get(id) !== key)) return null;
+  const mark = listedRexMark(marks, first);
+  return mark ? rexMarkWords(mark) : null;
+}
+
+/**
+ * The marks this row's sessions carry, from the list's (`useListRexMarks`), as one string: '' with none. The tiles
+ * draw again only when it changes, so one agent's mark changing draws only its own rows' tiles.
+ */
+function rowMarksSaid(marks: ReadonlyMap<string, string> | null, { participants, agent, script }: RowAgentsProps): string {
+  if (!marks || marks.size === 0 || script) return '';
+  let said = '';
+  const add = (id: string | null | undefined) => {
+    const key = id ? marks.get(id) : undefined;
+    if (key) said += `${said ? '\n' : ''}${id}\t${key}`;
+  };
+  if (participants && participants.length > 0) for (const p of participants) add(p.session);
+  else if (agent.kind === 'agent') add(agent.session);
+  return said;
+}
+
+const marksOf = (said: string): ReadonlyMap<string, string> | null => (said ? new Map(said.split('\n').map((line) => line.split('\t') as [string, string])) : null);
 
 function groupWords(g: RowAgentGroup): string {
   const named = (g.labels ?? []).map((label) => shortLabel(label, ROW_LABEL_MAX));
@@ -128,27 +162,68 @@ function groupWords(g: RowAgentGroup): string {
  * A wide row's tiles and "+N", one image named by every agent. `tip`: the words in a tooltip too (not on a phone,
  * where a hover is a first tap).
  */
-type RowAgentsProps = { participants: readonly InboxParticipant[] | undefined; agent: RowAgent; tip?: boolean; script?: RowScript; lastAgent?: InboxListRow['last_agent'] };
+type RowAgentsProps = {
+  participants: readonly InboxParticipant[] | undefined;
+  agent: RowAgent;
+  tip?: boolean;
+  script?: RowScript;
+  lastAgent?: InboxListRow['last_agent'];
+  /** Its row's badge card shows on keyboard focus (RowBadge.tsx), so the tiles' tooltip does not. */
+  card?: boolean;
+};
+type ListedProps = RowAgentsProps & { labels: SessionLabels; said: string };
 
 /**
- * In a list's rows the labels are the list's, read once for every row (RowSlot.tsx `RowSlotNames`): a store
- * subscription in each of the ~2,200 rows a large Inbox mounts was four closures and a listener per row.
+ * In a list's rows the labels and status marks are the list's, read once for every row (RowSlot.tsx `RowSlotNames`,
+ * agents/rexMark.tsx `ListRexMarksScope`): a store subscription in each of the ~2,200 rows a large Inbox mounts was
+ * four closures and a listener per row. The tiles draw again only when their own sessions' marks change.
  */
 export function RowAgents(props: RowAgentsProps) {
   const labels = useListSessionLabels();
-  const marks = useListRexMarks();
-  return labels ? drawRowAgents(props, labels, marks) : <OwnRowAgents {...props} />;
+  const said = rowMarksSaid(useListRexMarks(), props);
+  return labels ? <ListedRowAgents {...props} labels={labels} said={said} /> : <OwnRowAgents {...props} />;
 }
+
+const ListedRowAgents = memo(function ListedRowAgents({ labels, said, ...props }: ListedProps) {
+  return drawRowAgents(props, labels, said);
+});
 
 /** Tiles drawn outside a list (a thread's header, a post's ending): they read the labels and marks themselves. */
 function OwnRowAgents(props: RowAgentsProps) {
-  return drawRowAgents(props, useSessionLabels(), useRowRexMarks());
+  return drawRowAgents(props, useSessionLabels(), rowMarksSaid(useRowRexMarks(), props));
 }
 
-function drawRowAgents({ participants, agent, tip = true, script, lastAgent }: RowAgentsProps, labels: SessionLabels, rex: ReadonlyMap<string, string> | null) {
+/**
+ * The tiles' one tooltip: every agent in words, each tile's state with it. With a status mark it also shows while
+ * the row has keyboard focus (`MarkedRowTip`), unless the row's badge card does; never while the pointer is on a
+ * mark, which says its own.
+ */
+function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, { tip = true, script, card = false }: RowAgentsProps, said: string) {
+  if (!tip) return drawn;
+  const content = scriptTip(words, script);
+  if (said && !card) return <MarkedRowTip content={content}>{drawn}</MarkedRowTip>;
+  return (
+    <RowTip content={content} when={offStatusMark}>
+      {drawn}
+    </RowTip>
+  );
+}
+
+function MarkedRowTip({ content, children }: { content: string; children: ReactElement<{ ref?: Ref<HTMLElement> }> }) {
+  const ref = useRef<HTMLElement>(null);
+  const open = useKeyboardOn(ref);
+  return (
+    <RowTip content={content} when={offStatusMark} open={open || undefined}>
+      {cloneElement(children, { ref })}
+    </RowTip>
+  );
+}
+
+function drawRowAgents(props: RowAgentsProps, labels: SessionLabels, said: string) {
+  const { participants, agent, script, lastAgent } = props;
   const groups = rowAgentGroups(participants, agent, labels, !!script, lastAgent);
   const { shown, more } = shownAgentGroups(groups);
-  const words = rowAgentWords(groups, rex);
+  const words = rowAgentWords(groups, marksOf(said));
   const marks = (
     <span className="ib-ags" role="img" aria-label={words} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)}>
       <span className="ib-atiles" aria-hidden="true">
@@ -165,13 +240,7 @@ function drawRowAgents({ participants, agent, tip = true, script, lastAgent }: R
       )}
     </span>
   );
-  return tip ? (
-    <RowTip content={scriptTip(words, script)} when={offStatusMark}>
-      {marks}
-    </RowTip>
-  ) : (
-    marks
-  );
+  return agentsTip(marks, words, props, said);
 }
 
 /** A three-line or phone row draws at most two tiles; past that, a "+N" tile for the rest. */
@@ -194,17 +263,22 @@ export function rowAgentTiles(groups: readonly RowAgentGroup[]): { shown: readon
  */
 export function RowAgentTiles(props: RowAgentsProps) {
   const labels = useListSessionLabels();
-  const marks = useListRexMarks();
-  return labels ? drawRowAgentTiles(props, labels, marks) : <OwnRowAgentTiles {...props} />;
+  const said = rowMarksSaid(useListRexMarks(), props);
+  return labels ? <ListedRowAgentTiles {...props} labels={labels} said={said} /> : <OwnRowAgentTiles {...props} />;
 }
+
+const ListedRowAgentTiles = memo(function ListedRowAgentTiles({ labels, said, ...props }: ListedProps) {
+  return drawRowAgentTiles(props, labels, said);
+});
 
 function OwnRowAgentTiles(props: RowAgentsProps) {
-  return drawRowAgentTiles(props, useSessionLabels(), useRowRexMarks());
+  return drawRowAgentTiles(props, useSessionLabels(), rowMarksSaid(useRowRexMarks(), props));
 }
 
-function drawRowAgentTiles({ participants, agent, tip = true, script, lastAgent }: RowAgentsProps, labels: SessionLabels, rex: ReadonlyMap<string, string> | null) {
+function drawRowAgentTiles(props: RowAgentsProps, labels: SessionLabels, said: string) {
+  const { participants, agent, script, lastAgent } = props;
   const groups = rowAgentGroups(participants, agent, labels, !!script, lastAgent);
-  const words = rowAgentWords(groups, rex);
+  const words = rowAgentWords(groups, marksOf(said));
   const { shown, more } = rowAgentTiles(groups);
   const tiles = (
     <span className="ib-atiles" role="img" aria-label={words} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)}>
@@ -220,11 +294,5 @@ function drawRowAgentTiles({ participants, agent, tip = true, script, lastAgent 
       )}
     </span>
   );
-  return tip ? (
-    <RowTip content={scriptTip(words, script)} when={offStatusMark}>
-      {tiles}
-    </RowTip>
-  ) : (
-    tiles
-  );
+  return agentsTip(tiles, words, props, said);
 }
