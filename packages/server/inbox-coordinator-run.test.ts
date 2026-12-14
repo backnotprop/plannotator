@@ -147,6 +147,7 @@ describe("start", () => {
     expect(note).toEqual({ coordinator: w.me().id, name: "Release week", host: "claude-code", kind: "start" });
     expect(w.me().managed[0]).toMatchObject({ thread_id: "msg_new1", how: "started", from_message_id: "msg_said" });
     expect(answer.json.json).toMatchObject({ thread: "msg_new1", agent: "codex", started_open: 1 });
+    expect(answer.json.json).not.toHaveProperty("started_limit");
     expect(w.me().activity?.at(-1)?.kind).toBe("started");
   });
 
@@ -289,8 +290,9 @@ describe("start", () => {
     });
   });
 
-  test("no limit: a send and 40 starts in the same instant all go through and stay open; adopted threads do not count", async () => {
+  test("no limit: a send and 40 starts in the same instant all go through and stay open, an old open limit in the record included; adopted threads do not count", async () => {
     const w = setup();
+    w.coordinators.setSettings(w.me().id, { max_open: 1 } as never);
     expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
     expect((await w.call({ verb: "send", to: "ses_ledger", name: "Weekly changelog", body: "Draft the changelog." })).status).toBe(200);
     // Once 30 starts and sends a day (429 starts_today_full) and 6 starts a minute (429 rate_limited).
@@ -302,6 +304,16 @@ describe("start", () => {
     expect(last!.json.json).toMatchObject({ name: "Start 40", agent: "codex", project: "ledger", started_open: 41 });
     expect(w.started.length).toBe(41);
     expect(w.me().managed.filter((m) => m.how === "started")).toHaveLength(40);
+  });
+
+  test("model and effort go to the launch as New message's pickers send them; none named, none sent", async () => {
+    const w = setup();
+    expect((await w.start({ model: " gpt-6.2-astra ", effort: "high" })).status).toBe(200);
+    expect(w.started[0]!.body.to).toEqual({ launch: { agent: "codex", project_id: "prj_l", model: "gpt-6.2-astra", effort: "high" } });
+    await w.start({ name: "Second", effort: "low" });
+    expect(w.started[1]!.body.to).toEqual({ launch: { agent: "codex", project_id: "prj_l", effort: "low" } });
+    for (const extra of [{ model: "  " }, { effort: "" }, { model: 5 }]) expect((await w.start(extra)).status).toBe(422);
+    expect(w.started).toHaveLength(2);
   });
 });
 
@@ -350,6 +362,7 @@ describe("agents and send: a new thread to an agent already running", () => {
     expect(w.me().managed[0]).toMatchObject({ thread_id: "msg_new1", how: "sent", from_message_id: "msg_said" });
     expect(w.me().activity?.at(-1)).toMatchObject({ kind: "started", thread_id: "msg_new1", text: "Weekly changelog (Codex)" });
     expect(answer.json.json).toMatchObject({ thread: "msg_new1", to: "ses_ledger", agent: "Codex", cloud: false, started_open: 1 });
+    expect(answer.json.json).not.toHaveProperty("started_limit");
   });
 
   test("send to a cloud agent: To names its cloud session and host", async () => {
@@ -653,20 +666,17 @@ describe("no caps; races", () => {
     expect(w.started.length).toBe(2);
   });
 
-  test("the record does not grow without bound through adopt and release; the ones let go longest ago fall off first", async () => {
+  test("the record does not grow without bound through adopt and release; the ones let go longest ago go first", async () => {
     const w = setup();
     const id = w.me().id;
-    let at = T0;
-    w.coordinators.add(id, { thread_id: "msg_started", how: "started", from_message_id: null }, new Date(at));
-    w.coordinators.release(id, "msg_started", new Date(at));
     for (let i = 0; i < COORDINATOR_CAPS.released + 50; i++) {
-      at += 1000;
-      w.coordinators.add(id, { thread_id: "msg_flaky", how: "adopted", from_message_id: null }, new Date(at));
-      w.coordinators.release(id, "msg_flaky", new Date(at));
+      const at = new Date(T0 + i * 1000);
+      w.coordinators.add(id, { thread_id: `msg_${i}`, how: i % 2 ? "started" : "adopted", from_message_id: null }, at);
+      w.coordinators.release(id, `msg_${i}`, at);
     }
     const managed = w.me().managed;
-    expect(managed.length).toBeLessThanOrEqual(COORDINATOR_CAPS.released);
-    expect(managed.some((m) => m.thread_id === "msg_started")).toBe(false);
+    expect(managed).toHaveLength(COORDINATOR_CAPS.released);
+    expect(managed[0]!.thread_id).toBe("msg_50");
   });
 });
 

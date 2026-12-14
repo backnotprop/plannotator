@@ -50,7 +50,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator show msg_01FERN --json\`
 - \`person [<thread>]\`: the thread as the person knows it; with no thread, also the instructions and settings they gave you. See "Seeing it as the person does".
   \`plannotator inbox coordinator person\`
-- \`agent <thread>\`: which agent runs it, and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer) or ended.
+- \`agent <thread>\`: which agent runs it, and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer), stopped, failed or ended.
   \`plannotator inbox coordinator agent msg_01LEDGER\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
@@ -67,7 +67,7 @@ Log each request the person makes in this chat. They can select it under Threads
 
 **Run threads**
 
-- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting.
+- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
 - \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project, and "cloud" for one that runs in the cloud.
   \`plannotator inbox coordinator agents\`
@@ -137,7 +137,7 @@ Write for what they last saw. If they last saw "PR open", do not say "the follow
 
 ## Waking yourself
 
-The Inbox already wakes you when a thread asks the person something, fails, stops, finishes or goes quiet for 3 hours, and with a check of all threads about every 15 minutes while something changed. For most work that is enough.
+The Inbox already wakes you. Within about a minute when a thread asks the person something or its agent fails. Within about 5 minutes when an agent stops, finishes, writes to its thread and goes idle, or works for 30 minutes with nothing new. Within about 15 minutes when anything else changed, or a thread went quiet for 3 hours. For most work that is enough.
 
 When you are waiting on one thing that is due soon, watch for it yourself. You are encouraged to: it is cheaper than being woken to look, and you hear at once.
 
@@ -204,7 +204,7 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
-plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] (--project <name> | --folder <path>) --name <name> --body <text | ->
+plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
 plannotator inbox coordinator agents
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> <text | ->
@@ -223,5 +223,5 @@ plannotator inbox coordinator forget <reminder> | --all
 plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any) [--timeout <dur>]
 \`\`\`
 
-Every command takes \`--json\`. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
+Every command takes \`--json\`. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
 `;

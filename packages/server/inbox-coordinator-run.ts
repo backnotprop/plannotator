@@ -46,6 +46,9 @@ export interface CoordinatorRunAsk {
   verb: CoordinatorRunVerb;
   thread?: string;
   agent?: string;
+  /** `start`: the model and effort, as New message's pickers name them; absent: the agent's own (or the person's last choice). */
+  model?: string;
+  effort?: string;
   project?: string;
   folder?: string;
   name?: string;
@@ -125,8 +128,8 @@ function ownLive(c: InboxCoordinator, threadId: string): InboxCoordinatorThread 
 /** An agent named from its host ("Claude Code", "Grok Bot"), never a name it gave itself. */
 const hostAgentName = (host: string) => (Object.hasOwn(INBOX_HOST_NAMES, host) ? INBOX_HOST_NAMES[host]! : host);
 
-/** Threads it opened (a start, or a send to an agent already running) still open, from the record. */
-const startedOpen = (c: InboxCoordinator) => c.managed.filter((m) => m.how !== "adopted" && isLiveEntry(m)).length;
+/** How many threads it opened (a start, or a send to an agent already running) are still open, from the record. */
+export const coordinatorStartsOf = (c: InboxCoordinator) => ({ open: c.managed.filter((m) => m.how !== "adopted" && isLiveEntry(m)).length });
 
 export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   const noteOf = (c: InboxCoordinator, kind: "start" | "send" | "tell") => ({ coordinator: c.id, name: coordinatorNoteName(c), host: deps.threadOwner(c.thread_id)?.host ?? null, kind });
@@ -228,7 +231,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     // thread is done or released, the same words open a new one, under a key chained from it, so a retry of that send
     // lands on it too. Worked out before any refusal.
     const held = (thread: string) => (deps.coordinators.get(c.id) ?? c).managed.some((m) => m.thread_id === thread && isLiveEntry(m));
-    const replayed = (thread: string) => ({ text: `Already sent: ${thread} · ${name}. Nothing new was sent.`, json: { thread, name, to, replayed: true, started_open: startedOpen(deps.coordinators.get(c.id) ?? c) } });
+    const replayed = (thread: string) => {
+      const counts = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
+      return { text: `Already sent: ${thread} · ${name}. Nothing new was sent.`, json: { thread, name, to, replayed: true, started_open: counts.open } };
+    };
     const base = `coordinator-${c.id}-send-${createHash("sha256").update(`${to}\n${name}\n${body}`).digest("hex").slice(0, 24)}`;
     let key = base;
     for (let prev = deps.threadByKey?.(key) ?? null; prev; prev = deps.threadByKey?.(key) ?? null) {
@@ -248,8 +254,9 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (sent.replayed) return replayed(sent.thread_id);
     const label = found.s.label ?? hostAgentName(host);
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${label})` }, new Date(t));
-    const json = { thread: sent.thread_id, name, to, agent: label, host, project: sent.project?.name ?? found.project.name, cloud: isInboxCloudHost(host), started_open: startedOpen(deps.coordinators.get(c.id) ?? c) };
-    return { text: `Sent ${sent.thread_id} · ${name} · to ${label} in ${json.project}.`, json };
+    const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
+    const json = { thread: sent.thread_id, name, to, agent: label, host, project: sent.project?.name ?? found.project.name, cloud: isInboxCloudHost(host), started_open: after.open };
+    return { text: `Sent ${sent.thread_id} · ${name} · to ${label} in ${json.project} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.`, json };
   };
 
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
@@ -265,6 +272,14 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (!name) throw bad("name", "a short name the person will know the thread by.");
     const body = cleanLines(ask.body, COORDINATOR_RUN_LIMITS.body);
     if (!body) throw bad("body", "the goal and what done means.");
+    // The launch engine checks both against what the agent offers (its own words name what it takes).
+    const choice: { model?: string; effort?: string } = {};
+    for (const field of ["model", "effort"] as const) {
+      if (ask[field] === undefined) continue;
+      const value = cleanLine(ask[field], 200);
+      if (!value) throw bad(field, `the ${field} to start it with, or leave it out.`);
+      choice[field] = value;
+    }
     const t = deps.now();
     let launch: Record<string, unknown>;
     let folder: string;
@@ -273,7 +288,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       const wanted = ask.project.trim().toLowerCase();
       const found = deps.projects().filter((p) => p.id === ask.project || p.name.toLowerCase() === wanted);
       if (found.length !== 1) throw new InboxError("project_not_found", found.length ? `More than one project is named ${ask.project}: use --folder with its path.` : `No project named ${ask.project} on this computer. Use --folder with its path.`);
-      launch = { agent, project_id: found[0]!.id, ...ownStartIn(c, agent) };
+      launch = { agent, project_id: found[0]!.id, ...choice, ...ownStartIn(c, agent) };
       // Where the agent really runs: the trust check asks about that folder, not a link to it.
       folder = real(found[0]!.root) ?? found[0]!.root;
       outside = outsideLooksAfter(c, (p) => p.id === found[0]!.id);
@@ -283,7 +298,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
       // The real folder (symlinks followed) is both what is checked and what is launched; one not there goes on as
       // typed, for the launch's own words.
       folder = real(expanded) ?? expanded;
-      launch = { agent, folder, ...ownStartIn(c, agent) };
+      launch = { agent, folder, ...choice, ...ownStartIn(c, agent) };
       outside = outsideLooksAfter(c, (p) => within(folder, real(p.root) ?? p.root));
     }
     if (outside !== null) throw looksAfterError(outside, ask.project ?? ask.folder!);
@@ -291,8 +306,9 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message once.`);
     const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, thread_name: name, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
-    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: startedOpen(deps.coordinators.get(c.id) ?? c) };
-    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""}.`, json };
+    const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
+    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open };
+    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.`, json };
   };
 
   const tell = (ask: CoordinatorRunAsk, c: InboxCoordinator) => {
@@ -328,7 +344,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const at = new Date(deps.now());
     deps.coordinators.add(c.id, { thread_id: threadId, how: "adopted", from_message_id: null }, at);
     if (!already) deps.coordinators.log(c.id, { kind: "adopted", thread_id: threadId, text: root.thread_name ?? root.subject ?? threadId }, at);
-    return { text: already ? `You already look after ${threadId}.` : `Adopted ${threadId}.`, json: { thread: threadId, state: "adopted", started_open: startedOpen(deps.coordinators.get(c.id) ?? c) } };
+    return { text: already ? `You already look after ${threadId}.` : `Adopted ${threadId}.`, json: { thread: threadId, state: "adopted", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c).open } };
   };
 
   const letGo = (ask: CoordinatorRunAsk, c: InboxCoordinator, verb: "release" | "done") => {
@@ -338,7 +354,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (verb === "release") deps.coordinators.release(c.id, threadId, at);
     else deps.coordinators.done(c.id, threadId, at);
     deps.coordinators.log(c.id, { kind: verb === "release" ? "released" : "done", thread_id: threadId, text: deps.root(threadId)?.thread_name ?? threadId }, at);
-    const json = { thread: threadId, state: verb === "release" ? "released" : "done", started_open: startedOpen(deps.coordinators.get(c.id) ?? c) };
+    const json = { thread: threadId, state: verb === "release" ? "released" : "done", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c).open };
     return { text: verb === "release" ? `Released ${threadId}. It and its agent go on unchanged.` : `Marked ${threadId} done. It is off your open list; archiving stays the person's.`, json };
   };
 

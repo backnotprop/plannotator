@@ -89,7 +89,7 @@ describe("the file", () => {
     mkdirSync(join(dir, "inbox"), { recursive: true });
     const at = "2026-12-03T10:00:00.000Z";
     const entry = { thread_id: "msg_w", how: "adopted", from_message_id: null, added_at: at, later_field: { x: 1 }, status_line: { text: 7, at }, flagged: [{ question_id: "q", at }, { question_id: "q2", why: "Moved.", at, decision: "maybe" }] };
-    const c = { id: "coo_1", thread_id: "msg_chat", name: null, managed: [entry], created_at: at, newer: "kept", settings: { max_open: 2, before_start: "proposes", extra: true }, summary: { text: "  ", at }, activity: [{ kind: "nope", text: "x", at }, { kind: "woke", text: "Woke.", at }], pointed: { thread_id: 3 } };
+    const c = { id: "coo_1", thread_id: "msg_chat", name: null, managed: [entry], created_at: at, newer: "kept", settings: { max_open: 4, before_start: "proposes", extra: true }, summary: { text: "  ", at }, activity: [{ kind: "nope", text: "x", at }, { kind: "woke", text: "Woke.", at }], pointed: { thread_id: 3 } };
     writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [c] }));
     const store = createInboxCoordinators(dir);
     const read = store.list()[0]!;

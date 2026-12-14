@@ -49,6 +49,8 @@ export type CoordinatorWatchChange =
   | { kind: "failed"; why: string | null }
   | { kind: "stopped" }
   | { kind: "finished"; said: string }
+  | { kind: "reported" }
+  | { kind: "silent" }
   | { kind: "stale" };
 
 /** Control characters, zero-width and direction marks, line and paragraph separators, the byte-order mark. */
@@ -76,6 +78,8 @@ export function coordinatorWatchLine(t: CoordinatorWatchThread, change: Coordina
   if (change.kind === "failed") return `Failed: ${head}.${flat(change.why) ? ` ${quoted(change.why, 160)}` : ""}`;
   if (change.kind === "stopped") return `Stopped: ${head}. Its agent stopped and nothing is running.`;
   if (change.kind === "finished") return `Finished: ${head}. ${capital(change.said)}.`;
+  if (change.kind === "reported") return `Reported: ${head}. Its agent wrote here and is idle.`;
+  if (change.kind === "silent") return `Silent: ${head}. Its agent reads as working, but nothing new for 30 min${t.steps ? `, steps ${t.steps.done}/${t.steps.total}` : ""}.`;
   return `Not moving: ${head}. Nothing new for 3 h${t.steps ? `, steps ${t.steps.done}/${t.steps.total}` : ""}.`;
 }
 
@@ -182,13 +186,14 @@ export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_r
 /**
  * The recap under the person's words (v1 §5, v2's pointer and reminders), the plan's line exactly: its live threads
  * counted in the plan's five states (a thread whose state is not known, or done, is left out of the counts), its
- * reminders. "none open" when it holds none (not in the plan), with the help command, since no `list` is worth
- * running then.
+ * started threads open, its reminders. "none open" when it holds none (not in the plan), with
+ * the help command, since no `list` is worth running then.
  */
-export function coordinatorRecap(input: { states: readonly CoordinatorRecapState[]; reminders: number }): string {
+export function coordinatorRecap(input: { states: readonly CoordinatorRecapState[]; started: { open: number }; reminders: number }): string {
   const count = (...states: CoordinatorRecapState[]) => input.states.filter((s) => states.includes(s)).length;
+  const started = `${input.started.open} started ${input.started.open === 1 ? "thread" : "threads"} open.`;
   const reminders = `${input.reminders} reminder${input.reminders === 1 ? "" : "s"} set.`;
-  if (input.states.length === 0) return `[Threads you coordinate now: none open. ${reminders} Help: plannotator inbox coordinator --help]`;
+  if (input.states.length === 0) return `[Threads you coordinate now: none open. ${started} ${reminders} Help: plannotator inbox coordinator --help]`;
   const needs = count("needs_person");
-  return `[Threads you coordinate now: ${needs} ${needs === 1 ? "needs" : "need"} the person, ${count("stuck")} stuck, ${count("working")} working, ${count("in_review")} in review, ${count("merged")} merged or shipped. ${reminders} Each one: plannotator inbox coordinator list]`;
+  return `[Threads you coordinate now: ${needs} ${needs === 1 ? "needs" : "need"} the person, ${count("stuck")} stuck, ${count("working")} working, ${count("in_review")} in review, ${count("merged")} merged or shipped. ${started} ${reminders} Each one: plannotator inbox coordinator list]`;
 }

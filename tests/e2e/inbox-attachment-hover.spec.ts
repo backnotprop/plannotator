@@ -285,7 +285,8 @@ for (const [label, width, columns] of [
 
 test('one column: hovering moves nothing', async () => {
   const { page } = world;
-  await openThread(page, world.three, 1150);
+  // A 1280px window used to squeeze two 281px tiles into the thread and cut even ordinary names.
+  await openThread(page, world.three, 1280);
   const rest = await snapshot(page);
   expect(rest.columns).toBe(1);
   for (let i = 0; i < rest.tiles.length; i++) await proveStill(page, i, `one column (${NAMES[i]})`);
@@ -347,6 +348,24 @@ test('a screen without hover shows Open with no hover at all', async ({ browser 
       expect(t.open!.box.x + t.open!.box.w).toBeLessThanOrEqual(t.tile.x + t.tile.w + 0.5);
     }
     await page.screenshot({ path: join(shotsDir, 'phone.png') });
+    await page.setViewportSize({ width: 320, height: 680 });
+    const narrow = await snapshot(page);
+    for (const t of narrow.tiles) {
+      const name = t.name!;
+      const open = t.open!.box;
+      expect(name.x + name.w, 'the name uses the room above Open').toBeGreaterThan(open.x);
+      expect(name.y + name.h, 'the name clears Open').toBeLessThanOrEqual(open.y + 0.5);
+      expect(name.x + name.w, 'the menu stays clear').toBeLessThanOrEqual(t.more!.box.x + 0.5);
+      expect(t.kind!.x + t.kind!.w, 'the size clears Open').toBeLessThanOrEqual(open.x);
+    }
+    // A touch tablet also has a shortcut keycap. It must stay beside the text, clear of Open.
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(page.locator('.ib-pane .ib-tiles .ib-att-kbd').last()).toBeVisible();
+    const tablet = await snapshot(page);
+    const newest = tablet.tiles.find((t) => t.chip)!;
+    const key = newest.chip!;
+    expect(key.y + key.h).toBeLessThanOrEqual(newest.kind!.y + newest.kind!.h + 0.5);
+    expect(key.x + key.w).toBeLessThanOrEqual(newest.open!.box.x + 0.5);
   } finally {
     await phone.close();
   }

@@ -163,7 +163,7 @@ const steps = (agent: SimAgent, thread: string, list: { step: string; status: st
 
 const CHECKLIST = (second: 'doing' | 'done') => [
   { step: 'Read the berth schedule', status: 'done' },
-  { step: 'Retry the tide sync', status: second },
+  { step: 'Retry the tide sync with the harbor disconnected and verify the cached readings', status: second },
   { step: 'Write the release note for Charlie Dunn', status: 'todo' },
 ];
 
@@ -312,7 +312,14 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   await button.click();
   const panel = page.locator('[data-steps-panel]');
   await expect(panel.locator('[data-step-status]')).toHaveCount(3);
-  await expect(panel.locator('[data-step-status="doing"]')).toContainText('Retry the tide sync');
+  const active = panel.locator('[data-step-status="doing"] .ib-st-t');
+  await expect(active).toContainText('Retry the tide sync');
+  // The foot is a preview. Opening it must reveal even the end of a long step.
+  const layout = await active.evaluate((el) => ({
+    wraps: el.clientHeight > parseFloat(getComputedStyle(el).lineHeight),
+    fits: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+  }));
+  expect(layout).toEqual({ wraps: true, fits: true });
   await shoot(page, '01-steps');
   await page.keyboard.press('Escape');
 
