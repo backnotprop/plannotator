@@ -249,13 +249,12 @@
 }
 
 /* A passed-up question or plan (PassedUp.tsx): a small line naming the agent and its thread, then the worker's own
-   card; answered, one line that opens the thread. */
+   card as the thread draws it (no second frame around it), Send under a question; answered, one line that opens the thread. */
 .ib-co-pu { min-width: 0; margin: 8px 0 4px; }
 .ib-co-pu-who { display: flex; align-items: center; gap: 7px; margin: 0 0 6px 2px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
 .ib-co-pu-who .ib-mk { transform: scale(0.82); }
 .ib-co-pu-card { min-width: 0; max-width: 640px; }
-.ib-co-pu-card:not(.ib-co-pu-plan) { padding: 4px 16px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
-.ib-co-pu-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; }
+.ib-co-pu-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding-left: 2px; }
 .ib-co-pu-to { min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); overflow-wrap: anywhere; }
 .ib-co-pu-fold {
   display: flex; align-items: center; gap: 8px; width: 100%; max-width: 640px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;
@@ -268,7 +267,6 @@
 .ib-co-pu-at { flex: none; margin-left: auto; color: var(--muted-foreground); white-space: nowrap; }
 .ib-co-pu-chev { flex: none; color: var(--muted-foreground); }
 @media (max-width: 640px) {
-  .ib-co-pu-card:not(.ib-co-pu-plan) { padding: 2px 12px 12px; }
   .ib-co-pu-fold { min-height: 44px; }
   .pn-inbox .ib-co-pu-foot .ib-btn { min-height: 44px; }
 }
