@@ -372,8 +372,8 @@ export function claudeCallOpenOf(tail: string, cut: boolean): boolean {
     const content = entry.message && typeof entry.message === "object" ? entry.message.content : undefined;
     const parts = (Array.isArray(content) ? content : []) as { type?: unknown; id?: unknown; tool_use_id?: unknown }[];
     if (entry.type === "user") {
-      // A prompt began the turn: nothing before it is open.
-      if (parts.length === 0 || !parts.every((part) => part?.type === "tool_result")) return false;
+      // A prompt began the turn: nothing before it is open. An entry with any tool result is results, never a prompt.
+      if (!parts.some((part) => part?.type === "tool_result")) return false;
       for (const part of parts) if (typeof part.tool_use_id === "string") answered.add(part.tool_use_id);
     } else if (entry.type === "assistant" && parts.some((part) => part?.type === "tool_use" && typeof part.id === "string" && !answered.has(part.id))) return true;
   }

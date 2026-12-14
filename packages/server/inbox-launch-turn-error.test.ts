@@ -460,6 +460,12 @@ describe("Claude Code's transcript", () => {
     expect(claudeCallOpenOf([use("t4"), result("t4")].join("\n"), true)).toBe(true);
   });
 
+  test("output: a user entry with a tool result and text is results, not the prompt: a parallel call still unanswered is open", () => {
+    const both = entry({ type: "assistant", uuid: "a-ab", message: { role: "assistant", content: [{ type: "tool_use", id: "A", name: "Bash", input: {} }, { type: "tool_use", id: "B", name: "ExitPlanMode", input: {} }] } });
+    const mixed = entry({ type: "user", uuid: "r-A", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "A", content: "ok" }, { type: "text", text: "also note this" }] } });
+    expect(claudeCallOpenOf([prompt("plan it"), both, mixed].join("\n"), false)).toBe(true);
+  });
+
   test("a line still being written, or one cut by the read, is not read", () => {
     const half = failed("rate_limit", "later").slice(0, 40);
     expect(claudeTurnErrorOf([failed("billing_error", "first"), half].join("\n"))?.text).toBe("first");
