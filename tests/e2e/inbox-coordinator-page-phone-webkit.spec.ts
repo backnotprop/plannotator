@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
-import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { expect, test, type Page } from './inbox-test';
 
 const repo = resolve(__dirname, '../..');
@@ -30,7 +30,7 @@ test.beforeAll(async () => {
   const root = inboxScratch('inbox-coordinator-page-phone-');
   const [home, dataDir] = [join(root, 'home'), join(root, 'data')];
   for (const dir of [home, dataDir]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxLaunch: { enabled: true } }));
   markTourDecided(dataDir);
   const env = {
     PATH: '/usr/bin:/bin',
