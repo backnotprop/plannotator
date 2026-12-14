@@ -34,7 +34,7 @@ const REPLY = {
   url: 'http://127.0.0.1:4100/#thread=msg_thread1',
 }
 
-function engineOver(env: Record<string, string>, options: { reply?: boolean } = {}) {
+function engineOver(env: Record<string, string>, options: { reply?: boolean; refuseInboxTool?: boolean } = {}) {
   let waiting = options.reply === true
   const files = new Map<string, string>([
     ['/bin/sh', ''],
@@ -49,6 +49,7 @@ function engineOver(env: Record<string, string>, options: { reply?: boolean } = 
     tools: [] as string[],
     polls: [] as Record<string, unknown>[],
     submits: [] as string[],
+    refused: 0,
     markReads: 0,
     tick: async (n: number) => {
       for (let i = 0; i < n; i += 1) {
@@ -115,6 +116,10 @@ function engineOver(env: Record<string, string>, options: { reply?: boolean } = 
       },
       tool: {
         register: async (spec: { name: string }) => {
+          if (options.refuseInboxTool && spec.name === INBOX_TOOL) {
+            world.refused += 1
+            return {}
+          }
           world.tools.push(spec.name)
           return { tool: `mcp__plugin_plannotator__${spec.name}` }
         },
@@ -195,5 +200,24 @@ test('started with PLANNOTATOR_INBOX=off, the Inbox turned on later: the late li
   expect(world.polls.length).toBeGreaterThan(0)
   for (const poll of world.polls) expect(poll[INBOX_OFF_POLL_FIELD]).toBe(true)
   expect(world.submits.filter((text) => text.includes(REPLY.body))).toEqual([])
+  await hook('session.end')(world.$, {}, async (e) => e)
+})
+
+test('the engine refuses the tool at the late link: nothing links, as at a start, and later turns neither read the mark nor try again', async () => {
+  const hook = await freshHooks('late-link-refused')
+  const world = engineOver({}, { refuseInboxTool: true })
+  await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+  world.files.set(MARK, '{"on":true,"by":"command"}')
+  await world.turnStart(hook)
+  await world.tick(3)
+  expect(world.refused).toBe(1)
+  const reads = world.markReads
+  await world.turnStart(hook)
+  await world.turnStart(hook)
+  await world.tick(3)
+  expect(world.refused).toBe(1)
+  expect(world.markReads).toBe(reads)
+  expect(world.tools).not.toContain(INBOX_TOOL)
+  expect(world.polls).toEqual([])
   await hook('session.end')(world.$, {}, async (e) => e)
 })
