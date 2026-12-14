@@ -2,6 +2,8 @@ import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeGuideData, GuideSection } from '@plannotator/core/guide';
 import type { DiffFile } from './types';
+import { countPatchHunks, sliceDiffFile } from '@plannotator/core/guide-hunks';
+import { isLineRangeInPatch } from '@plannotator/core/diff-files';
 import { useGuideHost, type GuideChapterRevealTarget, type GuideFileScrollTarget, type GuideRevealLines } from './host';
 import { parseGuideLink } from '@plannotator/core/guide-links';
 import { renderInlineMarkdown, type GuideLinkRenderer } from './renderInlineMarkdown';
@@ -59,17 +61,44 @@ export interface ResolvedGuideSections {
 }
 
 /** Resolve guide refs against the current patch while preserving generated
- * order. First placement wins globally; stale refs remain in chapter chips but
- * are omitted from CodeView items. */
+ * order. First placement wins globally, hunk by hunk: a ref that names `hunks`
+ * (#1908) shows only those of its file (a `GuideSlicedFile`), so one file can
+ * sit in several chapters; "Everything else" shows the hunks no chapter named.
+ * Stale refs remain in chapter chips but are omitted from CodeView items. */
 export function resolveGuideSectionFiles(guide: CodeGuideData, files: DiffFile[]): ResolvedGuideSections {
   const filesByPath = new Map(files.map((file) => [file.path, file]));
-  const seen = new Set<string>();
+  // Per path: "all", or the hunk numbers chapters have shown so far.
+  const shown = new Map<string, 'all' | Set<number>>();
+  const take = (path: string, hunks: readonly number[] | undefined): DiffFile | null => {
+    const file = filesByPath.get(path);
+    const before = shown.get(path);
+    if (!file || before === 'all') return null;
+    const total = countPatchHunks(file.patch);
+    const wanted = hunks && hunks.length > 0 ? hunks.filter((n) => n >= 1 && n <= total) : Array.from({ length: total }, (_, i) => i + 1);
+    const fresh = wanted.filter((n) => !before?.has(n));
+    if (before === undefined && (total === 0 || fresh.length === total)) {
+      shown.set(path, 'all');
+      return file;
+    }
+    if (fresh.length === 0) return null;
+    const next = new Set(before);
+    for (const n of fresh) next.add(n);
+    shown.set(path, next.size >= total ? 'all' : next);
+    return sliceDiffFile(file, fresh);
+  };
   const sectionFiles = guide.sections.map((section) => {
     const resolved: DiffFile[] = [];
+    // One card per file in a chapter: two refs to the same file show their hunks together.
+    const byPath = new Map<string, number[] | undefined>();
     for (const ref of section.diffs) {
-      if (seen.has(ref.file)) continue;
-      seen.add(ref.file);
-      const file = filesByPath.get(ref.file);
+      if (!byPath.has(ref.file)) byPath.set(ref.file, ref.hunks?.length ? [...ref.hunks] : undefined);
+      else {
+        const prev = byPath.get(ref.file);
+        byPath.set(ref.file, prev && ref.hunks?.length ? [...prev, ...ref.hunks] : undefined);
+      }
+    }
+    for (const [path, hunks] of byPath) {
+      const file = take(path, hunks);
       if (file) resolved.push(file);
     }
     return resolved;
@@ -77,13 +106,40 @@ export function resolveGuideSectionFiles(guide: CodeGuideData, files: DiffFile[]
 
   const unplacedFiles: DiffFile[] = [];
   for (const filePath of guide.unplacedFiles ?? []) {
-    if (seen.has(filePath)) continue;
-    seen.add(filePath);
-    const file = filesByPath.get(filePath);
+    const file = take(filePath, undefined);
     if (file) unplacedFiles.push(file);
   }
 
   return { sectionFiles, unplacedFiles };
+}
+
+/**
+ * Which card a reveal of `path` opens (#1908): with a file split across
+ * chapters, the one whose hunks hold the lines asked for, else the chapter the
+ * jump named (`preferred`), else the first that shows the file. Indexes count
+ * "Everything else" as the one after the last chapter; -1 when none shows it.
+ */
+export function guideRevealOwner(
+  resolved: ResolvedGuideSections,
+  path: string,
+  lines?: GuideRevealLines,
+  preferred?: number,
+): number {
+  const cards = [...resolved.sectionFiles, resolved.unplacedFiles];
+  const holders: number[] = [];
+  cards.forEach((files, index) => {
+    if (files.some((file) => file.path === path)) holders.push(index);
+  });
+  if (holders.length <= 1) return holders[0] ?? -1;
+  if (lines) {
+    const holding = holders.find((index) => {
+      const file = cards[index]!.find((f) => f.path === path)!;
+      return isLineRangeInPatch(file.patch, lines.start, lines.start, 'new') || isLineRangeInPatch(file.patch, lines.start, lines.start, 'old');
+    });
+    if (holding !== undefined) return holding;
+  }
+  if (preferred !== undefined && holders.includes(preferred)) return preferred;
+  return holders[0]!;
 }
 
 /**
@@ -146,6 +202,18 @@ export const GuideView: React.FC<GuideViewProps> = ({
   }
   const revealTarget =
     shownRevealTarget && shownRevealKey === matchRevealKeyRef.current ? { ...shownRevealTarget, match: true } : shownRevealTarget;
+  // The one card a reveal opens: a file split across chapters by hunk (#1908) is shown by several.
+  const preferredRevealRef = useRef<{ path: string; index: number } | null>(null);
+  const preferredReveal = preferredRevealRef.current;
+  const revealOwner = revealTarget
+    ? guideRevealOwner(
+        resolved,
+        revealTarget.filePath,
+        revealTarget.lines,
+        preferredReveal?.path === revealTarget.filePath ? preferredReveal.index : undefined,
+      )
+    : -1;
+  const revealFor = (index: number) => (revealOwner === -1 || revealOwner === index ? revealTarget : null);
 
   useEffect(() => {
     if (!revealTarget) return;
@@ -165,6 +233,15 @@ export const GuideView: React.FC<GuideViewProps> = ({
       }
     },
     [onFocusFile, host.onRevealFile],
+  );
+
+  // A chip of a chapter reveals its file in that chapter, also when the file is split across chapters (#1908).
+  const revealFromCard = useCallback(
+    (index: number, filePath: string, lines?: GuideRevealLines) => {
+      preferredRevealRef.current = { path: filePath, index };
+      handleRequestReveal(filePath, lines);
+    },
+    [handleRequestReveal],
   );
 
   // Search results are global to the review, but an offscreen guide file has no
@@ -205,6 +282,8 @@ export const GuideView: React.FC<GuideViewProps> = ({
       openChapter(index);
       const first = (index < guide.sections.length ? resolved.sectionFiles[index] : resolved.unplacedFiles)?.[0];
       if (first) {
+        // A file split across chapters (#1908) is revealed in this chapter, not the first that shows it.
+        preferredRevealRef.current = { path: first.path, index };
         handleRequestReveal(first.path);
         return;
       }
@@ -383,10 +462,10 @@ export const GuideView: React.FC<GuideViewProps> = ({
             showReviewed={showReviewed}
             onToggleReviewed={() => onToggleReviewed(index)}
             focusedFile={effectiveFocusedFile}
-            revealTarget={revealTarget}
+            revealTarget={revealFor(index)}
             chapterJump={chapterJump}
             onActivate={onFocusFile}
-            onRequestReveal={handleRequestReveal}
+            onRequestReveal={(path: string) => revealFromCard(index, path)}
             renderLink={renderLink}
             fitFileHeights={fit}
             {...(actionsOnTab && index === 0 ? { tabLead: actions } : {})}
@@ -402,10 +481,10 @@ export const GuideView: React.FC<GuideViewProps> = ({
             showReviewed={false}
             numbered={false}
             focusedFile={effectiveFocusedFile}
-            revealTarget={revealTarget}
+            revealTarget={revealFor(guide.sections.length)}
             chapterJump={chapterJump}
             onActivate={onFocusFile}
-            onRequestReveal={handleRequestReveal}
+            onRequestReveal={(path: string) => revealFromCard(guide.sections.length, path)}
             fitFileHeights={fit}
             {...(actionsOnTab && firstCardIndex === guide.sections.length ? { tabLead: actions } : {})}
           />

@@ -69,7 +69,7 @@ describe("parseGuideSnapshot rejects what it must", () => {
     ["unknown top-level field", (s) => (s.annotations = []), "$"],
     ["unknown guide field", (s) => (s.guide.saved = true), "$.guide"],
     ["unknown section field", (s) => (s.guide.sections[0].order = 1), "$.guide.sections[0]"],
-    ["unknown version", (s) => (s.version = 6), "$.version"],
+    ["unknown version", (s) => (s.version = 7), "$.version"],
     // Version 1 has no overview: a v1 reader never sees one.
     ["overview on a version-1 snapshot", (s) => (s.guide.overview = { text: "x" }), "$.guide"],
     ["empty overview text", (s) => { s.version = 2; s.guide.overview = { text: "  " }; }, "$.guide.overview.text"],
@@ -449,6 +449,48 @@ describe("format version 5: a chapter's diagram", () => {
       const parsed = parseGuideSnapshot(doc);
       expect(parsed.ok).toBe(false);
       if (!parsed.ok) expect(parsed.error.path.startsWith("$.guide.sections[0].diagram")).toBe(true);
+    });
+  }
+});
+
+describe("format version 6: a file split across chapters by hunk (#1908)", () => {
+  const pieces = {
+    reviewed: [true, false],
+    review: { rawPatch: FIXTURE_PATCH_TS_JSON, gitRef: "origin/main..HEAD", diffType: "since-base", base: "origin/main", source: FIXTURE_V1_LOCAL.source },
+    generator: FIXTURE_V1_LOCAL.generator,
+    exportedAt: FIXTURE_V1_LOCAL.exportedAt,
+  };
+  const { reviewed: _r, ...base } = FIXTURE_V1_LOCAL.guide;
+  const withHunks = (hunks: unknown) => ({
+    ...base,
+    sections: base.sections.map((section, i) => (i === 0 ? { ...section, diffs: section.diffs.map((ref) => ({ ...ref, hunks })) } : section)),
+  });
+  const build = (hunks: unknown) => buildGuideSnapshot({ ...pieces, guide: withHunks(hunks) as typeof base });
+
+  test("a reference that names hunks builds version 6 and reads its hunks back", () => {
+    const built = build([2]);
+    expect(built.version).toBe(6);
+    const parsed = parseGuideSnapshot(JSON.parse(JSON.stringify(built)));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.guide.sections[0]!.diffs[0]!.hunks).toEqual([2]);
+  });
+
+  test("an empty hunks list (the whole file) still builds version 1, byte for byte", () => {
+    const built = build([]);
+    expect(built.version).toBe(1);
+    expect(JSON.stringify(built)).toBe(JSON.stringify(FIXTURE_V1_LOCAL));
+  });
+
+  test("hunks are refused below version 6: an older reader never sees them", () => {
+    const doc = JSON.parse(JSON.stringify(build([1])));
+    for (const version of [1, 2, 3, 4, 5]) expect(parseGuideSnapshot({ ...doc, version }).ok).toBe(false);
+  });
+
+  for (const [name, hunks] of [["hunk 0", [0]], ["a fraction", [1.5]], ["a string", ["1"]], ["not a list", 1]] as const) {
+    test(`refuses ${name}`, () => {
+      const doc = JSON.parse(JSON.stringify(build([1])));
+      doc.guide.sections[0].diffs[0].hunks = hunks;
+      expect(parseGuideSnapshot(doc).ok).toBe(false);
     });
   }
 });

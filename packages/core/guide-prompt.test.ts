@@ -133,3 +133,71 @@ describe("validateGuideOutput", () => {
     expect(result.guide.intent).toBe("");
   });
 });
+
+describe("validateGuideOutput: a file split across sections by hunk (#1908)", () => {
+  const COUNTS = new Map([["src/a.ts", 3], ["src/b.ts", 1], ["src/c.ts", 2]]);
+  const run = (sections: unknown, counts: ReadonlyMap<string, number> | undefined = COUNTS) => {
+    const result = validateGuideOutput(JSON.parse(guideJson(sections)), FILES, counts);
+    if ("error" in result) throw new Error(result.error);
+    return result.guide;
+  };
+
+  it("keeps one file in two sections when each names different hunks", () => {
+    const guide = run([
+      { title: "Feature", overview: "o", diffs: [{ file: "src/a.ts", summary: "s", hunks: [1, 3] }, { file: "src/b.ts", hunks: [] }] },
+      { title: "Refactor", overview: "o", diffs: [{ file: "src/a.ts", hunks: [2] }, { file: "src/c.ts", hunks: [] }] },
+    ]);
+    expect(guide.sections[0].diffs).toEqual([{ file: "src/a.ts", summary: "s", hunks: [1, 3] }, { file: "src/b.ts" }]);
+    expect(guide.sections[1].diffs).toEqual([{ file: "src/a.ts", hunks: [2] }, { file: "src/c.ts" }]);
+    expect(guide.unplacedFiles).toBeUndefined();
+  });
+
+  it("a hunk named twice keeps its first placement; a ref left with nothing is dropped", () => {
+    const guide = run([
+      { title: "One", overview: "o", diffs: [{ file: "src/a.ts", hunks: [1, 2] }] },
+      { title: "Two", overview: "o", diffs: [{ file: "src/a.ts", hunks: [2, 3] }] },
+      { title: "Three", overview: "o", diffs: [{ file: "src/a.ts", hunks: [1] }, { file: "src/b.ts", hunks: [] }] },
+    ]);
+    expect(guide.sections.map((s) => s.diffs)).toEqual([
+      [{ file: "src/a.ts", hunks: [1, 2] }],
+      [{ file: "src/a.ts", hunks: [3] }],
+      [{ file: "src/b.ts" }],
+    ]);
+  });
+
+  it("a whole-file ref after a partial one takes the hunks left", () => {
+    const guide = run([
+      { title: "One", overview: "o", diffs: [{ file: "src/a.ts", hunks: [2] }] },
+      { title: "Two", overview: "o", diffs: [{ file: "src/a.ts", hunks: [] }] },
+    ]);
+    expect(guide.sections[1].diffs).toEqual([{ file: "src/a.ts", hunks: [1, 3] }]);
+  });
+
+  it("a file whose hunks are not all named stays in unplacedFiles for the rest", () => {
+    const guide = run([{ title: "One", overview: "o", diffs: [{ file: "src/a.ts", hunks: [1] }] }]);
+    expect(guide.unplacedFiles).toEqual(["src/a.ts", "src/b.ts", "src/c.ts"]);
+  });
+
+  it("drops hunk numbers the file does not have, and a ref with none left", () => {
+    const guide = run([{ title: "One", overview: "o", diffs: [{ file: "src/a.ts", hunks: [3, 9] }, { file: "src/b.ts", hunks: [0, 4] }] }]);
+    expect(guide.sections[0].diffs).toEqual([{ file: "src/a.ts", hunks: [3] }]);
+  });
+
+  it("naming every hunk is the whole file, and one file twice in a section becomes one ref", () => {
+    const guide = run([
+      { title: "One", overview: "o", diffs: [{ file: "src/a.ts", summary: "first", hunks: [1] }, { file: "src/a.ts", summary: "second", hunks: [2, 3] }, { file: "src/c.ts", hunks: [2, 1] }] },
+    ]);
+    expect(guide.sections[0].diffs).toEqual([{ file: "src/a.ts", summary: "first" }, { file: "src/c.ts" }]);
+  });
+
+  it("without hunk counts, hunks are de-duplicated across sections but not range-checked", () => {
+    const guide = run(
+      [
+        { title: "One", overview: "o", diffs: [{ file: "src/a.ts", hunks: [1, 9] }] },
+        { title: "Two", overview: "o", diffs: [{ file: "src/a.ts", hunks: [1, 2] }] },
+      ],
+      new Map(),
+    );
+    expect(guide.sections.map((s) => s.diffs)).toEqual([[{ file: "src/a.ts", hunks: [1, 9] }], [{ file: "src/a.ts", hunks: [2] }]]);
+  });
+});

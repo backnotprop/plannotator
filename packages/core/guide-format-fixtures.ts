@@ -8,7 +8,7 @@
  * Add fixtures; never edit or delete one that shipped.
  */
 
-import type { GuideSnapshot, GuideSnapshotV1, GuideSnapshotV2 } from "./guide-format";
+import type { GuideSnapshot, GuideSnapshotV1, GuideSnapshotV2, GuideSnapshotV6 } from "./guide-format";
 
 export const FIXTURE_PATCH_TS_JSON = `diff --git a/src/auth.ts b/src/auth.ts
 index 1111111..2222222 100644
@@ -151,6 +151,29 @@ export const FIXTURE_V2_HTML: GuideSnapshotV2 = {
   },
 };
 
+/** A two-hunk file: a guard near the top and an unrelated rename further down. */
+export const FIXTURE_PATCH_TWO_HUNKS =
+  "diff --git a/src/auth.ts b/src/auth.ts\nindex 1111111..2222222 100644\n--- a/src/auth.ts\n+++ b/src/auth.ts\n" +
+  "@@ -1,3 +1,4 @@\n export function refresh(token: string) {\n+  if (!token) throw new Error(\"missing token\");\n   return token;\n }\n" +
+  "@@ -40,3 +41,3 @@\n-export function oldName() {\n+export function newName() {\n   return 1;\n }\n";
+
+/** v6, local guide that splits one file across two chapters by hunk (#1908). */
+export const FIXTURE_V6_SPLIT_HUNKS: GuideSnapshotV6 = {
+  ...FIXTURE_V1_LOCAL,
+  version: 6,
+  guide: {
+    title: "Auth guard and a rename",
+    intent: "Guard the refresh path; rename a helper on the way.",
+    sections: [
+      { title: "Guard the refresh entry point", overview: "Rejects a missing token.", diffs: [{ file: "src/auth.ts", summary: "Adds the guard.", hunks: [1] }] },
+      { title: "Housekeeping", overview: "A rename only.", diffs: [{ file: "src/auth.ts", summary: "Renames `oldName`.", hunks: [2] }] },
+    ],
+    unplacedFiles: [],
+    reviewed: [false, false],
+  },
+  review: { ...FIXTURE_V1_LOCAL.review, rawPatch: FIXTURE_PATCH_TWO_HUNKS },
+};
+
 export const GUIDE_SNAPSHOT_FIXTURES: ReadonlyArray<{ readonly name: string; readonly snapshot: GuideSnapshot }> = [
   { name: "v1-local", snapshot: FIXTURE_V1_LOCAL },
   { name: "v1-pr", snapshot: FIXTURE_V1_PR },
@@ -159,4 +182,5 @@ export const GUIDE_SNAPSHOT_FIXTURES: ReadonlyArray<{ readonly name: string; rea
   { name: "v2-overview", snapshot: FIXTURE_V2_OVERVIEW },
   { name: "v2-pr-text", snapshot: FIXTURE_V2_PR_TEXT },
   { name: "v2-html", snapshot: FIXTURE_V2_HTML },
+  { name: "v6-split-hunks", snapshot: FIXTURE_V6_SPLIT_HUNKS },
 ];

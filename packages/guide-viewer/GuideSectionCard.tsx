@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import type { GuideSection } from '@plannotator/core/guide';
 import { fileKind, groupByFileKind, type FileKind } from '@plannotator/core/file-kind';
 import type { DiffFile } from './types';
+import { guideHunksLabel, type GuideSlicedFile } from '@plannotator/core/guide-hunks';
 import { FILE_KIND_LABELS, FileKindIcon } from './FileKindIcon';
 import { renderMarkdownProse } from './renderMarkdownProse';
 import type { GuideLinkRenderer } from './renderInlineMarkdown';
@@ -35,10 +36,11 @@ function FileChip({
 }: {
   filePath: string;
   summary?: string;
-  file: DiffFile | undefined;
+  file: GuideSlicedFile | undefined;
   active: boolean;
   onClick: () => void;
 }) {
+  const hunks = file?.guideHunks ? guideHunksLabel(file.guideHunks) : null;
   const slash = filePath.lastIndexOf('/');
   const name = slash >= 0 ? filePath.slice(slash + 1) : filePath;
   const dir = slash >= 0 ? filePath.slice(0, slash) : '';
@@ -49,10 +51,15 @@ function FileChip({
       className={`flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors pointer-coarse:py-2.5 ${
         active ? 'border-primary/40 bg-primary/10' : 'border-border/50 bg-background hover:border-border'
       }`}
-      title={summary ? `${filePath}\n\n${summary}` : filePath}
+      title={`${filePath}${hunks ? ` (${hunks})` : ''}${summary ? `\n\n${summary}` : ''}`}
     >
       <span className="truncate font-mono text-[11px] font-medium text-foreground">{name}</span>
       {dir && <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground/60">{dir}</span>}
+      {hunks && (
+        <span data-guide-chip-hunks="" className="flex-shrink-0 font-mono text-[10px] text-muted-foreground/70">
+          {hunks}
+        </span>
+      )}
       {!file ? (
         <span className="flex-shrink-0 font-mono text-[9px] uppercase tracking-wider text-muted-foreground/50">outdated</span>
       ) : (
@@ -303,21 +310,27 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   // cannot draw it leaves the chapter exactly as it is without one.
   const chapterDiagram = section.diagram && !isCollapsed ? (host.renderChapterDiagram?.(section.diagram, index) ?? null) : null;
 
-  const filesByPath = useMemo(() => new Map(host.files.map((file) => [file.path, file])), [host.files]);
+  // The chapter's own files first: a file split across chapters by hunk (#1908) shows only this chapter's hunks.
+  const filesByPath = useMemo(
+    () => new Map<string, GuideSlicedFile>([...host.files.map((file) => [file.path, file] as const), ...files.map((file) => [file.path, file] as const)]),
+    [host.files, files],
+  );
   const summaryByPath = useMemo(() => {
     const summaries = new Map<string, string>();
     for (const ref of section.diffs) {
-      if (ref.summary) summaries.set(ref.file, ref.summary);
+      if (ref.summary && !summaries.has(ref.file)) summaries.set(ref.file, ref.summary);
     }
     return summaries;
   }, [section.diffs]);
 
   // Within the chapter, files come together by kind (code, tests, generated),
   // keeping the author's order inside each kind. Chips and diff cards share it.
-  const chipGroups = useMemo(
-    () => groupByFileKind(section.diffs, (ref) => ref.file, host.generatedFiles),
-    [section.diffs, host.generatedFiles],
-  );
+  // One chip per file, also when the chapter names it twice.
+  const chipGroups = useMemo(() => {
+    const seen = new Set<string>();
+    const refs = section.diffs.filter((ref) => !seen.has(ref.file) && !!seen.add(ref.file));
+    return groupByFileKind(refs, (ref) => ref.file, host.generatedFiles);
+  }, [section.diffs, host.generatedFiles]);
   const orderedFiles = useMemo(
     () => (host.keepsFileOrder ? files : groupByFileKind(files, (file) => file.path, host.generatedFiles).flatMap((group) => group.items)),
     [files, host.generatedFiles, host.keepsFileOrder],

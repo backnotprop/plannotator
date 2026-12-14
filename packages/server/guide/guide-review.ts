@@ -30,6 +30,7 @@ import {
   type MarkerEngineId,
 } from "../marker-review";
 import { GUIDE_EXTRA_INSTRUCTIONS_MAX_CHARS } from "@plannotator/shared/guide";
+import { guideHunkCounts } from "@plannotator/shared/guide-hunks";
 import type {
   CodeGuideOutput,
   GuideDiffRef,
@@ -846,7 +847,7 @@ export function createGuideSession(): GuideSession {
 
       // Fail-closed validation against the current changed-file set: the
       // model is instructed but not trusted. See validateGuideOutput.
-      const result = validateGuideOutput(output, changedFiles);
+      const result = validateGuideOutput(output, changedFiles, launchReview ? guideHunkCounts(launchReview.rawPatch) : undefined);
       if ("error" in result) {
         console.error(`[guide] ${result.error} for job ${job.id}`);
         stashFailedPayload(failedPayloads, job.id, rawCandidate);
@@ -920,7 +921,8 @@ export function createGuideSession(): GuideSession {
       // whatever patch happens to be on screen right now — falls back to the
       // caller-supplied set only if nothing was ever recorded for this job.
       const changedFiles = launchChangedFiles.get(jobId) ?? fallbackChangedFiles;
-      const result = validateGuideOutput(parsed, changedFiles);
+      const repairReview = launchReviews.get(jobId);
+      const result = validateGuideOutput(parsed, changedFiles, repairReview ? guideHunkCounts(repairReview.rawPatch) : undefined);
       if ("error" in result) return { error: result.error };
 
       guideResults.set(jobId, result.guide);
