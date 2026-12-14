@@ -13,6 +13,7 @@ import { boardInitiativeOf, boardViewOf, type BoardView } from '../board/model';
 import { reviewAtOf, type ReviewAt } from './reviewAt';
 import { viewScopeOf, type PullViewScope } from '../pulls/viewScope';
 import { routeIdWithoutLinkTail } from '@plannotator/core';
+import { spacesHashOfPath } from '../spaces/spacesPath';
 
 export interface Route {
   page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces';
@@ -155,7 +156,8 @@ export function layerClosed(route: Route): Route {
 export { guideRoute, pictureRoute } from './madeRoutes';
 
 export function readRoute(): Route {
-  return routeOf(window.location.hash);
+  // `/spaces/<id>` (spaces/spacesPath.ts) reads as `#spaces=<id>`; a hash, when there is one, wins.
+  return routeOf(window.location.hash || spacesHashOfPath(window.location.pathname));
 }
 
 /**

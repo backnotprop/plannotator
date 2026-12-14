@@ -267,7 +267,7 @@ import type { SuperCurateLauncher, SuperCurateSessionDeliverResult } from "./inb
 import type { GitHubFetch, GitHubTokenResolver } from "./inbox-super-github";
 import { superThreadsRoute } from "./inbox-super-routes";
 import { assistantRoute } from "./inbox-assistant-routes";
-import { spacesRoute } from "./inbox-spaces-routes";
+import { isWindowPagePath, spacesRoute } from "./inbox-spaces-routes";
 import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
@@ -10535,7 +10535,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
       }
 
-      if (path === "/" && (req.method === "GET" || req.method === "HEAD")) {
+      // `/`, and the Spaces page's own address while the `spaces` switch is on (inbox-spaces-routes.ts).
+      if (isWindowPagePath(path, spacesOn) && (req.method === "GET" || req.method === "HEAD")) {
         // One origin: notification permission is per origin (inbox-canonical.ts). A browser on this computer at the
         // tailnet address (an agent's thread link) is sent to it too.
         const canonical = inboxCanonicalRedirect(req, url, baseUrl, via, fromOwnTailnetNode.has(req));

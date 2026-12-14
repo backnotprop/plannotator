@@ -20,6 +20,12 @@ type Json = (body: unknown, status?: number) => Response;
 
 export const SPACES_OFF_BODY = { error: "Spaces are off on this computer.", code: "spaces_off" } as const;
 
+/**
+ * The paths answered with the window's page: `/`, and the Spaces page's own address (`/spaces`, `/spaces/<id>`,
+ * packages/inbox/spaces/spacesPath.ts) only while the switch is on; off, a Spaces path is any unknown path.
+ */
+export const isWindowPagePath = (path: string, spacesOn: () => boolean): boolean => path === "/" || (/^\/spaces(\/[A-Za-z0-9_-]+)?\/?$/.test(path) && spacesOn());
+
 const STATUS: Record<string, number> = { not_found: 404, thread_not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_damaged: 409, space_busy: 503, event_not_allowed: 400 };
 
 export async function spacesRoute(
