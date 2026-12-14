@@ -162,6 +162,10 @@ test("a side question in a Pi session's thread reaches that session as its own t
 	const answered = world.question("turn-pi-1", "Why ARM?");
 	await until("the question in the owner's session", () => owner.sent.length === 1);
 	expect(owner.sent[0]!.text).toContain("Why ARM?");
+	// While it runs the session counts busy and offers no Send now, so no reply goes into the side question's turn.
+	const during = owner.polls.length;
+	await until("a poll saying busy while the question runs", () => owner.polls.slice(during).some((poll) => poll.busy === true));
+	expect(owner.polls.slice(during).filter((poll) => poll.busy === true).every((poll) => !("send_now" in poll))).toBe(true);
 	await owner.answer("Cheaper minutes.");
 	await answered;
 
