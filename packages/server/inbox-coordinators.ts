@@ -85,8 +85,8 @@ export interface InboxCoordinatorStore {
   setTold(id: string, told: readonly CoordinatorTold[], now?: Date): void;
   /** When the watch first saw each of these threads' current stop or finish (`told.ended`), its `told` left as it is. Nothing for a thread never told. */
   setEnded(id: string, ended: readonly { thread_id: string; ended: { key: string; at: string } }[]): void;
-  /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none). Nothing for an ended coordinator. */
-  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
+  /** When the watch woke it (`wake_at`), when its last digest went (`digest_at`), its last wake of an ended session (`woke`, null: none), from when agents' words are reports to tell (`reports_from`). Nothing for an ended coordinator. */
+  setWatched(id: string, watched: { wake_at?: string; digest_at?: string; reports_from?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null }): void;
   /** Its reminders (`remind`): adds one (the caller checks the caps); takes away the named ones (a fired one too). Nothing for an ended coordinator. */
   addReminder(id: string, reminder: Omit<InboxCoordinatorReminder, "id" | "created_at">, now?: Date): InboxCoordinatorReminder | null;
   forgetReminders(id: string, ids: readonly string[]): string[];
@@ -229,7 +229,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const { ended_at, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, watched: rawWatched, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
-  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
+  const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null).slice(-COORDINATOR_REMINDERS_MAX) : [];
   const pass = passOf(rawPass);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));

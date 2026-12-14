@@ -63,6 +63,8 @@ export interface CoordinatorAgentDeps {
    * thread `stop` and `restart` refuse, `person_took_over`). Absent: never read as stopped.
    */
   stopped?: (threadId: string) => boolean;
+  /** Its agent failed now (the same run line). Absent: never. */
+  failed?: (threadId: string) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The verbs that run threads (inbox-coordinator-run.ts `createCoordinatorRun`). Absent: they are refused. */
   run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
@@ -84,7 +86,6 @@ const STATUS: Record<string, number> = {
   flags_full: 409,
   coordinator_ended: 409,
   rate_limited: 429,
-  starts_full: 409,
   starts_today_full: 429,
   folder_untrusted: 409,
   project_not_found: 404,
@@ -116,7 +117,7 @@ const STATUS: Record<string, number> = {
   wait_interrupted: 503,
 };
 
-const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout"];
+const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 
@@ -131,6 +132,8 @@ interface Ask {
   state?: string;
   any?: boolean;
   agent?: string;
+  model?: string;
+  effort?: string;
   project?: string;
   folder?: string;
   name?: string;
@@ -163,7 +166,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["thread", "line", "text", "question", "why", "state", "agent", "project", "folder", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout"] as const) {
+  for (const field of ["thread", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -199,7 +202,7 @@ function coordinatorOfSession(deps: CoordinatorAgentDeps, session: string): Inbo
  * inbox-coordinator-watch.ts). `list`: one read for every thread of the call; `managed`: the threads it holds live.
  */
 export function coordinatorThreadIn(
-  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "thread" | "steps" | "stopped">,
+  deps: Pick<CoordinatorAgentDeps, "threadOwner" | "thread" | "steps" | "stopped" | "failed">,
   entry: InboxCoordinatorThread,
   list: ReturnType<CoordinatorAgentDeps["list"]>,
   managed: readonly string[],
@@ -210,7 +213,7 @@ export function coordinatorThreadIn(
   // The thread its agent moved in last, among those this coordinator holds: where its turn or prompt is.
   const at = (id: string) => Date.parse(list.rows.find((r) => r.thread_id === id)?.last_agent_at ?? "") || 0;
   const agentHere = !!owner && !managed.some((id) => id !== entry.thread_id && deps.threadOwner(id)?.session === owner.session && at(id) > at(entry.thread_id));
-  return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id), stopped: deps.stopped?.(entry.thread_id) === true };
+  return { entry, thread: deps.thread(entry.thread_id), row, owner, agent, agentHere, steps: deps.steps(entry.thread_id), stopped: deps.stopped?.(entry.thread_id) === true, failed: deps.failed?.(entry.thread_id) === true };
 }
 
 const liveEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null => c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m)) ?? null;

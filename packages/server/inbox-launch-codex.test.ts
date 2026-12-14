@@ -20,6 +20,7 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { CODEX_SIGNED_OUT, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
+import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { launchNoteText } from "./inbox-launch-host";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -344,6 +345,54 @@ describe("Codex through the launch engine, against the fake codex", () => {
     // The first thread's app-server is the one started before the upgrade.
     t.store.sendReply(root.id, { words: "Now the ledger.", idempotency_key: "reply-ledger" });
     expect((await until("the old process's note", noteIn(root.id))).body).toContain(`The Inbox ran Codex 0.165.3 from ${binary};`);
+  });
+
+  test("a model this Codex was too old for, then Codex upgraded: Try again runs the message on the upgraded Codex, in the same thread", async () => {
+    const refusal = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
+    const t = setup({ state: { version: "codex-cli 0.165.3", failTurn: refusal } });
+    const root = await t.send("Plan the move.");
+    await until("the failed line", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id))?.turn_error));
+    const session = t.store.message(root.id)!.to!.session;
+    const old = t.fake.starts().at(-1)!.pid;
+    const states = new Set<string | undefined>();
+    const resumes = () => t.fake.rpc("thread/resume").filter((call) => call.params.threadId === session);
+    expect(resumes()).toHaveLength(0);
+
+    // Not upgraded: Try again goes to the same process.
+    await t.retryRoute(root.launch!.id);
+    await until("the second failure", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 2 && (await t.launch.runOf(root.id))?.turn_error));
+    expect(resumes()).toHaveLength(0);
+
+    // The same path is replaced by a newer Codex.
+    t.fake.set({ version: "codex-cli 0.170.0" });
+    const wrapper = join(t.fake.bin, "codex");
+    writeFileSync(wrapper, `${readFileSync(wrapper, "utf8")}# 0.170.0\n`);
+    await t.retryRoute(root.launch!.id);
+    await until("the line cleared", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      states.add(run?.state);
+      return t.fake.turnTexts().length === 3 && run === null;
+    });
+    expect(resumes()).toHaveLength(1);
+    const now = resumes()[0]!.pid;
+    expect(now).not.toBe(old);
+    expect(t.fake.rpc("turn/start").at(-1)!.pid).toBe(now);
+    expect(t.fake.alive(old)).toBe(false);
+    expect(t.store.message(root.id)!.to!.session).toBe(session);
+    // Never read as stopped or ended on the way.
+    expect(states.has("stopped")).toBe(false);
+  });
+
+  test("a coordinator's stop of an agent whose last turn failed ends its process; the list reads it failed, then stopped", async () => {
+    const t = setup({ state: { failTurn: "You've hit your usage limit." } });
+    const root = await t.send("Plan the move.");
+    await until("the failed line", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id))?.turn_error));
+    const pid = t.fake.starts().at(-1)!.pid;
+    expect([agentFailed(t.launch.threadRun(root.thread_id)), agentStopped(t.launch.threadRun(root.thread_id))]).toEqual([true, false]);
+    expect(await t.launch.stopThread(root.thread_id)).toMatchObject({ state: "stopped" });
+    await until("its process ended", () => !t.fake.alive(pid));
+    expect([agentFailed(t.launch.threadRun(root.thread_id)), agentStopped(t.launch.threadRun(root.thread_id))]).toEqual([false, true]);
   });
 
   test("another failed turn's note says nothing of which Codex ran; the Inbox log still names it", async () => {

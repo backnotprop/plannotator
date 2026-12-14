@@ -44,6 +44,8 @@ export interface CoordinatorGroupIn {
   release?: string | null;
   /** Its agent was stopped (by the person or the coordinator) and has not started again: stuck, never working. */
   stopped?: boolean;
+  /** Its agent failed (its start, its clone, its last turn, or its CLI is gone): stuck, never working. */
+  failed?: boolean;
 }
 
 /** No agent on the thread: Grid places nothing, so the line is read as if one were there and its state not known. */
@@ -66,6 +68,7 @@ export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: Coordina
   if (line.detail?.bad) return { ...base, group: "stuck", mark: "stuck", why: line.detail.words };
   // A PR open for review waits on its reviewers, not on its agent: in review however quiet the agent is, or gone.
   if (line.pull?.state === "open" && line.dropped?.why !== "PR closed") return { ...base, group: "in_review", mark: "review", why: null };
+  if (extra.failed) return { ...base, group: "stuck", mark: "stuck", why: "Failed" };
   if (extra.stopped) return { ...base, group: "stuck", mark: "stuck", why: "Stopped" };
   if (line.group === "drop") return { ...base, group: "stuck", mark: "stuck", why: line.dropped?.why ?? null };
   if (line.group === "stale") return { ...base, group: "stuck", mark: "stuck", why: null };

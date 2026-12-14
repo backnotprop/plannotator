@@ -458,7 +458,7 @@ import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-c
 import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
-import { agentStopped } from "./inbox-coordinator-stop";
+import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
@@ -6624,8 +6624,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   shipWatch.resume();
   shipLaunchMoved = () => shipWatch.starting();
-  // The coordinator list's Stuck for a stopped agent (`stopped_threads` on the record's answer): when which held threads
-  // are stopped moves, a window reads the record again. Looked at once a run line moved, after it settled.
+  // The coordinator list's Stuck for a stopped or failed agent (`stopped_threads`, `failed_threads` on the record's
+  // answer): when which held threads are stopped or failed moves, a window reads the record again. Looked at once a run line moved, after it settled.
   let heldStoppedKey = "";
   let heldStoppedTimer: ReturnType<typeof setTimeout> | null = null;
   heldStoppedSoon = () => {
@@ -6635,7 +6635,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const held = coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
       // And which coordinators say they are not running (the watch's `notRunning`, coordinator-wake.ts).
       const notRunning = coordinators.list().flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
-      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}`;
+      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${held.filter((id) => agentFailed(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}`;
       if (key === heldStoppedKey) return;
       heldStoppedKey = key;
       for (const listener of heldStoppedListeners) listener();
@@ -6650,6 +6650,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     projectExists: (id) => store.project(id) !== null,
     // The thread's newest launch is stopped, a session the person started there too: a stopped agent never reads working.
     stopped: (threadId) => agentStopped(launch.threadRun(threadId)),
+    failed: (threadId) => agentFailed(launch.threadRun(threadId)),
     notRunning: (id) => coordinatorWatch?.notRunning(id) ?? null,
     // The person's Restart: a start that never ran is Try again (the run line's own); else the watch's note starts it again.
     restart: async (c) => {
@@ -6679,6 +6680,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     steps: (threadId: string) => store.threadSteps(threadId)[0] ?? null,
     stopped: (threadId: string) => agentStopped(launch.threadRun(threadId)),
+    failed: (threadId: string) => agentFailed(launch.threadRun(threadId)),
   };
   // Whether a coordinator chat's agent is live now: a person-authored note to one that is not would start it again
   // (the launch engine's respawn), so the watch and the made note write none then.

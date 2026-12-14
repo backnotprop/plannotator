@@ -76,8 +76,6 @@ export interface InboxCoordinatorCleared {
 export interface InboxCoordinatorSettings {
   /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
   starts_with: string | null;
-  /** At most this many of its started threads open at once. */
-  max_open: number;
   /** Every project, or these project ids. */
   looks_after: "all" | string[];
 }
@@ -126,6 +124,8 @@ export interface InboxCoordinator {
    * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
    */
   stopped_threads?: string[];
+  /** As `stopped_threads`: the held threads whose agent failed now (its start, its clone, its last turn, or its CLI is gone). */
+  failed_threads?: string[];
   /**
    * On `GET /api/inbox/coordinators` only (never stored): its own session is not running and urgent news waits for it
    * that the Inbox could not wake it for (coordinator-wake.ts). Absent: running, or nothing needs it, or an older Inbox.
@@ -138,8 +138,8 @@ export interface InboxCoordinator {
   chat_agent?: { session: string; host: string | null };
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
   reminders?: InboxCoordinatorReminder[];
-  /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the 15-minute gap holds and a digest says since when). */
-  watched?: { wake_at?: string; digest_at?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
+  /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the pace holds and a digest says since when); `reports_from`: an agent's words up to then are no report to tell (written before the watch told reports). */
+  watched?: { wake_at?: string; digest_at?: string; reports_from?: string; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
 }
 
 /** Events a reminder or a `wait` can be for (coordinator-events.ts). */

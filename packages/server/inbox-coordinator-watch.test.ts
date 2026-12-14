@@ -2,7 +2,8 @@
  * The Inbox's watch over a coordinator's threads, its reminders and its waits (inbox-coordinator-watch.ts,
  * inbox-coordinator-remind.ts), over a real record file in a temp data dir, with threads, run lines, clock and timers
  * given by the test (never real time, never an agent). What regresses if one fails: a coordinator woken on every turn
- * that ends, or more than 4 times an hour; woken for a permission prompt, its own stop, a thread the person took over,
+ * that ends, or once per thread instead of once for all; a crash, a question or a report it never hears of, or hears of
+ * 15 minutes late; woken for a permission prompt, its own stop, a thread the person took over,
  * or while its chat agent is not live; a question quoted that the note is not about; a thread's name read as the
  * Inbox's words; a look that throws stopping the watch; a note that cannot be written retried every few seconds; a
  * timer or a write while the switch is off; a reminder lost over a restart or fired twice; a recap on every pending
@@ -20,7 +21,7 @@ import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_WAKE_CAP } from "@plannotator/shared/inbox/coordinator-wake";
 import { createInboxCoordinators } from "./inbox-coordinators";
-import { COORDINATOR_WATCH_GAP_MS, COORDINATOR_WATCH_MS, coordinatorSinceWords, createCoordinatorWatch } from "./inbox-coordinator-watch";
+import { COORDINATOR_CHECK_GAP_MS, COORDINATOR_SELF_GAP_MS, COORDINATOR_WATCH_GAP_MS, COORDINATOR_WATCH_MS, coordinatorSinceWords, createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 
 const dirs: string[] = [];
@@ -37,8 +38,12 @@ interface Shape {
   name?: string;
   agent: "idle" | "working" | "ended";
   agentAt?: number;
+  /** A working agent writes as it goes; this one stopped writing at `agentAt`. */
+  silent?: boolean;
   questions?: { id: string; prompt: string; at: number; permission?: boolean }[];
   person?: { id: string; at: number }[];
+  /** The coordinator's own words into the thread (`tell`). */
+  tells?: { id: string; at: number }[];
   steps?: { done: number; total: number };
   merged?: number;
   /** More merged PRs (labels), for a long finish. */
@@ -64,14 +69,16 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
   };
   const threadIn = (entry: CoordinatorThreadIn["entry"]): CoordinatorThreadIn => {
     const id = entry.thread_id;
-    const s = state.shapes.get(id)!;
+    const shaped = state.shapes.get(id)!;
+    const s = shaped.agent === "working" && !shaped.silent && state.now - (shaped.agentAt ?? T0 - H) > 20 * MIN ? { ...shaped, agentAt: state.now - MIN } : shaped;
     const agentAuthor = (session = `ses_${id}`) => ({ kind: "agent", host: "codex", session, name: "Codex" });
     const messages = [
       { id: `${id}_root`, thread_id: id, seq: 1, author: { kind: "person" }, body: "Do the work.", created_at: iso(T0 - H), coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "start" } },
       ...(s.agentAt ? [{ id: `${id}_said_${s.agentAt}`, thread_id: id, seq: 2, author: agentAuthor(), body: "Progress.", created_at: iso(s.agentAt) }] : []),
       ...(s.questions ?? []).map((q) => ({ id: q.id, thread_id: id, seq: 3, author: agentAuthor(q.permission ? "perm:ses_x" : `ses_${id}`), body: q.prompt, created_at: iso(q.at), questions: [{ message_id: q.id, key: "q1", kind: "single", prompt: q.prompt, state: "open", answer: null, revision: 0, sent_revision: 0, picked_at: null, sent_reply_id: null, superseded_by: null }] })),
       ...(s.person ?? []).map((p) => ({ id: p.id, thread_id: id, seq: 4, author: { kind: "person" }, body: "My words.", created_at: iso(p.at) })),
-    ];
+      ...(s.tells ?? []).map((t) => ({ id: t.id, thread_id: id, seq: 5, author: { kind: "person" }, body: "One more thing.", created_at: iso(t.at), coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "tell" } })),
+    ].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
     const last = Math.max(T0 - H, s.agentAt ?? 0, ...(s.questions ?? []).map((q) => q.at));
     const thread = { thread_id: id, project: { name: "ledger" }, subject: null, thread_name: s.name ?? `Thread ${id}`, messages } as unknown as InboxThread;
     const pulls = [
@@ -270,7 +277,7 @@ describe("what wakes it, and how often", () => {
     expect(w.notes[0]).toContain("Changed: PR #318 open, checks passing.");
   });
 
-  test("worst case: six threads asking a new question every 5 minutes wake it at most 4 times an hour", () => {
+  test("six threads asking a new question every 5 minutes are told together: one wake for the six, never one each", () => {
     const ids = ["msg_a", "msg_b", "msg_c", "msg_d", "msg_e", "msg_f"];
     const w = setup(ids);
     for (let minute = 1; minute <= 60; minute++) {
@@ -278,8 +285,8 @@ describe("what wakes it, and how often", () => {
       if (minute % 5 === 0) for (const id of ids) shape(w, id, { agent: "idle", questions: [{ id: `${id}_q${minute}`, prompt: `Question ${minute}?`, at: w.state.now }] });
       w.watch.check();
     }
-    expect(w.notes.length).toBeLessThanOrEqual(4);
-    expect(w.notes.length).toBeGreaterThanOrEqual(3);
+    expect(w.notes).toHaveLength(12);
+    for (const id of ids) expect(w.notes[0]).toContain(id);
   });
 
   test("nothing changed: nothing goes, ever", () => {
@@ -357,7 +364,7 @@ describe("third-party words, failures and the switch", () => {
     expect(again.make().check()).toBe(0);
   });
 
-  test("an Inbox restart cannot wake it again inside the 15 minutes; a digest after it says since the real last digest", () => {
+  test("an Inbox restart cannot wake it again inside its pace; a digest after it says since the real last digest", () => {
     const w = setup();
     shape(w, "msg_fern", { pull: { state: "open", checks: null } });
     later(w, 2 * MIN);
@@ -366,11 +373,11 @@ describe("third-party words, failures and the switch", () => {
     w.watch.close();
     const again = world(w.dir);
     again.state.shapes = w.state.shapes;
-    again.state.now = w.state.now + 5 * MIN;
+    again.state.now = w.state.now + COORDINATOR_SELF_GAP_MS / 2;
     again.state.shapes.set("msg_fern", { ...again.state.shapes.get("msg_fern")!, agent: "idle", questions: [{ id: "msg_q", prompt: "Q?", at: again.state.now }] });
     const watch = again.make();
     expect(watch.check()).toBe(0);
-    again.state.now += 11 * MIN;
+    again.state.now += COORDINATOR_SELF_GAP_MS / 2;
     expect(watch.check()).toBe(1);
     again.state.shapes.set("msg_quill", { ...again.state.shapes.get("msg_quill")!, steps: { done: 1, total: 4 } });
     again.state.now += COORDINATOR_WATCH_GAP_MS;
@@ -387,7 +394,7 @@ describe("third-party words, failures and the switch", () => {
   test("'has not seen N of the changes' counts only the changed threads that moved since the person was last in the chat", () => {
     const w = setup();
     w.state.chat = [{ id: "msg_p", by: "person", at: T0 + 10 * MIN }];
-    shape(w, "msg_fern", { pull: { state: "open", checks: null } }); // changed, but nothing moved since T0
+    shape(w, "msg_fern", { silent: true, pull: { state: "open", checks: null } }); // changed, but nothing moved since T0
     shape(w, "msg_quill", { steps: { done: 2, total: 4 }, agentAt: T0 + 20 * MIN });
     later(w, 25 * MIN);
     expect(w.watch.check()).toBe(1);
@@ -422,7 +429,7 @@ describe("the recap", () => {
     w.state.chat = [{ id: "msg_p1", by: "person" }, { id: "msg_p2", by: "person" }, { id: "msg_ack", by: "person", ack: true }];
     const person = (id: string, extra = {}) => ({ id, thread_id: "msg_chat", author: { kind: "person" }, ...extra });
     const recap = w.watch.recap(person("msg_p2"));
-    expect(recap).toMatch(/^\[Threads you coordinate now: 1 needs the person, \d+ stuck, \d+ working, \d+ in review, \d+ merged or shipped(, \d+ not known)?\. 3 of 4 started threads open\. 0 reminders set\. Each one: plannotator inbox coordinator list\]$/);
+    expect(recap).toMatch(/^\[Threads you coordinate now: 1 needs the person, \d+ stuck, \d+ working, \d+ in review, \d+ merged or shipped(, \d+ not known)?\. 3 started threads open\. 0 reminders set\. Each one: plannotator inbox coordinator list\]$/);
     const counts = [...recap!.matchAll(/(\d+) (?:needs?|stuck|working|in review|merged|not known)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
     expect(counts).toBe(3);
     expect(w.watch.recap(person("msg_p1"))).toBeNull();
@@ -836,10 +843,10 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     expect(w.coordinators.get(w.id)!.watched?.woke).toMatchObject({ threads: [], reminders: 1 });
   });
 
-  test("nothing urgent: progress, a finish or three quiet hours wake nothing and say nothing", () => {
+  test("nothing off: progress, the person's words or three quiet hours wake nothing and say nothing", () => {
     const w = setup();
     ended(w);
-    shape(w, "msg_fern", { agent: "idle", agentAt: T0 + MIN, steps: { done: 5, total: 5 } });
+    shape(w, "msg_fern", { agent: "idle", steps: { done: 3, total: 5 }, person: [{ id: "msg_p", at: T0 + MIN }] });
     later(w, 2 * COORDINATOR_WATCH_GAP_MS);
     expect(w.watch.check()).toBe(0);
     later(w, 4 * H);
@@ -1084,5 +1091,177 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     expect(w.watch.notRunning(w.id)).toBeNull();
     expect(w.watch.restart(w.id)).toBe(false);
     expect(w.notes).toHaveLength(0);
+  });
+});
+
+describe("no crashed or finished worker is lost (2026-12-14: three Codex workers crashed unheard)", () => {
+  const crash = (at: number): Partial<Shape> => ({ agent: "idle", run: { state: "failed", turnError: true, since: at, cause: "The model is not supported." } });
+
+  test("a worker that fails soon after another wake is told within a minute, not after the digests' 15", () => {
+    const w = setup();
+    shape(w, "msg_fern", crash(T0 + MIN));
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+    later(w, 15_000);
+    shape(w, "msg_quill", crash(w.state.now));
+    expect(w.watch.check()).toBe(0);
+    // It looks again when the minute is up, not at the next tick by luck.
+    expect(liveTimers(w).some((t) => t.ms <= COORDINATOR_SELF_GAP_MS)).toBe(true);
+    later(w, COORDINATOR_SELF_GAP_MS - 15_000);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[1]).toContain('Failed: "Thread msg_quill"');
+    expect(w.notes[1]).not.toContain("msg_fern");
+  });
+
+  test("a worker it started that crashed, or asked, before the first look is told; an adopted thread's old state is not", () => {
+    const w = world();
+    const c = w.coordinators.make({ thread_id: "msg_chat", name: null }, new Date(T0 - H));
+    w.coordinators.add(c.id, { thread_id: "msg_started", how: "started", from_message_id: null }, new Date(T0));
+    w.coordinators.add(c.id, { thread_id: "msg_sent", how: "sent", from_message_id: null }, new Date(T0));
+    w.coordinators.add(c.id, { thread_id: "msg_adopted", how: "adopted", from_message_id: null }, new Date(T0));
+    w.coordinators.add(c.id, { thread_id: "msg_fine", how: "started", from_message_id: null }, new Date(T0));
+    w.state.shapes.set("msg_started", { agent: "idle", run: { state: "failed", turnError: true, since: T0 + 3000, cause: "The model is not supported." } });
+    w.state.shapes.set("msg_sent", { agent: "idle", questions: [{ id: "msg_q", prompt: "Which Node?", at: T0 + 4000 }] });
+    w.state.shapes.set("msg_adopted", { agent: "idle", run: { state: "failed", since: T0 - H } });
+    w.state.shapes.set("msg_fine", { agent: "working", steps: { done: 1, total: 4 } });
+    w.state.now = T0 + 10_000;
+    const watch = w.make();
+    expect(watch.check()).toBe(1);
+    expect(w.notes[0]).toContain('Failed: "Thread msg_started"');
+    expect(w.notes[0]).toContain('Needs the person: "Thread msg_sent"');
+    expect(w.notes[0]).not.toContain("msg_adopted");
+    expect(w.notes[0]).not.toContain("msg_fine");
+    // Told once.
+    w.state.now += 2 * COORDINATOR_WATCH_GAP_MS - 10_000;
+    expect(watch.check()).toBe(0);
+  });
+
+  test("a `wait` that returned a new worker's crash before any look told it: the note does not tell it again", async () => {
+    const w = setup([]);
+    const waiting = w.watch.wait(w.id, { thread: null, on: ["failed"] }, 30 * MIN);
+    later(w, MIN);
+    w.coordinators.add(w.id, { thread_id: "msg_new", how: "started", from_message_id: null }, new Date(w.state.now));
+    w.state.shapes.set("msg_new", crash(w.state.now + 1000));
+    later(w, 5000);
+    w.watch.check();
+    expect(await settled(waiting)).toMatchObject({ event: "failed", thread: "msg_new" });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    w.watch.check();
+    expect(w.notes).toHaveLength(0);
+  });
+
+  test("an agent whose CLI is gone is told as failed", () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "idle", run: { state: "missing", since: T0 + MIN } });
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[0]).toContain('Failed: "Thread msg_fern"');
+  });
+
+  test("a worker that writes its report and goes idle is told once within the 5-minute pace; its answer to a tell is told again", () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "idle", agentAt: T0 + MIN });
+    later(w, 90_000);
+    expect(w.watch.check()).toBe(0); // it may still close its steps or go on
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[0]).toContain("msg_fern");
+    for (let i = 0; i < 4; i++) {
+      later(w, 10 * MIN);
+      expect(w.watch.check()).toBe(0);
+    }
+    // Told something, at work on it (nothing is off: no wake), then it answers.
+    shape(w, "msg_fern", { agent: "working", tells: [{ id: "msg_tell", at: w.state.now }] });
+    later(w, 20 * MIN);
+    expect(w.watch.check()).toBe(0);
+    shape(w, "msg_fern", { agent: "idle", agentAt: w.state.now });
+    later(w, 3 * MIN);
+    expect(w.watch.check()).toBe(1);
+  });
+
+  test("a finished worker told something more: its new finish is told again, once", () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "idle", steps: { done: 5, total: 5 }, agentAt: T0 + MIN });
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(1);
+    later(w, 10 * MIN);
+    shape(w, "msg_fern", { tells: [{ id: "msg_tell", at: w.state.now }] });
+    expect(w.watch.check()).toBe(0); // the tell alone is the coordinator's own doing
+    later(w, 2 * MIN);
+    shape(w, "msg_fern", { agentAt: w.state.now });
+    later(w, 4 * MIN);
+    expect(w.watch.check()).toBe(1);
+    for (let i = 0; i < 3; i++) {
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(0);
+    }
+  });
+
+  test("a worker at work with nothing new for 30 minutes is told once; one waiting on a permission prompt is not", () => {
+    const w = setup(["msg_fern", "msg_quill"]);
+    shape(w, "msg_fern", { silent: true });
+    shape(w, "msg_quill", { agent: "idle", questions: [{ id: "msg_p", prompt: "Allow Bash?", at: T0 + MIN, permission: true }] });
+    later(w, 25 * MIN);
+    expect(w.watch.check()).toBe(0);
+    later(w, 6 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes[0]).toContain("1 changed since");
+    for (let i = 0; i < 6; i++) {
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(0);
+    }
+    // It writes again: at work as it should be, so no wake.
+    shape(w, "msg_fern", { agentAt: w.state.now });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+  });
+
+  test("what looks off goes 5 minutes after the last wake; a step done or a PR still waits its 15", () => {
+    const w = setup();
+    shape(w, "msg_fern", crash(T0 + MIN));
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+    shape(w, "msg_quill", { steps: { done: 1, total: 4 }, agentAt: w.state.now });
+    later(w, COORDINATOR_CHECK_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+    shape(w, "msg_quill", { agent: "idle" });
+    expect(w.watch.check()).toBe(1);
+  });
+
+  test("after an update of the Inbox, reports written before it wake nothing; one written after it does", () => {
+    const w = setup();
+    // The record as the build before this one left it.
+    const c = w.coordinators.get(w.id)!;
+    w.watch.close();
+    w.coordinators.setWatched(w.id, { ...c.watched, reports_from: undefined });
+    shape(w, "msg_fern", { agent: "idle", agentAt: T0 + MIN });
+    later(w, H / 4);
+    const watch = w.make();
+    expect(watch.check()).toBe(0);
+    shape(w, "msg_quill", { agent: "idle", agentAt: w.state.now + MIN });
+    later(w, 5 * MIN);
+    expect(watch.check()).toBe(1);
+  });
+
+  test("an ended coordinator is woken by a report and by a worker gone silent, as by a crash; a minute after its last wake unless it keeps ending", () => {
+    for (const off of [{ agent: "idle", agentAt: T0 + MIN }, { agent: "working", agentAt: T0, silent: true }] as const) {
+      const w = setup();
+      w.state.chatLive = false;
+      w.state.chatRun = { state: "stopped", since: T0 };
+      shape(w, "msg_fern", off);
+      later(w, 31 * MIN);
+      expect(w.watch.check()).toBe(1);
+      expect(w.notes[0]).toContain("msg_fern");
+      expect(w.notes[0]).not.toContain("msg_quill");
+    }
+    const w = setup();
+    shape(w, "msg_fern", crash(T0 + MIN));
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1); // a note while it ran
+    w.state.chatLive = false;
+    w.state.chatRun = { state: "stopped", since: w.state.now };
+    shape(w, "msg_quill", crash(w.state.now));
+    later(w, COORDINATOR_SELF_GAP_MS);
+    expect(w.watch.check()).toBe(1);
   });
 });

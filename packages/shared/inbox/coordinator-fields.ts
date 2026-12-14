@@ -30,9 +30,6 @@ export const COORDINATOR_CAPS = {
   /** Activity lines kept (the oldest fall off), and characters in one. */
   activity: 100,
   activity_text: 200,
-  /** `max_open`'s range. */
-  max_open_min: 1,
-  max_open_max: 12,
   /** `looks_after`: project ids, and characters in one. */
   looks_after: 50,
   project: 200,
@@ -47,7 +44,6 @@ export const COORDINATOR_CAPS = {
 
 export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.freeze({
   starts_with: null,
-  max_open: 4,
   looks_after: "all",
 }) as InboxCoordinatorSettings;
 
@@ -166,13 +162,6 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
     else if (typeof agent === "string" && agent.length <= COORDINATOR_CAPS.agent && AGENT_RE.test(agent)) patch.starts_with = agent;
     else return { field: "starts_with", message: "starts_with: an agent's id, or null." };
   }
-  if ("max_open" in raw) {
-    const n = raw.max_open;
-    if (typeof n !== "number" || !Number.isInteger(n) || n < COORDINATOR_CAPS.max_open_min || n > COORDINATOR_CAPS.max_open_max) {
-      return { field: "max_open", message: `max_open: a whole number from ${COORDINATOR_CAPS.max_open_min} to ${COORDINATOR_CAPS.max_open_max}.` };
-    }
-    patch.max_open = n;
-  }
   if ("looks_after" in raw) {
     const scope = raw.looks_after;
     if (scope === "all") patch.looks_after = "all";
@@ -192,8 +181,11 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
 export const isFieldRefusal = (value: unknown): value is CoordinatorFieldRefusal =>
   !!value && typeof value === "object" && typeof (value as CoordinatorFieldRefusal).field === "string" && typeof (value as CoordinatorFieldRefusal).message === "string";
 
-/** Settings an earlier build kept and this one has not: dropped when read, never kept as a newer build's field. */
-const RETIRED_SETTINGS: ReadonlySet<string> = new Set(["before_start"]);
+/**
+ * Settings an earlier build kept and this one has not: dropped when read, never kept as a newer build's field.
+ * `max_open`: the owner, 2026-12-14: "There should never be an open thread cap".
+ */
+const RETIRED_SETTINGS: ReadonlySet<string> = new Set(["before_start", "max_open"]);
 
 /**
  * Settings read from the file, leniently: each field that is wrong reads as its default; a field this build does not
