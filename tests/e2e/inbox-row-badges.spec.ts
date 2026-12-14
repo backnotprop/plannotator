@@ -722,7 +722,9 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
   const deploy = scratchProject(world.src, 'deploy-app');
   const claude = world.agents[0]!;
   const action = [':::action', 'Approve the production deploy on Vercel', 'The build passed every check.', '', 'Stopped: the release cannot go out until it is approved', ':::'].join('\n');
-  const one = await claude.send({ project_path: deploy, subject: 'Approve the production deploy for the preview channel before the release freeze', body: action });
+  // A standalone subject can wrap. Keep the named action threads below for the line 3 checks beside a thread.
+  const plain = await claude.send({ project_path: deploy, subject: 'Prepare the preview channel for the production deploy before the release freeze', body: 'The release build passed.' });
+  const one = await claude.send({ project_path: deploy, subject: 'Approve the deploy', thread: 'prod-deploy', body: action });
   const both = await claude.send({ project_path: deploy, subject: 'Deploy and a name', thread: 'release-name', body: [action, '', ':::question', 'Call it 4.2 or 5.0?', '', '- [ ] 4.2', '- [ ] 5.0', ':::'].join('\n') });
   // A draft and replies waiting on a busy agent (14 minutes, and 1,500: stuck overnight, review D1), put on rows the
   // server sent: each needs a live session or the window's own reply box to arise for real
@@ -781,7 +783,8 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
         await expect(row).toHaveAccessibleName(name);
       }
       if (viewport === 1136) {
-        const subject = page.locator(`.ib-row[data-thread-id="${one.thread_id}"] .ib-title`);
+        const subject = page.locator(`.ib-row[data-thread-id="${plain.thread_id}"] .ib-title`);
+        await expect(subject).toBeVisible();
         const fit = await subject.evaluate((el) => {
           const row = el.closest('.ib-row')!.getBoundingClientRect();
           const title = el.getBoundingClientRect();
