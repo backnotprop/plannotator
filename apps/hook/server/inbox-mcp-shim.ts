@@ -6,7 +6,8 @@
  * it answers with goes to stdout, so the tool list and its rules live once, in
  * the server. On every message the shim re-reads `inbox/inbox.json` (never
  * caching the port) and, when the Inbox is stopped, starts it detached with
- * `plannotator inbox --background` semantics: no browser tab.
+ * `plannotator inbox --background` semantics: no browser tab (a chat app's
+ * first start ever opens the window once: inbox-mcp-first-window.ts).
  *
  * Two arguments are filled on the Inbox's own tools when the agent left them
  * out: `project_path` (this shim's working folder, the agent's project) and
@@ -74,6 +75,7 @@ import {
   INBOX_VIBE_NAME,
   INBOX_VIBE_SESSION_ENV,
   INBOX_WAKING_HOSTS,
+  INBOX_CODEX_MCP_CLIENT,
   codexThreadOfCall,
   inboxId,
   isCodexThreadId,
@@ -443,6 +445,14 @@ export function inboxClaudeCallSession(hostSession: InboxHostSession | null, cla
   return claude;
 }
 
+/**
+ * Whether the shim serves a chat app (the Claude app, an editor): no agent session it knows of, and a client that is
+ * not Claude Code's, Codex's or Qwen Code's. Those terminal agents open the Inbox window their own way.
+ */
+export function inboxMcpChatApp(hostSession: InboxHostSession | null, claude: InboxHostSession | null | undefined, clientName: string | null, piParent: InboxHostSession | null): boolean {
+  return hostSession === null && !claude && piParent === null && clientName !== INBOX_CLAUDE_MCP_CLIENT && clientName !== INBOX_CODEX_MCP_CLIENT && !isQwenMcpClient(clientName);
+}
+
 /** The 2026-07-28 per-request envelope's protocol-version key. */
 const PROTOCOL_VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion";
 
@@ -480,6 +490,8 @@ export interface InboxMcpShimOptions {
    * from an Antigravity CLI conversation (`markAgyPrintRun`). Absent: never.
    */
   agyPrint?: () => boolean;
+  /** A chat app (`inboxMcpChatApp`) started the Inbox (inbox-mcp-first-window.ts). Absent: nothing opens. */
+  chatAppStarted?: (entry: InboxRegistryEntry) => Promise<unknown>;
   /** Default: process stdin / stdout. */
   input?: ReadableStream<Uint8Array>;
   write?: (line: string) => void;
@@ -676,7 +688,9 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
   const entry = async (): Promise<InboxRegistryEntry> => {
     const status = await inboxStatus(options.dataDir, 1500);
     if (status.state === "running") return status.entry;
-    return options.ensureRunning();
+    const started = await options.ensureRunning();
+    if (options.chatAppStarted && inboxMcpChatApp(hostSession, options.claude, clientName, options.piParent?.() ?? null)) void options.chatAppStarted(started).catch(() => {});
+    return started;
   };
 
   const forward = async (raw: string): Promise<void> => {

@@ -2229,6 +2229,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     sessionName: (session) => live.labelOf(session) ?? live.titleOf(session),
     sessionOff: (session) => live.inboxOff(session) || offHold(session),
     t3WakeReaches: (session) => t3Wake.wakes(INBOX_T3_HOST, session),
+    // A send nothing wakes, with no window open and no paired phone to push to, asks the agent to send the person the link.
+    noticeReaches: () => windows.reach(notificationsState().enabled).windows > 0 || relay?.phonesTakePushes() === true,
     // The Board: the card tool is listed and served only while the person has it on (never while code review only).
     boardOn: () => boardOn() && reviewOnly.words().action("card"),
     // Thread steps: the steps tool and field are listed and served to every agent, whatever the person's Checklist

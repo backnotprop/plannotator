@@ -874,11 +874,12 @@ export function createInboxRelay(context: InboxRelayContext) {
    * older notification and its lock-screen answers. A snoozed thread pushes
    * nothing.
    */
+  const pushPhones = () => (mailbox && phonesOn ? devices.list().filter((device) => device.carriage && device.platform !== AGENT_PLATFORM && devices.secret(device.id) !== null) : []);
   const pushFor = async (messageId: string): Promise<void> => {
     const message = store.message(messageId);
     if (!mailbox || !message || !phonesOn) return;
     // The phones that take pushes, first: with none, nothing more is read.
-    const phones = devices.list().filter((device) => device.carriage && device.platform !== AGENT_PLATFORM && devices.secret(device.id) !== null);
+    const phones = pushPhones();
     if (phones.length === 0) return;
     // A kind push 2 added goes only to a phone whose app registered its topic through relay 1.1 (a phone in use before keeps its pushes as they were).
     const takes = (deviceId: string, kind: InboxPushKind | undefined) => !kind || !INBOX_PUSH_KINDS_FOR_NEW_APPS.has(kind) || topics.has(deviceId);
@@ -973,6 +974,8 @@ export function createInboxRelay(context: InboxRelayContext) {
   };
 
   return {
+    /** Whether a paired phone takes this Inbox's pushes now (the phones `pushFor` sends to). */
+    phonesTakePushes: () => pushPhones().length > 0,
     /** A phone just paired: the mailbox (made now when there is none), its registration, the socket. Null when the relay cannot be reached. */
     async paired(device: InboxDevice, accountToken: string | null = null): Promise<{ url: string; mailbox_id: string } | { refused: InboxPairRefusal } | null> {
       const by = Date.now() + PAIRING_PASS_MS;
