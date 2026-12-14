@@ -545,7 +545,7 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
 /**
  * A row on a phone, read like a mail app's, in the three-line row's order
  * (approval "inbox-list-row-v2", 2026-10-30): the agents' tiles and the
- * project and the time on line 1; the title on line 2, never cut; the grey
+ * project and the time on line 1; the title on line 2; the grey
  * preview with the guided review book, then the pin, the badge and the count
  * at the right end of line 3. A pin with nothing else for line 3 stays at the
  * right end of line 1, before the time.
@@ -631,7 +631,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
             {tagName}
             {!timeBelow && time}
           </span>
-          {/* Line 2: the title, never cut (in its pill, one line cut with "…"); compact rows have it on line 1. */}
+          {/* A single line for the title, on line 1 in compact rows. */}
           {!compact && <RowTitle row={row} className="ib-m2" pill={pill} />}
         </>
       )}

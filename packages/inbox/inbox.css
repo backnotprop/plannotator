@@ -1275,7 +1275,7 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-nrow.ib-u:not(.ib-sent) .ib-l1 .ib-p { color: var(--foreground); font-weight: 550; }
 .ib-nrow .ib-l3 .ib-c, .ib-lend .ib-c, .ib-nrow .ib-l1 .ib-t { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .ib-nrow .ib-l1 .ib-t { flex: none; margin-left: auto; line-height: 17px; }
-/* Line 2: the title, never cut: a long one wraps, a word longer than the line breaks. Read, it is at the row's text
+/* Line 2: beside a thread the title can wrap, even inside a long word. Read, it is at the row's text
    size and weight, darker than the preview. Unread (approval "inbox-row-unread-bigger", 2026-10-30), it is bigger
    and main's weight, 15px 600, and drops back once read; a name that fit one line may wrap while unread. A Sent
    row keeps the read look (`.ib-u` never reaches Sent or Quiet today: inboxRowUnread). */
@@ -3981,10 +3981,10 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-m1 .ib-from { flex: 1 1 auto; min-width: 0; }
   .ib-m1 .ib-p { font-size: var(--ib-fs-13, 13px); font-weight: 500; line-height: 17px; }
   .ib-m1 .ib-t { flex: none; margin-left: auto; font-size: var(--ib-fs-13, 13px); line-height: 17px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  /* Line 2: the title, never cut, at the row's text size and weight. Line 3: the preview, cut first, then the guided
+  /* Line 2: a single line for the title, with an ellipsis when cut. Line 3: the preview, cut first, then the guided
      review book, and the pin, the badge and the count at the right end, never cut; a row with none of these has no
      line 3. */
-  .ib-m2 { display: block; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.35; letter-spacing: 0; font-weight: 400; color: var(--foreground); overflow-wrap: anywhere; }
+  .ib-m2 { display: block; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.35; letter-spacing: 0; font-weight: 400; color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ib-m3 { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; min-height: 22px; }
   .ib-m3:empty { display: none; }
   .ib-m3 > .ib-pv { flex: 0 1 auto; min-width: 0; margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--ib-fs-14, 14px); line-height: 1.35; color: var(--muted-foreground); }

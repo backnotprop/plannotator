@@ -26,7 +26,7 @@
  *    line's edge. A long project stays on one line
  *    and ends in "…", after its tiles, never dropped.
  *  - An iPhone (WebKit): the marks only, no card, the same three lines. On a 320
- *    or 360 px phone the preview is still cut first, the title is whole, and a
+ *    or 360 px phone the preview gives way first, the title stays on one line and a
  *    long project is cut on its one line, after its tiles.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
@@ -409,6 +409,7 @@ function topLines(row: Element) {
     timeEnd: Math.abs(line.getBoundingClientRect().right - time.getBoundingClientRect().right),
     title: title.textContent,
     titleCut: title.scrollWidth > title.clientWidth + 0.5,
+    titleOverflow: getComputedStyle(title).textOverflow,
     titleInside: t.right <= rr.right + 0.5,
     titleLines: Math.round(t.height / parseFloat(getComputedStyle(title).lineHeight)),
   };
@@ -573,7 +574,9 @@ test('an iPhone (WebKit): the marks only, no card; three lines, the agents\' til
         expect(r.top.from, `row ${r.id}`).toEqual(['ib-p', 'ib-atiles']);
         expect(r.top.marksBefore && r.top.marksInside, `row ${r.id}: the tiles come before the project, inside the row`).toBe(true);
         expect(r.top.projectLines, `row ${r.id}: the project wrapped`).toBe(1);
-        expect(r.top.titleCut || !r.top.titleInside, `row ${r.id}: the title is cut`).toBe(false);
+        expect(r.top.titleInside, `row ${r.id}: the title stays inside the row`).toBe(true);
+        expect(r.top.titleLines, `row ${r.id}: one title line`).toBe(1);
+        if (r.top.titleCut) expect(r.top.titleOverflow).toBe('ellipsis');
         expectLineThree(r.l3, r.id);
       }
       // A row with no preview: its count at the right end of the title's line, level with it, never alone on a line
@@ -678,7 +681,7 @@ test('an iPhone in other row looks: a row with no preview keeps its marks beside
   }
 });
 
-test('a small phone (320, 360): the preview gives way first; ?N stays whole; the title is never cut; a long project is cut on one line after its tiles, never dropped', async () => {
+test('a small phone (320, 360): the preview gives way first; ?N stays whole; the title uses one line; a long project is cut on one line after its tiles, never dropped', async () => {
   const own = await webkit.launch({ args: [] });
   try {
     for (const width of [320, 360]) {
@@ -696,7 +699,7 @@ test('a small phone (320, 360): the preview gives way first; ?N stays whole; the
       // The preview is what gives way; it keeps a readable width, never a sliver.
       expect(l3.preview!.width, `at ${width}`).toBeGreaterThanOrEqual(40);
       // The long project (44 characters, no space) stays on one line inside the row, cut with "…", after both
-      // tiles; the long name wraps on line 2, whole.
+      // tiles. The long name ends with an ellipsis on line 2.
       const longRow = page.locator(`.ib-mrow[data-thread-id="${world.long}"]`);
       await longRow.scrollIntoViewIfNeeded();
       await page.waitForTimeout(300);
@@ -706,9 +709,11 @@ test('a small phone (320, 360): the preview gives way first; ?N stays whole; the
       expect(top.marksDrawn, `at ${width}`).toBe(2);
       expect(top.marksBefore && top.marksInside, `at ${width}: the tiles come before the project, inside the row`).toBe(true);
       expect(top.timeWhole && top.timeEnd <= 0.5, `at ${width}: the time ends line 1 whole`).toBe(true);
-      expect(top.titleCut, `at ${width}`).toBe(false);
+      expect(top.titleCut, `at ${width}`).toBe(true);
+      expect(top.titleOverflow).toBe('ellipsis');
+      await expect(longRow).toHaveAccessibleName(/ledger-migration-dry-run-before-the-q3-close-and-audit/);
       expect(top.titleInside, `at ${width}`).toBe(true);
-      expect(top.titleLines, `at ${width}`).toBeGreaterThan(1);
+      expect(top.titleLines, `at ${width}`).toBe(1);
       expect(await longRow.evaluate((r) => r.scrollWidth <= r.clientWidth + 0.5), `at ${width}: the row spills`).toBe(true);
       await page.screenshot({ path: join(proofDir, `phone-${width}.png`) });
       await context.close();
