@@ -47,7 +47,7 @@ import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbo
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { acpRememberCall } from "./inbox-launch-acp-call";
 import type { LaunchEnv } from "./inbox-launch-env";
-import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchHostDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
@@ -686,25 +686,29 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
 
     /**
      * The wake's text as a turn: at once, or once the running turn ends (a restart under way is waited for too). A
-     * Stop, Delete, hand-off or exit meanwhile answers `hold`, as the engine does for a stopped session: the item
+     * Stop, Delete or exit meanwhile answers `hold`, as the engine does for a stopped session: the item
      * waits in the Inbox for the session's next start, never recorded as delivered. `how.now` (Send now): into the
      * turn that runs, or `hold` when nothing can go into it now (the hand-off that waits for its end takes the item).
+     * What Open in Terminal kept from going in answers `handoff`, so the engine starts no second agent for it.
      */
-    async deliver(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean }): Promise<LaunchDelivery> {
+    async deliver(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean }): Promise<LaunchHostDelivery> {
       const ref = launch.session_ref;
       if (!ref) return { failed: "the session has not started" };
       const under = spawning.get(ref);
       if (under) await under.done;
+      if (under?.cancel === "handoff") return "handoff";
       const p = running(ref);
       if (!p?.ready) return { failed: `${name} is not running` };
+      const kept = () => (p.ending === "handoff" ? "handoff" : "hold");
       if (how?.now) {
-        if (signal.aborted || !steerable(p)) return "hold";
+        if (signal.aborted || !steerable(p)) return kept();
         const given = typeof text === "string" ? { text, item: item ?? null } : text();
         if (!given) return "hold";
         const refusal = await prompt(p, given.text, given.item, p.turn, signal);
-        return refusal === null ? "delivered" : { failed: `${name} took no message during its turn: ${refusal}` };
+        if (refusal === null) return "delivered";
+        return p.ending === "handoff" ? "handoff" : { failed: `${name} took no message during its turn: ${refusal}` };
       }
-      return (await nextTurn(p, text, item ?? null, signal)) ? "delivered" : "hold";
+      return (await nextTurn(p, text, item ?? null, signal)) ? "delivered" : kept();
     },
 
     /** The turn is cancelled (while one runs) and the process ends; a restart under way is cancelled and waited for. */
