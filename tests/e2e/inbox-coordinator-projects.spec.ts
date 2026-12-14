@@ -146,7 +146,7 @@ test('ticked projects and an added folder reach the agent, and the setup page ch
     const chat = page.locator(`section.ib-pane[data-thread-id="${run}"]`);
     await expect(chat.locator('[data-run="stopped"]')).toBeVisible();
     const box = chat.getByRole('textbox', { name: /^(Reply|Message)/ });
-    if (!(await box.isVisible())) await chat.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+    if (!(await box.isVisible())) await chat.locator('[data-reply-button]').click();
     await box.fill('Please go on.');
     await chat.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => fake.calls().filter((call) => call.argv[0] === 'respawn').length, { timeout: 30_000 }).toBe(1);
