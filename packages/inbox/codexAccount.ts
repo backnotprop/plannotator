@@ -5,6 +5,11 @@
  */
 import type { InboxCodexAccount, InboxCodexLimit, InboxOpenCodeLimit, InboxOpenCodeUsage } from '@plannotator/core/inbox-types';
 import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
+import { get } from './api';
+import { inboxUrl } from './inboxUrl';
+
+/** Settings → Agents' OpenCode usage line: read from OpenCode on this computer (`GET /api/inbox/opencode/usage`), never polled. */
+export const readOpenCodeUsage = () => get<{ usage: InboxOpenCodeUsage }>(inboxUrl('/opencode/usage'));
 
 /** At this much used, the line says when the limit resets (the Accounts page's amber point). */
 export const CODEX_LIMIT_NEAR = 90;

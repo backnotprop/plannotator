@@ -94,7 +94,6 @@ import type {
   InboxMachineAccountsRead,
   InboxAgentsModel,
   InboxCodexAccount,
-  InboxOpenCodeUsage,
   InboxAnnotationRecord,
   InboxCardColumn,
   InboxCardHistoryEntry,
@@ -1644,7 +1643,6 @@ export const inboxApi = {
   /** `ahead`: the composer picked "Start Claude Code": read the login shell now (switch never set), so the Send need not wait. */
   /** Settings → Agents' Codex account line: read from Codex on this computer (the plan and its limits), never polled. */
   codexAccount: () => get<{ account: InboxCodexAccount }>(inboxUrl('/codex/account')),
-  openCodeUsage: () => get<{ usage: InboxOpenCodeUsage }>(inboxUrl('/opencode/usage')),
   launchSettingsRead: (ahead = false) => get<{ launch: InboxLaunchSettings }>(inboxUrl(ahead ? '/launch/settings?ahead=1' : '/launch/settings')),
   launchSettings: (fullPermissions: boolean) => post<{ launch: InboxLaunchSettings }>(inboxUrl('/launch/settings'), { full_permissions: fullPermissions }),
   /** Settings → Agents' "Start agents from New message": writes config.json `inboxLaunch.enabled`; New message follows at once. */

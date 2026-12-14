@@ -22,7 +22,7 @@ import { T3AgentGroup } from './T3AgentGroup';
 import { CommandLine, CopyCommand, Fold, OpenCodeQuiet, OpenCodeWords, openCodeCommand, ReloadCopy, ReloadLead, type ReloadSpec } from './RestartNote';
 import type { InboxReloadRuntime } from '@plannotator/core/inbox-types';
 import { clockTime, dateTime, dayWords, formatCount } from '../format';
-import { codexAccountLine, openCodeUsageLine } from '../codexAccount';
+import { codexAccountLine, openCodeUsageLine, readOpenCodeUsage } from '../codexAccount';
 import { hostLabel } from '../compose/model';
 import { launchStartIn } from '../data/actions/launchStartIn';
 import { INBOX_REX_SERVER_AWAY_SETTINGS, INBOX_REX_SHARED_AGAIN, INBOX_T3_NOT_HERE_SETTINGS } from '@plannotator/core/inbox-run-line';
@@ -440,8 +440,7 @@ function OpenCodeUsageRow() {
   const [usage, setUsage] = useState<InboxOpenCodeUsage | null>(null);
   useEffect(() => {
     let live = true;
-    inboxApi
-      .openCodeUsage()
+    readOpenCodeUsage()
       .then((read) => live && setUsage(read.usage))
       .catch(() => {});
     return () => {
