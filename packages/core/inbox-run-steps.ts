@@ -3,7 +3,7 @@
  * agent is on, the one it just finished, a detail under it, and how many steps the turn has taken. Each launch host
  * turns its own events into these steps (packages/server/inbox-run-steps.ts keeps them); nothing here is stored on disk.
  *
- * A step moves only when the agent does something, so a still line is itself the news that it has gone quiet.
+ * A step moves only when the agent does something; a turn gone silent says so on its line (inbox-run-line.ts).
  */
 
 /** One step of a turn. */
@@ -34,19 +34,6 @@ export interface InboxRunSteps {
   heard_at: number;
   /** The turn ended (ms): the window shows "worked for … · N steps". */
   ended_at?: number;
-}
-
-/** No sign of the agent for this long, and no tool of its running: the reel says it has gone quiet. */
-export const INBOX_RUN_QUIET_MS = 2 * 60_000;
-
-/**
- * Whether the turn has gone quiet at `now`: nothing heard for INBOX_RUN_QUIET_MS while it was not inside a tool
- * (a long command or test run is busy, not quiet; its own clock counts up instead).
- */
-export function inboxRunQuiet(turn: InboxRunSteps, now: number): boolean {
-  if (turn.ended_at !== undefined || now - turn.heard_at < INBOX_RUN_QUIET_MS) return false;
-  const newest = turn.steps[turn.steps.length - 1];
-  return !newest || newest.end !== undefined || newest.label === "Thinking" || newest.label === "Writing";
 }
 
 /** How many steps the store keeps per launch (the window's open list). */

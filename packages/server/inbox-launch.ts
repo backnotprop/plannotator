@@ -83,6 +83,7 @@ import {
 import { createFolderReader, outsideHome } from "./inbox-folder-reader";
 import { createDriveList } from "./inbox-drives";
 import { checkGitRemote, cloneTarget, defaultCloneFolder, originKeyOf, readLastCloneFolder, runGitClone, tildeOf, writeLastCloneFolder, type CloneRun } from "./inbox-launch-clone";
+import { COORDINATOR_CAPS } from "@plannotator/shared/inbox/coordinator-fields";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
 import { inboxLaunchNotReadyWords } from "@plannotator/core/inbox-launch-ready";
 import { LaunchChoiceError, launchChoicesReadable, parseLaunchChoice, type InboxLaunchChoice } from "@plannotator/core/inbox-launch-choice";
@@ -93,7 +94,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_HOST, inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -176,11 +177,35 @@ export type InboxLaunchTarget = (
 ) & {
   trust?: InboxLaunchTrust;
   choice?: InboxLaunchChoice;
+  /** New coordinator's other ticked projects: the session may open files there too (`InboxLaunchRecord.also_folders`). */
+  also?: InboxLaunchAlso[];
   /** New message's "Starts in" for this message only (inbox-launch-start-in.ts); absent: Settings → Agents' "Start new agents in". */
   start_in?: Exclude<InboxStartIn, `own:${string}`>;
   /** With a runtime `start_in`: the place in it for this message only (inbox-launch-places.ts); absent: its default place. */
   place?: InboxStartPlace;
 };
+
+/** One more project a start may open files in: this Inbox's project, or a folder that becomes one ("Add a folder…"). */
+export type InboxLaunchAlso = { project_id: string } | { folder: string };
+/** As many as a coordinator may look after. */
+export const LAUNCH_ALSO_MAX = COORDINATOR_CAPS.looks_after;
+/** The agents whose host hands `also_folders` to the session. */
+const LAUNCH_ALSO_AGENTS: ReadonlySet<string> = new Set(["claude-code", "codex", INBOX_ANTIGRAVITY_HOST]);
+
+function alsoOfTarget(value: Record<string, unknown>): { also?: InboxLaunchAlso[] } {
+  if (value.also === undefined) return {};
+  const refuse = () => new InboxError("validation_error", `to.launch.also: up to ${LAUNCH_ALSO_MAX} of { project_id } or { folder }.`, { field: "to.launch.also" });
+  if (!Array.isArray(value.also) || value.also.length > LAUNCH_ALSO_MAX) throw refuse();
+  const also = value.also.map((entry: unknown): InboxLaunchAlso => {
+    const one = entry as { project_id?: unknown; folder?: unknown } | null;
+    if (one && typeof one === "object") {
+      if (typeof one.project_id === "string" && one.folder === undefined) return { project_id: one.project_id };
+      if (typeof one.folder === "string" && one.project_id === undefined) return { folder: one.folder };
+    }
+    throw refuse();
+  });
+  return also.length > 0 ? { also } : {};
+}
 
 function choiceOfTarget(value: Record<string, unknown>): { choice?: InboxLaunchChoice } {
   try {
@@ -353,7 +378,8 @@ export function createInboxLaunch(options: {
   onChange: () => void;
   /**
    * A thread's agent begins starting, by any path: a first start, Try again, Trust folder, a clone, a reply's (or a
-   * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes).
+   * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes, and
+   * the ACP agents' wakes look again, since what waits for a start is not retried by itself).
    */
   onStart?: (threadId: string) => void;
   /** The argv that runs this Plannotator (the permission hook's command): the Inbox's own `selfCommand`. */
@@ -953,11 +979,18 @@ export function createInboxLaunch(options: {
     if (launch && (stopOnRecord(launch) || launch.held_reply)) store.settleLaunch(rootId, { stopped: null });
   };
 
+  /** A busy session's last output and open call from the host's `output` (Claude Code's transcript), when its `live` can't tell them; none found: still can't tell. */
+  const withOutput = (host: LaunchHost, launch: InboxLaunchRecord, session: string, state: LaunchLive | null): LaunchLive | null => {
+    if (state?.busy !== true || state.lastOutputAt !== undefined || !host.output) return state;
+    const out = host.output(launch, session);
+    return out === null ? state : { ...state, lastOutputAt: out.at, callOpen: out.callOpen };
+  };
+
   /** The host's live state of a launched root's session, with Stop counted at once. */
   const liveOf = (host: LaunchHost, root: InboxMessage, memo: Memo) => {
     const session = root.to?.session;
     if (!session || session.startsWith("launch:")) return null;
-    const state = host.live(session);
+    const state = withOutput(host, root.launch!, session, host.live(session));
     if (state && memo.quietPolls !== null) {
       if (state.polls <= memo.quietPolls) return null;
       // It polled since: started again (a respawn, or by hand in a terminal).
@@ -2675,6 +2708,33 @@ ${result.text}`);
     return null;
   };
 
+  /**
+   * The folders of `to.launch.also`, checked as the folder a start runs in is: there, not on a drive that doesn't
+   * answer, never home or above it. No trust is asked: only their files are opened, nothing of theirs runs or loads.
+   */
+  const alsoFolders = async (also: readonly InboxLaunchAlso[]): Promise<{ folder: string; project: boolean }[]> => {
+    const found: { folder: string; project: boolean }[] = [];
+    for (const one of also) {
+      const project = "project_id" in one ? store.project(one.project_id) : null;
+      if ("project_id" in one && !project) throw new InboxError("project_not_found", `No project ${one.project_id}.`);
+      const typed = project ? project.root : (one as { folder: string }).folder;
+      const read = await resolveFolderAnywhere(typed);
+      if (!read.ok) throw new InboxError("folder_unavailable", `${read.slow} isn't responding. Nothing was sent.`, { field: "to.launch.also" });
+      const at = read.value;
+      // A project is one already, wherever it is (a hidden folder too): only whether it is still there.
+      if (project) {
+        if (!isFolder(project.root)) throw new InboxError("folder_missing", `${options.displayFolder(project.root)} isn't there any more. Untick it. Nothing was sent.`, { field: "to.launch.also" });
+        found.push({ folder: project.root, project: true });
+        continue;
+      }
+      if (!at.ok) throw new InboxError("validation_error", folderRefusalMessage(at.refused), { field: "to.launch.also" });
+      if (at.state !== "folder" || !at.real) throw new InboxError("folder_missing", `${at.shown} isn't there. Pick another folder. Nothing was sent.`, { field: "to.launch.also" });
+      if (!at.start) throw new InboxError("validation_error", noStartMessage(isHomeItself(options.homeDir, at.real) ? "~" : at.shown), { field: "to.launch.also" });
+      found.push({ folder: at.real, project: false });
+    }
+    return found;
+  };
+
   /** A press that needs an offer, on a folder that has none now: nothing is saved. */
   const trustOfferOf = (host: LaunchHost, target: { folder: string; scratch: boolean }): LaunchTrustOffer => {
     const offer = host.trustOffer?.(target);
@@ -2905,7 +2965,7 @@ ${result.text}`);
       if (!enabled()) return null;
       const value = (to as { launch: unknown }).launch as Record<string, unknown> | null;
       const host = value && typeof value === "object" && typeof value.agent === "string" ? offeredHost(value.agent) : null;
-      if (host && value!.scratch === true && value!.project_id === undefined) return { agent: host.agent, scratch: true, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
+      if (host && value!.scratch === true && value!.project_id === undefined) return { agent: host.agent, scratch: true, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...alsoOfTarget(value!), ...startOfTarget(value!) };
       // "Another folder on <machine>…": a folder under home that is not a project yet (`~/…`).
       // `create: true` (Create a folder): its last folder may not be there yet; the Send makes it.
       if (host && typeof value!.folder === "string" && value!.project_id === undefined && value!.scratch === undefined) {
@@ -2916,15 +2976,15 @@ ${result.text}`);
           if (!repo || repo.kind !== "repo" || (clone.branch !== undefined && (typeof clone.branch !== "string" || clone.branch.startsWith("-") || !/^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/.test(clone.branch)))) {
             throw new InboxError("validation_error", "to.launch.clone: { url: an https or ssh git URL, branch? }.", { field: "to.launch.clone" });
           }
-          return { agent: host.agent, folder: value!.folder, clone: { url: clone.url as string, ...(typeof clone.branch === "string" ? { branch: clone.branch } : {}) }, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
+          return { agent: host.agent, folder: value!.folder, clone: { url: clone.url as string, ...(typeof clone.branch === "string" ? { branch: clone.branch } : {}) }, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...alsoOfTarget(value!), ...startOfTarget(value!) };
         }
-        return { agent: host.agent, folder: value!.folder, ...(value!.create === true ? { create: true as const } : {}), ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
+        return { agent: host.agent, folder: value!.folder, ...(value!.create === true ? { create: true as const } : {}), ...trustOfTarget(value!), ...choiceOfTarget(value!), ...alsoOfTarget(value!), ...startOfTarget(value!) };
       }
       if (!host || typeof value!.project_id !== "string") {
         const agent = offeredHosts().map((h) => `"${h.agent}"`).join(" | ");
         throw new InboxError("validation_error", `to.launch: { agent: ${agent}, project_id }, { agent: ${agent}, folder } or { agent: ${agent}, scratch: true }.`, { field: "to.launch" });
       }
-      return { agent: host.agent, project_id: value!.project_id, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...startOfTarget(value!) };
+      return { agent: host.agent, project_id: value!.project_id, ...trustOfTarget(value!), ...choiceOfTarget(value!), ...alsoOfTarget(value!), ...startOfTarget(value!) };
     },
 
     /**
@@ -3014,6 +3074,8 @@ ${result.text}`);
       if (chosen && !isFolder(chosen.root)) {
         throw new InboxError("folder_missing", `${options.displayFolder(chosen.root)} isn't there any more. Pick another project. Nothing was sent.`, { field: "to.launch" });
       }
+      // New coordinator's other ticked projects: each there now, read as the one it starts in is; one gone refuses the Send.
+      const also = await alsoFolders(target.also ?? []);
       // The pick, asked of its runtime now (never a list the window showed earlier): refused if it's gone.
       if (target.place && placed) await startPlaces.check(target.place, { key: placed.id, folder: placed.root, name: placed.name });
       // In the folder it will start in, with that folder's own settings (a project can turn Claude Code's plugin on or
@@ -3091,6 +3153,8 @@ ${result.text}`);
       let project: InboxProject;
       try {
         project = chosen ?? (await input.resolveProject(folder));
+        // "Add a folder…": each becomes a project as the folder it starts in does, so the coordinator can look after it.
+        for (const one of also) if (!one.project) await input.resolveProject(one.folder);
       } catch (error) {
         if (made) rmSync(folder, { recursive: true, force: true });
         if (createdFolder?.made) removeMadeFolder(createdFolder.real, createdFolder.inode);
@@ -3102,6 +3166,7 @@ ${result.text}`);
         agent: host.agent,
         session_ref: null,
         folder,
+        ...(target.also ? { also_folders: [...new Set(also.map((one) => one.folder))].filter((one) => one !== folder) } : {}),
         scratch: !!made,
         ...(made ? { scratch_inode: made.inode } : {}),
         // Create a folder: the Send made it (the failed line says it stays; a thread never written removes it again).
@@ -3158,6 +3223,60 @@ ${result.text}`);
         }
       }
       return { project, to: { host: host.agent, session: `launch:${id}` }, launch, trust };
+    },
+
+    /** "Add a folder…" on a coordinator's setup page: the folder's real path, refused as a Send's `also` is; `create` makes it first, as a Send does. */
+    async folderToOpen(folder: string, create = false): Promise<string> {
+      try {
+        if (create) {
+          const checked = checkNewHomeFolder(options.homeDir, folder, places);
+          if (!checked.ok) throw new InboxError(checked.code, checked.message);
+          return checked.real ?? makeHomeFolder(checked.parent, checked.name).real;
+        }
+        return (await alsoFolders([{ folder }]))[0]!.folder;
+      } catch (error) {
+        if (!(error instanceof InboxError)) throw error;
+        throw new InboxError(error.code, error.message.replace(/ Nothing was sent\.$/, ""), { field: "add_folder" });
+      }
+    },
+
+    /**
+     * The folders a thread's own launch opens (`threadLaunch`: after a switch, its agent's now; its own folder first),
+     * the sessions that are its agent, and whether that agent is given the others (`also`: it has some on record):
+     * Claude Code, Codex and Antigravity, not one T3 Code or Orca runs. Null with no launch (a session the person started).
+     */
+    openFolders(threadId: string): { folders: string[]; also: boolean; sessions: string[]; given: boolean } | null {
+      const message = threadLaunch(threadId);
+      const launch = message?.launch;
+      if (!message || !launch || launch.deleted_at) return null;
+      const sessions = [message.to?.session, launch.session, inboxHandoffOwner(message)?.session].filter((one): one is string => !!one);
+      return { also: !!launch.also_folders, sessions, folders: [launch.folder, ...(launch.also_folders ?? [])], given: LAUNCH_ALSO_AGENTS.has(launch.agent) && !inboxLaunchInT3(launch) && !inboxLaunchInOrca(launch) };
+    },
+
+    /** The folders the thread's last launch with others beside its own had, whoever is its agent now: what was picked of each project. */
+    lastFolders(threadId: string): string[] {
+      const launch = launchesOf(threadId).filter((m) => m.launch!.also_folders).at(-1)?.launch;
+      return launch ? [launch.folder, ...launch.also_folders!] : [];
+    },
+
+    /**
+     * A coordinator's projects changed: the folders its chat's agent opens besides its own, from its next start on, and
+     * those of an agent a switch is still starting. True when its agent's changed.
+     */
+    setAlsoFolders(threadId: string, folders: readonly string[]): boolean {
+      const set = (message: InboxMessage | null | undefined): boolean => {
+        const launch = message?.launch;
+        if (!message || !launch || launch.deleted_at) return false;
+        const also = [...new Set(folders)].filter((folder) => folder !== launch.folder);
+        // None before and none now: an ordinary launch stays as it is.
+        if (JSON.stringify(also) === JSON.stringify(launch.also_folders ?? [])) return false;
+        store.settleLaunch(message.id, { also_folders: also });
+        return true;
+      };
+      const own = threadLaunch(threadId);
+      const starting = store.coordinatorSwitchWaiting(threadId);
+      if (starting && starting.id !== own?.id) set(starting);
+      return set(own);
     },
 
     /**
@@ -3378,8 +3497,10 @@ ${result.text}`);
       if (result === "handoff") {
         const memo = memoOf(launch);
         if (memo.openReply) memo.heldReply = memo.openReply;
-        // Tried again later: a held one waits then too, as its session is not running.
-        result = { failed: "opened in Terminal" };
+        // An ACP agent's waits for the next start (`onStart` has its wake look again): a retry's wait would keep the
+        // person's next reply behind it. Codex's is tried again later: a held one waits then too. So is one Send now
+        // was putting into the turn, so that its mark goes.
+        result = agent === "codex" || how?.now ? { failed: "opened in Terminal" } : "hold";
       }
       options.onChange();
       return result;
@@ -3657,7 +3778,7 @@ ${result.text}`);
         roots()
           .map((root) => {
             const line = runOfRoot(root);
-            return `${root.launch!.id}:${line ? `${line.state}${line.again ? "+" : ""}${line.since ?? ""}` : "-"}`;
+            return `${root.launch!.id}:${line ? `${line.state}${line.again ? "+" : ""}${line.since ?? ""}${line.silent ? "~" : ""}` : "-"}`;
           })
           .join(","),
       );

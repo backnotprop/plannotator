@@ -6,9 +6,10 @@
  *
  *  1. Working: the step before, the step now and its detail; the line counts the steps; pressing the lines opens every
  *     step, the failed command marked.
- *  2. Gone quiet: past two minutes with no sign of Pi (the window's clock moved on), the detail says so and the
- *     spinner stops.
- *  3. Finished: Pi answers; under its answer, "Pi worked for … · 6 steps", which opens the same list.
+ *  2. Finished: Pi answers; under its answer, "Pi worked for … · 6 steps", which opens the same list.
+ *
+ * A turn gone silent ("no output for N min") is the Inbox's rule after ten minutes of the server's own time, guarded in
+ * packages/core/inbox-run-line.test.ts and runLineSteps.test.tsx, not here.
  *
  * Pictures of each, on a desktop and a phone, go to PLANNOTATOR_E2E_SHOTS_DIR (default .local/proof/rolling-lines).
  * Temp HOME and PLANNOTATOR_DATA_DIR, PLANNOTATOR_INBOX_CONNECT=0, NO_BROWSER: the person's Inbox is never touched.
@@ -62,7 +63,6 @@ async function page(browser: Browser, phone: boolean): Promise<Page> {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'light' } : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, colorScheme: 'light' });
   contexts.push(context);
   const p = await context.newPage();
-  await p.clock.install();
   return p;
 }
 
@@ -124,7 +124,7 @@ test.afterAll(async () => {
   }
 });
 
-test('working, gone quiet and finished: Pi’s own steps under its run line, on a desktop and a phone', async ({ browser }) => {
+test('working and finished: Pi’s own steps under its run line, on a desktop and a phone', async ({ browser }) => {
   fake.configure({ steps: STEPS, hold: true, answer: 'Ticks now merge by project id' });
   const desk = await page(browser, false);
   await desk.goto(url);
@@ -171,17 +171,7 @@ test('working, gone quiet and finished: Pi’s own steps under its run line, on 
   await shot(desk, 'desktop-3-every-step');
   await desk.locator('[data-run-steps-close]').click();
 
-  // 2. Gone quiet: three minutes on with nothing from Pi.
-  for (const p of [desk, phone]) await p.clock.fastForward('03:00');
-  for (const p of [desk, phone]) {
-    await expect(p.locator('.ib-run[data-quiet]')).toBeVisible({ timeout: 5_000 });
-    await expect(p.locator('.ib-rs-row.ib-rs-dt')).toHaveText(/^No activity for 3 min$/);
-    await expect(p.locator('.ib-run-spin')).toHaveCSS('animation-name', 'none');
-  }
-  await shot(desk, 'desktop-4-quiet');
-  await shot(phone, 'phone-2-quiet');
-
-  // 3. Finished: Pi answers; the lines leave the run line and the turn's sum stays under its answer.
+  // 2. Finished: Pi answers; the lines leave the run line and the turn's sum stays under its answer.
   fake.configure({ steps: STEPS, hold: false, answer: 'Ticks now merge by project id' });
   for (const p of [desk, phone]) {
     const sum = p.locator('[data-run-steps-done] button');
@@ -190,6 +180,6 @@ test('working, gone quiet and finished: Pi’s own steps under its run line, on 
   }
   await desk.locator('[data-run-steps-done] button').click();
   await expect(desk.locator('[data-run-steps-done] [data-run-steps-list] li')).toHaveCount(6);
-  await shot(desk, 'desktop-5-finished');
-  await shot(phone, 'phone-3-finished');
+  await shot(desk, 'desktop-4-finished');
+  await shot(phone, 'phone-2-finished');
 });

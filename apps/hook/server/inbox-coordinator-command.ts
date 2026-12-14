@@ -26,7 +26,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "pass", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "pass", "projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -80,6 +80,8 @@ const TAKES: Record<Verb, string[]> = {
   unflag: [],
   point: [],
   pass: [],
+  projects: [],
+  instructions: [],
   start: ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body"],
   agents: [],
   send: ["--name", "--body"],
@@ -145,8 +147,10 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), name };
       return body === "-" ? done(call, "body") : done({ ...call, body });
     }
+    case "projects":
+    case "instructions":
     case "agents":
-      return rest.length ? { ok: false, error: "coordinator agents takes no words." } : done({});
+      return rest.length ? { ok: false, error: `coordinator ${verb} takes no words.` } : done({});
     case "send": {
       const error = one("a running agent's session (coordinator agents lists them)");
       if (error) return { ok: false, error };

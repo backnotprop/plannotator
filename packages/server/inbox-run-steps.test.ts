@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { INBOX_RUN_STEPS_KEPT, inboxRunQuiet, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
+import { INBOX_RUN_STEPS_KEPT, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import { createRunSteps, wordsDetail } from "./inbox-run-steps";
 
 function clock() {
@@ -10,24 +10,20 @@ function clock() {
 const labels = (s: InboxRunSteps | null) => s?.steps.map((step) => step.label) ?? [];
 
 describe("a launch's steps", () => {
-  test("every sign of the agent moves heard_at, and the turn goes quiet only outside a running tool", () => {
+  test("every sign of the agent moves heard_at (the window's clock reads the Inbox's time from it)", () => {
     const c = clock();
     const steps = createRunSteps({ now: c.now, frameMs: 0 });
     steps.turnStart("L");
     steps.words("L", "Thinking", "Hm");
     c.tick(3 * 60_000);
-    expect(inboxRunQuiet(steps.read("L")!, c.now())).toBe(true);
     steps.words("L", "Thinking", " then.");
     expect(steps.read("L")!.heard_at).toBe(c.now());
-    expect(inboxRunQuiet(steps.read("L")!, c.now())).toBe(false);
+    c.tick(1_000);
     steps.begin("L", { key: "t", label: "Ran bun test" });
+    expect(steps.read("L")!.heard_at).toBe(c.now());
     c.tick(10 * 60_000);
-    expect(inboxRunQuiet(steps.read("L")!, c.now())).toBe(false);
     steps.finish("L", "t");
-    c.tick(3 * 60_000);
-    expect(inboxRunQuiet(steps.read("L")!, c.now())).toBe(true);
-    steps.turnEnd("L");
-    expect(inboxRunQuiet(steps.read("L")!, c.now() + 60 * 60_000)).toBe(false);
+    expect(steps.read("L")!.heard_at).toBe(c.now());
   });
 
   test("a step ends when the next begins; the count keeps climbing past what is kept", () => {

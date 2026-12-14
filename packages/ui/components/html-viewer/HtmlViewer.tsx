@@ -406,7 +406,7 @@ export interface HtmlViewerProps {
   /** Opt-in host capability: how that button is drawn (AnnotationToolbar
    *  `sideButton`: an icon-only button with the host's glyph and tooltip).
    *  Absent → the two bubbles and the word "Side": unchanged. */
-  sideButton?: { icon?: ReactNode; label: string };
+  sideButton?: { icon?: ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void } };
   /** Opt-in host capability, forwarded to BOTH comment composers this viewer
    *  mounts (the pinpoint/selection composer and the global one): the `@`
    *  mention source for the composer's picker. The picked ids ride onto the

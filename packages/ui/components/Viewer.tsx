@@ -164,7 +164,7 @@ export interface ViewerProps {
    * `sideButton`: an icon-only button with the host's glyph and tooltip).
    * Absent → the two bubbles and the word "Side": unchanged.
    */
-  sideButton?: { icon?: React.ReactNode; label: string };
+  sideButton?: { icon?: React.ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void } };
   /**
    * Whether the package's quick labels are offered on the selection toolbars
    * (default true). `false` hides the Zap picker and the Alt+digit label
