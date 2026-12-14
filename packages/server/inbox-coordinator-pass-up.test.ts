@@ -190,6 +190,30 @@ describe("pass-up", () => {
   });
 });
 
+describe("a closed question and a plan answered in words", () => {
+  test("Mark read's close reads closed, never answered by the person, and can be taken back", async () => {
+    const w = setup();
+    await w.call({ verb: "pass-up", item: w.qid("single") });
+    w.store.markRead(w.thread, true);
+    expect(w.q("single").state).toBe("closed");
+    const show = await w.call({ verb: "show", thread: w.thread });
+    expect(show.json.json.passed_up[0].state).toBe("closed");
+    expect(show.json.json.passed_up[0].answered_by).toBeUndefined();
+    expect((await w.call({ verb: "take-back", item: w.qid("single") })).json.json.taken_back).toEqual([w.qid("single")]);
+  });
+
+  test("a plan the person replied to in words no longer waits: answered by them, and pass-up and plan refuse it", async () => {
+    const w = setup();
+    await w.call({ verb: "pass-up", item: w.plan.id });
+    w.store.sendReply(w.plan.id, { idempotency_key: "person-words", words: "Hold off, the schema is changing.", questions: [] });
+    const show = await w.call({ verb: "show", thread: w.thread });
+    expect(show.json.json.passed_up[0]).toMatchObject({ state: "answered", answered_by: "person" });
+    expect(await w.call({ verb: "plan", message: w.plan.id, outcome: "start" })).toMatchObject({ status: 409, json: { code: "plan_settled" } });
+    expect(await w.call({ verb: "plan", message: w.plan.id, outcome: "send_back", comments: "Go." })).toMatchObject({ status: 409, json: { code: "plan_settled" } });
+    expect(await w.call({ verb: "pass-up", item: w.plan.id })).toMatchObject({ status: 409, json: { code: "plan_settled" } });
+  });
+});
+
 describe("take-back", () => {
   test("takes back what nobody answered; refuses one not passed up and one already answered", async () => {
     const w = setup();
@@ -210,6 +234,14 @@ describe("take-back", () => {
 });
 
 describe("answer", () => {
+  test("is not the person acting: a snooze they set on the worker's thread stays", async () => {
+    const w = setup();
+    const until = new Date(w.state.now + 3 * 3_600_000).toISOString();
+    w.store.setSnooze(w.thread, until);
+    expect((await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] })).status).toBe(200);
+    expect(w.store.snoozes().find((s) => s.thread_id === w.thread)?.until).toBe(until);
+  });
+
   test("closes the worker's question as the person's Send does, picked by the coordinator, and is delivered to the worker with the notice first", async () => {
     const w = setup();
     await w.call({ verb: "pass-up", item: w.qid("single") });
@@ -463,5 +495,18 @@ describe("plan", () => {
     expect(reply.body).toContain("Keep the retention sweep at 03:00.");
     expect(w.store.stepsOf(w.thread, "ses_w")).toBeNull();
     expect(await w.call({ verb: "plan", message: w.asked.id, outcome: "start" })).toMatchObject({ status: 404, json: { code: "plan_not_found" } });
+  });
+
+  test("no text cap: a long text answer and long send-back comments go whole", async () => {
+    const w = setup();
+    const long = (lead: string) => `${lead} ${"every refund line since January has to be checked against the processor's own export, ".repeat(100)}end.`;
+    const words = long("Round half even;");
+    const comments = long("Split the backfill;");
+    expect(words.length).toBeGreaterThan(8000);
+    expect((await w.call({ verb: "answer", question: w.qid("text"), words })).status).toBe(200);
+    expect(w.q("text").answer?.text).toBe(words);
+    const res = await w.call({ verb: "plan", message: w.plan.id, outcome: "send_back", comments });
+    expect(res.status).toBe(200);
+    expect(w.store.message(res.json.json.reply)!.body).toContain(comments);
   });
 });

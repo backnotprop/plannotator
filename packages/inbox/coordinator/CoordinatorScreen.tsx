@@ -82,7 +82,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     if (messageId && thread.messages.some((m) => m.id === messageId)) setAskMessage({ message: messageId, card });
     else if (card) requestAnimationFrame(() => bringPassedUp(thread.thread_id, card));
   };
-  const inPart = (part: 'open' | 'done') => passed.filter((p) => (part === 'open' ? p.state === 'waiting' : p.state === 'answered' || p.state === 'replaced')).map((p) => p.item);
+  const inPart = (part: 'open' | 'done') => passed.filter((p) => (part === 'open' ? p.state === 'waiting' : p.state === 'answered' || p.state === 'replaced' || p.state === 'closed')).map((p) => p.item);
   const questionsExtra = {
     open: inPart('open').length,
     done: inPart('done').length,

@@ -6535,8 +6535,10 @@ export class InboxStore {
     };
     // A hand-off still inside its Undo window in this thread goes first (approval "inbox-tag-handoff"):
     // a later reply never reaches the new owner before the hand-off does, and Undo can no longer
-    // send the thread back past a reply the new owner already has.
-    this.settleHandoffsIn(message.thread_id);
+    // send the thread back past a reply the new owner already has. A coordinator's answer is not the person acting:
+    // it leaves their hand-off's Undo window, their snooze and their Board tags as they are.
+    const byPerson = !input.coordinator_note;
+    if (byPerson) this.settleHandoffsIn(message.thread_id);
     try {
       for (const record of [...updated, ...actionsSent]) this.appendQuestion(record, at);
       for (const record of carried) this.appendAnnotation({ ...record, sent_reply_id: replyId, updated_at: at }, at);
@@ -6548,11 +6550,11 @@ export class InboxStore {
       for (const record of carried) this.restoreAnnotation(record);
       throw error;
     }
-    this.endSnooze(message.thread_id);
+    if (byPerson) this.endSnooze(message.thread_id);
     // Start: the plan's steps become the checklist of the agent the reply goes to (all todo; it marks them as it works).
     if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: planReply.agent, steps: planReply.checklist });
     // The person's words as typed: never the picks, the action items or the feedback the Send adds.
-    if (input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
+    if (byPerson && input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
     return { reply, questions: this.questionsOf(message.id), replayed: false };
   }
 

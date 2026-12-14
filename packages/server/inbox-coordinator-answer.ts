@@ -23,8 +23,8 @@ export const COORDINATOR_ANSWER_VERBS = ["pass-up", "take-back", "answer", "plan
 export type CoordinatorAnswerVerb = (typeof COORDINATOR_ANSWER_VERBS)[number];
 export const isCoordinatorAnswerVerb = (verb: string): verb is CoordinatorAnswerVerb => (COORDINATOR_ANSWER_VERBS as readonly string[]).includes(verb);
 
-/** As a tell's. */
-const WORDS_MAX = 8000;
+/** A plan the person replied to in words (`InboxPlanState.replied`), in `planNotOpen`. */
+const REPLIED = "they replied to it in words";
 
 /** DRAFT words: the owner approves them. Refusals shared with other verbs keep their own words. */
 export const COORDINATOR_ANSWER_WORDS = {
@@ -123,9 +123,9 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     } else {
       const plan = inboxPlanStates(thread.messages, isInboxNote).get(messageId);
       const open = questionsOf(message).filter((q) => q.state === "open" || q.state === "picked");
-      if (plan?.state === "open") items = [{ id: messageId, kind: "plan", prompt: parseInboxPlanBlock(message.body)?.summary ?? messageId }];
+      if (plan?.state === "open" && !plan.replied) items = [{ id: messageId, kind: "plan", prompt: parseInboxPlanBlock(message.body)?.summary ?? messageId }];
       else if (open.length) items = open.map((q) => ({ id: `${messageId}/${q.key}`, kind: "question" as const, prompt: q.prompt }));
-      else if (plan) throw new InboxError("plan_settled", W.planNotOpen(messageId, plan.state));
+      else if (plan) throw new InboxError("plan_settled", W.planNotOpen(messageId, plan.state === "open" ? REPLIED : plan.state));
       else if (questionsOf(message).length) throw new InboxError("question_not_open", W.noOpenQuestion(messageId));
       else throw new InboxError("plan_not_found", W.nothingThere(messageId));
     }
@@ -195,7 +195,8 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     if (q.state === "picked") throw new InboxError("question_picked", W.picked(id));
     if (q.state !== "open") throw new InboxError("question_not_open", W.questionNotOpen(id, q.state));
     const picks = (ask.pick ?? []).filter((p) => p.trim() !== "");
-    const words = ask.words === undefined ? null : cleanLines(ask.words, WORDS_MAX);
+    // Never cut: the owner asked for no limits on what the coordinator writes.
+    const words = ask.words === undefined ? null : cleanLines(ask.words, Number.POSITIVE_INFINITY);
     if ((picks.length > 0) === (words !== null)) throw bad("answer", W.pickOrWords);
     let chosen: Pick<QuestionAnswer, "selected" | "other" | "text">;
     if (q.kind === "text") {
@@ -231,7 +232,9 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     if (!state) throw new InboxError("plan_not_found", W.noPlan(messageId));
     if (state.state === "started" || state.state === "sent_back") throw new InboxError("plan_settled", INBOX_PLAN_REFUSALS.settled);
     if (state.state === "superseded") throw new InboxError("plan_superseded", INBOX_PLAN_REFUSALS.superseded);
-    const comments = ask.comments === undefined ? null : cleanLines(ask.comments, WORDS_MAX);
+    // The person answered it in words: as the plan card, it no longer waits on Start or Send back.
+    if (state.replied) throw new InboxError("plan_settled", W.planNotOpen(messageId, REPLIED));
+    const comments = ask.comments === undefined ? null : cleanLines(ask.comments, Number.POSITIVE_INFINITY);
     if (ask.outcome === "send_back" && !comments) throw bad("comments", W.needsComments);
     stoppedByPerson(entry.thread_id);
     if (!deps.reply) throw new InboxError("validation_error", "verb: plan is not taken by this Inbox.", { field: "verb" });

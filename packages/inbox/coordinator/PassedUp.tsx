@@ -58,9 +58,11 @@ function questionAt(q: InboxQuestion, thread: InboxThread): string | null {
   return sent?.created_at ?? q.picked_at ?? null;
 }
 
-function planReplyAt(thread: InboxThread, messageId: string): string | null {
+/** The Start or Send back, or with `inWords` the person's first reply after the plan. */
+function planReplyAt(thread: InboxThread, messageId: string, inWords: boolean): string | null {
   const at = thread.messages.findIndex((m) => m.id === messageId);
-  return thread.messages.slice(at + 1).find((m) => m.author.kind === 'person' && m.plan_result?.message_id === messageId)?.created_at ?? null;
+  const later = thread.messages.slice(at + 1).filter((m) => m.author.kind === 'person');
+  return (inWords ? later.find((m) => !isInboxNote(m)) : later.find((m) => m.plan_result?.message_id === messageId))?.created_at ?? null;
 }
 
 function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
@@ -104,15 +106,19 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed'>('idle');
   const sending = sendState === 'sending';
   const answers = useMemo(() => new Map(answer ? [[q.key, answer]] : []), [answer, q.key]);
+  // One key per picked answer, so pressing Send again after a lost response replays the Send that landed.
+  const key = useMemo(() => newUuid(), [answer]);
   const send = async () => {
     if (!answer || sending) return;
     setSendState('sending');
     try {
-      const result = await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision: q.revision, answer }], with_thread: true });
+      const result = await inboxApi.reply(message.id, { idempotency_key: key, words: '', questions: [{ key: q.key, revision: q.revision, answer }], with_thread: true });
       setSendState('idle');
       onSent(result.thread_read ?? null);
     } catch {
       setSendState('failed');
+      // The Send may have landed with only its response lost: read the thread again, and it folds if it did.
+      onSent(null);
     }
   };
   const agent = agentName(message.author);
@@ -190,8 +196,10 @@ function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean)
   if (now.state === 'gone' || !message || (item.kind === 'question' && !q)) return { kind: 'gone' };
   if (now.state === 'waiting') return { kind: 'waiting', thread, message, q };
   if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread) };
-  const answer = now.state === 'replaced' ? 'Replaced' : inboxPlanStates(thread.messages, isInboxNote).get(item.id)?.state === 'sent_back' ? 'Sent back' : 'Started';
-  return { kind: 'folded', message, answer, at: planReplyAt(thread, item.id) };
+  const plan = inboxPlanStates(thread.messages, isInboxNote).get(item.id);
+  const inWords = plan?.state === 'open' && plan.replied;
+  const answer = now.state === 'replaced' ? 'Replaced' : inWords ? 'Answered in a reply' : plan?.state === 'sent_back' ? 'Sent back' : 'Started';
+  return { kind: 'folded', message, answer, at: planReplyAt(thread, item.id, inWords) };
 }
 
 export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {

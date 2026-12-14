@@ -68,7 +68,7 @@ function lineOf(id: string, name: string): CoordinatorLine {
 }
 
 /** A real store with the worker's thread; the window's thread reads and replies answered from it, each reply noted. */
-async function world(body: string, subject: string, other: () => Response = () => new Response('{}', { status: 404 })) {
+async function world(body: string, subject: string, other: () => Response = () => new Response('{}', { status: 404 }), lose: ('before' | 'after')[] = []) {
   const dir = mkdtempSync(join(tmpdir(), 'plannotator-passed-up-'));
   dirs.push(dir);
   const store = InboxStore.open(dir);
@@ -83,7 +83,11 @@ async function world(body: string, subject: string, other: () => Response = () =
     if (reply && init?.method === 'POST') {
       const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
       replies.push({ messageId: reply[1]!, body: sent });
+      // A response lost before the store took the Send, or after.
+      const lost = lose.shift();
+      if (lost === 'before') return new Response('{}', { status: 502 });
       const result = store.sendReply(reply[1]!, sent as never);
+      if (lost === 'after') return new Response('{}', { status: 502 });
       return Response.json({ reply: result.reply, questions: [], replayed: false, thread_read: model() });
     }
     if (url.includes(`/api/inbox/threads/${threadId}`)) return Response.json(model());
@@ -176,6 +180,25 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
   expect(document.activeElement).toBe(fold);
   await act(async () => fold.click());
   expect(w.opened).toEqual([w.threadId]);
+});
+
+test.skipIf(!hasDom)('a lost Send response: a Send that failed says so and goes again with the same key; one that landed folds', async () => {
+  const w = await world(QUESTION, 'Ledger rounding bug', undefined, ['before', 'after']);
+  const [first] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
+  const id = `${w.asked.id}/${first!.key}`;
+  await w.render(w.coordinatorWith({ id, kind: 'question', why: null, prompt: first!.prompt, from_message_id: 'msg_say', at: iso(MIN) }));
+  const item = w.pane.querySelector<HTMLElement>(`[data-co-passed-up="${id}"]`)!;
+  await act(async () => item.querySelectorAll<HTMLInputElement>('input[data-question-control]')[1]!.click());
+  const send = () => item.querySelector<HTMLButtonElement>('[data-co-passed-up-send]');
+  await act(async () => send()!.click());
+  for (let i = 0; i < 20 && !item.textContent!.includes('Couldn’t send'); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  expect(item.textContent).toContain('Couldn’t send. Try again.');
+  await act(async () => send()!.click());
+  for (let i = 0; i < 40 && !w.pane.querySelector('[data-co-passed-up-fold]'); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
+  expect(w.pane.querySelector(`[data-co-passed-up-fold="${id}"] b.ib-co-pu-a`)?.textContent).toBe('Everything since January');
+  expect(w.pane.textContent).not.toContain('Couldn’t send');
+  expect(w.replies).toHaveLength(2);
+  expect(w.replies[1]!.body.idempotency_key).toBe(w.replies[0]!.body.idempotency_key);
 });
 
 test.skipIf(!hasDom)('answered elsewhere (in its thread): the card is drawn folded, with that answer, and sends nothing', async () => {
