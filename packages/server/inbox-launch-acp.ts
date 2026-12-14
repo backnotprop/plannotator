@@ -40,7 +40,7 @@ import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbo
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
 import { acpRememberCall } from "./inbox-launch-acp-call";
 import type { LaunchEnv } from "./inbox-launch-env";
-import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** How long a new process may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
@@ -334,15 +334,20 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       });
   };
 
-  /** Wait for the turn, then start it with `text`; false (and nothing sent) when the process ended, is ending, or `signal` aborted meanwhile. */
-  const nextTurn = async (p: AcpProcess, text: string, item: string | null, signal?: AbortSignal): Promise<boolean> => {
+  /** Wait for the turn, then start it with `text` (asked for only then, when it is a function); false (and nothing sent) when it has nothing left to say, or the process ended, is ending, or `signal` aborted meanwhile. */
+  const nextTurn = async (p: AcpProcess, text: string | LaunchTurnText, item: string | null, signal?: AbortSignal): Promise<boolean> => {
     if (!(await takeTurn(p, signal))) return false;
     if (p.exited || p.ending !== null || signal?.aborted) {
       // The turn held for this caller goes on, so neither Stop nor the next caller waits on a turn that never starts.
       handOn(p);
       return false;
     }
-    prompt(p, text, item);
+    const turn = typeof text === "string" ? { text, item } : text();
+    if (!turn) {
+      handOn(p);
+      return false;
+    }
+    prompt(p, turn.text, turn.item);
     return true;
   };
 
@@ -624,7 +629,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
      * Stop, Delete, hand-off or exit meanwhile answers `hold`, as the engine does for a stopped session: the item
      * waits in the Inbox for the session's next start, never recorded as delivered.
      */
-    async deliver(launch: InboxLaunchRecord, text: string, signal: AbortSignal, item?: string): Promise<LaunchDelivery> {
+    async deliver(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string): Promise<LaunchDelivery> {
       const ref = launch.session_ref;
       if (!ref) return { failed: "the session has not started" };
       const under = spawning.get(ref);

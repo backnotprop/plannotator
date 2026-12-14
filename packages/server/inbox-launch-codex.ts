@@ -45,7 +45,7 @@ import { codexFullParams, codexFullRefusedNote, codexInboxToolElicitation, codex
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -1073,7 +1073,7 @@ export function createCodexLaunchHost(
      * have gone, and is never sent again (`uncertain`). After a failed turn, an upgraded `codex` takes it: the thread
      * moves to a new app-server first (a model the old one was too old for failed every retry on 2026-12-14).
      */
-    async deliver(launch: InboxLaunchRecord, text: string, signal: AbortSignal, item?: string): Promise<LaunchHostDelivery> {
+    async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string): Promise<LaunchHostDelivery> {
       const thread = launch.session_ref;
       if (!thread) return { failed: "the thread has not started" };
       const under = spawning.get(thread);
@@ -1097,6 +1097,9 @@ export function createCodexLaunchHost(
       if (opened || (p ?? before)?.ending === "handoff") return "handoff";
       if (!p?.ready) return { failed: "Codex is not running" };
       if (signal.aborted) return { failed: "stopped" };
+      const turn = typeof given === "string" ? { text: given, item: itemId } : given();
+      if (!turn) return "hold";
+      const { text, item } = turn;
       const input = [{ type: "text", text, text_elements: [] }];
       // The turn's item, for its failure's Try again (a steered one: the turn's latest).
       // A turn whose `turn/completed` was read first (the same stdout chunk) is over: nothing is kept for it, and the

@@ -474,6 +474,8 @@ export function createInboxLiveSessions(options: {
    * `INBOX_WAKE_ONLY_LIVE_MS`. Called per entry on each list read: in memory, no file read.
    */
   wakeOnlyHeld?: (session: string) => boolean;
+  /** The items that wait for the running turn of a session the Inbox runs itself (Vibe, Antigravity, Muse), by id, since when; null when none does. */
+  turnWaitsOf?: (session: string) => Record<string, string> | null;
   /** A session on another linked computer, live there as that computer last said (inbox-far-tags.ts). */
   farLive?: (session: string) => boolean;
   /** A session on another linked computer, as its computer last said (inbox-far-tags.ts): Send now reaches it there. */
@@ -989,6 +991,11 @@ export function createInboxLiveSessions(options: {
     auto_send_after_ms: autoSendAfterMs,
     waits: {},
   });
+  /** Items that wait for a turn the Inbox itself runs: that session is busy, and nothing goes into its running turn. */
+  const turnWaits = (session: string): Partial<InboxRecipientConnection> => {
+    const waiting = options.turnWaitsOf?.(session) ?? null;
+    return waiting ? { busy: true, waits: Object.fromEntries(Object.entries(waiting).map(([id, since]) => [id, { since, auto_since: null, sending_since: null }])) } : {};
+  };
   /** `uncertain` on a connection: the items that may not have reached the session (absent when none). */
   const uncertainOf = (session: string): { uncertain?: string[]; handed?: string[] } => {
     const items = options.uncertainItemsOf?.(session) ?? [];
@@ -1346,7 +1353,7 @@ export function createInboxLiveSessions(options: {
     const stand = standInOf(asked);
     const polls = options.pollsItself?.(asked) ? { polls: true as const } : {};
     if (!stand) {
-      if (options.wakeOnlyStatus?.(asked) === "alive") return { ...wakeOnlyConnection(), ...uncertainOf(asked), ...wakeOnlyOff(asked), ...polls };
+      if (options.wakeOnlyStatus?.(asked) === "alive") return { ...wakeOnlyConnection(), ...turnWaits(asked), ...uncertainOf(asked), ...wakeOnlyOff(asked), ...polls };
       // An agy CLI conversation that has not handed over: its line says what links it (the rule reads only that).
       const link = options.linkCommandOf?.(asked) ?? null;
       if (link) return { ...wakeOnlyConnection(), link_command: link };

@@ -449,6 +449,19 @@ describe("Codex through the launch engine, against the fake codex", () => {
       await until("the reply delivered", () => (t.retryNow(), t.fake.turnTexts().some((text) => text.includes("Try it now."))));
     }, 20_000);
 
+    test("a reply written during the move goes in after the one that waited, each once", async () => {
+      const t = await failed({ state: { exitMs: 700 } });
+      t.clock.ahead = 120_000;
+      t.store.sendReply(t.root.id, { words: "Try it now.", idempotency_key: "first" });
+      await until("the move under way", () => t.fake.calls().some((call) => call.event === "closing"));
+      t.store.sendReply(t.root.id, { words: "And the tests.", idempotency_key: "second" });
+      const texts = () => t.fake.turnTexts().slice(1).join("\n");
+      await until("both delivered", () => (t.retryNow(), texts().includes("Try it now.") && texts().includes("And the tests.")));
+      await Bun.sleep(500);
+      expect([texts().split("Try it now.").length, texts().split("And the tests.").length]).toEqual([2, 2]);
+      expect(texts().indexOf("Try it now.")).toBeLessThan(texts().indexOf("And the tests."));
+    }, 20_000);
+
     test("Stop pressed while Terminal is slow to open, which then fails: it stays stopped, and what waited waits for the next reply", async () => {
       const t = await failed({ state: { exitMs: 700 } });
       const pressed = join(t.fake.bin, "osascript-ran");
