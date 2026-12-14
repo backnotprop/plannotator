@@ -22,6 +22,7 @@ import { inboxPlanShownWords } from '@plannotator/core/inbox-actions';
 import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
 import { DontAskCards } from '../components/DontAsk';
+import { RuleAdded } from '../components/RuleAdded';
 
 /**
  * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
@@ -97,7 +98,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
   const questions = message.questions ?? [];
   const at = (key: string) => questions.findIndex((q) => q.key === key);
   return (
-    <DontAskCards message={message} on={isAgent && !d.movedThread && !d.farMachine}>
+    <DontAskCards message={message} on={isAgent && !d.movedThread}>
       {message.review_anchor && !d.only && <ReviewAnchorLine anchor={message.review_anchor} resolved={!!message.review_resolved} />}
       <MessageBody
         message={message}
@@ -168,6 +169,8 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
       />
       {/* A super thread's event its agent brought to the person: one quiet line of why (super/BroughtLine.tsx). */}
       {message.super_event && !d.only && <BroughtLine event={message.super_event} />}
+      {/* A rule an agent saved from this message or its thread, with Undo (components/RuleAdded.tsx). */}
+      {message.rule_added && !d.only && <RuleAdded message={message} live={d.live} />}
     </DontAskCards>
   );
 }

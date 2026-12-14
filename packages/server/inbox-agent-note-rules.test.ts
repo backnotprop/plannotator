@@ -345,10 +345,10 @@ describe("rules change: the notes follow", () => {
   });
 
   test("a block a newer Plannotator wrote is never rewritten by this one", () => {
-    const newer = inboxNoteBlockWith(RULES).replace("start v10", "start v11");
+    const newer = inboxNoteBlockWith(RULES).replace("start v11", "start v12");
     write(CODEX_FILE(), `${newer}\n`);
     mkdirSync(join(dataDir, "inbox"), { recursive: true });
-    writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: true, version: 11, block_sha256: sha(newer), at: "2026-12-01T00:00:00.000Z" } } }));
+    writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: true, version: 12, block_sha256: sha(newer), at: "2026-12-01T00:00:00.000Z" } } }));
     expect(refreshInboxNotes(dataDir, e, { config: shared(OTHER) }).map((r) => r.result)).toEqual(["edited"]);
     expect(read(CODEX_FILE())).toBe(`${newer}\n`);
   });

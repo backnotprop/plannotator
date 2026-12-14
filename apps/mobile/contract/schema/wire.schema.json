@@ -5995,6 +5995,16 @@
             }
           ]
         },
+        "rule_added": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxRuleAdded"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "tags": {
           "type": "array",
           "items": {
@@ -7716,6 +7726,53 @@
         "prompt",
         "stopped",
         "holds_up"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxRuleAdded": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "was": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "by": {
+          "type": "string",
+          "const": "agent"
+        },
+        "at": {
+          "type": "string"
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "claude-code",
+              "opencode",
+              "pi",
+              "shared"
+            ],
+            "x-open": true
+          }
+        }
+      },
+      "required": [
+        "text",
+        "was",
+        "by",
+        "at",
+        "slots"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"

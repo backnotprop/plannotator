@@ -87,6 +87,7 @@ import {
   type InboxQuestion,
   type InboxQuestionRecord,
   type InboxDontAsk,
+  type InboxRuleAdded,
   type InboxReplyDraft,
   type InboxPin,
   type InboxPriorityBefore,
@@ -4450,6 +4451,24 @@ export class InboxStore {
     const written: InboxQuestionRecord = { ...record, dont_ask: next };
     this.appendQuestion(written, this.stamp());
     return this.questionWire(written);
+  }
+
+  /** A rule an agent saved, on the message it shows under (`InboxMessage.rule_added`); null after Undo. */
+  setRuleAdded(messageId: string, next: InboxRuleAdded | null): InboxMessage {
+    const message = this.messages.get(messageId);
+    if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
+    const written: InboxMessage = { ...message, rule_added: next };
+    this.appendMessage(written, this.stamp());
+    return written;
+  }
+
+  /** The newest message of the thread `session` last wrote in, or null when it wrote none. */
+  sessionThreadLatest(session: string): InboxMessage | null {
+    let thread: string | null = null;
+    for (const message of this.messages.values()) {
+      if (message.author.kind === "agent" && message.author.session === session) thread = message.thread_id;
+    }
+    return thread ? (this.threadMessages(thread).at(-1) ?? null) : null;
   }
 
   /** The questions whose "Don't ask again" the person's reply (or note) `replyId` told an agent about. */

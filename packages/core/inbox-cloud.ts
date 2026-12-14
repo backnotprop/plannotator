@@ -162,6 +162,8 @@ export interface InboxCloudWakeInput {
   thread: { id: string; subject: string; url: string };
   items: readonly InboxCloudWakeItem[];
   open: { questions: number; actions: number };
+  /** The person's rules, when they changed since this agent last heard them (server inbox-rules-told.ts): after the messages. */
+  rules?: string;
 }
 
 export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
@@ -200,6 +202,7 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
     lines.push("", item.body.trim() || "(no words)");
     if (item.files > 0) lines.push("", `(${item.files} file${item.files === 1 ? "" : "s"} attached in the Inbox; files are not sent with a wake.)`);
   });
+  if (input.rules) lines.push("", "---", "", input.rules);
   const text = lines.join("\n");
   if (text.length <= INBOX_CLOUD_TEXT_MAX) return text;
   const note = "\n\n(Cut here: the rest is in the Inbox thread.)";

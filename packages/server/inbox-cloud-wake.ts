@@ -55,6 +55,8 @@ export function createInboxCloudWake(options: {
   gapMs?: number;
   retryMs?: number;
   log?: (line: string) => void;
+  /** The "rules changed" paragraph for a cloud session on this item, or "" (inbox-rules-told.ts). */
+  rulesChanged?: (session: string, carrier: string) => string;
 }): InboxCloudWaker {
   const { store, agents } = options;
   const now = options.now ?? Date.now;
@@ -151,11 +153,13 @@ export function createInboxCloudWake(options: {
     lastWake.set(slot, at);
     for (const item of items) setWake(item, agent.session, { state: "sending", name: agent.name, preset: agent.preset, at: iso(at) });
     const context = store.wakeContext(items[items.length - 1]!, agent.session);
+    const rules = options.rulesChanged?.(agent.session, items[0]!.id) ?? "";
     const body = inboxCloudWakeBody(agent.preset, {
       name: agent.name,
       thread: { id: threadId, subject: thread.thread_name || thread.subject || "", url: options.threadUrl(threadId) },
       items: items.map(wakeItem),
       open: { questions: context.open_questions, actions: context.open_actions },
+      ...(rules ? { rules } : {}),
     });
     const sent = await postCloudWebhook(agent, body, { fetch: options.fetch, timeoutMs: options.timeoutMs });
     const done = now();

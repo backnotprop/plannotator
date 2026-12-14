@@ -46,6 +46,7 @@ import {
   INBOX_GOAL_ASSUMES_RULE,
   INBOX_OPTION_LINES_RULE,
   INBOX_PICTURES_RULE,
+  INBOX_PREFERENCES_RULE,
   INBOX_REMINDER_TEXT,
   INBOX_REMINDER_TEXT_NO_WAKE,
   INBOX_REPLY_TO_CHECK,
@@ -131,6 +132,7 @@ const SENTENCES = {
   "chat or Inbox": INBOX_CHANNEL_RULE,
   "subagent reports to its agent": INBOX_SUBAGENT_RULE,
   "reply_to check": INBOX_REPLY_TO_CHECK,
+  "save their preferences as rules": INBOX_PREFERENCES_RULE,
 } as const;
 
 type Sentence = keyof typeof SENTENCES;
@@ -162,6 +164,16 @@ const EXCEPTIONS: Record<Sentence, Record<string, string>> = {
     "MCP instructions: Codex, Gemini, Cursor, Grok, MCP clients": "MCP clients read it on the reply_to and read_thread descriptions (inbox-mcp.ts)",
     "plannotator skill": "the skill defers the reply_to rules to --help",
     ...Object.fromEntries(inboxCommands.map((s) => [s, "the briefing defers the reply_to rules to --help"])),
+  },
+  // The owner's sentence (2026-12-14) goes where a session starts (the reminder, the note, the skill), never into the
+  // tool's lead ("do not grow the main description"); the add_rule tool's own description says the rest.
+  "save their preferences as rules": {
+    "tool: Claude Code (mod copy, bundled list)": "not in the tool's lead: add_rule's description carries it",
+    "tool: Pi, OpenCode 2 (wake)": "not in the tool's lead: add_rule's description carries it",
+    "tool: OpenCode 1 (no wake)": "not in the tool's lead: add_rule's description carries it",
+    "MCP instructions: Codex, Gemini, Cursor, Grok, MCP clients": "the add_rule tool's description carries it",
+    "plannotator inbox --help": "the add_rule entry carries the tool's description",
+    ...Object.fromEntries(inboxCommands.map((s) => [s, "the briefing teaches sending; the reminder and the note carry it"])),
   },
 };
 

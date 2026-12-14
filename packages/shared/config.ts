@@ -508,6 +508,13 @@ export interface PlannotatorConfig {
    */
   inboxReactionsSynced?: boolean;
   /**
+   * How many times the person's rules for agents (`prompts.inbox` rules) were changed, as one count across linked
+   * machines: an Inbox takes a linked machine's rules when they are newer (server/inbox-rules-shared.ts).
+   */
+  inboxRulesRev?: number;
+  /** This Inbox has synced its rules with a linked machine before: until then a linked machine's are merged with these. */
+  inboxRulesSynced?: boolean;
+  /**
    * How the Inbox list's rows look: the names of the row options that are on
    * (core `INBOX_ROWS_OPTIONS`), every other one off. Unset: none written yet
    * (a window adopts its browser's old cookies once). Written by the Inbox's ⋮

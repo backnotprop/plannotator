@@ -1378,6 +1378,43 @@
       "relay": true
     },
     {
+      "name": "POST messages/:id/questions/:id/dont-ask",
+      "method": "POST",
+      "path": "messages/{message}/questions/{question}/dont-ask",
+      "params": [
+        "message",
+        "question"
+      ],
+      "call": "postMessageQuestionDontAsk",
+      "window": "/api/inbox/messages/{message}/questions/{question}/dont-ask",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST messages/:id/rule-added",
+      "method": "POST",
+      "path": "messages/{message}/rule-added",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageRuleAdded",
+      "window": "/api/inbox/messages/{message}/rule-added",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/handoff/undo",
       "method": "POST",
       "path": "messages/{message}/handoff/undo",

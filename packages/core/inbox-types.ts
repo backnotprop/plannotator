@@ -1188,6 +1188,8 @@ export interface InboxMessage {
    * Absent on every other message and on older records.
    */
   ack?: InboxAck | null;
+  /** A rule an agent saved from this message or its thread (InboxRuleAdded): the "Added to your rules · Undo" row. Null after Undo. */
+  rule_added?: InboxRuleAdded | null;
   /**
    * On a person's reply: the agent sessions they tagged with `@` (approval
    * "inbox-tag-agents", Lines variant), in the order typed, never the session
@@ -2318,6 +2320,20 @@ export interface InboxDontAsk {
   at: string;
   reply_id: string | null;
   rule: { text: string; by: "agent" | "person"; at: string; slots: ("shared" | InboxPromptHost)[] } | null;
+}
+
+/**
+ * A rule an agent saved with `add_rule` from the person's words or a pattern it noticed (no card's tick), on the
+ * message the save shows under: the person's message `reply_to` named, else the newest in the saving session's
+ * thread. The thread shows "Added to your rules · Undo" there. `text` is the line now in the rules, `was` the line it
+ * replaced (null: a new line), `slots` where it went, so Undo puts back exactly that.
+ */
+export interface InboxRuleAdded {
+  text: string;
+  was: string | null;
+  by: "agent";
+  at: string;
+  slots: ("shared" | InboxPromptHost)[];
 }
 
 /**
@@ -4429,11 +4445,16 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * Board sends each card's own `cards/:id` move, which its outbox holds while it sleeps (packages/inbox/board/bulkMove.ts).
  * `plan-decisions`: its reply route takes a plan card's switched key decisions (`plan.decisions`). A press carrying a
  * switch to a machine without it is refused here, nothing sent (server inbox-plan-decisions-far.ts).
+ * `rules`: the person's rules for agents are one list with it (its list's `rules`; server inbox-rules-shared.ts), and
+ * its door takes "Don't ask again" on its threads' cards and the Undo of a rule an agent saved there
+ * (`messages/:id/questions/:key/dont-ask`, `messages/:id/rule-added`). A machine without it shows neither on its threads.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "rules"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
+/** The mark of an Inbox that keeps the person's rules as one list and takes "Don't ask again" from a linked window (`rules` above). */
+export const INBOX_RULES_MARK: InboxLinkedMark = "rules";
 /** Whether a linked machine's list marks say it takes `mark` (none known: it does not). */
 export const inboxMarksHave = (marks: readonly string[] | null | undefined, mark: InboxLinkedMark): boolean => marks?.includes(mark) === true;
 

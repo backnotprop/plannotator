@@ -517,6 +517,9 @@ import { agentSearchDoorAnswer, agentThreadsDoorAnswer } from "./inbox-far-find"
 import { farRemoteOf } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
+import { createRulesShared, type SharedRules } from "./inbox-rules-shared";
+import { createRulesTold } from "./inbox-rules-told";
+import type { InboxPromptsChange } from "@plannotator/core/inbox-types";
 import { capabilitySetKeysIn, createCapabilitySet } from "./inbox-capability-set";
 import { createReviewOnly, reviewOnlyShares } from "./inbox-review-only";
 import { createAgentNotes } from "./inbox-review-only-notes";
@@ -4839,9 +4842,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // OpenCode 1 cannot bring a reply back as a turn: its default is the no-wake line.
   const promptWakes = () => ({ "claude-code": true, pi: true, opencode: inboxPluginStatus("opencode", agentEnvironment)?.generation !== "1" });
+  // The person's rules, one list on every linked machine (inbox-rules-shared.ts): every change here past every machine's revision.
+  const rulesShared = createRulesShared({ loadConfig, saveConfig, savePrompts: saveInboxPromptsChange, far: () => machines?.rulesCopies() ?? [], refreshNotes: () => agentNotes.refresh() });
+  const saveRulesChange = (change: InboxPromptsChange) => rulesShared.save(change);
+  // Running sessions hear a change of the rules once, on their next wake or Inbox tool result (inbox-rules-told.ts).
+  const rulesTold = createRulesTold(loadConfig);
   // "Don't ask again" (inbox-dont-ask.ts): the card's tick, the person's own rule and Undo; the agents' add_rule.
-  const dontAsk = createInboxDontAsk({ store, loadConfig, saveRules: saveInboxPromptsChange, refreshNotes: () => agentNotes.refresh(), wakes: promptWakes });
+  const dontAsk =createInboxDontAsk({ store, loadConfig, saveRules: saveRulesChange, refreshNotes: () => agentNotes.refresh(), wakes: promptWakes, known: rulesTold.know });
   mcpContext.dontAsk = dontAsk;
+  mcpContext.rulesTold = rulesTold;
 
   /**
    * What Settings and the connect snippets read. `withStore`: the
@@ -5389,6 +5398,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * that tags others is told who else it went to.
    */
   const replyCommand = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
+    const command = replyCommandWorded(reply, sendNow, session);
+    // The person's rules changed since this session last heard them (inbox-rules-told.ts): one paragraph after the words.
+    if (command.tidy || command.ack_of || command.handed_away || command.moved) return command;
+    const owner = store.recipientOf(reply);
+    const receiver = session ?? owner?.session ?? null;
+    if (!receiver) return command;
+    const host = reply.tags?.find((t) => t.session === receiver)?.host ?? (owner?.session === receiver ? owner.host : null);
+    const rules = rulesTold.paragraph(receiver, host, reply.id);
+    return rules ? { ...command, body: `${command.body}\n\n${rules}` } : command;
+  };
+  const replyCommandWorded = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
     // Swarm (inbox-swarm-wake.ts): a ghost thread's words are a notice; a swarm's first message carries its join line.
     // A thread with two or more agents: the person's first message to each one there names its ghost thread (inbox-swarm-wake.ts `ghostWakeOf`).
     const command = ghostWakeOf(store, reply, replyCommandOf(reply, sendNow, session), swarmOn(), session ?? store.recipientOf(reply)?.session ?? null);
@@ -5538,6 +5558,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const bridgePoll = async (req: Request): Promise<Response> => {
     const body = await readBody(req);
     const session = bridgeSession(body);
+    // Its first contact: it read the person's rules as they are now when it started (inbox-rules-told.ts).
+    rulesTold.seen(session, bridgeHost(body));
     noteUndeliverable(session, body[INBOX_UNDELIVERABLE_POLL_FIELD]);
     const requested = typeof body.waitMs === "number" && Number.isFinite(body.waitMs) ? body.waitMs : 0;
     const waitMs = Math.min(Math.max(requested, 0), INBOX_BRIDGE_POLL_MAX_MS);
@@ -6130,6 +6152,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     agents: cloudAgents,
     pin: (session, root, name, host, unlisted) => live.pinCloud(session, root, name, host, unlisted),
     threadUrl: (threadId) => threadPageUrl(threadId),
+    rulesChanged: (session, carrier) => rulesTold.paragraph(session, null, carrier, { cloud: true }),
     ...options.cloudWake,
   });
   // A start the last run left open ends its pairing now (its line says the Inbox restarted), as does one never begun.
@@ -8009,7 +8032,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // artifacts pinned here (mark `artifact-pins`): that machine's windows show them on this Inbox's threads, and the
         // saved reaction emoji (inbox-reactions-shared.ts), the capability switches with their flips (inbox-capability-set.ts),
         // and the computers this one is linked to (link-through).
-        const model = { ...(phone ? phoneList(rows) : rows), agents, session_labels: labels, session_titles: titles, ...(fromMachine ? { show_archived: showArchived.state(), artifact_pins: artifactPinsWire(store.artifactPins()), reactions: reactionsState(), capability_set: capabilitySet.wire(), link_through: machines.linkThroughWire() } : {}) };
+        const model = { ...(phone ? phoneList(rows) : rows), agents, session_labels: labels, session_titles: titles, ...(fromMachine ? { show_archived: showArchived.state(), rules: rulesShared.state(), artifact_pins: artifactPinsWire(store.artifactPins()), reactions: reactionsState(), capability_set: capabilitySet.wire(), link_through: machines.linkThroughWire() } : {}) };
         // `since` (the window, #2593): only the rows changed since the list it holds (inbox-list-delta.ts); the rest of
         // the model, the labels too, goes as it is now. Without it, as before.
         const since = url.searchParams.get("since");
@@ -9294,7 +9317,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const scheduledAnswer = await scheduledCap.answer(body);
         if (body.voice !== undefined) voice.save(body.voice);
         if (promptsChange) {
-          saveInboxPromptsChange(promptsChange);
+          saveRulesChange(promptsChange);
           // The person's rules ride in each agent's note: every note Plannotator wrote, untouched, is
           // rewritten with them now (an edited, read-only or busy one is left; Settings → Prompts says so),
           // in the notes' one queue (inbox-review-only-notes.ts), so it never races another writer.
@@ -10890,6 +10913,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           showArchived.adopt(value);
         } catch {
           // config.json could not be written: this machine keeps its own switch until the next read.
+        }
+      },
+      rulesSaid: (value: SharedRules) => {
+        try {
+          rulesShared.adopt(value);
+        } catch {
+          // config.json could not be written: this machine keeps its own rules until the next read.
         }
       },
       reactionsSaid: (value) => {
