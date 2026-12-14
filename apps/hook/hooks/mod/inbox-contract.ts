@@ -1701,6 +1701,11 @@ export interface InboxReplyCommand {
    */
   lead?: string
   /**
+   * One of the Inbox's own notes that is worded as a plain reply (Mark read's set-aside note, a late Undo's): not the
+   * person's words, so it never shares a turn with them. Absent on the person's own messages.
+   */
+  note?: boolean
+  /**
    * On a reply handed to a session the person tagged with `@` that does not
    * own the thread (approval "inbox-tag-agents"): the owning session's agent,
    * named from its host (`Claude Code`). The wake takes
@@ -2243,7 +2248,7 @@ export const INBOX_TOGETHER_MAX_CHARS = 100_000
 
 /** Plain words of the person's, which may share a turn. A notice, a 👍, a hand-off, a tag or a Re-ask is worded as a wake of its own. */
 function inboxPlainCommand(command: InboxReplyCommand): boolean {
-  return !command.tidy && !command.ack_of && !command.moved && !command.handoff && !command.handed_away && !command.tagged && !command.reask
+  return !command.tidy && !command.ack_of && !command.moved && !command.note && !command.handoff && !command.handed_away && !command.tagged && !command.reask
 }
 
 /**

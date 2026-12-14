@@ -2284,7 +2284,7 @@ export class InboxLink {
     const label = await this.labelNow()
     const title = this.options.title ? await Promise.resolve().then(this.options.title).catch(() => '') : null
     // The poll just before a delivery (waitMs 0) answers from what is known: no look over the transcripts there.
-    const continues = this.options.continues ? await this.options.continues({ cached: waitMs === 0 }).catch(() => [] as readonly string[]) : []
+    const continues = this.options.continues ? await this.options.continues({ cached: waitMs <= 1 }).catch(() => [] as readonly string[]) : []
     if (continues.length > 0) this.lastContinues = [...continues]
     const handedOver = this.handedOverOf(continues)
     const model = this.options.model ? await this.options.model().catch(() => null) : null
@@ -2616,7 +2616,8 @@ export class InboxLink {
       won.push(one)
     }
     if (won.length === 0) return won
-    const still = new Map((await this.pendingNow(0))?.map((one) => [one.id, one]) ?? [])
+    // Not `0`: that asks to take what is listed, which holds it from Take back, and nothing more is taken here.
+    const still = new Map((await this.pendingNow(1))?.map((one) => [one.id, one]) ?? [])
     const kept: InboxReplyCommand[] = []
     for (const one of won) {
       const now = still.get(one.id)

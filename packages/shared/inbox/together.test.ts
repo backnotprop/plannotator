@@ -13,7 +13,7 @@ describe("which waiting messages share a turn", () => {
   });
 
   test("a message that needs a wake of its own goes alone, and nothing after it overtakes it", () => {
-    for (const own of [{ ack_of: "msg_Q" }, { moved: true as const }, { handoff: { from: "Pi" } }, { handed_away: { to: "Pi" } }, { tagged: { owner: "Pi" } }, { reask: true }, { tidy: true }]) {
+    for (const own of [{ ack_of: "msg_Q" }, { moved: true as const }, { handoff: { from: "Pi" } }, { handed_away: { to: "Pi" } }, { tagged: { owner: "Pi" } }, { reask: true }, { tidy: true }, { note: true }]) {
       const waiting = [reply("A"), reply("B", own), reply("C")];
       expect(ids(inboxTogether(waiting, waiting[0]!))).toEqual(["msg_A"]);
       expect(ids(inboxTogether(waiting, waiting[1]!))).toEqual(["msg_B"]);

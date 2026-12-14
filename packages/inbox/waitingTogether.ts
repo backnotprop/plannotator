@@ -6,11 +6,17 @@
 import { isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { DeliveryLine, RecipientConnection } from './deliveryLine';
 
-/** The earlier messages of the thread that wait with `last`, oldest first. A note goes in on its own: nothing waits with it. */
+/**
+ * The earlier messages of the thread that wait with `last`, oldest first. One that goes in on its own (a note, a 👍, a
+ * Re-ask, a hand-off) waits with nothing, and what was written before it goes in before it, as another turn.
+ */
 export function waitingWith(messages: readonly InboxMessageWire[], last: InboxMessageWire, connection: RecipientConnection | null | undefined): InboxMessageWire[] {
   const waits = connection?.waits;
-  const plain = (message: InboxMessageWire) => message.author.kind === 'person' && !message.delivery && !message.taken_back_at && !message.ack_of && !isInboxNote(message) && !!waits?.[message.id];
-  return plain(last) ? messages.filter((message) => message.id !== last.id && plain(message)) : [];
+  const waiting = messages.filter((message) => message.author.kind === 'person' && !message.delivery && !message.taken_back_at && !!waits?.[message.id]);
+  const alone = (message: InboxMessageWire) => isInboxNote(message) || !!message.reask?.length || (!!message.handoff && !message.handoff.undone_at);
+  const at = waiting.findIndex((message) => message.id === last.id);
+  if (at < 0 || alone(last)) return [];
+  return waiting.slice(waiting.slice(0, at).findLastIndex(alone) + 1, at);
 }
 
 /** `line` speaking for `also` too: how many wait, since the oldest, and when they go in by themselves (the oldest's clock). */

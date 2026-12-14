@@ -949,6 +949,16 @@ export class InboxWake {
       }
       for (const one of group) await this.acknowledge(one.id);
     };
+    // Asking again took a moment: the session may have been switched, or the person's own turn may have started.
+    if (group.length > 1 && !steering && (await this.target.isBusy())) {
+      this.idleTicks = 0;
+      giveBack();
+      return;
+    }
+    if (this.disposed) {
+      giveBack();
+      return;
+    }
     if (steering) {
       try {
         await this.target.steer!(text, command);
@@ -1006,7 +1016,8 @@ export class InboxWake {
       won.push(one);
     }
     if (won.length === 0) return won;
-    const still = new Map((await this.pendingNow(0))?.map((one) => [one.id, one]) ?? []);
+    // Not `0`: that asks to take what is listed, which holds it from Take back, and nothing more is taken here.
+    const still = new Map((await this.pendingNow(1))?.map((one) => [one.id, one]) ?? []);
     const kept: InboxReplyCommand[] = [];
     for (const one of won) {
       const now = still.get(one.id);

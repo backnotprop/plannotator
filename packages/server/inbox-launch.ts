@@ -2688,6 +2688,15 @@ ${result.text}`);
     void run(store.settleLaunch(root.id, { error: null }), host, false);
   };
 
+  /** The person's messages that went in as one turn with `newest` (`delivery.together`) go to the session again, oldest first; one that went alone, alone. */
+  const sendTurnAgain = (newest: string, session: string): void => {
+    const count = store.message(newest)?.delivery?.together ?? 1;
+    const took = store
+      .threadMessageIds(store.message(newest)?.thread_id ?? newest)
+      .filter((id) => id === newest || (count > 1 && store.message(id)?.delivery?.session === session && store.message(id)?.delivery?.together === count));
+    for (const id of took.slice(0, took.indexOf(newest) + 1).slice(-count)) store.sendAgain(id, session);
+  };
+
   /**
    * Try again on a turn that ended in an error: the person's message that turn was for (`turnError.item`), or, from a
    * host that can't tell (Claude Code), their latest message the session took, goes to it again (`store.sendAgain`),
@@ -2697,7 +2706,7 @@ ${result.text}`);
   const sendAgain = (root: InboxMessage, memo: Memo): void => {
     const session = inboxLaunchedSession(root)!;
     const item = memo.turnError?.item;
-    if (personPending(session).length === 0 && item) store.sendAgain(item, session);
+    if (personPending(session).length === 0 && item) sendTurnAgain(item, session);
     else if (personPending(session).length === 0) {
       const last = store
         .threadMessageIds(root.thread_id)
@@ -2706,7 +2715,7 @@ ${result.text}`);
         .filter((m): m is InboxMessage => !!m && m.author.kind === "person" && !m.moved_note && !m.ship_note && m.delivery?.session === session)
         .at(-1);
       if (!last) throw new InboxError("validation_error", "That launch did not fail.");
-      store.sendAgain(last.id, session);
+      sendTurnAgain(last.id, session);
     }
     memo.turnErrorTried = memo.turnError?.key ?? null;
     memo.turnError = null;

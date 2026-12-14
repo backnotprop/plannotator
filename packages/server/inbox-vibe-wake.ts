@@ -160,7 +160,7 @@ export function createInboxVibeWake(options: {
         went.push(store.deliveryIdOf(item, session));
         taken.push(command);
       }
-      return taken.length > 0 ? { text: codexWakeTogetherText(taken), item: went[0]! } : null;
+      return taken.length > 0 ? { text: codexWakeTogetherText(taken), item: went.at(-1)! } : null;
     };
     const result = await options.deliver(session, compose, store.deliveryIdOf(first, session)).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
     if (result === "delivered") {
