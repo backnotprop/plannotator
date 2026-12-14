@@ -25,7 +25,7 @@ import { FootLine } from './FootLine';
 import { HeldLine, HeldScopeContext, useHeldWrite } from './heldWrite';
 import { annotationOf, attachmentFeedback, attachmentImageUrl, fileCommentCounts, inboxViewKind, isFileComment, OWN_MESSAGE_COMMENT_ROW, readableVersion } from '../attachments';
 import { withPictures } from '../commentPictureFiles';
-import { CommentPictures } from '../commentPictures';
+import { CommentPictures, questionUploading } from '../commentPictures';
 import { closedByArchive, fileQuestionRecords, type FileQuestions } from '../fileQuestions';
 import { ArchivedFoot } from '../parts/ArchivedFoot';
 import { ThreadMeta } from '../parts/ThreadMeta';
@@ -2920,7 +2920,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       if (options.stayFull) fileToThread();
       return;
     }
-    if (replyFiles.uploading) {
+    if (replyFiles.uploading || questionUploading(thread.thread_id)) {
       setError(UPLOADING_LINE);
       return;
     }

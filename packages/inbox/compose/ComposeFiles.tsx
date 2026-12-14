@@ -836,6 +836,8 @@ function iconFor(upload: Pick<InboxUpload, 'kind'> | null): IconName {
 
 /** The line under a tile's name: words, then its separator and size. A narrow tile cuts only the words. */
 function detailOf(file: ComposeFile): { words: string; size: string } {
+  // A file kept in a question's answer (questionFiles.tsx): its kind; the answer does not keep its size.
+  if (file.state === 'done' && !file.upload) return { words: inboxAttachmentKindLabel(file.preview ? 'image' : 'file', file.name), size: '' };
   const size = formatBytes(file.state === 'uploading' ? file.size : file.upload!.size);
   if (file.state === 'uploading') return file.reuse ? { words: 'Adding…', size: ` ${size}` } : { words: `Uploading… ${Math.round(file.progress * 100)}%`, size: ` of ${size}` };
   const upload = file.upload!;

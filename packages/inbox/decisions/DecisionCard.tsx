@@ -27,6 +27,7 @@ import type { FileRef } from '../fileRefs';
 import { answerWords } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
 import { DontAskCards } from '../components/DontAsk';
+import { QuestionPictures } from '../commentPictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
@@ -227,6 +228,7 @@ export function DecisionCard(props: DecisionCardProps) {
             {props.body ? (
               <div className="ib-dm-qcard" data-decision-question="">
                 <DontAskCards message={props.body.message} on>
+                <QuestionPictures thread={decision.thread.id}>
                 <MessageBody
                   message={props.body.message}
                   onlyQuestion={q.key}
@@ -247,6 +249,7 @@ export function DecisionCard(props: DecisionCardProps) {
                   onTryPrototype={author.kind === 'agent' ? props.onTryPrototype : undefined}
                   looksHost={looksHost}
                 />
+                </QuestionPictures>
                 </DontAskCards>
               </div>
             ) : props.readFailed ? (

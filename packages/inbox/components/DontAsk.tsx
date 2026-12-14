@@ -20,6 +20,7 @@ import { inboxDontAskAnswered, inboxDontAskDraft } from '@plannotator/core/inbox
 import { post } from '../api';
 import { inboxUrl, machineOf } from '../inboxUrl';
 import { Tip } from './Tip';
+import { QuestionMessageContext } from '../questionUploads';
 
 type Press = { on: boolean } | { rule: string } | { undo: true };
 
@@ -243,9 +244,13 @@ export const DontAskFooterEnd = createContext<((key: string) => ReactNode | null
  */
 export function DontAskCards({ message, on, children }: { message: InboxMessageWire; on: boolean; children: ReactNode }) {
   const { tools, footerEnd } = useDontAsk(message, on && machineOf(message.id) === null);
+  // Which message the cards are (a picture still uploading into one of them: questionUploads.ts).
+  const card = useMemo(() => ({ id: message.id, thread_id: message.thread_id }), [message.id, message.thread_id]);
   return (
     <QuestionFootProvider value={tools}>
-      <DontAskFooterEnd.Provider value={tools ? footerEnd : null}>{children}</DontAskFooterEnd.Provider>
+      <DontAskFooterEnd.Provider value={tools ? footerEnd : null}>
+        <QuestionMessageContext.Provider value={card}>{children}</QuestionMessageContext.Provider>
+      </DontAskFooterEnd.Provider>
     </QuestionFootProvider>
   );
 }
