@@ -11,7 +11,7 @@ import type { InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
-import { inboxUrl } from '../inboxUrl';
+import { inboxUrl, onLinkedMachines } from '../inboxUrl';
 import { coordinatorEvents } from './coordinatorEvents';
 // Type only: the clear rules load with the presence (PresenceLines.tsx hands them in), never with the window.
 import type { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
@@ -109,6 +109,10 @@ export function setCoordinatorSwitch(on: boolean): void {
 }
 
 coordinatorEvents.subscribe(() => {
+  if (switchOn && started) void readCoordinators();
+});
+// A linked computer linked, unlinked, asleep or back: its coordinators come or go with it.
+onLinkedMachines(() => {
   if (switchOn && started) void readCoordinators();
 });
 
