@@ -36,12 +36,11 @@ import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageO
 import { RecapContext } from './CoordinatorScreen';
 import { useCoordinatorLines } from './useCoordinatorLines';
 import css from './coordinator.css?inline';
-import spaceCss from '@plannotator/ui/space.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-co-styles')) {
   const style = document.createElement('style');
   style.id = 'ib-co-styles';
-  style.textContent = `${spaceCss}\n${css}`;
+  style.textContent = css;
   document.head.appendChild(style);
 }
 
