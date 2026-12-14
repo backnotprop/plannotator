@@ -167,6 +167,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await page.waitForTimeout(1500);
 
   const pane = chatPane;
+  // Its agent is listed once, under Coordinators, not again under Agents.
+  await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
   // Its own open question counts on its sidebar row, as a thread's does in the list.
   await expect(page.locator('[data-coordinator-nav] .ib-co-navn')).toBeVisible();
   // The header offers nothing to fold.
@@ -340,6 +342,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const faceBox = await foot.locator('.ib-co-face').boundingBox();
   expect(Math.abs(faceBox!.y - (await lineTop())) < 16).toBe(true);
   await expect(foot.locator('.ib-run-text')).toContainText('4 steps', { timeout: 30_000 });
+  await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, 'lines-desktop-light.png') });
 
   const phoneCtx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'light' });

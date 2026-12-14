@@ -6,7 +6,7 @@
  * coordinator here at once.
  */
 import { useSyncExternalStore } from 'react';
-import type { InboxListSection } from '@plannotator/core/inbox-types';
+import type { InboxAgent, InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
@@ -31,6 +31,14 @@ const OFF: CoordinatorsState = { on: false, live: [] };
 let state: CoordinatorsState = OFF;
 const none: ReadonlySet<string> = new Set();
 let owned = none;
+
+/** `agent` is the one in this coordinator's chat: its owner (`chat_agent`), else, `byLaunch`, the one its chat launched. */
+export function chatAgentIs(coordinator: InboxCoordinator, agent: InboxAgent, byLaunch = true): boolean {
+  const owner = coordinator.chat_agent?.session;
+  if (owner && (agent.session === owner || agent.continues?.includes(owner))) return true;
+  // The chat's launches are also those of a former agent and of one still starting: never its agent by that alone.
+  return byLaunch && !coordinator.switched && !coordinator.switching && agent.launch?.thread_id === coordinator.thread_id;
+}
 
 /** A live chat has its own sidebar entry. Its workers stay in Threads until released, including Done. */
 export function coordinatorListIds(live: readonly InboxCoordinator[]): ReadonlySet<string> {
