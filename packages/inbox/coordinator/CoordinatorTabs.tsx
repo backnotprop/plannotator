@@ -173,7 +173,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
       </nav>
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} face={coordinatorFaceOf(thread)} onOpen={(key) => show({ id: key })}
-          history={(line) => <WorkerHistory line={line} open={show} visible={viewing && !id} />} />
+          history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
       </div>
       {tabs.map((key) => {
         const line = lines.byId.get(key);

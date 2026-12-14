@@ -64,6 +64,7 @@ export interface InboxCoordinatorStore {
 
   // The coordinator's parts: its commands' route (inbox-coordinator-agent.ts) calls these.
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
+  setQuiet(id: string, threadId: string, quiet: boolean, now?: Date): InboxCoordinatorThread | null;
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
   /** Record a request or update its state and short name, preserving its position and source. */
   setAsk(id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk;
@@ -218,7 +219,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   const e = value as Partial<InboxCoordinatorThread> | null;
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "sent" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
-  const { told: rawTold, done_at, released_at, status_line, flagged, ...rest } = e;
+  const { told: rawTold, done_at, released_at, quiet_at, status_line, flagged, ...rest } = e;
   const told =
     rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
       ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...toldLastsOf(rawTold), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
@@ -232,6 +233,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
     from_message_id: e.from_message_id ?? null,
     added_at: e.added_at,
     ...(done_at ? { done_at } : {}),
+    ...(isText(quiet_at) && Number.isFinite(Date.parse(quiet_at)) ? { quiet_at } : {}),
     ...(released_at ? { released_at } : {}),
     ...(told ? { told } : {}),
     ...(line ? { status_line: line } : {}),
@@ -255,12 +257,15 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
   const activity = Array.isArray(rawActivity) ? rawActivity.map(activityOf).filter((a): a is InboxCoordinatorActivity => a !== null).slice(-COORDINATOR_CAPS.activity) : [];
   const pointed = rawPointed && typeof rawPointed === "object" && isText(rawPointed.thread_id) && isText(rawPointed.at) ? { thread_id: rawPointed.thread_id, at: rawPointed.at } : null;
+  // Older files can contain Done → re-adopt → release. An old Done entry must never undo that release.
+  const managed = c.managed.map(entryOf).filter((e): e is InboxCoordinatorThread => e !== null);
+  const latest = new Map(managed.map((m, i) => [m.thread_id, i]));
   return {
     ...rest,
     id: c.id,
     thread_id: c.thread_id,
     name: c.name ?? null,
-    managed: c.managed.map(entryOf).filter((e): e is InboxCoordinatorThread => e !== null),
+    managed: managed.filter((m, i) => !m.done_at || latest.get(m.thread_id) === i),
     created_at: c.created_at,
     ...(ended_at ? { ended_at } : {}),
     ...(asks.length ? { asks } : {}),
@@ -339,22 +344,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   const heldEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null =>
     c.managed.filter((m) => m.thread_id === threadId && !m.released_at).at(-1) ?? null;
 
-  /** At most COORDINATOR_CAPS.released entries it let go of (released or done), the oldest let go first. */
-  const pruneReleased = (c: InboxCoordinator) => {
-    const goneAt = (m: InboxCoordinatorThread) => Date.parse(m.released_at ?? m.done_at ?? "") || 0;
-    const released = c.managed.filter((m) => !isLiveEntry(m));
-    const over = released.length - COORDINATOR_CAPS.released;
-    if (over <= 0) return;
-    const drop = new Set(released.sort((a, b) => goneAt(a) - goneAt(b)).slice(0, over));
-    c.managed = c.managed.filter((m) => !drop.has(m));
-  };
-
   const letGo = (id: string, threadId: string, field: "done_at" | "released_at", now: Date): InboxCoordinatorThread | null => {
     const coordinator = find(id);
     const entry = coordinator?.managed.find((m) => m.thread_id === threadId && isLiveEntry(m));
     if (!coordinator || !entry) return null;
     entry[field] = now.toISOString();
-    pruneReleased(coordinator);
     save();
     return { ...entry };
   };
@@ -380,8 +374,9 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const there = coordinator.managed.find((m) => m.thread_id === input.thread_id && isLiveEntry(m));
       if (there) return { ...there };
       const entry: InboxCoordinatorThread = { thread_id: input.thread_id, how: input.how, from_message_id: input.from_message_id, added_at: now.toISOString() };
+      // Re-adoption supersedes that thread's old Done entry. A later release must not resurrect it.
+      coordinator.managed = coordinator.managed.filter((m) => m.thread_id !== input.thread_id || !m.done_at);
       coordinator.managed.push(entry);
-      pruneReleased(coordinator);
       save();
       return { ...entry };
     },
@@ -434,6 +429,16 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       else delete c.cleared;
       save();
       return copy(c);
+    },
+    setQuiet(id, threadId, quiet, now = new Date()) {
+      const entry = heldEntry(live(id), threadId);
+      if (!entry) return null;
+      if (!!entry.quiet_at !== quiet) {
+        if (quiet) entry.quiet_at = now.toISOString();
+        else delete entry.quiet_at;
+        save();
+      }
+      return { ...entry };
     },
     setStatusLine(id, threadId, text, now = new Date()) {
       const entry = heldEntry(live(id), threadId);

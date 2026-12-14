@@ -28,6 +28,18 @@
 .ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
 .ib-co-group ul { list-style: none; margin: 0; padding: 0; }
 
+.ib-co-snoozed { display: inline-flex; color: var(--muted-foreground); flex: none; }
+.ib-co-group[data-co-fold] { border-top: 1px solid var(--ib-hair); padding-top: 3px; }
+.ib-co-group[data-co-fold] .ib-co-gh { padding: 0; }
+.ib-co-group[data-co-fold] + :is(.ib-co-group[data-co-fold], .ib-co-asks) { margin-top: 0; }
+.ib-co-fold {
+  display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 6px;
+  font: inherit; color: var(--foreground); background: none; width: 100%; min-height: 38px; cursor: pointer;
+}
+.ib-co-fold:hover, .ib-co-fold:focus-visible { background: var(--ib-sel); }
+.ib-co-fold svg { color: var(--muted-foreground); }
+.ib-co-group[data-co-fold] ul { padding-bottom: 7px; }
+
 .ib-co-asks { margin-top: 18px; border-top: 1px solid var(--ib-hair); }
 .ib-co-asks h3 { display: flex; align-items: center; gap: 7px; margin: 0; padding: 14px 8px 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 550; }
 .ib-co-asks button {
@@ -345,13 +357,13 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-suggestion { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; overflow-wrap: anywhere; }
 .ib-co-suggestion strong { font-weight: 550; color: var(--foreground); margin-right: 4px; }
 .ib-co-panel .ib-co-steps { width: auto; min-width: 25px; }
-.pn-inbox .ib-co-panel .ib-co-count { top: 2px; left: 0; right: auto; justify-content: center; height: 30px; }
 /* Keep an action or terminal request visible until the disclosure actually contains that prompt. */
-.ib-co-li:has(.ib-co-question[data-repeats-reason]) .ib-co-l2,
+.ib-co-reason { color: var(--muted-foreground); overflow-wrap: anywhere; margin-bottom: 6px; }
+.ib-co-peek:has(.ib-co-question[data-repeats-reason]) .ib-co-reason,
 .ib-co-peek:has(ul, .ib-co-suggestion) .ib-co-empty-history { display: none; }
 .ib-co-question { display: grid; width: 100%; gap: 2px; text-align: left; background: none; border: 0; padding: 6px 8px; margin: 0 0 4px; color: inherit; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; border-radius: 5px; }
 .ib-co-question:hover { background: var(--co-step); }
-.ib-co-question > span:last-child { color: var(--muted-foreground); }
+.ib-co-question > span + span { color: var(--muted-foreground); }
 .ib-co-question > span[data-pending] { color: var(--co-amber); }
 .ib-co-retry { padding: 6px 8px; color: var(--muted-foreground); }
 @media (max-width: 767px) {
@@ -462,14 +474,10 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-li { position: relative; border-radius: 6px; }
 .ib-co-li[data-co-open] { background: var(--ib-sel); }
 .ib-co-li[data-co-open] > .ib-co-row:is(:hover, [data-co-hover]) { background: none; }
-/* The count drawn as its own button on the count's column: its text ends on the same right edge. */
-.pn-inbox .ib-co-count {
-  position: absolute; top: 5px; right: 4px; height: 22px; min-width: 30px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: flex-end;
-  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; cursor: pointer;
+.pn-inbox .ib-co-open-thread { margin-bottom: 6px; }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-row, .pn-inbox .ib-co-open-thread, .ib-co-question { min-height: 44px; }
 }
-.pn-inbox .ib-co-count[aria-expanded="true"] { color: var(--foreground); font-weight: 600; }
-.pn-inbox .ib-co-count:hover { color: var(--foreground); background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
-.pn-inbox .ib-co-count:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-co-peek { padding: 0 8px 8px 32px; font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-co-peek ul { list-style: none; margin: 0; padding: 0; }
 .ib-co-pk { display: flex; align-items: center; gap: 8px; height: 20px; min-width: 0; line-height: 20px; }
@@ -486,8 +494,9 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 }
 /* "Looks after": New coordinator's folder menu, under its button on the setup page. */
-.ib-co-ticks { position: relative; }
-.ib-co-ticks > .ib-cp-picker.ib-cp-folders { top: calc(100% + 4px); left: auto; right: 0; width: min(440px, calc(100vw - 48px)); white-space: normal; }
+.ib-co-ticks { position: relative; display: flex; min-width: 0; }
+.ib-co-ticks > .ib-cp-picker { white-space: normal; }
+.ib-co-ticks > .ib-cp-picker.ib-cp-folders:not([data-phone]) { top: calc(100% + 4px); left: auto; right: 0; width: min(440px, calc(100vw - 48px)); }
 
 /* Which agent runs it (CoordinatorAgent.tsx): the menu's rows name the agent, then its project muted; the new agent's
    choice and the start under way sit under the row, inside "How it runs". */
@@ -507,3 +516,42 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-switching > .ib-co-hint { margin-top: 4px; padding-left: 21px; }
 .ib-pm-pos[data-phone] .ib-co-agm { width: auto; max-width: none; }
 .ib-co-switching .ib-run-spin { margin: 3px 1.5px 0; }
+
+/* The Inbox keeps the coordinator and any questions in view even when the rest of its work is folded. */
+.ib-co-inbox { padding: 5px 6px 9px; border-bottom: 1px solid var(--ib-hair); font-size: var(--ib-fs-14, 14px); }
+.ib-co-inbox-head, .ib-co-inbox-head button, .ib-co-child { display: flex; align-items: center; min-width: 0; }
+.ib-co-inbox-head button, .ib-co-child {
+  gap: 8px; padding: 0 6px; min-height: 38px; font: inherit; color: inherit; background: none;
+  cursor: pointer; text-align: left; border: 0; border-radius: 6px;
+}
+.ib-co-inbox-head button:first-child { justify-content: center; width: 30px; color: var(--muted-foreground); flex: none; }
+.ib-co-inbox-head button + button { flex: 1; }
+.ib-co-inbox-head button:hover, .ib-co-child:hover { background: var(--ib-sel); }
+.ib-co-inbox strong, .ib-co-child > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.ib-co-inbox-head strong { font-weight: 575; }
+.ib-co-inbox-head .ib-co-n, .ib-co-waiting { font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
+.ib-co-waiting { margin-left: auto; color: var(--primary); }
+.ib-co-inbox-rows { margin-left: 15px; border-left: 1px solid var(--ib-hair); padding-left: 13px; }
+.ib-co-inbox-rows .ib-co-group { margin: 0; border: 0; padding: 0; }
+.ib-co-inbox-rows .ib-co-fold { color: var(--muted-foreground); min-height: 34px; }
+.ib-co-child { font-size: var(--ib-fs-13-5, 13.5px); width: 100%; min-height: 34px; }
+.ib-co-child strong { max-width: 60%; flex-shrink: 0; }
+.ib-co-child > span:last-child { font-weight: 400; color: var(--muted-foreground); }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-inbox { padding-inline: 10px; }
+  .ib-co-inbox-head button:first-child { width: 36px; }
+  .ib-co-inbox-head button, .ib-co-child, .ib-co-fold, .ib-co-inbox-rows .ib-co-fold { min-height: 44px; }
+  [data-co-group-of="needs_you"] .ib-co-child { flex-wrap: wrap; row-gap: 2px; padding-block: 4px; }
+  [data-co-group-of="needs_you"] .ib-co-child strong { max-width: calc(100% - 26px); }
+  [data-co-group-of="needs_you"] .ib-co-child > span:last-child { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; padding-inline-start: 24px; }
+}
+
+.ib-co-answer:has(.ib-co-decide) { border-inline-start: 1px solid var(--ib-hair); padding-inline-start: 6px; margin: 4px 0 9px 4px; }
+.ib-co-answer:has(.ib-co-decide) .ib-co-question { font-size: var(--ib-fs-14, 14px); font-weight: 500; color: var(--foreground); }
+.ib-co-decide {
+  margin-inline-start: 8px; color: var(--primary-foreground); background: var(--primary);
+  min-height: 34px; cursor: pointer; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 550;
+  border-radius: 6px; padding: 0 12px; border: 0;
+}
+.ib-co-decide:hover { filter: brightness(1.08); }
+@media (pointer: coarse) { .ib-co-decide { min-height: 44px; } }

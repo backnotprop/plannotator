@@ -114,9 +114,10 @@ test.afterAll(async () => {
 test('the Search entry sits under the Tater mark; no key but the chord and / opens the palette', async () => {
   await page.goto(url);
   const entry = page.locator('.ib-side .ib-sp-entry');
-  // The keycap is drawn from its attribute (shortcuts/hint.tsx), so the entry's words are "Search".
+  // Show keys on buttons is off by default: no keycap; the entry still names its chord.
   await expect(entry).toHaveText('Search');
-  await expect(entry.locator('[data-shortcut-hint="inbox-search.openSearch"]')).toHaveAttribute('data-keycap', /^(⌘K|Ctrl K)$/);
+  await expect(entry.locator('[data-shortcut-hint]')).toHaveCount(0);
+  await expect(entry).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K \/$/);
   await expect(entry).toHaveAttribute('aria-haspopup', 'dialog');
   // Under the brand, above Inbox.
   const brand = await page.locator('.ib-side .ib-brand').boundingBox();
@@ -257,6 +258,8 @@ for (const platform of [
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     try {
       await ctx.addInitScript((value) => Object.defineProperty(Navigator.prototype, 'platform', { get: () => value, configurable: true }), platform.value);
+      // Show keys on buttons on (off by default), so the entry draws its keycap.
+      await ctx.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
       const p = await ctx.newPage();
       await p.goto(`${url}#thread=${world.threads.retry}`);
       const hint = p.locator('.ib-side .ib-sp-entry [data-shortcut-hint="inbox-search.openSearch"]');

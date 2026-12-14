@@ -104,6 +104,8 @@ export interface DecisionModeProps {
   start?: string | null;
   /** A new start: moves to `start` again. */
   startNonce?: number;
+  /** A single worker card. Other questions and actions, even from the same author, stay in their drafts. */
+  only?: string;
   phone: boolean;
   /** Read the projection again now. */
   refresh: () => void;
@@ -474,6 +476,11 @@ export function DecisionMode(props: DecisionModeProps) {
       const id = `${question.message_id}/${question.key}`;
       const state = queueRef.current;
       if (!state.order.includes(id) || state.gone.get(id) === 'replaced') return;
+      if (propsRef.current.only === id) {
+        // A new question needs its own disclosure and answer.
+        propsRef.current.onClose();
+        return;
+      }
       const replacement = replacementOf(question);
       const old = state.cache.get(id);
       setQueue((current) => markReplaced(current, question));
@@ -533,6 +540,7 @@ export function DecisionMode(props: DecisionModeProps) {
 
   const sendOnce = async (key: string): Promise<SendResult> => {
     const state = queueRef.current;
+    const only = propsRef.current.only;
     const first = groupIds(state, key).map((id) => state.cache.get(id)).find((d): d is InboxDecision => d !== undefined);
     if (!first) return 'sent';
     const before = sendsRef.current.get(key) ?? { kind: 'waiting' as const };
@@ -564,7 +572,7 @@ export function DecisionMode(props: DecisionModeProps) {
         return 'draft';
       }
       const { thread } = model;
-      const targets = groupSendTargets(thread, first.session.key);
+      const targets = groupSendTargets(thread, first.session.key, only);
       if (targets.length === 0) {
         // Sent from the thread meanwhile: nothing left here.
         setSend(key, before.kind === 'sent' ? before : { kind: 'waiting' });
