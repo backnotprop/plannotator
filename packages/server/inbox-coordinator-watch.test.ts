@@ -451,13 +451,15 @@ describe("reminders and wait", () => {
   const remindOf = (w: ReturnType<typeof setup>, watch: ReturnType<ReturnType<typeof world>["make"]>) => createCoordinatorRemind({ coordinators: w.coordinators, watch: () => watch, now: () => w.state.now });
   const call = async (w: ReturnType<typeof setup>, ask: Record<string, unknown>, watch = w.watch) => remindOf(w, watch)({ verb: "remind", ...ask } as never, w.coordinators.get(w.id)!);
 
-  test("remind refuses what the plan rules out: sooner than 5 minutes, released, a thread not its own, a 21st", async () => {
+  test("remind refuses what the plan rules out: sooner than 5 minutes, released, a thread not its own; no cap on how many", async () => {
     const w = setup();
     await expect(call(w, { in: "4m" })).rejects.toThrow("at the soonest 5m");
     await expect(call(w, { thread: "msg_fern", on: "released" })).rejects.toThrow("pr_merged");
     await expect(call(w, { thread: "msg_other", on: "asked" })).rejects.toThrow("not on your list");
-    for (let i = 0; i < 20; i++) await call(w, { in: `${10 + i}m` });
-    await expect(call(w, { in: "1h" })).rejects.toThrow("20 reminders");
+    // Once 20 (409 reminders_full): 25 are all set and all kept, none dropped.
+    for (let i = 0; i < 25; i++) await call(w, { in: `${10 + i}m` });
+    expect(w.coordinators.get(w.id)!.reminders).toHaveLength(25);
+    expect(createInboxCoordinators(w.dir).get(w.id)!.reminders).toHaveLength(25);
   });
 
   test("a reminder at a time fires once, after its time, with the reminder's first line, and survives a restart", async () => {
@@ -579,6 +581,61 @@ describe("reminders and wait", () => {
     expect([await settled(a2), await settled(b3)]).toEqual(["pending", "pending"]);
   });
 
+  test("wait: 20 back-to-back waits in the same instant build the list once; inside the minute they are held, and the next return carries the rest", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `msg_t${i}`);
+    const w = setup(ids);
+    w.state.noteFails = true; // no notes here: only what the waits return
+    const fire = () => {
+      for (const t of liveTimers(w).filter((x) => x.ms === 0)) {
+        t.live = false;
+        t.fn();
+      }
+    };
+    const first = w.watch.wait(w.id, any, 30 * MIN);
+    ids.forEach((id, i) => shape(w, id, { agent: "idle", questions: [{ id: `msg_q${i}`, prompt: "Q?", at: w.state.now + 1000 + i }] }));
+    later(w, 3000);
+    const looks = w.state.looks;
+    fire();
+    expect(await settled(first)).toMatchObject({ thread: "msg_t0", more: 19 });
+    const held: Promise<unknown>[] = [];
+    for (let i = 1; i < 20; i++) {
+      held.push(w.watch.wait(w.id, any, 30 * MIN));
+      fire();
+    }
+    for (const one of held) expect(await settled(one)).toBe("pending");
+    expect(w.state.looks - looks).toBe(1);
+    // A second later, or after a change, the list is built again.
+    later(w, 1000);
+    void w.watch.wait(w.id, any, 30 * MIN);
+    fire();
+    expect(w.state.looks - looks).toBe(2);
+    w.watch.changed();
+    void w.watch.wait(w.id, any, 30 * MIN);
+    fire();
+    expect(w.state.looks - looks).toBe(3);
+    // A minute after the first return, every held wait of the loop gets the next event together, the rest in `more`.
+    later(w, MIN);
+    w.watch.check();
+    for (const one of held) expect(await settled(one)).toMatchObject({ thread: "msg_t1", more: 18 });
+  });
+
+  test("wait: every open wait of a filter gets its event, so a newer call is not starved behind one its caller left open", async () => {
+    const w = setup();
+    w.state.noteFails = true; // no notes here: only what the waits return
+    const left = w.watch.wait(w.id, any, 2 * 60 * MIN);
+    const live = w.watch.wait(w.id, any, 30 * MIN);
+    shape(w, "msg_fern", { agent: "idle", questions: [{ id: "msg_q", prompt: "Q?", at: w.state.now + 1000 }] });
+    later(w, 2000);
+    w.watch.check();
+    expect(await settled(live)).toMatchObject({ event: "asked", thread: "msg_fern", more: 0 });
+    expect(await settled(left)).toMatchObject({ event: "asked", thread: "msg_fern", more: 0 });
+    // The loop's next wait does not get it again.
+    const next = w.watch.wait(w.id, any, 30 * MIN);
+    later(w, MIN);
+    w.watch.check();
+    expect(await settled(next)).toBe("pending");
+  });
+
   test("wait --on stopped|finished: dated when the watch first saw it, so it fires after the wait began; the person's later 'thanks' is not a second finish", async () => {
     const w = setup();
     shape(w, "msg_fern", { agent: "idle", agentAt: T0 });
@@ -697,15 +754,15 @@ describe("reminders and wait", () => {
     expect(await w.watch.wait(w.id, any, 30 * MIN)).toEqual({ interrupted: true });
   });
 
-  test("wait: at least a minute; at most 4 open (the oldest ends, wait_replaced); a call forces a look at most once per 15 s", async () => {
+  test("wait: at least a minute; any number open, none ended by a newer one; every call looks at once", async () => {
     const w = setup();
     const c = () => w.coordinators.get(w.id)!;
     const remind = createCoordinatorRemind({ coordinators: w.coordinators, watch: () => w.watch, now: () => w.state.now });
     await expect(remind({ verb: "wait", any: true, timeout: "30s" }, c())).rejects.toThrow("at the soonest 1m");
-    const oldest = remind({ verb: "wait", any: true }, c());
-    const rest = [1, 2, 3, 4].map(() => w.watch.wait(w.id, any, 30 * MIN));
-    await expect(oldest).rejects.toMatchObject({ code: "wait_replaced" });
-    expect(await settled(rest[0]!)).toBe("pending");
+    // Any number open, none ended by a newer one, and each call asks for a look at once.
+    const first = remind({ verb: "wait", any: true }, c());
+    const rest = [1, 2, 3, 4, 5, 6].map(() => w.watch.wait(w.id, any, 30 * MIN));
+    for (const one of [first, ...rest]) expect(await settled(one)).toBe("pending");
     const zero = () => liveTimers(w).filter((t) => t.ms === 0);
     const fire = () => {
       for (const t of zero()) {
@@ -719,7 +776,7 @@ describe("reminders and wait", () => {
     expect(zero()).toHaveLength(1);
     fire();
     void w.watch.wait(w.id, any, 30 * MIN);
-    expect(zero()).toHaveLength(0);
+    expect(zero()).toHaveLength(1);
   });
 
   test("remind --at with a date only is local midnight, kept without milliseconds, and listed in the local form it was typed in", async () => {
