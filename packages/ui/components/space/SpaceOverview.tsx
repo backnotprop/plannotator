@@ -3,8 +3,19 @@ import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } fr
 import { HostTitle } from "../HostTitle";
 import { useSpaceLiveEffects } from "./live";
 import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
-import { type SpaceFileKind, SpaceFileIcon } from "./marks";
-import { Pierre } from "./pierre";
+import { SpaceFileIcon } from "./fileMarks";
+import type { SpaceFileKind } from "./marks";
+import { Pierre, type PierreIcon } from "./pierre";
+import {
+  BrandGithub16,
+  BrandLinear16,
+  CircleCheck16,
+  Comment16,
+  CommentSolid10,
+  EllipsisSolid16,
+  Link16,
+  Plus16,
+} from "./pierreIcons";
 
 export interface SpaceFile {
   readonly path: string;
@@ -128,9 +139,9 @@ const EntryRow = ({
   </button>
 );
 
-const Mark = ({ name }: { name: "Comment16" | "CircleCheck16" }) => (
+const Mark = ({ icon }: { icon: PierreIcon }) => (
   <span className="pn-space-mark" data-tone="icon">
-    <Pierre name={name} />
+    <Pierre icon={icon} />
   </span>
 );
 
@@ -298,7 +309,7 @@ const Artifacts = ({
                   {item.comments > 0 && (
                     <span className="pn-space-art-badge">
                       <span className="pn-space-mark" data-tone="icon">
-                        <Pierre name="CommentSolid10" />
+                        <Pierre icon={CommentSolid10} />
                       </span>
                       <span aria-hidden>{item.comments}</span>
                       <span className="pn-space-sr">{labels.openComments(item.comments)}</span>
@@ -346,16 +357,16 @@ const BitbucketMark = () => (
 );
 
 export const RefIcon = ({ provider }: { provider: string }) => {
-  if (provider === "github") return <Pierre name="BrandGithub16" className="pn-space-ref-icon" />;
+  if (provider === "github") return <Pierre icon={BrandGithub16} className="pn-space-ref-icon" />;
 
-  if (provider === "linear") return <Pierre name="BrandLinear16" className="pn-space-ref-icon" />;
+  if (provider === "linear") return <Pierre icon={BrandLinear16} className="pn-space-ref-icon" />;
 
   if (provider === "gitlab" || provider === "bitbucket")
     return (
       <span className="pn-space-ref-platform">{provider === "gitlab" ? <GitLabMark /> : <BitbucketMark />}</span>
     );
 
-  return <Pierre name="Link16" className="pn-space-ref-icon" />;
+  return <Pierre icon={Link16} className="pn-space-ref-icon" />;
 };
 
 const copy = (url: string) => {
@@ -383,7 +394,7 @@ const RowMenu = ({
     <Menu.Root modal={false}>
       <Menu.Trigger aria-label={labels.linkMenu(link.key)} className="pn-space-link-more-button">
         <span className="pn-space-mark" data-tone="icon">
-          <Pierre name="EllipsisSolid16" />
+          <Pierre icon={EllipsisSolid16} />
         </span>
       </Menu.Trigger>
       <Menu.Portal container={container}>
@@ -565,7 +576,7 @@ const Links = ({
             }}
           >
             <span className="pn-space-mark" data-tone="icon">
-              <Pierre name="Plus16" />
+              <Pierre icon={Plus16} />
             </span>
             <input
               value={text}
@@ -639,7 +650,7 @@ export const SpaceOverview = ({
         {people}
         <div className="pn-space-ov-rows">
           <EntryRow
-            icon={<Mark name="Comment16" />}
+            icon={<Mark icon={Comment16} />}
             title={labels.thread}
             onOpen={() => {
               onOpenThread("all");
@@ -668,7 +679,7 @@ export const SpaceOverview = ({
             </div>
           )}
           <EntryRow
-            icon={<Mark name="CircleCheck16" />}
+            icon={<Mark icon={CircleCheck16} />}
             title={labels.decisions}
             onOpen={() => {
               onOpenThread("decisions");

@@ -158,7 +158,7 @@ for f in ai-context model-catalog model-fallbacks child-input; do
     | cat - "../../packages/core/$f.ts" > "generated/ai/$f.ts"
 done
 
-for f in index types provider session-manager endpoints context base-session session-bridge session-bridge-pull; do
+for f in index types provider session-manager endpoints context base-session session-bridge session-bridge-pull session-bridge-pull-client; do
   src="../../packages/ai/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/ai/%s.ts\n' "$f" | cat - "$src" \
     | sed -e "s|from ['\"]@plannotator/core/ai-context['\"]|from './ai-context.ts'|g" \

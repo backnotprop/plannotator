@@ -156,6 +156,9 @@ export function createInboxAgentDoor(context: InboxAgentDoorContext) {
     const sent = new Set(uploads.map((upload) => upload.id));
     return {
       ...local,
+      // Local spaces (inbox-spaces.md) are this computer's agents' only: never listed or served through the door.
+      spacesOn: undefined,
+      spaces: undefined,
       noLocalReads: true,
       inlineImageFiles: uploads,
       // Projects the Inbox has, and its own place: no folder is looked up, and none is made a project.

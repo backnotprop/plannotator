@@ -43,6 +43,8 @@
 
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
+import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
+import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures";
 import { decodeInboxAgentPairing, INBOX_AGENT_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE, INBOX_AGENT_ROUTE, INBOX_AGENT_UPLOAD_FINISH, INBOX_AGENT_UPLOAD_PIECE, type InboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { callInboxThroughRelay, inboxAgentSignalUrl, type InboxAgentRelayOutcome } from "@plannotator/shared/inbox/agent-relay-client";
@@ -173,7 +175,8 @@ export type ParsedCallCommand =
   | { ok: true; action: string; json: string | null; stdin: boolean; session: string | null }
   | { ok: false; code: string; error: string };
 
-export function parseCallCommand(argv: readonly string[], actions: readonly string[] = INBOX_CALL_ACTIONS): ParsedCallCommand {
+/** `hidden`: actions taken but named in no usage or refusal (local spaces' tools, while experimental.spaces is on). */
+export function parseCallCommand(argv: readonly string[], actions: readonly string[] = INBOX_CALL_ACTIONS, hidden: readonly string[] = []): ParsedCallCommand {
   const positional: string[] = [];
   let session: string | null = null;
   for (let i = 0; i < argv.length; i++) {
@@ -191,7 +194,7 @@ export function parseCallCommand(argv: readonly string[], actions: readonly stri
   // `steps` is left out of the list, as in the usage: the guide's steps section names it (and `plannotator inbox steps`),
   // and it is not served while code review only (the Inbox's setting, not known here). This list was always the same
   // with the Checklist on, the words every agent gets since 2026-12-04.
-  if (!actions.includes(action)) {
+  if (!actions.includes(action) && !hidden.includes(action)) {
     // A paired agent's list (INBOX_AGENT_CALL_ACTIONS) names them all, as its usage does.
     const named = actions === INBOX_CALL_ACTIONS || actions === INBOX_LOCAL_CALL_ACTIONS ? actions.filter((name) => name !== "steps" && name !== "routine" && name !== INBOX_AGENT_FETCH_FILE) : actions;
     return { ok: false, code: "unknown_action", error: `${action} is not an Inbox action. Actions: ${named.join(", ")}.` };
@@ -233,6 +236,8 @@ export interface CallCommandDeps {
   timeoutMs?: number;
   /** Print the tool's lines of text instead of its structured result (`plannotator routine` without --json). */
   text?: boolean;
+  /** Whether the experimental switch `spaces` is on here (its tools are then taken). Default: config.json and PLANNOTATOR_EXPERIMENTAL. */
+  spacesOn?: () => boolean;
   /** Tests: a paired call's one request (the relay or the door), so it runs with no relay and no Inbox. */
   pairedTransport?: (tool: string, body: Record<string, unknown>, waitMs?: number) => Promise<InboxAgentRelayOutcome>;
 }
@@ -251,7 +256,8 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
     await out(`${usage}\n`);
     return 0;
   }
-  const parsed = parseCallCommand(argv, paired ? INBOX_AGENT_CALL_ACTIONS : INBOX_LOCAL_CALL_ACTIONS);
+  const spacesOn = !paired && (deps.spacesOn ?? (() => resolveExperimental(loadConfig({ quiet: true }), "spaces")))();
+  const parsed = parseCallCommand(argv, paired ? INBOX_AGENT_CALL_ACTIONS : INBOX_LOCAL_CALL_ACTIONS, spacesOn ? INBOX_SPACE_TOOLS : []);
   if (!parsed.ok) {
     err(`${parsed.code}: ${parsed.error}\n${usage}\n`);
     return 2;
