@@ -43,7 +43,8 @@ export function SideOffCard({ icon, off, action }: { icon: React.ReactNode; off:
         initialFocus={(type) => type === 'keyboard'}
         aria-label={off}
         data-side-off-card=""
-        className="flex items-center gap-2 pl-2.5 pr-1 py-1 text-xs max-w-[min(320px,calc(100vw-1rem))]"
+        // w-max: inside the bar the card would shrink to the bar's width and wrap the reason.
+        className="flex items-center gap-2 pl-2.5 pr-1 py-1 text-xs w-max max-w-[min(320px,calc(100vw-1rem))]"
       >
         <span className="leading-snug">{off}</span>
         <button
