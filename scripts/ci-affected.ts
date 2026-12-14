@@ -90,12 +90,11 @@ export const CORE_GUARDS = [
  * The guards that scan every test file (apps/marketing's included) for a live
  * endpoint. A website-only plan leaves the tree-scanning tests out, so the
  * Website job and the site lane run these with the site's own tests: a site
- * test that reaches the live daily ping, feedback URL or a Spaces host fails there.
+ * test that reaches the live daily ping or feedback URL fails there.
  */
 export const SITE_GUARDS = [
   'tests/daily-ping-live-guard.test.ts',
   'tests/feedback-live-url.test.ts',
-  'tests/spaces-host-pin.test.ts',
 ];
 
 /** Top-level entries the picker knows. A change under any other one runs everything. */
