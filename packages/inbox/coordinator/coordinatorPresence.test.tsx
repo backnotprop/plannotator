@@ -111,6 +111,35 @@ test.skipIf(!hasDom)("an agent the Inbox did not launch (a session already runni
   expect(host.querySelector('.ib-co-face')?.getAttribute('data-co-face')).toBe('agt_run');
 });
 
+test.skipIf(!hasDom)("agents past the list's cap: its face and its worker's state are still its own, and the sidebar's agents stay as listed", async () => {
+  const { CoordinatorFace } = await import('./CoordinatorPresence');
+  const { useCoordinatorLines } = await import('./useCoordinatorLines');
+  const { useInboxAgents } = await import('../agentsList');
+  const { QueryClient } = await import('@tanstack/react-query');
+  const entry = { thread_id: 'msg_w', how: 'adopted' as const, from_message_id: null, added_at: iso(60 * MIN) };
+  const c = coordinator('B7', 'Harbor desk', { chat_agent: { session: 'ses_chat', host: 'codex' }, managed: [entry] });
+  const agent = (session: string, state: string) => ({ id: session, session, host: 'codex', state, live: true }) as unknown as InboxAgent;
+  setInboxAgents([{ agents: [agent('ses_new', 'idle')], past_cap: [agent('ses_chat', 'idle'), agent('ses_w', 'working')], total: 3, ended_today: 0 }]);
+  store.setCoordinatorsForTest(true, [c]);
+  const codex = { kind: 'agent', host: 'codex', session: 'ses_w', name: 'Codex' };
+  const row = {
+    thread_id: 'msg_w', thread_name: 'Rounding', subject: 'Rounding', project: { id: 'prj_ledger', name: 'ledger' }, section: 'quiet', unread: false, created_at: iso(60 * MIN), last_at: iso(MIN), last_agent_at: iso(MIN),
+    author: codex, participants: [codex], addressee: codex, questions: { open: 0, prompt: null }, sent: null, run: null, resolved_at: null, waiting_since: null,
+  } as unknown as InboxListRow;
+  const client = new QueryClient();
+  client.setQueryData(['inbox', 'list'], { sections: [{ id: 'quiet', threads: [row] }] });
+  const Read = () => (
+    <>
+      <i data-worker={useCoordinatorLines(c).lines[0]?.thread.agentState ?? 'not known'} />
+      <i data-sidebar={useInboxAgents()!.flatMap((group) => group.agents.map((a) => a.session)).join()} />
+    </>
+  );
+  const host = await render(<><CoordinatorFace chat={c.thread_id} host="codex" name="Harbor desk" size={30} /><Read /></>, client);
+  expect(host.querySelector('.ib-co-face')?.getAttribute('data-co-face')).toBe('ses_chat');
+  expect(host.querySelector('[data-worker]')?.getAttribute('data-worker')).toBe('working');
+  expect(host.querySelector('[data-sidebar]')?.getAttribute('data-sidebar')).toBe('ses_new');
+});
+
 test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while a pass runs, its messages under its name', async () => {
   const { CoordinatorPresence } = await import('./CoordinatorPresence');
   const { withCoordinator } = await import('./CoordinatorScreen');

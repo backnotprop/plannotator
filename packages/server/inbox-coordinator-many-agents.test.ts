@@ -2,7 +2,8 @@
  * A coordinator and its workers on an Inbox with more agents than the window lists (`INBOX_AGENTS_LISTED_MAX`), over a
  * temp data dir. The list leaves out the oldest running agents, often the coordinator itself: what wakes it and what
  * says how a worker is doing must still find them. What regresses if this fails: a coordinator is taken for not
- * running and never told that a worker asks something, and a running worker reads as ended.
+ * running and never told that a worker asks something, and a running worker reads as not known, to the coordinator and
+ * on its screen.
  */
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -94,7 +95,7 @@ async function world(others: number) {
   expect(looked()).toBe(true);
   // What it is told at the make, so what waits afterwards is the watch's.
   await take(COORDINATOR);
-  const listed = async () => ((await (await fetch(`${base}/api/inbox/threads`, { headers: own })).json()) as { agents: InboxAgentsGroup[] }).agents[0]!;
+  const listed = async (query = "") => ((await (await fetch(`${base}/api/inbox/threads${query}`, { headers: own })).json()) as { agents: InboxAgentsGroup[] }).agents[0]!;
   return { worker, take, say, command, listed };
 }
 
@@ -123,4 +124,14 @@ test("past the list's cap, a running worker reads as it does below it", async ()
   expect((await above.listed()).agents.some((agent) => agent.session === WORKER)).toBe(false);
   const got = (await above.command({ verb: "agent", thread: above.worker.id })).text as string;
   expect(got.replaceAll(above.worker.id, below.worker.id)).toBe(want);
+});
+
+test("past the list's cap, the window's read for the coordinator's screen has the coordinator and its worker apart; the list keeps its cap", async () => {
+  const w = await world(INBOX_AGENTS_LISTED_MAX + 5);
+  // The read this computer's window makes while the switch is on (`grid=1`).
+  const group = await w.listed("?grid=1");
+  expect(group.agents).toHaveLength(INBOX_AGENTS_LISTED_MAX);
+  expect(group.past_cap?.map((agent) => [agent.session, agent.state]).sort()).toEqual([[COORDINATOR, "idle"], [WORKER, "idle"]]);
+  // A read that does not ask (an older window, a script) is as before.
+  expect((await w.listed()).past_cap).toBeUndefined();
 });
