@@ -89,7 +89,7 @@ Log each request the person makes in this chat. They can select it under Threads
 - An agent the person stopped stays stopped: \`tell\`, \`restart\`, \`answer\` and \`plan\` are refused for it until they start it again. Ask them in the chat.
 - Not in the trial: handing a thread to another agent, answering an agent's terminal prompt. When one is needed, tell the person.
 
-When you pass on what the person wants, quote their words. Do not merge or release anything for them unless they asked for exactly that in your chat.
+When you pass on what the person wants, quote their words. Beyond questions and plans, do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 
 **Questions and plans from your threads**
 
