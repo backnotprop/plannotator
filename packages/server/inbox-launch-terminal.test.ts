@@ -2,8 +2,8 @@
  * Open in Terminal while a reply waits on an agent the Inbox runs over ACP (Antigravity, Vibe, Muse Code), through the
  * real launch engine and wake against each agent's fake. What it guards: the Inbox starts no second agent on the
  * session Terminal has, whether the reply waited for the turn, was on its way into it (Send now), or waited on a
- * restart; the reply is kept, and the person's next one goes on here and takes it along, each once; a Terminal that
- * does not open leaves the reply going on here by itself. No Inbox server is started, and the osascript is a fake.
+ * restart; the reply is kept, and the person's next one goes on here at once and takes it along, each once; a Terminal
+ * that does not open leaves the reply going on here by itself. No Inbox server is started, and the osascript is a fake.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -65,6 +65,7 @@ function setup(agent: Agent) {
   };
   terminal(true);
   const clock = { ahead: 0 };
+  const begun: string[] = [];
   const store = InboxStore.open(dataDir);
   const project = store.ensureProject({ name: "harbor", root: folder });
   const launch = createInboxLaunch({
@@ -83,6 +84,11 @@ function setup(agent: Agent) {
     onChange: () => {},
     log: () => {},
     now: () => Date.now() + clock.ahead,
+    // As inbox.ts wires it.
+    onStart: (threadId) => {
+      begun.push(threadId);
+      setTimeout(() => void wake.sweep(), 0);
+    },
     selfCommand: ["/opt/plannotator"],
   });
   cleanup.push(() => launch.stop());
@@ -107,15 +113,12 @@ function setup(agent: Agent) {
   /** How many prompts held these words. */
   const sent = (words: string) => fake.rpc("session/prompt").filter((call) => JSON.stringify(call.params.prompt).includes(words)).length;
   const reply = (rootId: string, words: string) => store.sendReply(rootId, { words, idempotency_key: words }).reply!.id;
-  /** The engine and the wake look again, with any wait before a retry over. */
-  const look = () => {
-    clock.ahead += 31_000;
-    launch.sweep(true);
-    void wake.sweep();
-  };
+  /** The engine and the wake look again and again, with any wait before a retry over. */
   const lookAgain = async () => {
     for (let i = 0; i < 25; i++) {
-      look();
+      clock.ahead += 31_000;
+      launch.sweep(true);
+      void wake.sweep();
       await Bun.sleep(100);
     }
   };
@@ -132,7 +135,7 @@ function setup(agent: Agent) {
     return { id: message.id, launchId: store.message(message.id)!.launch!.id, session: store.message(message.id)!.to!.session, pid: starts()[0]!.pid };
   };
   const pending = (id: string) => !store.message(id)!.delivery;
-  return { store, fake, launch, wake, clock, terminal, press, starts, sent, reply, look, lookAgain, working, pending };
+  return { store, fake, launch, wake, clock, terminal, press, starts, sent, reply, begun, lookAgain, working, pending };
 }
 
 for (const agent of Object.keys(AGENTS) as Agent[]) {
@@ -153,6 +156,19 @@ for (const agent of Object.keys(AGENTS) as Agent[]) {
       expect([t.starts().length, t.sent("Check the links."), t.sent("Go on here.")]).toEqual([2, 1, 1]);
     }, 40_000);
 
+    test("the next reply right after the press goes in with its start, behind no wait before a retry", async () => {
+      const t = setup(agent);
+      const root = await t.working();
+      const waited = t.reply(root.id, "Check the links.");
+      await until("it waits for the turn", () => t.wake.waits(root.session));
+      expect(await t.press(root.launchId, "open")).toBe(200);
+      await until("the Inbox's agent ended", () => !t.fake.alive(root.pid));
+      const next = t.reply(root.id, "Go on here.");
+      // Only the engine looks, and the clock is the real one from here.
+      await until("both went in", () => (t.launch.sweep(true), !t.pending(waited) && !t.pending(next)), 8_000);
+      expect([t.starts().length, t.sent("Check the links."), t.sent("Go on here.")]).toEqual([2, 1, 1]);
+    }, 40_000);
+
     test("Terminal does not open: the reply that waited goes on here by itself", async () => {
       const t = setup(agent);
       t.terminal(false);
@@ -160,24 +176,23 @@ for (const agent of Object.keys(AGENTS) as Agent[]) {
       const waited = t.reply(root.id, "Check the links.");
       await until("it waits for the turn", () => t.wake.waits(root.session));
       expect(await t.press(root.launchId, "open")).not.toBe(200);
-      await until("it went in", () => (t.look(), !t.pending(waited)));
+      await until("it went in", () => (t.launch.sweep(true), !t.pending(waited)), 8_000);
       expect([t.starts().length, t.sent("Check the links.")]).toEqual([2, 1]);
     }, 40_000);
 
-    test("pressed while the next reply's restart is under way: that start is called off and none follows", async () => {
+    test("pressed while a restart is under way, with a second reply written since: that start is called off and none follows", async () => {
       const t = setup(agent);
       const root = await t.working();
       expect(await t.press(root.launchId, "stop")).toBe(200);
       await until("stopped", () => !t.fake.alive(root.pid));
-      const waited = t.reply(root.id, "Check the links.");
-      await until("the restart began", () => (t.launch.sweep(true), t.starts().length === 2));
+      const first = t.reply(root.id, "Check the links.");
+      await until("the restart began", () => (t.launch.sweep(true), t.begun.length === 2));
+      const second = t.reply(root.id, "And the images.");
       expect(await t.press(root.launchId, "open")).toBe(200);
-      const again = t.starts()[1]!.pid;
-      await until("it ended", () => !t.fake.alive(again));
       await t.lookAgain();
-      expect(t.starts()).toHaveLength(2);
-      expect(t.sent("Check the links.")).toBeLessThanOrEqual(1);
-      expect(t.pending(waited)).toBe(t.sent("Check the links.") === 0);
+      expect(t.starts().length).toBeLessThanOrEqual(2);
+      expect(t.starts().filter((start) => t.fake.alive(start.pid))).toHaveLength(0);
+      expect([t.pending(first), t.pending(second), t.sent("Check the links."), t.sent("And the images.")]).toEqual([true, true, 0, 0]);
     }, 40_000);
   });
 }

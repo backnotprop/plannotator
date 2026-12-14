@@ -6366,7 +6366,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       coordinatorMadeNotes?.changed();
     },
     // Any start of a thread's agent (the run line's Try again, a reply's respawn): a coordinator's "not running" goes at once, and a worker's next crash is news again.
-    onStart: (threadId) => coordinatorWatch?.agentStarted(threadId),
+    // What waits for an ACP agent goes in with the start, once the engine has begun it.
+    onStart: (threadId) => {
+      coordinatorWatch?.agentStarted(threadId);
+      setTimeout(() => {
+        for (const wake of [vibeWake, antigravityStartedWake, museStartedWake]) void wake.sweep();
+      }, 0);
+    },
     log: (line) => process.stderr.write(`${line}\n`),
     // The permission hook runs this Plannotator.
     selfCommand,
