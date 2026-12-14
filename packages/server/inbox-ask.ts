@@ -40,6 +40,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { inboxAgentName, type InboxAskReason, type InboxThread } from "@plannotator/core/inbox-types";
 import { isAIEndpointPath } from "@plannotator/ai/endpoints";
 import { addInboxAskTurn, checkInboxAskInput, findInboxAskTurn, inboxAskFiles, inboxAskSummary, markInboxAskSeen, readInboxAsk, removeInboxAsk, updateInboxAskTurn, type InboxAskConversation, type InboxAskSummary } from "@plannotator/shared/inbox/ask";
+import { INBOX_ASK_HOSTS } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxAskLive, type InboxAskClaim, type InboxAskContext, type InboxAskTimes } from "./inbox-ask-live";
@@ -154,6 +155,8 @@ export function createInboxAsk(options: {
       // Why an open thread's owner can't take a question now: the selection bar's Side says so, disabled.
       // A connected session that can't take one (a mod whose polls don't say `ask`, a linked computer's) is not "not connected".
       const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) || options.connected?.(owner.session) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
+      // Whether the owner's kind of agent can answer Ask at all (Side's Debug: offered only where one could help).
+      const askPossible = INBOX_ASK_HOSTS.includes((owner ?? store.threadOwner(threadId))?.host ?? "");
       return json({
         serverSession,
         subject: thread.subject,
@@ -163,6 +166,7 @@ export function createInboxAsk(options: {
         running: live.running(threadId),
         can_ask: canAsk,
         ...(reason ? { ask_reason: reason } : {}),
+        ask_possible: askPossible,
         agent: agentOf(thread, owner ?? store.threadOwner(threadId)),
       });
     }

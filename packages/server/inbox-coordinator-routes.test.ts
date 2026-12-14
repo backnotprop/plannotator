@@ -55,11 +55,14 @@ function setup(start: { on?: boolean } = {}) {
   roots.push(dir);
   // `live`: the chat's agent is live now; `failNote`: the note cannot be written.
   // `notRunning`: the watch's word for a coordinator whose session is not running; `restarts`: the Restarts it got.
-  const state = { on: start.on ?? true, live: true, failNote: false, notRunning: null as CoordinatorNotRunning | null, restarts: [] as string[], restartFails: false };
+  const state = { on: start.on ?? true, live: true, failNote: false, notRunning: null as CoordinatorNotRunning | null, restarts: [] as string[], restartFails: false, slowProjects: undefined as Promise<void> | undefined };
   const doors = new WeakSet<Request>();
   const coordinators = createInboxCoordinators(dir);
   // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
   const tells: { threadId: string; input: Parameters<CoordinatorMadeStore["tellAsCoordinator"]>[1] }[] = [];
+  // What each Save that changed the instructions told the chat's agent.
+  const saves: (string | null)[] = [];
+  const projects: unknown[] = [];
   const notes: CoordinatorMadeStore = {
     threadOwner: (threadId) => ({ host: "codex", session: `ses_${threadId}` }),
     tellAsCoordinator: (threadId, input) => {
@@ -82,6 +85,19 @@ function setup(start: { on?: boolean } = {}) {
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
     serverSession: SESSION,
     onMade: (c) => tellCoordinatorMade(notes, c),
+    onInstructions: (c) => {
+      if (state.failNote) throw new Error("disk full");
+      saves.push(c.instructions?.text ?? null);
+    },
+    onProjects: async (c) => {
+      await state.slowProjects;
+      projects.push(c.settings);
+    },
+    ticked: async () => ["prj_a", "prj_b"],
+    projectOfFolder: async (folder) => {
+      if (folder !== "~/code/notes") throw new InboxError("folder_missing", `${folder} isn't there. Pick another folder.`);
+      return { id: "prj_b", folder: "/code/notes" };
+    },
     notRunning: () => state.notRunning,
     restart: async (c) => {
       if (state.restartFails) throw new InboxError("not_restarted", "It could not be started again.");
@@ -105,7 +121,7 @@ function setup(start: { on?: boolean } = {}) {
     if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { dir, state, coordinators, call, tells, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
+  return { dir, state, coordinators, call, tells, saves, projects, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
 }
 
 const END = "/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/end";
@@ -329,13 +345,88 @@ describe("the person's parts", () => {
     expect((await call(at(id, "instructions"), { body: { instructions: null } }))?.json.coordinator.instructions).toBeUndefined();
   });
 
+  test("instructions: the agent is told when the words changed, never for the same words or a refused Save; a note that fails leaves them saved", async () => {
+    const { call, coordinators, saves, state } = setup();
+    const { id } = coordinators.make({ thread_id: "msg_chat", name: null });
+    const save = (instructions: string | null) => call(`/api/inbox/coordinators/${id}/instructions`, { body: { instructions } });
+    await save("Be brief.");
+    await save("  Be brief.  ");
+    expect((await save("x".repeat(4001)))?.status).toBe(422);
+    await save(null);
+    expect(saves).toEqual(["Be brief.", null]);
+    state.failNote = true;
+    expect((await save("Propose first."))?.status).toBe(200);
+    expect(coordinators.get(id)?.instructions?.text).toBe("Propose first.");
+  });
+
+  test("New coordinator's picker: the ticked projects only, or every project with the ticked ones' files open", async () => {
+    for (const [looks_after, settings] of [
+      ["ticked", { looks_after: ["prj_a", "prj_b"], opens: [] }],
+      ["all", { looks_after: "all", opens: ["prj_a", "prj_b"] }],
+      [undefined, { looks_after: "all", opens: [] }],
+    ] as const) {
+      const { call } = setup();
+      const made = await call("/api/inbox/coordinators", { body: { thread_id: "msg_chat", ...(looks_after ? { looks_after } : {}) } });
+      const c = made?.json.coordinator;
+      expect({ looks_after: "all", opens: [], ...c.settings }).toMatchObject(settings);
+    }
+    expect((await setup().call("/api/inbox/coordinators", { body: { thread_id: "msg_chat", looks_after: ["prj_a"] } }))?.status).toBe(422);
+  });
+
+  test("a Save that changes its projects is told once; one that leaves them as they were, or changes something else, is not", async () => {
+    const { call, coordinators, projects } = setup();
+    const id = made(coordinators);
+    const save = (settings: Record<string, unknown>) => call(at(id, "settings"), { body: { settings } });
+    await save({ starts_with: "codex" });
+    await save({ looks_after: "all" });
+    expect(projects).toEqual([]);
+    await save({ looks_after: ["prj_a"] });
+    await save({ looks_after: ["prj_a"] });
+    await save({ looks_after: "all", opens: ["prj_a"] });
+    expect(projects).toHaveLength(2);
+  });
+
+  test("a project deleted since it was ticked neither shows nor refuses the next press; one never ticked is still refused", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    coordinators.setSettings(id, { looks_after: ["prj_a", "prj_gone"] });
+    expect((await call("/api/inbox/coordinators"))?.json.coordinators[0].settings.looks_after).toEqual(["prj_a"]);
+    expect((await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a", "prj_gone", "prj_b"] } } }))?.json.coordinator.settings.looks_after).toEqual(["prj_a", "prj_b"]);
+    expect(coordinators.get(id)!.settings!.looks_after).toEqual(["prj_a", "prj_b"]);
+    expect((await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a", "prj_never"] } } }))?.status).toBe(422);
+  });
+
+  test("a Save that waits holds the next: neither answers with what the other replaced", async () => {
+    const { call, coordinators, state } = setup();
+    const id = made(coordinators);
+    let go = () => {};
+    state.slowProjects = new Promise<void>((resolve) => (go = resolve));
+    const first = call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a"] } } });
+    const second = call(at(id, "settings"), { body: { settings: { starts_with: "codex" } } });
+    await Bun.sleep(5);
+    expect(coordinators.get(id)!.settings?.starts_with ?? null).toBeNull();
+    go();
+    expect((await first)?.json.coordinator.settings.looks_after).toEqual(["prj_a"]);
+    expect((await second)?.json.coordinator.settings).toMatchObject({ looks_after: ["prj_a"], starts_with: "codex" });
+  });
+
+  test("a folder added joins what is ticked, with every project or a list; one that isn't there changes nothing", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    const add = (folder: string) => call(at(id, "settings"), { body: { settings: {}, add_folder: folder } });
+    expect((await add("~/code/notes"))?.json.coordinator.settings).toMatchObject({ looks_after: "all", opens: ["prj_b"] });
+    await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a"] } } });
+    expect((await add("~/code/gone"))?.json.error).toContain("isn't there");
+    expect((await add("~/code/notes"))?.json.coordinator.settings.looks_after).toEqual(["prj_a", "prj_b"]);
+  });
+
   test("settings: each field checked, the rest kept, defaults until changed", async () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
     const one = await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a"] } } });
-    expect(one?.json.coordinator.settings).toEqual({ starts_with: null, looks_after: ["prj_a"] });
+    expect(one?.json.coordinator.settings).toEqual({ starts_with: null, looks_after: ["prj_a"], opens: [] });
     const two = await call(at(id, "settings"), { body: { settings: { starts_with: "codex", looks_after: ["prj_a", "prj_a", " prj_b "] } } });
-    expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", looks_after: ["prj_a", "prj_b"] });
+    expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", looks_after: ["prj_a", "prj_b"], opens: [] });
     for (const settings of [
       // A retired setting is no field any more.
       { before_start: "proposes" },
