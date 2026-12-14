@@ -20,12 +20,12 @@
 
 import { spawn as spawnChild, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runUntilExit, windowsShimOf, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS } from "./inbox-accounts";
-import { claudeAccountDir, readClaudeAccountFolders, withoutLoginVariables } from "./inbox-claude-usage";
+import { claudeAccountDir, FOLDER_ID, readClaudeAccountFolders, withoutLoginVariables } from "./inbox-claude-usage";
 
 /** A sign-in the person left: past this, it is stopped and its folder, which holds no login yet, is deleted. */
 export const CLAUDE_SIGN_IN_LIMIT_MS = 15 * 60_000;
@@ -181,7 +181,49 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     }
   };
 
+  /**
+   * A folder no one lists is a sign-in an earlier Inbox left (it stopped mid sign-in, and its `claude auth login` may
+   * have saved a login since). Past any sign-in's time it goes: an empty one at once, the same account as Main or a
+   * listed one without signing out (as a duplicate), a new login signed out first and kept until that works. Never a
+   * link (it could lead to Main's folder), never one going here, never with a list it cannot read.
+   */
+  let sweeping: Promise<void> | null = null;
+  const sweep = (): Promise<void> =>
+    (sweeping ??= (async () => {
+      const root = join(dataDir, "accounts", "claude");
+      if (!existsSync(root) || readList() === null) return;
+      const listed = new Set(readClaudeAccountFolders(dataDir).map((folder) => folder.id));
+      const known = () => [mainAccountFile(), ...[...listed].map((id) => join(claudeAccountDir(dataDir, id), ".claude.json"))].map(accountIdIn);
+      const oldest = Date.now() - (signInLimitMs + hardLimitMs + 60_000);
+      const real = (path: string | undefined) => {
+        try {
+          return path ? realpathSync(path) : null;
+        } catch {
+          return null;
+        }
+      };
+      const mainDir = real(environment.env.CLAUDE_CONFIG_DIR);
+      for (const id of readdirSync(root)) {
+        const dir = join(root, id);
+        if (!FOLDER_ID.test(id) || listed.has(id) || signIns.has(id)) continue;
+        try {
+          const stat = lstatSync(dir);
+          if (!stat.isDirectory() || stat.isSymbolicLink() || stat.mtimeMs > oldest || (mainDir !== null && real(dir) === mainDir)) continue;
+          const signedIn = accountIdIn(join(dir, ".claude.json"));
+          if (!signedIn || known().includes(signedIn) || (await signOut(dir))) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+        } catch {
+          // Left for the next sweep.
+        }
+      }
+    })().finally(() => {
+      sweeping = null;
+    }));
+  void sweep();
+
   return {
+    /** Folders an earlier Inbox left mid sign-in, cleared (on start and before each Add). */
+    sweep,
+
     /** Start a sign-in; answers once its link is known, or after `linkWaitMs` without one. `here`: this computer's own window. */
     async add(name: string, { here = false }: { here?: boolean } = {}): Promise<{ id: string } & ClaudeSignIn> {
       const claude = environment.which("claude");
@@ -189,6 +231,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       const shim = claude ? windowsShimOf(argv, environment.platform, environment.which) : null;
       if (!claude || (shim && "refused" in shim)) return { id: "", state: "failed" };
       const [command, ...args] = shim ? shim.argv : argv;
+      await sweep();
       const id = newId(name);
       const dir = claudeAccountDir(dataDir, id);
       mkdirSync(dirname(dir), { recursive: true });
@@ -260,6 +303,16 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
         child.on("close", () => settle(null, true));
         child.on("error", () => settle(null, true));
       });
+      // No link at all: nothing the person can finish. With no code given no login can be on its way, so it is stopped
+      // and its folder goes (`finish`), rather than waiting out the sign-in limit.
+      if (entry.state.state === "signing_in" && entry.state.url === null && entry.child === child) {
+        const closed = new Promise<void>((resolve) => {
+          child.once("close", () => resolve());
+          setTimeout(resolve, 2_000).unref?.();
+        });
+        child.kill("SIGTERM");
+        await closed;
+      }
       return { id, ...entry.state };
     },
 

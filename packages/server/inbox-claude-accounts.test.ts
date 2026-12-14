@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -39,6 +39,7 @@ fi
 if [ "$1 $2" = "auth login" ]; then
   echo "\${BROWSER:-none}" > "$BIN/browser"
   opens='${HANDS_BACK}'; [ -f "$BIN/opens" ] && opens=$(/bin/cat "$BIN/opens")
+  [ -f "$BIN/no-link" ] && { while :; do /bin/sleep 0.05; done; }
   [ -n "$BROWSER" ] && "$BROWSER" "$opens"
   echo "Opening browser to sign in…"
   echo "If the browser didn't open, visit:"
@@ -222,6 +223,66 @@ describe("Add", () => {
     expect(accountName("")).toBeNull();
     expect(accountName("a\nb")).toBeNull();
     expect(accountName("x".repeat(81))).toBeNull();
+  });
+});
+
+describe("a sign-in left behind", () => {
+  test("no link at all: the sign-in stops at once and its folder goes", async () => {
+    const t = setup();
+    t.mode("hang");
+    writeFileSync(join(t.bin, "no-link"), "");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, linkWaitMs: 300 });
+    const started = await accounts.add("Work", { here: true });
+    expect(started.state).toBe("failed");
+    expect(t.folders()).toEqual([]);
+  });
+
+  test("an earlier Inbox's folders no one lists go once past any sign-in's time; Main, listed, recent, linked ones stay", async () => {
+    const t = setup();
+    const mainFile = join(t.home, ".claude.json");
+    writeFileSync(mainFile, '{"oauthAccount":{"accountUuid":"main-account"}}');
+    const before = readFileSync(mainFile);
+    const root = join(t.dataDir, "accounts", "claude");
+    const folder = (id: string, account: string | null, old = true) => {
+      const dir = join(root, id);
+      mkdirSync(dir, { recursive: true });
+      if (account) writeFileSync(join(dir, ".claude.json"), `{"oauthAccount":{"accountUuid":"${account}"}}`);
+      if (old) utimesSync(dir, new Date(0), new Date(0));
+    };
+    mkdirSync(join(t.dataDir, "inbox"), { recursive: true });
+    writeFileSync(join(t.dataDir, "inbox", "accounts.json"), JSON.stringify({ claude: [{ id: "kept-1", name: "Kept" }] }));
+    folder("kept-1", "kept-account");
+    folder("empty-1", null);
+    folder("main-again-1", "main-account");
+    folder("listed-again-1", "kept-account");
+    folder("new-login-1", "stray-account");
+    folder("recent-1", "recent-account", false);
+    symlinkSync(t.home, join(root, "link-1"));
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1000, hardLimitMs: 1000 });
+    await accounts.sweep();
+    expect(t.folders().sort()).toEqual(["kept-1", "link-1", "recent-1"]);
+    // Only the new login was signed out; a repeat of an account kept is never signed out.
+    expect(t.calls()).toEqual([`auth logout|${join(root, "new-login-1")}|`]);
+    expect(readFileSync(mainFile).equals(before)).toBe(true);
+  });
+
+  test("a new login that will not sign out stays for the next sweep; an unreadable list sweeps nothing", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "logout-exit"), "1");
+    const root = join(t.dataDir, "accounts", "claude");
+    for (const id of ["stray-1", "empty-1"]) {
+      mkdirSync(join(root, id), { recursive: true });
+      if (id === "stray-1") writeFileSync(join(root, id, ".claude.json"), '{"oauthAccount":{"accountUuid":"stray"}}');
+      utimesSync(join(root, id), new Date(0), new Date(0));
+    }
+    mkdirSync(join(t.dataDir, "inbox"), { recursive: true });
+    writeFileSync(join(t.dataDir, "inbox", "accounts.json"), "{ not json");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1000, hardLimitMs: 1000 });
+    await accounts.sweep();
+    expect(t.folders().sort()).toEqual(["empty-1", "stray-1"]);
+    rmSync(join(t.dataDir, "inbox", "accounts.json"));
+    await accounts.sweep();
+    expect(t.folders()).toEqual(["stray-1"]);
   });
 });
 
