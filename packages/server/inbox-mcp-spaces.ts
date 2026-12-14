@@ -12,7 +12,7 @@ import * as z from "zod";
 import { Choice, Key, KeyDecision, Phase, Ref, RefUrl, SpaceKind, spaceKinds, StateUpdate } from "@plannotator/shared/inbox/spaces/contract";
 import { spaceDigest } from "@plannotator/shared/inbox/spaces/digest";
 import { outwardEvent, outwardReason } from "@plannotator/shared/inbox/spaces/outward";
-import { type Actor, type ActorWho, type Event, type SpaceStore, spaceRequestHash } from "@plannotator/shared/inbox/spaces/store";
+import { type Actor, type ActorWho, type Event, eventsPage, type SpaceStore, spaceRequestHash } from "@plannotator/shared/inbox/spaces/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { guarded, type ToolResult } from "./inbox-mcp-result";
@@ -35,8 +35,7 @@ const ITEM_ID = Key.optional().describe("The item it is about.");
 
 type Identity = { agent_session?: string; agent_name?: string; agent_host?: string };
 
-/** read_space without since: the state and at most this many of the most recent events (`earlier_events`: how many it left out). */
-export const READ_SPACE_EVENTS = 200;
+export { READ_SPACE_EVENTS } from "@plannotator/shared/inbox/spaces/store";
 
 function whoOf(input: Identity): ActorWho {
   const host = input.agent_host?.trim() || null;
@@ -114,7 +113,8 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
           ...(input.repo === undefined ? {} : { repo: input.repo }),
           ...(input.kind === undefined ? {} : { kind: input.kind }),
           ...(thread ? { threadId: thread.thread_id } : {}),
-          idempotency: idempotencyOf("create_space", input),
+          // Compared by the thread it links (a message id names its thread), as the window's create is.
+          idempotency: idempotencyOf("create_space", { ...input, threadId: thread?.thread_id }),
         });
         return result({ id: made.id, seq: 1, keep: spaceKinds[made.state.kind ?? "plan"].keep });
       }),
@@ -255,15 +255,15 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
         const events = spaces.events(input.spaceId);
         const keep = spaceKinds[state.kind ?? "plan"].keep;
         const damage = damaged ? { damaged } : {};
+        // One bounded page (`eventsPage`): without since the most recent (`earlier_events`), with it the first after it
+        // (`later_events`: read on from the last one's seq).
+        const { events: page, ...left } = eventsPage(events, input.since ?? null);
         if (input.since === undefined) {
-          // The state and the most recent events; the earlier ones are read with since.
-          const thread = events.slice(-READ_SPACE_EVENTS);
-          const earlier = events.length - thread.length;
-          return result({ id: input.spaceId, seq: state.seq, keep, state, thread: thread.map(outwardEvent), ...(earlier > 0 ? { earlier_events: earlier } : {}), ...damage });
+          return result({ id: input.spaceId, seq: state.seq, keep, state, thread: page.map(outwardEvent), ...left, ...damage });
         }
         // A read mints no actor: an agent with none here has no previous write, so its digest has no "since" lines.
         const by = { id: spaces.findActor(whoOf(input)) ?? "" };
-        return result({ id: input.spaceId, seq: state.seq, events: events.filter((r) => r.seq > input.since!).map(outwardEvent), ...damage }, spaceDigest(state, events, by.id, state.seq + 1));
+        return result({ id: input.spaceId, seq: state.seq, events: page.map(outwardEvent), ...left, ...damage }, spaceDigest(state, events, by.id, state.seq + 1));
       }),
   );
 }
