@@ -165,6 +165,13 @@ describe("reviewDefaults persistence", () => {
     expect(cfg.reviewDefaults).toEqual({ other: { defaultDiffType: "x" }, jj: { defaultDiffType: "jj-evolog" } });
     expect(getServerConfig(null).reviewDefaults?.jj).toEqual({ defaultDiffType: "jj-evolog" });
   });
+
+  test("a config.json from an older build with the Plans switches loads, and a save keeps them", () => {
+    writeFileSync(join(tempDir, "config.json"), JSON.stringify({ inboxPlans: true, inboxSpaceShare: true, inboxSpacesView: "list", diffOptions: { defaultDiffType: "uncommitted" } }));
+    expect(loadConfig().diffOptions?.defaultDiffType).toBe("uncommitted");
+    saveConfig({ displayOptions: { textSize: 17 } });
+    expect(JSON.parse(readFileSync(join(tempDir, "config.json"), "utf8"))).toMatchObject({ inboxPlans: true, inboxSpaceShare: true, inboxSpacesView: "list", displayOptions: { textSize: 17 } });
+  });
 });
 
 describe("displayOptions persistence", () => {
