@@ -10,6 +10,8 @@ export interface SideButton {
   label: string;
   /** Why the thread's owner can't be asked now: Side is drawn in its place, disabled, with this as its tooltip and name. */
   off?: string;
+  /** With `off`: Debug in Side's hover card (sideDebug.ts), when this computer can start that agent in the thread's folder. */
+  offAction?: { label: string; onPress: () => void };
 }
 
 /** Side with no agent mark to draw: the two bubbles, "Side chat". */

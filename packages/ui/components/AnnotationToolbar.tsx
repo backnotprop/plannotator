@@ -11,6 +11,7 @@ import { FloatingQuickLabelPicker } from "./FloatingQuickLabelPicker";
 import { FloatingSelectionActionsPicker } from "./SelectionActionsDropdown";
 import { buildSelectionActionContext, type SelectionAction, type SelectionActionContext } from "../utils/selectionActions";
 import { HostTitle } from './HostTitle';
+import { SideOffCard } from './SideOffCard';
 import { TOUCH_PRIMARY_QUERY } from "../utils/touchSelection";
 import {
   getTouchSelectionToolbar,
@@ -131,9 +132,11 @@ interface AnnotationToolbarProps {
    * `off`: the host can't take a side question now and says why: the button
    * stays in its place, the same size, disabled (`aria-disabled`, still
    * focusable), with `off` as its tooltip and accessible name; a press does
-   * nothing and the toolbar stays open.
+   * nothing and the toolbar stays open. `offAction` with `off`: the host's way
+   * to find out why (the Inbox's Debug): the dimmed button then opens a hover
+   * card (`SideOffCard`) with `off` and that one button, in place of the tooltip.
    */
-  sideButton?: { icon?: React.ReactNode; label: string; off?: string };
+  sideButton?: { icon?: React.ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void } };
   /**
    * Whether the package's own quick labels are offered (default true).
    * `false` hides the Zap picker button and the Alt+digit label shortcuts on
@@ -607,7 +610,9 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
           return (
             <>
               <div className="w-px h-5 bg-border mx-0.5" />
-              {sideButton ? (
+              {sideButton?.off && sideButton.offAction ? (
+                <SideOffCard icon={sideButton.icon ?? <MessagesSquareIcon />} off={sideButton.off} action={sideButton.offAction} />
+              ) : sideButton ? (
                 // The host's own drawing (`sideButton`): icon-only, as its neighbours are, named by its tooltip.
                 // Off: the same button, dimmed and inert, named by why.
                 <ToolbarButton

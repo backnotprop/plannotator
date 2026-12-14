@@ -595,7 +595,11 @@ in 0.42.0 (proven by diffing the mounted `outerHTML` against the base commit).
   without `onSide`. The press is unchanged. The Plannotator Inbox passes the
   mark of the agent that owns the thread ("Side chat with Claude"). `off` (a
   reason): the same button in the same place, dimmed, `aria-disabled` and
-  inert, with the reason as its tooltip and accessible name.
+  inert, with the reason as its tooltip and accessible name. `offAction`
+  (`{ label, onPress }`, with `off`): the dimmed button opens a hover card
+  instead (`components/SideOffCard`, ui's Popover: hover, or a press, Enter
+  focusing the action; Escape closes the card alone) with the reason and that
+  one button; the Inbox's Debug.
 - **`inbox-thread/icons` `hostHasMark(host)`**: whether `HostMark` draws that
   host's own mark and not its neutral code glyph, for a place that would rather
   draw something else than the neutral glyph. `HostMark` renders as before.

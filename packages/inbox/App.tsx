@@ -4038,7 +4038,7 @@ function Inbox() {
     threadId: route.thread && !machineOf(route.thread) ? route.thread : null,
     phone,
     openThread: (threadId) => writeRoute({ page: 'inbox', project: null, thread: threadId }),
-    replyInThread: (threadId, words) => setAskReply({ threadId, words }),
+    replyInThread: (threadId, words) => setAskReply({ threadId, words }), debug: { project: thread && thread.thread_id === route.thread ? thread.project : null, version: settings?.version ?? null, showToast },
   });
   // Floating reply drafts in the corner, beside this thread's Ask chat (approval "inbox-reply-floaters").
   const floaters = useReplyFloaters({
