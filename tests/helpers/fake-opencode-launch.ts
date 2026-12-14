@@ -237,6 +237,8 @@ const server = http.createServer(async (req, res) => {
   return send(404, {});
 });
 server.listen(port, "127.0.0.1");
+// The shared server outlives the Inbox that started it, so it ends with the test instead: once the test's folder is gone.
+setInterval(() => { if (!fs.existsSync(dir)) process.exit(0); }, 200).unref();
 const resumed = process.env.PLANNOTATOR_INBOX_LAUNCHED_SESSION;
 if (resumed) { sessions.set(resumed, { busy: false }); void watch(resumed); }
 // The Inbox's shared server: watch every session its list names, let go of one taken off it (as the plugin does).
