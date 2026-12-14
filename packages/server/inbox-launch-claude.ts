@@ -588,17 +588,18 @@ export type ClaudeHost = ReturnType<typeof createClaudeHost>;
 const CLAUDE = "claude-code" as const;
 /** The agent's own Inbox call never prompts, whatever the person's permission mode. */
 const INBOX_TOOL_PERMISSION = `mcp__plannotator__${INBOX_TOOL_NAME}`;
-/** A Super Thread reader's two verdict commands, allowed on top of whatever the person's own settings allow. */
-export const CLAUDE_VERDICT_ALLOW: readonly string[] = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)"];
-/** A scheduled watch's check only (`superReader: { watch }`): its app's tools, through the Inbox (inbox-super-watch-tools.ts). */
-export const CLAUDE_WATCH_ALLOW: readonly string[] = [...CLAUDE_VERDICT_ALLOW, "Bash(plannotator inbox composio:*)"];
+/**
+ * A Super Thread reader's and watch's commands, allowed on top of whatever the person's own settings allow: the two
+ * verdicts and the connected apps' tools, through the Inbox (inbox-super-watch-tools.ts).
+ */
+export const CLAUDE_VERDICT_ALLOW: readonly string[] = ["Bash(plannotator inbox bring:*)", "Bash(plannotator inbox quiet:*)", "Bash(plannotator inbox composio:*)"];
 /**
  * A scheduled watch's check: its verdicts and app tools, and reading and editing its own notes folder, which sits
  * outside the folder the check runs in (as the Inbox assistant's notes do).
  */
 export const claudeWatchAllow = (notesFolder: string, platform: NodeJS.Platform = process.platform): string[] => {
   const read = claudeReadRule(notesFolder, platform);
-  return [...CLAUDE_WATCH_ALLOW, read, read.replace(/^Read\(/, "Edit(")];
+  return [...CLAUDE_VERDICT_ALLOW, read, read.replace(/^Read\(/, "Edit(")];
 };
 /**
  * The Inbox assistant's own runs only (inbox-assistant-router.ts, `superReader: "assistant"`), never a Super Thread

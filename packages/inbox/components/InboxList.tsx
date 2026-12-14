@@ -55,7 +55,6 @@ import { PickBox, PickMark } from './PickBar';
 import type { BulkWrites } from '../bulkWrites';
 import { FoldedBlocker, GroupBand, newSince } from './GroupBand';
 import { CuratedLine, QuietBand } from '../super/QuietBand';
-import { bandOnScreen, useBandTip, type BandTipHost } from '../bandTip';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
@@ -171,8 +170,6 @@ export interface InboxListProps {
   onRowAction?: (row: InboxListRow, action: RowMenuAction) => unknown;
   /** The picks' actions (bulkWrites.ts): rows can be picked, from the row menu, the ⋮ or ⌘ / Shift and a click. Absent: no picking. */
   bulk?: BulkWrites;
-  /** The Group tip (bandTip.ts): a band's one-time tooltip about its menu. Absent: none. */
-  bandTip?: BandTipHost;
   /** A press on a starred row's star. Absent (an older Inbox keeps no pins): the star is only a mark. */
   onUnstar?: (row: InboxListRow) => void;
   /** Snooze a row until a moment, from its menu (approval "inbox-snooze"). Absent (an older Inbox keeps no snoozes): no Snooze. */
@@ -325,8 +322,7 @@ function TitleCell({ row, pill = false, noPreview = false }: { row: InboxListRow
 
 /**
  * Below this list width the wide row of every project leaves its title cell
- * too little room (the project and agents, words, badge, open counts and time
- * columns are fixed at 220px, 124px, 52px, 84px and 76px), so the list draws
+ * too little room when all its marks are present, so the list draws
  * the three-line rows instead.
  */
 export const WIDE_ROWS_MIN_LIST_WIDTH = 900;
@@ -352,8 +348,8 @@ export const FULL_WORDS_MIN_LIST_WIDTH = 1150;
  * them out). Six columns: the agents' marks and the project after them, the
  * title cell (the thread's name in bold when unread, then the grey preview),
  * then right-aligned the words, the badge, the open counts (the action pill,
- * `?N`) and the time, each in a column of its own so they line up down the
- * list. In one project's list (`filtered`) the first column holds the marks alone.
+ * `?N`) and the time. Across projects empty columns give their space back to the
+ * title. In one project's list (`filtered`) the first column holds the marks alone.
  * A list with a pinned row adds the pin's column just left of the open counts.
  */
 /** Settings → Rows' choices a row reads beyond the list column's classes (listLook.ts). */
@@ -405,8 +401,7 @@ function WideRow({ row, project, away, selected, filtered, lit, pinned, pinColum
       <span className="ib-subj">
         <TitleCell row={row} pill={pill} noPreview={noPreview} />
       </span>
-      {/* Every column right of the words has a fixed width, so each lines up down the list. The words (a draft,
-          Undelivered, Read …) take the width they need, between the title cell and the badge (a tag's name first). */}
+      {/* The words (a draft, Undelivered, Read …) follow the title cell, a tag's name first. */}
       <span className="ib-cw">
         {tagName}
         <EndedMark row={row} />
@@ -513,11 +508,11 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
             {tagName}
             {!timeBelow && time}
           </div>
-          {/* Line 2: the title, never cut: a long one wraps (in its pill, one line cut with "…"). With no preview
-              (`twoLines`) one line cut with "…", the row's end at its right (rowTwoLines.css, `.ib-l2-end`). */}
+          {/* The main list cuts long titles on one line. Beside a thread a plain title with a preview can wrap.
+              With no preview (`twoLines`) the marks share the title line (rowTwoLines.css, `.ib-l2-end`). */}
           {!compact && (
             <div className={twoLines ? 'ib-l2 ib-l2-end' : 'ib-l2'}>
-              <RowTitle row={row} className="ib-title" pill={pill} tip={pill || twoLines} />
+              <RowTitle row={row} className="ib-title" pill={pill} tip />
               {twoLines && lineEnd}
             </div>
           )}
@@ -550,7 +545,7 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
 /**
  * A row on a phone, read like a mail app's, in the three-line row's order
  * (approval "inbox-list-row-v2", 2026-10-30): the agents' tiles and the
- * project and the time on line 1; the title on line 2, never cut; the grey
+ * project and the time on line 1; the title on line 2; the grey
  * preview with the guided review book, then the pin, the badge and the count
  * at the right end of line 3. A pin with nothing else for line 3 stays at the
  * right end of line 1, before the time.
@@ -636,7 +631,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
             {tagName}
             {!timeBelow && time}
           </span>
-          {/* Line 2: the title, never cut (in its pill, one line cut with "…"); compact rows have it on line 1. */}
+          {/* A single line for the title, on line 1 in compact rows. */}
           {!compact && <RowTitle row={row} className="ib-m2" pill={pill} />}
         </>
       )}
@@ -912,11 +907,7 @@ export function InboxList(props: InboxListProps) {
   // Shift+F10 opens a row's menu (the context-menu key too), named on each row for assistive technology.
   const rowKeys = onRowAction ? shortcutAria({ scope: inboxListShortcuts, action: 'rowMenu' }) : undefined;
   // A group band's menu (markAllRead.ts `bandMenuOf`). Not while picking: the band's box is the picks' then.
-  const bands = props.bulk && !pick.on ? bandMenuOf(sections, props.bulk, () => bandTip.menuOpened()) : undefined;
-  // The bands drawn that have a menu now, for the Group tip: none while picking, none while a thread covers the list.
-  const menuBands =
-    bands && props.covered !== true ? (listBands ?? visible).filter((section) => bands.actionsOf(section.id).length > 0).map((section) => section.id) : [];
-  const bandTip = useBandTip(props.bandTip, props.phone === true, menuBands, (id) => bandOnScreen(bodyRef.current, id));
+  const bands = props.bulk && !pick.on ? bandMenuOf(sections, props.bulk) : undefined;
   // The row callbacks keep one identity for the list's life (they call the latest props), so a row whose
   // data did not change is not rendered again when the list is (ListRow is memoized on its row's content).
   const latest = useRef(props);
@@ -1174,10 +1165,6 @@ export function InboxList(props: InboxListProps) {
                   open={open}
                   menu={menuRow === bandMenuId(section.id)}
                   keys={bands && bands.actionsOf(section.id).length > 0 ? rowKeys : undefined}
-                  tip={bandTip.shown?.band === section.id ? bandTip.shown.words : null}
-                  tipEnd={props.phone === true}
-                  onPointed={() => bandTip.pointed(section.id)}
-                  onLeft={() => bandTip.left(section.id)}
                   onToggle={(band) => {
                     // Focus in a row of the group that closes goes to its header, not to the page.
                     const active = document.activeElement;

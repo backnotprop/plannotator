@@ -41,7 +41,7 @@ export function reviewOnlyOf(settings: { full_inbox?: { on: boolean } } | null |
 }
 
 /** The pages only the full Inbox has. The Inbox's list counts only without a thread open (a review's thread opens there). */
-const FULL_INBOX_PAGES: ReadonlySet<Route['page']> = new Set(['board', 'artifacts', 'scheduled', 'plans', 'grid', 'tour']);
+const FULL_INBOX_PAGES: ReadonlySet<Route['page']> = new Set(['board', 'artifacts', 'scheduled', 'grid', 'tour']);
 
 /** Where a load on `route` goes while code review only: Reviews, or null to stay. */
 export function reviewOnlyHome(route: Route): Route | null {

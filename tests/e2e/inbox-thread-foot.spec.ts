@@ -263,7 +263,9 @@ for (const width of [390, 320]) {
 
 test('step 4 keeps the comment count in the Draft pill; the pick words go', async () => {
   const { page } = world;
-  for (const l of [{ width: 1440, file: true, thread: 'checkout' }, { width: 1280, file: true, thread: 'checkout' }] as Layout[]) {
+  // Beside a file the thread is 440 wide: "12" open questions take the row to step 4 (the checkout's "1" stops at
+  // step 3, its words whole, the comment count among them).
+  for (const l of [{ width: 1440, file: true, thread: 'many' }, { width: 1280, file: true, thread: 'many' }] as Layout[]) {
     await open(l);
     const m = await measure(page);
     expect(m.fit, nameOf(l)).toContain('draft');
@@ -281,6 +283,12 @@ test('step 4 keeps the comment count in the Draft pill; the pick words go', asyn
     await expect(page.getByRole('dialog', { name: '1 comment', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(pill).toBeFocused();
+  }
+  // Short of step 4 the count is in the words, never lost: the checkout beside a file (step 3 on today's widths).
+  await open({ width: 1440, file: true, thread: 'checkout' });
+  if (!(await measure(page)).fit?.split(' ').includes('draft')) {
+    await expect(page.locator('.ib-pfoot button[data-draft-comments]')).toBeVisible();
+    await expect(page.locator('.ib-pfoot button[data-draft-comments]')).toHaveText('1 comment');
   }
   // Wide enough for the words: no count in the pill, the words as before.
   await open({ width: 1440, file: false, thread: 'checkout' });

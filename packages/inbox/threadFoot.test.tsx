@@ -1,8 +1,7 @@
 /**
  * The thread's foot with the reply box closed (approval "thread-foot-status-right",
- * option A): the buttons first, in today's order, then the draft status (drawn at
- * the row's right end, or on its own line above the buttons where the row is
- * narrow: CSS, proved in tests/e2e/inbox-mark-read.spec.ts). One count per thing
+ * option A): the buttons first, in today's order, then the draft status right
+ * after them. One count per thing
  * (approval "reply-bar-pairs"): the open questions count the unanswered ones, the
  * draft counts the picks, and the skip for this Send is the open questions list's
  * first row. Send and Edit draft are described by the draft and the skip. The
@@ -211,8 +210,11 @@ test.skipIf(!hasDom)('one count per thing: the draft status after the buttons co
   await until(() => !!foot(el), 'the foot');
   // Before a pick: the buttons alone, no status.
   expect(foot(el).querySelector('[data-foot-status]')).toBeNull();
-  expect(labels(foot(el))).toEqual(['Reply', '2 open questions']);
+  // The first question stopped the agent: the button says so beside the count.
+  expect(labels(foot(el))).toEqual(['Reply', '2 open questions· Stopped']);
+  expect(foot(el).querySelector('[data-open-questions]')!.getAttribute('aria-label')).toBe('2 open questions, Stopped');
 
+  // Picking the stopped one puts it in the draft: the other does not stop the agent, so the count stands alone.
   await pickFirst(el);
   const row = foot(el);
   const [buttons, status] = [...row.children] as HTMLElement[];

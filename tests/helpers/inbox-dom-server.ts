@@ -380,19 +380,16 @@ const leakedIds =
     ...(config.inboxMarkReadWarning === undefined ? { inboxMarkReadWarning: false } : {}),
     ...((config.inboxReveals as { view_choice?: unknown } | undefined)?.view_choice === undefined ? { inboxReveals: { ...(config.inboxReveals as Record<string, unknown> | undefined), view_choice: { shownAt: "2026-10-01T10:00:00.000Z" } } } : {}),
   };
-  // The Group tip (band-tip.ts, a band's one-time tooltip) too, so no hover in a test shows it. And Code review's
-  // one-time offer, as already shown (the switch stays as the world set it): on the release-numbered modes (whats-new,
-  // restart, reload-hosts) it opens at once, over the window a test drives.
-  const reveals = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
-  if (reveals?.band_tip === undefined) Object.assign(settled, { inboxReveals: { ...reveals, band_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  // Code review's one-time offer, as already shown (the switch stays as the world set it): on the release-numbered modes
+  // (whats-new, restart, reload-hosts) it opens at once, over the window a test drives.
   const revealsNow = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsNow?.code_review === undefined) Object.assign(settled, { inboxReveals: { ...revealsNow, code_review: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   // The Search tip (search-tip.ts) as shown, so no test's first search opens it beside the palette.
   const revealsLast = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsLast?.search_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsLast, search_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
-  // The message rail tip (ticks-tip.ts) as shown, so no thread a test opens shows it beside the rail.
+  // The message rail pointer (ticks-tip.ts) as shown, so no long thread a test opens shows it at the thread's ⋯.
   const revealsRail = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
-  if (revealsRail?.ticks_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsRail, ticks_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  if (revealsRail?.rail_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsRail, rail_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   // Grid's removal notice (reveals.ts `grid_notice`) as shown: once `GRID_REMOVAL_NOTICE_ON` is true, it would open over
   // a release-numbered mode's window in a world with Grid on.
   const revealsGrid = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;

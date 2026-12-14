@@ -12,6 +12,16 @@ import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
 
 describe("parse", () => {
+  test("an ask takes a stable key, a source on creation and the three request states", () => {
+    const args = ["ask", "mac", "--name", "Clean install", "--from", "msg_one", "--state", "in-progress", "--json"];
+    expect(parseCoordinatorCommand(args)).toMatchObject({ ok: true, json: true, call: { verb: "ask", key: "mac", from: "msg_one", name: "Clean install", state: "in-progress" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--state", "complete"])).toMatchObject({ ok: true, call: { key: "mac", state: "complete" } });
+    expect(parseCoordinatorCommand(["asks"])).toMatchObject({ ok: true, call: { verb: "asks" } });
+    for (const argv of [["ask", "mac"], ["ask", "a b", "--state", "open"], ["ask", "mac", "--state", "working"], ["asks", "--from", "msg_one"], ["list", "--state", "complete"]]) {
+      expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    }
+  });
+
   test("each verb's words and flags", () => {
     const call = (argv: string[]) => {
       const parsed = parseCoordinatorCommand(argv);
@@ -30,6 +40,7 @@ describe("parse", () => {
     expect(call(["point", "msg_01LEDGER"])).toEqual({ verb: "point", thread: "msg_01LEDGER" });
     expect(call(["start", "--agent", "codex", "--project", "ledger", "--name", "Ledger rounding bug", "--body", "Fix it."])).toEqual({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Fix it." });
     expect(call(["start", "--folder", "~/harbor", "--name", "Dry run", "--body", "-"])).toEqual({ verb: "start", folder: "~/harbor", name: "Dry run", stdin: true });
+    expect(call(["start", "--agent", "codex", "--model", "gpt-6.2-astra", "--effort", "high", "--project", "ledger", "--name", "n", "--body", "b"])).toEqual({ verb: "start", agent: "codex", model: "gpt-6.2-astra", effort: "high", project: "ledger", name: "n", body: "b" });
     expect(call(["tell", "msg_01QUILL", "PR", "#212", "merged."])).toEqual({ verb: "tell", thread: "msg_01QUILL", text: "PR #212 merged." });
     expect(call(["tell", "msg_01QUILL", "-"])).toEqual({ verb: "tell", thread: "msg_01QUILL", stdin: true });
     for (const verb of ["adopt", "release", "done", "stop"]) expect(call([verb, "msg_01HARBOR"])).toEqual({ verb, thread: "msg_01HARBOR" });
@@ -44,7 +55,7 @@ describe("parse", () => {
   });
 
   test("bad usage is refused with words", () => {
-    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"]]) {
+    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"], ["send", "ses_1", "--model", "m", "--name", "n", "--body", "b"], ["start", "--effort", "", "--project", "ledger", "--name", "n", "--body", "b"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
   });

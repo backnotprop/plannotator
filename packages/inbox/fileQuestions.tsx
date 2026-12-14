@@ -131,6 +131,7 @@ export function useFileQuestionViewerProps(questions: FileQuestions | null | und
         return text ? <span className="ib-qfoot-st">{text}</span> : null;
       },
       questionContractLines: true,
+      questionLayout: 'ledger' as const,
       questionOptionLines: true,
       questionChangeLines: true,
     };

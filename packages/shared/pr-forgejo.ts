@@ -24,6 +24,7 @@ import { join } from "path";
 import { getPlannotatorDataDir } from "./data-dir";
 import { patchFileStarts } from "@plannotator/core/diff-paths";
 import { getForgejoOrigin } from "./pr-types";
+import { FORGE_REF_BODY_MAX, type ForgeRefCardData, type ForgeRefChecks } from "@plannotator/core/forge-ref-card";
 import type {
   ForgejoPRRef,
   PRContext,
@@ -916,4 +917,85 @@ export async function fetchFjPRList(runtime: PRRuntime, ref: ForgejoPRRef): Prom
   } catch {
     return [];
   }
+}
+
+// --- Hover card (the Inbox's thread PRs and its cards) ---
+
+interface FjCardPull extends FjPullRequest {
+  created_at?: string;
+  updated_at?: string;
+  closed_at?: string | null;
+  merged_at?: string | null;
+  comments?: number;
+  additions?: number;
+  deletions?: number;
+  assignees?: FjUser[] | null;
+}
+
+/**
+ * One pull request as a hover card and the Inbox's thread PRs read it (`ref-cards.ts`), in two reads: the PR, and its
+ * head commit's combined status (`/commits/{sha}/status`, the newest status per context; best effort). Throws
+ * `ForgejoApiError` (its `status` is the HTTP status). `signal` aborts its requests. Avatars are left out (the card
+ * draws the initial), so nothing but the instance is asked.
+ */
+export async function fetchFjPRCard(runtime: PRRuntime, ref: ForgejoPRRef, signal?: AbortSignal): Promise<ForgeRefCardData> {
+  const base = context(runtime, ref);
+  signal?.throwIfAborted();
+  const ctx: FjContext = signal
+    ? { ...base, fetch: ((input, init) => base.fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal })) as typeof fetch }
+    : base;
+  const pr = await json<FjCardPull>(ctx, `${repoPath(ref)}/pulls/${ref.number}`, "fetch the pull request");
+  const sha = pr.head?.sha;
+  const combined = sha
+    ? await json<{ statuses?: FjStatus[] | null }>(ctx, `${repoPath(ref)}/commits/${encodeURIComponent(sha)}/status`, "fetch the PR's status").catch(() => null)
+    : null;
+  let checks: ForgeRefChecks | null = null;
+  const statuses = combined?.statuses ?? [];
+  if (statuses.length > 0) {
+    let passed = 0;
+    let failed = 0;
+    let pending = 0;
+    for (const status of latestForgejoStatuses(statuses)) {
+      const s = (status.status ?? "").toLowerCase();
+      if (s === "success") passed++;
+      else if (s === "failure" || s === "error") failed++;
+      else if (s === "pending") pending++;
+    }
+    // A state this code does not know (warning, skipped) counts for nothing, so it never reads as passed.
+    const total = passed + failed + pending;
+    if (total > 0) checks = { state: failed > 0 ? "failure" : pending > 0 ? "pending" : "success", passed, failed, pending, total };
+  }
+  const state: ForgeRefCardData["state"] =
+    pr.merged === true ? "merged" : (pr.state ?? "").toLowerCase() === "closed" ? "closed" : pr.draft === true ? "draft" : "open";
+  const body = pr.body ?? "";
+  const person = (u: FjUser | null | undefined) => (userName(u) ? { login: userName(u), avatarUrl: null } : null);
+  return {
+    platform: "forgejo",
+    kind: "pull",
+    repo: `${ref.owner}/${ref.repo}`,
+    number: ref.number,
+    url: webUrl(ref),
+    title: pr.title ?? "",
+    state,
+    author: person(pr.user),
+    createdAt: pr.created_at ?? "",
+    updatedAt: pr.updated_at ?? "",
+    closedAt: state === "merged" ? (pr.merged_at ?? pr.closed_at ?? null) : state === "closed" ? (pr.closed_at ?? null) : null,
+    labels: (pr.labels ?? []).flatMap((label) => (label.name ? [{ name: label.name, color: /^[0-9a-f]{6}$/i.test(label.color ?? "") ? label.color! : "888888" }] : [])),
+    assignees: (pr.assignees ?? []).flatMap((u) => person(u) ?? []),
+    comments: typeof pr.comments === "number" ? pr.comments : 0,
+    body: body.slice(0, FORGE_REF_BODY_MAX),
+    bodyCut: body.length > FORGE_REF_BODY_MAX,
+    lastComment: null,
+    linked: [],
+    pull: {
+      base: pr.base?.ref ?? "",
+      head: pr.head?.ref ?? "",
+      additions: typeof pr.additions === "number" ? pr.additions : 0,
+      deletions: typeof pr.deletions === "number" ? pr.deletions : 0,
+      files: typeof pr.changed_files === "number" ? pr.changed_files : 0,
+      review: null,
+      checks,
+    },
+  };
 }

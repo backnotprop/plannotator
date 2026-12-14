@@ -77,8 +77,7 @@ test.skipIf(!hasDom)('off: no window piece asks for the record, not on a record 
   }
   await render(
     <>
-      <CoordinatorNav />
-      <CoordinatorNav place="group" />
+      <CoordinatorNav wrap={(fn) => fn} header={null} labelId="label" bodyId="body" closed={false} />
       {withCoordinator({ thread: thread('msg_chat'), phone: false, open: () => {} }, <Pane notice={null} />)}
     </>,
   );

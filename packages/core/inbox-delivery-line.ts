@@ -191,7 +191,14 @@ export interface DeliveryLine {
    * take it now: idle, or Send now pressed), the band reads "Sending to X…"
    * for its first minute, then "Undelivered N min · X has not taken it yet".
    */
-  wait?: { since: string; steerable: boolean; autoSendAt: string | null; sending?: { from: string; now: boolean } };
+  wait?: {
+    since: string;
+    steerable: boolean;
+    autoSendAt: string | null;
+    sending?: { from: string; now: boolean };
+    /** How many of the thread's messages wait and go in together, this one among them (approval "inbox-send-all"); absent: it alone. */
+    count?: number;
+  };
   /** It went into the turn by itself after this many minutes ("went into its turn by itself after 5 min"). */
   autoAfterMin?: number;
   /** Marked to go in by itself, but it went in when the turn ended (the session's own Ask question held it). */
@@ -230,18 +237,21 @@ export interface UndeliveredWords {
 }
 
 /**
- * How long a reply has waited, in the Inbox's age units (a board card's "5m", "3h", "2d"): whole minutes under an
- * hour, whole hours under a day, then whole days; never seconds. Null under a minute.
+ * How long since `since`, in the Inbox's age units (a board card's "5m", "3h", "2d"): whole minutes under an hour,
+ * whole hours under a day, then whole days; never seconds. Null under a minute. `spoken` spells every unit out for
+ * an accessible name ("5 minutes"). A reply's wait here; the checklist's edge line too (inbox steps/edgeLine.ts).
  */
-function undeliveredAge(since: string, now: number): { short: string; long: string } | null {
+export function inboxAge(since: string, now: number): { short: string; long: string; spoken: string } | null {
   const minutes = wholeMinutes(since, now);
   if (minutes < 1) return null;
-  if (minutes < 60) return { short: `${minutes}m`, long: `${minutes} min` };
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (minutes < 60) return { short: `${minutes}m`, long: `${minutes} min`, spoken: plural(minutes, 'minute') };
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return { short: `${hours}h`, long: `${hours} hour${hours === 1 ? '' : 's'}` };
+  if (hours < 24) return { short: `${hours}h`, long: plural(hours, 'hour'), spoken: plural(hours, 'hour') };
   const days = Math.floor(hours / 24);
-  return { short: `${days}d`, long: `${days} day${days === 1 ? '' : 's'}` };
+  return { short: `${days}d`, long: plural(days, 'day'), spoken: plural(days, 'day') };
 }
+const undeliveredAge = inboxAge;
 
 /** "Undelivered 3 min", "Undelivered 2 hours", "Undelivered 1 day" ("Undelivered" under a minute). */
 export function undeliveredLabel(since: string, now: number): string {
@@ -255,7 +265,19 @@ export function undeliveredShort(since: string, now: number): string {
   return age ? `Undelivered ${age.short}` : 'Undelivered';
 }
 
+/** How many wait: "3 undelivered, 2 min" ("3 undelivered" under a minute). */
+function undeliveredCountLabel(count: number, since: string, now: number): string {
+  const age = undeliveredAge(since, now);
+  return age ? `${count} undelivered, ${age.long}` : `${count} undelivered`;
+}
+
 export function undeliveredWords(wait: NonNullable<DeliveryLine['wait']>, now: number): UndeliveredWords {
+  if (wait.count && wait.count > 1) {
+    const label = undeliveredCountLabel(wait.count, wait.since, now);
+    if (!wait.autoSendAt) return { label, next: 'it gets them together when it finishes', auto: false };
+    const left = inboxAutoSendInMinutes(wait.autoSendAt, now);
+    return { label, next: left === null ? 'go in together now' : left === 0 ? 'go in together in under a minute' : `go in together in ${left} min`, auto: true };
+  }
   const label = undeliveredLabel(wait.since, now);
   if (wait.autoSendAt) {
     const left = inboxAutoSendInMinutes(wait.autoSendAt, now);
@@ -266,8 +288,9 @@ export function undeliveredWords(wait: NonNullable<DeliveryLine['wait']>, now: n
 }
 
 /** "Sending to X…" or, after Send now, "Sending to X now…": the band's words while a `sending` wait is in its first minute. */
-export function sendingText(wait: Pick<NonNullable<DeliveryLine['wait']>, 'sending'>, name: string): string {
-  return wait.sending?.now ? `Sending to ${name} now…` : `Sending to ${name}…`;
+export function sendingText(wait: Pick<NonNullable<DeliveryLine['wait']>, 'sending' | 'count'>, name: string): string {
+  const what = wait.count && wait.count > 1 ? `Sending ${wait.count} messages` : 'Sending';
+  return wait.sending?.now ? `${what} to ${name} now…` : `${what} to ${name}…`;
 }
 
 /**
@@ -314,6 +337,8 @@ export interface DeliveryLineInput {
   sendingSince?: string | null;
   /** Delivered after the Inbox's own mark: whether it went into the running turn (`delivery.into_turn`). */
   intoTurn?: boolean | null;
+  /** How many messages went in as one turn with it (`delivery.together`): "… · 3 messages together". */
+  together?: number | null;
   /** Override the connection's wait before it goes in by itself (null: never, e.g. a 👍 note while they wait for the turn). */
   autoSendAfterMs?: number | null;
   /** Who asked for it to go now (`deliver_now_by`), and when (`deliver_now_at`). */
@@ -361,6 +386,7 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
     wait: decision.wait,
     autoAfterMin: decision.autoAfterMin,
     turnEnded: decision.turnEnded,
+    together: input.together ?? undefined,
     now: input.now,
   });
   const command = decision.reason === 'link' ? input.connection?.link_command : undefined;
@@ -395,6 +421,8 @@ export function deliveryText(
     autoAfterMin?: number;
     /** Marked to go in by itself, it went in when the turn ended instead. */
     turnEnded?: boolean;
+    /** This many messages went in as one turn. */
+    together?: number;
     now?: number;
   },
 ): string {
@@ -404,6 +432,7 @@ export function deliveryText(
       // Honest about a reply no connection wakes: another agent read it, which is not the agent it was for taking it.
       if (words.readBy && words.at) return `Read by ${words.readBy}, ${words.time(words.at)}`;
       const base = words.at ? `Delivered to ${name}, ${words.time(words.at)}` : `Delivered to ${name}`;
+      if (words.together && words.together > 1) return `${base} · ${words.together} messages together`;
       if (words.autoAfterMin !== undefined) return `${base} · ${autoAfterText(words.autoAfterMin)}`;
       return words.turnEnded ? `${base} · ${TURN_ENDED_TEXT}` : base;
     }

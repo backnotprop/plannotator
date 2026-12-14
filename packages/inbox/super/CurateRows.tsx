@@ -53,8 +53,7 @@ export const wakeableTargets = (model: ComposeSessionsModel | null) => composeTa
 const lastPart = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 export function folderWords(folder: InboxScheduledFolder | null, model: ComposeSessionsModel | null): string {
-  if (!folder) return W.pickFolder;
-  if ('scratch' in folder) return W.inScratch;
+  if (!folder || 'scratch' in folder) return W.inScratch;
   if ('path' in folder) return W.inFolder(lastPart(folder.path));
   const project = model?.launch?.projects.find((p) => p.id === folder.project_id);
   return W.inFolder(project?.name ?? folder.project_id);

@@ -104,7 +104,6 @@ export const ROUTE_FILES = [
   'packages/shared/html-assets.ts',
   'packages/shared/inbox/connection.ts',
   'packages/shared/inbox/debug-log.ts',
-  'packages/shared/plans/routes.ts',
   'packages/shared/sem-diff-assets.ts',
 ] as const;
 

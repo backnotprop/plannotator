@@ -1891,7 +1891,6 @@ export function createComposioClient(options: {
             : typeof row.triggers_count === "number"
               ? row.triggers_count
               : 0;
-        if (triggersCount <= 0) continue;
         const logo = safeExternalUrl(meta.logo ?? row.logo);
         const desc = firstStr(meta.description, row.description);
         collected.push({
@@ -1939,6 +1938,7 @@ export function createComposioClient(options: {
           (tk.description ? tk.description.toLowerCase().includes(q) : false)
         );
       })
+      .sort((a, b) => Number(b.connected) - Number(a.connected))
       .slice(0, limit);
 
     return { ok: true, data: filtered };

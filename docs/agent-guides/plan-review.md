@@ -21,13 +21,15 @@ PermissionRequest hook fires
         ↓
 Bun server reads plan from stdin JSON (tool_input.plan)
         ↓
-Server starts on random port, opens browser
+Server opens the browser on a random or reused local port
         ↓
 User reviews plan, optionally adds annotations
         ↓
 Approve → stdout: {"hookSpecificOutput":{"decision":{"behavior":"allow"}}}
 Deny    → stdout: {"hookSpecificOutput":{"decision":{"behavior":"deny","message":"..."}}}
 ```
+
+After a denial, the next local review in the same project and plan history tries the previous port first. Bun and Pi consume a one-use `resubmit.port` hint in the history directory. A busy port falls back to a random one. Remote sessions and explicit `PLANNOTATOR_PORT` settings keep their usual behavior.
 
 Only the agent that ran the hook reads that stdout. When it dies before a decision, the review (this default mode only: Claude Code's classic hook, the Codex Stop hook, Gemini CLI, Qwen Code, Mistral Vibe, ZCode) exits on its own: a 10 s timer sees its parent pid change and ends the process, so no orphaned server keeps its port. It does this only while stdout is a pipe or socket and no `PLANNOTATOR_HOST_RESULT_FILE` was given; stdout to a file or terminal (`nohup`), `claude-mod-plan`, `review`, `annotate` and the Inbox never watch their parent (`apps/hook/server/orphan-plan-review.ts`, #3350). Not on Windows, where a process is not reparented.
 
@@ -450,3 +452,9 @@ tests, which use a fake `ctx`).
 - Not in the `headless`, `sdk`, `sdk-minimal` or `acp` profiles; there the
   shared skills run the CLI. Tests: `apps/dsh-plugin/tool.test.ts` (a fake CLI,
   `fixtures/fake-cli.ts`).
+
+## The spaces command (`plannotator space`)
+
+Hidden (HIDDEN_SUBCOMMANDS) until the owner approves its help, `SPACE_COMMAND_USAGE` in `apps/hook/server/cli.ts`; nothing else names it to agents. In what agents see, the hosted service's object is a space (a plan is a space with phases and steps). `apps/hook/server/space-command.ts` mirrors the service's MCP tools one for one (`create_space`, `my_spaces`, `send_version`, `update_item`, `put_file`, `ask_question`, `post_message`, `add_decision`, `put_reference`, `remove_reference`, `reply_to_comment`, `finish_space`, `read_space`, `search`, `wait_for_changes`; arguments `spaceId` and `itemId`, ids passed through untouched; search's `space`, `who` and `kind` take comma-separated lists), for agent hosts without MCP and for a person at a terminal: `plannotator space <tool with dashes> [--<argument> <value>…] [--json]`, or the whole argument object as one JSON argument; a value of `-` is read from stdin. Each action is one `tools/call` to the service's `/mcp` (stateless, protocol `2026-07-28`), except `put-file` with `--content`, which first uploads the bytes (`PUT /v1/files/{sha256}`, lowercase hex SHA-256, with `?team=` when `--team` is given) and then sends `sha256` and `size`, and `wait-for-changes`, which is one `GET /v1/spaces/{id}/events?after=&wait=` (default 25 s) answered as `{ items, last }`. No cache and no retries. `--json` prints the service's JSON; otherwise one or two plain lines. An error prints `code: message (request <id>)` on stderr and exits 1, and so does a 200 that is not the service's JSON (`HTTP 200: not a Plannotator answer`); redirects are not followed. A usage error exits 2 and calls nothing (an unknown flag, `wait-for-changes` without `--after`, a JSON argument that is not an object, an `--agent`/`--team` a header cannot carry).
+
+Sign-in is the computer sign-in `plannotator login` already does (`sign-in` runs it with `--no-browser`, the device flow; there is no `space sign-out`, because `plannotator logout` also unties the Inbox relay and drops paired phones, so a person runs it): one `pct_` key, kept by `packages/server/plannotator-account.ts` in the secret vault (Keychain, Secret Service, DPAPI, or a 0600 file under `<data dir>/inbox/secrets`). The address is the origin signed in at, else `PLANNOTATOR_ACCOUNT_URL`; with neither, every action prints one line saying the address is not set. `x-plannotator-agent` is `--agent`, else the host the shell belongs to (`inboxHostSessionFromEnv`, `inboxShellAgentOf`), else `Terminal`; `--team` sends `x-plannotator-team`. Tests: `apps/hook/server/space-command.test.ts` (a fake service answering with the contract's examples).

@@ -62,6 +62,13 @@ import type { LaunchAvailability, LaunchHost, LaunchHostContext, LaunchHostResul
 export const ORCA_CONNECT_WAIT_MS = 10 * 60_000;
 /** `orca status`, `repo list` and `repo add` may take this long; `agent launch` (it opens the chat) `ORCA_START_TIMEOUT_MS`. */
 const ORCA_READ_TIMEOUT_MS = 10_000;
+/**
+ * What is kept of `orca repo list --json` and `orca worktree list --json`. Orca prints its answer indented, and each
+ * project carries its settings and its icon (an uploaded icon is a data: URL): 35 projects with a few uploaded icons
+ * made 900 KB on one machine, and still 68 KB with the icons shrunk, past the 64 Ki every other call keeps. The cut
+ * JSON read as "Orca didn't list its projects", so every Orca start went to the background.
+ */
+export const ORCA_LIST_OUTPUT_CAP = 32 * 1024 * 1024;
 export const ORCA_START_TIMEOUT_MS = 30_000;
 /** The longest Settings → Agents waits for `orca status` (as long as a read of files would take, in effect). */
 export const ORCA_SETTINGS_WAIT_MS = 1_500;
@@ -292,8 +299,8 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     const orca = orcaFor(e, ctx.platform);
     return orca ? { e, orca } : null;
   };
-  const runOrca = (found: Found, args: string[], opts: { cwd?: string; timeoutMs?: number; login?: LaunchEnv; stdin?: string } = {}) =>
-    found.e.run([found.orca, ...args], { timeoutMs: opts.timeoutMs ?? ORCA_READ_TIMEOUT_MS, ...(opts.cwd ? { cwd: opts.cwd } : {}), env: { ...orcaChildEnv(found.e), ...(opts.login?.PATH ? { PATH: opts.login.PATH } : {}) }, cleanEnv: true, ...(opts.stdin === undefined ? {} : { stdin: opts.stdin }) });
+  const runOrca = (found: Found, args: string[], opts: { cwd?: string; timeoutMs?: number; login?: LaunchEnv; stdin?: string; outputCap?: number } = {}) =>
+    found.e.run([found.orca, ...args], { timeoutMs: opts.timeoutMs ?? ORCA_READ_TIMEOUT_MS, ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.outputCap ? { outputCap: opts.outputCap } : {}), env: { ...orcaChildEnv(found.e), ...(opts.login?.PATH ? { PATH: opts.login.PATH } : {}) }, cleanEnv: true, ...(opts.stdin === undefined ? {} : { stdin: opts.stdin }) });
   const said = (result: { stdout: string; stderr: string }) => `${result.stdout}\n${result.stderr}`.trim().slice(-2000);
   /** Orca is open now: `orca status --json` reaches its runtime. A version it reports says whether Orca is too old. */
   const open = async (found: Found): Promise<boolean> => {
@@ -388,12 +395,12 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
     async workspaces(folder: string, timeoutMs: number = ORCA_READ_TIMEOUT_MS, resolvable?: (path: string) => boolean): Promise<OrcaWorkspace[] | null> {
       const found = await command();
       if (!found) return null;
-      const listed = await runOrca(found, ["repo", "list", "--json"], { cwd: folder, timeoutMs }).catch(() => null);
+      const listed = await runOrca(found, ["repo", "list", "--json"], { cwd: folder, timeoutMs, outputCap: ORCA_LIST_OUTPUT_CAP }).catch(() => null);
       const repos = !listed || listed.timedOut ? null : orcaAnswerOf(listed.stdout);
       if (repos?.ok !== true) return null;
       const repo = orcaRepoIdOf(repos.result, folder, resolvable);
       if (!repo) return [];
-      const read = await runOrca(found, ["worktree", "list", "--repo", `id:${repo}`, "--json"], { cwd: folder, timeoutMs }).catch(() => null);
+      const read = await runOrca(found, ["worktree", "list", "--repo", `id:${repo}`, "--json"], { cwd: folder, timeoutMs, outputCap: ORCA_LIST_OUTPUT_CAP }).catch(() => null);
       const answer = !read || read.timedOut ? null : orcaAnswerOf(read.stdout);
       return answer?.ok === true ? orcaWorkspacesOf(answer.result) : null;
     },
@@ -444,9 +451,11 @@ export function createOrcaLaunchHost(ctx: LaunchHostContext, options: { startTim
 
       // A folder Orca has no project for is added first, as a git project when it is a repository's top, else as a
       // folder. One Orca already has is left as it is.
-      const listed = await runOrca(found, ["repo", "list", "--json"], { cwd: launch.folder });
+      const listed = await runOrca(found, ["repo", "list", "--json"], { cwd: launch.folder, outputCap: ORCA_LIST_OUTPUT_CAP });
       const repos = listed.timedOut ? null : orcaAnswerOf(listed.stdout);
-      ctx.startLog(launch.id, `${shown(["repo", "list", "--json"])}\nexit ${listed.timedOut ? "timed out" : listed.exitCode}`);
+      // An answer that does not read says how much came back, so a cut or garbled list is not taken for Orca's refusal.
+      const unread = !listed.timedOut && !repos ? `\n${Buffer.byteLength(listed.stdout, "utf8")} bytes of stdout that are not Orca's JSON answer` : "";
+      ctx.startLog(launch.id, `${shown(["repo", "list", "--json"])}\nexit ${listed.timedOut ? "timed out" : listed.exitCode}${unread}`);
       if (repos?.ok !== true) return repos?.code === "runtime_unavailable" ? away("absent", "Orca isn't open on this computer.") : away("refused", "Orca didn't list its projects.");
       // The folder as Orca keeps it: its project's own path, or the folder as it is added now (Orca keeps it as given).
       const orcaPath = orcaRepoPathOf(repos.result, launch.folder) ?? launch.folder;

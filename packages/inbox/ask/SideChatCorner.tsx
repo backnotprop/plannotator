@@ -155,6 +155,8 @@ interface Cut {
   radiusTopRight: number;
   ring: string | null;
   shadows: ReturnType<typeof parseBoxShadows>;
+  /** Everything the pane wears (its ring too), as read before the cut took its box-shadow. */
+  worn: ReturnType<typeof parseBoxShadows>;
 }
 
 export function sideChatName(unseen: boolean, answering: boolean): string {
@@ -181,6 +183,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
   useLayoutEffect(() => {
     let frame = 0;
     let last: HTMLElement | null = null;
+    let kept: Cut | null = null;
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => soon()) : null;
     const watched = new Set<Element>();
     const measure = () => {
@@ -219,24 +222,28 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
       // A whole-window layer over the corner, a placeholder pane with no thread in it (Reviews with code review off), or
       // something else's in the pane's corner.
       const notOurs = cornerLayer(corner) || pane.matches('.ib-pempty') || cornerOwned(pane);
-      // The panes' corner, read on the left: the pane against the window's right edge has square right corners.
+      // The pane's own corners, for the edge layers (flush panes are square but for the first one's left).
       const radius = parseFloat(cs.borderTopLeftRadius) || 0;
       const radiusTopRight = parseFloat(cs.borderTopRightRadius) || 0;
       const geo = { sx: SIDE_CORNER_R - gx, sy: SIDE_CORNER_R - gy, R: SIDE_CORNER_R, f: SIDE_CORNER.f };
-      const shadows = parseBoxShadows(cs.getPropertyValue('--ib-pane-shadow'));
+      // What the pane wears round its edge (flush panes: nothing), redrawn along the cut. While cut, its box-shadow is
+      // the cut's own: the last read stands.
+      const shadows = kept?.pane === pane && pane.hasAttribute('data-side-scoop') ? kept.worn : parseBoxShadows(cs.boxShadow);
       const ring = shadows.find(isRingShadow);
       const next: Cut = {
         pane,
         gx,
         gy,
-        // The flat window (rounded panes off, flush with the window): nothing to cut.
-        geo: radius > 0 && scoopFits(geo) ? geo : null,
+        // The flat window (the panes switch off: no ground behind the panes, inbox.css `--ib-pane-r-s`): nothing to cut.
+        geo: parseFloat(cs.getPropertyValue('--ib-pane-r-s')) > 0 && scoopFits(geo) ? geo : null,
         box: { left: r.left, top: r.top, width: r.width, height: r.height },
         radius,
         radiusTopRight,
         ring: ring ? ring.color : null,
         shadows: shadows.filter((s) => !isRingShadow(s)),
+        worn: shadows,
       };
+      kept = next;
       // The circle shows only where it cuts a pane: never over a whole-window layer, a placeholder, a flat pane or nothing.
       shown.current = !notOurs && next.geo !== null;
       setCovered(!shown.current);

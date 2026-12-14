@@ -1,0 +1,126 @@
+/**
+ * The thread foot as one system (the owner's pick "Uniform A"), read from the window's real sheet. What regresses if
+ * this fails: reaching (the pointer or keyboard focus) or opening any control in the foot moves or resizes the row;
+ * reaching one control fills its neighbours too, or leaves a seam against its pill; a hover pill sticks after a tap;
+ * the 👍's words leave its accessible name; a pressed 👍 (its undo window) gets a seam beside it; or a mouse click's
+ * lingering focus keeps a fill after the pointer leaves.
+ * The rest look (no fill, no edge) is checked on the cascade in packages/inbox/phoneFootOneRow.test.tsx; the real
+ * boxes are measured in tests/e2e/inbox-ack.spec.ts.
+ */
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import type { Rule } from 'postcss';
+import { INBOX_CSS_PATH, parseSheet } from '../packages/ui/scripts/build-inbox-thread-css';
+
+const rules: Rule[] = [];
+parseSheet(readFileSync(INBOX_CSS_PATH, 'utf8')).walkRules((rule) => {
+  rules.push(rule);
+});
+const props = (rule: Rule) => rule.nodes.flatMap((n) => (n.type === 'decl' ? [n.prop] : []));
+const decl = (rule: Rule, prop: string) => rule.nodes.find((n) => n.type === 'decl' && n.prop === prop)?.toString();
+const foot = (selector: string) => selector.includes('.ib-pfoot') || selector.includes('.ib-footrow') || selector.includes('.ib-footbtns');
+const reached = (selector: string) => /:hover|:focus-visible|:focus-within|\[aria-expanded="true"\]|\[data-popup-open\]/.test(selector);
+const thumb = (selector: string) => selector.includes('.ib-footbtns') && /\.ib-ack\b|\.ib-react\b/.test(selector);
+
+/** Paint only: what a reached or open control may change without moving anything. */
+const PAINT = new Set(['background', 'background-color', 'border-color', 'color', 'outline', 'outline-offset', 'outline-color', 'z-index', 'opacity']);
+const inHoverMedia = (rule: Rule) => rule.parent?.type === 'atrule' && /\(hover: hover\)/.test((rule.parent as unknown as { params: string }).params);
+/** `selector`'s compounds, cut at the combinators outside brackets and parentheses. */
+const compounds = (selector: string) => {
+  const out = [''];
+  let depth = 0;
+  for (const c of selector) {
+    if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') depth--;
+    if (depth === 0 && /[\s>+~]/.test(c)) {
+      if (out[out.length - 1]) out.push('');
+    } else out[out.length - 1] += c;
+  }
+  return out.filter(Boolean);
+};
+/** A seam beside the reached control: the reach sits on a sibling before a `+` or `~`. */
+const besideReached = (selector: string) => /:hover|:focus-visible/.test(selector.split(/\s[+~]\s/).slice(0, -1).join(' '));
+
+describe('the uniform foot', () => {
+  test('reaching or opening any control in the foot changes paint only, so nothing in the row moves or resizes', () => {
+    const reach = rules.filter((r) => r.selectors.some((s) => foot(s) && reached(s)));
+    expect(reach.length).toBeGreaterThan(5);
+    for (const rule of reach) expect(props(rule).filter((p) => !PAINT.has(p) && decl(rule, p) !== 'position: relative'), rule.selector).toEqual([]);
+  });
+
+  test('a tap leaves no pill behind: every hover fill or hidden seam in the foot holds only where the device can hover', () => {
+    const hovers = rules.filter((r) => r.selectors.some((s) => foot(s) && s.includes(':hover')) && props(r).some((p) => p.startsWith('background') || p === 'opacity'));
+    expect(hovers.length).toBeGreaterThanOrEqual(3);
+    for (const rule of hovers) expect(inHoverMedia(rule), rule.selector).toBe(true);
+  });
+
+  test('reaching a control fills that control alone: no fill follows a reached sibling, and no segment has square corners', () => {
+    const fills = rules.filter((r) => r.selectors.some((s) => foot(s) && /:hover|:focus-visible/.test(s)) && props(r).some((p) => p.startsWith('background')));
+    expect(fills.length).toBeGreaterThanOrEqual(3);
+    for (const rule of fills)
+      for (const s of rule.selectors) {
+        const parts = compounds(s);
+        expect(/:hover|:focus-visible/.test(parts.slice(0, -1).join(' ')), s).toBe(false);
+        expect(/:hover|:focus-visible/.test(parts.at(-1)!.replace(/:has\(.*\)/, '')), s).toBe(true);
+      }
+    const square = rules.filter((r) => r.selectors.some(foot) && props(r).some((p) => /^border-(start|end)-(start|end)-radius$/.test(p)));
+    expect(square.map((r) => r.selector)).toEqual([]);
+  });
+
+  test('the seams stay at rest, and the ones touching a reached control step aside by paint only', () => {
+    const seams = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-footbtns') && s.endsWith('::before') && !reached(s)) && decl(r, 'content'));
+    expect(seams.length).toBeGreaterThanOrEqual(1);
+    const aside = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-footbtns') && s.endsWith('::before') && /:hover|:focus-visible/.test(s)));
+    for (const rule of aside) expect(rule.nodes.map(String), rule.selector).toEqual(['opacity: 0']);
+    // Both seams, for the pointer and for the keyboard: the reached control's own (before it) and its neighbour's (after it).
+    for (const how of [':hover', ':focus-visible'])
+      for (const beside of [false, true]) expect(aside.flatMap((r) => r.selectors).some((s) => s.includes(how) && besideReached(s) === beside), `${how} ${beside}`).toBe(true);
+  });
+
+  test("a focused segment's ring is drawn over the segments that overlap it", () => {
+    const ring = rules.find((r) => r.selectors.some((s) => foot(s) && s.endsWith('.ib-btn:focus-visible')) && props(r).includes('outline'));
+    expect([decl(ring!, 'position'), decl(ring!, 'z-index')]).toEqual(['position: relative', 'z-index: 2']);
+  });
+
+  test("the 👍's words are hidden from the eye only; nothing removes them from its name", () => {
+    const gone = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-ack-l')) && /display: none|visibility: hidden/.test(r.toString()));
+    expect(gone.map((r) => r.selector)).toEqual([]);
+  });
+
+  test('a pressed 👍 is its own pill: the seam on it, and its reach hiding the seams beside it, hold only while it is unpressed', () => {
+    const thumbReached = (s: string) => compounds(s).some((c) => /\.ib-(ack|react)\b/.test(c) && /:hover|:focus-visible/.test(c));
+    const joins = rules.flatMap((r) => r.selectors.filter((s) => s.endsWith('::before') && ((thumb(s) && decl(r, 'content')) || thumbReached(s))));
+    expect(joins.length).toBeGreaterThanOrEqual(5);
+    for (const s of joins) expect(s, s).toContain('.ib-ack:not([aria-pressed="true"])');
+  });
+
+  test('the step line never shows a cut letter: the name keeps a few letters and its "…", or leaves the line whole with its "·"', () => {
+    const one = (selector: string) => {
+      const rule = rules.find((r) => r.selectors.includes(selector));
+      expect(rule, selector).toBeDefined();
+      return (prop: string) => decl(rule!, prop)?.split(':').slice(1).join(':').trim();
+    };
+    // What does not fit goes to a second line that is never shown, not under the clip at the line's end.
+    const words = one('.ib-st-words');
+    expect([words('flex-wrap'), words('overflow')]).toEqual(['wrap', 'hidden']);
+    expect(`${words('line-height')}em`).toBe(words('height')!);
+    // The name with its "·" is one piece that never shrinks below its few letters, and grows no wider than its words.
+    const lead = one('.ib-st-lead');
+    expect(lead('flex')).toMatch(/^1 0 [1-9][\d.]*em$/);
+    expect(lead('max-width')).toBe('max-content');
+    expect(one('.ib-st-trail')('flex')).toBe('none');
+  });
+
+  test("the reached pill is a tint of the text, so it shows on every theme (GitHub light's --muted is paler than its --card)", () => {
+    const tints = rules.flatMap((r) => r.nodes.flatMap((n) => (n.type === 'decl' && /^--ib-foot-reach(-on)?$/.test(n.prop) ? [n.value] : [])));
+    // Both strengths, in the dark and the light scheme.
+    expect(tints.length).toBeGreaterThanOrEqual(4);
+    for (const value of tints) expect(value).toMatch(/^color-mix\(in oklab, var\(--foreground\) [\d.]+%, transparent\)$/);
+  });
+
+  test("a mouse click's lingering focus does not fill the group: it fills on keyboard focus (focus-visible) only", () => {
+    const fills = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-footbtns')) && /background/.test(props(r).join()));
+    expect(fills.length).toBeGreaterThan(0);
+    for (const rule of fills) expect(rule.selector).not.toContain(':focus-within');
+  });
+});

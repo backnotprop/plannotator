@@ -48,6 +48,9 @@ export interface RemovalMessage {
   scheduled_run?: { run?: number } | null;
   scheduled_change?: unknown;
   ship_note?: unknown;
+  coordinator_guest?: boolean;
+  coordinator_note?: { kind: string } | null;
+  handoff?: { undone_at?: string | null; as?: { session: string } } | null;
 }
 
 /** One of the Inbox's own notes (core `isInboxNote`'s rule, read here without importing the types module). */
@@ -116,15 +119,18 @@ export function inboxRemovedFrom(messages: readonly RemovalMessage[], session: s
 
 /**
  * The session a message can give the thread to (`InboxStore.threadOwner`'s candidates, one rule with
- * `inboxCanRemove`): an agent's own words (never a permission prompt, never a routine's change line), or the session a
+ * `inboxCanRemove`): an agent's own words (never a permission prompt, never a routine's change line, never another
+ * agent's in a coordinator's chat, `coordinator_guest`), or the session a
  * message of the person's is addressed to (a thread the person started, a hand-off, a takeover). Null for any other.
  */
 export function inboxHolderOf(message: RemovalMessage): string | null {
   if (message.author.kind === "agent") {
     const session = message.author.session ?? null;
-    return session && !isInboxPermissionSession(session) && !message.scheduled_change ? session : null;
+    return session && !isInboxPermissionSession(session) && !message.scheduled_change && !message.coordinator_guest ? session : null;
   }
-  const to = message.to?.session ?? null;
+  // A coordinator given to another agent that has not taken it (its start waits, failed or was cancelled) gives nothing.
+  if (message.coordinator_note?.kind === "switch" && (!message.handoff || message.handoff.undone_at)) return null;
+  const to = message.handoff?.as?.session ?? message.to?.session ?? null;
   return to && !isInboxPermissionSession(to) ? to : null;
 }
 

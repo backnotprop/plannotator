@@ -9,6 +9,7 @@
  *
  * An app's trigger keeps what the dialog does not show (`config`, `filters`, `poll_seconds`): `draft.appTrigger`.
  */
+import type { InboxSuperTrigger } from '@plannotator/core/inbox-types';
 import type { ReaderPick } from './curateApi';
 import { superInputOfDraft, type SuperDraft } from './NewSuperRows';
 import type { SuperInput } from './superStore';
@@ -23,8 +24,12 @@ export function samePick(a: ReaderPick | null, b: ReaderPick | null): boolean {
   return a.agent === b.agent && (a.model ?? '') === (b.model ?? '') && (a.effort ?? '') === (b.effort ?? '') && (a.start_in ?? '') === (b.start_in ?? '') && folderKey(a) === folderKey(b);
 }
 
-export function settingsInputOf(draft: SuperDraft, saved: ReaderPick | null): Partial<SuperInput> {
-  const input = superInputOfDraft(draft, true);
+export function settingsInputOf(draft: SuperDraft, saved: ReaderPick | null, had: readonly InboxSuperTrigger[] = []): Partial<SuperInput> {
+  const drafted = superInputOfDraft(draft, true);
+  // A trigger the dialog does not show (a record with several, made through the API) goes back as saved; a watch stands alone.
+  const shown = had.find((t) => t.kind === 'composio') ?? had.find((t) => t.kind === 'github');
+  const unshown = draft.watch ? [] : had.filter((t) => t !== shown && t.kind !== 'watch');
+  const input = unshown.length ? { ...drafted, triggers: [...drafted.triggers, ...unshown] } : drafted;
   if (input.reach !== 'needs_me' || !samePick(draft.reader, saved)) return input;
   const { reader: _reader, agent: _agent, model: _model, effort: _effort, start_in: _startIn, folder: _folder, ...kept } = input;
   return kept;

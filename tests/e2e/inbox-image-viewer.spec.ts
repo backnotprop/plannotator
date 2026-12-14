@@ -368,7 +368,9 @@ test('Send carries the comment on the image in the message, named by its path an
   const reply = await world.claude.nextReply(world.threadId, 40);
   const body = reply.body as string;
   expect(body).toContain('the images your messages showed');
-  expect(body).toMatch(/## design\/checkout-b-steps\.png \(image in your \d{1,2}:\d{2} [AP]M message\)/);
+  // The date is there when the run crosses midnight between the message and the reply ("Dec 13, 11:59 PM"), the year
+  // too across New Year ("Dec 31, 2026, 11:59 PM").
+  expect(body).toMatch(/## design\/checkout-b-steps\.png \(image in your (?:[A-Z][a-z]{2} \d{1,2}(?:, \d{4})?, )?\d{1,2}:\d{2} [AP]M message\)/);
   expect(body).toContain('Make step 1 bold');
   const markup = /`([^`]+\/inbox\/markups\/[0-9a-f]{64}\.png)`/.exec(body);
   expect(markup).not.toBeNull();

@@ -291,6 +291,7 @@ export function createDayFileSuperLedger(
       state.today_day = day;
       state.counts.today = 0;
       state.counts.quiet_today = 0;
+      state.counts.brought_today = 0;
     }
   };
 
@@ -334,6 +335,7 @@ export function createDayFileSuperLedger(
               deduped: typeof c.deduped === "number" ? c.deduped : 0,
               today: typeof c.today === "number" ? c.today : 0,
               quiet_today: typeof c.quiet_today === "number" ? c.quiet_today : 0,
+              brought_today: typeof c.brought_today === "number" ? c.brought_today : 0,
               waiting: typeof c.waiting === "number" ? c.waiting : 0,
               curating: typeof c.curating === "number" ? c.curating : 0,
               last_event_at: typeof c.last_event_at === "string" ? c.last_event_at : null,
@@ -477,7 +479,10 @@ export function createDayFileSuperLedger(
         if (todayLocal() === state.today_day) state.counts.quiet_today += n;
       } else if (rec.verdict === "surfaced" || rec.verdict === "digest") {
         state.counts.surfaced += n;
-        if (todayLocal() === state.today_day) state.counts.today += n;
+        if (todayLocal() === state.today_day) {
+          state.counts.today += n;
+          if (rec.by) state.counts.brought_today = (state.counts.brought_today ?? 0) + n;
+        }
       }
       if (!state.counts.last_event_at || rec.occurred_at > state.counts.last_event_at) {
         state.counts.last_event_at = rec.occurred_at;
