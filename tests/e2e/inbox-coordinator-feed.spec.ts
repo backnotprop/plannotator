@@ -229,6 +229,12 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect(onPhone.runsInMessages).toBe(0);
   expect(onPhone.footAfterEveryMessage && onPhone.footIsLast).toBe(true);
   expect(onPhone.person!.left).toBeGreaterThan(onPhone.agent!.left + 40);
+  // On a phone a tap on the bubble shows its time and More.
+  const phoneMine = phonePane.locator('article[data-author="person"]').first();
+  await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
+  await phoneMine.locator('.ib-body').tap();
+  await expect(phoneMine.locator('[data-message-more]')).toBeVisible();
+  await phone.locator('.ib-phead').first().tap();
   await shoot(phone, 'phone');
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
