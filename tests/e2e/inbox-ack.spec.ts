@@ -268,6 +268,9 @@ test('phone (WebKit, iPhone 15): Reply and Looks good side by side, 44 px; after
     expect(reply!.height).toBe(44);
     expect(thumbs!.height).toBe(44);
     expect(Math.abs(reply!.y - thumbs!.y)).toBeLessThanOrEqual(1);
+    // The thumb alone, as on a computer ("Uniform A"); its words stay its name.
+    await expect(ack).toHaveAccessibleName('Looks good');
+    expect((await ack.locator('.ib-ack-l').boundingBox())!.width).toBeLessThanOrEqual(1);
     await shot(page, '08-phone-before');
     await ack.tap();
     await expect(ack).toHaveAttribute('aria-pressed', 'true');

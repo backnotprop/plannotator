@@ -508,7 +508,7 @@ export function ReactionTray({ messageId, agent, on, current, phone, onAck, open
       <span className="ib-ack-emoji" aria-hidden="true">
         {shownEmoji}
       </span>
-      {/* Its own box, so a phone's foot short of room can show the emoji alone (thread/phoneFootFit.ts `ack`), the name whole. */}
+      {/* Its own box, so the thread foot can show the emoji alone (inbox.css `.ib-ack-l`), the name whole. */}
       <span className="ib-ack-l">{label}</span>
     </button>
   );

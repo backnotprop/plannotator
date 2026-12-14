@@ -133,27 +133,26 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
           {/* Keyed by the step: a new step draws new words, which rise once (`data-moved`); the first one never moves. */}
           <span className="ib-st-words" key={line.key} data-moved={moved ? '' : undefined} aria-hidden="true">
             <EdgeMarkGlyph mark={line.mark} />
-            {line.position && !phone && (
-              <>
-                <span className="ib-st-at">{line.position}</span>
-                <span className="ib-st-dot ib-st-at">·</span>
-              </>
-            )}
-            <span
-              className="ib-st-name"
-              dir="auto"
-              data-steps-live={line.live ? '' : undefined}
-              style={line.live ? ({ '--ib-st-spread': shimmerSpread(line.words) } as CSSProperties) : undefined}
-            >
-              {line.words}
+            {line.position && !phone && <span className="ib-st-at">{line.position}</span>}
+            {/* The name with its "·", and the tail with its own: each stays or leaves the line whole (inbox.css). */}
+            <span className="ib-st-lead">
+              {line.position && !phone && <span className="ib-st-dot ib-st-at">·</span>}
+              <span
+                className="ib-st-name"
+                dir="auto"
+                data-steps-live={line.live ? '' : undefined}
+                style={line.live ? ({ '--ib-st-spread': shimmerSpread(line.words) } as CSSProperties) : undefined}
+              >
+                {line.words}
+              </span>
             </span>
             {line.tail && (
-              <>
+              <span className="ib-st-trail">
                 <span className="ib-st-dot">·</span>
                 <span className="ib-st-tail" data-steps-tail="">
                   {line.tail}
                 </span>
-              </>
+              </span>
             )}
             {more > 0 && (
               <span className="ib-st-more" data-steps-more="">
