@@ -462,6 +462,27 @@ describe("Codex through the launch engine, against the fake codex", () => {
       expect(texts().indexOf("Try it now.")).toBeLessThan(texts().indexOf("And the tests."));
     }, 20_000);
 
+    for (const press of ["Open in Terminal", "Stop"] as const) {
+      test(`${press} during the move with two replies waiting, then the person writes at once: all three go in, in order, each once`, async () => {
+        const t = await failed({ state: { exitMs: 700 } });
+        t.clock.ahead = 120_000;
+        t.store.sendReply(t.root.id, { words: "Try it now.", idempotency_key: "first" });
+        await until("the move under way", () => t.fake.calls().some((call) => call.event === "closing"));
+        t.store.sendReply(t.root.id, { words: "And the tests.", idempotency_key: "second" });
+        if (press === "Stop") await t.stopRoute(t.root.launch!.id);
+        else expect((await t.open())!.status).toBe(200);
+        await Bun.sleep(1_500);
+        // Within the half minute a failed delivery waits before it is tried again: no clock moves on here.
+        t.store.sendReply(t.root.id, { words: "Go on here.", idempotency_key: "third" });
+        const texts = () => t.fake.turnTexts().slice(1).join("\n");
+        await until("all three delivered", () => (t.launch.sweep(true), void t.wake.sweep(), ["Try it now.", "And the tests.", "Go on here."].every((w) => texts().includes(w))));
+        await Bun.sleep(500);
+        const words = ["Try it now.", "And the tests.", "Go on here."];
+        expect(words.map((w) => texts().split(w).length - 1)).toEqual([1, 1, 1]);
+        expect(words.map((w) => texts().indexOf(w))).toEqual([...words.map((w) => texts().indexOf(w))].sort((a, b) => a - b));
+      }, 25_000);
+    }
+
     test("Stop pressed while Terminal is slow to open, which then fails: it stays stopped, and what waited waits for the next reply", async () => {
       const t = await failed({ state: { exitMs: 700 } });
       const pressed = join(t.fake.bin, "osascript-ran");

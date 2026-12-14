@@ -184,7 +184,7 @@ interface WaitPlace {
 }
 
 /** One line of news in a look. `urgent`: a live coordinator's at-once note; `wake`: starts one whose session ended. */
-type News = { thread_id: string; line: string; urgent: boolean; wake: boolean; /** How long after the last wake it goes. */ gap: number; /** A crash with nothing done since the last one told. */ repeat: boolean; told: CoordinatorTold; events: CoordinatorEvent[] };
+type News = { thread_id: string; line: string; /** Its place in a note: a question first, then a failure, then the rest. */ rank: number; urgent: boolean; wake: boolean; /** How long after the last wake it goes. */ gap: number; /** A crash with nothing done since the last one told. */ repeat: boolean; told: CoordinatorTold; events: CoordinatorEvent[] };
 /** What one look of a coordinator read, for its note, its digest or its wake. */
 interface LookParts {
   threads: CoordinatorThreadIn[];
@@ -195,6 +195,12 @@ interface LookParts {
   readOf: (t: CoordinatorThreadIn) => ReturnType<typeof coordinatorWatchRead>;
   eventsOf: EventsOf;
 }
+/**
+ * A note's lines: what waits on the person first, then what failed, then the rest, each in the order read. A note shows
+ * at most `COORDINATOR_WATCH_NOTE_LINES`, so with many threads a question is never left to "And N more".
+ */
+const NOTE_RANK: Partial<Record<string, number>> = { needs_person: 0, failed: 1 };
+const noteLines = (news: readonly News[]) => news.map((n, i) => ({ n, i })).sort((a, b) => a.n.rank - b.n.rank || a.i - b.i).map(({ n }) => n.line);
 /** The held threads whose news wakes an ended coordinator. */
 const urgentThreads = (news: readonly News[]) => [...new Set(news.filter((n) => n.wake).map((n) => n.thread_id))];
 
@@ -580,7 +586,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const repeat = fresh && coordinatorCrashRepeats(t, read, was);
       const gap = !fresh || repeat ? COORDINATOR_WATCH_GAP_MS : COORDINATOR_URGENT.has(read.state) ? COORDINATOR_SELF_GAP_MS : COORDINATOR_OFF.has(read.state) ? COORDINATOR_CHECK_GAP_MS : COORDINATOR_WATCH_GAP_MS;
       // `wake`: news that starts a coordinator whose session ended (coordinator-wake.ts), not only `urgent`'s at-once note.
-      if (lines.length) news.push(...lines.map(({ line }) => ({ thread_id: id, line, urgent: fresh && COORDINATOR_URGENT.has(read.state), wake: fresh && coordinatorWakeUrgent(read.state, runOf(id)), gap, repeat, told: told(c, t, read, was, at), events })));
+      if (lines.length) news.push(...lines.map(({ line }, i) => ({ thread_id: id, line, rank: i === 0 && isNews ? (NOTE_RANK[read.state] ?? 2) : 2, urgent: fresh && COORDINATOR_URGENT.has(read.state), wake: fresh && coordinatorWakeUrgent(read.state, runOf(id)), gap, repeat, told: told(c, t, read, was, at), events })));
       // The first look at a thread it started, nothing wrong there: no change to tell.
       if (was === COORDINATOR_TOLD_NEW && lines.length === 0) {
         seed.push(told(c, t, read, null, at));
@@ -660,7 +666,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     lastWake.set(c.id, at);
     setWatched(c, { wake_at: new Date(at).toISOString() });
     if (news.some((n) => n.urgent)) {
-      if (!deps.note(c, target, coordinatorWatchNote(news.map((n) => n.line)))) {
+      if (!deps.note(c, target, coordinatorWatchNote(noteLines(news)))) {
         deps.log(`[coordinator watch] a note for ${c.id} could not be written; tried again in ${gap / 60_000} min`);
         return written;
       }
@@ -710,7 +716,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     setWatched(c, { wake_at: new Date(at).toISOString() });
     let written = 0;
     if (news.length) {
-      if (deps.note(c, target, coordinatorWatchNote(news.map((n) => n.line)))) {
+      if (deps.note(c, target, coordinatorWatchNote(noteLines(news)))) {
         setTold(c, [...new Map(news.map((n) => [n.thread_id, n.told])).values()], at);
         heard(c, threads, new Map(news.map((n) => [n.thread_id, new Set(n.events)])), at, eventsOf);
         written += 1;

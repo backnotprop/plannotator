@@ -940,6 +940,17 @@ export function createInboxLaunch(options: {
     return memo;
   };
 
+  /**
+   * A reply Stop (or Open in Terminal) held: the newest that waited then, or one written before it (an earlier time: a reply in the same millisecond reads as newer). The person may take
+   * the newest back; an older one that waited with it is still held (a taken-back message keeps its time in the store).
+   */
+  const heldBy = (memo: Memo, reply: InboxMessage): boolean => {
+    if (!memo.heldReply) return false;
+    if (reply.id === memo.heldReply) return true;
+    const held = store.message(memo.heldReply);
+    return !!held && reply.created_at < held.created_at;
+  };
+
   /** The session starts again: the kept Stop, and the reply it held, are no longer so. */
   const forgetStop = (rootId: string) => {
     const launch = store.message(rootId)?.launch;
@@ -2091,7 +2102,7 @@ ${result.text}`);
       // A live one that reports another pane, or none, runs there: its own pane closing ends nothing.
       const own = inboxLaunchInRex(launch) ? ownPaneOf(launch) : null;
       const check = memo.paneCheck;
-      if (own && (live ? placedIn(host, root.to.session, own) : !runsElsewhere(root.to.session, own)) && options.rex && newest && memo.respawn?.for !== newest.id && memo.heldReply !== newest.id && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
+      if (own && (live ? placedIn(host, root.to.session, own) : !runsElsewhere(root.to.session, own)) && options.rex && newest && memo.respawn?.for !== newest.id && !heldBy(memo, newest) && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
         const polls = live?.polls ?? null;
         memo.paneCheck = { at: now(), pending: true };
         void options.rex
@@ -2111,7 +2122,7 @@ ${result.text}`);
       return live ? waiting() : undefined;
     }
     // Once per reply: one that did not take waits for Try again or the person's next reply.
-    if (!newest || memo.respawn?.for === newest.id || memo.heldReply === newest.id) return waiting();
+    if (!newest || memo.respawn?.for === newest.id || heldBy(memo, newest)) return waiting();
     // Never a second process on the session. In Rex, not before its connection could have come back since this Inbox
     // started, and never while a process still runs it (its tab's). In the background, the same wait after a boot, as
     // a hand-resumed `claude --resume` has no id in `ps`. The reply waits, looked at every few seconds without
@@ -3363,10 +3374,11 @@ ${result.text}`);
       if (result === "handoff") {
         const memo = memoOf(launch);
         if (memo.openReply) memo.heldReply = memo.openReply;
-        // Tried again later: a held one waits then too, as its session is not running.
-        result = { failed: "opened in Terminal" };
       }
       options.onChange();
+      // Cut off by Open in Terminal or a Stop: held, never a failure tried again on its own clock. It goes with what
+      // waits, in order, once the person's next reply starts the session (a retry's wait would put it after them).
+      if (result === "handoff" || (controller.signal.aborted && typeof result === "object" && "failed" in result)) return "hold";
       return result;
     },
 
