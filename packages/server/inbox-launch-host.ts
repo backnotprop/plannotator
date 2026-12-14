@@ -62,6 +62,8 @@ export type LaunchTurnText = () => { text: string; item: string } | null;
  * item waits in the Inbox (a deleted launch's session, a reply the person's Stop held).
  */
 export type LaunchDelivery = "delivered" | "queue" | "hold" | { failed: string } | { uncertain: string };
+/** A host's answer: also `handoff`, when the person opened the session in Terminal meanwhile. The engine then holds what waited at that press for their next reply. */
+export type LaunchHostDelivery = LaunchDelivery | "handoff";
 
 /**
  * The folder the person's files sent to an agent sit in (a message's `attachments`). A launched session reads them
@@ -494,7 +496,7 @@ export interface LaunchHost {
    * the person pressed Stop or Delete meanwhile (the engine waits for this call before it stops the session): start
    * no turn after it. `item`: the id of the item the text is for, kept with the turn (`LaunchTurnError.item`).
    */
-  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string): Promise<LaunchDelivery>;
+  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string): Promise<LaunchHostDelivery>;
   /**
    * The error the session's last turn ended in, or null (it ended well, a new turn began, nothing could be read):
    * Claude Code's transcript, or what a host that runs the session itself saw end its last turn (`noted`: it wrote the

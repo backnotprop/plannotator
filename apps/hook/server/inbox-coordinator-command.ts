@@ -43,6 +43,8 @@ export interface CoordinatorCall {
   state?: string;
   any?: boolean;
   agent?: string;
+  model?: string;
+  effort?: string;
   project?: string;
   folder?: string;
   name?: string;
@@ -62,7 +64,7 @@ export interface CoordinatorCall {
 /** `stdin`: the field `-` stands for (summary's `text`, start's `body`, tell's and restart's `text`), read from stdin. */
 export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: false | "text" | "body" } | { ok: false; error: string };
 
-const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout"];
+const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout"];
 const BOOL_FLAGS = ["--json", "--any", "--clear", "--all"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
@@ -78,7 +80,7 @@ const TAKES: Record<Verb, string[]> = {
   unflag: [],
   point: [],
   pass: [],
-  start: ["--agent", "--project", "--folder", "--name", "--body"],
+  start: ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body"],
   agents: [],
   send: ["--name", "--body"],
   tell: [],
@@ -136,10 +138,11 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       return done(rest[0] ? { thread: rest[0] } : {});
     case "start": {
       if (rest.length) return { ok: false, error: "coordinator start takes its words as --body; put the goal in quotes, or --body - to read it from stdin." };
-      const [agent, project, folder, name, body] = ["--agent", "--project", "--folder", "--name", "--body"].map(value);
+      const [agent, model, effort, project, folder, name, body] = ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body"].map(value);
+      if (model?.trim() === "" || effort?.trim() === "") return { ok: false, error: "coordinator start takes --model and --effort with a value, or leave them out." };
       if (!project === !folder) return { ok: false, error: "coordinator start takes --project <name> or --folder <path>, one of them." };
       if (!name?.trim() || !body?.trim()) return { ok: false, error: "coordinator start takes --name <short name> and --body <the goal and what done means>." };
-      const call = { ...(agent ? { agent } : {}), ...(project ? { project } : { folder }), name };
+      const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), name };
       return body === "-" ? done(call, "body") : done({ ...call, body });
     }
     case "agents":

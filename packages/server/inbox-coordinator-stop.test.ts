@@ -114,6 +114,19 @@ test("stop: only a thread it started and holds; the engine's own Stop; logged; a
   expect(w.activity().length).toBe(1);
 });
 
+test("stop of an agent whose last turn failed ends its session, so a restart goes on in a new process; a start that never ran has nothing to stop", async () => {
+  const w = setup();
+  w.runs.msg_ledger = { run: runOf("failed", { turn_error: true, cause: "The model is not supported." }) };
+  expect(await w.call({ verb: "stop", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { stopped: true, run: "stopped" } } });
+  expect(w.asked.stop).toEqual(["msg_ledger"]);
+  expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { restarted: true, how: "note" } } });
+  for (const run of [runOf("failed"), runOf("clone_failed"), runOf("missing")]) {
+    w.runs.msg_ledger = { run };
+    expect(await w.call({ verb: "stop", thread: "msg_ledger" })).toMatchObject({ status: 200, json: { json: { stopped: false, run: run.state } } });
+  }
+  expect(w.asked.stop).toEqual(["msg_ledger"]);
+});
+
 test("restart of a stopped agent goes on in the same thread and session, by its note; never while it runs", async () => {
   const w = setup();
   // Running, or live and idle: refused, nothing written.

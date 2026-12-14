@@ -121,15 +121,6 @@ function Settings({ coordinator, agent, lines }: { coordinator: InboxCoordinator
         />
       </div>
       <div className="ib-co-set">
-        <span>At most open at once</span>
-        <CoordinatorPick
-          label="At most open at once"
-          value={String(s.max_open)}
-          options={Array.from({ length: COORDINATOR_CAPS.max_open_max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
-          onChange={(next) => change({ max_open: Number(next) })}
-        />
-      </div>
-      <div className="ib-co-set">
         <span>Looks after</span>
         <CoordinatorPick
           label="Looks after"
