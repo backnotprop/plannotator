@@ -162,7 +162,7 @@ import { inboxAgentTool, inboxOrcaChatFromEnv, inboxOrcaDoorbellContext, inboxPl
 import { INBOX_OFF_AGENT_TEXT, INBOX_OFF_NOTICE, INBOX_ON_AGENT_TEXT, INBOX_ON_NOTICE, inboxOffArgument, inboxOffCarriesAcrossClear } from './inbox-contract'
 import { inboxOffState } from './inbox-off-state'
 import { endInboxSilence, inboxSilent, readInboxStartOff } from './inbox-start-off'
-import { inboxTurnedOnHere } from './inbox-turned-on'
+import { inboxMarkOnNow, inboxTurnedOnHere } from './inbox-turned-on'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
 import { COMMANDS, debugAppendArgv, hostPidArgv, INBOX_COMMAND, isModCommand, privateDirArgv, resolveDataDir, waitArgv } from './launch'
 import { isAbsolutePath } from './paths'
@@ -397,6 +397,8 @@ interface Allowed {
   planReview: boolean
   /** Connect to the Plannotator Inbox (the inbox tool switch, on by default). */
   inboxTool: boolean
+  /** Only the mark kept the Inbox off at `session.start` (every switch allows it, and a session with the wake): a later turn may link (`linkLateInbox`). */
+  inboxLater: boolean
   /** Reload Plannotator by itself after an update (`autoReload`, on by default). Off: the manual notice. */
   autoReload: boolean
   /** With the Inbox tool: the one-line reminder at the start of each conversation (`inboxReminder`, on by default). */
@@ -1158,10 +1160,8 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
   const tmp = (await $.env.get('TMPDIR'))?.replace(/\/+$/, '')
   const scratch = /^(?:\/private)?\/(?:tmp|var\/folders)\//.test(dataDir) || (!!tmp && dataDir.startsWith(`${tmp}/`))
   const testOn = testKnob === '1' || (testKnob !== '0' && !!(await $.env.get('PLANNOTATOR_TEST_SANDBOX')) && scratch)
-  const inboxOn =
-    features.inboxTool &&
-    resolveInboxToolEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText) &&
-    (await inboxTurnedOnHere(hostOf($, debugPath), dataDir, testOn).catch(() => true))
+  const inboxAllowed = features.inboxTool && resolveInboxToolEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText)
+  const inboxOn = inboxAllowed && (await inboxTurnedOnHere(hostOf($, debugPath), dataDir, testOn).catch(() => true))
   return {
     dataDir,
     debugPath,
@@ -1169,6 +1169,7 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
     // Another session's `0` (its marker names that session) counts as unset here.
     planReview: features.planReview && !host.hostPlanMode && resolvePlanReviewEnabled(planSwitch === 'clear' ? undefined : planSwitchValue, configText),
     inboxTool: inboxOn,
+    inboxLater: inboxAllowed && !inboxOn && features.wake,
     autoReload: resolveAutoReloadEnabled(await $.env.get('PLANNOTATOR_AUTO_RELOAD'), configText),
     inboxReminder: features.reminder && inboxOn && resolveInboxReminderEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText),
     inboxReminderCustom: resolveInboxReminderCustom(configText),
@@ -1245,6 +1246,37 @@ async function registerInboxTool($: Engine, settings: Allowed): Promise<void> {
     return
   }
   await registerInboxSpec($, spec, tools)
+}
+
+/** A late link in flight: two turn starts never make two. */
+let lateLink: Promise<void> | null = null
+
+/**
+ * A running session whose `session.start` found the Inbox off here only for want of its mark: at each main turn's
+ * start, one read of the mark (nothing once linked or when a switch keeps the Inbox off). Once it says on, the session
+ * links as a start would have: `plannotator_inbox` registered (or kept for `/plannotator-inbox on` while a
+ * PLANNOTATOR_INBOX=off start lasts) and the session's link made, so the reply wake, Ask AI and auto reload work.
+ * The link takes the process's off state as a start's does: an off session polls as off and delivers nothing.
+ * A refused registration links nothing and is not tried again, as at a start.
+ * The first prompt's reminder is not given: that prompt is past.
+ */
+async function linkLateInbox($: Engine): Promise<void> {
+  const settings = allowed
+  if (!settings?.inboxLater) return
+  lateLink ??= (async () => {
+    if (!(await inboxMarkOnNow(hostOf($, settings.debugPath), settings.dataDir))) return
+    settings.inboxLater = false
+    settings.inboxTool = true
+    await registerInboxTool($, settings)
+    const instance = inboxTools ? await currentMod($) : null
+    if (!instance || !inboxTools) return
+    instance.linkInbox(inboxTools)
+    // Off stays off: a session started with PLANNOTATOR_INBOX=off (or turned off since) polls as off, as at start.
+    instance.inbox?.setInboxOff(inboxOffState().off)
+  })().finally(() => {
+    lateLink = null
+  })
+  return lateLink
 }
 
 async function registerInboxSpec($: Engine, spec: NonNullable<ReturnType<typeof inboxAgentTool>>, tools: readonly InboxToolInfo[]): Promise<void> {
@@ -1882,6 +1914,8 @@ export function register(on: On) {
         .then((id: unknown) => noteConversationStart($, reminderConversation(String(id))))
         .catch(() => undefined)
     }
+    // The Inbox turned on here since this session started: it links now, before the turn's first request.
+    if (!e.agentId) await linkLateInbox($).catch(() => undefined)
     if (allowed && typeof e.turnId === 'string') {
       const instance = await currentMod($).catch(() => null)
       // A subagent's start carries its id: the controller counts only the main loop's turns.

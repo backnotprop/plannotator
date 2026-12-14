@@ -128,8 +128,12 @@ interface AnnotationToolbarProps {
    * glyph (absent → the package's two speech bubbles) and `label` its tooltip
    * and accessible name. Absent → the two bubbles and the word "Side", as
    * before. Ignored without `onSide`. Nothing about the press changes.
+   * `off`: the host can't take a side question now and says why: the button
+   * stays in its place, the same size, disabled (`aria-disabled`, still
+   * focusable), with `off` as its tooltip and accessible name; a press does
+   * nothing and the toolbar stays open.
    */
-  sideButton?: { icon?: React.ReactNode; label: string };
+  sideButton?: { icon?: React.ReactNode; label: string; off?: string };
   /**
    * Whether the package's own quick labels are offered (default true).
    * `false` hides the Zap picker button and the Alt+digit label shortcuts on
@@ -605,12 +609,14 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               <div className="w-px h-5 bg-border mx-0.5" />
               {sideButton ? (
                 // The host's own drawing (`sideButton`): icon-only, as its neighbours are, named by its tooltip.
+                // Off: the same button, inert, named by why, its mark gray and dimmed as an ended agent's mark is
+                // (the Inbox's Agents view): a brand color at low opacity reads as a pale tint on a light theme.
                 <ToolbarButton
-                  onClick={pressSide}
+                  onClick={sideButton.off ? () => {} : pressSide}
                   icon={sideButton.icon ?? <MessagesSquareIcon />}
-                  label={sideButton.label}
-                  className="text-foreground hover:bg-muted"
-                  dataAttributes={{ 'data-annotation-side': '' }}
+                  label={sideButton.off ?? sideButton.label}
+                  className={sideButton.off ? "text-foreground grayscale opacity-[0.55] cursor-default" : "text-foreground hover:bg-muted"}
+                  dataAttributes={{ 'data-annotation-side': '', ...(sideButton.off ? { 'aria-disabled': 'true' } : {}) }}
                 />
               ) : (
                 // The word shows, so the name is the word: no tooltip. On a touch
