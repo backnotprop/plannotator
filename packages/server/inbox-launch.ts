@@ -126,7 +126,7 @@ import { checkStartInPair, composeStartIn, startInTakes } from "./inbox-launch-s
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
-import type { InboxQueued, InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
+import type { InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
 
 /** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
 type EphemeralReader = { via: "own" | "rex" | "t3" | "orca"; ref: string; launch: InboxLaunchRecord; project_id: string; session?: string; assistant?: true };
@@ -904,12 +904,6 @@ export function createInboxLaunch(options: {
   const withOutput = (host: LaunchHost, launch: InboxLaunchRecord, session: string, state: LaunchLive | null): LaunchLive | null =>
     state?.busy === true && state.lastOutputAt === undefined && host.outputAt ? { ...state, lastOutputAt: host.outputAt(launch, session) } : state;
 
-  /** The person's messages `session` has not taken: how many, and when the oldest was written; null when none. */
-  const queuedOf = (session: string): InboxQueued | null => {
-    const mine = personPending(session).filter((m) => m.author.kind === "person");
-    return mine.length === 0 ? null : { count: mine.length, oldest_at: mine.reduce((a, m) => (m.created_at < a ? m.created_at : a), mine[0]!.created_at) };
-  };
-
   /** The host's live state of a launched root's session, with Stop counted at once. */
   const liveOf = (host: LaunchHost, root: InboxMessage, memo: Memo) => {
     const session = root.to?.session;
@@ -1151,7 +1145,6 @@ export function createInboxLaunch(options: {
       again: memo.again,
       cliAvailable: last === null ? null : !(last.ok === false && last.missing),
       live,
-      queued: live?.busy === true && root.to ? queuedOf(root.to.session) : null,
       turnWaiting: turnWaitingOf(root, memo),
       seenLive: heard ?? !!root.delivery,
       host: hostState,
@@ -3564,7 +3557,7 @@ ${result.text}`);
         roots()
           .map((root) => {
             const line = runOfRoot(root);
-            return `${root.launch!.id}:${line ? `${line.state}${line.again ? "+" : ""}${line.since ?? ""}${line.silent ? "~" : ""}${line.queued ? `q${line.queued.count}` : ""}` : "-"}`;
+            return `${root.launch!.id}:${line ? `${line.state}${line.again ? "+" : ""}${line.since ?? ""}${line.silent ? "~" : ""}` : "-"}`;
           })
           .join(","),
       );

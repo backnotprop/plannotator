@@ -1795,8 +1795,6 @@ export interface InboxRun {
   last_output_at?: string | null;
   /** `working`: nothing written for `INBOX_RUN_SILENT_AFTER_MS` or more, since `last_output_at` or the turn's start. Additive. */
   silent?: true;
-  /** `working`: the person's messages that wait for the turn to end, and since when the oldest. Absent: none. Additive. */
-  queued?: InboxQueued;
   /** `failed`, in a folder the Send made (Create a folder): that folder as the person knows it (`~/…`); the line says it was made and stays (E8). */
   made_folder?: string;
   /** A launch that clones first (E1-E11): the repo, the percent once git says one (after a few seconds), why it failed, and what it brings. */

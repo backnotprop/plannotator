@@ -49,12 +49,6 @@ describe("inboxRunOf", () => {
     expect(working(undefined, at(60)).silent).toBeUndefined();
   });
 
-  test("the person's queued messages ride a working line only", () => {
-    const queued = { count: 2, oldest_at: new Date(T0).toISOString() };
-    expect(inboxRunOf(evidence({ live: { busy: true, busySince: T0 }, seenLive: true, queued }))).toMatchObject({ state: "working", queued });
-    expect(inboxRunOf(evidence({ live: { busy: false, busySince: null }, seenLive: true, queued, turnWaiting: true }))?.queued).toBeUndefined();
-  });
-
   test("connected but not yet on its turn stays starting (the line does not blink out), until the grace runs out", () => {
     const idle = { busy: false, busySince: null };
     expect(inboxRunOf(evidence({ live: idle, turnWaiting: true }))?.state).toBe("starting");

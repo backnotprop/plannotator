@@ -27,7 +27,7 @@
  */
 
 import { inboxAge } from "./inbox-delivery-line";
-import type { InboxLaunchRecord, InboxQueued, InboxRun } from "./inbox-types";
+import type { InboxLaunchRecord, InboxRun } from "./inbox-types";
 
 /**
  * The working line's "no output for 47 min", once the server found the turn `silent`: counted from the agent's last
@@ -38,11 +38,6 @@ export function inboxRunSilenceWords(run: Pick<InboxRun, "state" | "since" | "la
   const from = Math.max(Date.parse(run.since), run.last_output_at ? Date.parse(run.last_output_at) : 0);
   const age = inboxAge(new Date(from).toISOString(), now);
   return age ? `no output for ${age.long}` : null;
-}
-
-/** The working line's count of the person's messages behind the turn (`InboxRun.queued`). */
-export function inboxRunQueuedWords(count: number): string {
-  return count === 1 ? "1 of your messages waits for this turn to end" : `${count} of your messages wait for this turn to end`;
 }
 
 /**
@@ -137,8 +132,6 @@ export interface InboxRunEvidence {
   cliAvailable: boolean | null;
   /** The mod's poll: null when not live. `lastOutputAt` absent: the host can't tell. */
   live: { busy: boolean | null; busySince: number | null; lastOutputAt?: number | null } | null;
-  /** The person's messages the session has not taken yet (`InboxRun.queued`); null or absent when none. */
-  queued?: InboxQueued | null;
   /** A message to the agent waits for its turn to begin (not taken, or taken but not yet busy nor answered): the first one, or the reply that respawned it. */
   turnWaiting: boolean;
   /** The session took a message at least once (it connected). */
@@ -275,7 +268,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
     if (e.live.busy === true) {
       const output = e.live.lastOutputAt;
       const silent = output !== undefined && e.live.busySince !== null && e.now - Math.max(e.live.busySince, output ?? 0) >= INBOX_RUN_SILENT_AFTER_MS;
-      return line("working", { since: iso(e.live.busySince), ...(output !== undefined ? { last_output_at: iso(output) } : {}), ...(silent ? { silent: true as const } : {}), ...(e.queued ? { queued: e.queued } : {}) });
+      return line("working", { since: iso(e.live.busySince), ...(output !== undefined ? { last_output_at: iso(output) } : {}), ...(silent ? { silent: true as const } : {}) });
     }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn
     // was for nothing Try again may send again (`turnErrorNoRetry`).
