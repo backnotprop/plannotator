@@ -35,7 +35,7 @@ import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { isForwardedHtmlAssetPath } from "@plannotator/shared/inbox/tailnet";
 import { decodePathSegment } from "@plannotator/shared/path-segment";
 import { INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
-import { INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS, parsePeerAccounts } from "./inbox-accounts";
+import { INBOX_ACCOUNTS_HARD_LIMIT_MS, INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS, parsePeerAccounts } from "./inbox-accounts";
 import { buildLinkOffer, InboxLinks, parseLinkOffer, type InboxLinkRecord } from "./inbox-links";
 import { createMachinePulls } from "./inbox-machine-pulls";
 import { MACHINE_GUIDE_IMAGE_ROUTE, MACHINE_GUIDE_JSON_ROUTE, MACHINE_IMAGE_CSP, MACHINE_LINKED_PAGE_ROUTE, MACHINE_MARKDOWN_IMAGE_ROUTE, machineGuideJsonAnswer, machineLinkedPageAnswer, machineMarkdownImageAnswer } from "./inbox-machine-files";
@@ -1158,9 +1158,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     // Accounts go by `accountsOf` alone: a forward would pass the far answer as it came, past the owner's check, and
     // would hold a write such as a switch on disk. Nothing under `accounts/` either: a linked machine's switch is its own step.
+    // Nor Add and Remove's own routes (`accounts-claude*`): `claudeAccountOf` alone, after this side's switch.
     // `update` has its own route (`/api/inbox/machines/:id/update`), never a held forward.
     // A far tag's own writes (inbox-far-tags.ts) are this Inbox's, never a window's.
-    if (route === "events" || route === "pair" || route === "link-back" || route === "unlink" || route === "revoke" || safeDecode(segments[0]!) === "accounts" || safeDecode(route) === "update" || FAR_TAG_OWN_ROUTES.has(safeDecode(route)) || LINK_THROUGH_ROUTES.has(safeDecode(route))) {
+    if (route === "events" || route === "pair" || route === "link-back" || route === "unlink" || route === "revoke" || safeDecode(segments[0]!).startsWith("accounts") || safeDecode(route) === "update" || FAR_TAG_OWN_ROUTES.has(safeDecode(route)) || LINK_THROUGH_ROUTES.has(safeDecode(route))) {
       return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     }
     // This machine's own thread, message, file or project never goes to a peer, whatever the window learned: a
@@ -1556,7 +1557,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
       peer.poke();
       return { state: "offline" };
     }
-    const waitMs = context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS;
+    // A far sign-out may run to its hard limit: Remove waits past it, so a slow one is not reported as unreachable.
+    const waitMs = step.op === "remove" ? INBOX_ACCOUNTS_HARD_LIMIT_MS + 5_000 : (context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS);
     const post = (body: Record<string, unknown>) => ({ method: "POST" as const, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const [route, search, init] =
       step.op === "status"

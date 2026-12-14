@@ -1222,6 +1222,10 @@ describe.skipIf(process.platform === "win32")("Add and Remove on a linked machin
     expect(readdirSync(join(far.dataDir, "accounts", "claude"))).toEqual([]);
     expect(readdirSync(near.dataDir)).not.toContain("accounts");
     expect((await send("", "POST", { name: "" })).status).toBe(422);
+    // Only through `claudeAccountOf`: the window's generic forward never reaches these door routes.
+    expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-claude-add`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) })).status).toBe(404);
+    expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-claude?id=${added.id}`)).status).toBe(404);
+    expect(farCalls().filter((call) => call.startsWith("auth "))).toHaveLength(2);
   });
 
   test("a far machine without the routes (older, or its switch off) needs an update; one not linked is 404", async () => {

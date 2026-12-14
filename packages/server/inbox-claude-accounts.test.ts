@@ -14,7 +14,8 @@ const LINK = "https://claude.ai/oauth/authorize?code=true&client_id=stand-in";
 /**
  * A fake `claude`, alone on the PATH. `auth login` logs its folder and whether a login variable reached it, prints the
  * link, then does what `login-mode` says: `ok <uuid>` saves that account in its folder; `code <uuid>` waits for a typed
- * line and saves it only if it is `the-code`; `slow-code <uuid>` takes any code and saves after a pause; `hang` waits to
+ * line and saves it only if it is `the-code`; `slow-code <uuid>` takes any code and saves after a pause; `code-hang` takes a code, then hangs;
+ * `saved-exit-1 <uuid>` saves, then exits 1; `hang` waits to
  * be stopped; anything else fails. The link comes in two writes, as a pipe may split it. `auth logout` logs its
  * folder and exits with `logout-exit` (default 0).
  */
@@ -42,7 +43,9 @@ if [ "$1 $2" = "auth login" ]; then
     ok) save "$2"; exit 0 ;;
     code) printf "Paste code here if prompted > "; read typed; [ "$typed" = "the-code" ] && { save "$2"; exit 0; }; exit 1 ;;
     hang) while :; do /bin/sleep 0.05; done ;;
-    slow-code) read typed; /bin/sleep 0.4; save "$2"; exit 0 ;;
+    slow-code) read typed; /bin/sleep 1; save "$2"; exit 0 ;;
+    code-hang) read typed; while :; do /bin/sleep 0.05; done ;;
+    saved-exit-1) save "$2"; exit 1 ;;
     *) exit 1 ;;
   esac
 fi
@@ -58,7 +61,7 @@ exit 2
 }
 
 const settled = async (accounts: ReturnType<typeof createClaudeAccounts>, id: string) => {
-  for (let i = 0; i < 100 && accounts.status(id)?.state === "signing_in"; i++) await Bun.sleep(20);
+  for (let i = 0; i < 200 && accounts.status(id)?.state === "signing_in"; i++) await Bun.sleep(20);
   return accounts.status(id);
 };
 
@@ -109,7 +112,7 @@ describe("Add", () => {
 
   test("a failed sign-in, a cancelled one and one left past its limit leave no folder and no entry", async () => {
     const t = setup();
-    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 300 });
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 600 });
     t.mode("fail");
     const failed = await accounts.add("Failed");
     expect(await settled(accounts, failed.id)).toEqual({ state: "failed" });
@@ -127,15 +130,46 @@ describe("Add", () => {
   test("cancelled after a code went in, it is not stopped mid-save, nor by its limit: once it ends, what it saved is signed out and the folder goes", async () => {
     const t = setup();
     t.mode("slow-code work-account");
-    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 300 });
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 600 });
     const { id } = await accounts.add("Work");
     expect(accounts.code(id, "any-code")).toBe(true);
     expect(await accounts.remove(id)).toEqual({ state: "removed" });
-    for (let i = 0; i < 100 && accounts.status(id) !== null; i++) await Bun.sleep(20);
+    for (let i = 0; i < 200 && accounts.status(id) !== null; i++) await Bun.sleep(20);
     expect(accounts.status(id)).toBeNull();
     expect(t.calls()).toEqual([`auth login|${claudeAccountDir(t.dataDir, id)}|`, `auth logout|${claudeAccountDir(t.dataDir, id)}|`]);
     expect(t.folders()).toEqual([]);
     expect(readClaudeAccountFolders(t.dataDir)).toEqual([]);
+  });
+
+  test("a sign-in stuck after its code is stopped at the hard limit; one that saved a login but exited 1 still counts", async () => {
+    const t = setup();
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 600, hardLimitMs: 1200 });
+    t.mode("code-hang");
+    const started = Date.now();
+    const stuck = await accounts.add("Stuck");
+    expect(accounts.code(stuck.id, "any-code")).toBe(true);
+    // Past the sign-in limit it goes on: a code went in.
+    await Bun.sleep(Math.max(0, started + 800 - Date.now()));
+    expect(accounts.status(stuck.id)?.state).toBe("signing_in");
+    expect(await settled(accounts, stuck.id)).toEqual({ state: "failed" });
+    expect(t.folders()).toEqual([]);
+    t.mode("saved-exit-1 work-account");
+    const saved = await accounts.add("Work");
+    expect(await settled(accounts, saved.id)).toEqual({ state: "done" });
+    expect(t.folders()).toEqual([saved.id]);
+  });
+
+  test("cancelled after its code, a login whose sign-out fails is kept on the list, never deleted signed in", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "logout-exit"), "1");
+    t.mode("slow-code work-account");
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir });
+    const { id } = await accounts.add("Work");
+    accounts.code(id, "any-code");
+    await accounts.remove(id);
+    for (let i = 0; i < 200 && accounts.status(id) !== null; i++) await Bun.sleep(20);
+    expect(readClaudeAccountFolders(t.dataDir)).toEqual([{ id, name: "Work" }]);
+    expect(t.folders()).toEqual([id]);
   });
 
   test("a list it cannot read is never overwritten: the sign-in fails, is signed out, and leaves no folder", async () => {

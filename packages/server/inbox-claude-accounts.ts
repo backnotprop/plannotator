@@ -76,7 +76,7 @@ export interface ClaudeAccountsOptions {
   hardLimitMs?: number;
 }
 
-type SignIn = { name: string; state: ClaudeSignIn; child: ChildProcess | null; cancelled: boolean; codeSent: boolean };
+type SignIn = { name: string; state: ClaudeSignIn; child: ChildProcess | null; cancelled: boolean; codeSent: boolean; afterCode: ReturnType<typeof setTimeout> | null };
 
 export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS }: ClaudeAccountsOptions) {
   const listFile = join(dataDir, "inbox", "accounts.json");
@@ -120,22 +120,28 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
     return !run.timedOut && run.exitCode === 0;
   };
 
-  const finish = async (id: string, entry: SignIn, dir: string, exitCode: number | null) => {
+  /**
+   * A sign-in ended. A folder that holds a login is deleted only once signed out, and kept (listed, so the person can
+   * Remove it again) when the sign-out fails; the one exception is the same account again, below. Its exit code is not
+   * read: a login it saved is what counts.
+   */
+  const finish = async (id: string, entry: SignIn, dir: string) => {
     if (signIns.get(id) !== entry || entry.state.state !== "signing_in" || entry.child === null) return;
     entry.child = null;
+    const signedIn = accountIdIn(join(dir, ".claude.json"));
+    const keep = () => writeClaude((rows) => [...rows, { id, name: entry.name, addedAt: new Date().toISOString() }]);
     try {
-      const signedIn = accountIdIn(join(dir, ".claude.json"));
-      if (entry.cancelled) {
-        // Cancelled after a code went in, it may have finished signing in: sign that out before the folder goes.
-        if (signedIn) await signOut(dir);
+      if (!signedIn) {
         rmSync(dir, { recursive: true, force: true });
-        signIns.delete(id);
+        if (entry.cancelled) signIns.delete(id);
+        else entry.state = { state: "failed" };
         return;
       }
-      if (exitCode !== 0 || !signedIn) {
-        // No login was saved: the folder holds nothing to sign out.
-        rmSync(dir, { recursive: true, force: true });
-        entry.state = { state: "failed" };
+      if (entry.cancelled) {
+        // Cancelled after a code went in, it finished signing in: signed out before the folder goes, or kept.
+        if (await signOut(dir)) rmSync(dir, { recursive: true, force: true });
+        else keep();
+        signIns.delete(id);
         return;
       }
       // Numbered as the usage read numbers its rows: Main 1, then the list in order.
@@ -148,12 +154,11 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
         entry.state = { state: "duplicate", sameAs: same + 1 };
         return;
       }
-      if (!writeClaude((rows) => [...rows, { id, name: entry.name, addedAt: new Date().toISOString() }])) throw new Error("accounts.json unreadable");
+      if (!keep()) throw new Error("accounts.json unreadable");
       entry.state = { state: "done" };
     } catch {
-      // Not listed, so not kept: signed out and gone, and the person adds it again.
-      if (accountIdIn(join(dir, ".claude.json"))) await signOut(dir).catch(() => false);
-      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      // Not listed: signed out and gone, or, if it cannot be signed out, its folder stays where Remove finds it again.
+      if (!signedIn || (await signOut(dir).catch(() => false))) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       entry.state = { state: "failed" };
     }
   };
@@ -171,7 +176,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       mkdirSync(dirname(dir), { recursive: true });
       // A new, empty folder every time: never one that holds a login.
       mkdirSync(dir, { mode: 0o700 });
-      const entry: SignIn = { name, state: { state: "signing_in", url: null }, child: null, cancelled: false, codeSent: false };
+      const entry: SignIn = { name, state: { state: "signing_in", url: null }, child: null, cancelled: false, codeSent: false, afterCode: null };
       signIns.set(id, entry);
       let child: ChildProcess;
       try {
@@ -188,12 +193,13 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
         if (entry.child === child && !entry.codeSent) child.kill("SIGTERM");
       }, signInLimitMs);
       gaveUp.unref?.();
-      const ended = (code: number | null) => {
+      const ended = () => {
         clearTimeout(gaveUp);
-        void finish(id, entry, dir, code);
+        if (entry.afterCode) clearTimeout(entry.afterCode);
+        void finish(id, entry, dir);
       };
       // A spawn that fails after starting (not executable, gone since `which`) ends it as a failed sign-in.
-      child.on("error", () => ended(null));
+      child.on("error", ended);
       child.on("close", ended);
       await new Promise<void>((resolve) => {
         const wait = setTimeout(resolve, linkWaitMs);
@@ -230,8 +236,17 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       const entry = signIns.get(id);
       const clean = code.trim();
       if (!entry?.child?.stdin || entry.cancelled || entry.state.state !== "signing_in" || !clean || clean.length > CODE_MAX || /\s/.test(clean)) return false;
+      const child = entry.child;
+      // Once a code went in it may be saving the login, so neither the sign-in limit nor a cancel stops it; past the
+      // hard limit it is stuck, not saving, and is stopped (its close signs out whatever it saved).
+      if (!entry.codeSent) {
+        entry.afterCode = setTimeout(() => {
+          if (entry.child === child) child.kill("SIGTERM");
+        }, hardLimitMs);
+        entry.afterCode.unref?.();
+      }
       entry.codeSent = true;
-      entry.child.stdin.write(`${clean}\n`);
+      child.stdin!.write(`${clean}\n`);
       return true;
     },
 
@@ -241,7 +256,7 @@ export function createClaudeAccounts({ environment, dataDir, signInLimitMs = CLA
       if (entry?.child) {
         entry.cancelled = true;
         // With no code given no login can be on its way in, so stopping it loses nothing. With one given it may be
-        // saving the login now: it ends by itself, and its close signs out whatever it saved. Either way the folder goes.
+        // saving the login now: it ends by itself (or at the hard limit), and its close signs out whatever it saved.
         if (!entry.codeSent) entry.child.kill("SIGTERM");
         return { state: "removed" };
       }
