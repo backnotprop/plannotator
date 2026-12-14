@@ -233,31 +233,28 @@
 .ib-co-tstate[data-co-group="stuck"] { color: var(--co-red); }
 .ib-co-card { padding-left: 28px; max-width: 560px; }
 
-/* A flagged question: the question and the person's two answers on the first line, the reason muted beneath the
-   question on its left edge (at most two lines). Both are cut after a whole word when short of room. */
-.ib-co-flag {
-  container: ib-co-flag / inline-size;
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ic q acts" ". why ."; align-items: center;
-  column-gap: 10px; row-gap: 2px; padding: 5px 4px 5px 2px; font-size: var(--ib-fs-13, 13px);
-}
 .ib-co-loose { margin: -6px 0 12px; }
-.ib-co-flagic { grid-area: ic; color: var(--muted-foreground); }
-.ib-co-flagq { display: contents; }
-.ib-co-flagt, .ib-co-flagwhy { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; overflow-wrap: normal; }
-.ib-co-flagt { grid-area: q; -webkit-line-clamp: 1; line-clamp: 1; }
-.ib-co-flagwhy { grid-area: why; color: var(--muted-foreground); -webkit-line-clamp: 2; line-clamp: 2; }
-.ib-co-flagwhy:empty { display: none; }
-.ib-co-flagacts { grid-area: acts; display: inline-flex; gap: 4px; }
-.ib-co-flagdone { grid-area: acts; color: var(--muted-foreground); }
 
-/* A narrow flag gets a full line for the question and another for the actions.
-   Measure the flag itself so a narrow desktop pane behaves like a phone. */
-@container ib-co-flag (max-width: 32rem) {
-  .ib-co-flagt, .ib-co-flagwhy { grid-column: 2 / -1; display: block; -webkit-line-clamp: unset; line-clamp: none; overflow-wrap: anywhere; }
-  .ib-co-flagic { align-self: start; margin-top: 3px; }
-  .ib-co-flagacts, .ib-co-flagdone { grid-area: 3 / 2 / auto / -1; justify-self: start; margin-top: 6px; }
-  .ib-co-flagacts { flex-wrap: wrap; }
-  .pn-inbox .ib-co-flagacts .ib-co-btn { height: auto; min-height: 44px; }
+/* No second frame around the worker's own card. */
+.ib-co-pu { min-width: 0; margin: 8px 0 4px; }
+.ib-co-pu-who { display: flex; align-items: center; gap: 7px; margin: 0 0 6px 2px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-co-pu-who .ib-mk { transform: scale(0.82); }
+.ib-co-pu-card { min-width: 0; max-width: 640px; }
+.ib-co-pu-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding-left: 2px; }
+.ib-co-pu-to { min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); overflow-wrap: anywhere; }
+.ib-co-pu-fold {
+  display: flex; align-items: center; gap: 8px; width: 100%; max-width: 640px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer;
+}
+.ib-co-pu-fold:hover { background: var(--muted); }
+.ib-co-pu-fold .ib-mk { flex: none; transform: scale(0.82); }
+.ib-co-pu-q { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-pu-a { min-width: 0; flex: 0 1 auto; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-pu-at { flex: none; margin-left: auto; color: var(--muted-foreground); white-space: nowrap; }
+.ib-co-pu-chev { flex: none; color: var(--muted-foreground); }
+@media (max-width: 640px) {
+  .ib-co-pu-fold { min-height: 44px; }
+  .pn-inbox .ib-co-pu-foot .ib-btn { min-height: 44px; }
 }
 
 /* Buttons: the Inbox's quiet ones. */
@@ -587,4 +584,72 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 @media (max-width: 344px) {
   .ib-co-actions .ib-co-decide { padding-inline: 6px; }
   .ib-co-actions .ib-co-open-thread { padding-inline: 2px; }
+}
+/* The coordinator chat as a message feed (approval "coordinator-chat-feed"). Coordinator chat only. */
+.pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
+.pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in oklch, var(--foreground) 11%, var(--card)); }
+.pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
+.pn-inbox [data-co-chat] > .ib-pfoot { border-top: 0; background: transparent; }
+.pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
+
+.pn-inbox [data-co-chat] .ib-message + .ib-message { border-top: 0; padding-top: 0; margin-top: 8px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="agent"],
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="person"] { margin-top: 18px; }
+
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] { display: flex; align-items: flex-start; justify-content: flex-end; gap: 6px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline {
+  display: flex; width: auto; height: auto; min-height: 40px; margin: 0; padding: 0; flex: none; opacity: 0; transition: opacity 120ms;
+}
+.pn-inbox [data-co-chat] .ib-message[data-author="person"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline > :not(.ib-fl-tm) { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-msg {
+  flex: 0 1 auto; min-width: 0; max-width: min(78%, 560px); padding-left: 0; display: flex; flex-direction: column; align-items: flex-end;
+}
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-body { background: var(--co-bubble); border-radius: 20px; padding: 9px 16px; min-width: 0; max-width: 100%; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="person"] .ib-body { border-top-right-radius: 8px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"]:has(+ .ib-message[data-author="person"]) .ib-body { border-bottom-right-radius: 8px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-body [data-print-region="article"] > :last-child { margin-bottom: 0; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: block; width: auto; margin: 5px 6px 0; padding: 0; border: 0; background: none; box-shadow: none; text-align: right; line-height: 1.5; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-dl-main, .ib-dl-text, .ib-tipwrap) { display: inline; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-dl-acts { display: inline-flex; gap: 10px; margin-left: 10px; white-space: nowrap; vertical-align: baseline; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered svg { display: inline-block; vertical-align: -2px; margin: 0 4px 0 0; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-sendnow, .ib-takeback) {
+  display: inline; min-width: 0; min-height: 0; height: auto; padding: 0; border: 0; background: none; font: inherit; font-weight: 550; color: var(--foreground);
+  text-decoration: underline; text-decoration-color: color-mix(in oklch, var(--foreground) 30%, transparent); text-underline-offset: 3px; cursor: pointer;
+}
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-m-why { display: none; }
+
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline { display: flex; align-items: center; gap: 10px; height: 30px; margin-bottom: 4px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > :is(.ib-fl-meta, .ib-fl-chips) { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > .ib-fl-nm { flex: 0 1 auto; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > .ib-fl-tm { flex: 1; justify-content: flex-start; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 0; transition: opacity 120ms; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:is(:hover, :focus-within) > .ib-fline > .ib-fl-tm > * { opacity: 1; }
+@media (hover: hover) {
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] { position: relative; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] > .ib-fline {
+    position: absolute; top: -8px; right: 0; z-index: 1; width: auto; height: 30px; margin: 0; padding: 0 4px; border-radius: 8px;
+    background: var(--card); opacity: 0; transition: opacity 120ms;
+  }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] > .ib-fline > :not(.ib-fl-tm) { display: none; }
+}
+@media (hover: none) {
+  /* A tap on the bubble shows its time and buttons under it. */
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"] { flex-wrap: wrap; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline { order: 2; flex-basis: 100%; justify-content: flex-end; min-height: 36px; display: none; opacity: 1; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:focus-within > .ib-fline { display: flex; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > .ib-fl-tm > * { opacity: 1; }
+}
+@media (max-width: 767px) {
+  .pn-inbox [data-co-chat] > .ib-pbody { padding-inline: 14px; }
+  .pn-inbox [data-co-chat] > .ib-pfoot { padding-inline: 12px; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-msg { max-width: 86%; }
+}
+
+.ib-co-runfoot { margin-top: 22px; }
+.ib-co-runfoot > .ib-run { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > * { transition: none; }
 }

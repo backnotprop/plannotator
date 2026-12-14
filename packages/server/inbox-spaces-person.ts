@@ -40,7 +40,10 @@ export function personEvent(event: Event, state: PlanState, onRecord: (id: strin
       // The agent that writes the space: its author, when an agent made it; else an agent already in it.
       const author = state.author;
       if (event.agent.kind !== "agent" || (author?.kind === "agent" && event.agent.id !== author.id)) throw refuse("agent: the space's own agent.");
-      return { ...event, agent: known(event.agent), comments: comments(event.comments) };
+      // As kept, not as sent: an id the space knows as the person is never started as an agent.
+      const agent = known(event.agent);
+      if (agent.kind !== "agent") throw refuse("agent: the space's own agent.");
+      return { ...event, agent, comments: comments(event.comments) };
     }
     case "plan.sent_back":
       return { ...event, comments: comments(event.comments) };
