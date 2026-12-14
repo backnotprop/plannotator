@@ -51,8 +51,16 @@ const view = (over: Partial<SpaceStateView> = {}): SpaceStateView => ({
 
 test.skipIf(!hasDom)('steps read their status, dropped ones fold, and sections replace the steps', () => {
   const host = draw(<space.SpaceState space={view()} />);
-  const rows = () => [...host.querySelectorAll('.pn-space-step')].map((row) => row.textContent);
+  // A step's status is the icon's accessible name (role="img"), read before the title.
+  const rows = () =>
+    [...host.querySelectorAll('.pn-space-step')].map((row) => {
+      const status = row.querySelector('.pn-space-step-icon[role="img"]')?.getAttribute('aria-label');
+      return status === undefined || status === null ? row.textContent : `${status}: ${row.textContent ?? ''}`;
+    });
   expect(rows()).toEqual(['Done: Add the table', 'Doing: Build the routes', 'Test on devicesNeeds you a Pixel']);
+  act(() => root!.render(<space.SpaceState space={view()} labels={{ stepStatus: { done: '' } }} />));
+  expect(rows()[0]).toBe('Done: Add the table');
+  act(() => root!.render(<space.SpaceState space={view()} />));
 
   const fold = host.querySelector<HTMLButtonElement>('.pn-space-dropped')!;
   expect(fold.textContent).toBe('1 dropped');
