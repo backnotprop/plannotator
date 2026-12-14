@@ -38,7 +38,7 @@ export const LIST_VIEW_LABEL = 'View';
 export const LIST_VIEW_OPTIONS: ReadonlyArray<{ value: ListView; label: string }> = [
   { value: 'grouped', label: 'Smart groups' },
   { value: 'list', label: 'Simple list' },
-  { value: 'agents', label: 'Agents' },
+  { value: 'agents', label: 'Sessions' },
 ];
 
 /** The remembered choice; anything but "list" or "agents" (or no cookie) is Grouped. */

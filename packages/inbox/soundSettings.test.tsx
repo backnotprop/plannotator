@@ -132,7 +132,7 @@ describe.if(hasDom)('Settings: the sound row', () => {
     // The description says what the chosen one rings for, and screen readers hear it with the choice.
     expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toBe('A reply, a new thread or a question, while no Inbox tab is in front');
     const radios = [...group.querySelectorAll('input[type="radio"]')] as HTMLInputElement[];
-    expect(radios.map((r) => r.parentElement!.textContent)).toEqual(['questions and new threads', 'every agent message']);
+    expect(radios.map((r) => r.parentElement!.textContent)).toEqual(['questions and new threads', "every session's message"]);
     expect(radios.map((r) => r.checked)).toEqual([false, true]);
     expect(row.querySelector('.ib-desc')?.textContent).toBe('A reply, a new thread or a question, while no Inbox tab is in front');
     const slider = row.querySelector('input[type="range"]') as HTMLInputElement;
@@ -508,7 +508,7 @@ describe.if(hasDom)('useInboxSound', () => {
     }
   }
 
-  test('nothing chosen (an update): "every agent message"; a plain reply away rings the Ding-dong, five agents at once ring once, in front nothing', () => {
+  test('nothing chosen (an update): "every session\'s message"; a plain reply away rings the Ding-dong, five agents at once ring once, in front nothing', () => {
     mount(<Probe />);
     expect(api.settings.when).toBe('messages');
     armedAndAway();

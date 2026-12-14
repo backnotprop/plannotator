@@ -133,7 +133,7 @@ test.skipIf(!hasDom)('one agent: no Ghost button; two agents: the button first i
 
   await render(thread(GHOST));
   const button = q<HTMLButtonElement>('[data-ghost-button]')!;
-  expect(button.getAttribute('aria-label')).toBe('Ghost thread · 1 new');
+  expect(button.getAttribute('aria-label')).toBe('Agent coordination · 1 new');
   const title = q('.ib-phead h2')!;
   const after = [...document.querySelectorAll('.ib-phead .ib-iconbtn')].filter((b) => title.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
   expect(after[0]).toBe(button);

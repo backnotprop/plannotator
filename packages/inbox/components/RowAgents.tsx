@@ -153,7 +153,7 @@ function drawRowAgents({ participants, agent, tip = true, script, lastAgent }: R
       )}
     </span>
   );
-  return tip ? <RowTip content={scriptTip(words, script)}>{marks}</RowTip> : marks;
+  return tip ? <RowTip content={`In this thread: ${scriptTip(words, script)}`}>{marks}</RowTip> : marks;
 }
 
 /** A three-line or phone row draws at most two tiles; past that, a "+N" tile for the rest. */
@@ -201,5 +201,5 @@ function drawRowAgentTiles({ participants, agent, tip = true, script, lastAgent 
       )}
     </span>
   );
-  return tip ? <RowTip content={scriptTip(words, script)}>{tiles}</RowTip> : tiles;
+  return tip ? <RowTip content={`In this thread: ${scriptTip(words, script)}`}>{tiles}</RowTip> : tiles;
 }

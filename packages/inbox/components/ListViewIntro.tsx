@@ -18,7 +18,7 @@ export const LIST_VIEW_INTRO_WORDS = {
   recommended: 'Recommended',
   inUse: 'In use',
   fresh: 'New',
-  agents: 'Agents',
+  agents: 'Sessions',
   agentsLine: 'Your agents, each with its threads.',
   smart: 'Smart groups',
   smartLine: 'Puts what needs you on top and sorts the rest for you.',

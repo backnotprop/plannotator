@@ -356,7 +356,7 @@ test.skipIf(!hasDom)('the Reply arrow on a message is a pick: a newer agent mess
   expect(named(el)).toBe('Claude Code');
 });
 
-test.skipIf(!hasDom)('after a Send the next reply follows again: the box opens on the newest agent and moves with the next message', async () => {
+test.skipIf(!hasDom)('after a Send the pick persists in this thread: the box opens on the pick and newer messages do not move it', async () => {
   const t = growing(message(M1, CLAUDE, 41), message(M2, PI, 45));
   const el = await render(t.thread);
   await openBox(el);
@@ -367,7 +367,7 @@ test.skipIf(!hasDom)('after a Send the next reply follows again: the box opens o
   act(() => t.add(message(M3, PI, 47)));
   await settle();
   await openBox(el);
-  expect(named(el)).toBe('Pi');
+  expect(named(el)).toBe('Claude Code');
   act(() => t.add(message(M4, CLAUDE, 48)));
   await settle();
   expect(named(el)).toBe('Claude Code');
@@ -584,7 +584,7 @@ test.skipIf(!hasDom)('typed (no pick), to another thread and back after an agent
   expect(named(el)).toBe('Pi');
 });
 
-test.skipIf(!hasDom)('a pick that comes back with its draft (another thread and back, or a reload) holds after its words are deleted; a Discard or a Send lets it follow again', async () => {
+test.skipIf(!hasDom)('a pick that comes back with its draft (another thread and back, or a reload) holds after its words are deleted, after a Discard, and after a Send', async () => {
   const X = growing(message(M1, CLAUDE, 41), message(M2, PI, 45));
   const el = await render(X.thread);
   await openBox(el);
@@ -604,11 +604,11 @@ test.skipIf(!hasDom)('a pick that comes back with its draft (another thread and 
   act(() => X.add(message(M4, PI, 48)));
   await settle();
   expect(named(el)).toBe('Claude Code');
-  // Discard: the box closes, and the next one follows the newest writer.
+  // Discard: the box closes, and the pick still holds in this thread.
   act(() => (el.querySelector('[data-reply-discard]') as HTMLButtonElement).click());
   await settle();
   await openBox(el);
-  expect(named(el)).toBe('Pi');
+  expect(named(el)).toBe('Claude Code');
   act(() => root?.unmount());
   host?.remove();
   posted = [];
@@ -626,7 +626,7 @@ test.skipIf(!hasDom)('a pick that comes back with its draft (another thread and 
   await send(again);
   expect(answered()).toEqual([M1]);
   await openBox(again);
-  expect(named(again)).toBe('Pi');
+  expect(named(again)).toBe('Claude Code');
 });
 
 test.skipIf(!hasDom)('a quote alone holds the chip: the Reply arrow on the person\'s own message, nothing typed, and a newer agent message moves nothing; taking the quote away follows again', async () => {

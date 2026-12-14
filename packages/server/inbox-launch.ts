@@ -3396,7 +3396,28 @@ ${result.text}`);
       const launch = threadLaunch(threadId)?.launch;
       const host = launch ? hostOf(launch) : null;
       // In Rex its tab is the way in: no command opens it elsewhere (Claude's is not a background session; Pi's would be a second one).
-      return host && launch!.session_ref && !launch!.deleted_at && !launch!.error && !inboxLaunchInRex(launch!) ? host.attach(launch!) : null;
+      if (host && launch!.session_ref && !launch!.deleted_at && !launch!.error && !inboxLaunchInRex(launch!)) return host.attach(launch!);
+      // A thread the person started in the agent itself: the newest session a host here can resume is still
+      // attachable by id, unless it is live elsewhere (already open) or in a Rex pane.
+      const messages = store.threadMessageIds(threadId).flatMap((id) => store.message(id) ?? []);
+      let authorMsg: InboxMessage | undefined;
+      let author: Extract<InboxMessage["author"], { kind: "agent" }> | undefined;
+      for (const m of [...messages].reverse()) {
+        const a = m.author;
+        if (a.kind !== "agent" || !a.session || !a.host) continue;
+        if (!Object.hasOwn(hosts, a.host) || !hosts[a.host]!.adopts?.(a.session)) continue;
+        authorMsg = m;
+        author = a;
+        break;
+      }
+      if (!authorMsg || !author?.session || !author?.host) return null;
+      const session: string = author.session;
+      const hostId: string = author.host;
+      if (options.live.runStateOf(session) || options.placeOf?.(session)) return null;
+      const own = authorMsg.from_project?.root ? store.projectByRoot(authorMsg.from_project.root) : null;
+      const folder = own && existsSync(own.root) ? own.root : store.project(authorMsg.project_id)?.root;
+      if (!folder) return null;
+      return hosts[hostId]!.attach({ session_ref: session, folder } as InboxLaunchRecord);
     },
 
     /** The list's row decorator (a launched row gets its run word, the switch off too: it governs new starts only). */

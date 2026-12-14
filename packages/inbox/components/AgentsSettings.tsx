@@ -704,7 +704,7 @@ export function AgentsSettings({
       ...(next.t3_here !== undefined ? {} : { t3_here: was?.t3_here, t3_open: was?.t3_open }),
       ...(next.orca_here !== undefined ? {} : { orca_here: was?.orca_here, orca_open: was?.orca_open, orca_old: was?.orca_old }),
     }));
-  // "Start agents from New message": config.json `inboxLaunch.enabled`, read live (New message's New session rows follow).
+  // "Start sessions from New message": config.json `inboxLaunch.enabled`, read live (New message's New session rows follow).
   const toggleEnabled = async () => {
     if (!launchState || launchBusy) return;
     setLaunchBusy(true);
@@ -867,11 +867,11 @@ export function AgentsSettings({
   const enabledRow = launchState && !launchState.unsupported ? (
     <div className="ib-agent ib-aglaunch" data-launch-enabled-group="">
       <Row
-        k="Start agents from New message"
+        k="Start sessions from New message"
         v="Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity and Muse Code"
         sub="New message can start Claude Code, Codex, OpenCode, Pi, Oh My Pi, Vibe, Antigravity or Muse Code in a folder you pick. Turn off to only message sessions that are already running."
         data={{ 'data-launch-enabled-row': launchState.enabled ? 'on' : 'off' }}
-        r={<Switch on={launchState.enabled} label="Start agents from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
+        r={<Switch on={launchState.enabled} label="Start sessions from New message" busy={launchBusy} onClick={() => void toggleEnabled()} />}
       />
       {fullRow}
       {startInRow}

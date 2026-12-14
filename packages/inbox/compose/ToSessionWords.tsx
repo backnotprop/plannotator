@@ -27,7 +27,7 @@ export function ToSessionWords({ target, name, machine, apart }: { target: Compo
       )}
       {/* Another machine's agent names its machine, as a start there does ("· kiln-render · Atlas"). */}
       {name && cloud ? (
-        <span className="ib-cp-tod">· cloud agent</span>
+        <span className="ib-cp-tod">· cloud session</span>
       ) : (
         <SessionDetail name={target.project.name} root={target.project.root} label={name ? undefined : target.label} suffix={machine ?? undefined} apart={name ? apart : null} />
       )}

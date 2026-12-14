@@ -101,15 +101,15 @@ export const ROWS_MAIN_CONTROLS: readonly RowsControl[] = [
     get: (look) => (look.statusMark ? 'mark' : 'count'),
     set: (value) => ({ statusMark: value === 'mark' }),
   }),
-  // Agent icons (approval "inbox-generated-agent-icons"): once a switch (show or hide), now one three-way choice.
-  // "From the project name" also changes the Agents list and threads; a face picked for one agent stays.
+  // Session icons (approval "inbox-generated-agent-icons"): once a switch (show or hide), now one three-way choice.
+  // "From the project name" also changes the Sessions list and threads; a face picked for one session stays.
   seg({
     id: 'agents',
-    label: 'Agent icons',
+    label: 'Session icons',
     keys: ['hideAgents', 'agentProjectIcons'],
-    desc: (look) => (look.agentProjectIcons && !look.hideAgents ? 'Also the Agents list and threads. A face picked for one agent stays.' : undefined),
+    desc: (look) => (look.agentProjectIcons && !look.hideAgents ? 'Also the Sessions list and threads. A face picked for one session stays.' : undefined),
     choices: [
-      { id: 'own', label: "Each agent's own" },
+      { id: 'own', label: "Each app's own" },
       { id: 'project', label: 'From the project name' },
       { id: 'hidden', label: 'Hidden' },
     ],
@@ -151,7 +151,7 @@ export const ROWS_MORE_CONTROLS: readonly RowsControl[] = [
   }),
   seg({
     id: 'badges',
-    label: 'Letter badges',
+    label: 'Thread and project initials',
     keys: ['marksThreads', 'marksProjects'],
     choices: [
       { id: 'off', label: 'Off' },

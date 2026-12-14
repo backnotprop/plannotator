@@ -30,7 +30,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = { notice?: ReactNode; sketchHeader?: ReactNode; sketchHeaderKey?: string; speakerNames?: ReadonlyMap<string, string> | null; tagSeam?: ((options: TagOption[]) => TagOption[]) | null; onToast?: (toast: Omit<InboxToastModel, 'id'>) => void };
+type PaneProps = { notice?: ReactNode; footNote?: ReactNode; sketchHeader?: ReactNode; sketchHeaderKey?: string; speakerNames?: ReadonlyMap<string, string> | null; tagSeam?: ((options: TagOption[]) => TagOption[]) | null; onToast?: (toast: Omit<InboxToastModel, 'id'>) => void };
 
 function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElement<PaneProps> }) {
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
@@ -61,9 +61,18 @@ function Screen({ pane, thread, phone, open }: ScreenProps & { pane: ReactElemen
       {pane.props.sketchHeader}
     </>
   );
+  // A tag here names the agent for the coordinator to use; it never wakes that session itself.
+  const footNote = (
+    <>
+      <p className="ib-st" data-coordinator-note="">
+        Only the coordinator gets this message. @ names tell it which agent to use.
+      </p>
+      {pane.props.footNote}
+    </>
+  );
   return (
     <StatusOnTop.Provider value={onTop}>
-      {cloneElement(pane, { notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}${up ? '|coordinator' : ''}`, speakerNames: speakers, tagSeam })}
+      {cloneElement(pane, { notice, footNote, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}${up ? '|coordinator' : ''}`, speakerNames: speakers, tagSeam })}
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part {...props} />
       </CoordinatorBoundary>

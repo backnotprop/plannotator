@@ -788,7 +788,7 @@ export function Sidebar(props: SidebarProps) {
                 section="agents"
                 id={agentsLabelId}
                 controls={agentsBodyId}
-                label="Agents"
+                label="Sessions"
                 iconNode={icon}
                 open={!agentsClosed}
                 count={waitingCount}

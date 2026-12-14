@@ -142,6 +142,8 @@ export interface RecipientRow {
   start?: { project: string; asleep: boolean };
   /** Its row offers Remove: one of the thread's agents, not the last one there. */
   removable?: boolean;
+  /** The thread's first agent (its owner): its row says so, ended or live. */
+  owner?: boolean;
   /**
    * A running session not in the thread yet, under "Add an agent": picked, it rides this reply as an added agent (the
    * `@` tag's "Add instead"), beside whoever the reply goes to. Never the first recipient.

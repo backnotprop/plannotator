@@ -43,8 +43,7 @@ export function StartedBy({ launched, root, project }: { launched: InboxLaunchRe
   return (
     <div className="ib-tmeta" data-started-by="" data-launched={launched.id}>
       <span>
-        {startedWords(root)}
-        {hostName(launched.agent)} in <bdi>{project}</bdi>
+        {startedWords(root)}a {hostName(launched.agent)} session in <bdi>{project}</bdi>
         {/* Started from another linked machine's window (remote launch): which one. */}
         {launched.from && launched.from.machine !== selfMachineId() && <> from {launched.from.name}</>}
       </span>

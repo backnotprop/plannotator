@@ -22,7 +22,7 @@ export function SwarmSettingsRow({
       <span className="ib-txt">
         <span className="ib-l" id="ib-swarm-label">Swarm</span>
         <span className="ib-desc">
-          {value.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${value.env ? 'on' : 'off'}.` : 'Several agents work one thread as a team, and talk to each other in its ghost thread.'}
+          {value.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${value.env ? 'on' : 'off'}.` : 'Several agents work one thread as a team, and talk to each other in Agent coordination.'}
         </span>
       </span>
       <span className="ib-ctl">

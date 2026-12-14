@@ -64,7 +64,8 @@ function setup(options: { state?: FakeOpenCodeLaunchState; plugin?: boolean; wit
   const fake = installFakeOpenCodeLaunch(join(root, "fake"), options.state ?? {});
   const bin = options.withOpenCode === false ? join(root, "empty-bin") : fake.bin;
   mkdirSync(bin, { recursive: true });
-  const path = `${bin}:/usr/bin:/bin`;
+  // No OpenCode case: the empty folder alone (/bin is often a symlink to /usr/bin, where a real one may sit).
+  const path = options.withOpenCode === false ? bin : `${bin}:/usr/bin:/bin`;
   cleanup.push(() => {
     for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake opencode2)
   });
@@ -166,6 +167,10 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
 
     const oldOpenCode = setup({ state: { version: "2.0.0" } });
     expect((await oldOpenCode.launch.composeBlock())!.not_ready).toContainEqual({ agent: "opencode", name: "OpenCode", code: "too_old" });
+
+    // A version check that produces no version is not evidence of an old version.
+    const noVersion = setup({ state: { versionFails: true } });
+    expect((await noVersion.launch.composeBlock())!.not_ready).toContainEqual({ agent: "opencode", name: "OpenCode", code: "unknown" });
   });
 
   test("Send starts a private server in the folder whose plugin watches new sessions, makes the session with the picked model and variant, and the plugin takes the root", async () => {
@@ -304,7 +309,7 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
   test("Rex, right after an Inbox restart (no check has run yet): the tab runs OpenCode 2 by the name it has here, `opencode` too", async () => {
     const { host, folder } = bareHost("opencode");
     const again = await host.rexCommand!({ id: "l1", agent: "opencode", folder, session: "ses_one", session_ref: "ses_one" } as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
-    expect(again.ok && again.command).toContain(" opencode --standalone --session 'ses_one'");
+    expect(again.ok && again.command).toContain(" '/usr/bin/opencode' --standalone --session 'ses_one'");
   });
 
   test("the Inbox closing while a Rex start's short-lived server makes its session: that server ends too", async () => {
@@ -367,9 +372,9 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     const { host, folder } = bareHost("opencode2");
     const base = { id: "l1", agent: "opencode", folder, session: "ses_one", session_ref: "ses_one" };
     const full = await host.rexCommand!({ ...base, full_permissions: true } as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
-    expect(full.ok && full.command).toContain(" opencode2 --standalone --auto --session 'ses_one'");
+    expect(full.ok && full.command).toContain(" '/usr/bin/opencode2' --standalone --auto --session 'ses_one'");
     const asks = await host.rexCommand!(base as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
-    expect(asks.ok && asks.command).toContain(" opencode2 --standalone --session 'ses_one'");
+    expect(asks.ok && asks.command).toContain(" '/usr/bin/opencode2' --standalone --session 'ses_one'");
   });
 
   test("a plugin that fails to load in the started server fails the start with OpenCode's words, and the server ends", async () => {

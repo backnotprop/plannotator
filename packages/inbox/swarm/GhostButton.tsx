@@ -3,7 +3,7 @@ import { GhostGlyph } from './GhostGlyph';
 
 /** The Ghost button's words: its tooltip and its name. */
 export function ghostButtonWords(unread: number): string {
-  return unread > 0 ? `Ghost thread · ${unread} new` : 'Ghost thread';
+  return unread > 0 ? `Agent coordination · ${unread} new` : 'Agent coordination';
 }
 
 /**

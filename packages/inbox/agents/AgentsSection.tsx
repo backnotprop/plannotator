@@ -491,7 +491,7 @@ export function AgentsSection(props: AgentsSectionProps) {
         </Tip>
       </div>
       <div className="ib-agents-body" id={props.bodyId} role="group" aria-labelledby={props.labelId} data-agents-section="" data-flat={captions ? undefined : ''} data-closed={props.closed ? '' : undefined}>
-        {empty && !props.closed && <div className="ib-side-empty ib-agents-empty">Agents show here while they run.</div>}
+        {empty && !props.closed && <div className="ib-side-empty ib-agents-empty">Sessions show here while they run.</div>}
         {/* Closed, nothing is drawn under the heading, whatever thread or machine is open (unlike Pinned and Projects). */}
         {(props.closed ? [] : filled).map((group) => {
           const machine = group.machine;
@@ -505,13 +505,15 @@ export function AgentsSection(props: AgentsSectionProps) {
           const foldable = group.cloud === true || (captions && !!machine);
           const folded = foldable && folds.folded(foldKey);
           const rowsId = `${props.bodyId}-${foldKey}`;
+          const hostsInGroup = new Set(rows.map((e) => e.agent.host ?? ''));
+          const seenHosts = new Set<string>();
           return (
             <div key={foldKey} className="ib-agents-group" data-agents-machine={machine?.id ?? ''} data-agents-cloud={group.cloud ? '' : undefined}>
               {/* Cloud agents: their own caption whenever they show, plain words (no machine to filter by), with a fold. */}
               {group.cloud && (
                 <div className="ib-mside ib-agents-cap" data-folds="">
                   <div className="ib-proj ib-proj-quiet">
-                    <span className="ib-name">Cloud agents</span>
+                    <span className="ib-name">Cloud sessions</span>
                   </div>
                   <MachineFold foldKey={foldKey} label="Cloud agents" open={!folded} count={rows.length} controls={rowsId} onToggle={() => folds.toggle(foldKey)} />
                 </div>
@@ -547,7 +549,17 @@ export function AgentsSection(props: AgentsSectionProps) {
                 const linked = machine && !machine.self ? { machine: machine.id } : null;
                 const names = !linked || machineTakes(linked, props.machines, 'agent-name');
                 const picks: AgentMarkPicks = !linked ? 'all' : machineTakes(linked, props.machines, 'agent-face') ? 'shared' : 'none';
+                const hostKey = entry.agent.host ?? '';
+                const showHost = hostsInGroup.size > 1 && !seenHosts.has(hostKey);
+                seenHosts.add(hostKey);
                 return [
+                  showHost ? (
+                    <div key={`host:${hostKey}`} className="ib-mside ib-agents-cap" data-agent-host-group={hostKey}>
+                      <div className="ib-proj ib-proj-quiet">
+                        <span className="ib-name">{agentHostName(entry.agent.host)}</span>
+                      </div>
+                    </div>
+                  ) : null,
                   <AgentRow
                     key={entry.agent.id}
                     entry={entry}

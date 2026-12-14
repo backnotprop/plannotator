@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
 import { inboxAgentName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
 import { useThreadAuthorName } from '../thread/authorNameContext';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
@@ -12,13 +13,13 @@ import { GhostGlyph } from './GhostGlyph';
 import { GhostTo } from './GhostTo';
 import type { SwarmRead } from './swarmApi';
 import { swarmGhostApi, type GhostPaneApi } from './ghostApi';
-import { ghostFromWords, ghostToWords } from './swarmModel';
+import { ghostFromWords, ghostToWords, swarmMemberName } from './swarmModel';
 
 /**
  * The ghost pane (approval "inbox-swarm-thread-ui", shots 5 and 7): a swarm thread's ghost thread, or the one of any
  * thread with two or more agents (`api`, ghostApi.ts), beside the thread
  * the way a file is (useThreadSwarm.ts says when it covers the thread instead). Its header: the ghost (GhostGlyph, the
- * full cut), "Ghost thread" and how many messages it holds. Then the agents' words, oldest first, each headed "X to Y" or
+ * full cut), "Agent coordination" and how many messages it holds. Then the agents' words, oldest first, each headed "X to Y" or
  * "X to everyone", drawn as the thread draws a message (the person's own to the left, like the rest). Its box writes to
  * every member, or to one picked in its "to" (the reply's recipient chip), as the person (`POST .../swarm` `say`).
  * No Pause in this piece. A phone shows it as its own page; "‹ <thread title>" goes back.
@@ -47,6 +48,8 @@ export function GhostPane({
   const [failed, setFailed] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // The sessions the Inbox knows: a message stored as "An agent" is named by the session it came from.
+  const known = inboxAgentsFlat(useInboxAgents());
 
   // Read on open and whenever the thread's swarm changed (a member's words, its state; the stream reads the thread
   // again for each). New words while it is open are seen at once: the Ghost button's count stays at none.
@@ -101,7 +104,7 @@ export function GhostPane({
   const members = (read?.swarm ?? swarm).members.filter((m) => m.joined);
   const on = (read?.swarm ?? swarm).on;
   return (
-    <section ref={sectionRef} tabIndex={-1} className={`ib-view ib-ghostpane${full ? ' ib-full' : ''}${phone ? ' ib-phone' : ''}`} aria-label="Ghost thread" data-ghost-pane="">
+    <section ref={sectionRef} tabIndex={-1} className={`ib-view ib-ghostpane${full ? ' ib-full' : ''}${phone ? ' ib-phone' : ''}`} aria-label="Agent coordination" data-ghost-pane="">
       {full && (
         <div className="ib-ghost-back">
           <button type="button" className="ib-pback" onClick={onClose} aria-label={`Back to ${title}`} data-ghost-back="">
@@ -112,21 +115,21 @@ export function GhostPane({
       )}
       <div className="ib-ghost-head">
         <GhostGlyph size={phone ? 24 : 22} className="ib-ghost-accent" />
-        <h2 className="ib-ghost-t">Ghost thread</h2>
+        <h2 className="ib-ghost-t">Agent coordination</h2>
         {read && ghost.length > 0 && (
           <span className="ib-ghost-n" data-ghost-count="">
-            {ghost.length}
+            {ghost.length} {ghost.length === 1 ? 'message' : 'messages'}
           </span>
         )}
         {!full && (
           <span className="ib-ghost-of" dir="auto">
-            · {title}
+            Agent-to-agent, and to you · for {title}
           </span>
         )}
         <span className="ib-sp" />
         {!full && (
-          <Tip content="Close the ghost thread">
-            <button type="button" className="ib-iconbtn" aria-label="Close the ghost thread" onClick={onClose} data-ghost-close="">
+          <Tip content="Close Agent coordination">
+            <button type="button" className="ib-iconbtn" aria-label="Close Agent coordination" onClick={onClose} data-ghost-close="">
               <Icon name="x" size={16} />
             </button>
           </Tip>
@@ -141,12 +144,12 @@ export function GhostPane({
         {read && ghost.length === 0 && (
           <div className="ib-ghost-empty" data-ghost-empty="">
             <GhostGlyph size={76} className="ib-ghost-accent" />
-            <p className="ib-ghost-empty-t">No ghost messages yet</p>
-            <p className="ib-ghost-empty-s">When the agents talk to each other, it shows up here.</p>
+            <p className="ib-ghost-empty-t">No messages yet</p>
+            <p className="ib-ghost-empty-s">Agents' messages to each other show up here. You can write to them too.</p>
           </div>
         )}
         {ghost.map((message) => (
-          <GhostMessage key={message.id} message={message} threadId={threadId} />
+          <GhostMessage key={message.id} message={message} threadId={threadId} agents={known} />
         ))}
       </div>
       {on ? (
@@ -161,12 +164,18 @@ export function GhostPane({
 }
 
 /** One message of the ghost thread: who wrote it, to whom, when, then its words. */
-function GhostMessage({ message, threadId }: { message: InboxMessage; threadId: string }) {
-  // A member the thread names ("Claude Code 2"; thread/authorNames.tsx) reads the same here.
+function GhostMessage({ message, threadId, agents }: { message: InboxMessage; threadId: string; agents: readonly { session: string; host?: string | null; label?: string | null }[] }) {
+  // A member the thread names ("Claude Code 2"; thread/authorNames.tsx) reads the same here; a session the agent
+  // joined as "An agent" reads as its roster name.
   const nameOf = useThreadAuthorName(threadId);
-  const shared = nameOf(message as InboxMessageWire);
-  const from = ghostFromWords(message, (author) => shared ?? (author.kind === 'agent' ? (author.name ?? inboxAgentName(author)) : 'You'));
-  const to = ghostToWords(message, nameOf);
+  const nameFor = (author: InboxMessage['author']) => {
+    const named = nameOf({ author } as InboxMessageWire);
+    if (named) return named;
+    if (author.kind !== 'agent') return 'You';
+    return swarmMemberName({ session: author.session ?? '', host: author.host ?? null, name: author.name ?? null }, agents) ?? inboxAgentName(author);
+  };
+  const from = ghostFromWords(message, nameFor);
+  const to = ghostToWords(message, (wire) => nameFor(wire.author));
   return (
     <article className="ib-ghost-msg" data-ghost-message={message.id} data-from={message.author.kind}>
       <span className="ib-ghost-mk" aria-hidden="true">
@@ -234,7 +243,7 @@ function GhostBox({ threadId, members, onSaid, say }: { threadId: string; member
       )}
       <div className="ib-ghost-field">
         <GhostTo members={members} to={to} onTo={setTo} />
-        <textarea className="ib-ghost-in" rows={1} value={text} placeholder="Write to the agents" aria-label={`Write to ${to ?? 'every agent'} in the ghost thread`} onChange={(event) => setText(event.target.value)} data-ghost-input="" />
+        <textarea className="ib-ghost-in" rows={1} value={text} placeholder="Write to the agents" aria-label={`Write to ${to ?? 'every agent'} in Agent coordination`} onChange={(event) => setText(event.target.value)} data-ghost-input="" />
       </div>
       <div className="ib-ghost-acts">
         <button type="button" className="ib-btn ib-pri" disabled={!text.trim() || sending} onClick={send} data-ghost-send="">

@@ -219,8 +219,8 @@ export function ToPicker({
           aria-autocomplete="list"
           aria-controls={`ib-cp-list-${uid}`}
           aria-activedescendant={hl >= 0 && navKeys[hl] ? optionId(hl) : undefined}
-          aria-label="Find an agent or project"
-          placeholder="Find an agent or project"
+          aria-label="Find a session or project"
+          placeholder="Find a session or project"
           autoComplete="off"
           spellCheck={false}
           value={query}
@@ -344,7 +344,7 @@ export function ToPicker({
               {...(asleep ? { role: 'option' as const, 'aria-selected': false, 'aria-disabled': 'true' as const } : props)}
               aria-label={
                 name
-                  ? `${name}, ${cloud ? 'cloud agent' : `${hostLabel(target.host, target.runtime)} in ${target.project.name}, ${folder}${tail ? `, ${tail}` : ''}`}${toRowWhenSpoken(when)}`
+                  ? `${name}, ${cloud ? 'cloud session' : `${hostLabel(target.host, target.runtime)} in ${target.project.name}, ${folder}${tail ? `, ${tail}` : ''}`}${toRowWhenSpoken(when)}`
                   : `${hostLabel(target.host, target.runtime)}${target.label ? `, ${target.label},` : ''} in ${target.project.name}, ${folder}${target.place ? `, ${target.place.line}` : started ? `, started ${started}` : ''}`
               }
               className={`ib-cp-opt${on ? ' ib-hl' : ''}`}

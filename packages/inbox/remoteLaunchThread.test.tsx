@@ -173,18 +173,18 @@ test.skipIf(!hasDom)("another machine's launched agent: Stop goes to that machin
 test.skipIf(!hasDom)('the header names the machine that started it, unless it was this one', async () => {
   const started = () => host!.querySelector('[data-started-by]')!.textContent ?? '';
   await draw(threadOf({ machine: STUDIO, name: 'Studio' }), MINI_VIEW);
-  expect(started()).toBe('You started Claude Code in billing-svc from Studio');
+  expect(started()).toBe('You started a Claude Code session in billing-svc from Studio');
   act(() => root!.unmount());
   host!.remove();
   await draw(threadOf({ machine: SELF, name: 'MacBook' }), MINI_VIEW);
-  expect(started()).toBe('You started Claude Code in billing-svc');
+  expect(started()).toBe('You started a Claude Code session in billing-svc');
   act(() => root!.unmount());
   host!.remove();
   // A routine's run was started by its schedule, not by the person.
   const scheduled = threadOf(null);
   scheduled.messages[0] = { ...scheduled.messages[0]!, scheduled_run: { scheduled_id: 'sch_a', name: 'CSV export', run: 1, due_at: '2026-11-06T09:12:00.000Z', by: 'schedule' } };
   await draw(scheduled, null);
-  expect(started()).toBe('Routine · Claude Code in billing-svc');
+  expect(started()).toBe('Routine · a Claude Code session in billing-svc');
   act(() => root!.unmount());
   host!.remove();
   // Started in T3 Code: the agent the person picked, then where it runs and the model T3 runs it on (T3 picks it there,
@@ -193,7 +193,7 @@ test.skipIf(!hasDom)('the header names the machine that started it, unless it wa
   const launch = { ...t3.messages[0]!.launch!, model: 'sonnet', t3: {}, inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } };
   t3.messages[0] = { ...t3.messages[0]!, to: { host: 't3', session: 'thread:project:a:b' }, launch };
   await draw(t3, null);
-  expect(started()).toBe('You started Claude Code in billing-svcIn T3 Code · opus');
+  expect(started()).toBe('You started a Claude Code session in billing-svcIn T3 Code · opus');
   act(() => root!.unmount());
   host!.remove();
   // T3 didn't take the person's model: the thread says so beside the one it runs.
@@ -208,7 +208,7 @@ test.skipIf(!hasDom)('the header names the machine that started it, unless it wa
   const away = threadOf(null);
   away.messages[0] = { ...away.messages[0]!, launch: { ...away.messages[0]!.launch!, model: 'sonnet', t3: { unavailable: true } } };
   await draw(away, null);
-  expect(started()).toBe('You started Claude Code in billing-svcsonnet');
+  expect(started()).toBe('You started a Claude Code session in billing-svcsonnet');
 });
 
 test.skipIf(!hasDom)("an agent started in T3 Code: Rex's words with T3 Code's name, no Stop, no Open in Terminal, and no Try again when it never reached the Inbox", async () => {

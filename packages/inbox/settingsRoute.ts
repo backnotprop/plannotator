@@ -31,7 +31,7 @@ export const SETTINGS_SECTION_LABEL: Record<SettingsSection, string> = {
   rows: 'Rows',
   reviews: 'Reviews',
   agents: 'Agents',
-  'cloud-agents': 'Cloud agents',
+  'cloud-agents': 'Cloud sessions',
   accounts: 'Accounts',
   prompts: 'Prompts',
   devices: 'Remote devices',

@@ -504,7 +504,6 @@ export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachi
           <div className="ib-note ib-rws-note">
             <Icon name="info" />
             <span>
-              Full width keeps one line.{' '}
               {onAppearance ? (
                 <>
                   Text size is in{' '}
