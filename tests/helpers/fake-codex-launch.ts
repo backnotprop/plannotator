@@ -6,7 +6,9 @@
  * `turn/interrupt`, with `turn/started` and `turn/completed` notifications. A turn whose text holds `APPROVE` asks a
  * command approval first and waits for the answer; one holding `ELICIT:<server>` asks `mcpServer/elicitation/request`
  * for a tool of that MCP server; one holding `ASK` asks `item/tool/requestUserInput`; one holding
- * `SLOW` runs until it is interrupted. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
+ * `SLOW` runs until it is interrupted. Each turn echoes the person's words as a `userMessage` item, then starts an
+ * `agentMessage` item, except one holding `QUIET`, which says nothing of its own; `OPENCALL` starts a command item
+ * that never completes; `SUBAGENT` has a sub-agent's thread speak once `speak` is set. Every start, call, answer and stop goes to `calls.jsonl`. The real Codex is
  * never run, and nothing reads the person's `~/.codex`.
  *
  * Runs under Bun and node. POSIX only.
@@ -48,6 +50,8 @@ export interface FakeCodexLaunchState {
   exitMs?: number;
   /** No `codex` at all: the script exits 127. */
   gone?: boolean;
+  /** A running `SUBAGENT` turn's sub-agent thread speaks once this is set. */
+  speak?: boolean;
 }
 
 export type FakeCodexLaunchCall =
@@ -114,6 +118,17 @@ const textOf = (input) => (input || []).map((i) => i.text || "").join("");
 function runTurn(turn) {
   active = turn;
   send({ method: "turn/started", params: { threadId: thread, turn: { id: turn.id, status: "inProgress" } } });
+  send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "userMessage", id: "user-" + turn.id } } });
+  // A QUIET turn says nothing of its own (a turn gone silent).
+  if (!turn.text.includes("QUIET")) send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "agentMessage", id: "msg-" + turn.id } } });
+  // OPENCALL: a command that waits on the person (a Plannotator review) and does not end here.
+  if (turn.text.includes("OPENCALL")) send({ method: "item/started", params: { threadId: thread, turnId: turn.id, item: { type: "commandExecution", id: "cmd-" + turn.id, command: "plannotator review" } } });
+  if (turn.text.includes("SUBAGENT")) {
+    const tick = setInterval(() => {
+      if (active !== turn) return clearInterval(tick);
+      if (state().speak) (clearInterval(tick), send({ method: "item/started", params: { threadId: "sub-" + thread, turnId: "sub-turn", item: { type: "agentMessage", id: "sub-msg" } } }));
+    }, 50);
+  }
   (async () => {
     if (turn.text.includes("APPROVE")) {
       const itemId = "item-" + turn.id;
