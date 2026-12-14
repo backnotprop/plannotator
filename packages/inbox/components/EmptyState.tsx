@@ -256,7 +256,8 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
     setBusy(row.id);
     setError(null);
     try {
-      const next = await inboxApi.saveAgent(row.id, { reach: true });
+      // Connect adds the agent's note with its entry, as the step says: never later by itself (handbook decision 0036).
+      const next = await inboxApi.saveAgent(row.id, row.writes?.note ? { reach: true, note: true } : { reach: true });
       onAgents(next);
       if (next.error) {
         setError({ id: row.id, text: next.error });
@@ -358,6 +359,18 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
             </>
           )}
         </p>
+        {next.writes && (
+          <p className="ib-cn-writes">
+            Writes <code>{next.writes.entry}</code>
+            {next.writes.note && (
+              <>
+                {' '}
+                and a note in <code>{next.writes.note}</code>
+              </>
+            )}
+            .
+          </p>
+        )}
         {failed && (
           <p className="ib-cn-err" role="alert">
             {failed}

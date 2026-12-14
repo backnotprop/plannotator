@@ -54,6 +54,8 @@ export interface ConnectRow {
   generation?: '1' | '2';
   /** An agent MCP alone wakes (Codex), connected: whether this Inbox can wake it now (the server's `wakes`). */
   wakes?: boolean;
+  /** A one-click MCP connect: the file its entry goes in, and the instructions file its note goes in when Connect adds one (`~` paths). */
+  writes?: { entry: string; note: string | null };
   reason: string | null;
 }
 
@@ -105,7 +107,10 @@ export function connectRowOf(row: InboxAgentRow, live = false): ConnectRow | nul
   if (row.reach.on) return { ...base, state: 'mcp' };
   if (row.reach.kind === 'manual') return { ...base, state: 'manual' };
   // Not connected yet; one the person turned off, removed, or holds an entry of their own is theirs to decide.
-  if (row.reach.kind === 'mcp' && row.reach.state === 'not_connected') return { ...base, state: 'connect' };
+  if (row.reach.kind === 'mcp' && row.reach.state === 'not_connected') {
+    const note = row.note?.state === 'absent' && row.note.path ? row.note.path : null;
+    return { ...base, state: 'connect', ...(row.reach.path ? { writes: { entry: row.reach.path, note } } : {}) };
+  }
   return null;
 }
 

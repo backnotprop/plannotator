@@ -2940,6 +2940,74 @@
       "relay": true
     },
     {
+      "name": "GET spaces",
+      "method": "GET",
+      "path": "spaces",
+      "params": [],
+      "call": "getSpaces",
+      "window": "/api/inbox/spaces",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET spaces/:id",
+      "method": "GET",
+      "path": "spaces/{space}",
+      "params": [
+        "space"
+      ],
+      "call": "getSpace",
+      "window": "/api/inbox/spaces/{space}",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST spaces",
+      "method": "POST",
+      "path": "spaces",
+      "params": [],
+      "call": "postSpaces",
+      "window": "/api/inbox/spaces",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "append",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST spaces/:id/events",
+      "method": "POST",
+      "path": "spaces/{space}/events",
+      "params": [
+        "space"
+      ],
+      "call": "postSpaceEvents",
+      "window": "/api/inbox/spaces/{space}/events",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "hold",
+      "write": "append",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST pair",
       "method": "POST",
       "path": "pair",

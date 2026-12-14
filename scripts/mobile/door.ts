@@ -42,6 +42,7 @@ const COLLECTIONS: Record<string, { word: string; param: string }> = {
   combine: { word: 'combine', param: 'combine' },
   actions: { word: 'action', param: 'action' },
   scheduled: { word: 'routine', param: 'routine' },
+  spaces: { word: 'space', param: 'space' },
   // A canvas's pictures' files (`threads/:id/canvas/files/:id`).
   files: { word: 'file', param: 'file' },
   // A drawing job a linked computer's window answers (`canvas/jobs/:id`).
