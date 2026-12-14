@@ -282,7 +282,12 @@ test('the coordinator can quiet a worker after a switch and its pending question
   await page.locator('[data-co-inbox] .ib-co-inbox-head button').last().click();
   await page.locator('[data-co-phone-toggle]').click();
   const panel = page.locator('[data-coordinator-list]');
-  await panel.locator(`[data-co-count="${worker}"]`).click();
+  const row = panel.locator(`[data-co-row="${worker}"]`);
+  await row.press('Enter');
+  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await row.press('Space');
+  await expect(row).toHaveAttribute('aria-expanded', 'false');
+  await row.click();
   await panel.locator('[data-co-decide]').click();
   const mode = page.locator('[data-decision-mode]');
   await mode.locator('[data-question-option]').filter({ hasText: 'Build 42' }).click();

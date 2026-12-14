@@ -341,15 +341,14 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-tab > button:last-child { display: flex; align-items: center; justify-content: center; width: 26px; padding: 0; }
 .ib-co-tabs .ib-co-tab:is([aria-pressed=true], :has([aria-pressed=true])) { background: var(--ib-sel); color: var(--foreground); }
 .ib-co-tabs button:hover { background: var(--muted); color: var(--foreground); }
-.ib-co-panel .ib-co-row { padding-inline-start: 30px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
 .ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 96px)); }
 .ib-co-suggestion { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; overflow-wrap: anywhere; }
 .ib-co-suggestion strong { font-weight: 550; color: var(--foreground); margin-right: 4px; }
 .ib-co-panel .ib-co-steps { width: auto; min-width: 25px; }
-.pn-inbox .ib-co-panel .ib-co-count { top: 2px; left: 0; right: auto; justify-content: center; height: 30px; }
 /* Keep an action or terminal request visible until the disclosure actually contains that prompt. */
-.ib-co-li:has(.ib-co-question[data-repeats-reason]) .ib-co-l2,
+.ib-co-reason { color: var(--muted-foreground); overflow-wrap: anywhere; margin-bottom: 6px; }
+.ib-co-peek:has(.ib-co-question[data-repeats-reason]) .ib-co-reason,
 .ib-co-peek:has(ul, .ib-co-suggestion) .ib-co-empty-history { display: none; }
 .ib-co-question { display: grid; width: 100%; gap: 2px; text-align: left; background: none; border: 0; padding: 6px 8px; margin: 0 0 4px; color: inherit; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; border-radius: 5px; }
 .ib-co-question:hover { background: var(--co-step); }
@@ -466,14 +465,10 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-li { position: relative; border-radius: 6px; }
 .ib-co-li[data-co-open] { background: var(--ib-sel); }
 .ib-co-li[data-co-open] > .ib-co-row:is(:hover, [data-co-hover]) { background: none; }
-/* The count drawn as its own button on the count's column: its text ends on the same right edge. */
-.pn-inbox .ib-co-count {
-  position: absolute; top: 5px; right: 4px; height: 22px; min-width: 30px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: flex-end;
-  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; cursor: pointer;
+.pn-inbox .ib-co-open-thread { margin-bottom: 6px; }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-row, .pn-inbox .ib-co-open-thread, .ib-co-question { min-height: 44px; }
 }
-.pn-inbox .ib-co-count[aria-expanded="true"] { color: var(--foreground); font-weight: 600; }
-.pn-inbox .ib-co-count:hover { color: var(--foreground); background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
-.pn-inbox .ib-co-count:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-co-peek { padding: 0 8px 8px 32px; font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-co-peek ul { list-style: none; margin: 0; padding: 0; }
 .ib-co-pk { display: flex; align-items: center; gap: 8px; height: 20px; min-width: 0; line-height: 20px; }

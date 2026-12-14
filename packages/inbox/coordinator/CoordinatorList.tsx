@@ -1,5 +1,4 @@
-/** Worker titles open tabs. A separate disclosure shows questions, outstanding steps and recent activity in place. */
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorActivity, InboxCoordinatorCleared } from '../../shared/inbox/coordinator-types';
 import { HostMark, Icon } from '../icons';
 import { shortTime } from '../format';
@@ -10,7 +9,7 @@ import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, type CoordinatorFace } from './CoordinatorPeek';
-import { peekEvents, peekWorthOpening } from './coordinatorPeekModel';
+import { peekEvents } from './coordinatorPeekModel';
 
 const NO_ACTIVITY: readonly InboxCoordinatorActivity[] = [];
 const NO_CLEARED: readonly InboxCoordinatorCleared[] = [];
@@ -37,21 +36,11 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
   // A status explicitly framed as a suggestion stays informational. Only the question model drives Needs you.
   const suggestion = history && status?.match(/^Proposed next step:\s+(.+)$/i)?.[1];
   const second = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
+  const reason = second !== status ? second : null;
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
-  const events = useMemo(() => peekEvents(line.thread, line.entry, activity, [status, second], cleared), [line.thread, line.entry, activity, status, second, cleared]);
-  // Something to show: a step still to do (the count says so before any read), or something that happened besides its start.
-  const peekable = !!history || peekWorthOpening(!!line.place.steps && line.place.steps.done < line.place.steps.total, events);
   const peekId = `ib-co-peek-${useId()}`;
-  const toggle = useRef<HTMLButtonElement>(null);
   const main = useRef<HTMLButtonElement>(null);
-  // The count going away while it has focus (the row lost its steps and events): focus goes to the row, not the page.
-  // Read while rendering, before the button leaves the page.
-  const lostFocus = !peekable && !!toggle.current && typeof document !== 'undefined' && document.activeElement === toggle.current;
-  useLayoutEffect(() => {
-    if (lostFocus) main.current?.focus();
-  }, [lostFocus]);
-  const closeEmpty = useCallback(() => onPeek(null), [onPeek]);
   const title = titleOf(line.row);
   return (
     <li
@@ -61,11 +50,25 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
         if (e.key !== 'Escape' || !peekOpen) return;
         e.stopPropagation();
         onPeek(null);
-        toggle.current?.focus();
+        main.current?.focus();
       }}
       {...linkHandlers(line.id)}
     >
-      <button ref={main} type="button" className="ib-co-row" data-co-row={line.id} data-co-group={line.place.group} title={lineTip(line)} onClick={() => onOpen(line.id)} {...marks}>
+      <button
+        ref={main}
+        type="button"
+        className="ib-co-row"
+        data-co-row={line.id}
+        data-co-group={line.place.group}
+        title={lineTip(line)}
+        aria-expanded={peekOpen}
+        aria-controls={peekOpen ? peekId : undefined}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onPeek(peekOpen ? null : line.id);
+        }}
+        {...marks}
+      >
         <span className="ib-co-l1">
           <CoordinatorMark mark={line.place.mark} seed={line.id} />
           <span className="ib-co-name" dir="auto">
@@ -79,33 +82,28 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
           <span className="ib-co-agent">{agent?.host && <HostMark host={agent.host} />}</span>
-          {/* With a peek, the count is drawn by its own button over this column; the row keeps it for a screen reader. */}
-          <span className="ib-co-steps">{peekable && !history ? count && <span className="ib-sr">{count}</span> : count}</span>
+          <span className="ib-co-steps">{count}</span>
         </span>
-        {second && second !== status && (
+        {!peekOpen && reason && (
           <span className="ib-co-l2" dir="auto">
-            {second}
+            {reason}
           </span>
         )}
       </button>
-      {peekable && (
-        <button
-          ref={toggle}
-          type="button"
-          className="ib-co-count"
-          aria-label={history ? `Details for ${title}` : `Show steps and recent activity for ${title}`}
-          aria-expanded={peekOpen}
-          aria-controls={peekOpen ? peekId : undefined}
-          data-co-count={line.id}
-          onClick={() => onPeek(peekOpen ? null : line.id)}
+      {peekOpen && (
+        <CoordinatorPeek
+          id={peekId}
+          threadId={line.id}
+          count={count}
+          events={peekEvents(line.thread, line.entry, activity, [status, second], cleared)}
+          face={face}
         >
-          {!history && count ? <span aria-hidden="true">{count}</span> : <Icon name={peekOpen ? 'chevU' : 'chevD'} size={12} />}
-        </button>
+          <button type="button" className="ib-co-btn ib-co-open-thread" onClick={() => onOpen(line.id)}>Open thread</button>
+          {reason && <div className="ib-co-reason" dir="auto">{reason}</div>}
+          {suggestion && <div className="ib-co-suggestion" dir="auto"><strong>Proposed next step</strong> {suggestion}</div>}
+          {history?.(line)}
+        </CoordinatorPeek>
       )}
-      {peekOpen && peekable && <CoordinatorPeek id={peekId} threadId={line.id} count={count} events={events} face={face} onEmpty={closeEmpty}>{history && <>
-        {suggestion && <div className="ib-co-suggestion" dir="auto"><strong>Proposed next step</strong> {suggestion}</div>}
-        {history(line)}
-      </>}</CoordinatorPeek>}
     </li>
   );
 }

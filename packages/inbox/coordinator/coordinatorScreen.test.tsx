@@ -340,6 +340,7 @@ for (const phone of [false, true]) {
 test.skipIf(!hasDom)('a quiet worker resurfaces above both folds for a question, and an archived worker opens from Done', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const opened: string[] = [];
+  globalThis.fetch = Object.assign(async () => Response.json({ on: true, steps: [] }), { preconnect: realFetch.preconnect });
   const waiting = line('msg_wait', 'Build number', {}, { quiet_at: iso(2 * MIN) });
   const archived = line('msg_last', 'Windows upgrade', {});
   archived.place = { ...archived.place, group: 'done', mark: 'archived' };
@@ -352,6 +353,8 @@ test.skipIf(!hasDom)('a quiet worker resurfaces above both folds for a question,
   expect(host!.querySelector('[data-co-row]')).toBeNull();
   await act(async () => header('done').click());
   await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-row="msg_last"]')!.click());
+  expect(opened).toEqual([]);
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-peek="msg_last"] .ib-co-open-thread')!.click());
   expect(opened).toEqual(['msg_last']);
   const ask = line(waiting.id, 'Build number', { open: 1, prompt: 'Which build?' }, waiting.entry);
   await rerender(list(ask));
