@@ -254,7 +254,7 @@ test.skipIf(!hasDom)('a step name too long for the line ends in "…" rather tha
   expect(row.getAttribute('data-fit')).toBe('archive');
 });
 
-test.skipIf(!hasDom)('a group the row wrapped onto its own line is marked (it drops its hairline and gap there); one beside the buttons is not', async () => {
+test.skipIf(!hasDom)('a group the row wrapped onto its own line is marked (there it starts at the start of the line, without the space a group takes); one beside the buttons is not', async () => {
   const { markFootWraps } = await import('./footFit');
   const row = document.createElement('div');
   row.setAttribute('data-foot-row', '');

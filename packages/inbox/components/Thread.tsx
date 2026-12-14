@@ -5306,8 +5306,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                   openRequest={trayRequest}
                 />
               )}
-              {/* What is open comes right after Reply and the reaction, one group with them ("Uniform A"): the open questions, then
-                  Plan; then an ended session's two, then the checklist's line, each after a hairline. This is the tab order too. */}
+              {/* What is open comes right after Reply and the reaction, each group set apart by space: the open questions, then
+                  Plan; then an ended session's two, then the checklist's line. This is the tab order too. */}
               {/* The thread's open questions (approval "inbox-thread-open-questions"): a list that takes the person to each
                   card, with Re-ask at its foot (owner, 2026-10-23: the open questions again, in one message per session). */}
               {openQShown && (

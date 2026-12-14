@@ -1554,6 +1554,27 @@ export type InboxCodexAccount =
   | { state: "missing" }
   | { state: "unknown" };
 
+/** One window of OpenCode Go's allowance: `5h` (Go's rolling window), `week` or `month`. */
+export interface InboxOpenCodeLimit {
+  window: "5h" | "week" | "month";
+  used_percent: number;
+  /** Go refuses requests until this window resets. */
+  limited: boolean;
+  /** ISO time, or null. */
+  resets_at: string | null;
+}
+
+/**
+ * Settings → Agents' OpenCode usage line (`GET /api/inbox/opencode/usage`), read from OpenCode itself: signed in to
+ * an OpenCode Console workspace (with Go's limits when the workspace has Go, else none), not signed in to one, no
+ * OpenCode 2 found, or not readable now. `read_at` is when OpenCode answered. Never a workspace id, name or key.
+ */
+export type InboxOpenCodeUsage =
+  | { state: "signed_in"; go: boolean; limits: InboxOpenCodeLimit[]; read_at: string }
+  | { state: "signed_out" }
+  | { state: "missing" }
+  | { state: "unknown" };
+
 /** Why a launch did not start (`InboxLaunchRecord.error`): `untrusted` folder, the CLI `missing`, or anything else. */
 export interface InboxLaunchError {
   code: "untrusted" | "missing" | "failed";

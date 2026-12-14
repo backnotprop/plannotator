@@ -392,7 +392,7 @@ To pair one, open **Settings → Cloud agents** and press **Pair a cloud agent**
 - **It hears back when you reply.** With a wake address, your computer starts it within a minute of your reply. Without one, it reads your reply when it next checks. A wake goes straight from your computer to the agent's own service, such as Anthropic for a Claude Code routine or xAI for Grok Bot, and carries your reply's words there. It does not pass through the relay.
 - **Settings has no Cloud agents** until this computer has reached the relay. Check that the computer is online and open Settings again.
 
-Grok Bot and Muse by Meta have their own setup pages: [Grok Bot](/inbox/agents/grok-bot/) and [Muse by Meta](/inbox/agents/muse/).
+Grok Bot and Muse by Meta have their own setup pages: [Grok Bot](/inbox/agents/grok-bot/) and [Muse by Meta](/inbox/agents/muse/). For any other agent, [Any cloud agent](/inbox/agents/any-cloud-agent/) shows the wake request your webhook gets.
 
 ## Over your tailnet
 
