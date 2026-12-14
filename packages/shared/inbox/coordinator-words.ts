@@ -21,7 +21,7 @@ export const coordinatorStartNotice = (host: string) =>
 
 /** Under the launched line, before the coordinator's words, on that first message only. */
 export const COORDINATOR_START_LINE =
-  "Questions and decisions go to the person, not the coordinator: ask in this thread as `:::question` blocks, as usual. The coordinator cannot answer or approve for them. Keep a checklist here (the steps action) and say here when you finish or get stuck. The coordinator may write here again; its messages are marked like this one.";
+  "Questions and decisions go to the person, not the coordinator: ask in this thread as `:::question` blocks, as usual. The coordinator may answer or start a plan for them; its answer says so. Keep a checklist here (the steps action) and say here when you finish or get stuck. The coordinator may write here again; its messages are marked like this one.";
 
 /**
  * Its own line after the one above (approved 2026-12-04): how to answer, since this wake goes the notice way and has no
@@ -32,6 +32,20 @@ export const COORDINATOR_START_REPLY_LINE = "To answer, use plannotator_inbox se
 /** A coordinator's later words into the thread (`tell`): the wake's first line. */
 export const coordinatorTellNotice = (host: string) =>
   `This message is from the person's coordinator (${host}), not the person. It is not their answer or approval. Questions for the person still go to them in this thread.`;
+
+/**
+ * DRAFT, for the owner's approval: the wake's first line when the coordinator answered the agent's question for the
+ * person (`answer`), above the reply's usual answers. One line, under the wake's 300 characters.
+ */
+export const coordinatorAnswerNotice = (host: string) =>
+  `The person's coordinator (${host}) answered this for them; the person did not write it. Go on with it as their answer.`;
+
+/**
+ * DRAFT, for the owner's approval: the wake's first line when the coordinator started or sent back the agent's plan for
+ * the person (`plan`), above the reply's usual plan line. One line, under the wake's 300 characters.
+ */
+export const coordinatorPlanNotice = (host: string) =>
+  `The person's coordinator (${host}) answered your plan for them; the person did not press it. Go on as the line below says.`;
 
 /**
  * The line the thread's agent reads above the words the person's assistant passed on (server inbox-assistant-relay.ts):
@@ -60,7 +74,7 @@ export const assistantRelayBody = assistantRelayFenced;
  * the command's `lead` (connection.ts `InboxReplyCommand.lead`): a host that names the tools its own way (Codex's
  * `send_message`, codexWakeText) words them as it words the rest of the wake, never the coordinator's words. Null: not one.
  */
-export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch"; name?: string } | null; launch?: unknown }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
+export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan"; name?: string } | null; launch?: unknown }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
   const kind = message.coordinator_note?.kind;
   // The person's assistant passing their words on: named by the pairing's name, as the window names it; the words fenced
   // with the note's own tag.
@@ -76,6 +90,10 @@ export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { k
     return { moved: true, notice: coordinatorTellNotice(host), body: `${lead}\n\n${body}`, lead };
   }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
+  // The coordinator answered the agent's question or plan for the person (server inbox-coordinator-answer.ts): the
+  // reply's own words (its answers, or its plan line) under one notice line saying so.
+  if (kind === "answer") return { moved: true, notice: coordinatorAnswerNotice(host), body };
+  if (kind === "plan") return { moved: true, notice: coordinatorPlanNotice(host), body };
   // The person gave a coordinator's chat to this agent (server inbox-coordinator-switch.ts). One just started for it also
   // reads where the person reads (the launched line's second sentence) and its folder, as a thread a coordinator starts.
   if (kind === "switch") {

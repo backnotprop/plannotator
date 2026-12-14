@@ -327,8 +327,10 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
       const from = at ? Date.parse(at) : Number.NaN;
       const acted = Number.isFinite(from) && (agentMessages(t).some((m) => after(m.created_at, from)) || (t.steps?.steps ?? []).some((s) => after(s.at, from)) || activePulls(t).some((p) => after(mergedAt(p), from) || after(p.checks_at, from)));
       const answer = answerWords(q);
-      if (Number.isFinite(from) && !acted && now - from >= WONDER_ANSWER_QUIET_MS) wonder.push(`They answered "${answer ?? "it"}" ${since(at, now)} ago. Nothing since.`);
-      return [{ ...base, answered: at, answer, acted_on: Number.isFinite(from) ? acted : null }];
+      // The coordinator's own answer (`answer`, picked by it): never "They answered".
+      const byCoordinator = q.state === "sent" && !!q.picked_by?.id.startsWith("coo_");
+      if (!byCoordinator && Number.isFinite(from) && !acted && now - from >= WONDER_ANSWER_QUIET_MS) wonder.push(`They answered "${answer ?? "it"}" ${since(at, now)} ago. Nothing since.`);
+      return [{ ...base, answered: at, answer, acted_on: Number.isFinite(from) ? acted : null, answered_by: byCoordinator ? ("coordinator" as const) : ("person" as const) }];
     }
     if (q.state === "superseded" && q.answer && q.revision > q.sent_revision) {
       wonder.push(`Their pick on "${firstLine(q.prompt, 120)}" was never sent.`);

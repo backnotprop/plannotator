@@ -463,6 +463,7 @@ import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-r
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
+import { createCoordinatorAnswer } from "./inbox-coordinator-answer";
 import { coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -6718,6 +6719,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     // remind, reminders, forget, wait (inbox-coordinator-remind.ts): kept in the record, fired by the watch below.
     remind: createCoordinatorRemind({ coordinators, watch: () => coordinatorWatch, now: () => Date.now() }),
+    // pass-up, take-back, answer, plan (inbox-coordinator-answer.ts): a worker's question or plan, passed up to the person
+    // or answered for them through the person's own reply path (the store's Send: planned, closed and delivered as theirs).
+    answers: createCoordinatorAnswer({
+      coordinators,
+      thread: (threadId) => store.windowThread(threadId),
+      threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
+      threadOwner: (threadId) => store.threadOwner(threadId),
+      reply: (messageId, input) => store.sendReply(messageId, input),
+      run: (threadId) => launch.threadRun(threadId),
+      now: () => Date.now(),
+    }),
     // start, tell, adopt, release, done (inbox-coordinator-run.ts): New message's own start and Ship's kind of note.
     run: createCoordinatorRun({
       coordinators,

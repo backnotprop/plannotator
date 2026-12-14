@@ -26,7 +26,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "pass", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "pass", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -59,12 +59,31 @@ export interface CoordinatorCall {
   reminder?: string;
   all?: boolean;
   timeout?: string;
+  /** `pass-up`, `take-back`: a message's id, or a question's. */
+  item?: string;
+  /** `answer`: the choices' labels, one per `--pick`. */
+  pick?: string[];
+  words?: string;
+  /** `plan`: the plan's message, and Start or Send back. */
+  message?: string;
+  outcome?: "start" | "send_back";
+  comments?: string;
 }
 
-/** `stdin`: the field `-` stands for (summary's `text`, start's `body`, tell's and restart's `text`), read from stdin. */
-export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: false | "text" | "body" } | { ok: false; error: string };
+/** Stdin fields: what `-` stands for (summary's `text`, start's `body`, tell's and restart's `text`, answer's `words`, plan's `comments`). */
+type StdinField = false | "text" | "body" | "words" | "comments";
+/** `stdin`: the field `-` stands for, read from stdin. */
+export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: StdinField } | { ok: false; error: string };
 
-const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout"];
+/** DRAFT, for the owner's approval: the usage lines of the verbs on a worker's questions and plans. */
+export const COORDINATOR_ANSWER_USAGE = {
+  passUp: "coordinator pass-up takes a message's id, or a question's (<message>/<key>); then --why <sentence> if you like.",
+  takeBack: "coordinator take-back takes a message's id, or a question's (<message>/<key>).",
+  answer: 'coordinator answer takes a question\'s id (<message>/<key>), then --pick "<choice>" (once per choice) or --words <text | ->.',
+  plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
+} as const;
+
+const VALUE_FLAGS = ["--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments"];
 const BOOL_FLAGS = ["--json", "--any", "--clear", "--all"];
 /** Which flags each verb takes (besides --json and --session). */
 const TAKES: Record<Verb, string[]> = {
@@ -93,11 +112,17 @@ const TAKES: Record<Verb, string[]> = {
   reminders: [],
   forget: ["--all"],
   wait: ["--thread", "--on", "--any", "--timeout"],
+  "pass-up": ["--why"],
+  "take-back": [],
+  answer: ["--pick", "--words", "--why"],
+  plan: ["--comments"],
 };
 
 export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordinatorCommand {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
+  // `--pick` may come once per choice (a question that takes several).
+  const picks: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (BOOL_FLAGS.includes(arg)) flags.set(arg, true);
@@ -105,6 +130,7 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       const value = argv[++i];
       if (value === undefined || value.startsWith("--")) return { ok: false, error: `${arg} takes a value.` };
       flags.set(arg, value);
+      if (arg === "--pick") picks.push(value);
     } else if (arg.startsWith("--")) return { ok: false, error: `Unknown inbox coordinator option: ${arg}.` };
     else positional.push(arg);
   }
@@ -114,7 +140,7 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
   const wrong = [...flags.keys()].find((flag) => flag !== "--json" && flag !== "--session" && !TAKES[verb].includes(flag));
   if (wrong) return { ok: false, error: `${wrong} is not taken by coordinator ${verb}.` };
   const session = typeof flags.get("--session") === "string" ? (flags.get("--session") as string) : null;
-  const done = (call: Omit<CoordinatorCall, "verb">, stdin: false | "text" | "body" = false): ParsedCoordinatorCommand => ({ ok: true, call: { verb, ...call }, session, json: flags.has("--json"), stdin });
+  const done = (call: Omit<CoordinatorCall, "verb">, stdin: StdinField = false): ParsedCoordinatorCommand => ({ ok: true, call: { verb, ...call }, session, json: flags.has("--json"), stdin });
   const value = (flag: string) => (typeof flags.get(flag) === "string" ? (flags.get(flag) as string) : undefined);
   const one = (what: string) => (rest.length === 1 && rest[0]!.trim() ? null : `coordinator ${verb} takes ${what}.`);
   switch (verb) {
@@ -219,6 +245,26 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
     case "unflag": {
       const error = one("a question's id");
       return error ? { ok: false, error } : done({ question: rest[0] });
+    }
+    case "pass-up": {
+      const why = value("--why");
+      if (rest.length !== 1 || !rest[0]!.trim() || (why !== undefined && !why.trim())) return { ok: false, error: COORDINATOR_ANSWER_USAGE.passUp };
+      return done({ item: rest[0], ...(why ? { why } : {}) });
+    }
+    case "take-back":
+      return rest.length === 1 && rest[0]!.trim() ? done({ item: rest[0] }) : { ok: false, error: COORDINATOR_ANSWER_USAGE.takeBack };
+    case "answer": {
+      const [words, why] = ["--words", "--why"].map(value);
+      if (rest.length !== 1 || !rest[0]!.includes("/") || (picks.length > 0) === (words !== undefined) || picks.some((p) => !p.trim()) || words?.trim() === "" || why?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.answer };
+      const call = { question: rest[0], ...(picks.length ? { pick: picks } : {}), ...(why ? { why } : {}) };
+      return words === "-" ? done(call, "words") : done(words !== undefined ? { ...call, words } : call);
+    }
+    case "plan": {
+      const [message, how] = rest;
+      const comments = value("--comments");
+      const outcome = how === "start" ? "start" : how === "send-back" ? "send_back" : null;
+      if (rest.length !== 2 || !message?.trim() || !outcome || (outcome === "send_back") !== (comments !== undefined) || comments?.trim() === "") return { ok: false, error: COORDINATOR_ANSWER_USAGE.plan };
+      return comments === "-" ? done({ message, outcome }, "comments") : done({ message, outcome, ...(comments ? { comments } : {}) });
     }
   }
 }

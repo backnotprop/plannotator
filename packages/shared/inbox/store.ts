@@ -433,6 +433,13 @@ export interface InboxReplyInput {
   /** The Inbox assistant put it here (server inbox-assistant-router.ts): never from a request's body. */
   routed_by?: InboxMessage["routed_by"];
   /**
+   * The person's coordinator answered for them (server inbox-coordinator-answer.ts, kinds `answer` and `plan`): kept on
+   * the reply, so the wake and the window say whose answer it is. Never from a request's body.
+   */
+  coordinator_note?: InboxMessage["coordinator_note"];
+  /** Who picked the answers this Send carries (the coordinator, as `coordinator_note` above). Never from a request's body. Absent: the person. */
+  picked_by?: InboxPicker;
+  /**
    * The person chose another live session to take this reply, because the
    * session that asked has ended (the window's choice at Send). Absent: the
    * reply goes to the asking session, as always. Null: a session was asked
@@ -6399,7 +6406,7 @@ export class InboxStore {
         revision,
         sent_revision: revision,
         sent_reply_id: replyId,
-        ...(answer === undefined ? {} : { picked_by: INBOX_PERSON, picked_at: at }),
+        ...(answer === undefined ? {} : { picked_by: input.picked_by ?? INBOX_PERSON, picked_at: at }),
       } satisfies InboxQuestionRecord;
     });
     const actionsSent = stagedActions.map(
@@ -6507,6 +6514,7 @@ export class InboxStore {
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),
       ...(input.routed_by ? { routed_by: input.routed_by } : {}),
+      ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
       ...(reviewCommentsOf.length > 0 ? { review_comments_of: reviewCommentsOf } : {}),
       ...(quoted ? { quote: quoted.quote } : {}),
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),

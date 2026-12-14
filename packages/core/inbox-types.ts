@@ -759,8 +759,14 @@ export interface InboxMessage {
    * note that tells that agent to catch up, addressed to it (`to`), with the `launch` that starts it when it is a new
    * one. The chat moves by this message's `handoff`, which the store writes at once for an agent already running and,
    * for a new one, as it records the note delivered: until then the chat is still its former agent's.
+   *
+   * `answer` and `plan`: the coordinator answered a worker's open question, or started or sent back its plan, for the
+   * person (server inbox-coordinator-answer.ts), through the person's own reply path (`InboxStore.sendReply`). Not an
+   * Inbox note: it answers the question or the plan as the person's reply does (`plan_result`, the question's
+   * `sent_reply_id`), so the plan reads started and its steps become the checklist. The wake leads with a notice that
+   * the coordinator answered (coordinator-words.ts); a question it answered is `picked_by` the coordinator.
    */
-  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" };
+  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan" };
   /**
    * On an agent's message in a coordinator's chat written by a session that is not its agent while that agent runs
    * (stamped as it is written, server inbox-mcp.ts): words in the chat, never a claim on it. The thread's owner and the

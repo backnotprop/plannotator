@@ -10,7 +10,7 @@ import {
   type InboxCloudWakeItem,
 } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-types";
-import { assistantRelayBody, assistantRelayNotice, coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
+import { assistantRelayBody, assistantRelayNotice, coordinatorAnswerNotice, coordinatorPlanNotice, coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents, type InboxCloudWakeAgent } from "./inbox-cloud-agents";
 import { postCloudWebhook } from "./inbox-cloud-post";
@@ -21,15 +21,18 @@ const RETRY_MAX_MS = 10 * 60_000;
 const POSTED = new Set(["started", "uncertain", "sending"]);
 
 /**
- * A coordinator's start, send or tell (experimental `coordinator`): the notice a local agent's wake leads with
+ * A coordinator's start, send, tell, answer or plan (experimental `coordinator`): the notice a local agent's wake leads with
  * (coordinator-words.ts, its agent named from its host as there), so the words never read as the person's. Null: not one.
  */
 function coordinatorNoticeOf(item: InboxMessage): string | null {
   const note = item.coordinator_note;
   // The person's assistant passing their words on (inbox-assistant-relay.ts): its own notice, by the pairing's name.
   if (note?.kind === "assistant") return assistantRelayNotice(note.name || "an assistant");
-  if (note?.kind !== "start" && note?.kind !== "send" && note?.kind !== "tell") return null;
+  if (note?.kind !== "start" && note?.kind !== "send" && note?.kind !== "tell" && note?.kind !== "answer" && note?.kind !== "plan") return null;
   const host = note.host && Object.hasOwn(INBOX_HOST_NAMES, note.host) ? INBOX_HOST_NAMES[note.host]! : "an agent";
+  // Its answer to the agent's question or plan, for the person (inbox-coordinator-answer.ts): the notices a local wake leads with.
+  if (note.kind === "answer") return coordinatorAnswerNotice(host);
+  if (note.kind === "plan") return coordinatorPlanNotice(host);
   // A new thread to an agent already running (`send`) is not a session the coordinator started: the tell notice.
   return note.kind === "start" ? coordinatorStartNotice(host) : coordinatorTellNotice(host);
 }
