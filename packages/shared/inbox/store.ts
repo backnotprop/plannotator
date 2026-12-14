@@ -8227,7 +8227,7 @@ export class InboxStore {
    * session's delivery marks nothing for the owner, and `markThrough` bounds
    * the owner's mark (a read's delivery, `recordOwnRead`). Idempotent per session.
    */
-  recordDelivery(deliveryId: string, by: { host: string; session: string; intoTurn?: boolean; markThrough?: number }): InboxMessage {
+  recordDelivery(deliveryId: string, by: { host: string; session: string; intoTurn?: boolean; markThrough?: number; together?: number }): InboxMessage {
     const noticeOf = inboxStopNoticeReply(deliveryId);
     const replyId = noticeOf ?? deliveryId;
     const reply = this.messages.get(replyId);
@@ -8254,7 +8254,7 @@ export class InboxStore {
     if (reply.delivery) return reply;
     const at = this.stamp();
     const { t3_wait: _t3Wait, ...kept } = withoutFailedResume(reply);
-    const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn) } };
+    const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn), ...(by.together && by.together > 1 ? { together: by.together } : {}) } };
     this.appendMessage(delivered, at);
     // The answers it repeated from an earlier reply reached the agent with it.
     this.recordAgentRead(this.repliesRepeatedBy(reply), by.session);
@@ -8507,6 +8507,8 @@ export class InboxStore {
   ): InboxMessage[] {
     const now = this.now().getTime();
     const marked: InboxMessage[] = [];
+    // One thread's waiting messages go in together (approval "inbox-send-all"): once its oldest is due, so are the rest.
+    const dueThreads = new Set<string>();
     for (const item of this.pendingReplies(session, { tags: options.tags })) {
       // The Inbox's own notes wait for the turn to end, the moved-questions note too: never pushed into a busy turn.
       if ((item.set_aside?.length ?? 0) > 0 || (item.reopened?.length ?? 0) > 0 || (item.not_marked?.length ?? 0) > 0 || item.moved_note) continue;
@@ -8514,8 +8516,10 @@ export class InboxStore {
       // Tidy goes to a busy session when its turn ends, never into it.
       if (item.tidy) continue;
       const clock = options.clockOf(item.id);
-      if (!clock || clock.autoSince === null || clock.autoSince + options.afterMs > now) continue;
       const owner = this.isOwner(item, session);
+      if (!clock || clock.autoSince === null) continue;
+      if (clock.autoSince + options.afterMs > now && !(owner && dueThreads.has(item.thread_id))) continue;
+      if (owner) dueThreads.add(item.thread_id);
       const tag = owner ? null : tagOf(item, session);
       const asked = owner ? item.deliver_now_at || item.deliver_now_by : !tag || tag.deliver_now_at || tag.deliver_now_by;
       if (asked) continue;

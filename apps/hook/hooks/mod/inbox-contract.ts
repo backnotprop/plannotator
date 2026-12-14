@@ -2234,6 +2234,55 @@ export function parseInboxReloadOffer(text: string): InboxReloadOffer | null {
   }
 }
 
+/** On a `delivered` event: how many messages went in as that one turn (2 or more). Absent: it went in alone. An older Inbox ignores it. */
+export const INBOX_TOGETHER_EVENT_FIELD = 'together'
+
+/** The most messages one turn carries (`inboxTogether`), and their words together: past either, the rest go in next. */
+export const INBOX_TOGETHER_MAX = 50
+export const INBOX_TOGETHER_MAX_CHARS = 100_000
+
+/** Plain words of the person's, which may share a turn. A notice, a 👍, a hand-off, a tag or a Re-ask is worded as a wake of its own. */
+function inboxPlainCommand(command: InboxReplyCommand): boolean {
+  return !command.tidy && !command.ack_of && !command.moved && !command.handoff && !command.handed_away && !command.tagged && !command.reask
+}
+
+/**
+ * The messages that go in with `first`, as one turn (owner, 2026-12-14: "When it finishes, all together"): the plain
+ * ones waiting after it in the same thread, in the order they were written, up to the first that needs a wake of its
+ * own. `first` leads the answer. `urgent` (Send now): only up to the newest one the person sent now, so a message
+ * written after the press still waits. Another thread's messages never share the turn.
+ */
+export function inboxTogether(waiting: readonly InboxReplyCommand[], first: InboxReplyCommand, urgent = false): InboxReplyCommand[] {
+  const at = waiting.findIndex((command) => command.id === first.id)
+  if (at < 0 || !inboxPlainCommand(first)) return [first]
+  const group = [first]
+  let chars = first.body.length
+  for (const command of waiting.slice(at + 1)) {
+    if (command.thread_id !== first.thread_id) continue
+    chars += command.body.length
+    if (!inboxPlainCommand(command) || group.length >= INBOX_TOGETHER_MAX || chars > INBOX_TOGETHER_MAX_CHARS) break
+    group.push(command)
+  }
+  if (!urgent) return group
+  const newest = group.map((command) => command.now === true).lastIndexOf(true)
+  return group.slice(0, Math.max(newest, 0) + 1)
+}
+
+/**
+ * The wake for messages that go in as one turn: each worded as it would be alone, its own id in its first line,
+ * after one line that says how many there are; the closing line once. One message is `inboxWakeText`, unchanged.
+ * `wordOf`: how one is worded for a host with its own tool names (Codex, Vibe).
+ */
+export function inboxWakeTogetherText(commands: readonly InboxReplyCommand[], now: number = Date.now(), wordOf: (command: InboxReplyCommand) => string = (command) => inboxWakeText(command, now)): string {
+  if (commands.length === 1) return wordOf(commands[0]!)
+  const closing = `\n\n${INBOX_WAKE_CLOSING_LINE}`
+  const parts = commands.map((command, index) => {
+    const text = wordOf(command)
+    return index < commands.length - 1 && text.endsWith(closing) ? text.slice(0, -closing.length) : text
+  })
+  return `Plannotator Inbox: ${commands.length} messages from the person in one thread, oldest first. Read them all before you act; a later one can change an earlier one. One answer can cover them: reply to the newest (${commands.at(-1)!.id}).\n\n${parts.join('\n\n---\n\n')}`
+}
+
 /**
  * The turn a connection submits when a reply it put into a running turn
  * arrived as that turn ended, so the model never read it: the reply is in

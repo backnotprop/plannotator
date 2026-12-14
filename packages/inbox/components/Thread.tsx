@@ -56,6 +56,7 @@ import { highlightSearchHits } from '../search/highlight';
 import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
+import { waitTogether, waitingWith } from '../waitingTogether';
 import { atEnd, followBy, lookThrough, measureFirstLines, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
@@ -848,6 +849,15 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     });
     return true;
   }, []);
+  // The newest message was taken back: the one before it is the last now, and the last carries the delivery line with
+  // what waits and its buttons (approval "inbox-send-all"), so it opens.
+  const lastShown = useRef<{ threadId: string; id: string } | null>(null);
+  useLayoutEffect(() => {
+    const id = (lastNonNote(thread.messages) ?? thread.messages[0]!).id;
+    const before = lastShown.current;
+    lastShown.current = { threadId: thread.thread_id, id };
+    if (before && before.threadId === thread.thread_id && before.id !== id && !thread.messages.some((m) => m.id === before.id)) unfold(id);
+  }, [thread, unfold]);
 
   // Each message's `#123` refs, its cards' and the Links view's link into the repo messageRefRepo.ts picks for it.
   const refRepos = useMessageRefRepos(thread, row);
@@ -3501,6 +3511,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             undelivered: undelivered ? { host: authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session), ...(lastTo.host === INBOX_ASSISTANT_WAITING_HOST ? { assistant: true } : {}) } : null,
             stuck,
             handed: handedItem(recipientConnection, last.id),
+            together: last.delivery?.together,
             ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
           })
         : deliveryLine({
@@ -3515,16 +3526,19 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             askerEnded: wordsEnded && wordsAsking && !(repliedTo && inboxSessionlessSend(repliedTo)) ? { name: wordsAsking.name } : null, // never for a reply to a script's post
             stuck,
             handed: handedItem(recipientConnection, last.id),
+            together: last.delivery?.together,
             ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
           });
   // A hand-off inside its Undo window (approval "inbox-tag-handoff") goes to nobody yet: its line says when.
   const heldHandoff = last.author.kind === 'person' && !!last.handoff && !last.handoff.settled_at && !last.handoff.undone_at;
   const cloudLast = last.author.kind === 'person' && (!isInboxNote(last) || isInboxAssistantRelay(last)) && (last.cloud_wake != null || (isInboxCloudHost(lastTo?.host) && !recipientConnection?.polls && !last.delivery)) ? last : null;
+  // The earlier messages that wait on the same agent go in with the last one: its line speaks for all (approval "inbox-send-all").
+  const waitingAlso = deliveredNow?.wait && tagLines.length === 0 ? waitingWith(thread.messages, last, recipientConnection) : [];
   const delivered: DeliveryLine | null = cloudLast
     ? null
     : heldHandoff && deliveredNow
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
-      : deliveredNow;
+      : waitTogether(deliveredNow, waitingAlso, recipientConnection);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
   const t3Wait =
     delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
@@ -4846,6 +4860,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           if (!open) {
             const holdings = holdingsOf(message, {
               delivered: isDelivered(message, root),
+              waiting: waitingAlso.includes(message),
               picked: (q) => {
                 const id = `${message.id}/${q.key}`;
                 return pending.has(id) ? pending.get(id) !== null : q.state === 'picked';
@@ -5062,7 +5077,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   </ul>
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
-                {message === last && !shownRun && delivered?.wait && tagLines.length === 0 && (
+                {message === last && (!shownRun || shownRun.state === 'working') && delivered?.wait && tagLines.length === 0 && (
                   // Waiting on a busy agent (approval "inbox-busy-agent-reply"): the band, with its own minute clock.
                   <UndeliveredBand
                     wait={delivered.wait}
@@ -5073,6 +5088,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     takingBack={takingBack}
                     restart={restart}
                     restartName={restartName}
+                    underRun={!!shownRun}
                   />
                 )}
                 <DeliveredLine text={earlierDelivered(message)} />

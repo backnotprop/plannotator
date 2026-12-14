@@ -57,7 +57,9 @@ import {
   inboxToolResultText,
   inboxToolsWithStyle,
   inboxWritingStyleOfConfigText,
-  inboxWakeText,
+  INBOX_TOGETHER_EVENT_FIELD,
+  inboxTogether,
+  inboxWakeTogetherText,
   mcpAnswerOfResponse,
   parseInboxBridgeCommands,
   parseInboxRegistry,
@@ -583,6 +585,8 @@ export class InboxWake {
   private readonly settled = new Set<string>();
   /** Delivered, not yet acknowledged to the Inbox. */
   private readonly unacked = new Set<string>();
+  /** For a reply not acknowledged yet: how many messages went in as its turn. */
+  private readonly wentTogether = new Map<string, number>();
   /** Names this wake in the session's lease. */
   private readonly instanceId = randomUUID();
   private readonly leaseFile: string;
@@ -923,59 +927,105 @@ export class InboxWake {
     // Who holds it: the Inbox calls it stuck only once this process is gone (never while it may still deliver).
     writeQuietly(join(claim, "by"), this.instanceId);
     writeQuietly(join(claim, "pid"), String(process.pid));
-    if (steering) {
-      try {
-        await this.target.steer!(inboxWakeText(command), command);
-      } catch {
-        // It did not go into the running turn: give the claim back, and the
-        // reply reads as queued again and waits for idle, as before.
+    // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
+    const group = [command, ...(await this.claimTogether(inboxTogether(fresh, command, steering).slice(1)))];
+    const text = inboxWakeTogetherText(group);
+    const giveBack = () => {
+      for (const one of group) {
         try {
-          rmSync(claim, { recursive: true, force: true });
+          rmSync(claimDirOf(this.connection.dataDir, one.id, this.sessionId), { recursive: true, force: true });
         } catch {
           // A leftover claim: this instance cannot take it again; another process reports it.
         }
-        this.noSteer.add(command.id);
-        void this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "send_now_failed", id: command.id }).catch(() => null);
+      }
+    };
+    const entered = async () => {
+      // Every one is marked here before the Inbox is told of any: a quit in between leaves none to go in twice.
+      for (const one of group) {
+        writeQuietly(join(claimDirOf(this.connection.dataDir, one.id, this.sessionId), "delivered"), new Date().toISOString());
+        this.settle(one.id);
+        this.unacked.add(one.id);
+        if (group.length > 1) this.wentTogether.set(one.id, group.length);
+      }
+      for (const one of group) await this.acknowledge(one.id);
+    };
+    if (steering) {
+      try {
+        await this.target.steer!(text, command);
+      } catch {
+        // It did not go into the running turn: give the claim back, and the
+        // reply reads as queued again and waits for idle, as before.
+        giveBack();
+        for (const one of group) {
+          this.noSteer.add(one.id);
+          if (one === command || one.now) void this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "send_now_failed", id: one.id }).catch(() => null);
+        }
         return;
       }
-      writeQuietly(join(claim, "delivered"), new Date().toISOString());
-      this.settle(command.id);
-      this.unacked.add(command.id);
-      await this.acknowledge(command.id);
+      await entered();
       return;
     }
     try {
-      await this.target.deliver(inboxWakeText(command), command);
+      await this.target.deliver(text, command);
     } catch (error) {
       if (isInboxDeliverLater(error)) {
         // Lost for a reason that passes (the session closed with it queued): give the claim back, so the
         // reply waits, as after a failed Send now, and a later wake of this session delivers it.
-        try {
-          rmSync(claim, { recursive: true, force: true });
-        } catch {
-          // A leftover claim: another process reports it.
-        }
+        giveBack();
         return;
       }
-      this.settle(command.id);
-      writeQuietly(join(claim, "reported"), "1");
+      for (const one of group) {
+        this.settle(one.id);
+        writeQuietly(join(claimDirOf(this.connection.dataDir, one.id, this.sessionId), "reported"), "1");
+      }
       this.target.notify(
-        `A reply in the Plannotator Inbox (${command.subject ?? "a thread"}) could not be delivered to this session (${errorText(error)}). Read it in the Inbox: ${command.url}`,
+        `${group.length > 1 ? `${group.length} messages` : "A reply"} in the Plannotator Inbox (${command.subject ?? "a thread"}) could not be delivered to this session (${errorText(error)}). Read it in the Inbox: ${command.url}`,
       );
       return;
     }
-    writeQuietly(join(claim, "delivered"), new Date().toISOString());
-    this.settle(command.id);
-    this.unacked.add(command.id);
-    await this.acknowledge(command.id);
+    await entered();
+  }
+
+  /**
+   * Claim the messages that go in with the one just claimed. One the person took back, or the Inbox moved, since the
+   * list was read is given up again: a claim stops a Take back, so the list is asked once more after the claims.
+   */
+  private async claimTogether(commands: readonly InboxReplyCommand[]): Promise<InboxReplyCommand[]> {
+    const won: InboxReplyCommand[] = [];
+    for (const one of commands) {
+      if (this.settled.has(one.id) || existsSync(join(this.connection.dataDir, "inbox", "claims", one.id))) break;
+      const claim = claimDirOf(this.connection.dataDir, one.id, this.sessionId);
+      try {
+        mkdirSync(claim, { mode: 0o700 });
+      } catch {
+        // Another process took it. Never out of order: the ones after it wait.
+        break;
+      }
+      writeQuietly(join(claim, "by"), this.instanceId);
+      writeQuietly(join(claim, "pid"), String(process.pid));
+      won.push(one);
+    }
+    if (won.length === 0) return won;
+    const still = new Map((await this.pendingNow(0))?.map((one) => [one.id, one]) ?? []);
+    const kept: InboxReplyCommand[] = [];
+    for (const one of won) {
+      const now = still.get(one.id);
+      if (now) kept.push(now);
+      else rmSync(claimDirOf(this.connection.dataDir, one.id, this.sessionId), { recursive: true, force: true });
+    }
+    return kept;
   }
 
   /** Tell the Inbox a reply was delivered (retried every tick until it answers). */
   private async acknowledge(id: string): Promise<void> {
-    const response = await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "delivered", id });
+    const together = this.wentTogether.get(id);
+    const response = await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "delivered", id, ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}) });
     if (!response) return;
     // 200, or a refusal that will not change (the reply is gone or not ours): done.
-    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) this.unacked.delete(id);
+    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) {
+      this.unacked.delete(id);
+      this.wentTogether.delete(id);
+    }
     // Recorded: the Inbox hands it out again only once it sends it again (Try again removes its claim), and that may
     // come while the next poll is held, so no answer without it ever clears it. Its claim keeps it from going in twice.
     if (response.status === 200) this.settled.delete(id);
