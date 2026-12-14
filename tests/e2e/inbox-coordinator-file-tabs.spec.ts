@@ -110,6 +110,16 @@ const closeOf = (tab: ReturnType<typeof threadTab>) => tab.locator('xpath=ancest
 const viewer = (page: Page) => page.locator('.ib-main > .ib-view');
 const route = (page: Page) => decodeURIComponent(new URL(page.url()).hash);
 
+/** Light, then dark: the same screen in both themes. */
+async function shots2(page: Page, name: string): Promise<void> {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: join(shots, `${name}-${colorScheme}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+}
+
 /** Whether `inner` lies inside `outer`'s box (a pixel of rounding allowed). */
 async function inside(inner: { boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> }, outer: typeof inner): Promise<boolean> {
   const [a, b] = [await inner.boundingBox(), await outer.boundingBox()];
@@ -141,7 +151,7 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     // The tabs take about half the room while a file is in front (as Spaces' split view); the chat stays readable.
     const beside = (await chatPane(page).boundingBox())!.width;
     expect(beside).toBeGreaterThanOrEqual(Math.min(chatWidth, 400));
-    await page.screenshot({ path: join(shots, '1-chat-picture-tab.png') });
+    await shots2(page, '1-chat-picture-tab');
 
     // Full screen (as in Spaces): the tabs over the chat; ‹ Chat brings the chat back as it was.
     await page.locator('[data-co-wide-toggle]').click();
@@ -152,7 +162,7 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     expect(tabs.width).toBeGreaterThan(main.width * 0.95);
     expect(Math.abs(wide.x - tabs.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(wide.x + wide.width - (tabs.x + tabs.width))).toBeLessThanOrEqual(1);
-    await page.screenshot({ path: join(shots, '1b-chat-picture-full-screen.png') });
+    await shots2(page, '1b-chat-picture-full-screen');
     await dock(page).getByRole('button', { name: '‹ Chat' }).click();
     await expect(chatPane(page)).toBeVisible();
     await expect(page.locator('[data-co-wide-toggle]')).toHaveAttribute('aria-pressed', 'false');
@@ -190,7 +200,7 @@ test('a file in a worker\'s tab opens as a tab after it, the window still on the
     await expect(file).toContainText('The hero is shorter.');
     expect(await inside(file, panel)).toBe(true);
     expect(route(page)).toContain(`thread=${chat}`);
-    await page.screenshot({ path: join(shots, '2-worker-file-tab.png') });
+    await shots2(page, '2-worker-file-tab');
 
     await threadTab(page, worker).click();
     await expect(file).toHaveCount(0);
