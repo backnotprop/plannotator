@@ -120,7 +120,7 @@ async function pointAt(target: Element) {
 /** Focus from the keyboard: happy-dom has no `:focus-visible`, so the host says it matches. */
 async function keyboardFocus(host: HTMLElement) {
   const own = host.matches.bind(host);
-  host.matches = (selector: string) => selector === ':focus-visible' || own(selector);
+  host.matches = ((selector: string) => selector === ':focus-visible' || own(selector)) as typeof host.matches;
   await act(async () => host.focus());
   await wait(0);
 }
