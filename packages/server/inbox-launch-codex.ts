@@ -45,7 +45,7 @@ import { codexFullParams, codexFullRefusedNote, codexInboxToolElicitation, codex
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
+import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -114,6 +114,19 @@ export function codexLoginStatusSignedOut(result: { exitCode: number; stdout: st
 export interface CodexRan {
   path: string;
   version: string | null;
+  /** The file it was started from (`codexFileOf`), to tell an upgrade in place; null: not read. */
+  file?: string | null;
+}
+
+/** Which file a `codex` path is now: its real path and what changes when an upgrade replaces it. Null: not there. */
+function codexFileOf(path: string): string | null {
+  try {
+    const real = realpathSync(path);
+    const at = statSync(real);
+    return `${real} ${at.ino} ${at.size} ${at.mtimeMs}`;
+  } catch {
+    return null;
+  }
 }
 
 /** The server's refusal of a model the running Codex does not support ("The '<model>' model is not supported when …"). */
@@ -580,6 +593,8 @@ export function createCodexLaunchHost(
   const procs = new Map<string, CodexProcess>();
   /** Restarts under way, by thread id. */
   const spawning = new Map<string, CodexSpawning>();
+  /** Threads moving to a new app-server because Codex was upgraded (`deliver`): busy meanwhile, never read as stopped. */
+  const upgrading = new Set<string>();
   /** Every message a thread's app-servers wrote, counted across its processes (`live.polls` never goes back). */
   const polls = new Map<string, number>();
   /** The engine's permission context, for the thread notes (set once by `permissions`). */
@@ -743,8 +758,7 @@ export function createCodexLaunchHost(
    * resolves once the thread is loaded on it (or it could not be). Nothing is spawned once `cancelled()`.
    */
   const spawnCodex = async (launch: InboxLaunchRecord, thread: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
-    const env = codexSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg());
-    const path = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env }).which("codex") ?? (await ctx.environment()).which("codex");
+    const { env, path } = await codexOf(login);
     if (!path) return { ok: false, cancelled: false, missing: true, text: "codex is not on the login PATH.", output: "codex not found" };
     if (cancelled()) return { ok: false, cancelled: true, missing: false, text: "", output: "" };
     const argv = [path, "app-server"];
@@ -756,7 +770,7 @@ export function createCodexLaunchHost(
       return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text };
     }
     const key = thread ?? `pending-${launch.id}`;
-    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiters: new Map(), stderr: "", ended: null as never, turnError: null, ran: { path, version: checked?.path === path ? checked.version : null } };
+    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiters: new Map(), stderr: "", ended: null as never, turnError: null, ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
@@ -886,6 +900,31 @@ export function createCodexLaunchHost(
     }
   };
 
+  /** The env an app-server gets and the `codex` found in it. */
+  const codexOf = async (login: Readonly<LaunchEnv>) => {
+    const env = codexSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg());
+    const path = createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env }).which("codex") ?? (await ctx.environment()).which("codex");
+    return { env, path };
+  };
+
+  /**
+   * The `codex` a new process would run is not the one this process runs: another file, or another version (a shim's
+   * file stays the same over an upgrade). Not known: no.
+   */
+  const upgraded = async (p: CodexProcess): Promise<boolean> => {
+    const { path } = await codexOf(await ctx.loginEnv().catch((): LaunchEnv => ({})));
+    if (!path || !p.ran) return false;
+    const file = codexFileOf(path);
+    const replaced = !!file && !!p.ran.file && file !== p.ran.file;
+    if (!replaced && !p.ran.version) return false;
+    // Asked now, never the answer kept for a minute: behind a shim, only the version says it was upgraded.
+    const version = parseCodexCliVersion((await (await ctx.environment()).run([path, "--version"], { timeoutMs: 10_000 })).stdout)?.join(".") ?? null;
+    if (!replaced && (version === null || version === p.ran.version)) return false;
+    // What the new process records as its own.
+    checked = { path, version };
+    return true;
+  };
+
   /** End a process: interrupt its turn (only while one runs), close its stdin, and signal it only if it lingers. */
   const end = async (p: CodexProcess, why: CodexEnding): Promise<number | null> => {
     if (p.exited) return p.exitCode;
@@ -927,8 +966,40 @@ export function createCodexLaunchHost(
   });
 
   /** `notFull`: Codex refused full permissions on this resume and runs without them; the record says so from now on. */
-  type ResumeResult = LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null; notFull?: true };
+  type ResumeResult = LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null; notFull?: true; /** Open in Terminal called it off. */ handoff?: true };
   const nothing = (text: string): ResumeResult => ({ exitCode: 0, text, failure: null });
+
+  /**
+   * A new app-server on the launch's thread (`thread/resume`); `replace`: in place of one that is ready (its turn over),
+   * else that one stays.
+   */
+  const resumeOn = async (launch: InboxLaunchRecord, replace: boolean): Promise<ResumeResult> => {
+    const thread = launch.session_ref!;
+    if (spawning.has(thread)) return nothing("starting already");
+    const old = running(thread);
+    if (old?.ready && !replace) return nothing("already running here");
+    // Marked before the first await: a Stop, Delete or Open in Terminal from now on cancels this restart.
+    let finish!: () => void;
+    const mark: CodexSpawning = { cancel: null, done: new Promise<void>((done) => (finish = done)) };
+    spawning.set(thread, mark);
+    try {
+      if (old) await end(old, "restart");
+      const login = await ctx.loginEnv().catch((): LaunchEnv => ({}));
+      const calledOff = (text: string): ResumeResult => ({ ...nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: ${text}`), ...(mark.cancel === "handoff" ? { handoff: true as const } : {}) });
+      if (mark.cancel) return calledOff("nothing started");
+      const result = await spawnCodex(launch, thread, nameOf(launch), login, () => mark.cancel !== null);
+      if (mark.cancel) {
+        const p = running(thread);
+        if (p) await end(p, mark.cancel);
+        return calledOff(p ? "ended as it came up" : "nothing started");
+      }
+      if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
+      return { ...nothing(`codex app-server, thread/resume ${thread}: ready`), ...(result.refusedFull !== undefined ? { notFull: true as const } : {}) };
+    } finally {
+      spawning.delete(thread);
+      finish();
+    }
+  };
 
   return {
     agent: INBOX_CODEX_HOST,
@@ -1004,6 +1075,7 @@ export function createCodexLaunchHost(
 
     /** The thread's app-server, once the thread is loaded on it: busy while a turn runs; every message it writes counts. */
     live(session: string): LaunchLive | null {
+      if (upgrading.has(session)) return { busy: true, busySince: null, polls: polls.get(session) ?? 0 };
       const p = running(session);
       if (!p || !p.ready) return null;
       return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0 };
@@ -1015,44 +1087,36 @@ export function createCodexLaunchHost(
     },
 
     /** A new app-server on the thread (`thread/resume`): the waiting reply then goes in as a turn (`deliver`). */
-    async resume(launch: InboxLaunchRecord): Promise<ResumeResult> {
-      const thread = launch.session_ref!;
-      if (spawning.has(thread)) return nothing("starting already");
-      const old = running(thread);
-      if (old?.ready) return nothing("already running here");
-      // Marked before the first await: a Stop, Delete or Open in Terminal from now on cancels this restart.
-      let finish!: () => void;
-      const mark: CodexSpawning = { cancel: null, done: new Promise<void>((done) => (finish = done)) };
-      spawning.set(thread, mark);
-      try {
-        if (old) await end(old, "restart");
-        const login = await ctx.loginEnv().catch((): LaunchEnv => ({}));
-        if (mark.cancel) return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: nothing started`);
-        const result = await spawnCodex(launch, thread, nameOf(launch), login, () => mark.cancel !== null);
-        if (mark.cancel) {
-          const p = running(thread);
-          if (p) await end(p, mark.cancel);
-          return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: ${p ? "ended as it came up" : "nothing started"}`);
-        }
-        if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
-        return { ...nothing(`codex app-server, thread/resume ${thread}: ready`), ...(result.refusedFull !== undefined ? { notFull: true as const } : {}) };
-      } finally {
-        spawning.delete(thread);
-        finish();
-      }
-    },
+    resume: (launch: InboxLaunchRecord): Promise<ResumeResult> => resumeOn(launch, false),
 
     /**
      * The wake's text as a turn: `turn/start` (Codex runs it after a turn that is running), or, when Codex refuses a
      * second turn, `turn/steer` into the running one. A restart under way is waited for. No answer in time: it may
-     * have gone, and is never sent again (`uncertain`).
+     * have gone, and is never sent again (`uncertain`). After a failed turn, an upgraded `codex` takes it: the thread
+     * moves to a new app-server first (a model the old one was too old for failed every retry on 2026-12-14).
      */
-    async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string): Promise<LaunchDelivery> {
+    async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string): Promise<LaunchHostDelivery> {
       const thread = launch.session_ref;
       if (!thread) return { failed: "the thread has not started" };
       const under = spawning.get(thread);
       if (under) await under.done;
+      const before = running(thread);
+      let opened = false;
+      if (before?.ready && before.failed && !before.turn && (await upgraded(before)) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
+        upgrading.add(thread);
+        try {
+          const moved = await resumeOn(launch, true);
+          ctx.startLog(launch.id, `Codex was upgraded: ${moved.failure?.text ?? moved.text}`);
+          opened = moved.handoff === true;
+          // As after a start: the record stops saying Full permissions.
+          const root = moved.notFull ? threads?.rootOf(launch.id) : null;
+          if (root?.launch?.full_permissions && root.to && root.launch.session_ref) threads!.store.settleLaunch(root.id, { to: root.to, session_ref: root.launch.session_ref, not_full: true });
+        } finally {
+          upgrading.delete(thread);
+        }
+      }
       const p = running(thread);
+      if (opened || (p ?? before)?.ending === "handoff") return "handoff";
       if (!p?.ready) return { failed: "Codex is not running" };
       if (signal.aborted) return { failed: "stopped" };
       const turn = typeof given === "string" ? { text: given, item: itemId } : given();
@@ -1077,6 +1141,7 @@ export function createCodexLaunchHost(
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (error instanceof RpcError && error.timedOut) return { uncertain: message };
+        if (p.ending === "handoff") return "handoff";
         if (p.turn && !p.exited && !signal.aborted) {
           try {
             const steered = p.turn.id;

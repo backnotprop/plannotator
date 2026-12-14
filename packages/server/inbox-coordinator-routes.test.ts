@@ -296,7 +296,7 @@ describe("the person's parts", () => {
     const id = made(coordinators);
     const bodies: [string, Record<string, unknown>][] = [
       ["instructions", { instructions: "Mine" }],
-      ["settings", { settings: { max_open: 2 } }],
+      ["settings", { settings: { starts_with: "codex" } }],
       ["flags", { thread_id: "msg_x", question_id: "q1", decision: "kept" }],
       ["clear", { lines: ["Merged: harbor docs links"] }],
     ];
@@ -377,7 +377,7 @@ describe("the person's parts", () => {
     const { call, coordinators, projects } = setup();
     const id = made(coordinators);
     const save = (settings: Record<string, unknown>) => call(at(id, "settings"), { body: { settings } });
-    await save({ max_open: 2 });
+    await save({ starts_with: "codex" });
     await save({ looks_after: "all" });
     expect(projects).toEqual([]);
     await save({ looks_after: ["prj_a"] });
@@ -402,12 +402,12 @@ describe("the person's parts", () => {
     let go = () => {};
     state.slowProjects = new Promise<void>((resolve) => (go = resolve));
     const first = call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a"] } } });
-    const second = call(at(id, "settings"), { body: { settings: { max_open: 7 } } });
+    const second = call(at(id, "settings"), { body: { settings: { starts_with: "codex" } } });
     await Bun.sleep(5);
-    expect(coordinators.get(id)!.settings?.max_open).not.toBe(7);
+    expect(coordinators.get(id)!.settings?.starts_with ?? null).toBeNull();
     go();
     expect((await first)?.json.coordinator.settings.looks_after).toEqual(["prj_a"]);
-    expect((await second)?.json.coordinator.settings).toMatchObject({ looks_after: ["prj_a"], max_open: 7 });
+    expect((await second)?.json.coordinator.settings).toMatchObject({ looks_after: ["prj_a"], starts_with: "codex" });
   });
 
   test("a folder added joins what is ticked, with every project or a list; one that isn't there changes nothing", async () => {
@@ -423,16 +423,14 @@ describe("the person's parts", () => {
   test("settings: each field checked, the rest kept, defaults until changed", async () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
-    const one = await call(at(id, "settings"), { body: { settings: { max_open: 2 } } });
-    expect(one?.json.coordinator.settings).toEqual({ starts_with: null, max_open: 2, looks_after: "all", opens: [] });
+    const one = await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a"] } } });
+    expect(one?.json.coordinator.settings).toEqual({ starts_with: null, looks_after: ["prj_a"], opens: [] });
     const two = await call(at(id, "settings"), { body: { settings: { starts_with: "codex", looks_after: ["prj_a", "prj_a", " prj_b "] } } });
-    expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", max_open: 2, looks_after: ["prj_a", "prj_b"], opens: [] });
+    expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", looks_after: ["prj_a", "prj_b"], opens: [] });
     for (const settings of [
-      { max_open: 0 },
-      { max_open: 13 },
-      { max_open: 2.5 },
       // A retired setting is no field any more.
       { before_start: "proposes" },
+      { max_open: 2 },
       { starts_with: "Claude Code" },
       { starts_with: "x".repeat(41) },
       { looks_after: [] },
@@ -446,7 +444,6 @@ describe("the person's parts", () => {
     ]) {
       expect((await call(at(id, "settings"), { body: { settings } }))?.status).toBe(422);
     }
-    expect(coordinators.get(id)?.settings?.max_open).toBe(2);
     expect(coordinators.get(id)?.settings?.looks_after).toEqual(["prj_a", "prj_b"]);
   });
 

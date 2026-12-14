@@ -118,7 +118,7 @@ import { createOrcaLaunchHost } from "./inbox-launch-orca";
 import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INBOX_RUN_IN_ORCA_STOP } from "@plannotator/core/inbox-launch-choice";
 import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { pathFoldersOf } from "./env-path";
-import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
+import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostDelivery, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
 import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
@@ -285,6 +285,8 @@ interface Memo {
    * would undo the Stop); the person's next reply does, and takes it along.
    */
   heldReply: string | null;
+  /** The newest reply waiting when the person pressed Open in Terminal: held the same way if Codex could not take it before it ended. */
+  openReply?: string | null;
   /**
    * The session's last turn ended in an error it wrote down (`LaunchHost.turnError`), while it is idle: the run line
    * says it couldn't answer, with Try again. `noted`: the entry whose note is in the thread (one per entry).
@@ -1561,6 +1563,7 @@ export function createInboxLaunch(options: {
     memo.respawn = null;
     memo.busySeen = false;
     memo.heldReply = null;
+    memo.openReply = null;
     memo.paneClosed = false;
     memo.paneCheck = undefined;
     memo.seenLive = false;
@@ -1881,6 +1884,7 @@ ${result.text}`);
     memo.respawn = { for: forReply, connected: false, failed: null };
     memo.busySeen = false;
     memo.heldReply = null;
+    memo.openReply = null;
     memo.paneClosed = false;
     memo.paneCheck = undefined;
     memo.seenLive = false;
@@ -2230,6 +2234,8 @@ ${result.text}`);
     const memo = memoOf(launch);
     // What waits now was written before the Stop: it stays for the person's next reply.
     memo.heldReply = root.to ? (personPending(root.to.session).at(-1)?.id ?? null) : null;
+    // An Open in Terminal under way that then fails leaves this as it is.
+    memo.openReply = null;
     stopping.add(launch.id);
     let result: LaunchHostResult;
     try {
@@ -2581,11 +2587,19 @@ ${result.text}`);
         if (!osascript) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS; copy the command instead.");
         // A start or restart the agent refused for trust: the host's command where trust is accepted.
         const untrusted = !!launch.error || respawnUntrustedOf(memoOf(launch));
+        const memo = memoOf(launch);
+        const held = memo.heldReply;
+        memo.openReply = root.to ? (personPending(root.to.session).at(-1)?.id ?? null) : null;
         const command = host.terminal(launch, untrusted);
         // `on run argv`: the command is an argument, never part of the script's text.
         const script = ["on run argv", 'tell application "Terminal"', "activate", "do script (item 1 of argv)", "end tell", "end run"];
         const result = await e.run([osascript, ...script.flatMap((line) => ["-e", line]), command], { timeoutMs: 15_000 });
-        if (result.exitCode !== 0) host.terminalFailed?.(launch, command);
+        if (result.exitCode !== 0) {
+          host.terminalFailed?.(launch, command);
+          // Nothing runs it there: what waited goes on here, unless the person pressed Stop meanwhile (it clears `openReply`).
+          if (memo.openReply) memo.heldReply = held;
+          memo.openReply = null;
+        }
         if (result.exitCode !== 0) throw new InboxError("open_unavailable", `Terminal did not open: ${(result.stderr || result.stdout).trim().slice(0, 200)}`);
         return json({ ok: true, command });
       }
@@ -3443,11 +3457,11 @@ ${result.text}`);
       if (launch.deleted_at || stopping.has(launch.id) || deleting.has(launch.id)) return "hold";
       if (!liveOf(host, root, memoOf(launch)) && !respawning.has(launch.id)) return "hold";
       const controller = new AbortController();
-      const call = host.deliver(launch, text, controller.signal, item).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
+      const call = host.deliver(launch, text, controller.signal, item).catch((error: unknown): LaunchHostDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
       const one = { controller, done: call };
       const under = delivering.get(launch.id) ?? delivering.set(launch.id, new Set()).get(launch.id)!;
       under.add(one);
-      let result: LaunchDelivery;
+      let result: LaunchHostDelivery;
       try {
         result = await call;
       } finally {
@@ -3455,6 +3469,14 @@ ${result.text}`);
         if (under.size === 0) delivering.delete(launch.id);
       }
       if (typeof result === "object") startLog(launch.id, "failed" in result ? `deliver: ${result.failed}` : `deliver: may have gone, not sent again: ${result.uncertain}`);
+      // Opened in Terminal meanwhile: what waited at that press stays for the person's next reply, as after a Stop.
+      // Starting it here now would run a second agent on the session Terminal has. A reply written after it goes on here.
+      if (result === "handoff") {
+        const memo = memoOf(launch);
+        if (memo.openReply) memo.heldReply = memo.openReply;
+        // Tried again later: a held one waits then too, as its session is not running.
+        result = { failed: "opened in Terminal" };
+      }
       options.onChange();
       return result;
     },

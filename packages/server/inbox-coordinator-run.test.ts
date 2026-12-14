@@ -2,7 +2,7 @@
  * The coordinator's verbs that run threads (inbox-coordinator-run.ts), through its commands' route as the Inbox calls
  * it, over a real file store in a temp data dir; New message's start and the store's note are stand-ins that record
  * what they were handed. What regresses if one fails: a start that sets where it runs or its permission mode, starts
- * in a folder its agent does not trust, or passes the person's open-threads cap or the day's; an adopted thread counted
+ * in a folder its agent does not trust; an adopted thread counted
  * as a start; a tell that reads as the person's, goes to another session or comes faster than one a minute; an adopt
  * of a ghost, another computer's thread, a coordinator's chat or another coordinator's thread; a write to a thread
  * not on its own live list; any of it answering while off, through a device door or to a session not the chat's owner.
@@ -145,7 +145,8 @@ describe("start", () => {
     expect(body.thread_name).toBe("Ledger rounding bug");
     expect(note).toEqual({ coordinator: w.me().id, name: "Release week", host: "claude-code", kind: "start" });
     expect(w.me().managed[0]).toMatchObject({ thread_id: "msg_new1", how: "started", from_message_id: "msg_said" });
-    expect(answer.json.json).toMatchObject({ thread: "msg_new1", agent: "codex", started_open: 1, started_limit: 4 });
+    expect(answer.json.json).toMatchObject({ thread: "msg_new1", agent: "codex", started_open: 1 });
+    expect(answer.json.json).not.toHaveProperty("started_limit");
     expect(w.me().activity?.at(-1)?.kind).toBe("started");
   });
 
@@ -246,27 +247,25 @@ describe("start", () => {
     });
   });
 
-  test("the person's open cap holds; adopted threads do not count; done frees a place; 30 starts in 24 hours, then when it works again", async () => {
+  test("no cap on threads, open or a day (the owner, 2026-12-14: \"There's no reason we should ever cap the number of threads\"), an old one in the record included; starts and sends alike", async () => {
     const w = setup();
-    w.coordinators.setSettings(w.me().id, { max_open: 2 });
-    expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
-    expect((await w.start()).status).toBe(200);
-    expect((await w.start({ name: "Second" })).status).toBe(200);
-    const full = await w.start({ name: "Third" });
-    expect([full.status, full.json.code]).toEqual([409, "starts_full"]);
-    expect((await w.call({ verb: "done", thread: "msg_new1" })).status).toBe(200);
-    expect((await w.start({ name: "Third" })).status).toBe(200);
-    w.coordinators.setSettings(w.me().id, { max_open: 12 });
-    for (let i = 3; i < COORDINATOR_RUN_LIMITS.starts_per_day; i++) {
+    w.coordinators.setSettings(w.me().id, { max_open: 1 } as never);
+    for (let i = 0; i < 60; i++) {
       w.state.now += 20_000; // under the route's starts a minute
-      w.coordinators.done(w.me().id, `msg_new${i}`);
-      expect((await w.start({ name: `Start ${i + 1}` })).status).toBe(200);
+      const answer = i % 2 ? await w.start({ name: `Start ${i + 1}` }) : await w.call({ verb: "send", to: "ses_ledger", name: `Send ${i + 1}`, body: "Look at the totals." });
+      expect(answer.status).toBe(200);
     }
-    const day = await w.start({ name: "One more" });
-    expect([day.status, day.json.code]).toEqual([429, "starts_today_full"]);
-    expect(day.json.retry_after_s).toBeGreaterThan(23 * 3600);
-    w.state.now = T0 + COORDINATOR_RUN_LIMITS.day_ms + 1;
-    expect((await w.start({ name: "Next day" })).status).toBe(200);
+    expect(w.me().managed.filter((m) => !m.done_at)).toHaveLength(60);
+  });
+
+  test("model and effort go to the launch as New message's pickers send them; none named, none sent", async () => {
+    const w = setup();
+    expect((await w.start({ model: " gpt-6.2-astra ", effort: "high" })).status).toBe(200);
+    expect(w.started[0]!.body.to).toEqual({ launch: { agent: "codex", project_id: "prj_l", model: "gpt-6.2-astra", effort: "high" } });
+    await w.start({ name: "Second", effort: "low" });
+    expect(w.started[1]!.body.to).toEqual({ launch: { agent: "codex", project_id: "prj_l", effort: "low" } });
+    for (const extra of [{ model: "  " }, { effort: "" }, { model: 5 }]) expect((await w.start(extra)).status).toBe(422);
+    expect(w.started).toHaveLength(2);
   });
 });
 
@@ -314,7 +313,8 @@ describe("agents and send: a new thread to an agent already running", () => {
     expect(note).toEqual({ coordinator: w.me().id, name: "Release week", host: "claude-code", kind: "send" });
     expect(w.me().managed[0]).toMatchObject({ thread_id: "msg_new1", how: "sent", from_message_id: "msg_said" });
     expect(w.me().activity?.at(-1)).toMatchObject({ kind: "started", thread_id: "msg_new1", text: "Weekly changelog (Codex)" });
-    expect(answer.json.json).toMatchObject({ thread: "msg_new1", to: "ses_ledger", agent: "Codex", cloud: false, started_open: 1, started_limit: 4 });
+    expect(answer.json.json).toMatchObject({ thread: "msg_new1", to: "ses_ledger", agent: "Codex", cloud: false, started_open: 1 });
+    expect(answer.json.json).not.toHaveProperty("started_limit");
   });
 
   test("send to a cloud agent: To names its cloud session and host", async () => {
@@ -342,18 +342,6 @@ describe("agents and send: a new thread to an agent already running", () => {
     expect((await send(w, { to: "ses_ledger" })).json.error).toBe("The person asked you to look after harbor only; ledger is not in it.");
     expect(w.started).toEqual([]);
     expect(w.me().managed).toEqual([]);
-  });
-
-  test("counts toward the open cap and the day's starts, with starts; done frees a place", async () => {
-    const w = setup();
-    w.coordinators.setSettings(w.me().id, { max_open: 2 });
-    expect((await send(w)).status).toBe(200);
-    expect((await w.start()).status).toBe(200);
-    const full = await send(w, { to: "ses_harbor", name: "Other" });
-    expect([full.status, full.json.code]).toEqual([409, "starts_full"]);
-    expect((await w.call({ verb: "done", thread: "msg_new1" })).status).toBe(200);
-    expect((await send(w, { to: "ses_harbor", name: "Other" })).status).toBe(200);
-    expect(w.started.length).toBe(3);
   });
 
   test("a retried send (the same words to the same agent) answers the thread it sent while that thread is held; once done, it opens a new one", async () => {
@@ -583,14 +571,6 @@ describe("the person's setup page", () => {
     expect(w.started.length).toBe(1);
   });
 
-  test("two starts in worktrees at once, with one place left: one is refused", async () => {
-    const w = setup({ projectRootOf: async () => "/work/harbor" });
-    w.coordinators.setSettings(w.me().id, { looks_after: ["prj_h"], max_open: 1 });
-    const both = await Promise.all(["/work/harbor-a", "/work/harbor-b"].map((folder) => w.start({ project: undefined, folder })));
-    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
-    expect(w.started.length).toBe(1);
-  });
-
   test("Looks after one project: a start or an adopt outside it is refused, with nothing started or held; inside it works", async () => {
     const w = setup();
     w.coordinators.setSettings(w.me().id, { looks_after: ["prj_h"] });
@@ -650,39 +630,17 @@ describe("caps and races", () => {
     expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
   });
 
-  test("two starts at once cannot both pass the open cap; a start that fails gives its place back", async () => {
-    const w = setup();
-    w.coordinators.setSettings(w.me().id, { max_open: 1 });
-    let open!: () => void;
-    w.state.gate = new Promise<void>((resolve) => (open = resolve));
-    const first = w.start();
-    const second = await w.start({ name: "Second" });
-    expect([second.status, second.json.code]).toEqual([409, "starts_full"]);
-    open();
-    expect((await first).status).toBe(200);
-    expect(w.started.length).toBe(1);
-    w.state.gate = null;
-    await w.call({ verb: "done", thread: "msg_new1" });
-    w.state.fail = true;
-    expect((await w.start({ name: "Fails" })).json.code).toBe("launch_off");
-    w.state.fail = false;
-    expect((await w.start({ name: "After" })).status).toBe(200);
-  });
-
-  test("the record does not grow without bound through adopt and release; a start of the last day is kept for the day's cap", async () => {
+  test("the record does not grow without bound through adopt and release; the ones let go longest ago go first", async () => {
     const w = setup();
     const id = w.me().id;
-    let at = T0;
-    w.coordinators.add(id, { thread_id: "msg_started", how: "started", from_message_id: null }, new Date(at));
-    w.coordinators.release(id, "msg_started", new Date(at));
     for (let i = 0; i < COORDINATOR_CAPS.released + 50; i++) {
-      at += 1000;
-      w.coordinators.add(id, { thread_id: "msg_flaky", how: "adopted", from_message_id: null }, new Date(at));
-      w.coordinators.release(id, "msg_flaky", new Date(at));
+      const at = new Date(T0 + i * 1000);
+      w.coordinators.add(id, { thread_id: `msg_${i}`, how: i % 2 ? "started" : "adopted", from_message_id: null }, at);
+      w.coordinators.release(id, `msg_${i}`, at);
     }
     const managed = w.me().managed;
-    expect(managed.length).toBeLessThanOrEqual(COORDINATOR_CAPS.released + 1);
-    expect(managed.some((m) => m.thread_id === "msg_started")).toBe(true);
+    expect(managed).toHaveLength(COORDINATOR_CAPS.released);
+    expect(managed[0]!.thread_id).toBe("msg_50");
   });
 });
 

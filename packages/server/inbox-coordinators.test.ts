@@ -84,23 +84,23 @@ describe("the file", () => {
     expect(list[0]!.managed.map((m) => m.thread_id)).toEqual(["msg_w"]);
   });
 
-  test("fields this build does not know are kept on write, a retired setting (before_start) is dropped; a field that is wrong reads as absent or its default", () => {
+  test("fields this build does not know are kept on write, a retired setting (before_start, max_open) is dropped; a field that is wrong reads as absent or its default", () => {
     const dir = dataDir();
     mkdirSync(join(dir, "inbox"), { recursive: true });
     const at = "2026-12-03T10:00:00.000Z";
     const entry = { thread_id: "msg_w", how: "adopted", from_message_id: null, added_at: at, later_field: { x: 1 }, status_line: { text: 7, at }, flagged: [{ question_id: "q", at }, { question_id: "q2", why: "Moved.", at, decision: "maybe" }] };
-    const c = { id: "coo_1", thread_id: "msg_chat", name: null, managed: [entry], created_at: at, newer: "kept", settings: { max_open: 99, before_start: "proposes", extra: true }, summary: { text: "  ", at }, activity: [{ kind: "nope", text: "x", at }, { kind: "woke", text: "Woke.", at }], pointed: { thread_id: 3 } };
+    const c = { id: "coo_1", thread_id: "msg_chat", name: null, managed: [entry], created_at: at, newer: "kept", settings: { max_open: 4, before_start: "proposes", extra: true }, summary: { text: "  ", at }, activity: [{ kind: "nope", text: "x", at }, { kind: "woke", text: "Woke.", at }], pointed: { thread_id: 3 } };
     writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [c] }));
     const store = createInboxCoordinators(dir);
     const read = store.list()[0]!;
-    expect(read.settings).toEqual({ extra: true, starts_with: null, max_open: 4, looks_after: "all", opens: [] } as never);
+    expect(read.settings).toEqual({ extra: true, starts_with: null, looks_after: "all", opens: [] } as never);
     expect([read.summary, read.pointed, read.managed[0]!.status_line]).toEqual([undefined, undefined, undefined]);
     expect(read.activity?.map((a) => a.kind)).toEqual(["woke"]);
     expect(read.managed[0]!.flagged).toEqual([{ question_id: "q2", why: "Moved.", question: null, from_message_id: null, at, decision: null, decided_at: null }]);
     store.setSummary("coo_1", "Shipped the guide links.");
     const written = JSON.parse(readFileSync(fileOf(dir), "utf8")).coordinators[0];
     expect(written.newer).toBe("kept");
-    expect(written.settings).toEqual({ extra: true, starts_with: null, max_open: 4, looks_after: "all", opens: [] });
+    expect(written.settings).toEqual({ extra: true, starts_with: null, looks_after: "all", opens: [] });
     expect(written.managed[0].later_field).toEqual({ x: 1 });
     expect(written.summary.text).toBe("Shipped the guide links.");
   });
