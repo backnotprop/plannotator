@@ -176,13 +176,13 @@ describe("Add", () => {
 
   test("a sign-in stuck after its code is stopped at the hard limit; one that saved a login but exited 1 still counts", async () => {
     const t = setup();
-    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 600, hardLimitMs: 1200 });
+    const accounts = createClaudeAccounts({ environment: t.environment, dataDir: t.dataDir, signInLimitMs: 1500, hardLimitMs: 3000 });
     t.mode("code-hang");
     const started = Date.now();
     const stuck = await accounts.add("Stuck");
     expect(accounts.code(stuck.id, "any-code")).toBe(true);
     // Past the sign-in limit it goes on: a code went in.
-    await Bun.sleep(Math.max(0, started + 800 - Date.now()));
+    await Bun.sleep(Math.max(0, started + 1800 - Date.now()));
     expect(accounts.status(stuck.id)?.state).toBe("signing_in");
     expect(await settled(accounts, stuck.id)).toEqual({ state: "failed" });
     expect(t.folders()).toEqual([]);
