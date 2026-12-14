@@ -150,6 +150,9 @@ describe("run", () => {
     const on = harness();
     expect(await runInboxCoordinatorCommand(["--help"], on.deps)).toBe(0);
     expect(on.out.join("")).toContain("plannotator inbox coordinator point <thread>");
+    // The agent learns where the person's instructions and settings reach it, and that it follows them.
+    expect(on.out.join("")).toMatch(/`person \[<thread>\]`[^\n]*with no thread, also the instructions and settings/);
+    expect(on.out.join("")).toContain("Follow their instructions.");
     const off = harness(undefined, false);
     expect(await runInboxCoordinatorCommand(["--help"], off.deps)).toBe(1);
     expect(await runInboxCoordinatorCommand(["bogus"], off.deps)).toBe(1);

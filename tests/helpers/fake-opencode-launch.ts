@@ -21,6 +21,8 @@ export interface FakeOpenCodeLaunchState {
   /** With `failTurn`: the turn fails before the plugin says `delivered` (that comes 400 ms after the turn ended). */
   deliveredLate?: boolean;
   turnMs?: number;
+  /** An `OPENCALL` turn's tool call ends once this is set. */
+  speak?: boolean;
   /** How long making a session takes (`POST /api/session`). */
   sessionMs?: number;
   /**
@@ -151,6 +153,18 @@ async function turn(session, text, command) {
   // "WEBSEARCH": web search's own form, to pick a provider (any form that is not a question).
   if (text.includes("WEBSEARCH")) emit("form.created", { form: { id: "frm_" + Math.random().toString(36).slice(2, 10), sessionID: session, title: "Choose a web search provider", metadata: { kind: "websearch.provider" }, fields: [{ key: "provider", title: "Provider", type: "string", options: [{ value: "exa", label: "Exa" }] }] } });
   if (text.includes("ASK")) emit("form.created", { form: { id: "frm_" + Math.random().toString(36).slice(2, 10), sessionID: session, title: "Questions", metadata: { kind: "question" }, fields: [{ key: "q0", title: "Colour", description: "Which colour?", type: "string", options: [{ value: "Red", label: "Red" }] }] } });
+  // "CLOSESTREAM": a word, then every event stream ends while the server and its turn keep running.
+  if (text.includes("CLOSESTREAM")) {
+    emit("session.text.delta", { sessionID: session, delta: "Reading" });
+    await sleep(100);
+    for (const res of streams) res.end();
+  }
+  // "OPENCALL": a tool call that waits (a Plannotator review on the person) until the test sets "speak".
+  if (text.includes("OPENCALL")) {
+    emit("session.tool.called", { id: "call_review", sessionID: session, input: { command: "plannotator review" } });
+    while (!state().speak) await sleep(50);
+    emit("session.tool.success", { id: "call_review", sessionID: session, content: [] });
+  }
   await sleep(state().turnMs ?? 200);
   const failTurn = state().failTurn;
   if (failTurn) { s.busy = false; emit("session.execution.failed", { sessionID: session, error: { message: failTurn } }); return; }

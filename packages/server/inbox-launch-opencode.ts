@@ -367,6 +367,12 @@ interface OpenCodeServer {
   exitCode: number | null;
   ending: Ending | null;
   busySince: number | null;
+  /** When it last sent an event for its session other than a turn's start (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
+  /** This turn's tools called and not yet ended: `LaunchLive.callOpen`. */
+  openTools: Set<string>;
+  /** Its event stream is open: when it ends or fails with the server still up, its output can't be told. */
+  hearing?: boolean;
   /** The last turn's failure (its note is in the thread): null once a turn starts or one ends otherwise. */
   failed?: LaunchTurnError | null;
   /**
@@ -396,6 +402,9 @@ export const LET_GO_MS = 3_000;
 
 /** The Inbox's watch list for its shared OpenCode server (`OPENCODE_LAUNCH_WATCH_ENV`), in its data dir. */
 export const openCodeWatchListFile = (dataDir: string) => join(dataDir, "inbox", "opencode-sessions.json");
+
+/** A turn's start and its ends: no tool of the turn before is still open. */
+const TURN_EDGES = new Set<unknown>(["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 
 interface Spawning {
   cancel: "stop" | "handoff" | null;
@@ -446,6 +455,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const onEvent = (s: OpenCodeServer, event: { type?: unknown; data?: Record<string, any> }) => {
     const data: Record<string, any> = openCodeEventData(event.type, event.data) ?? {};
     if (!s.session || data.sessionID !== s.session) return;
+    if (event.type !== "session.execution.started") s.outputAt = Date.now();
+    // A tool runs from its call to its end (a task tool's sub-agent too: its own session's events are not read here).
+    if (typeof data.id === "string" && event.type === "session.tool.called") s.openTools.add(data.id);
+    else if (typeof data.id === "string" && (event.type === "session.tool.success" || event.type === "session.tool.failed")) s.openTools.delete(data.id);
+    else if (TURN_EDGES.has(event.type)) s.openTools.clear();
     switch (event.type) {
       case "session.execution.started":
         s.busySince ??= Date.now();
@@ -502,10 +516,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       try {
         const response = await fetch(`${s.url}/api/event`, { headers: { authorization: s.auth }, signal: s.events.signal });
         const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+        s.hearing = true;
         let buffer = "";
         for (;;) {
           const { value, done } = await reader.read();
-          if (done) return;
+          if (done) break;
           buffer += value;
           for (let cut = buffer.indexOf("\n\n"); cut >= 0; cut = buffer.indexOf("\n\n")) {
             const block = buffer.slice(0, cut);
@@ -528,8 +543,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
             } catch {}
           }
         }
-      } catch {
-      }
+      } catch {}
+      s.hearing = false;
     })();
   };
 
@@ -550,7 +565,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       return { ok: false, cancelled: false, missing: false, text: openCodeCause(text), output: text };
     }
     const session = o.session;
-    const s: OpenCodeServer = { launchId: o.launchId, folder: o.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${o.password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(o.env) };
+    const s: OpenCodeServer = { launchId: o.launchId, folder: o.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${o.password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, openTools: new Set(), itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(o.env) };
     s.ended = proc.exited.then((code) => {
       s.exited = true;
       s.exitCode = code;
@@ -670,7 +685,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const hostOn = (server: OpenCodeServer, launch: InboxLaunchRecord, session: string | null): OpenCodeServer => {
     let release!: (code: number) => void;
     const ended = new Promise<number>((done) => (release = done));
-    const h: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc: server.proc, url: server.url, auth: server.auth, exited: false, exitCode: null, ending: null, busySince: null, itemsSince: Date.now(), stderr: "", ended, events: server.events, hidden: server.hidden, shared: server, release };
+    const h: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc: server.proc, url: server.url, auth: server.auth, exited: false, exitCode: null, ending: null, busySince: null, openTools: new Set(), itemsSince: Date.now(), stderr: "", ended, events: server.events, hidden: server.hidden, shared: server, release };
     if (session) {
       server.hosts!.set(session, h);
       procs.set(session, h);
@@ -1061,7 +1076,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const polled = ctx.bridge.runStateOf(session);
       const s = running(session);
       if (!polled || !s) return polled;
-      return { ...polled, busy: s.busySince !== null, busySince: s.busySince };
+      return { ...polled, busy: s.busySince !== null, busySince: s.busySince, ...((s.shared ?? s).hearing ? { lastOutputAt: s.outputAt ?? null, callOpen: s.openTools.size > 0 } : {}) };
     },
 
     /** The failure its last turn's `session.execution.failed` said (its note is already in the thread). */
