@@ -214,6 +214,48 @@ describe.skipIf(!hasDom)('a picture pasted into a question card', () => {
     expect(tiles()[0]).toBe(tile!);
   });
 
+  test('Skip while a picture uploads: the upload stops and the Send no longer waits', async () => {
+    const saved = serverAnswers();
+    try {
+      await mount();
+      const open = holdUploads();
+      await paste(other(), { files: [png()] });
+      expect(questionUploading(THREAD)).toBe(true);
+      await act(async () => Array.from(host!.querySelectorAll('button')).find((b) => b.textContent === 'Skip')!.click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(questionUploading(THREAD)).toBe(false);
+      expect(tiles()).toHaveLength(0);
+      await open();
+      expect(answer?.skipped).toBe(true);
+      expect(answer?.images ?? []).toEqual([]);
+      expect(saved.answer()).toBeNull();
+    } finally {
+      saved.restore();
+    }
+  });
+
+  test('a card closed mid-upload whose question is then skipped elsewhere: no save over the skip, and the Send no longer waits', async () => {
+    const saved = serverAnswers();
+    try {
+      await mount();
+      const open = holdUploads();
+      await paste(other(), { files: [png()] });
+      await act(async () => root!.render(tree(true, false)));
+      const { question } = indexQuestionBlocks(parseMarkdownToBlocks(DOC))[0]!;
+      await inboxApi.pick(MESSAGE, question.key, 0, { v: 1, key: question.key, kind: 'single', prompt: question.prompt, selected: [], skipped: true });
+      let picks = 0;
+      const pick = inboxApi.pick;
+      inboxApi.pick = (async (...args: Parameters<typeof pick>) => (picks += 1, pick(...args))) as typeof pick;
+      await open();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(questionUploading(THREAD)).toBe(false);
+      expect(picks).toBe(0);
+      expect(saved.answer()?.images).toBeUndefined();
+    } finally {
+      saved.restore();
+    }
+  });
+
   test('a card that closes mid-upload: the picture still lands in the answer the Inbox holds, and the card shows it when it opens again', async () => {
     const saved = serverAnswers();
     try {

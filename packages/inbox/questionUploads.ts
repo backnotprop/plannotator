@@ -96,7 +96,7 @@ export function trackedUploader(base: DraftFileUploader, place: QuestionPlace, o
         .then(
           (upload) => {
             entry.done = upload;
-            // Its card lands it (`landed`); a card that closed meanwhile left it here.
+            // Its card lands it (`release`); a card that closed meanwhile left it here.
             if (entry.owner === null) void landHandedOn(entry).finally(forget);
             return upload;
           },
@@ -110,8 +110,8 @@ export function trackedUploader(base: DraftFileUploader, place: QuestionPlace, o
   };
 }
 
-/** Its card put the upload in the answer: the Send no longer waits for it. */
-export function landed(uploadId: string): void {
+/** Its card is done with the upload (put it in the answer, or dropped it: ×, Skip): the Send no longer waits for it. */
+export function release(uploadId: string): void {
   for (const entry of entries.values()) {
     if (entry.done?.upload_id !== uploadId || entry.owner === null) continue;
     entries.delete(entry.id);
@@ -175,6 +175,8 @@ export async function saveAnswerFile(place: QuestionPlace, file: QuestionAnswerF
     return question;
   };
   let question = await read();
+  // Skipped meanwhile (the person's own Skip): the question takes no files, so there is nothing to save or say.
+  if (question.answer?.skipped) return true;
   const outcome = await saveOverConflicts(
     async (revision, tries) => {
       if (tries > 0) question = await read();

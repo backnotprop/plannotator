@@ -1665,7 +1665,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       )}
       {footBelow}
       {/* Last in the card: a file added while typing moves nothing of the card the person is using. */}
-      {AnswerFiles && (takesFiles || !!answer?.images?.length) && (
+      {/* Kept through a Skip, so the host stops that answer's uploads rather than handing them on. */}
+      {AnswerFiles && (takesFiles || !!answer?.images?.length || !!answer?.skipped) && (
         <AnswerFiles
           questionKey={question.key}
           files={answer?.images ?? []}
