@@ -40,10 +40,12 @@ export function SideOffCard({ icon, off, action }: { icon: React.ReactNode; off:
         sideOffset={8}
         collisionPadding={8}
         container={button?.closest<HTMLElement>('.annotation-toolbar') ?? undefined}
+        // As wide as its words: inside the bar the positioner would shrink to the bar's width, be centred at that width,
+        // and the wider card would hang off its right side instead of sitting centred on Side.
+        positionerClassName="w-max"
         initialFocus={(type) => type === 'keyboard'}
         aria-label={off}
         data-side-off-card=""
-        // w-max: inside the bar the card would shrink to the bar's width and wrap the reason.
         className="flex items-center gap-2 pl-2.5 pr-1 py-1 text-xs w-max max-w-[min(320px,calc(100vw-1rem))]"
       >
         <span className="leading-snug">{off}</span>
@@ -54,7 +56,9 @@ export function SideOffCard({ icon, off, action }: { icon: React.ReactNode; off:
             setOpen(false);
             action.onPress();
           }}
-          className="shrink-0 px-2 py-0.5 rounded-md font-medium bg-muted hover:bg-muted/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors"
+          // Hover and press as the Inbox's reaction card's filled pill (inbox.css .ib-react-done): its fill mixed toward the
+          // text color, and a 0.97 press (none with reduced motion).
+          className="shrink-0 px-2 py-0.5 rounded-md font-medium bg-muted hover:bg-[color-mix(in_oklch,var(--muted)_88%,var(--foreground))] active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-[background-color,transform] duration-100 ease-out"
         >
           {action.label}
         </button>
