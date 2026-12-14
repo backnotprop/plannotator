@@ -12346,6 +12346,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* A phone's folder row: the folder icon, then the project's name on the same line (it dropped under the icon). */
   .ib-cp-picker[data-phone] .ib-cp-fopt { grid-template-areas: "mark agent agent check"; }
+  .ib-cp-picker[data-phone] .ib-cp-fopt:has(> .ib-cp-tick) { grid-template-columns: auto minmax(0, 1fr) max-content; grid-template-areas: "mark agent check"; }
   .ib-cp-picker[data-phone] .ib-cp-fopt > svg.ib-ic { grid-area: mark; }
   .ib-cp-picker[data-phone] .ib-cp-fopt .ib-cp-op { grid-area: agent; color: var(--foreground); font-size: var(--ib-fs-15, 15px); }
   .ib-cp-picker[data-phone] .ib-cp-fnotice .ib-cp-op { color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
