@@ -18,6 +18,15 @@ export interface SideDebugStart {
   to: { launch: { agent: InboxLaunchAgent; project_id: string; model?: string; effort?: string } };
 }
 
+/**
+ * Whether a debug can find something (the owner, 2026-12-14): an agent not connected, or one that can't answer here
+ * though its kind can (`ask_possible`: an older plugin, live on a linked computer). Never an ended session, never a
+ * kind that can't answer Ask at all.
+ */
+export function sideDebugHelps(reason: InboxAskReason | undefined, askPossible: boolean | undefined): boolean {
+  return reason === 'not_connected' || (reason === 'agent_cannot_answer' && askPossible === true);
+}
+
 /** What Debug starts, or null: starting agents is off (no block), that agent can't start here, or the folder isn't there. */
 export function sideDebugStartOf(block: InboxComposeLaunch | null | undefined, host: string | null | undefined, project: { id: string; root: string } | null | undefined): SideDebugStart | null {
   if (!block || !host || !project) return null;
@@ -76,13 +85,16 @@ export function sideDebugMessage(f: SideDebugFacts): string {
   ].join('\n');
 }
 
-/** The Send: New message's `POST /api/inbox/messages` with `to.launch`, named for the thread it is about. */
+/**
+ * The Send: New message's `POST /api/inbox/messages` with `to.launch`, named for the thread it is about. A name the
+ * person gives (no `thread_name_auto`), so the agent never renames it and its header and row lead with it. Another
+ * open thread already so named is refused (`thread_name_taken`): useSideDebug opens that one.
+ */
 export function sideDebugInput(start: SideDebugStart, facts: SideDebugFacts, key: string): StartThreadInput {
   return {
     to: start.to,
     body: sideDebugMessage(facts),
     idempotency_key: key,
     thread_name: `Debug side chat: ${facts.subject ?? facts.threadId}`.slice(0, 80),
-    thread_name_auto: true,
   };
 }

@@ -154,6 +154,8 @@ export function createInboxAsk(options: {
       // Why an open thread's owner can't take a question now: the selection bar's Side says so, disabled.
       // A connected session that can't take one (a mod whose polls don't say `ask`, a linked computer's) is not "not connected".
       const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) || options.connected?.(owner.session) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
+      // Whether the owner's kind of agent has a live answer path at all (Side's Debug: offered only where one could help).
+      const askPossible = live.hostAnswers((owner ?? store.threadOwner(threadId))?.host ?? null);
       return json({
         serverSession,
         subject: thread.subject,
@@ -163,6 +165,7 @@ export function createInboxAsk(options: {
         running: live.running(threadId),
         can_ask: canAsk,
         ...(reason ? { ask_reason: reason } : {}),
+        ask_possible: askPossible,
         agent: agentOf(thread, owner ?? store.threadOwner(threadId)),
       });
     }

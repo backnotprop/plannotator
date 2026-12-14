@@ -6,12 +6,12 @@
  */
 import { useCallback, useMemo, useRef } from 'react';
 import type { InboxAskReason } from '@plannotator/core/inbox-types';
-import { inboxApi, type StartThreadInput } from '../api';
+import { InboxApiError, inboxApi, type StartThreadInput } from '../api';
 import type { InboxToastModel } from '../components/Toast';
 import { useReplyLaunchBlock } from '../data/replyLaunch';
 import { errorToast } from '../toastError';
 import { newUuid } from '../uuid';
-import { SIDE_DEBUG_LABEL, sideDebugInput, sideDebugStartOf } from './sideDebug';
+import { SIDE_DEBUG_LABEL, sideDebugHelps, sideDebugInput, sideDebugStartOf } from './sideDebug';
 
 /** What App hands Ask for Debug: the open thread's folder, this Inbox's version, and its toasts. */
 export interface SideDebugFrom {
@@ -28,12 +28,14 @@ export function useSideDebug(o: {
   threadId: string | null;
   host: string | null;
   reason: InboxAskReason | undefined;
+  /** `ask_possible` on the thread's Ask read. */
+  askPossible: boolean | undefined;
   /** Side's off words; null while Side is on. */
   words: string | null;
   subject: string | null;
   openThread: (threadId: string) => void;
 }): { label: string; onPress: () => void } | undefined {
-  const active = !!o.from && !!o.words && !!o.reason && !!o.threadId;
+  const active = !!o.from && !!o.words && sideDebugHelps(o.reason, o.askPossible) && !!o.threadId;
   const start = sideDebugStartOf(useReplyLaunchBlock(active, null), o.host, o.from?.project);
   const latest = useRef({ ...o, start });
   latest.current = { ...o, start };
@@ -57,6 +59,11 @@ export function useSideDebug(o: {
       },
       (cause) => {
         kept.out = false;
+        // An open debug thread for this one already has the name (started from another page): that thread opens.
+        if (cause instanceof InboxApiError && cause.code === 'thread_name_taken' && cause.threadId) {
+          kept.started = cause.threadId;
+          return latest.current.openThread(cause.threadId);
+        }
         latest.current.from?.showToast(errorToast(cause, `${start.name} didn't start. Try Debug again.`));
       },
     );

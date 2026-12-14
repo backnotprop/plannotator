@@ -610,6 +610,8 @@ export const INBOX_MCP_WAKE_MIN_VERSIONS: Readonly<Record<string, string>> = { c
 export type InboxAskReason = "not_connected" | "session_ended" | "agent_cannot_answer";
 export interface InboxAskReasonField {
   ask_reason?: InboxAskReason;
+  /** Whether the owner's kind of agent can answer Ask at all (the server's `hostAnswers`); absent from an older Inbox. */
+  ask_possible?: boolean;
 }
 
 /** How the person sees an agent: the name it gave, else its host's name, else "An agent". */

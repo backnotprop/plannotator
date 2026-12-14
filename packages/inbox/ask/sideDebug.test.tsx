@@ -72,6 +72,7 @@ afterEach(async () => {
   resetComponentTooltips();
   sends = [];
   opened = [];
+  current = ROOT;
   if (hasDom) {
     document.body.replaceChildren();
     window.getSelection()?.removeAllRanges();
@@ -79,18 +80,25 @@ afterEach(async () => {
   }
 });
 
-/** The Inbox: the thread's Ask read (off, not connected), New message's launch block, and its Send. */
-function serve(launch: InboxComposeLaunch | undefined) {
+/** The thread whose Ask is read (useSideDebug keeps each thread's Send for the page: a test that must Send anew uses another). */
+let current = ROOT;
+
+/**
+ * The Inbox: the thread's Ask read (off; not connected unless `ask` says otherwise), New message's launch block, and
+ * its Send, refused as `thread_name_taken` by `taken` when given.
+ */
+function serve(launch: InboxComposeLaunch | undefined, ask: Record<string, unknown> = {}, taken?: string) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     const at = new URL(url, 'http://localhost:4000').pathname;
-    if (method === 'GET' && url.endsWith(`/threads/${ROOT}/ask`)) {
-      return Response.json({ subject: 'Runner', project: PROJECT.name, conversation: null, running: null, can_ask: false, ask_reason: 'not_connected', agent: { host: 'claude-code', name: 'Claude Code' } });
+    if (method === 'GET' && url.endsWith(`/threads/${current}/ask`)) {
+      return Response.json({ subject: 'Runner', project: PROJECT.name, conversation: null, running: null, can_ask: false, ask_reason: 'not_connected', ask_possible: true, agent: { host: 'claude-code', name: 'Claude Code' }, ...ask });
     }
     if (method === 'GET' && at === '/api/inbox/sessions') return Response.json({ serverSession: 's', home: '/home', projects: [], ...(launch ? { launch } : {}) });
     if (method === 'POST' && at === '/api/inbox/messages') {
       sends.push(JSON.parse(String(init?.body)));
+      if (taken) return Response.json({ error: 'Another open thread in this project is already named that.', code: 'thread_name_taken', field: 'thread_name', thread_id: taken }, { status: 409 });
       return Response.json({ thread_id: NEW_THREAD, message: {}, replayed: sends.length > 1, launch: { id: 'lch_1', state: 'starting' } });
     }
     return Response.json({});
@@ -101,7 +109,7 @@ function MessageWithAsk() {
   const ask = useInboxAsk({
     on: true,
     codeReview: false,
-    threadId: ROOT,
+    threadId: current,
     phone: false,
     openThread: (id) => opened.push(id),
     replyInThread: () => {},
@@ -217,8 +225,11 @@ test.skipIf(!hasDom)('Debug starts one session of the same agent in the thread f
   });
   await wait();
   expect(sends).toHaveLength(1);
-  const send = sends[0] as { to: unknown; body: string; idempotency_key: string };
+  const send = sends[0] as { to: unknown; body: string; idempotency_key: string; thread_name?: string; thread_name_auto?: boolean };
   expect(send.to).toEqual({ launch: { agent: 'claude-code', project_id: PROJECT.id, model: 'opus', effort: 'high' } });
+  // Named for the thread it is about, as a name the agent never replaces (no compose suggestion).
+  expect(send.thread_name).toBe('Debug side chat: Runner');
+  expect(send.thread_name_auto).toBeUndefined();
   expect(send.body).toContain(ROOT);
   expect(send.body).toContain('not_connected');
   expect(send.body).toContain('0.42.0');
@@ -232,6 +243,36 @@ test.skipIf(!hasDom)('Debug starts one session of the same agent in the thread f
   expect(sends).toHaveLength(1);
   expect(opened).toEqual([NEW_THREAD, NEW_THREAD]);
 });
+
+test.skipIf(!hasDom)('another open thread already has the debug name: Debug opens that thread', async () => {
+  current = 'msg_01K7SIDEDEBUGTAKENNAMEZZ1';
+  serve(CLAUDE_STARTS, {}, 'msg_01K7SIDEDEBUGEARLIERDBG1');
+  await mountAndSelect();
+  await act(async () => side()!.click());
+  await wait();
+  await act(async () => debug()!.click());
+  await wait();
+  expect(sends).toHaveLength(1);
+  expect(opened).toEqual(['msg_01K7SIDEDEBUGEARLIERDBG1']);
+});
+
+// Debug only where a debug can find something (the owner, 2026-12-14); the launch block can start both agents throughout.
+for (const [what, ask, card_] of [
+  ['an agent of a kind that can answer, connected but unable to here', { ask_reason: 'agent_cannot_answer', ask_possible: true }, true],
+  ['a kind of agent that can never answer Ask (Codex)', { ask_reason: 'agent_cannot_answer', ask_possible: false, agent: { host: 'codex', name: 'Codex' } }, false],
+  ['an Inbox that does not say whether the kind can answer', { ask_reason: 'agent_cannot_answer', ask_possible: undefined }, false],
+  ['an ended session', { ask_reason: 'session_ended' }, false],
+] as const) {
+  test.skipIf(!hasDom)(`${what}: ${card_ ? 'the card with Debug' : 'Side dimmed with its plain tooltip, no Debug'}`, async () => {
+    serve(CLAUDE_STARTS, ask);
+    await mountAndSelect();
+    await act(async () => side()!.click());
+    await wait();
+    expect(side()!.getAttribute('aria-disabled')).toBe(card_ ? null : 'true');
+    expect(card() !== null).toBe(card_);
+    expect(debug() !== null).toBe(card_);
+  });
+}
 
 for (const [what, launch] of [
   ['starting agents is off', undefined],
