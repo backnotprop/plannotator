@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { InboxCodexAccount, InboxOpenCodeUsage } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
+import { readOpenCodeUsage } from '../codexAccount';
 import { HostMark, Icon } from '../icons';
 import { useAccounts, type AccountsView } from '../useAccounts';
 import { ageText, overviewGroups, resetText, type OverviewCell, type OverviewGroup, type OverviewRow, type Timed } from '../accountsOverview';
@@ -92,8 +93,7 @@ export function AccountsPage({ phone }: { phone: boolean }) {
       .then((answer) => live && setCodex({ read: answer.account, at: Date.now() }))
       .catch(() => {})
       .finally(done);
-    inboxApi
-      .openCodeUsage()
+    readOpenCodeUsage()
       .then((answer) => live && setOpenCode({ read: answer.usage, at: Date.now() }))
       .catch(() => {})
       .finally(done);
