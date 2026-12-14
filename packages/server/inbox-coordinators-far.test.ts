@@ -1,6 +1,6 @@
 /**
  * Linked computers' coordinators (inbox-coordinators-far.ts), on stand-in lines: no Inbox starts
- * (inbox-coordinators-linked.test.ts runs two real ones). What this catches: an older computer (no `coordinators` mark)
+ * (inbox-decisions-linked.test.ts runs two real ones). What this catches: an older computer (no `coordinators` mark)
  * asked; a computer away dropping its coordinators (they must stand as it last gave them, so its workers stay folded);
  * one whose switch is off (404) still folding rows here, or every read here waiting on it; a far coordinator naming one
  * of this Inbox's threads (folded away here); a change read there not telling the windows, or a read that
