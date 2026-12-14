@@ -1,0 +1,167 @@
+/**
+ * A Claude Code session that started before the person turned the Inbox on here: its next main turn links it, as
+ * `session.start` would have (the tool, and a link whose polls say it can answer Ask AI), once, and a turn costs
+ * nothing once linked or while a switch keeps the Inbox off.
+ */
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { inboxRegistryPathOf } from './inbox'
+import { INBOX_ASK_POLL_FIELD } from './inbox-contract'
+
+const DATA = '/data'
+const MARK = `${DATA}/inbox/turned-on`
+const REGISTRY = JSON.stringify({ v: 1, pid: 1, port: 4100, token: 't'.repeat(40), serverSession: 'srv', url: 'http://127.0.0.1:4100' })
+const INBOX_TOOL = 'plannotator_inbox'
+const KEYS = [Symbol.for('plannotator.mod.inboxOff'), Symbol.for('plannotator.mod.inboxStartOff')]
+
+type Hook = ($: unknown, e: unknown, next: (e: unknown) => unknown) => Promise<any>
+
+async function freshHooks(name: string) {
+  const { register } = (await import(`./register?${name}`)) as typeof import('./register')
+  const held = new Map<string, Hook>()
+  register(((event: string, ...args: unknown[]) => {
+    if (!held.has(event)) held.set(event, args.at(-1) as Hook)
+  }) as Parameters<typeof import('./register').register>[0])
+  return (event: string) => held.get(event)!
+}
+
+function engineOver(env: Record<string, string>) {
+  const files = new Map<string, string>([
+    ['/bin/sh', ''],
+    [inboxRegistryPathOf(DATA), REGISTRY],
+    [MARK, '{"on":false,"by":"command"}'],
+  ])
+  const timers = new Set<{ ms: number; fn: () => void; due: number }>()
+  let clock = 1_000_000
+  let turn = 0
+  const world = {
+    files,
+    tools: [] as string[],
+    polls: [] as Record<string, unknown>[],
+    markReads: 0,
+    tick: async (n: number) => {
+      for (let i = 0; i < n; i += 1) {
+        clock += 1_000
+        for (const timer of [...timers]) {
+          if (!timers.has(timer) || clock < timer.due) continue
+          timer.due += timer.ms
+          timer.fn()
+        }
+        for (let spin = 0; spin < 500; spin += 1) await Promise.resolve()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+    },
+    turnStart: (hook: (event: string) => Hook) => hook('turn.start')(world.$, { turnId: `turn-${(turn += 1)}`, text: 'Go on.' }, async (e) => e),
+    $: {
+      env: {
+        get: async (name: string) => (name in env ? env[name] : name === 'HOME' ? '/home/me' : name === 'PLANNOTATOR_DATA_DIR' ? DATA : undefined),
+        set: async () => undefined,
+      },
+      fs: {
+        exists: async (path: string) => files.has(path),
+        read: async (path: string) => {
+          if (path === MARK) world.markReads += 1
+          const text = files.get(path)
+          if (text === undefined) throw new Error(`ENOENT: ${path}`)
+          return text
+        },
+        write: async (path: string, text: string) => void files.set(path, text),
+        stat: async () => null,
+      },
+      session: {
+        id: async () => 'sess-late-link',
+        cwd: async () => '/home/me/src/app',
+        root: async () => '/home/me/src/app',
+        messages: async () => [],
+        version: async () => ({ version: '2.1.319', base: '2.1.319' }),
+      },
+      clock: {
+        now: async () => clock,
+        sleep: (ms: number, options?: { signal?: AbortSignal }) =>
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, ms)
+            options?.signal?.addEventListener('abort', () => {
+              clearTimeout(timer)
+              resolve()
+            })
+          }),
+        every: (ms: number, fn: () => void) => {
+          const timer = { ms, fn, due: clock + ms }
+          timers.add(timer)
+          return { cancel: () => timers.delete(timer) }
+        },
+      },
+      store: { get: async () => undefined, set: async () => undefined },
+      process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+      http: {
+        fetch: async (url: string, init: { body?: string }) => {
+          if (url.endsWith('/api/inbox/bridge/poll')) world.polls.push(JSON.parse(init.body ?? '{}') as Record<string, unknown>)
+          return { status: 200, ok: true, text: JSON.stringify({ commands: [] }) }
+        },
+      },
+      tool: {
+        register: async (spec: { name: string }) => {
+          world.tools.push(spec.name)
+          return { tool: `mcp__plugin_plannotator__${spec.name}` }
+        },
+      },
+      command: { list: async () => [], register: async () => undefined, run: async () => ({}) },
+      agent: { list: async () => [] },
+      ui: { log: () => undefined, status: () => undefined, toast: () => undefined },
+      prompt: { submit: async () => undefined, suggest: async () => undefined, read: async () => ({ text: '', cursor: 0 }) },
+      turn: { abort: async () => undefined },
+    },
+  }
+  return world
+}
+
+const kept = new Map<symbol, unknown>()
+beforeEach(() => {
+  for (const key of KEYS) {
+    kept.set(key, (globalThis as Record<symbol, unknown>)[key])
+    delete (globalThis as Record<symbol, unknown>)[key]
+  }
+})
+afterEach(() => {
+  for (const key of KEYS) {
+    if (kept.get(key) === undefined) delete (globalThis as Record<symbol, unknown>)[key]
+    else (globalThis as Record<symbol, unknown>)[key] = kept.get(key)
+  }
+})
+
+test('the Inbox turned on after the session started: the next turn links it once, and a linked turn reads nothing', async () => {
+  const hook = await freshHooks('late-link')
+  const world = engineOver({})
+  await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+  await world.turnStart(hook)
+  await world.tick(3)
+  expect(world.tools).not.toContain(INBOX_TOOL)
+  expect(world.polls).toEqual([])
+
+  world.files.set(MARK, '{"on":true,"by":"command"}')
+  await world.turnStart(hook)
+  await world.tick(3)
+  expect(world.tools.filter((name) => name === INBOX_TOOL)).toEqual([INBOX_TOOL])
+  expect(world.polls.length).toBeGreaterThan(0)
+  expect(world.polls.at(-1)?.[INBOX_ASK_POLL_FIELD]).toBe(true)
+
+  const reads = world.markReads
+  await world.turnStart(hook)
+  await world.turnStart(hook)
+  expect(world.markReads).toBe(reads)
+  expect(world.tools.filter((name) => name === INBOX_TOOL)).toEqual([INBOX_TOOL])
+  await hook('session.end')(world.$, {}, async (e) => e)
+})
+
+test('the Inbox tool switched off: turning the Inbox on later links nothing, and no turn reads the mark', async () => {
+  const hook = await freshHooks('late-link-off')
+  const world = engineOver({ PLANNOTATOR_INBOX_TOOL: '0' })
+  await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+  world.files.set(MARK, '{"on":true,"by":"command"}')
+  const reads = world.markReads
+  await world.turnStart(hook)
+  await world.tick(3)
+  expect(world.markReads).toBe(reads)
+  expect(world.tools).not.toContain(INBOX_TOOL)
+  expect(world.polls).toEqual([])
+  await hook('session.end')(world.$, {}, async (e) => e)
+})
