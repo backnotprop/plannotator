@@ -267,6 +267,7 @@ packages/ui/components/shell/edgeTip.test.tsx
 packages/ui/components/shell/sidebarPeek.test.tsx
 packages/ui/components/shell/sidebarReopen.test.tsx
 packages/ui/components/shell/sidebarShellAlone.test.tsx
+packages/ui/components/space/space.dom.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
