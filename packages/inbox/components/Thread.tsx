@@ -87,10 +87,11 @@ import { conflictText, DRAFT_OFFER_TEXT, DraftFootNote, DraftStamp, unsentWords 
 import { canMarkUnread, canToggleRead } from '../markRead';
 import { NewMessageButton, NewMessageComposer, NewMessagePopover, hostName, useLiveSessions, type NewMessageMode } from './NewMessage';
 import { deliveryLine, handedItem, restartNote, uncertainItem, waitInputs, type DeliveryLine } from '../deliveryLine';
-import { RestartLine } from './RestartNote';
+import { ReplyDelivery } from '../parts/ReplyDelivery';
+import { CoordinatorInput } from '../parts/CoordinatorInput';
 import { DeliveryLineText } from './DeliveryLineText';
 import { T3WaitLine } from './T3WaitLine';
-import { TakeBackButton, UndeliveredBand, UndeliveredText } from './Undelivered';
+import { TakeBackButton, UndeliveredText } from './Undelivered';
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
 import { useSendNow } from '../useSendNow';
 import { TakeBackLine } from '../parts/TakeBackLines';
@@ -103,6 +104,7 @@ import { labelOf, useSessionLabels } from '../sessionLabels';
 import { givenName, useAgentNames } from '../agents/agentNames';
 import { usePickSave } from '../data/actions/picks';
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
+import { ReceiptDetails } from '../parts/SentFeedback/SentFeedback';
 import { MessageView } from '../parts/MessageView';
 import { drawMessageHead, HeadMark } from '../parts/MessageHead';
 import { drawActionItems, drawMessageBody, type MessageBodyData } from '../parts/MessageBodyView';
@@ -240,7 +242,7 @@ export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTar
 /** What a press of Send is for: full screen's (`stayFull`), the route choice's (`routed`), the replaced pick's guard's. */
 type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
 
-export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, notice, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null }: ThreadPaneProps) {
+export function ThreadPane({ coordinatorChat = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null }: ThreadPaneProps) {
   /**
    * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
    * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
@@ -4196,7 +4198,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const latestDiagram = openAttachment?.kind === 'plannotator-diagram' ? latestDiagramFor(artifactList, openAttachment) : null;
   const filePending = file !== null && files === null && !filesFailed && fileNamedIn(thread.messages, file.id), fileOpen = openAttachment !== null || (namedFile !== null && file === null) || filePending; // the route's file holds its column only while the files are read (FilePanePending); a failed read or a file not there: as before
   const swarmUi = useSuperLine(useThreadSwarm({ thread, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged }), thread);
-  const sidePane = useThreadSidePane({ threadId: thread.thread_id, messages: thread.messages, open: { questions: openQ.questions, actions: openActions }, checklist: { shown: threadSteps?.on ?? false, lists: stepLists }, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, jumpTo, host: sectionRef, body: bodyRef });
+  const sidePane = useThreadSidePane({ threadId: thread.thread_id, messages: thread.messages, open: { questions: openQ.questions, actions: openActions }, checklist: { shown: threadSteps?.on ?? false, lists: stepLists }, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: coordinatorChat || covered || artifactsOn, other: swarmUi, jumpTo, host: sectionRef, body: bodyRef });
   // The questions inside the open Markdown file (issue #2828): its cards answer like the body's, through the same
   // pick, draft and Send. A version changed since it was sent may ask otherwise: only the sent text takes answers then.
   const fileOwner = openAttachment ? thread.messages.find((m) => m.id === openAttachment.message_id) : undefined;
@@ -4511,6 +4513,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     <ReuseContext.Provider value={reuseApi}><HeldScopeContext.Provider value={footHeld.scope}><AuthorNamesProvider value={authors.sharedName} menu={authors.acts}><OwnStartMark name={runLine?.own?.name} session={startedTo?.session}>
     <section
       ref={sectionRef}
+      onFocusCapture={onPaneFocus}
+      onPointerDownCapture={onPaneFocus}
+      data-co-chat={coordinatorChat ? '' : undefined}
       className={`ib-pane${fileOpen || swarmUi.beside ? ' ib-withfile' : ''}`}
       data-full={threadAlone && !fileOpen && !swarmUi.beside ? '' : undefined}
       aria-label={thread.subject ?? 'Thread'}
@@ -4593,7 +4598,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 rule, `threadChipName`; in Reviews, `barName`) with its heading after it, muted, else its heading; cut, a
                 tap opens it whole (thread/ThreadBarTitle.tsx). The pane's h2, the focus target when focus has nowhere else to go. */}
             <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />{!artifactsOn && swarmUi.button}
-            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0)} />}
+            {!coordinatorChat && !artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0)} />}
             {/* The thread's PRs (approval "inbox-pr-binding"): Artifacts' sibling, right before it (the owner, 2026-12-09), at its icon's size;
                 none, no button (the ⋯ menu's Add a pull request shows it with its card open on the Add field). */}
             {!artifactsOn && pullsOffered && (
@@ -4609,7 +4614,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 postOnAdd={postAfterAdd}
                 review={pullReview} phone={phone}
               />
-            )}{artifactsButton && (
+            )}{artifactsButton && !(phone && coordinatorChat) && (
               <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? 'Links' : 'Artifacts: every file, image and guided review in this thread', { scope: inboxThreadShortcuts, action: 'artifacts' })}>
                 <button
                   ref={artifactsButtonRef}
@@ -4628,7 +4633,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 </button>
               </Tip>
             )}
-            {!one && !artifactsOn && (
+            {!one && !artifactsOn && !(phone && coordinatorChat) && (
               <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                 <button
                   type="button"
@@ -4643,6 +4648,10 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
             )}
             <ThreadMore
               {...copyHost}
+              chatActions={phone && coordinatorChat ? {
+                artifacts: artifactsButton ? { label: linksOnly ? `Links, ${linkList.count}` : `Artifacts, ${artifactList.length}`, open: () => onArtifacts?.(true) } : null,
+                fold: one ? null : { allOpen, toggle: expandAll },
+              } : undefined}
               pin={onPin ? { pinned: pinShown, onToggle: togglePin } : undefined}
               priority={priority}
               markRead={menuMarkRead}
@@ -4845,7 +4854,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           const open = one || !fold.folded.has(message.id);
           if (!open) {
             const holdings = holdingsOf(message, {
-              delivered: isDelivered(message, root),
+              delivered: !coordinatorChat && isDelivered(message, root),
               picked: (q) => {
                 const id = `${message.id}/${q.key}`;
                 return pending.has(id) ? pending.get(id) !== null : q.state === 'picked';
@@ -4907,6 +4916,9 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           const ownerOfSent = message.to ?? (askedBy(message)?.author.kind === 'agent' ? askedBy(message)!.author : null);
           const tagNames = sentTags.map((t) => authors.sessionName(t.session) ?? tagName(t,ownerOfSent && 'host' in ownerOfSent ? ownerOfSent.host : null, ownerOfSent && 'session' in ownerOfSent ? ownerOfSent.session : null)).join(', ');
           const revealed = revealedId === message.id;
+          const earlier = earlierDelivered(message);
+          const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
+            && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
           before.push(
             <article
               className="ib-message"
@@ -4922,6 +4934,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               ref={arms.ref(message.id)}
             >
               <ArmScope arms={arms} id={message.id}>
+              <ReceiptDetails.Provider value={coordinatorChat ? (routine ? delivered.text : earlier ?? '') : null}>
               <MessageView
                 data={{
                   message,
@@ -5062,39 +5075,14 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   </ul>
                 )}
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
-                {message === last && !shownRun && delivered?.wait && tagLines.length === 0 && (
-                  // Waiting on a busy agent (approval "inbox-busy-agent-reply"): the band, with its own minute clock.
-                  <UndeliveredBand
-                    wait={delivered.wait}
-                    name={ownerLineName}
-                    onSendNow={delivered.sendNow ? () => void sendNow() : null}
-                    sending={sendingNow}
-                    onTakeBack={takeBackLast}
-                    takingBack={takingBack}
-                    restart={restart}
-                    restartName={restartName}
-                  />
-                )}
-                <DeliveredLine text={earlierDelivered(message)} />
+                {!coordinatorChat && <DeliveredLine text={earlier} />}
                 {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {message === last && !shownRun && delivered && !t3Wait && !delivered.wait && tagLines.length === 0 && !savedCard && (
-                  // tabIndex -1: Send to another session puts focus here once it moved the message.
-                  <div className="ib-delivered" data-delivery={delivered.state} data-auto={delivered.autoAfterMin !== undefined ? '' : undefined} data-link-command={delivered.command ? '' : undefined} tabIndex={-1}>
-                    <DeliveryLineText line={delivered} icon>
-                      {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
-                      {delivered.sendNow && (
-                        <Tip content="Put it into the running turn now: the agent reads it at its next step, without waiting for the turn to end.">
-                          <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>
-                            Send now
-                          </button>
-                        </Tip>
-                      )}
-                    </DeliveryLineText>
-                    {restart && <RestartLine note={restart} name={restartName} />}
-                  </div>
+                {!routine && message === last && !shownRun && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
+                  <ReplyDelivery name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
+                    sendNow={sendNow} restart={restart} restartName={restartName} />
                 )}
                 <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />
                 {message === last && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
@@ -5128,6 +5116,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   />
                 )}
               </div>
+              </ReceiptDetails.Provider>
               </ArmScope>
             </article>,
           );
@@ -5233,9 +5222,17 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
           />
         ) : box.open ? (
           // The open box (components/reply/ReplyBox.tsx): drawn from what the thread holds; what it does comes back here.
-          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord} />
+          <ReplyBox {...replyComposer.box.props} sendWord={planThread.sendWord}
+            placeholder={coordinatorChat ? `Message ${replyTo}` : replyComposer.box.props.placeholder} />
         ) : route.open && asking ? (
           routeChoice
+        ) : coordinatorChat ? (
+          <>
+            {lineError && errorLine}
+            <CoordinatorInput replyTo={replyTo} keptWords={keptWords} files={draftPastes} draftWords={draftCount > 0 ? draftWords : ''} replyKeys={replyKeys}
+              sendRef={sendRef} openBox={openBox} send={() => void pressSend()} onFiles={(files) => attachFromComposer(files, true)}
+              disabled={sending || voice.others.busy || (!waiting && !draftKept)} />
+          </>
         ) : (
           <>
           {lineError && errorLine}

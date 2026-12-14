@@ -2348,7 +2348,7 @@ function Inbox() {
   useEffect(() => installPlainTextPaste(), []);
   // A window too narrow for two panes (an iPad in portrait, a narrow desktop window): the pane on top covers the one under it (stack.ts).
   // The docked sidebar folded on screen for room, the person's choice unchanged (‹ Inbox from a file, leaving full screen, Open to the side): panes/sidebarHold.ts.
-  const { held: sidebarHeld, setHeld: setSidebarHeld, holdIfTight: holdSidebarIfTight } = useSidebarHold(rootRef, routeRef, route, windowPanes.columns, sidebarOpen);
+  const { held: sidebarHeld, setHeld: setSidebarHeld, holdIfTight: holdSidebarIfTight } = useSidebarHold(rootRef, routeRef, route, windowPanes.columns, sidebarOpen, phone);
   // The thread in full screen (a click on the list column's edge, or Enter on it; a thread's own tab opens in it, threadTab.ts): the sidebar and the
   // list hide, without writing the person's sidebar choice. A reading mode: it stays on when the person opens another thread (search, a notification,
   // a pin), and ends when no thread is open, with "‹ Inbox", Escape or ⌘B. A stacked window never counts as full screen (`full` below), so widening it returns to it.

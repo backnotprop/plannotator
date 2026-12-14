@@ -103,6 +103,11 @@ export function useCoordinators(): CoordinatorsState {
 export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | null | undefined): InboxCoordinator | null =>
   (threadId && list.live.find((c) => c.thread_id === threadId)) || null;
 
+/** Subscribe the window to a change of layout only, never to every status update. */
+export function useIsCoordinatorChat(threadId?: string | null): boolean {
+  return useSyncExternalStore(subscribe, () => !!coordinatorOfChat(state, threadId), () => false);
+}
+
 async function write(path: string, body: Record<string, unknown>): Promise<InboxCoordinator> {
   const answer = await post<{ coordinator: InboxCoordinator }>(inboxUrl(path), body);
   const next = all.some((c) => c.id === answer.coordinator.id) ? all.map((c) => (c.id === answer.coordinator.id ? answer.coordinator : c)) : [...all, answer.coordinator];
