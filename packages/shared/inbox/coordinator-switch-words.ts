@@ -19,7 +19,7 @@ export function coordinatorSwitchBody(input: { name: string | null; chat: string
     `You now run the coordinator${input.name ? ` ${quoted(input.name, 80)}` : ""}: from this Inbox thread you start and look after other threads for the person.${input.from ? ` ${input.from} ran it before you.` : ""}`,
     "",
     "Catch up first:",
-    ...(input.write_first ? ["0. Post one line in this thread that you are catching up. The Inbox takes your coordinator commands only after that."] : []),
+    ...(input.write_first ? ["0. Post one line that you are catching up, with reply_to set to the id of this note. The Inbox knows you by it, and takes your coordinator commands only after it."] : []),
     "1. Run `plannotator inbox coordinator --help` to read how a coordinator works.",
     `2. Read this thread: plannotator_inbox read_thread with message_id ${input.chat}.`,
     "3. Run `plannotator inbox coordinator list`, then `plannotator inbox coordinator person`, then `plannotator inbox coordinator reminders`.",

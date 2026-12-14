@@ -725,13 +725,26 @@ export function createInboxLaunch(options: {
   function sessionHeld(session: string, launchId: string): boolean {
     return roots().some((m) => m.launch!.id !== launchId && (m.launch!.session_ref === session || m.launch!.session === session));
   }
+  /**
+   * What a coordinator's chat says of the agent this switch's start put in (`t3WriterOf`): the note is in the middle of a
+   * thread others wrote in, so never a session that wrote there before it, nor words that answer another switch's note.
+   * Its first turn says to answer its own note: while another start of the same agent is in the chat, only that tells.
+   */
+  const switchedWords = (note: InboxMessage, all: readonly InboxMessage[]): InboxMessage[] => {
+    const at = all.findIndex((m) => m.id === note.id);
+    const before = new Set(all.slice(0, at).flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])));
+    const rivals = all.filter((m) => m.id !== note.id && m.launch?.agent === note.launch!.agent && isAppOwned(m.launch));
+    const answered = new Set(all.flatMap((m) => (m.author.kind === "agent" && m.author.session && m.reply_to === note.id ? [m.author.session] : [])));
+    return all.filter((m) => m.author.kind !== "agent" || !m.author.session || (!before.has(m.author.session) && (answered.has(m.author.session) || (rivals.length === 0 && answered.size === 0))));
+  };
   /** The agent a T3 start of this root's launch put in its thread, once it wrote there (`t3LaunchWriterOf`); null otherwise. */
   const t3WriterOf = (root: InboxMessage): { host: string; session: string } | null => {
     const launch = root.launch!;
     // In Orca the chat's Claude writes as its own Claude Code session, as Codex does in T3 Code.
     if (!inboxLaunchInT3(launch) && !inboxLaunchInOrca(launch)) return null;
     const firsts = store.firstThreadsBySession();
-    const messages = store.threadMessageIds(root.thread_id).flatMap((id) => store.message(id) ?? []);
+    const all = store.threadMessageIds(root.thread_id).flatMap((id) => store.message(id) ?? []);
+    const messages = root.coordinator_note?.kind === "switch" ? switchedWords(root, all) : all;
     const own = launch.session_ref && root.to && !root.to.session.startsWith("launch:") ? root.to.session : null;
     return t3LaunchWriterOf(messages, { threadId: root.thread_id, agent: launch.agent, since: Date.parse(launch.started_at), own }, (session) => firsts.get(session)?.id ?? null, (session) => sessionElsewhere(session, launch.id));
   };

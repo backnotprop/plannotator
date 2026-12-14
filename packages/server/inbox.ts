@@ -291,7 +291,7 @@ import { INBOX_DECISION_EXPORT_ROUTE, inboxAgentReads, inboxDecisionExportRoute 
 import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision-post";
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
 import { createInboxAccountsFor, switchTarget } from "./inbox-accounts";
-import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
+import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
@@ -6807,19 +6807,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Another agent's words in a coordinator's chat never take it while its agent is there (`coordinator_guest`): only the
   // person's switch does. Not a session that goes on from its agent's (a new id for the same conversation), nor one a
   // switch is waiting on.
-  store.setCoordinatorGuest((threadId, session) => {
+  store.setCoordinatorGuest((threadId, { host, session, reply_to }) => {
     if (!inCoordinatorChat(threadId)) return false;
     const owner = store.threadOwner(threadId);
     if (!owner || owner.session === session || isInboxPermissionSession(session)) return false;
+    const inApp = (l: InboxLaunchRecord | null | undefined): l is InboxLaunchRecord => !!l && (inboxLaunchInT3(l) || inboxLaunchInOrca(l));
+    const own = launch.launchOfThread(threadId);
+    const first = store.firstThreadsBySession().get(session);
+    const onlyHere = !first || first.id === threadId;
     // The person cancelled it before it took the chat: what it still writes (T3 Code and Orca run on) never takes it.
-    if (store.coordinatorCancelled(threadId).some((m) => m.to?.session === session)) return true;
+    // There it writes under a session of its own: known by the note it answers, else as a newcomer no other start explains.
+    const cancelled = store.coordinatorCancelled(threadId);
+    if (cancelled.some((m) => m.id === reply_to || m.to?.session === session || launch.appWriterOf(m.id) === session || (inApp(m.launch) && m.launch?.agent === host && onlyHere && !inApp(own) && !inApp(store.coordinatorSwitchWaiting(threadId)?.launch)))) return true;
     if (live.continuesOf(session).includes(owner.session) || store.coordinatorSwitchWaiting(threadId)?.to?.session === session) return false;
     // In T3 Code and Orca the chat's own agent writes under a session of its own: there only one that works elsewhere is another.
-    const own = store.coordinatorSwitchWaiting(threadId)?.launch ?? launch.launchOfThread(threadId);
-    if (own && (inboxLaunchInT3(own) || inboxLaunchInOrca(own))) {
-      const first = store.firstThreadsBySession().get(session);
-      if (!first || first.id === threadId) return false;
-    }
+    if (inApp(own) && onlyHere) return false;
     return thereInThread(live, launch, threadId).askerLive(owner.session);
   });
   // Stop coordinator while a new agent starts: that start is cancelled (inbox-coordinator-switch.ts `settle`).

@@ -172,9 +172,11 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
    */
   const follow = (note: InboxMessage) => {
     const owner = inboxHandoffOwner(note);
+    if (!owner) return;
+    const inApp = note.handoff?.as ? null : deps.launch.appWriterOf(note.id);
+    if (inApp && inApp !== owner.session) return store.rebindCoordinatorSwitch(note.id, { host: note.launch!.agent, session: inApp });
     const wrote = store.latestWriterSince(note);
-    if (!owner || !wrote || wrote.session === owner.session) return;
-    if (deps.continues(wrote.session).includes(owner.session) || deps.launch.appWriterOf(note.id) === wrote.session) store.rebindCoordinatorSwitch(note.id, wrote);
+    if (wrote && wrote.session !== owner.session && deps.continues(wrote.session).includes(owner.session)) store.rebindCoordinatorSwitch(note.id, wrote);
   };
 
   /** Every coordinator whose chat moved since its record last said so: what is left of its former agent is settled once. */

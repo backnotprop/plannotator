@@ -10,6 +10,8 @@
  * - another agent's words in the chat never make it the coordinator;
  * - Stop coordinator, a reply that gives the chat to another agent, or Cancel while one starts: it never takes the chat;
  * - the same agent under a new session id is still the coordinator (its commands too);
+ * - an agent T3 Code or Orca runs writes under an id of its own: known by the note it answers, so the right one has the
+ *   chat, the former agent is named and told, and a cancelled one or a newcomer never takes it;
  * - given back to an agent the Inbox launched, its launch is the chat's again (Stop, Restart); another agent's open
  *   permission prompt is never the new one's state;
  * - who is refused, and that nothing is written then.
@@ -18,7 +20,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxMessageWire, InboxRun } from "@plannotator/core/inbox-types";
+import type { InboxLaunchRecord, InboxMessageWire, InboxRun } from "@plannotator/core/inbox-types";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, inboxWakeText } from "@plannotator/shared/inbox/connection";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -362,6 +364,18 @@ describe("while a new agent starts", () => {
     expect(w.store.message(note)?.handoff?.undone_at).toBeTruthy();
   });
 
+  test("so does a waiting message, written before it, that the person sends on to another agent", async () => {
+    const w = await world();
+    const { chat, first } = await withRunningCoordinator(w);
+    const waiting = await w.reply(first.id, "What is left?");
+    w.clock.ahead = 10 * 60_000;
+    await w.poll(NEW);
+    const note = await starting(w);
+    w.store.readdressMessage(waiting.id, { host: "claude-code", session: NEW }, { askerEnded: true, tookOver: true });
+    await until(() => !!w.store.message(note)?.handoff?.undone_at, "the start to be cancelled");
+    expect(w.store.threadOwner(chat.id)?.session).not.toBe("session-f1");
+  });
+
   test("an agent that writes before its connection says it took the note is not its own former agent", async () => {
     const w = await world();
     const { chat, first } = await withRunningCoordinator(w);
@@ -403,6 +417,87 @@ test("the same agent under a new session id is still the coordinator: for its co
   await w.poll("ses-new-3", "claude-code", { continues: ["ses-new-2", NEW] });
   expect((await w.command("ses-new-3", { verb: "list" })).status).toBe(200);
   expect((await w.reply(first.id, "And now?")).to?.session).toBe("ses-new-3");
+});
+
+describe("an agent T3 Code or Orca runs, which writes under an id of its own", () => {
+  /** The switch note of a Codex start in `app`, as the engine leaves it once the app made its chat. Nothing runs. */
+  const startIn = async (w: World, chat: string, app: "t3" | "orca", ref: string) => {
+    const c = await w.record();
+    const launch = { id: `lch_${ref}`, agent: "codex", session_ref: null, session: undefined, folder: w.folder, scratch: false, started_at: new Date(Date.now() - 500).toISOString(), [app]: {} } as unknown as InboxLaunchRecord;
+    const note = w.store.switchCoordinatorAgent(chat, { body: "Catch up.", to: { host: "codex", session: `launch:lch_${ref}` }, launch, coordinator_note: { coordinator: c.id, name: "Release week", host: "codex", kind: "switch" } });
+    w.store.settleLaunch(note.id, { to: { host: app, session: ref }, session_ref: ref, ...(app === "t3" ? { delivered: true } : {}) });
+    return note.id;
+  };
+  const codex = (w: World, session: string, body: string, to: string) => w.say(session, body, to, "codex");
+  const status = async (w: World, session: string) => (await w.command(session, { verb: "list" })).status;
+
+  for (const gone of [false, true]) {
+    test(`Orca, the former agent ${gone ? "gone" : "running"}: its first words give it the chat, the former agent is named, and its unread words move`, async () => {
+      const w = await world();
+      const { chat, first } = await withRunningCoordinator(w);
+      const unread = await w.reply(first.id, "What is left?");
+      if (gone) w.clock.ahead = 10 * 60_000;
+      const note = await startIn(w, chat.id, "orca", "orca-1");
+      codex(w, "codex-new", "Catching up.", note);
+      await until(() => !!w.store.message(note)?.handoff, "the chat to move");
+      expect(w.store.threadOwner(chat.id)?.session).toBe("codex-new");
+      expect(w.store.message(note)?.handoff?.from?.session).toBe(OLD);
+      expect(w.store.message(unread.id)?.to?.session).toBe("codex-new");
+      expect(await status(w, "codex-new")).toBe(200);
+      if (!gone) expect((await w.poll(OLD)).map((c) => !!c.handed_away)).toEqual([true]);
+    });
+  }
+
+  test("T3 Code: the chat follows the Codex that answers the note, not another newcomer; its commands work from then", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    const note = await startIn(w, chat.id, "t3", "t3-1");
+    codex(w, "codex-other", "Hello?", chat.id);
+    codex(w, "codex-new", "Catching up.", note);
+    await until(() => w.store.threadOwner(chat.id)?.session === "codex-new", "the chat to follow it");
+    expect([await status(w, "codex-new"), await status(w, "codex-other"), await status(w, OLD)]).toEqual([200, 403, 403]);
+  });
+
+  test("while it starts, a newcomer's words never take the chat from its running agent", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    await startIn(w, chat.id, "orca", "orca-1");
+    w.say("ses-newcomer", "Hello?", chat.id);
+    expect(w.store.threadOwner(chat.id)?.session).toBe(OLD);
+    expect([await status(w, OLD), await status(w, "ses-newcomer")]).toEqual([200, 403]);
+  });
+
+  test("cancelled, its agent gone too: what it still writes never takes the chat, and a second start is not confused with it", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    w.clock.ahead = 10 * 60_000;
+    const first = await startIn(w, chat.id, "orca", "orca-1");
+    await w.switchTo({ cancel: true });
+    codex(w, "codex-cancelled", "I have taken over.", first);
+    codex(w, "codex-cancelled", "Anything else?", chat.id);
+    expect(w.store.threadOwner(chat.id)?.session).toBe(OLD);
+    expect(await status(w, "codex-cancelled")).toBe(403);
+
+    const second = await startIn(w, chat.id, "t3", "t3-2");
+    codex(w, "codex-cancelled", "Still here.", first);
+    codex(w, "codex-second", "Catching up.", second);
+    await until(() => w.store.threadOwner(chat.id)?.session === "codex-second", "the second to have it");
+    expect([await status(w, "codex-second"), await status(w, "codex-cancelled")]).toEqual([200, 403]);
+  });
+
+  test("from one Codex in an app to another: the old one's late words never pass for the new one's", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    codex(w, "codex-old", "Catching up.", await startIn(w, chat.id, "t3", "t3-1"));
+    await until(() => w.store.threadOwner(chat.id)?.session === "codex-old", "the first to have it");
+    const second = await startIn(w, chat.id, "orca", "orca-2");
+    codex(w, "codex-old", "Nearly done.", chat.id);
+    await Bun.sleep(20);
+    expect(w.store.message(second)?.handoff ?? null).toBeNull();
+    codex(w, "codex-new", "Catching up.", second);
+    await until(() => w.store.threadOwner(chat.id)?.session === "codex-new", "the second to have it");
+    expect(w.store.message(second)?.handoff?.from?.session).toBe("codex-old");
+  });
 });
 
 test("given back to the agent the Inbox launched: its launch is the chat's again, so its Stop shows and Restart resumes it", async () => {
