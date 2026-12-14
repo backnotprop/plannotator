@@ -15,7 +15,7 @@ export const INBOX_ADD_RULE_TOOL = "add_rule";
 
 /** The `add_rule` MCP tool's description (no line in the agent tool's own description: INBOX_AGENT_ACTIONS_NO_LINE). */
 export const INBOX_ADD_RULE_DESCRIPTION =
-  "Save one short rule to the person's rules for every agent: what they told you they want from now on, or how they keep deciding the same kind of question. When it came from a pattern you noticed, tell them once that you saved it; they can undo it.";
+  "Save one short rule to the person's rules for every agent: what they told you they want from now on, or how they keep deciding the same kind of question. When it came from a pattern you noticed, tell them once that you saved it; they can remove it in Settings.";
 
 /** The `rule` field's description. */
 export const INBOX_ADD_RULE_FIELD = "One line, in your words.";
