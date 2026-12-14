@@ -17,7 +17,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { compositeOver, contrastRatio, parseCssColor, type RgbColor } from './cssColor';
+import { compositeOver, contrastRatio, mixOklab, parseCssColor, type RgbColor } from './cssColor';
 import { BUILT_IN_THEMES } from './themeRegistry';
 import ALLOWED from './themeContrastAllowList.json';
 
@@ -119,6 +119,32 @@ describe('built-in theme text contrast', () => {
     }
     expect(fresh).toEqual([]);
     expect(worse).toEqual([]);
+  });
+
+  test("the Inbox thread foot's amber words (--ib-st-amber-text) read at 4.5:1 on the card in every theme whose own text does", () => {
+    const inbox = readFileSync(join(UI, '..', 'inbox', 'inbox.css'), 'utf8');
+    const base = readFileSync(join(UI, 'theme.css'), 'utf8');
+    // The warning share, dark then light (`:root.light`): `var(--warning)` alone, or `color-mix(in oklab, var(--warning) N%, var(--foreground))`.
+    const values = [...inbox.matchAll(/--ib-st-amber-text:\s*([^;]+);/g)].map((m) => m[1]!.trim());
+    expect(values.length).toBe(2);
+    const share = (value: string) => Number(/var\(--warning\)\s+(\d+)%/.exec(value)?.[1] ?? (value === 'var(--warning)' ? 100 : NaN)) / 100;
+    const shares = { dark: share(values[0]!), light: share(values[1]!) };
+    const fallback = { dark: rule(base, ':root')['--warning']!, light: rule(base, '.light')['--warning']! };
+    const short: string[] = [];
+    for (const theme of BUILT_IN_THEMES) {
+      const css = readFileSync(join(UI, 'themes', `${theme.id}.css`), 'utf8');
+      const dark = rule(css, `.theme-${theme.id}`);
+      const modes = { dark, light: { ...dark, ...rule(css, `.theme-${theme.id}.light`) } };
+      for (const mode of ['dark', 'light'] as const) {
+        if ((theme.modeSupport === 'dark-only' && mode === 'light') || (theme.modeSupport === 'light-only' && mode === 'dark')) continue;
+        const [warning, fg, card] = [modes[mode]['--warning'] ?? fallback[mode], modes[mode]['--foreground'], modes[mode]['--card']].map((v) => parseCssColor(v)!);
+        if (contrastRatio(fg!, card!) < FLOOR) continue;
+        const ratio = contrastRatio(mixOklab(fg!, warning!, shares[mode]), card!);
+        if (ratio < FLOOR) short.push(`${theme.id} ${mode} ${ratio.toFixed(2)}`);
+      }
+    }
+    expect(Number.isFinite(shares.dark) && Number.isFinite(shares.light)).toBe(true);
+    expect(short).toEqual([]);
   });
 
   test('the allow-list holds only pairs that still fail, at the ratio they have, and none the hard rules forbid', () => {

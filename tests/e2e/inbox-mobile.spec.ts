@@ -1033,7 +1033,7 @@ test.describe('a desktop window', () => {
       // The default (approval "inbox-explicit-skip"): the other question stays open; one count for it (approval
       // "reply-bar-pairs"), and this Send's skip is the list's first row.
       await expect(send).toBeVisible();
-      await expect(questions).toHaveAccessibleName('1 open question');
+      await expect(questions).toHaveAccessibleName('1 open question, Holds up 2');
       await expect(foot.locator('[data-skip-chip]')).toHaveCount(0);
       const fits = async () => {
         const [paneBox, footBox, sendBox, questionsBox, notSent] = await Promise.all([
@@ -1067,7 +1067,7 @@ test.describe('a desktop window', () => {
       await row.getByRole('menuitem', { name: /^Keep open/ }).click();
       await expect(row).toHaveAttribute('data-open-questions-skip-row', 'keep');
       await page.keyboard.press('Escape');
-      await expect(questions).toHaveAccessibleName('1 open question');
+      await expect(questions).toHaveAccessibleName('1 open question, Holds up 2');
     }
   });
 
