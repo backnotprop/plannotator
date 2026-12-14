@@ -7115,6 +7115,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let combineUploads: () => string[] = () => [];
   let assistantUploads: () => string[] = () => [];
   const compose = createInboxCompose({
+    coordinatorWorkers: () => coordinators.workerSessions(store),
     // So do an agent's files held with its answer for a linked computer (inbox-outbox-files.ts), read from the outbox's
     // own files, so the first sweep at start, before the linked machines are made, keeps them too.
     // And a message waiting on the Inbox assistant keeps its files until it is written somewhere (the draft it came from is gone).

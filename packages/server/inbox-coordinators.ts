@@ -13,6 +13,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { ulid } from "@plannotator/core/inbox-types";
 import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
 import type {
@@ -32,6 +33,7 @@ import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, CO
 import { coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { coordinatorToldStarted } from "@plannotator/shared/inbox/coordinator-watch";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
@@ -39,6 +41,7 @@ export const INBOX_COORDINATORS_FILE = "coordinators.json";
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
   list(): InboxCoordinator[];
+  workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
   make(input: { thread_id: string; name: string | null }, now?: Date): InboxCoordinator;
@@ -355,6 +358,26 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   return {
     list: () => load().map(copy),
+    workerSessions(store) {
+      const workers = new Set<string>();
+      const chats = load();
+      for (const c of chats) {
+        for (const entry of c.managed) {
+          const root = store.message(entry.thread_id);
+          // Re-adopting a Done thread replaces its managed entry, but the start stays on its root.
+          if (!root || (entry.how !== "started" && root.coordinator_note?.kind !== "start")) continue;
+          const session = inboxLaunchedSession(root);
+          if (session) workers.add(session);
+        }
+      }
+      for (const c of chats) {
+        if (!workers.size) break;
+        if (c.ended_at) continue;
+        const owner = store.threadOwner(c.thread_id)?.session;
+        if (owner) workers.delete(owner);
+      }
+      return workers;
+    },
     get: (id) => {
       const c = find(id);
       return c ? copy(c) : null;

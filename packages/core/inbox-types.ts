@@ -4501,6 +4501,8 @@ export type InboxDraftStatus = "live" | "ended" | "none";
 
 /** One live session as compose lists it (`GET /api/inbox/sessions`). */
 export interface InboxComposeSession {
+  /** A coordinator launched this session. New message offers it only in search. */
+  coordinator_started?: true;
   session: string;
   host: string;
   started_at: string;
