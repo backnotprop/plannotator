@@ -3710,10 +3710,6 @@ ${result.text}`);
       );
     },
 
-    /**
-     * The launch a Claude Code session runs for, when the Inbox started it (not deleted): its rolling lines come from
-     * the session's own plugin (`steps_wanted` on its poll, then `steps` events). Null for any other session.
-     */
     claudeLaunchOf(session: string): string | null {
       for (const root of roots()) {
         const launch = root.launch!;
@@ -3722,7 +3718,6 @@ ${result.text}`);
       return null;
     },
 
-    /** A Claude Code session's `steps` event, into its launch's rolling lines. */
     claudeSteps(launchId: string, events: unknown): void {
       stepFeeds.claude(launchId, events);
     },

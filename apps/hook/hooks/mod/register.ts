@@ -1651,12 +1651,9 @@ export function register(on: On) {
   // companion plugin's hook reports through openForCompanion, 2.1.326+) or settles. No other tool's permission prompt
   // is seen, so none is told.
   // The body stays inline: Claude Code's check of this module follows `$` only into functions at the top of the file.
-  // The rolling lines (inbox-launch.md, "The rolling lines"): what a session the Inbox started does in its main turns,
-  // sent through the bridge (InboxLink.step) while the Inbox asks for it (run-steps.ts). Watched only: every chunk and
-  // result goes on as it came. A subagent's own steps are not the session's: the subagent's call is one step.
+  // Rolling lines: main-loop steps only; a subagent is the one step of its call.
   const stepLink = () => (allowed && mod && !mod.isDisposed && mod.inbox?.wantsSteps ? mod.inbox : null)
   on('tool.call', async ($: Engine, e: any, passOn: Next) => {
-    // The rolling lines: a main-loop call's end, as its result tells it, or plainly done when answered here.
     const step = stepThrough(e?.agentId ? null : stepLink(), e, passOn)
     const next = step.next
     const callId = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null

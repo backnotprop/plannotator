@@ -1718,9 +1718,7 @@ export class InboxLink {
   private folder: Promise<string | null> | null = null
   /** The Ask AI client, from a poll saying a question waits until it stops (`startAskClient`). */
   private askClient: BridgeHandle | null = null
-  /** The rolling lines: the Inbox started this session and wants its steps (INBOX_STEPS_WANTED_FIELD, read on each poll). */
   private stepsWanted = false
-  /** What the session did since the last `steps` event went. */
   private stepQueue: InboxBridgeStep[] = []
   private stepSending = false
   /** Times the tick fired, and the count and time the self-heal last saw (`ensureTicking`). */
@@ -2051,7 +2049,6 @@ export class InboxLink {
   }
 
   private async tick(): Promise<void> {
-    // Words gathered since the last send (a stretch of thinking or writing) go once a tick.
     void this.sendSteps()
     if (this.disposed || !(await this.ownsSession())) return
     // Silent until an Inbox exists (the first plannotator_inbox call starts one): no HTTP, no files.
@@ -2247,16 +2244,11 @@ export class InboxLink {
     return true
   }
 
-  /** Whether this session's steps go to the Inbox: it started the session, and this process polls for it. */
   get wantsSteps(): boolean {
     return this.stepsWanted && this.leader && !this.disposed
   }
 
-  /**
-   * One thing the session did, for its rolling lines under "<agent> is working". A turn's start and end and a tool's
-   * start and end go at once; words gather (one stretch of thinking or writing is one step) until the next of those or
-   * the tick.
-   */
+  // Words gather into one step and go at the tick; anything else goes at once.
   step(event: InboxBridgeStep): void {
     if (!this.wantsSteps) {
       this.stepQueue = []
@@ -2280,10 +2272,9 @@ export class InboxLink {
       taken = !!sent && sent.status === 200
     } finally {
       this.stepSending = false
-      // Not taken (the Inbox restarting, a refused token): kept in order, and tried again at the next tick.
+      // Kept in order for the next tick: a restarting Inbox must not lose a turn's end.
       if (!taken) this.stepQueue = [...events, ...this.stepQueue]
     }
-    // What came while it went: at once when it holds more than words.
     if (taken && this.stepQueue.some((event) => event.kind !== 'words')) void this.sendSteps()
   }
 
@@ -2388,7 +2379,6 @@ export class InboxLink {
       // Auto reload: this connection reloads Plannotator itself when the answer says a reload loads a newer one.
       ...(this.options.reload ? { [INBOX_AUTO_RELOAD_POLL_FIELD]: true } : {}),
     })
-    // An Inbox that did not answer does not ask: what was gathered goes once it asks again.
     this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text)
     if (!response || response.status !== 200) return null
     if (parseInboxAskWaits(response.text)) void this.startAskClient()

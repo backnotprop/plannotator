@@ -77,7 +77,6 @@ export interface RunStepFeeds {
   opencode(launchId: string, event: unknown): void;
   /** One ACP `session/update`'s `update`. The turn's start and end are the launcher's (`steps.turnStart`/`turnEnd`). */
   acp(launchId: string, update: unknown): void;
-  /** A Claude Code session's `steps` bridge event (the plugin's `turn.step` chunks and `tool.call` ends): its events. */
   claude(launchId: string, events: unknown): void;
 }
 
@@ -202,7 +201,6 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
           case "tool": {
             if (!key) break;
             const words = inboxToolStepWords({ name: text(event.name) || null, input: event.input });
-            // Named as its request streams, then described as its call starts (`tool.call`): the same step, by its id.
             steps.begin(launchId, { key, ...words });
             break;
           }

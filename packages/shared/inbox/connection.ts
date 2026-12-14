@@ -2258,17 +2258,11 @@ export function parseInboxAskWaits(text: string): boolean {
   }
 }
 
-/**
- * The rolling lines under "<agent> is working" (inbox-launch.md, "The rolling lines"): set (`true`) on every poll
- * answer to a Claude Code session the Inbox started. Its connection then sends what the session does in each main
- * turn as `{ type: INBOX_BRIDGE_STEPS_EVENT, events }` bridge events, gathered over a moment. A state, not an event:
- * an older connection never reads it, and an older Inbox never sets it, so neither meets the other's new event.
- */
+/** On every poll answer to a Claude Code session the Inbox started: send `steps` events. Older peers never meet it. */
 export const INBOX_STEPS_WANTED_FIELD = 'steps_wanted'
 
 export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
 
-/** One thing the session did, in a `steps` event: its turn's start and end, its words, a tool call and its end. */
 export type InboxBridgeStep =
   | { kind: 'turn_start' }
   | { kind: 'turn_end' }
