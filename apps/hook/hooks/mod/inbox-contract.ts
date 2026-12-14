@@ -1913,7 +1913,7 @@ export function inboxHandedAwayLine(to: string): string {
  * Every name in core's INBOX_HOST_NAMES must be here (this contract may not
  * import it); `connection-tags.test.ts` fails when one is missing.
  */
-export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'Vibe', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server', 'ChatGPT dot']
+export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'Vibe', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server', 'ChatGPT dot', 'Devin']
 
 /** An agent name a wake line carries: one of INBOX_WAKE_AGENT_NAMES (spacing folded), else '' (the caller says "another agent"). */
 function wakeName(value: unknown): string {
@@ -2182,6 +2182,13 @@ export const INBOX_STEER_POLLS_POLL_FIELD = 'steer_polls'
  * live. An older connection never sends it, so a question never waits for it.
  */
 export const INBOX_ASK_POLL_FIELD = 'ask'
+
+/**
+ * The agents whose Inbox connection can say `ask` (INBOX_ASK_POLL_FIELD): Claude Code's mod, Pi's extension (Oh My
+ * Pi's too: it connects as `pi`) and OpenCode 2's plugin. `ask_possible` on `GET …/ask`; another agent's connection
+ * never says it, so its threads are never asked live.
+ */
+export const INBOX_ASK_HOSTS: readonly string[] = ['claude-code', 'pi', 'opencode']
 
 /**
  * Set (`true`) on every poll answer while a question waits for this session

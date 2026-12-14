@@ -22,7 +22,7 @@ export const COORDINATOR_GROUPS: readonly CoordinatorGroup[] = ["needs_you", "st
  * The line's mark: a question waits; stuck; working now (its live ring); open and not working now; a PR open for
  * review; merged; shipped (a release fact); done (the coordinator marked it done, with no merged PR).
  */
-export type CoordinatorMark = "question" | "stuck" | "working" | "idle" | "review" | "merged" | "shipped" | "done";
+export type CoordinatorMark = "question" | "stuck" | "working" | "idle" | "review" | "merged" | "shipped" | "done" | "archived";
 
 export interface CoordinatorPlace {
   group: CoordinatorGroup;

@@ -27,7 +27,7 @@ import { pickWords } from './ReplacedQuestion';
 import { plainLabel } from '../folding';
 import { decideThreadLabel } from '../decisions/entry';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
-import { drawOpenQuestionsForm, drawStepsFit, fitFootRow, footFitCandidates, footFitCandidatesWithSteps, laidOutChildren, openQuestionsFormText, type FootFit, type OpenQuestionsLabelForm } from '../footFit';
+import { drawOpenQuestionsForm, drawStepsFit, fitFootRow, footFitCandidates, footFitCandidatesWithSteps, laidOutChildren, markFootClose, openQuestionsFormText, type FootFit, type OpenQuestionsLabelForm } from '../footFit';
 
 /** A row's Stopped or Holds up, as its name says it. */
 const stateWordsOf = (state: OpenQuestionState): string => (state?.kind === 'stopped' ? 'Stopped' : state?.kind === 'holds' ? `Holds up ${state.count}` : '');
@@ -218,6 +218,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
       const key = `${row.getBoundingClientRect().width}|${n}|${a}|${permission}|${skipCount}|${answered}|${urgency}|${max}|${others}`;
       if (!force && key === fittedFor.current) return;
       fittedFor.current = key;
+      markFootClose(buttons);
       // The checklist button beside it gives way first (its chevron), so these words stay whole longest.
       const withSteps = buttons.querySelector(':scope > [data-steps-line]') !== null;
       const apply = (next: FootFit & { steps?: boolean }) => {

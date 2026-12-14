@@ -13,7 +13,7 @@ import { useEffect } from 'react';
 import type { SettingsModel } from '../api';
 import { listGridAsked, setListGrid } from '../listRead';
 import { setSidebarUnsaved } from '../sidebarLayout';
-import { setCoordinatorSwitch } from '../coordinator/coordinatorStore';
+import { setCoordinatorSwitch, useCoordinatorListIds } from '../coordinator/coordinatorStore';
 
 const AGAIN_MS = 150;
 let reader: (() => unknown) | null = null;
@@ -37,6 +37,11 @@ export function useGridOn(settings: Pick<SettingsModel, 'experimental'> | null, 
       if (reader === read) reader = null;
     };
   }, [refreshList, on]);
+  // An archived worker can be adopted or released without a change to the thread itself.
+  const managed = useCoordinatorListIds();
+  useEffect(() => {
+    if (coordinatorShown > 0) listAgain();
+  }, [managed]);
   return on;
 }
 
