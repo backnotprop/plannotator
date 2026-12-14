@@ -65,7 +65,7 @@ function Toast({ when }: { when: string }) {
       <span className="ib-tacts">
         <span className="ib-tundo">
           Undo
-          <ShortcutHint scope={inboxThreadShortcuts} action="undo" className="" />
+          <ShortcutHint scope={inboxThreadShortcuts} action="undo" className="" listing />
         </span>
         <span className="ib-tclose">
           <Icon name="x" size={14} />

@@ -717,6 +717,31 @@ test.skipIf(!hasDom)("Codex's group reads its account once: the plan and the lim
   expect(group(out, 'codex').querySelector('[data-codex-account] code')?.textContent).toBe('codex login');
 });
 
+test.skipIf(!hasDom)("OpenCode's group reads its usage once: OpenCode Go's windows used; no row without a Console login", async () => {
+  const answer = (usage: unknown) =>
+    (async (input: RequestInfo | URL) => {
+      asked.push(String(input));
+      const body = String(input).endsWith('/opencode/usage') ? { usage } : { account: { state: 'unknown' } };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+  const asked: string[] = [];
+  const read_at = '2026-11-09T10:00:00.000Z';
+  globalThis.fetch = answer({ state: 'signed_in', go: true, read_at, limits: [{ window: '5h', used_percent: 8, limited: false, resets_at: null }, { window: 'week', used_percent: 30, limited: false, resets_at: null }, { window: 'month', used_percent: 41, limited: false, resets_at: null }] });
+  const el = mount(model());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(asked.filter((url) => url.endsWith('/opencode/usage'))).toHaveLength(1);
+  expect(rows(group(el, 'opencode')).at(-1)).toEqual({ k: 'Usage', v: 'OpenCode Go', sw: null, sub: '5h 8% · week 30% · month 41%' });
+  // Only OpenCode's group has it.
+  expect(el.querySelectorAll('[data-opencode-usage]')).toHaveLength(1);
+  act(() => root!.unmount());
+  host!.remove();
+
+  globalThis.fetch = answer({ state: 'signed_out' });
+  const out = mount(model());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(out.querySelector('[data-opencode-usage]')).toBeNull();
+});
+
 test.skipIf(!hasDom)('Pi and Oh My Pi share one switch: both rows say so when both are shown, neither when Pi is alone; a pinned OMP says why it is off', () => {
   const words = 'Oh My Pi and Pi share this switch.';
   const pinned = "Plannotator's extension is pinned to 0.28.60 in Oh My Pi, a version with its Inbox tool off there by default. omp plugin install @plannotator/pi-extension moves it to the newest.";
