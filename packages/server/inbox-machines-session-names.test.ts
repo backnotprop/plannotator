@@ -147,13 +147,19 @@ describe("session names on linked machines, two real Inboxes", () => {
     }
   }, 60_000);
 
+  const start = (m: Machine) => {
+    const started = cli(m, "--background");
+    if (started.code !== 0) throw new Error(`inbox --background failed: ${started.err}`);
+  };
+  const units = (m: Machine) => (rulesOn(m) ?? "").split("\n").filter((line) => line !== "");
+  const sorted = (m: Machine) => JSON.stringify([...units(m)].sort());
+  const handEdit = (m: Machine, rules: string) => {
+    const config = JSON.parse(readFileSync(configOf(m), "utf8")) as Json;
+    config.prompts.inbox.rules = rules;
+    writeFileSync(configOf(m), JSON.stringify(config));
+  };
+
   test("the person's rules are one list on both: kept through time apart, a removal spreads, two orders settle on one", async () => {
-    const start = (m: Machine) => {
-      const started = cli(m, "--background");
-      if (started.code !== 0) throw new Error(`inbox --background failed: ${started.err}`);
-    };
-    const units = (m: Machine) => (rulesOn(m) ?? "").split("\n").filter((line) => line !== "");
-    const sorted = (m: Machine) => JSON.stringify([...units(m)].sort());
     // Typed in A's Settings, which writes no record: B reads it at once, into its own config.json.
     expect((await typeRules(A, "Be brief.")).status).toBe(200);
     await waitFor("B has the rule typed on A", () => rulesOn(B) === "Be brief.", 30_000);
@@ -184,11 +190,6 @@ describe("session names on linked machines, two real Inboxes", () => {
     // Both away, config.json edited by hand on each: the same rules in two orders. Back up, both settle on one order.
     await stopInbox(A.w);
     await stopInbox(B.w);
-    const handEdit = (m: Machine, rules: string) => {
-      const config = JSON.parse(readFileSync(configOf(m), "utf8")) as Json;
-      config.prompts.inbox.rules = rules;
-      writeFileSync(configOf(m), JSON.stringify(config));
-    };
     const three = without.split("\n");
     handEdit(A, three.join("\n"));
     handEdit(B, [...three].reverse().join("\n"));
@@ -196,4 +197,26 @@ describe("session names on linked machines, two real Inboxes", () => {
     start(B);
     await waitFor("one order on both", () => rulesOn(A) === rulesOn(B) && sorted(A) === JSON.stringify([...three].sort()), 90_000);
   }, 300_000);
+
+  test("a rule taken out on A right after A took it from B (B not yet told A's list) does not come back", async () => {
+    // A away: an agent on B saves a rule, and A's own config.json gains one by hand (so A's merge is not B's list).
+    await stopInbox(A.w);
+    const client = new Client({ name: "inbox-machines-rules-back", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${base(B)}/mcp`)));
+    try {
+      await client.callTool({ name: "add_rule", arguments: { rule: "Rebase nothing.", agent_session: "ses-b-rules", agent_host: "claude-code" } });
+    } finally {
+      await client.close().catch(() => {});
+    }
+    handEdit(A, `${rulesOn(A)}\nOnly typed on A.`);
+    // A back: it reads B first; the person takes B's rule out at once.
+    start(A);
+    await waitFor("A has B's rule", () => units(A).includes("Rebase nothing."), 60_000);
+    expect((await typeRules(A, units(A).filter((unit) => unit !== "Rebase nothing.").join("\n"))).status).toBe(200);
+    await waitFor("both without it, one list", () => !units(A).includes("Rebase nothing.") && rulesOn(A) === rulesOn(B) && units(B).includes("Only typed on A."), 60_000);
+    // A few more reads each way bring nothing back.
+    await Bun.sleep(4_000);
+    expect(units(A)).not.toContain("Rebase nothing.");
+    expect(units(B)).not.toContain("Rebase nothing.");
+  }, 180_000);
 });

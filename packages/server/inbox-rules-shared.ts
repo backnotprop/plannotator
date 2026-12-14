@@ -1,9 +1,10 @@
 /**
  * The person's "Rules for your agents" (config.json `prompts.inbox.rules` and each agent kind's own
  * `prompts.inbox.runtimes.<host>.rules`), one list on every linked machine. Each Inbox keeps its copy and sends it in
- * its list (`rules`, to a machine only); on reading a linked machine's, it merges three ways against the list the two
- * last agreed on (`inboxRulesBases`, one per linked machine): every rule either side added since stays, every rule
- * either side took out goes, so nothing the person or an agent wrote on one machine is lost to a save on the other.
+ * its list (`rules`, to a machine only, with the base it holds with that machine); on reading a linked machine's, it
+ * merges three ways against what the two last agreed on (`inboxRulesBases`, one per linked machine, by the other
+ * Inbox's own id, so a re-link finds it; either side's base counts): every rule either side added since stays, every
+ * rule either side took out goes, so nothing the person or an agent wrote on one machine is lost to a save on the other.
  * Both machines arrive at the same list in the same order; a third merges with each the same way.
  *
  * A rule is the unit the list stores: a line at the margin with the indented lines under it, kept as written.
@@ -31,6 +32,11 @@ export interface RuleSlots {
 export interface SharedRules {
   rules: RuleSlots;
   stamp?: number;
+  /**
+   * The rules the sender last agreed on with the machine reading this list: the reader merges against both sides'
+   * agreement, so a rule taken out on one side since never comes back from the other. Absent: none yet, or an earlier build.
+   */
+  base?: RuleSlots;
 }
 
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
@@ -51,21 +57,43 @@ export function readSharedRules(value: unknown): SharedRules | null {
   const rules = record(record(value)?.rules);
   if (!rules || (rules.shared != null && typeof rules.shared !== "string")) return null;
   const stamp = record(value)?.stamp;
-  return { rules: slotsOf(rules.shared, record(rules.runtimes), (slot) => slot), ...(Number.isSafeInteger(stamp) ? { stamp: stamp as number } : {}) };
+  const base = record(record(value)?.base);
+  return {
+    rules: slotsOf(rules.shared, record(rules.runtimes), (slot) => slot),
+    ...(Number.isSafeInteger(stamp) ? { stamp: stamp as number } : {}),
+    ...(base && (base.shared == null || typeof base.shared === "string") ? { base: slotsOf(base.shared, record(base.runtimes), (slot) => slot) } : {}),
+  };
 }
 
 /** The rules in a slot's text: a line at the margin and the indented (or blank) lines under it, as written. */
 export function ruleUnits(value: string | null): string[] {
-  const out: string[] = [];
-  for (const line of (value ?? "").split("\n")) {
-    const raw = line.replace(/\s+$/, "");
-    if (out.length > 0 && (raw === "" || /^\s/.test(raw))) out[out.length - 1] += `\n${raw}`;
-    else if (raw !== "") out.push(raw);
-  }
-  return out.map((unit) => unit.replace(/\n+$/, ""));
+  return spaced(value).map(({ unit }) => unit);
 }
 
-const joined = (units: readonly string[]) => (units.length > 0 ? units.join("\n") : null);
+/** Each rule and the blank lines that stood above it (`gap`): a merge keeps the person's spacing. */
+function spaced(value: string | null): { unit: string; gap: number }[] {
+  const out: { unit: string; gap: number }[] = [];
+  let blank = 0;
+  for (const line of (value ?? "").split("\n")) {
+    const raw = line.replace(/\s+$/, "");
+    if (raw === "") blank++;
+    else if (out.length > 0 && /^\s/.test(raw)) {
+      out[out.length - 1]!.unit += `${"\n".repeat(blank)}\n${raw}`;
+      blank = 0;
+    } else {
+      out.push({ unit: raw, gap: out.length > 0 ? blank : 0 });
+      blank = 0;
+    }
+  }
+  return out;
+}
+
+/** The rules as one text, each with the blank lines above it in the first of `sources` that holds it. */
+const joined = (units: readonly string[], ...sources: (string | null)[]) => {
+  const gaps = new Map<string, number>();
+  for (const source of sources.reverse()) for (const { unit, gap } of spaced(source)) gaps.set(unit, gap);
+  return units.length > 0 ? units.map((unit, i) => (i > 0 ? "\n".repeat(gaps.get(unit) ?? 0) : "") + unit).join("\n") : null;
+};
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((unit) => b.includes(unit));
 
 /**
@@ -74,29 +102,44 @@ const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.l
  */
 export function mergeRuleUnits(base: string | null, mine: string | null, theirs: string | null): string | null {
   const [b, m, t] = [ruleUnits(base), ruleUnits(mine), ruleUnits(theirs)];
-  if (sameSet(m, t)) return joined(m.join("\n") >= t.join("\n") ? [...new Set(m)] : [...new Set(t)]);
+  if (sameSet(m, t)) return m.join("\n") >= t.join("\n") ? joined([...new Set(m)], mine) : joined([...new Set(t)], theirs);
   const out = t.filter((unit) => !(b.includes(unit) && !m.includes(unit)));
   for (const unit of m) if (!b.includes(unit)) out.push(unit);
-  return joined([...new Set(out)]);
+  return joined([...new Set(out)], theirs, mine);
 }
+
+/** The rules of `theirs` that are also in one of `also`: what the two agree on, or one side took out and the other has yet to hear. */
+const agreedOf = (theirs: string | null, ...also: (string | null)[]) => {
+  const known = new Set(also.flatMap(ruleUnits));
+  return joined(ruleUnits(theirs).filter((unit) => known.has(unit)), theirs);
+};
+
+/** Every rule either base holds. */
+const either = (a: string | null, b: string | null) => joined([...new Set([...ruleUnits(a), ...ruleUnits(b)])], a, b);
 
 const emptySlots = (): RuleSlots => slotsOf(null, null, () => null);
 const same = (a: RuleSlots, b: RuleSlots) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * What this Inbox keeps after reading a linked machine's rules, and the new base with that machine (each slot whose
- * merge equals theirs: the two agree on it now). An agent kind's slot merges only where both have one.
+ * What this Inbox keeps after reading a linked machine's rules, and the new base with that machine. The merge's base
+ * is what either side last agreed on with the other (`theirBase`, the one their list carried), so a rule one side
+ * took out cannot come back from the other. The new base: their rules this one holds too, and those this one took out
+ * that they still hold (so the removal still reaches them). An agent kind's slot merges where both have one, or where
+ * the two had agreed on one and one side emptied it since; never made on a machine that had none.
  */
-export function settleSharedRules(mine: RuleSlots, theirs: RuleSlots, base: RuleSlots | null): { rules: RuleSlots; base: RuleSlots } {
+export function settleSharedRules(mine: RuleSlots, theirs: RuleSlots, base: RuleSlots | null, theirBase: RuleSlots | null = null): { rules: RuleSlots; base: RuleSlots } {
   const from = base ?? emptySlots();
-  const shared = mergeRuleUnits(from.shared, mine.shared, theirs.shared);
+  const also = theirBase ?? emptySlots();
+  const sharedFrom = either(from.shared, also.shared);
+  const shared = mergeRuleUnits(sharedFrom, mine.shared, theirs.shared);
   const rules: RuleSlots = { shared, runtimes: { ...mine.runtimes } };
-  const agreed: RuleSlots = { shared: shared === theirs.shared ? shared : from.shared, runtimes: { ...from.runtimes } };
+  const agreed: RuleSlots = { shared: agreedOf(theirs.shared, shared, sharedFrom), runtimes: { ...from.runtimes } };
   for (const host of INBOX_PROMPT_HOSTS) {
-    if (mine.runtimes[host] === null || theirs.runtimes[host] === null) continue;
-    const merged = mergeRuleUnits(from.runtimes[host], mine.runtimes[host], theirs.runtimes[host]);
+    const hostFrom = either(from.runtimes[host], also.runtimes[host]);
+    if ((mine.runtimes[host] === null || theirs.runtimes[host] === null) && hostFrom === null) continue;
+    const merged = mergeRuleUnits(hostFrom, mine.runtimes[host], theirs.runtimes[host]);
     rules.runtimes[host] = merged;
-    if (merged === theirs.runtimes[host]) agreed.runtimes[host] = merged;
+    agreed.runtimes[host] = agreedOf(theirs.runtimes[host], merged, hostFrom);
   }
   return { rules, base: agreed };
 }
@@ -129,7 +172,12 @@ export function createRulesShared(host: RulesSharedHost) {
     const held = host.loadConfig().inboxRulesStamp;
     return Number.isSafeInteger(held) ? (held as number) : 0;
   };
-  const state = (): SharedRules => ({ rules: rulesOfConfig(host.loadConfig()), stamp: stampNow() });
+  /** This Inbox's list; for a linked machine (`peer`, its link id), with what the two last agreed on. */
+  const state = (peer: string | null = null): SharedRules => {
+    const agreed = peer ? bases()[peer] : undefined;
+    const { stamp: _stamp, ...base } = agreed ?? ({} as Base);
+    return { rules: rulesOfConfig(host.loadConfig()), stamp: stampNow(), ...(agreed ? { base: base as RuleSlots } : {}) };
+  };
   /** The rules changed here: the stamp moves past every earlier one (and the clock, so a config restored from before still moves on). */
   const stamped = () => host.saveConfig({ inboxRulesStamp: Math.max(stampNow() + 1, (host.now ?? Date.now)()) });
   const listeners = new Set<() => void>();
@@ -164,7 +212,7 @@ export function createRulesShared(host: RulesSharedHost) {
       // Read late, older than a list of that machine already merged: nothing in it is news.
       if (far.stamp !== undefined && held?.stamp !== undefined && far.stamp < held.stamp) return false;
       const { stamp: _seen, ...base } = held ?? ({} as Base);
-      const next = settleSharedRules(mine, far.rules, held ? base : null);
+      const next = settleSharedRules(mine, far.rules, held ? base : null, far.base ?? null);
       const nextBase: Base = { ...next.base, ...(far.stamp !== undefined ? { stamp: far.stamp } : {}) };
       if (!held || !same(held, nextBase)) host.saveConfig({ inboxRulesBases: { ...all, [peer]: nextBase } });
       if (same(next.rules, mine)) return false;

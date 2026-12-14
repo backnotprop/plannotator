@@ -22,7 +22,8 @@ function machine(rules: string | null = null, own: Record<string, string> = {}) 
     },
     refreshNotes: async () => {},
   });
-  const list = (): SharedRules => JSON.parse(JSON.stringify(shared.state()));
+  /** Its list as the machine `reader` reads it (with what the two last agreed on). */
+  const list = (reader: string | null = null): SharedRules => JSON.parse(JSON.stringify(shared.state(reader)));
   return { config, shared, list, rules: () => rulesOfConfig(config).shared, type: (text: string | null) => shared.save({ inbox: { rules: text } }) };
 }
 
@@ -30,7 +31,7 @@ function machine(rules: string | null = null, own: Record<string, string> = {}) 
 function settle(machines: Record<string, ReturnType<typeof machine>>) {
   for (let round = 0; round < 6; round++) {
     let moved = false;
-    for (const [id, m] of Object.entries(machines)) for (const [other, o] of Object.entries(machines)) if (other !== id && m.shared.adopt(other, o.list())) moved = true;
+    for (const [id, m] of Object.entries(machines)) for (const [other, o] of Object.entries(machines)) if (other !== id && m.shared.adopt(other, o.list(id))) moved = true;
     if (!moved) return round;
   }
   throw new Error("never settled");
@@ -109,12 +110,38 @@ describe("three-way merge", () => {
     expect(c.rules()).toBe(a.rules());
   });
 
-  test("an agent kind's own slot merges only where both have one; multi-line rules keep their lines", () => {
+  test("an agent kind's own slot merges only where both have one; multi-line rules and blank lines are kept", () => {
     const a = machine("Be brief.", { pi: "Pi only." });
-    const b = machine("Deploys:\n  - staging yourself\n  - production: ask");
+    const b = machine("Deploys:\n  - staging yourself\n\n  - production: ask\n\nAsk before deleting.");
     settle({ a, b });
     expect(rulesOfConfig(b.config).runtimes.pi).toBeNull();
     expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.");
-    expect(ruleUnits(a.rules())).toContain("Deploys:\n  - staging yourself\n  - production: ask");
+    expect(a.rules()).toContain("Deploys:\n  - staging yourself\n\n  - production: ask\n\nAsk before deleting.");
+    expect(b.rules()).toBe(a.rules());
+  });
+
+  test("first link: a rule taken out on one machine before the other read it back does not return", () => {
+    const a = machine("Mine.");
+    const b = machine("Theirs.");
+    // A reads B (both rules on A); B is away before it reads A.
+    a.shared.adopt("b", b.list("a"));
+    expect(ruleUnits(a.rules()).sort()).toEqual(["Mine.", "Theirs."]);
+    // The person takes "Theirs." out on A; B comes back with the same list.
+    a.type("Mine.");
+    a.shared.adopt("b", b.list("a"));
+    expect(a.rules()).toBe("Mine.");
+    settle({ a, b });
+    expect(a.rules()).toBe("Mine.");
+    expect(b.rules()).toBe("Mine.");
+  });
+
+  test("emptying an agent kind's own slot both machines had empties it on the other", () => {
+    const a = machine("Be brief.", { pi: "Pi only." });
+    const b = machine("Be brief.", { pi: "Pi only." });
+    settle({ a, b });
+    a.shared.save({ inbox: { runtimes: { pi: { rules: null } } } });
+    settle({ a, b });
+    expect(rulesOfConfig(b.config).runtimes.pi).toBeNull();
+    expect(rulesOfConfig(a.config).runtimes.pi).toBeNull();
   });
 });
