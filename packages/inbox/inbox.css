@@ -6993,7 +6993,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    its dimmest point stays readable (at least 4.5:1). None with reduced motion; a hidden tab paints nothing. */
 @media (prefers-reduced-motion: no-preference) {
   .ib-st-name[data-steps-live] {
-    background: linear-gradient(90deg, var(--foreground) 40%, color-mix(in oklch, var(--foreground) 45%, var(--muted-foreground)) 50%, var(--foreground) 60%) 100% 0 / 250% 100% no-repeat;
+    background: linear-gradient(90deg, var(--foreground) 42%, var(--muted-foreground) 50%, var(--foreground) 58%) 100% 0 / 250% 100% no-repeat;
     -webkit-background-clip: text;
     background-clip: text;
     -webkit-text-fill-color: transparent;
