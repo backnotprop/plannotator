@@ -131,6 +131,17 @@ describe("which question goes where", () => {
     expect(doc.counts.answered_in_words).toBe(summary.settled_in_words);
   });
 
+  test("a pick stored before pickers had an id still counts as the person's decision", () => {
+    const w = world();
+    const m = w.send(w.block("Answered on an older Inbox?"));
+    w.pick(m.id, 0, { selected: ["A"] });
+    w.sendPicks(m.id, [0]);
+    const input = w.store.decisionDataInput();
+    const q = input.questions.find((x) => x.message_id === m.id)!;
+    const old = { ...q, picked_by: { kind: "person", name: "Alice" } } as unknown as typeof q;
+    expect(decisionRowOf(old, input.byId, input.headOf, input.closedByArchive)?.fate).toBe("answered");
+  });
+
   test("Mark read and the archive: set aside shows no answer (the Inbox's own skip), an archived pick shows as not sent", () => {
     const w = world();
     const read = w.send([w.block("Closed by Mark read?"), w.block("Answered before?")].join("\n\n"));
