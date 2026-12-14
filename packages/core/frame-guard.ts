@@ -23,7 +23,7 @@
  *
  * A dependency-free string, like BRIDGE_SCRIPT and the sandbox shim: no backslashes, backticks or closing script tag.
  */
-import { ARTIFACT_ACTION_LABEL_MAX, ARTIFACT_ACTION_MESSAGE, ARTIFACT_ACTION_NAME_MAX } from "./artifact-action";
+import { ARTIFACT_ACTION_MESSAGE } from "./artifact-action";
 
 /** The frame's one offer per load: `{ type, key }`, with the port the guard keeps the other end of. */
 export const LINK_OFFER_MESSAGE = "plannotator-bridge-link-offer";
@@ -186,7 +186,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
       if (tagOf(el) === 'INPUT') raw = attr(el, 'value') || '';
       else { try { raw = textOf(el); } catch (ex) { raw = ''; } }
       if (!raw) raw = attr(el, 'aria-label') || attr(el, 'title') || '';
-      return slice(squash(String(raw)), 0, ${ARTIFACT_ACTION_LABEL_MAX});
+      return squash(String(raw));
     };
     var controlOf = function(e) {
       var t = targetOf(e);
@@ -203,7 +203,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions) {
     var send = function(action, value, control, kind) {
       if (typeof action !== 'string') return false;
       action = trim(action);
-      if (action === '' || action.length > ${ARTIFACT_ACTION_NAME_MAX}) return false;
+      if (action === '') return false;
       var json;
       if (value !== undefined) { try { json = parse(stringify(value)); } catch (ex) { return false; } }
       var e = spend();

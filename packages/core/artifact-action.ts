@@ -40,17 +40,13 @@ export function readArtifactAction(data: unknown): ArtifactAction | null {
   const m = data as Record<string, unknown>;
   if (m.v !== 1 || typeof m.id !== "string" || !ARTIFACT_ACTION_ID.test(m.id)) return null;
   const action = typeof m.action === "string" ? m.action.trim() : "";
-  if (action.length < 1 || action.length > ARTIFACT_ACTION_NAME_MAX) return null;
-  if (typeof m.label !== "string" || m.label.length > ARTIFACT_ACTION_LABEL_MAX) return null;
+  // No length limits (the owner has not chosen any; hosted Spaces' are action 1-100, label 200).
+  if (action === "") return null;
+  if (typeof m.label !== "string") return null;
   if (typeof m.gesture !== "string" || !GESTURES.has(m.gesture)) return null;
   if (m.value !== undefined && !isJson(m.value)) return null;
   return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture };
 }
-
-/** The same shape hosted Spaces validates (contract 0.3.0), so one page works in both: a name of 1-100 characters, trimmed. */
-export const ARTIFACT_ACTION_NAME_MAX = 100;
-/** The guard cuts a control's text here; an empty label reads as the action's name. */
-export const ARTIFACT_ACTION_LABEL_MAX = 200;
 
 /** The same action id with the same envelope (a retry), as hosts compare them: key order never matters. */
 export function sameArtifactAction(a: ArtifactAction, b: ArtifactAction): boolean {
@@ -85,14 +81,19 @@ export function artifactActionsAgentText(messageId: string, actions: readonly Ar
 export function artifactActionsShownBody(actions: readonly ArtifactAction[]): string {
   const lines = actions.map((a) => {
     const value = artifactValueText(a.value);
-    return `- ${escapeMarkdown(a.label || a.action)}${value ? ` · ${escapeMarkdown(value)}` : ""}`;
+    return `- ${escapeMarkdown(fold(a.label || a.action, 80))}${value ? ` · ${escapeMarkdown(fold(value, 160))}` : ""}`;
   });
-  return ["Sent from the page", "", ...lines].join("\n");
+  return ["Sent from the page", ...lines].join("\n");
 }
 
 /** The row's line in the list: "Sent from the page: Retry, Ship to channel". */
 export function artifactActionsPreview(actions: readonly ArtifactAction[]): string {
   return `Sent from the page: ${actions.map((a) => a.label || a.action).join(", ")}`;
+}
+
+/** Long page-made text cut for the person's row at a glance (display only: the agent's words keep it whole). */
+function fold(text: string, at: number): string {
+  return text.length <= at ? text : `${text.slice(0, at - 1).trimEnd()}…`;
 }
 
 /** Page-made text drawn as markdown stays text: no links, pictures, HTML or emphasis of the page's making. */
@@ -112,9 +113,15 @@ export function artifactValueText(value: ArtifactJson | undefined): string {
     if (flat) {
       return Object.entries(value)
         .filter(([, v]) => v !== "" && v !== null && !(Array.isArray(v) && v.length === 0))
-        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+        .map(([k, v]) => `${k}: ${Array.isArray(v) ? foldList(v.map(String)) : String(v)}`)
         .join(", ");
     }
   }
+  if (Array.isArray(value) && value.every((x) => typeof x !== "object" || x === null)) return foldList(value.map(String));
   return JSON.stringify(value);
+}
+
+/** A long list read at a glance ("a.png, b.png, c.png and 37 more"); the agent's words keep every item. */
+function foldList(items: readonly string[]): string {
+  return items.length <= 4 ? items.join(", ") : `${items.slice(0, 3).join(", ")} and ${items.length - 3} more`;
 }

@@ -4,13 +4,14 @@
  * in the person's row; a retry with its keys in another order read as a different action.
  */
 import { describe, expect, test } from "bun:test";
-import { artifactActionsShownBody, readArtifactAction, sameArtifactAction } from "./artifact-action";
+import { artifactActionsAgentText, artifactActionsShownBody, readArtifactAction, sameArtifactAction } from "./artifact-action";
 
 const ID = `act_${"a1".repeat(16)}`;
 const base = { v: 1, id: ID, action: "ship", label: "Ship", gesture: "submit" };
 
 describe("readArtifactAction", () => {
-  test("takes the envelope Spaces takes, the name trimmed", () => {
+  test("takes the envelope Spaces takes, the name trimmed, and no length is refused", () => {
+    expect(readArtifactAction({ ...base, action: "a".repeat(500), label: "x".repeat(5000) })).not.toBeNull();
     expect(readArtifactAction({ ...base, action: "  ship ", value: { channel: "beta", tags: ["a"] }, type: "plannotator-bridge-action" })).toEqual({ ...base, value: { channel: "beta", tags: ["a"] } } as never);
     expect(readArtifactAction({ ...base, label: "" })?.label).toBe("");
   });
@@ -22,8 +23,6 @@ describe("readArtifactAction", () => {
       { ...base, id: "act_xyz" },
       { ...base, id: ID.toUpperCase() },
       { ...base, action: "  " },
-      { ...base, action: "a".repeat(101) },
-      { ...base, label: "x".repeat(201) },
       { ...base, gesture: "timer" },
       { ...base, value: Number.NaN },
       { ...base, value: { when: new Date() } },
@@ -37,6 +36,13 @@ describe("readArtifactAction", () => {
     expect(sameArtifactAction(a, readArtifactAction({ ...base, value: { b: [1, { c: 2 }], a: 1 } })!)).toBe(true);
     expect(sameArtifactAction(a, readArtifactAction({ ...base, value: { a: 2, b: [1, { c: 2 }] } })!)).toBe(false);
   });
+});
+
+test("a selection of many is folded in the person's row and whole in the agent's words", () => {
+  const picked = Array.from({ length: 40 }, (_, i) => `photo-${i + 1}.png`);
+  const action = readArtifactAction({ ...base, action: "keep", label: "Keep these", value: { picked } })!;
+  expect(artifactActionsShownBody([action])).toContain("picked: photo-1.png, photo-2.png, photo-3.png and 37 more");
+  expect(artifactActionsAgentText("msg_x", [action])).toContain(JSON.stringify({ picked }));
 });
 
 test("the person's row keeps page-made words as text", () => {
