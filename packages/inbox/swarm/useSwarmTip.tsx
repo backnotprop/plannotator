@@ -25,7 +25,7 @@ const icon = (body: ReactNode) => (
 export const SWARM_TIP_LINES = {
   together: { words: 'Agents work together', icon: icon(<path {...STROKE} d="M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />) },
   ghost: {
-    words: 'Ghost thread',
+    words: 'Agent coordination',
     icon: icon(
       <>
         <path {...STROKE} strokeWidth={1.6} d="M5 20.5V10.5a7 7 0 0 1 14 0v10l-2.33-2-2.34 2L12 18.5l-2.33 2-2.34-2L5 20.5Z" />

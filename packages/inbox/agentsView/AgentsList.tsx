@@ -227,9 +227,9 @@ export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThr
       )}
       {endedOpen && layout.ended.map((block) => group(block, true))}
       {layout.none.length > 0 && (
-        <div className="ib-group ib-agband" data-section-id="agents-none" role="group" aria-label="No agent">
+        <div className="ib-group ib-agband" data-section-id="agents-none" role="group" aria-label="Threads with no session">
           <GroupBand open={noneOpen} onToggle={() => folds.toggle(NONE_BAND, false)}>
-            No agent <span className="ib-n">{formatCount(layout.none.length)}</span>
+            Threads with no session <span className="ib-n">{formatCount(layout.none.length)}</span>
           </GroupBand>
           {noneOpen && layout.none.map((r) => renderRow(r.row, r.drawn))}
         </div>

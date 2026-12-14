@@ -7567,7 +7567,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const tags = listed ? store.allThreadTags().get(thread.thread_id) : undefined;
     const row = listed && tags ? { ...listed, tags } : listed;
     // `row` (additive): the thread's list row, also for an archived thread, which the window's list leaves out.
-    return { serverSession, cursor, thread: withRepo, row: row ? withSnooze(launch.rowDecorator()(row)) : row, ...(run === undefined ? {} : { run, attach_command: launch.attachOf(thread.thread_id) }) };
+    const attach_command = launch.attachOf(thread.thread_id);
+    return {
+      serverSession,
+      cursor,
+      thread: withRepo,
+      row: row ? withSnooze(launch.rowDecorator()(row)) : row,
+      ...(run === undefined ? (attach_command ? { attach_command } : {}) : { run, attach_command }),
+    };
   };
 
   const handle = async (req: Request, via: RequestVia): Promise<Response> => {

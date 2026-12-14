@@ -357,7 +357,7 @@ test.skipIf(!hasDom)('Agents is listed in the menu and the panel only while the 
   await act(async () => setInboxAgents([]));
   expect(agentsSection()).not.toBeNull();
   const row = panel()!.querySelector('[data-sbc-fixed="agents"]')!;
-  expect(row.textContent).toBe('Agents');
+  expect(row.textContent).toBe('Sessions');
   expect(row.closest('[data-sbc-zone]')).toBeNull();
   // It hides; it does not move.
   expect(row.querySelector('.ib-sbc-grip')).toBeNull();

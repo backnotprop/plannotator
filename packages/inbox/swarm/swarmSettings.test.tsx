@@ -79,7 +79,7 @@ test.skipIf(!hasDom)('Capabilities → Experimental has Swarm: its words, its sw
   const el = await renderSettings({ ...MODEL, experimental: experimental({ on: false, env: null }) }, 'capabilities', (next, feature) => turns.push([next, feature]));
   const row = el.querySelector<HTMLElement>('[data-settings-experimental] [data-settings-swarm]')!;
   expect(row.querySelector('.ib-l')!.textContent).toBe('Swarm');
-  expect(row.querySelector('.ib-desc')!.textContent).toBe('Several agents work one thread as a team, and talk to each other in its ghost thread.');
+  expect(row.querySelector('.ib-desc')!.textContent).toBe('Several agents work one thread as a team, and talk to each other in Agent coordination.');
   const sw = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
   expect(sw.getAttribute('aria-checked')).toBe('false');
   expect(sw.disabled).toBe(false);

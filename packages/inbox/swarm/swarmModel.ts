@@ -2,7 +2,7 @@
  * A swarm thread's members as the window draws them (the summary row, the status view, the ghost pane's "to"):
  * pure, from the thread read's `swarm` (packages/shared/inbox/swarm.ts `swarmWire`).
  */
-import type { InboxMessage, InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxAgentName, inboxHostName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { InboxSwarmMemberWire, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 
 type MemberState = Pick<InboxSwarmMemberWire, 'state' | 'open_asks'>;
@@ -43,6 +43,22 @@ export function swarmSummaryWords(swarm: Pick<InboxThreadSwarm, 'members' | 'on'
  */
 export function swarmMemberComputer(member: Pick<InboxSwarmMemberWire, 'machine_name'>, threadComputer: () => string | null): string | null {
   return member.machine_name !== undefined ? member.machine_name : threadComputer();
+}
+
+/**
+ * The name the status view says for a member: its `--as`, its own name or its host's. A member that joined with no
+ * host and no name was stored as "An agent" (the fallback), which says nothing about which session it is: it reads as
+ * the session the Inbox knows instead, its title, else its app's name, else "Unnamed session <id>".
+ */
+export function swarmMemberName(
+  member: Pick<InboxSwarmMemberWire, 'session' | 'host' | 'name'>,
+  known: readonly { session: string; host?: string | null; label?: string | null }[] = [],
+): string {
+  if (member.host || member.name !== inboxAgentName({ kind: 'agent', host: null, name: null })) return member.name;
+  const session = known.find((a) => a.session === member.session) ?? null;
+  if (session?.label) return session.label;
+  if (session?.host) return inboxHostName(session.host);
+  return `Unnamed session ${member.session.replace(/^ses_/, '').slice(0, 8)}`;
 }
 
 /** The members in the status view's order: each top-level member, then the sub-agents that work for it (`for`), indented. */

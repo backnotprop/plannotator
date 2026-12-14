@@ -153,7 +153,7 @@ test.skipIf(!hasDom)('the Ghost button: first in the bar after the title, with t
   adoptSwarmOn(true);
   await render(swarmThread(SWARM));
   const button = q<HTMLButtonElement>('[data-ghost-button]')!;
-  expect(button.getAttribute('aria-label')).toBe('Ghost thread · 3 new');
+  expect(button.getAttribute('aria-label')).toBe('Agent coordination · 3 new');
   expect(button.querySelector('[data-ghost-unread]')?.textContent).toBe('3');
   expect(button.getAttribute('aria-pressed')).toBe('false');
   const title = q('.ib-phead h2')!;
@@ -164,7 +164,7 @@ test.skipIf(!hasDom)('the Ghost button: first in the bar after the title, with t
   await press(button);
   expect(button.getAttribute('aria-pressed')).toBe('true');
   expect(button.querySelector('[data-ghost-unread]')).toBeNull();
-  expect(button.getAttribute('aria-label')).toBe('Ghost thread');
+  expect(button.getAttribute('aria-label')).toBe('Agent coordination');
   expect(q('[data-ghost-pane]')).not.toBeNull();
   expect(swarmPosts).toEqual([{ seen: true }]);
   // Pressed again, the pane closes.
@@ -176,7 +176,7 @@ test.skipIf(!hasDom)('no ghost thread is looked at again when nothing is new: op
   adoptSwarmOn(true);
   await render(swarmThread({ ...SWARM, ghost_unread: 0 }));
   const button = q<HTMLButtonElement>('[data-ghost-button]')!;
-  expect(button.getAttribute('aria-label')).toBe('Ghost thread');
+  expect(button.getAttribute('aria-label')).toBe('Agent coordination');
   expect(button.querySelector('[data-ghost-unread]')).toBeNull();
   await press(button);
   expect(swarmPosts).toEqual([]);
@@ -203,8 +203,8 @@ test.skipIf(!hasDom)('the ghost pane: each message from whom to whom, the box wr
   await render(swarmThread(SWARM));
   await press(q('[data-ghost-button]'));
   const pane = q('[data-ghost-pane]')!;
-  expect(pane.querySelector('.ib-ghost-t')?.textContent).toBe('Ghost thread');
-  expect(pane.querySelector('[data-ghost-count]')?.textContent).toBe('2');
+  expect(pane.querySelector('.ib-ghost-t')?.textContent).toBe('Agent coordination');
+  expect(pane.querySelector('[data-ghost-count]')?.textContent).toBe('2 messages');
   const lines = [...pane.querySelectorAll('[data-ghost-message] .ib-ghost-line')].map((l) => `${l.querySelector('.ib-ghost-from')?.textContent} ${l.querySelector('.ib-ghost-msgto')?.textContent}`);
   expect(lines).toEqual(['Claude Code to Codex', 'Codex to everyone']);
   expect(pane.querySelector('[data-ghost-message="msg_g1"] .ib-ghost-words')?.textContent).toBe('I take the refund routes.');
@@ -261,8 +261,8 @@ test.skipIf(!hasDom)('the ghost pane with nothing in it says so', async () => {
   await render(swarmThread({ ...SWARM, ghost_unread: 0 }));
   await press(q('[data-ghost-button]'));
   const empty = q('[data-ghost-empty]')!;
-  expect(empty.querySelector('.ib-ghost-empty-t')?.textContent).toBe('No ghost messages yet');
-  expect(empty.querySelector('.ib-ghost-empty-s')?.textContent).toBe('When the agents talk to each other, it shows up here.');
+  expect(empty.querySelector('.ib-ghost-empty-t')?.textContent).toBe('No messages yet');
+  expect(empty.querySelector('.ib-ghost-empty-s')?.textContent).toBe("Agents' messages to each other show up here. You can write to them too.");
   expect(empty.querySelector('[data-ghost-cut="full"]')).not.toBeNull();
   expect(q('[data-ghost-count]')).toBeNull();
   // The box is there all the same.
@@ -295,7 +295,7 @@ test.skipIf(!hasDom)('the summary row replaces "N sessions"; its status view sho
   expect(status.textContent).not.toMatch(/Tasks/);
   expect(status.querySelector('[data-swarm-add]')?.textContent).toBe('Add an agent');
   await settle();
-  expect(status.querySelector('[data-swarm-ghost]')?.textContent).toBe('Ghost thread2');
+  expect(status.querySelector('[data-swarm-ghost]')?.textContent).toBe('Agent coordination2');
 
   await press(status.querySelector('[data-swarm-turn]'));
   expect(swarmPosts).toEqual([{ on: false }]);
@@ -326,7 +326,7 @@ test.skipIf(!hasDom)('the status view\'s ghost count follows the stream: the thr
   const thread = swarmThread(SWARM);
   await render(thread);
   await press(q('[data-swarm-toggle]'));
-  expect(q('[data-swarm-ghost]')?.textContent).toBe('Ghost thread2');
+  expect(q('[data-swarm-ghost]')?.textContent).toBe('Agent coordination2');
   // A ghost message arrives: the stream's swarm event reads the thread again (a new read, the same swarm words).
   ghost = [...ghost, ghostMessage('msg_g3', { kind: 'person' }, 'From the phone.', [])];
   act(() => {
@@ -337,7 +337,7 @@ test.skipIf(!hasDom)('the status view\'s ghost count follows the stream: the thr
     );
   });
   await settle();
-  expect(q('[data-swarm-ghost]')?.textContent).toBe('Ghost thread3');
+  expect(q('[data-swarm-ghost]')?.textContent).toBe('Agent coordination3');
 });
 
 test.skipIf(!hasDom)('an Escape pressed in a dialog over the thread (New message) is the dialog\'s: the open status view leaves it alone', async () => {
@@ -362,7 +362,7 @@ test.skipIf(!hasDom)('an Escape pressed in a dialog over the thread (New message
   expect(q('[data-swarm-status]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('the status view\'s Ghost thread opens the ghost pane and closes the view', async () => {
+test.skipIf(!hasDom)('the status view\'s Agent coordination opens the ghost pane and closes the view', async () => {
   adoptSwarmOn(true);
   await render(swarmThread(SWARM));
   await press(q('[data-swarm-toggle]'));

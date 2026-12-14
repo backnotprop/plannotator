@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 export interface FakeOpenCodeLaunchState {
   version?: string;
+  /** `--version` exits 1 with no output, as a binary that hangs past the probe timeout does from its side. */
+  versionFails?: boolean;
   plugin?: { version: string; status?: "active" | "failed"; error?: string } | null;
   models?: { providerID: string; id: string; variants: string[] }[];
   /** The model OpenCode starts on (`GET /api/model/default`); absent, the first model. */
@@ -52,7 +54,7 @@ const log = (line) => fs.appendFileSync(path.join(dir, "calls.jsonl"), JSON.stri
 const state = () => JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
 const args = process.argv.slice(2);
 const s0 = state();
-if (args[0] === "--version") { process.stdout.write("opencode v" + (s0.version || "2.2.7") + "\n"); process.exit(0); }
+if (args[0] === "--version") { if (s0.versionFails) process.exit(1); process.stdout.write("opencode v" + (s0.version || "2.2.7") + "\n"); process.exit(0); }
 const models = () => (state().models || [
   { providerID: "opencode", id: "flint-40b-free", variants: ["low", "medium", "high", "xhigh", "max"] },
   { providerID: "opencode", id: "big-pickle", variants: [] },

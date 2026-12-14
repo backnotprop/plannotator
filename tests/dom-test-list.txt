@@ -200,6 +200,7 @@ packages/inbox/threadHeader.test.tsx
 packages/inbox/threadRename.test.tsx
 packages/inbox/snoozeBackLine.test.tsx
 packages/inbox/launchMenuTailnet.test.tsx
+packages/inbox/launchDeleteConfirm.test.tsx
 packages/inbox/remoteLaunchThread.test.tsx
 packages/inbox/composeLaunchPulls.test.tsx
 packages/inbox/composeStartName.test.tsx

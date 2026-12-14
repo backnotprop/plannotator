@@ -136,10 +136,10 @@ export function recipientRows(
   const fallbacks = names ?? fallbackNames(named);
   const givenNames = new Set(named.flatMap((p) => (p.given ? [p.given] : [])));
   const own = names ?? fallbackNames(named.filter((p) => !p.given), givenNames);
-  const rows = named.map((p): RecipientRow => {
+  const rows = named.map((p, i): RecipientRow => {
     const fallback = fallbacks.get(p.session)!.label;
     const name = p.given ? { label: p.given, short: p.given } : own.get(p.session)!;
-    return { session: p.session, host: p.host, label: name.label, short: name.short, fallback, state: stateOf(p.session) };
+    return { session: p.session, host: p.host, label: name.label, short: name.short, fallback, state: stateOf(p.session), ...(i === 0 ? { owner: true } : {}) };
   });
   return [...rows.filter((r) => r.state !== 'ended'), ...rows.filter((r) => r.state === 'ended')];
 }

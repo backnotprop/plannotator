@@ -26,7 +26,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'footNote' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string };
 
@@ -90,12 +90,21 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       {pane.props.sketchHeader}
     </>
   );
+  // A tag here names the agent for the coordinator to use; it never wakes that session itself.
+  const footNote = (
+    <>
+      <p className="ib-st" data-coordinator-note="">
+        Only the coordinator gets this message. @ names tell it which agent to use.
+      </p>
+      {pane.props.footNote}
+    </>
+  );
   return (
     <StatusOnTop.Provider value={onTop}>
       <CoordinatorRecap owner={coordinator.id}>
         <PaneScopeContext.Provider value={workerFocus || covered ? { ...scope, active: false } : scope}>
           {cloneElement(pane, {
-            notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
+            notice, footNote, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
             coordinatorChat: true, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
             landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
             onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,

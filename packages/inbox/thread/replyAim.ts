@@ -5,8 +5,8 @@
  * thread is open moves it. The moment the reply holds anything (a character, a file, a comment, a quote, an answer
  * picked or still saving, dictation under way, a saved draft) or the person picks (the list, the Reply arrow), it
  * holds, whatever arrives after: it never changes under words being written. Emptied again without a pick or a
- * draft's choice (the words deleted, a Send), it follows again; a pick, and a choice a draft brought back, hold until
- * a Send, the box closed with no draft (a Discard), or another thread (as a pick always did).
+ * draft's choice (the words deleted), it follows again; a pick, and a choice a draft brought back, hold in this
+ * thread across sends and box closes until the person picks again or another thread opens.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { inboxHolderOf, inboxRemovedFrom, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
@@ -32,6 +32,10 @@ export function followedSession(thread: InboxThread, rows: readonly RecipientRow
     if (session && thread.messages[index]!.author.kind === 'agent') sessions.push(session);
   }
   const takes = (session: string) => rows.some((r) => r.session === session && !r.start && r.alone !== false);
+  // An ended owner stays the default: the pill names the session this thread belongs to, not the last writer.
+  const owner = sessions[sessions.length - 1];
+  const ownerRow = owner ? rows.find((r) => r.session === owner) : undefined;
+  if (owner && ownerRow?.state === 'ended' && takes(owner) && !inboxRemovedFrom(thread.messages, owner)) return owner;
   // The newest writer was removed (approval "inbox-remove-agent-from-thread"): the reply passes to the latest live
   // agent still in the thread, else the latest (the server's `threadOwner` with `isLive`, the same rule).
   if (sessions[0] && inboxRemovedFrom(thread.messages, sessions[0])) {
@@ -66,9 +70,9 @@ export interface ReplyAim {
   restored: boolean;
   /** Who gets the reply while nothing is fixed: the followed session (the one last shown once the box holds something). */
   lead: string | null;
-  /** The person picked (the list, the Reply arrow): it holds until a Send, the box closed with no draft, or another thread. */
+  /** The person picked (the list, the Reply arrow): it holds in this thread until the person picks again or another thread opens. */
   pick: (ids: readonly string[]) => void;
-  /** A Send went: the next reply follows again. */
+  /** Clear the fixed choice: the next reply follows again. */
   forget: () => void;
   /** The list is open. */
   listOpen: boolean;
@@ -118,7 +122,8 @@ export function useReplyAim(input: {
     if (aim === null || (!input.boxOpenNow() && aim.ids.join('\u0000') !== savedKey)) setAim({ ids: savedKey.split('\u0000'), by: 'draft' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedKey, active]);
-  // A box that opens on a draft takes its choice; an empty one follows. A box closed with no draft forgets it.
+  // A box that opens on a draft takes its choice; an empty one follows. A pick persists in this thread across
+  // box closes and sends until the person picks again or another thread opens.
   useEffect(() => {
     if (!active) return;
     if (boxOpen) {
@@ -126,7 +131,6 @@ export function useReplyAim(input: {
       return;
     }
     setListOpen(false);
-    if (!input.hasDraft) setAim(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boxOpen, active]);
   useEffect(() => {

@@ -65,7 +65,7 @@ export function SwarmPlanCard({ threadId, plan, swarm, writer, onGhost }: { thre
           <div className="ib-sp-foot">
             <button type="button" className="ib-sp-ghost" onClick={onGhost} data-swarm-plan-ghost="">
               <GhostGlyph size={16} />
-              <span>Ghost thread</span>
+              <span>Agent coordination</span>
             </button>
           </div>
         )

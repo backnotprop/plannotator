@@ -499,6 +499,30 @@ describe("a second agent behind LaunchHost", () => {
     // A Send naming it is refused before anything is written.
     expect(() => launch.target({ launch: { agent: "gone-agent", project_id: project.id } })).toThrow(/to\.launch/);
   });
+
+  test("a thread the agent started itself: its newest adoptable session attaches by id, one no host adopts does not", async () => {
+    const adoptable = setup({
+      adapt: (host) => {
+        host.adopts = (session) => session.startsWith("ses-");
+      },
+    });
+    const root = adoptable.store.sendMessage({
+      project_id: adoptable.project.id,
+      author: { kind: "agent", host: FAKE, session: "ses-1", name: "Fake Agent" },
+      body: "Started by hand.",
+      idempotency_key: "external-root",
+    }).message;
+    expect(adoptable.launch.attachOf(root.id)).toBe("fake attach ses-1");
+
+    const plain = setup();
+    const plainRoot = plain.store.sendMessage({
+      project_id: plain.project.id,
+      author: { kind: "agent", host: FAKE, session: "ses-1", name: "Fake Agent" },
+      body: "Started by hand.",
+      idempotency_key: "external-root-plain",
+    }).message;
+    expect(plain.launch.attachOf(plainRoot.id)).toBeNull();
+  });
 });
 
 describe("a host whose plugin a project's own settings turn on (#3065)", () => {

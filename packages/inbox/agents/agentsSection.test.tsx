@@ -264,7 +264,7 @@ test.skipIf(!hasDom)("Agents takes Machines' place above Projects: each machine 
   expect(headers).toContain('agents');
   expect(headers).not.toContain('machines');
   expect(headers.indexOf('agents')).toBeLessThan(headers.indexOf('projects'));
-  expect(document.querySelector('[data-sidebar-section="agents"]')!.textContent).toBe('Agents');
+  expect(document.querySelector('[data-sidebar-section="agents"]')!.textContent).toBe('Sessions');
   const groups = [...surface()!.querySelectorAll<HTMLElement>('[data-agents-machine]')];
   // Mini has no agent: it shows nothing, no caption and no empty line.
   expect(groups.map((g) => g.querySelector('[data-machine] .ib-name')!.textContent)).toEqual(['Studio', 'MacBook']);
@@ -434,7 +434,7 @@ test.skipIf(!hasDom)('with no machine linked the agents are one flat list; an In
   expect(surface()!.querySelector('[data-machine]')).toBeNull();
   expect(surface()!.querySelectorAll('[data-sidebar-agent]')).toHaveLength(2);
   act(() => setInboxAgents([group([])]));
-  expect(surface()!.textContent).toContain('Agents show here while they run.');
+  expect(surface()!.textContent).toContain('Sessions show here while they run.');
 });
 
 test.skipIf(!hasDom)('Add machine and Add agent are the heading\'s buttons, each with its own route; an agent row filters the list, or messages a live agent with no thread', () => {
@@ -618,7 +618,7 @@ test.skipIf(!hasDom)("a machine's name shows only while agents show from more th
   draw([group([], SELF), group([], MAC), group([], MINI)]);
   expect(captions()).toEqual([]);
   expect(surface()!.querySelectorAll('.ib-agents-empty')).toHaveLength(1);
-  expect(surface()!.textContent).toContain('Agents show here while they run.');
+  expect(surface()!.textContent).toContain('Sessions show here while they run.');
 });
 
 const HERE: InboxComposeLaunch = {

@@ -8,7 +8,7 @@ import { SwarmBadgeLook } from './SwarmBadge';
 import { GhostGlyph } from './GhostGlyph';
 import { swarmApi } from './swarmApi';
 import { swarmEscapeIsOurs } from './escape';
-import { swarmMemberComputer, swarmMemberState, swarmMemberTree, swarmStateWords, swarmSummaryWords } from './swarmModel';
+import { swarmMemberComputer, swarmMemberName, swarmMemberState, swarmMemberTree, swarmStateWords, swarmSummaryWords } from './swarmModel';
 import { SwarmAddList } from './SwarmAddList';
 import { SwipeToRemove } from '../components/SwipeToRemove';
 import { removeSwarmAgent, type SwarmRemoveHost } from './swarmRemove';
@@ -24,7 +24,7 @@ const ROW_MARKS = 4;
  * in place: each member with where it runs (its project · its computer), its state as quiet words, its `doing` line and
  * when, a sub-agent indented under the member it works for, and Remove on a member (main's, on hover and focus; a
  * phone's row swipes left); its foot holds Add an agent (the agents the thread reaches: a pick hands that agent the
- * thread with the `/swarm` skill, and it shows as not joined yet), Ghost thread with its count, and Turn off. No task line in this piece; the plan is its own card in the thread
+ * thread with the `/swarm` skill, and it shows as not joined yet), Agent coordination with its count, and Turn off. No task line in this piece; the plan is its own card in the thread
  * (SwarmPlanCard.tsx), never in the status view.
  */
 export function SwarmSummary({
@@ -39,7 +39,7 @@ export function SwarmSummary({
   phone: boolean;
   /** Its toast (Remove's, with Undo) and the thread's read again after Add or Remove. */
   host: Omit<SwarmRemoveHost, 'threadId'>;
-  /** "Ghost thread": the ghost pane. */
+  /** "Agent coordination": the ghost pane. */
   onGhost: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -161,6 +161,7 @@ function SwarmStatus({ threadId, swarm, phone, host, onGhost }: { threadId: stri
       <ul className="ib-swarm-rows">
         {swarmMemberTree(swarm.members).map(({ member: m, depth }) => {
           const state = swarmStateWords(m);
+          const name = swarmMemberName(m, agents);
           const where = whereOf(m);
           const row = (
             <div className="ib-swarm-row" data-depth={depth} data-state={m.joined ? (swarmMemberState(m) ?? 'unknown') : 'not_joined'} data-swarm-member={m.session}>
@@ -168,7 +169,7 @@ function SwarmStatus({ threadId, swarm, phone, host, onGhost }: { threadId: stri
                 <HostMark host={m.host} agent={m.session} />
               </span>
               <span className="ib-swarm-nm">
-                <bdi>{m.name}</bdi>
+                <bdi>{name}</bdi>
                 {where && <span className="ib-swarm-wh">{where}</span>}
               </span>
               <span className="ib-swarm-se">
@@ -176,7 +177,7 @@ function SwarmStatus({ threadId, swarm, phone, host, onGhost }: { threadId: stri
                   {state}
                 </span>
                 {!phone && (
-                  <button type="button" className="ib-rpick-rm ib-swarm-rm" data-swarm-remove={m.session} aria-label={`Remove ${m.name} from this thread`} onClick={() => remove(m)}>
+                  <button type="button" className="ib-rpick-rm ib-swarm-rm" data-swarm-remove={m.session} aria-label={`Remove ${name} from this thread`} onClick={() => remove(m)}>
                     Remove
                   </button>
                 )}
@@ -217,7 +218,7 @@ function SwarmStatus({ threadId, swarm, phone, host, onGhost }: { threadId: stri
         </span>
         <button type="button" className="ib-swarm-fb" onClick={onGhost} data-swarm-ghost="">
           <GhostGlyph size={16} />
-          <span>Ghost thread</span>
+          <span>Agent coordination</span>
           {ghostCount !== null && ghostCount > 0 && <span className="ib-swarm-fn">{ghostCount}</span>}
           <Icon name="chevR" size={13} />
         </button>

@@ -300,20 +300,30 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   // Terminal is on the Inbox's computer: never from a phone or the tailnet, and only with a session or a refused folder.
   // Not for another machine's thread either (remote launch): its Terminal is on that machine; Copy attach command is the way in.
   const openTerminal = launched && !phone && remote !== true && !machine && !inboxLaunchInRex(launched) && (launched.session_ref || runLine?.untrusted) ? () => void launchAct(() => inboxApi.launchOpen(launched.id)) : null;
+  const copyAttach = attach
+    ? () => void copyTextToClipboard(attach).then((ok) => onToast?.(ok ? { icon: 'check', lead: 'Copied', detail: 'the attach command' } : { icon: 'warn', lead: 'Not copied' }))
+    : null;
+  const attachAgent = [...thread.messages].reverse().find((m) => m.author.kind === 'agent');
   const launchMenu: ThreadMoreLaunch | null =
     launched && runLine !== undefined && !launched.deleted_at
       ? {
           name: hostName(launched.agent),
-          copyAttach: attach
-            ? () => void copyTextToClipboard(attach).then((ok) => onToast?.(ok ? { icon: 'check', lead: 'Copied', detail: 'the attach command' } : { icon: 'warn', lead: 'Not copied' }))
-            : null,
+          copyAttach,
           // A resting agent (no line) still runs in the background: Stop is offered then too.
           stop: inboxLaunchStops(!!launched.session_ref, runLine?.state ?? null, inboxLaunchRexUnstoppable(launched), inboxLaunchInT3(launched) || inboxLaunchInOrca(launched), runLine?.turn_error === true) ? () => void launchAct(() => inboxApi.launchStop(launched.id, machine?.id ?? null)) : null,
           // On a phone too (owner ruling 2026-11-11: one person, the same app on every device).
           // None for a session it only resumed (`adopted_session`): the Inbox did not start it.
           remove: launched.adopted_session ? null : () => setConfirmDelete(true),
         }
-      : null;
+      : attach
+        ? {
+            // A thread started in the agent itself: Copy attach is the way in; Stop/Delete stay launch-only.
+            name: attachAgent?.author.kind === 'agent' ? (attachAgent.author.name ?? hostName(attachAgent.author.host ?? '') ?? 'Agent') : 'Agent',
+            copyAttach,
+            stop: null,
+            remove: null,
+          }
+        : null;
   // Archived (resolved). What an agent wrote after the archive line behaves as
   // an open thread's: its questions are live, Reply goes to it, its files take
   // comments; the thread stays archived. `resolved` is the thread with nothing
@@ -2892,8 +2902,8 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
     if (carriedWords) forgetQuote();
     setTaggedIds([]);
     setTagMode('ask');
-    // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
-    rcptAim.forget();
+    // The pill's choice persists in this thread after Send until the person picks again or opens another thread.
+    setRcptOpen(false);
     rcptAsked.current = false;
   };
 

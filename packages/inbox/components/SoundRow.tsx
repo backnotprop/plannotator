@@ -27,7 +27,7 @@ export function Switch({ on, labelledBy, label, disabled, busy, onClick }: { on:
  */
 export const SOUND_WHEN_CHOICES: readonly { id: InboxSoundWhen; label: string; desc: string }[] = [
   { id: 'asks', label: 'questions and new threads', desc: 'While no Inbox tab is in front' },
-  { id: 'messages', label: 'every agent message', desc: 'A reply, a new thread or a question, while no Inbox tab is in front' },
+  { id: 'messages', label: "every session's message", desc: 'A reply, a new thread or a question, while no Inbox tab is in front' },
 ];
 
 export function SoundRow({ sound }: { sound: InboxSound }) {

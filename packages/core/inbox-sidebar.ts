@@ -58,7 +58,7 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'reviews', label: 'Reviews', place: 'stack', stack: 'top', hideable: true, capability: 'code_review' },
   { id: 'starred', label: 'Starred', place: 'middle', hideable: true },
   // Agents above Tags (the owner, 2026-12-01). A layout never holds the middle's order, so this moves them for everyone.
-  { id: 'agents', label: 'Agents', place: 'middle', hideable: true },
+  { id: 'agents', label: 'Sessions', place: 'middle', hideable: true },
   { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
   { id: 'projects', label: 'Projects', place: 'middle', hideable: true },
   { id: 'copy-prompt', label: 'Connect agent', place: 'stack', stack: 'bottom', hideable: true },

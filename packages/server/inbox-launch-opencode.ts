@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, constants as fsConstants } from "node:fs";
 import { createServer } from "node:net";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { inboxLaunchTokenOk, OPENCODE_LIST_RUN_MS, openCodeSessionModel, parseOpenCodeAgents, parseOpenCodeDefaultModel, parseOpenCodeModels, type InboxLaunchChoices, type InboxLaunchChoicesUnread } from "@plannotator/core/inbox-launch-choice";
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -86,7 +86,7 @@ export function openCodeSpawnEnv(login: Readonly<LaunchEnv>, dataDir: string | n
 }
 
 function openCodeTerminalRun(bin: string, session: string, dataDir: string | null, auto = false): string {
-  return `PLANNOTATOR_INBOX_TOOL=1 ${OPENCODE_LAUNCH_SESSION_ENV}=${shellQuote(session)} ${dataDir ? `PLANNOTATOR_DATA_DIR=${shellQuote(dataDir)} ` : ""}${bin} --standalone${auto ? " --auto" : ""} --session ${shellQuote(session)}`;
+  return `PLANNOTATOR_INBOX_TOOL=1 ${OPENCODE_LAUNCH_SESSION_ENV}=${shellQuote(session)} ${dataDir ? `PLANNOTATOR_DATA_DIR=${shellQuote(dataDir)} ` : ""}${shellQuote(bin)} --standalone${auto ? " --auto" : ""} --session ${shellQuote(session)}`;
 }
 
 export function openCodeAttachCommand(bin: string, folder: string, session: string, dataDir: string | null = null): string {
@@ -384,7 +384,19 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const listMs = options.listMs ?? OPENCODE_LIST_RUN_MS;
   const dataDirArg = () => (resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir)) ? null : ctx.dataDir);
   const cacheHome = () => ctx.shell()?.XDG_CACHE_HOME ?? ctx.ownEnv().XDG_CACHE_HOME ?? join(ctx.homeDir, ".cache");
-  const binOf = (e: AgentEnvironment): string | null => e.which("opencode2") ?? (openCodeGeneration(e) === "2" ? e.which("opencode") : null);
+  // Terminal commands use this too: the resolved path, so a symlink in one folder to a wrapper in another
+  // cannot loop exec'ing itself (a wrapper that runs `dirname $0`-relative commands).
+  let binName = "opencode2";
+  const binOf = (e: AgentEnvironment): string | null => {
+    const found = e.which("opencode2") ?? (openCodeGeneration(e) === "2" ? e.which("opencode") : null);
+    if (!found) return null;
+    try {
+      binName = realpathSync(found);
+    } catch {
+      binName = found;
+    }
+    return binName;
+  };
 
   const procs = new Map<string, OpenCodeServer>();
   /** Every server this host runs, one still making its session (not in `procs` yet) included: `close` ends them all. */
@@ -635,7 +647,6 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     return { ok: true as const, session, server: s };
   };
 
-  let binName = "opencode2";
   let choiceKey: string | null = null;
   /**
    * The env of the last login read this host had (any login read the Inbox made, `loginRead`; a start's; a resume's; or
@@ -816,11 +827,15 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const path = binOf(e);
       if (!path) return { ok: false, missing: true, reason: "opencode2 is not on the Inbox's PATH", code: "missing" };
       if (!openCodePluginInstalled(e)) return { ok: false, missing: false, reason: "Plannotator's OpenCode plugin is not installed (opencode2 plugin add @plannotator/opencode)", code: "plugin_off" };
-      const version = parseOpenCodeVersion((await agentVersionRun(e, path, { timeoutMs: 10_000 })).stdout);
-      if (!version || !versionAtLeast(version, OPENCODE_LAUNCH_MIN_VERSION)) return { ok: false, missing: false, reason: `OpenCode ${version ?? "?"} is older than ${OPENCODE_LAUNCH_MIN_VERSION}`, code: "too_old" };
+      const ran = await agentVersionRun(e, path, { timeoutMs: 10_000 });
+      const version = parseOpenCodeVersion(ran.stdout);
+      // A probe that timed out, exited, or printed no version says nothing about the version: not "too_old".
+      if (ran.timedOut || ran.exitCode !== 0 || !version)
+        return { ok: false, missing: false, reason: `OpenCode's version check ${ran.timedOut ? "timed out" : `failed (exit ${ran.exitCode})`} with no version output`, code: "unknown" };
+      if (!versionAtLeast(version, OPENCODE_LAUNCH_MIN_VERSION)) return { ok: false, missing: false, reason: `OpenCode ${version} is older than ${OPENCODE_LAUNCH_MIN_VERSION}`, code: "too_old" };
       const plugin = installedOpenCodePlugin(cacheHome());
       if (plugin && !plugin.launches) return { ok: false, missing: false, reason: `Plannotator's OpenCode plugin ${plugin.version} can't start sessions from the Inbox; update it (${OPENCODE_PLUGIN_UPDATE})`, code: "too_old" };
-      binName = basename(path);
+      binName = path;
       choiceKey = `${path}@${version}`;
       return { ok: true, version };
     },
@@ -879,9 +894,9 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         await end(made.server, "close");
         session = made.session;
       }
-      // Its name as found now (an Inbox just restarted has not checked it yet: `opencode2`, or OpenCode 2 as `opencode`).
+      // Its path as found now (an Inbox just restarted has not checked it yet); binOf resolves symlinks.
       const found = binOf(await ctx.environment());
-      if (found) binName = basename(found);
+      if (found) binName = found;
       // Full permissions: OpenCode's own `--auto` allows what its rules do not deny, as the Inbox does for its background server.
       const command = `cd ${shellQuote(launch.folder)} && exec env ${openCodeTerminalRun(binName, session, dataDirArg(), launch.full_permissions === true)}`;
       ctx.startLog(launch.id, `rex: ${command}`);
@@ -960,7 +975,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     },
     terminal(launch: InboxLaunchRecord): string {
       const session = launch.session_ref;
-      if (!session) return `cd ${shellQuote(launch.folder)} && ${binName}`;
+      if (!session) return `cd ${shellQuote(launch.folder)} && ${shellQuote(binName)}`;
       const mark = spawning.get(session);
       if (mark && mark.cancel === null) mark.cancel = "handoff";
       const s = running(session);

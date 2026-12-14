@@ -351,7 +351,7 @@ test.skipIf(!hasDom)('an ended agent of the swarm: main\'s row, not a checkbox, 
   expect(piName.hasAttribute('aria-checked')).toBe(false);
   const piTick = document.querySelector('[data-recipient-tick="ses_pi"]') as HTMLButtonElement;
   expect(piTick.getAttribute('aria-label')).toBe('Also send to Pi');
-  expect(piTick.disabled).toBe(true);
+  expect(piTick.disabled).toBe(false);
   await tap(selectAll()!);
   expect(ticks()).toEqual([
     ['ses_claude', 'true'],

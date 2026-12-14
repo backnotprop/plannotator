@@ -169,7 +169,7 @@ test.skipIf(!hasDom)('a switch saves that one change and says it applies to the 
   expect(group(el, 'cursor').querySelector('.ib-cbox p')?.textContent).toBe("Copy this text into Customize → Rules in Cursor. Plannotator can't see, update or remove that copy.");
 });
 
-test.skipIf(!hasDom)('"Start agents from New message": always shown, saves config.json\'s switch, and the launch rows follow it', async () => {
+test.skipIf(!hasDom)('"Start sessions from New message": always shown, saves config.json\'s switch, and the launch rows follow it', async () => {
   const on: InboxLaunchSettings = { enabled: true, full_permissions: false, follows: null, scratch_dir: '/Users/me/.plannotator/scratch', scratch_dir_shown: '~/.plannotator/scratch' };
   const off: InboxLaunchSettings = { enabled: false, full_permissions: false };
   let state = on;
@@ -228,7 +228,7 @@ test.skipIf(!hasDom)('"Start new sessions with full permissions": one switch in 
   const el = mount(model(), off);
   await settle();
   const full = () => el.querySelector('[data-launch-full-row]')!;
-  // In the group of "Start agents from New message", never under Claude Code's own row.
+  // In the group of "Start sessions from New message", never under Claude Code's own row.
   expect(full().closest('[data-launch-enabled-group]')).not.toBeNull();
   expect(group(el, 'claude-code').querySelector('[data-launch-full-row]')).toBeNull();
   expect(rows(full().parentElement!).find((r) => r.k === 'Start new sessions with full permissions')).toMatchObject({ v: 'Asks first', sw: 'false' });

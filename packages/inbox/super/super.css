@@ -239,7 +239,10 @@ p.sp-tried { margin-top: -6px; }
 .sp-mi-mk { display: inline-grid; place-items: center; width: 16px; height: 20px; flex: none; }
 .sp-mi-mk > svg { width: 15px; height: 15px; }
 .sp-runs-at + .sp-runs-at .sp-pv { margin-left: 0; }
-.sp-runs-at { position: relative; display: inline-flex; }
+.sp-runs-at { display: inline-flex; }
+/* A model/folder picker hangs under the value cell, not under the chip it opens from: the chip is only as wide as
+   its text, and a picker sized by that is a sliver of columns. */
+.sp-rv:has(.sp-runs-at) { position: relative; }
 .sp-runs-at .ib-cp-picker:not([data-phone]) { top: calc(100% + 4px); left: 0; right: auto; }
 .sp-runs-at .ib-cp-picker.ib-cp-folders:not([data-phone]) { width: min(420px, calc(100vw - 48px)); }
 .sp-runs > .sp-note { flex-basis: 100%; }

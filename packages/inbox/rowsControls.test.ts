@@ -28,7 +28,7 @@ function everyStoredLook(): string[][] {
 describe('Settings → Rows control model', () => {
   test('every stored look reads into the controls and writes back the identical list', () => {
     const looks = everyStoredLook();
-    // 24 options; the rival rules leave 2,322,432 distinct looks (Agent icons is three ways: 774,144 × 1.5, and
+    // 24 options; the rival rules leave 2,322,432 distinct looks (Session icons is three ways: 774,144 × 1.5, and
     // Computer names on projects, with no rival, doubles that). A new option or rule changes this on purpose.
     expect(looks.length).toBe(2_322_432);
     let bad: { stored: string[]; back: string[] } | null = null;

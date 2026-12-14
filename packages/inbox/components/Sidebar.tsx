@@ -708,7 +708,7 @@ export function Sidebar(props: SidebarProps) {
               section="agents"
               id={agentsLabelId}
               controls={agentsBodyId}
-              label="Agents"
+              label="Sessions"
               iconNode={coordinators.on ? null : icon}
               open={!agentsClosed}
               count={waitingCount}
@@ -815,6 +815,7 @@ export function Sidebar(props: SidebarProps) {
             </section>
           </>,
         )}
+        {/* Agents above Tags (the owner, 2026-12-01): Starred, Agents, Tags, Projects, on a computer and a phone alike. */}
         {!coordinators.on && agents}
         {tagsShown && props.tags && sheetSection('tags',
           <TagsSection

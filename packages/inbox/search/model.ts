@@ -127,7 +127,7 @@ export const STATUS_OPTIONS: readonly { value: InboxSearchStatus | null; label: 
 
 export const FROM_OPTIONS: readonly { value: InboxSearchFrom | null; label: string }[] = [
   { value: null, label: 'Anyone' },
-  { value: 'agent', label: 'Agents' },
+  { value: 'agent', label: 'Sessions' },
   { value: 'me', label: 'Me' },
 ];
 
@@ -135,7 +135,7 @@ export const FROM_OPTIONS: readonly { value: InboxSearchFrom | null; label: stri
 export function chipText(kind: 'project' | 'status' | 'from', filters: SearchFilters, projectName: (id: string) => string): string {
   if (kind === 'project') return filters.project ? `Only in ${projectName(filters.project)}` : 'All projects';
   if (kind === 'status') return STATUS_OPTIONS.find((o) => o.value === filters.status)?.label ?? 'Any status';
-  return filters.from === 'me' ? 'From me' : filters.from === 'agent' ? 'From agents' : 'From anyone';
+  return filters.from === 'me' ? 'From me' : filters.from === 'agent' ? 'From sessions' : 'From anyone';
 }
 
 /**

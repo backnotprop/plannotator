@@ -69,8 +69,8 @@ test.skipIf(!hasDom)("a thread a coordinator started names the coordinator at it
     </>,
   );
   const line = (which: string) => host.querySelector(`[data-case="${which}"] [data-started-by] > span`)?.textContent ?? '';
-  expect(line('coordinator')).toBe('Release desk started Claude Code in ledger');
-  expect(line('person')).toBe('You started Claude Code in ledger');
+  expect(line('coordinator')).toBe('Release desk started a Claude Code session in ledger');
+  expect(line('person')).toBe('You started a Claude Code session in ledger');
 });
 
 test.skipIf(!hasDom)('a Codex thread started with full permissions says so at its top, as a Claude Code one does; one without says nothing', async () => {
@@ -87,7 +87,7 @@ test.skipIf(!hasDom)('a Codex thread started with full permissions says so at it
     </>,
   );
   expect(host.querySelector('[data-case="full"] [data-launch-full]')?.textContent).toBe('Full permissions');
-  expect(host.querySelector('[data-case="full"] [data-started-by] > span')?.textContent).toBe('You started Codex in ledger');
+  expect(host.querySelector('[data-case="full"] [data-started-by] > span')?.textContent).toBe('You started a Codex session in ledger');
   expect(host.querySelector('[data-case="asks"] [data-launch-full]')).toBeNull();
 });
 

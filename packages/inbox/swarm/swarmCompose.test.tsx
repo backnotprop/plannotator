@@ -144,7 +144,7 @@ test.skipIf(!hasDom)('the Swarm tip says only what is true today (no task list y
   const tip = document.querySelector('[data-swarm-tip]')!;
   expect([...tip.querySelectorAll<HTMLElement>('[data-swarm-tip-line]')].map((l) => [l.dataset.swarmTipLine, l.textContent])).toEqual([
     ['together', 'Agents work together'],
-    ['ghost', 'Ghost thread'],
+    ['ghost', 'Agent coordination'],
   ]);
   // Typing `/swarm` turns it on as the badge does: the tip goes.
   type(words(), 'Refunds are off by a cent. /swarm ');

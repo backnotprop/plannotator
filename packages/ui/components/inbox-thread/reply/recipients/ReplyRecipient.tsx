@@ -592,7 +592,8 @@ export function ReplyRecipient({
   function recipientRow(row: RecipientRow) {
         const on = chosenIds.includes(row.session);
         const { title, agent, added } = named.get(row.session)!;
-        const quiet = quietWord(row.state, w);
+        const baseQuiet = quietWord(row.state, w);
+        const quiet = row.owner ? (baseQuiet ? `Owner · ${baseQuiet}` : 'Owner') : baseQuiet;
         // Rename… (`rename`): the name's place holds the host's field; a press in it is the field's, not the list's, and
         // a paste in it is the field's, not the reply's (whose paste attaches the files it carries).
         const offers = renameOffers(rename, row);
