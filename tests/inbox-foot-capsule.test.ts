@@ -1,7 +1,8 @@
 /**
  * The thread foot as one system (the owner's pick "Uniform A"), read from the window's real sheet. What regresses if
  * this fails: reaching (the pointer or keyboard focus) or opening any control in the foot moves or resizes the row;
- * reaching one control fills its neighbours too, or leaves a seam against its pill; a hover pill sticks after a tap;
+ * reaching one control fills its neighbours too, or leaves a seam or hairline against its pill; a line (seam or group
+ * hairline) has more room on one side than the other, or the boxes beside it overlap in the tight fit; a hover pill sticks after a tap;
  * the 👍's words leave its accessible name; a pressed 👍 (its undo window) gets a seam beside it; or a mouse click's
  * lingering focus keeps a fill after the pointer leaves.
  * The rest look (no fill, no edge) is checked on the cascade in packages/inbox/phoneFootOneRow.test.tsx; the real
@@ -110,6 +111,41 @@ describe('the uniform foot', () => {
     expect(pads('end', /^\.ib-btn:last-child$/, ':has(+ .ib-footstatus)')).toEqual(['padding-inline-end: 10px']);
     expect(pads('start', /^\.ib-footstatus$/)).toEqual(['padding-inline-start: 11px']);
     expect(rules.find((r) => r.selector === '.pn-inbox .ib-btn.ib-st-line')?.toString()).toContain('padding: 0 8px 0 10px');
+  });
+
+  test('every line, seam or group hairline, sits on the edge its two controls share, so it has the same room on both sides at every fit', () => {
+    const lines = rules.filter((r) => decl(r, 'content') === 'content: ""' && r.selectors.some((s) => foot(s) && s.endsWith('::before') && !reached(s)));
+    const hosts = lines.flatMap((r) => r.selectors.map((s) => s.replace(/:has\(.*\)::before$|::before$/, '')));
+    for (const group of ['.ib-footended', '.ib-st-edge', '.ib-footstatus']) expect(hosts.some((h) => h.includes(group)), group).toBe(true);
+    for (const rule of lines) expect(decl(rule, 'inset-inline-start'), rule.selector).toBe('inset-inline-start: -0.5px');
+    // Each control after a line overlaps the row's gap exactly: a 24 px group gap (a hairline 23 px from the words on
+    // each side) or a 6 px tight gap under an 8 px take-back (boxes 2 px over each other) both fail here.
+    const takeBack = rules.filter((r) => decl(r, 'margin-inline-start') === 'margin-inline-start: calc(-1 * var(--ib-foot-gap))').flatMap((r) => r.selectors);
+    const unpack = (s: string) => {
+      const m = /^(.*):is\(([^()]*)\)$/.exec(s);
+      return m ? m[2]!.split(', ').map((part) => m[1] + part) : [s];
+    };
+    for (const host of hosts.flatMap(unpack)) expect(takeBack.flatMap(unpack), host).toContain(host);
+    const gap = (selector: string) => rules.filter((r) => r.selectors.includes(selector)).map((r) => decl(r, 'gap') ?? decl(r, 'column-gap') ?? decl(r, '--ib-foot-gap'));
+    expect([gap('.ib-footbtns'), gap('.ib-acts'), gap('.pn-inbox .ib-pfoot .ib-footrow')].flat().map((d) => d?.split(': ')[1])).toEqual(['8px', '8px', '8px']);
+    const tight = ['.pn-inbox .ib-footrow[data-fit~="tight"]', '.pn-inbox .ib-footrow[data-fit~="tight"] .ib-footbtns', '.pn-inbox .ib-footbtns:has(> [data-fit-tight])'];
+    const tightToken = ['.pn-inbox .ib-pfoot .ib-footrow[data-fit~="tight"]', '.pn-inbox .ib-pfoot .ib-footbtns:has(> [data-fit-tight])'];
+    expect([...tight, ...tightToken].flatMap(gap).map((d) => d?.split(': ')[1])).toEqual(['6px', '6px', '6px', '6px', '6px']);
+  });
+
+  test('a group hairline steps aside like a seam when the control on either side of it is pointed at or keyboard-focused', () => {
+    const aside = rules.filter((r) => decl(r, 'opacity') === 'opacity: 0').flatMap((r) => r.selectors);
+    for (const how of [':hover', ':focus-visible'])
+      for (const group of ['.ib-footended', '.ib-st-edge', '.ib-footstatus']) {
+        const mine = aside.filter((s) => s.includes(how) && s.endsWith('::before') && compounds(s).at(-1)!.replace(/:has\(.*\)/, '').includes(group));
+        // The control before it (a sibling's reach before the `+`), and the group's own first control (its own `:has`).
+        expect(mine.some(besideReached), `${how} before ${group}`).toBe(true);
+        if (group !== '.ib-footstatus') expect(mine.some((s) => !besideReached(s) && compounds(s).at(-1)!.includes(how)), `${how} after ${group}`).toBe(true);
+        // ReactionTray.tsx renders its live region (`.ib-sr`) right after the 👍's group: a `+` straight from the 👍
+        // never reaches the line after it (the hairline stayed against the 👍's pill).
+        for (const s of mine.filter((s) => /\.ib-react:has/.test(s) && besideReached(s))) expect(s, s).toContain(' + .ib-sr + ');
+        if (group !== '.ib-footstatus') expect(mine.some((s) => s.includes('.ib-react:has') && besideReached(s)), `${how} 👍 before ${group}`).toBe(true);
+      }
   });
 
   test('beside the open questions, a waiting step drops its whole tail, so no gap is left before its chevron', () => {
