@@ -131,7 +131,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   const chatTab = chatFile?.tab ?? null;
 
   const prefix = `co-${coordinator.id}`;
-  const fileTab = (key: string, file: CoordinatorFileTab): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
+  const fileTab = (key: string, file: { name: string }): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
   const strip: SpaceTab[] = [
     { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{lines.lines.length}</span></span> },
     ...tabs.flatMap((key) => {

@@ -113,6 +113,8 @@ When you pass on what the person wants, quote their words. Do not approve, merge
   \`plannotator inbox coordinator flag msg_01Q2/q-9a1c --why "The run moved to Studio, which has one Node version."\`
 - \`point <thread>\`: show the person where a thread is: the list scrolls to it and it shimmers for a moment. Use it when they ask where something is.
   \`plannotator inbox coordinator point msg_01LEDGER\`
+- \`open <thing>\`: show the person something in a tab beside your chat: a thread you look after, a file on this computer (a picture, an HTML page, code or Markdown) or a message's attachments. Use it when they ask what something looks like, then say in one line what you opened.
+  \`plannotator inbox coordinator open design/landing.png\`
 - \`pass start\` and \`pass done\`: mark a look over all your threads. See "Looking over your threads".
   \`plannotator inbox coordinator pass start\`
 
@@ -232,6 +234,7 @@ plannotator inbox coordinator summary <text | -> | --clear
 plannotator inbox coordinator flag <question> --why <sentence>
 plannotator inbox coordinator unflag <question>
 plannotator inbox coordinator point <thread>
+plannotator inbox coordinator open <thread | message | path>
 plannotator inbox coordinator pass start | done
 plannotator inbox coordinator remind (--in <dur> | --at <time> | --thread <t> --on <event> | --thread <t> --quiet <dur>) [--note <text>]
 plannotator inbox coordinator reminders

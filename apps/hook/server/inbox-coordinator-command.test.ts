@@ -56,6 +56,14 @@ describe("parse", () => {
     expect(call(["pass", "done", "--json"])).toEqual({ verb: "pass", pass: "done", json: true });
   });
 
+  test("open: an id goes as it is; a path is made absolute against the command's folder", () => {
+    expect(parseCoordinatorCommand(["open", "msg_01LEDGER"], "/work/site")).toMatchObject({ ok: true, call: { verb: "open", thread: "msg_01LEDGER" } });
+    expect(parseCoordinatorCommand(["open", "design/landing.png", "--json"], "/work/site")).toMatchObject({ ok: true, json: true, call: { verb: "open", path: "/work/site/design/landing.png" } });
+    expect(parseCoordinatorCommand(["open", "../shots/a.png"], "/work/site")).toMatchObject({ ok: true, call: { path: "/work/shots/a.png" } });
+    expect(parseCoordinatorCommand(["open", "/tmp/x.html"], "/work/site")).toMatchObject({ ok: true, call: { path: "/tmp/x.html" } });
+    for (const argv of [["open"], ["open", "a.png", "b.png"], ["open", "a.png", "--any"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+  });
+
   test("bad usage is refused with words", () => {
     for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["quiet"], ["unquiet", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"], ["send", "ses_1", "--model", "m", "--name", "n", "--body", "b"], ["start", "--effort", "", "--project", "ledger", "--name", "n", "--body", "b"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);

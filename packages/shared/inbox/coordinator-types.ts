@@ -115,6 +115,18 @@ export interface InboxCoordinatorAsk {
   state: "in-progress" | "open" | "complete";
 }
 
+/** `file`: a message's first attachment in the chat or a held thread; `path`: a file on this computer, shown as one the chat's newest message names. */
+export type InboxCoordinatorOpenedWhat =
+  | { kind: "thread"; thread_id: string }
+  | { kind: "file"; thread_id: string; attachment_id: string }
+  | { kind: "path"; path: string; message_id: string };
+
+export interface InboxCoordinatorOpened {
+  what: InboxCoordinatorOpenedWhat;
+  name: string;
+  at: string;
+}
+
 export interface InboxCoordinator {
   /** `coo_<ulid>`. */
   id: string;
@@ -139,6 +151,8 @@ export interface InboxCoordinator {
   activity?: InboxCoordinatorActivity[];
   /** The thread the coordinator last pointed the person at, and when: an open screen shows it while it is fresh. */
   pointed?: { thread_id: string; at: string } | null;
+  /** What the coordinator last opened in a tab beside its chat (`open`), and when: an open screen opens it once per `at`. */
+  opened?: InboxCoordinatorOpened | null;
   /**
    * Its last pass over the threads it holds: when it began, how many threads it looks at, and when it ended (null while
    * it runs). The screen says "checking N threads" only while a pass runs (begun in the last `COORDINATOR_PASS_STALE_MS`
