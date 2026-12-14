@@ -74,13 +74,13 @@ export function createInboxAsk(options: {
   onChange: (threadId: string) => void;
   /** The person asked a question in the thread (saved): their doing there ("Recent activity", shared's acted.ts). */
   onAsked?: (threadId: string) => void;
-  /** The Inbox's token, and the host of a session that can answer live: inbox-ask-live.ts. */
+  /** The Inbox's token, and the live session that answers for an owner: inbox-ask-live.ts. */
   token: string;
-  hostOf: (session: string) => string | null;
+  askerOf: (session: string, host: string | null) => { session: string; host: string } | null;
   times?: InboxAskTimes;
 }) {
   const { store, serverSession, json } = options;
-  const live = createInboxAskLive({ token: options.token, dir: store.dir, hostOf: options.hostOf, onChange: options.onChange, times: options.times });
+  const live = createInboxAskLive({ token: options.token, dir: store.dir, askerOf: options.askerOf, onChange: options.onChange, times: options.times });
   const stopDeletions = store.onDeletion(() => live.sweep((threadId) => store.thread(threadId) !== null));
 
   const fromWindow = (req: Request): boolean => req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin";
@@ -153,7 +153,7 @@ export function createInboxAsk(options: {
         conversation,
         ...(damaged ? { damaged: true } : {}),
         running: live.running(threadId),
-        can_ask: !!owner && live.canAnswer(owner.session),
+        can_ask: !!owner && live.canAnswer(owner.session, owner.host),
         agent: agentOf(thread, owner ?? store.threadOwner(threadId)),
       });
     }
@@ -201,7 +201,7 @@ export function createInboxAsk(options: {
     // The slot first: a question the agent can't take now is refused with nothing saved.
     let claim: InboxAskClaim;
     try {
-      claim = live.claim({ threadId, turnId: input.id, session: owner.session });
+      claim = live.claim({ threadId, turnId: input.id, session: owner.session, host: owner.host });
     } catch (error) {
       if (known && error instanceof InboxError && error.code === "ask_no_live_path") return json({ ...known, provider_id: null, reason: "no_live_path" });
       throw error;
