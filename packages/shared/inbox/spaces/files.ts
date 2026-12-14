@@ -149,11 +149,14 @@ export function lockDead(lock: LockSeen, now = Date.now()): boolean {
  * Put `content` at `path` only if nothing is there: written whole to a temp name, then hard-linked (atomic, fails on
  * EEXIST). A disk with no hard links: an exclusive create, which a reader may see empty for a moment (live, as such).
  */
+/** The hard link `createWhole` makes: a test stands in a disk that has none (files.test.ts). */
+export const lockLink = { link: linkSync };
+
 function createWhole(path: string, content: string): boolean {
   const temp = `${path}.${randomUUID()}.tmp`;
   writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
   try {
-    linkSync(temp, path);
+    lockLink.link(temp, path);
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;

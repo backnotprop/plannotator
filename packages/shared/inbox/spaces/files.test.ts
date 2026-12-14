@@ -4,13 +4,12 @@
  * over one dead lock, another computer's lock judged by a pid of this one, and a holder deleting a lock it no longer
  * held.
  */
-import { afterEach, expect, mock, test } from "bun:test";
-import * as realFs from "node:fs";
+import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxError } from "../schema";
-import { LOCK_STALE_MS, withFolderLock } from "./files";
+import { LOCK_STALE_MS, lockLink, withFolderLock } from "./files";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -92,15 +91,21 @@ test("release never deletes another holder's lock", async () => {
 
 test("a disk with no hard links still takes the lock, one holder at a time", async () => {
   const { dir, lock } = folder();
-  const fs = { ...realFs };
+  const real = lockLink.link;
+  let links = 0;
   // What some network and FAT disks answer to a hard link.
-  mock.module("node:fs", () => ({ ...fs, linkSync: () => { throw Object.assign(new Error("no hard links here"), { code: "EPERM" }); } }));
+  lockLink.link = () => {
+    links += 1;
+    throw Object.assign(new Error("no hard links here"), { code: "EPERM" });
+  };
   try {
     expect(await withFolderLock(dir, () => JSON.parse(readFileSync(lock, "utf8")).pid)).toBe(process.pid);
+    expect(links).toBe(1);
     writeFileSync(lock, JSON.stringify({ pid: 1, started: 1, host: `${hostname()}-elsewhere`, token: "live" }));
     expect(await busy(dir)).toBe("space_busy");
+    expect(links).toBeGreaterThan(1);
   } finally {
-    mock.module("node:fs", () => fs);
+    lockLink.link = real;
   }
 });
 

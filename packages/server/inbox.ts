@@ -10796,6 +10796,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       },
       phones: phonesOn,
       machines: () => machines ?? null,
+      spacesOn,
       // A switch an agent on a linked computer turned here: this computer's own line for its person, in this
       // computer's home folder project (inbox-capability-note.ts). Its words are made here, never sent.
       noted: (device, note, written) => {

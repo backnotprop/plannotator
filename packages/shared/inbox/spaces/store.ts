@@ -82,13 +82,25 @@ export function spacesDir(dataDir: string): string {
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
-/** A whole read of a space (read_space without `since` or with 0, the window's GET without it) returns at most this many events. */
+/** A read of a space's events (read_space, the window's GET) returns at most this many: the default and the most. */
 export const READ_SPACE_EVENTS = 200;
 
-/** A whole read's events: the most recent `READ_SPACE_EVENTS`, and how many earlier ones it left out (read with `since`). */
-export function recentEvents(events: Recorded[]): { recent: Recorded[]; earlier: number } {
-  const recent = events.slice(-READ_SPACE_EVENTS);
-  return { recent, earlier: events.length - recent.length };
+/**
+ * One bounded page of a space's events (oldest first). Without `since`: the most recent `limit`, and `earlier_events`,
+ * how many before them it left out. With `since` (0 is the start): the first `limit` after it, and `later_events`, how
+ * many after them are left: read on with `since` the last one's seq until there are none.
+ */
+export function eventsPage(events: Recorded[], since: number | null, limit: number = READ_SPACE_EVENTS): { events: Recorded[]; earlier_events?: number; later_events?: number } {
+  const most = Math.min(Math.max(1, Math.floor(Number.isFinite(limit) ? limit : READ_SPACE_EVENTS)), READ_SPACE_EVENTS);
+  if (since === null) {
+    const recent = events.slice(-most);
+    const earlier = events.length - recent.length;
+    return { events: recent, ...(earlier > 0 ? { earlier_events: earlier } : {}) };
+  }
+  const after = events.filter((r) => r.seq > since);
+  const page = after.slice(0, most);
+  const later = after.length - page.length;
+  return { events: page, ...(later > 0 ? { later_events: later } : {}) };
 }
 
 /** The hash a request is compared by: its JSON with keys in order. */

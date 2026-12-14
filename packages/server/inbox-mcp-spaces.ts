@@ -12,7 +12,7 @@ import * as z from "zod";
 import { Choice, Key, KeyDecision, Phase, Ref, RefUrl, SpaceKind, spaceKinds, StateUpdate } from "@plannotator/shared/inbox/spaces/contract";
 import { spaceDigest } from "@plannotator/shared/inbox/spaces/digest";
 import { outwardEvent, outwardReason } from "@plannotator/shared/inbox/spaces/outward";
-import { type Actor, type ActorWho, type Event, recentEvents, type SpaceStore, spaceRequestHash } from "@plannotator/shared/inbox/spaces/store";
+import { type Actor, type ActorWho, type Event, eventsPage, type SpaceStore, spaceRequestHash } from "@plannotator/shared/inbox/spaces/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { guarded, type ToolResult } from "./inbox-mcp-result";
@@ -255,16 +255,15 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
         const events = spaces.events(input.spaceId);
         const keep = spaceKinds[state.kind ?? "plan"].keep;
         const damage = damaged ? { damaged } : {};
-        // A whole read (no since, or since 0) is the most recent events; the earlier ones are read with since.
-        const { recent, earlier } = recentEvents(events);
-        const earlierEvents = earlier > 0 ? { earlier_events: earlier } : {};
+        // One bounded page (`eventsPage`): without since the most recent (`earlier_events`), with it the first after it
+        // (`later_events`: read on from the last one's seq).
+        const { events: page, ...left } = eventsPage(events, input.since ?? null);
         if (input.since === undefined) {
-          return result({ id: input.spaceId, seq: state.seq, keep, state, thread: recent.map(outwardEvent), ...earlierEvents, ...damage });
+          return result({ id: input.spaceId, seq: state.seq, keep, state, thread: page.map(outwardEvent), ...left, ...damage });
         }
-        const after = input.since === 0 ? recent : events.filter((r) => r.seq > input.since!);
         // A read mints no actor: an agent with none here has no previous write, so its digest has no "since" lines.
         const by = { id: spaces.findActor(whoOf(input)) ?? "" };
-        return result({ id: input.spaceId, seq: state.seq, events: after.map(outwardEvent), ...(input.since === 0 ? earlierEvents : {}), ...damage }, spaceDigest(state, events, by.id, state.seq + 1));
+        return result({ id: input.spaceId, seq: state.seq, events: page.map(outwardEvent), ...left, ...damage }, spaceDigest(state, events, by.id, state.seq + 1));
       }),
   );
 }

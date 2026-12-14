@@ -221,8 +221,10 @@ interface DoorRoute {
   machineOnly?: true;
   /** The only body fields it takes (with `idempotency_key`); any other is refused (`422`) before the window route runs. */
   only?: readonly string[];
-  /** As `only` for the body; the window route's answer goes back whole. */
+  /** As `only` for the body; the window route's answer goes back whole. The forwarding computer checks it at the press too. */
   takes?: readonly string[];
+  /** Answered only when this Inbox has it (`DoorOwnNeeds`); else as a route the door does not open. */
+  needs?: DoorOwnNeeds;
   /** A field the door takes besides `only` and never hands to the window route: the caller's note, told after it applies. */
   note?: string;
   /**
@@ -496,11 +498,12 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^capabilities$/, window: () => "/api/inbox/settings", machineOnly: true, only: INBOX_CAPABILITY_SWITCH_KEYS, note: CAPABILITY_NOTE_FIELD },
   // Local spaces (experimental switch `spaces`, inbox-spaces.md) live on the computer that made them: a phone and a linked
   // computer's window read and write them there. The window's own routes, so the same switch (`404 spaces_off`), the
-  // person's bar and refusals; a write takes only the fields the person's own write sends.
-  { method: "GET", route: /^spaces$/, window: () => "/api/inbox/spaces" },
-  { method: "GET", route: /^spaces\/([^/]+)$/, window: (m) => `/api/inbox/spaces/${m[1]}` },
-  { method: "POST", route: /^spaces$/, window: () => "/api/inbox/spaces", takes: ["title", "summary", "kind", "repo", "thread_id"] },
-  { method: "POST", route: /^spaces\/([^/]+)\/events$/, window: (m) => `/api/inbox/spaces/${m[1]}/events`, takes: ["event"] },
+  // person's bar and refusals; a write takes only the fields the person's own write sends. Switched off here, they are
+  // not there at all (hidden stays hidden): unknown routes, unlisted, nothing written.
+  { method: "GET", route: /^spaces$/, window: () => "/api/inbox/spaces", needs: "spaces" },
+  { method: "GET", route: /^spaces\/([^/]+)$/, window: (m) => `/api/inbox/spaces/${m[1]}`, needs: "spaces" },
+  { method: "POST", route: /^spaces$/, window: () => "/api/inbox/spaces", takes: ["title", "summary", "kind", "repo", "thread_id"], needs: "spaces" },
+  { method: "POST", route: /^spaces\/([^/]+)\/events$/, window: (m) => `/api/inbox/spaces/${m[1]}/events`, takes: ["event"], needs: "spaces" },
 ];
 
 /**
@@ -539,8 +542,11 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "update", grant: "machine", needs: "machine_update" },
 ] as const satisfies readonly { method: "GET" | "POST"; route: string; grant: "phone" | "machine"; needs?: DoorOwnNeeds }[];
 
-/** What an own route needs from this Inbox to be answered: linked machines, or Update from another machine. */
-type DoorOwnNeeds = "machines" | "machine_update";
+/**
+ * What a route needs from this Inbox to be answered: linked machines, Update from another machine, or a switch that is
+ * on here (`spaces`). Not met: the route is not there (unknown-route 404, not in `health.door.routes`).
+ */
+type DoorOwnNeeds = "machines" | "machine_update" | "spaces";
 type DoorOwnRoute = (typeof DOOR_OWN_ROUTES)[number];
 /** A linked machine's own routes by name (`POST link-back`). */
 type OwnName<R> = R extends { method: infer M extends string; route: infer P extends string } ? `${M} ${P}` : never;
@@ -557,16 +563,24 @@ const NOT_BY_RELAY = new Set(["pair", "events"]);
 
 /**
  * The window route a door request goes to, or null: the allowlist's first entry for its method and route, skipping a
- * linked machine's own entries for a phone.
+ * linked machine's own entries for a phone, and those that need what this Inbox does not have (`has`).
  */
-export function doorRouteOf(method: string, route: string, machine: boolean): { entry: (typeof ALLOWLIST)[number]; windowPath: string } | null {
+export function doorRouteOf(method: string, route: string, machine: boolean, has: (needs: DoorOwnNeeds) => boolean = () => true): { entry: (typeof ALLOWLIST)[number]; windowPath: string } | null {
   for (const entry of ALLOWLIST) {
     if (entry.method !== method) continue;
     if (entry.machineOnly && !machine) continue;
+    if (entry.needs && !has(entry.needs)) continue;
     const match = entry.route.exec(route);
     if (match) return { entry, windowPath: entry.window(match) };
   }
   return null;
+}
+
+/** The first body field a door route does not take (`only`, `takes`; never `idempotency_key` or its `note`), or null. */
+export function doorFieldOutside(entry: DoorRoute, fields: Record<string, unknown>): { field: string; taken: readonly string[] } | null {
+  const taken = entry.only ?? entry.takes;
+  const field = taken ? Object.keys(fields).find((name) => name !== "idempotency_key" && name !== entry.note && !taken.includes(name)) : undefined;
+  return field === undefined ? null : { field, taken: taken! };
 }
 
 /**
@@ -659,7 +673,10 @@ export function doorRouteTable(): readonly DoorRouteRow[] {
   return rows;
 }
 
-const OWN_NEEDS = new Map<string, DoorOwnNeeds>(DOOR_OWN_ROUTES.flatMap((own) => ("needs" in own ? [[`${own.method} ${own.route}`, own.needs] as const] : [])));
+const OWN_NEEDS = new Map<string, DoorOwnNeeds>([
+  ...DOOR_OWN_ROUTES.flatMap((own) => ("needs" in own ? [[`${own.method} ${own.route}`, own.needs] as const] : [])),
+  ...ALLOWLIST.flatMap((entry) => (entry.needs ? routeWords(entry.route.source).map((route) => [`${entry.method} ${route}`, entry.needs!] as const) : [])),
+]);
 
 /**
  * What a caller's token reaches (`health.door`): a phone's token the `phone` rows; a linked computer's every row.
@@ -799,6 +816,8 @@ export interface InboxDevicesContext {
   };
   /** A linked machine's Update (inbox-updates.ts). */
   machineUpdate?: { read: () => unknown; start: () => Promise<{ outcome: string }> };
+  /** Whether the experimental switch `spaces` is on here: off, its door routes are not there. */
+  spacesOn?: () => boolean;
   /** Tests: the door's look-again clock (`INBOX_DOOR_REPUBLISH`). Default: unref'd timers. */
   doorTimers?: InboxDoorTimers;
   /** The door was published again by itself (Tailscale came back, or its mapping was lost): the windows hear it. */
@@ -1372,9 +1391,8 @@ export function createInboxDevices(context: InboxDevicesContext) {
     for (const refused of entry.refuse ?? []) {
       if (fields[refused.field] !== undefined) throw new InboxError("validation_error", refused.message, { field: refused.field });
     }
-    const taken = entry.only ?? entry.takes;
-    const outside = taken ? Object.keys(fields).find((field) => field !== "idempotency_key" && field !== entry.note && !taken.includes(field)) : undefined;
-    if (outside !== undefined) throw new InboxError("validation_error", `${outside}: not taken here; only ${taken!.join(", ")}.`, { field: outside });
+    const outside = doorFieldOutside(entry, fields);
+    if (outside) throw new InboxError("validation_error", `${outside.field}: not taken here; only ${outside.taken.join(", ")}.`, { field: outside.field });
     const missing = entry.requires?.find((field) => !(field in fields));
     if (missing !== undefined) throw new InboxError("validation_error", `${missing}: required here.`, { field: missing });
     // The caller's note goes no further than here: the window route gets the write alone.
@@ -1464,8 +1482,9 @@ export function createInboxDevices(context: InboxDevicesContext) {
     return refuse(500, "internal_error", "Internal error.");
   };
 
-  /** Whether this Inbox answers an own route that needs something: linked machines, or Update from another machine. */
-  const hasOwn = (needs: DoorOwnNeeds): boolean => (needs === "machines" ? (context.machines?.() ?? null) !== null : context.machineUpdate !== undefined);
+  /** Whether this Inbox answers a route that needs something: linked machines, Update from another machine, spaces on. */
+  const hasOwn = (needs: DoorOwnNeeds): boolean =>
+    needs === "machines" ? (context.machines?.() ?? null) !== null : needs === "spaces" ? context.spacesOn?.() === true : context.machineUpdate !== undefined;
 
   /** A far tag's write from a linked machine (inbox-far-tags.ts): the machine its token belongs to, and its answer or refusal. */
   const farTagWrite = async (device: InboxDevice, body: () => Promise<Record<string, unknown>>, run: (machine: string, body: Record<string, unknown>) => unknown): Promise<Response> => {
@@ -1547,7 +1566,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
       const own = DOOR_OWN_ROUTES.find((row) => row.grant === "machine" && `${row.method} ${row.route}` === name);
       if (own && (!("needs" in own) || hasOwn(own.needs))) return await machineOwn[name as MachineOwnName](req, url, device, here);
     }
-    const door = doorRouteOf(req.method, route, device.platform === MACHINE_PLATFORM);
+    const door = doorRouteOf(req.method, route, device.platform === MACHINE_PLATFORM, hasOwn);
     if (door) {
       const { entry, windowPath } = door;
       if (req.method === "POST") return await command(req, device, url, windowPath, entry);

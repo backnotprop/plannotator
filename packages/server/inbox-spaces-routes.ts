@@ -3,14 +3,17 @@
  * Off: every one answers `404 spaces_off`. They speak the stored names (`plan.*`, `step.updated`): the contract's types.
  *
  * - `GET /api/inbox/spaces` (`?thread_id=` the spaces an Inbox thread links to): `{ spaces: [{ id, title, kind, stage, seq, updated_at, origin_thread_id }] }`.
- * - `GET /api/inbox/spaces/:id` (`?since=<seq>`): `{ id, seq, state, events, earlier_events?, origin_thread_id, damaged? }`, every event after `since`; without it (or 0) the most recent `READ_SPACE_EVENTS` and how many earlier ones it left out; `damaged: { seq, reason }` when the log is damaged there (it then takes no writes: `space_damaged`).
- * - `POST /api/inbox/spaces` `{ title, summary, kind?, repo?, thread_id?, idempotency_key? }`: a space made by the person.
+ * - `GET /api/inbox/spaces/:id` (`?since=<seq>&limit=<n>`): `{ id, seq, state, events, earlier_events?, later_events?, origin_thread_id, damaged? }`,
+ *   one page of at most `limit` events (default and most `READ_SPACE_EVENTS`): with `since` the first after it and how many
+ *   are left after them; without it the most recent and how many earlier ones it left out (`eventsPage`); `damaged:
+ *   { seq, reason }` when the log is damaged there (it then takes no writes: `space_damaged`).
+ * - `POST /api/inbox/spaces` `{ title, summary, kind?, repo?, thread_id?, idempotency_key }`: a space made by the person (always keyed).
  * - `POST /api/inbox/spaces/:id/events` `{ event, idempotency_key? }`: one event by the person, of the types in
  *   inbox-spaces-person.ts (else `event_not_allowed`); answers `{ seq, stage, replayed }`.
  */
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { Event, SpaceKind } from "@plannotator/shared/inbox/spaces/contract";
-import { recentEvents, spaceRequestHash, type SpaceStore } from "@plannotator/shared/inbox/spaces/store";
+import { eventsPage, spaceRequestHash, type SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
@@ -20,7 +23,8 @@ type Json = (body: unknown, status?: number) => Response;
 
 export const SPACES_OFF_BODY = { error: "Spaces are off on this computer.", code: "spaces_off" } as const;
 
-const STATUS: Record<string, number> = { not_found: 404, thread_not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_damaged: 409, space_busy: 503, event_not_allowed: 400 };
+// `space_busy` is 429, not 503: a linked computer's outbox retries it and counts it (503 reads as that computer away).
+const STATUS: Record<string, number> = { not_found: 404, thread_not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_damaged: 409, space_busy: 429, event_not_allowed: 400 };
 
 export async function spacesRoute(
   req: Request,
@@ -58,11 +62,12 @@ export async function spacesRoute(
       }
       if (one) {
         const id = one[1]!;
-        const since = Number(url.searchParams.get("since") ?? 0);
+        const asked = url.searchParams.has("since") ? Number(url.searchParams.get("since")) : null;
+        const limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined;
         const { state, damaged } = spaces.read(id);
-        // Without since (or 0): the most recent events, and how many earlier ones are left to read with since.
-        const { recent, earlier } = Number.isFinite(since) && since > 0 ? { recent: spaces.events(id, since), earlier: 0 } : recentEvents(spaces.events(id));
-        return json({ id, seq: state.seq, state, events: recent, ...(earlier > 0 ? { earlier_events: earlier } : {}), origin_thread_id: spaces.originOf(id), ...(damaged ? { damaged } : {}) });
+        // One bounded page (`eventsPage`): never every event at once, here or through another computer's door and the relay.
+        const page = eventsPage(spaces.events(id), asked === null || !Number.isFinite(asked) ? null : Math.max(0, asked), limit);
+        return json({ id, seq: state.seq, state, ...page, origin_thread_id: spaces.originOf(id), ...(damaged ? { damaged } : {}) });
       }
       return json({ error: "Not found.", code: "not_found" }, 404);
     }
@@ -74,6 +79,8 @@ export async function spacesRoute(
     }
     const key = typeof body.idempotency_key === "string" && body.idempotency_key ? body.idempotency_key : null;
     if (key && key.length > 100) throw new InboxError("invalid_request", "idempotency_key: at most 100 characters.");
+    // A create is always keyed: a crash between its first event and its thread link is mended by the keyed retry.
+    if (!key && path === "/api/inbox/spaces") throw new InboxError("invalid_request", "idempotency_key: required on a create.");
     const by = await spaces.actor({ kind: "person", name: deps.personName() });
     if (path === "/api/inbox/spaces") {
       const kind = body.kind === undefined ? undefined : SpaceKind.safeParse(body.kind);
@@ -83,7 +90,7 @@ export async function spacesRoute(
       if (threadId && !thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       const input = { title: body.title, summary: body.summary, ...(typeof body.repo === "string" ? { repo: body.repo } : {}), ...(kind?.success ? { kind: kind.data } : {}) };
       const link = thread ? { threadId: thread.thread_id } : {};
-      const made = await spaces.create({ by, ...input, ...link, ...(key ? { idempotency: { key, request: spaceRequestHash({ ...input, ...link }) } } : {}) });
+      const made = await spaces.create({ by, ...input, ...link, idempotency: { key: key!, request: spaceRequestHash({ ...input, ...link }) } });
       return json({ id: made.id, seq: made.state.seq, replayed: made.replayed });
     }
     if (events) {
@@ -96,7 +103,9 @@ export async function spacesRoute(
     }
     return json({ error: "Not found.", code: "not_found" }, 404);
   } catch (error) {
-    if (error instanceof InboxError) return json({ error: error.message, code: error.code }, STATUS[error.code] ?? 400);
-    throw error;
+    if (!(error instanceof InboxError)) throw error;
+    const refused = json({ error: error.message, code: error.code }, STATUS[error.code] ?? 400);
+    if (error.code === "space_busy") refused.headers.set("Retry-After", "1");
+    return refused;
   }
 }
