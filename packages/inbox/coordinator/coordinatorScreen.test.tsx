@@ -302,7 +302,7 @@ for (const phone of [false, true]) {
         created_at: iso((10 - i) * MIN), person_seen_seq: 8,
       })),
     } as import('@plannotator/core/inbox-types').InboxThread;
-    globalThis.fetch = (async () => Response.json({ files: [], questions: [] })) as typeof fetch;
+    globalThis.fetch = Object.assign(async () => Response.json({ files: [], questions: [] }), { preconnect: realFetch.preconnect });
     const frame = () => act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
     function Chat() {
       const [artifacts, setArtifacts] = useState(!phone);
