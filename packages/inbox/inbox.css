@@ -7149,6 +7149,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn:not(.ib-pc-chip):has(~ .ib-pc-chip),
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:has(+ :is(.ib-footended, .ib-st-edge)),
 .pn-inbox .ib-pfoot .ib-footbtns:has(+ .ib-footstatus) > .ib-btn:last-child,
+.pn-inbox .ib-pfoot .ib-footbtns:has(+ .ib-footstatus) > .ib-st-edge:last-child > .ib-btn,
 .pn-inbox .ib-pfoot .ib-footended > .ib-btn:last-child { padding-inline-end: 10px; }
 /* A pressed 👍 is its own green pill: no seam. */
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-oq-btn, .ib-footended, .ib-st-edge)::before,

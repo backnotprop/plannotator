@@ -254,6 +254,9 @@ describe('the uniform foot', () => {
       const lines = [...groups.slice(1), { host: status, controls: [] as El[] }].map((g, i) => ({ ...g, name: `${layout.join(' ')}: before ${[...layout.slice(1), 'draft note'][i]}`, prev: groups[i]! }));
       for (const line of lines) {
         expect(lineShows(line.host, root), `${line.name}, at rest`).toBe(true);
+        // The control before the line pads 10 px inside its 1 px edge (11 px to its words, like after the line).
+        const pad = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-pfoot') && matches(s, line.prev.controls.at(-1)!, root))).flatMap((r) => decl(r, 'padding-inline-end') ?? decl(r, 'padding-inline') ?? []);
+        expect(pad.at(-1)?.split(': ')[1], `${line.name}: padding before it`).toBe('10px');
         for (const control of [line.prev.controls.at(-1)!, ...line.controls.slice(0, 1)]) {
           const who = `${line.name}, ${control.cls.has('ib-ack') ? '👍' : [...control.cls, ...Object.keys(control.attrs)].join('.')}`;
           for (const how of ['hover', 'focus-visible']) {
