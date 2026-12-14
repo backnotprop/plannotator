@@ -17,6 +17,7 @@ import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { coordinatorWrites } from './coordinatorStore';
 import { CoordinatorPick } from './CoordinatorPick';
+import { CoordinatorProjects } from './CoordinatorProjects';
 import { useCoordinatorOffered } from './coordinatorTags';
 import { closeCoordinatorPage, focusChatMore } from './coordinatorPageOpen';
 import { STOP_COORDINATOR, stopCoordinator } from './stopCoordinator';
@@ -97,9 +98,8 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
   const projects = useMemo(() => {
     const seen = new Map<string, string>();
     for (const row of list?.sections ? gridRows(list.sections) : []) if (row.project) seen.set(row.project.id, row.project.name);
-    return [...seen].sort((a, b) => a[1].localeCompare(b[1]));
+    return seen;
   }, [list?.sections]);
-  const scope = s.looks_after === 'all' ? 'all' : (s.looks_after[0] ?? 'all');
   // The kinds `start` takes: Antigravity only while New message offers it (as the chat's `@` last read it).
   const offered = useCoordinatorOffered();
   const startAgents = coordinatorStartAgents((agent) => offered.includes(agent));
@@ -126,12 +126,7 @@ function Settings({ coordinator }: { coordinator: InboxCoordinator }) {
       </div>
       <div className="ib-co-set">
         <span>Looks after</span>
-        <CoordinatorPick
-          label="Looks after"
-          value={scope}
-          options={[{ value: 'all', label: 'All projects' }, ...projects.map(([id, name]) => ({ value: id, label: name }))]}
-          onChange={(next) => change({ looks_after: next === 'all' ? 'all' : [next] })}
-        />
+        <CoordinatorProjects coordinator={coordinator} names={projects} />
       </div>
     </section>
   );

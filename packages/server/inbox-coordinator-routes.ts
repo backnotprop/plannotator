@@ -24,7 +24,7 @@
 import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
-import { COORDINATOR_CAPS, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest } from "./inbox-cross-site";
@@ -39,7 +39,7 @@ export interface InboxCoordinatorRoutesOptions {
   on: () => boolean;
   coordinators: InboxCoordinatorStore;
   /** This computer's message by the thread's id (its root), or null. */
-  root: (threadId: string) => (CoordinatorChatRoot & { thread_name?: string | null }) | null;
+  root: (threadId: string) => (CoordinatorChatRoot & { thread_name?: string | null; project_id?: string }) | null;
   /** The session that owns a thread now (`store.threadOwner`): a chat's agent, launched by the Inbox or not. Absent: none. */
   owner?: (threadId: string) => { host: string | null; session: string } | null;
   /** Whether `starts_with` names an agent the Inbox knows (its hosts). */
@@ -66,6 +66,8 @@ export interface InboxCoordinatorRoutesOptions {
   onProjects?: (coordinator: InboxCoordinator) => void;
   /** New coordinator's ticked projects, as its Send started the chat: the one it sits in, then the others. Absent: none. */
   ticked?: (threadId: string) => Promise<string[]>;
+  /** "Add a folder…" on the setup page: that folder's project, made when it is new; throws an `InboxError` in the person's words. */
+  projectOfFolder?: (folder: string, create: boolean) => Promise<string>;
 }
 
 const STATUS: Record<string, number> = {
@@ -130,7 +132,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const notRunning = c.ended_at ? null : (options.notRunning?.(c.id) ?? null);
     // Its chat's agent now (the thread's owner), so the window draws its face whether the Inbox launched it or not.
     const agent = c.ended_at ? null : (options.owner?.(c.thread_id) ?? null);
-    return { ...view(c), ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}) };
+    return { ...view(c), ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}) };
   };
 
   const answer = async (req: Request, path: string): Promise<Response | null> => {
@@ -176,6 +178,17 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
         if (patch.opens && !patch.opens.every(options.projectExists)) throw new InboxError("validation_error", "opens: this Inbox's project ids.", { field: "opens" });
         const was = options.coordinators.get(id);
+        // Added to what is ticked now, so two windows adding at once keep both.
+        if (body.add_folder !== undefined) {
+          if (typeof body.add_folder !== "string" || !options.projectOfFolder) throw new InboxError("validation_error", "add_folder: a folder's path.", { field: "add_folder" });
+          const added = await options.projectOfFolder(body.add_folder, body.create === true);
+          const now = options.coordinators.get(id);
+          const { looks_after, opens } = { ...COORDINATOR_DEFAULT_SETTINGS, ...(now ? coordinatorSettings(now) : {}), ...patch };
+          const ids = [...new Set([...(looks_after === "all" ? opens : looks_after), added])];
+          if (ids.length > COORDINATOR_CAPS.looks_after) throw new InboxError("validation_error", `A coordinator looks after up to ${COORDINATOR_CAPS.looks_after} projects.`, { field: "add_folder" });
+          if (looks_after === "all") patch.opens = ids;
+          else patch.looks_after = ids;
+        }
         const saved = options.coordinators.setSettings(id, patch);
         if (was && scopeKey(was) !== scopeKey(saved)) {
           try {

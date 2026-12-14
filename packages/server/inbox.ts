@@ -6677,6 +6677,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launch.setAlsoFolders(c.thread_id, coordinatorOpens(coordinatorSettings(c)).flatMap((id) => store.project(id)?.root ?? []));
       coordinatorMadeNotes!.projectsChanged(c);
     },
+    projectOfFolder: async (folder, create) => (await resolveProject(await launch.folderToOpen(folder, create))).id,
     ticked: async (threadId) => {
       const root = store.message(threadId);
       if (!root?.launch) return [];

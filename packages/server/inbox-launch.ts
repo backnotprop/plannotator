@@ -3132,6 +3132,21 @@ ${result.text}`);
       return { project, to: { host: host.agent, session: `launch:${id}` }, launch, trust };
     },
 
+    /** "Add a folder…" on a coordinator's setup page: the folder's real path, refused as a Send's `also` is; `create` makes it first, as a Send does. */
+    async folderToOpen(folder: string, create = false): Promise<string> {
+      try {
+        if (create) {
+          const checked = checkNewHomeFolder(options.homeDir, folder, places);
+          if (!checked.ok) throw new InboxError(checked.code, checked.message);
+          return checked.real ?? makeHomeFolder(checked.parent, checked.name).real;
+        }
+        return (await alsoFolders([{ folder }]))[0]!.folder;
+      } catch (error) {
+        if (!(error instanceof InboxError)) throw error;
+        throw new InboxError(error.code, error.message.replace(/ Nothing was sent\.$/, ""), { field: "add_folder" });
+      }
+    },
+
     /** A coordinator's projects changed: the folders its chat's agent opens besides its own, from its next start on. */
     setAlsoFolders(rootId: string, folders: readonly string[]): void {
       const launch = store.message(rootId)?.launch;

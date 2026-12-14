@@ -138,6 +138,8 @@ export interface InboxCoordinator {
    * `store.threadOwner`), launched by the Inbox or not; the window draws its face. Absent: none, or an older Inbox.
    */
   chat_agent?: { session: string; host: string | null };
+  /** On the same answer only: the project its chat is in. */
+  sits_in?: string;
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */
   reminders?: InboxCoordinatorReminder[];
   /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the 15-minute gap holds and a digest says since when). */

@@ -279,6 +279,42 @@ test.skipIf(!hasDom)("Send: the thread starts, is made a coordinator through the
   expect(toasts).toEqual([]);
 });
 
+test.skipIf(!hasDom)('the project menu ticks several and stays open; the Send carries the others and the make says which it looks after', async () => {
+  setCoordinatorsForTest(true, []);
+  const ledger = { ...PROJECT, id: 'prj_ledger', name: 'ledger', root: '/Users/me/code/ledger' };
+  routes = (url) => {
+    if (url.pathname === '/api/inbox/sessions') return json({ serverSession: 's', home: '/Users/me', projects: [], launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [PROJECT, ledger] } });
+    return null;
+  };
+  let sentTo: unknown = null;
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input), 'http://127.0.0.1:4000').pathname === '/api/inbox/messages') {
+      sentTo = (JSON.parse(String(init!.body)) as { to: unknown }).to;
+      return json({ thread_id: 'thr_1', launch: { id: 'lch_1', state: 'starting' } });
+    }
+    return answer(input, init);
+  }) as typeof fetch;
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), { api: true });
+  await until(() => inDialog('[data-compose-folder]') !== null, 'where it starts');
+  act(() => inDialog('[data-compose-folder]')!.click());
+  const row = (id: string) => inDialog(`[data-compose-folder-option="${id}"]`)!;
+  const all = () => inDialog('[data-compose-folder-all]')!;
+  expect(all().getAttribute('aria-selected')).toBe('true');
+  expect(row(PROJECT.id).textContent).toContain('Sits here');
+  expect(row('prj_ledger').getAttribute('aria-selected')).toBe('false');
+  act(() => row('prj_ledger').click());
+  expect(row('prj_ledger').getAttribute('aria-selected')).toBe('true');
+  expect(inDialog('[data-compose-folder]')!.textContent).toBe(`${PROJECT.name}, ledger`);
+  act(() => all().click());
+  expect(all().getAttribute('aria-selected')).toBe('false');
+  typeWords();
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => makes.length === 1, 'the make');
+  expect(sentTo).toEqual({ launch: { agent: 'claude-code', project_id: PROJECT.id, also: [{ project_id: 'prj_ledger' }] } });
+  expect(makes[0]).toMatchObject({ thread_id: 'thr_1', looks_after: 'ticked' });
+});
+
 test.skipIf(!hasDom)('a session already running in To: the thread goes to it and is made a coordinator, its chat opens', async () => {
   setCoordinatorsForTest(true, []);
   await compose({ ...composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'), launch: null, session: 'ses_live' });
