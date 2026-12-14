@@ -639,6 +639,11 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 
 .ib-co-runfoot { margin-top: 22px; }
 .ib-co-runfoot > .ib-run { margin-top: 0; }
+.ib-co-runfoot .ib-co-face { --f: 26px; }
+.ib-co-face[data-moving] > .am { --am: var(--f); cursor: default; }
+.ib-co-face[data-moving] .am-plain > .ib-co-totman { width: var(--f); height: var(--f); }
+.ib-co-runfoot .ib-run-main:has(> .ib-co-face) { align-items: center; }
+.pn-inbox [data-co-chat]:has([data-co-run-foot] .ib-co-face) .ib-co-head > .ib-co-face { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > * { transition: none; }
 }

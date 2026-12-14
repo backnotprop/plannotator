@@ -1,12 +1,13 @@
 /** The coordinator chat as a message feed (approval "coordinator-chat-feed"). FEED_SHOTS=<dir> also writes pictures. */
 import { expect, test, devices, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { refuseRealClaudeConfig } from '../helpers/real-data-dir';
 import { markTourDecided } from '../helpers/tour-decided';
 import { installFakeClaude } from '../helpers/fake-claude';
+import { installFakePi } from '../helpers/fake-pi';
 import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -171,6 +172,11 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
   expect(shape.footWorking, '"Claude Code is working" at the foot').toBe(true);
   expect(shape.footAfterEveryMessage && shape.footIsLast, 'the work line is the feed\'s last thing').toBe(true);
+  // While it works its face is at the foot, not in the header.
+  await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toBeVisible();
+  await expect(pane.locator('[data-co-run-foot] .ib-co-face[data-moving] .am')).toBeVisible();
+  await expect(pane.locator('[data-co-run-foot] .ib-co-arc')).toHaveCount(0);
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeHidden();
   // The person's bubble ends where the coordinator's text ends, and starts well right of it.
   expect(shape.person!.left).toBeGreaterThan(shape.agent!.left + 120);
   expect(Math.abs(shape.person!.right - shape.agent!.right)).toBeLessThan(40);
@@ -242,9 +248,115 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await shoot(phone, 'phone');
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
-  expect(errors).toEqual([]);
+  // Its turn ends: the foot empties and the face is back in the header.
   fake.configure({ hold: false });
+  await expect(pane.locator('[data-co-run-foot]')).toHaveCount(0, { timeout: 60_000 });
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
+  expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
   await desk.close();
+});
+
+const tool = (id: string, toolName: string, args: Record<string, unknown>, waitMs = 900) => ({ waitMs, event: { type: 'tool_execution_start', toolCallId: id, toolName, args } });
+const done = (id: string, waitMs = 700) => ({ waitMs, event: { type: 'tool_execution_end', toolCallId: id, result: { content: [] }, isError: false } });
+const think = (delta: string, waitMs = 300) => ({ waitMs, event: { type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', delta } } });
+const STEPS = [
+  think('Check the three release threads first. '),
+  tool('t1', 'read', { path: 'docs/CHANGELOG.md' }),
+  done('t1'),
+  tool('t2', 'grep', { pattern: 'notarization' }),
+  done('t2'),
+  tool('t3', 'bash', { command: 'gh pr checks 812' }, 1200),
+  done('t3'),
+  tool('t4', 'read', { path: 'site/download/index.html' }, 1200),
+  done('t4'),
+  { gate: 'more' },
+  tool('t5', 'edit', { path: 'docs/release-notes-2.4.md' }, 1500),
+  done('t5', 1500),
+  think('The signing fix still waits on Apple.', 1500),
+];
+
+test('while the coordinator works, its face moves at the foot with its rolling lines, and no arc goes round it', async ({ browser }) => {
+  test.setTimeout(240_000);
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  const root = inboxScratch('plannotator-coordinator-feed-pi-');
+  const bin = join(root, 'bin');
+  const dataDir = join(root, 'data');
+  for (const dir of [join(root, 'home'), bin, dataDir]) mkdirSync(dir, { recursive: true });
+  const home = realpathSync(join(root, 'home'));
+  const fake = installFakePi({ bin, state: join(root, 'fake-pi'), home });
+  fake.configure({ steps: STEPS, hold: true, answer: 'The changelog and download page are ready.' });
+  markTourDecided(dataDir);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true }, inboxLaunch: { enabled: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  const env = {
+    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir,
+    PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0',
+    PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
+  };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  expect(started.status, started.stderr).toBe(0);
+  rememberInboxOf(dataDir);
+  const url = started.stdout.trim();
+  const { port } = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number };
+  const harbor = join(home, 'code', 'harbor');
+  mkdirSync(harbor, { recursive: true });
+  await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { body: 'harbor is ready.', project_path: harbor, agent_session: 'ses-seed', agent_host: 'pi' } } }),
+  });
+
+  const videoDir = shots ? join(shots, 'video') : undefined;
+  const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', ...(videoDir ? { recordVideo: { dir: videoDir, size: { width: 1440, height: 900 } } } : {}) });
+  const page = await desk.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(url);
+  await page.locator('[data-coordinator-new]').first().click();
+  const d = page.locator('dialog[data-compose]');
+  await d.locator('[data-compose-to]').click();
+  await d.locator('[data-compose-start="pi"]').click();
+  await d.getByRole('textbox', { name: 'Message' }).fill('Look after the 2.4 release across our repos. Keep me posted here.');
+  await d.getByRole('textbox', { name: 'Thread name' }).fill('Release desk');
+  await d.locator('[data-compose-send]').click();
+  await expect(d).toHaveCount(0);
+
+  const pane = page.locator('section.ib-pane[data-co-chat]').first();
+  const foot = pane.locator('[data-co-run-foot]');
+  await expect(foot.locator('[data-run-steps-reel] .ib-rs-row').filter({ hasText: 'CHANGELOG.md' }).first()).toBeAttached({ timeout: 30_000 });
+  await expect(foot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
+  await expect(foot.locator('.ib-co-arc')).toHaveCount(0);
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeHidden();
+  const lineTop = async () => foot.locator('.ib-run-main').evaluate((el) => el.getBoundingClientRect().top);
+  const faceBox = await foot.locator('.ib-co-face').boundingBox();
+  expect(Math.abs(faceBox!.y - (await lineTop())) < 16).toBe(true);
+  await expect(foot.locator('.ib-run-text')).toContainText('4 steps', { timeout: 30_000 });
+  if (shots) await page.screenshot({ path: join(shots, 'lines-desktop-light.png') });
+
+  const phoneCtx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'light' });
+  const phone = await phoneCtx.newPage();
+  phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
+  await phone.goto(`${url}#thread=${await pane.getAttribute('data-thread-id')}`);
+  const phoneFoot = phone.locator('section.ib-pane[data-co-chat] [data-co-run-foot]').first();
+  await expect(phoneFoot.locator('[data-run-steps-reel]')).toBeVisible({ timeout: 30_000 });
+  await expect(phoneFoot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
+  if (shots) {
+    await phone.waitForTimeout(400);
+    await phone.screenshot({ path: join(shots, 'lines-phone-light.png') });
+  }
+
+  fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'The changelog and download page are ready.' });
+  await expect(foot.locator('.ib-run-text')).toContainText('6 steps', { timeout: 30_000 });
+  await page.waitForTimeout(shots ? 4000 : 0);
+  fake.configure({ steps: STEPS, hold: false, open: ['more'], answer: 'The changelog and download page are ready.' });
+  await expect(foot).toHaveCount(0, { timeout: 60_000 });
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
+  await page.waitForTimeout(shots ? 1500 : 0);
+  expect(errors).toEqual([]);
+  fake.stopAll();
+  await phoneCtx.close();
+  const video = page.video();
+  await desk.close();
+  if (video && shots) renameSync(await video.path(), join(shots, 'face-and-lines.webm'));
 });
