@@ -34,6 +34,7 @@ import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
 import { useInboxTheme } from '../theme';
 import { TaterMark } from './TaterMark';
+import { IN_DESKTOP } from '../shell/DesktopRail';
 import { ProjectTip } from './ProjectRow';
 import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';
@@ -678,8 +679,14 @@ export function Sidebar(props: SidebarProps) {
   const brand = shows('logo') && (
     <div className="ib-brand" data-sidebar-item="logo">
       <TaterMark />
-      <b>Plannotator</b>
-      <span>Inbox</span>
+      {IN_DESKTOP ? (
+        <b className="ib-brand-desk">Plannotator Desktop</b>
+      ) : (
+        <>
+          <b>Plannotator</b>
+          <span>Inbox</span>
+        </>
+      )}
     </div>
   );
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */
