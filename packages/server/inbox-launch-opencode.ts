@@ -361,6 +361,8 @@ interface OpenCodeServer {
   busySince: number | null;
   /** When it last sent an event for its session other than a turn's start (ms): `LaunchLive.lastOutputAt`. */
   outputAt?: number;
+  /** This turn's tools called and not yet ended: `LaunchLive.callOpen`. */
+  openTools: Set<string>;
   /** The last turn's failure (its note is in the thread): null once a turn starts or one ends otherwise. */
   failed?: LaunchTurnError | null;
   /**
@@ -425,6 +427,10 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     const data = event.data ?? {};
     if (!s.session || data.sessionID !== s.session) return;
     if (event.type !== "session.execution.started") s.outputAt = Date.now();
+    // A tool runs from its call to its end (a task tool's sub-agent too: its own session's events are not read here).
+    if (typeof data.id === "string" && event.type === "session.tool.called") s.openTools.add(data.id);
+    else if (typeof data.id === "string" && (event.type === "session.tool.success" || event.type === "session.tool.failed")) s.openTools.delete(data.id);
+    else if (typeof event.type === "string" && event.type.startsWith("session.execution.")) s.openTools.clear();
     switch (event.type) {
       case "session.execution.started":
         s.busySince ??= Date.now();
@@ -514,7 +520,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: openCodeCause(text), output: text };
     }
-    const s: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(env) };
+    const s: OpenCodeServer = { launchId: launch.id, folder: launch.folder, session, proc, url: `http://127.0.0.1:${port}`, auth: `Basic ${btoa(`opencode:${password}`)}`, exited: false, exitCode: null, ending: null, busySince: null, openTools: new Set(), itemsSince: Date.now(), stderr: "", ended: null as never, events: new AbortController(), hidden: loginEnvCredentials(env) };
     s.ended = proc.exited.then((code) => {
       s.exited = true;
       s.exitCode = code;
@@ -903,7 +909,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const polled = ctx.bridge.runStateOf(session);
       const s = running(session);
       if (!polled || !s) return polled;
-      return { ...polled, busy: s.busySince !== null, busySince: s.busySince, lastOutputAt: s.outputAt ?? null };
+      return { ...polled, busy: s.busySince !== null, busySince: s.busySince, lastOutputAt: s.outputAt ?? null, callOpen: s.openTools.size > 0 };
     },
 
     /** The failure its last turn's `session.execution.failed` said (its note is already in the thread). */

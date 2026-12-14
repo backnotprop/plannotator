@@ -130,8 +130,8 @@ export interface InboxRunEvidence {
   again: boolean;
   /** The CLI is gone from the login PATH (false), there (true), or not checked (null). */
   cliAvailable: boolean | null;
-  /** The mod's poll: null when not live. `lastOutputAt` absent: the host can't tell. */
-  live: { busy: boolean | null; busySince: number | null; lastOutputAt?: number | null } | null;
+  /** The mod's poll: null when not live. `lastOutputAt` absent: the host can't tell. `callOpen`: a tool call, command or sub-agent runs. */
+  live: { busy: boolean | null; busySince: number | null; lastOutputAt?: number | null; callOpen?: boolean } | null;
   /** A message to the agent waits for its turn to begin (not taken, or taken but not yet busy nor answered): the first one, or the reply that respawned it. */
   turnWaiting: boolean;
   /** The session took a message at least once (it connected). */
@@ -266,8 +266,10 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   const inGrace = e.now - e.startedAt < INBOX_RUN_START_GRACE_MS;
   if (e.live) {
     if (e.live.busy === true) {
+      // Silent only when known: the host tells its output, nothing is open (a tool call may run, or wait on the person,
+      // for as long as it takes), and nothing came for 10 min. When it can't tell, the line says nothing.
       const output = e.live.lastOutputAt;
-      const silent = output !== undefined && e.live.busySince !== null && e.now - Math.max(e.live.busySince, output ?? 0) >= INBOX_RUN_SILENT_AFTER_MS;
+      const silent = output !== undefined && !e.live.callOpen && e.live.busySince !== null && e.now - Math.max(e.live.busySince, output ?? 0) >= INBOX_RUN_SILENT_AFTER_MS;
       return line("working", { since: iso(e.live.busySince), ...(output !== undefined ? { last_output_at: iso(output) } : {}), ...(silent ? { silent: true as const } : {}) });
     }
     // Its last turn ended in an error (its note is in the thread): it couldn't answer, with Try again unless that turn

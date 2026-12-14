@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -261,6 +261,21 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(failed).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
     await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
     expect(t.store.threadMessageIds(root.id).filter((id) => t.store.message(id)!.sent_again_to)).toEqual([]);
+  }, 30_000);
+
+  test("silent: never while a tool call runs (a Plannotator review waiting on the person); 12 quiet min after it ends, yes", async () => {
+    const t = setup({ state: { turnMs: 60_000 } });
+    cleanup.push(() => setSystemTime());
+    const root = await t.send("A OPENCALL job.");
+    await until("its open call", async () => (await t.launch.runOf(root.id))?.last_output_at);
+    const later = async (min: number) => {
+      setSystemTime(new Date(Date.now() + min * 60_000));
+      return until("working by the next poll", async () => ((await t.launch.runOf(root.id))?.state === "working" ? t.launch.runOf(root.id) : null));
+    };
+    expect((await later(12))?.silent).toBeUndefined();
+    t.fake.set({ turnMs: 60_000, speak: true });
+    await until("the call ended", async () => Date.parse((await t.launch.runOf(root.id))?.last_output_at ?? "") === Date.now());
+    expect((await later(12))?.silent).toBe(true);
   }, 30_000);
 
   test("Stop ends the server; the next reply starts one that watches the session from the start, and the reply goes in there", async () => {

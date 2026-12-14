@@ -17,6 +17,8 @@ export interface FakeOpenCodeLaunchState {
   /** With `failTurn`: the turn fails before the plugin says `delivered` (that comes 400 ms after the turn ended). */
   deliveredLate?: boolean;
   turnMs?: number;
+  /** An `OPENCALL` turn's tool call ends once this is set. */
+  speak?: boolean;
   /** How long making a session takes (`POST /api/session`). */
   sessionMs?: number;
   /**
@@ -133,6 +135,12 @@ async function turn(session, text, command) {
     if (decision === "reject") { s.busy = false; emit("session.execution.interrupted", { sessionID: session }); return; }
   }
   if (text.includes("ASK")) emit("form.created", { id: "frm_" + Math.random().toString(36).slice(2, 10), sessionID: session, title: "Which colour?" });
+  // "OPENCALL": a tool call that waits (a Plannotator review on the person) until the test sets "speak".
+  if (text.includes("OPENCALL")) {
+    emit("session.tool.called", { id: "call_review", sessionID: session, input: { command: "plannotator review" } });
+    while (!state().speak) await sleep(50);
+    emit("session.tool.success", { id: "call_review", sessionID: session, content: [] });
+  }
   await sleep(state().turnMs ?? 200);
   const failTurn = state().failTurn;
   if (failTurn) { s.busy = false; emit("session.execution.failed", { sessionID: session, error: { message: failTurn } }); return; }
