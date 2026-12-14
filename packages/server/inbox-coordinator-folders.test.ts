@@ -17,3 +17,9 @@ test("a picked folder that is gone closes: its project never opens whole because
   const picked = [{ folder: "/code/app-fix", projects: [] }];
   expect(coordinatorFolders({ ids: ["app", "ledger"], before: ["app"], picked, rootOf })).toEqual(["/code/ledger"]);
 });
+
+test("a picked folder git could not place in time stays open while its project may still be ticked, and closes once none is", () => {
+  const picked = [{ folder: "/code/app-fix", projects: [], unknown: true }, { folder: "/code/ledger", projects: ["ledger"] }];
+  expect(coordinatorFolders({ ids: ["app", "ledger"], before: ["app"], picked, rootOf })).toEqual(["/code/ledger", "/code/app-fix"]);
+  expect(coordinatorFolders({ ids: ["ledger"], before: ["app", "ledger"], picked, rootOf })).toEqual(["/code/ledger"]);
+});

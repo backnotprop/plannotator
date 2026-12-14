@@ -6678,9 +6678,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const open = launch.openFolders(c.thread_id);
       // Looked up, never made: a project the person deleted stays deleted while its folder is still open here.
       const picked = await Promise.all([...(open?.folders ?? []), ...(folder ? [folder] : [])].map(async (one) => {
-        const own = store.projectByRoot(one)?.id;
-        const found = await findProjects(one).catch(() => null);
-        return { folder: one, projects: [...(own ? [own] : []), ...(found?.projects.map((p) => p.id) ?? [])] };
+        // Exactly a project's own folder: that project's alone (an older worktree may be one beside its repository's).
+        const own = store.projectByRoot(one);
+        const found = own ? null : await findProjects(one).catch(() => null);
+        return { folder: one, projects: own ? [own.id] : (found?.projects.map((p) => p.id) ?? []), unknown: found?.unresolved === true };
       }));
       // Read again after the wait: stopped meanwhile, nothing is opened or told.
       const now = coordinators.get(c.id);
@@ -6691,7 +6692,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     projectOfFolder: async (folder, create) => {
       const real = await launch.folderToOpen(folder, create);
-      return { id: (await resolveProject(real)).id, folder: real };
+      return { id: (store.projectByRoot(real) ?? (await resolveProject(real))).id, folder: real };
     },
     ticked: async (threadId) => {
       const root = store.message(threadId);
@@ -6942,7 +6943,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store, launch, live, resolveProject,
     opens: (threadId) => {
       const c = coordinatorOn() ? coordinators.list().find((one) => !one.ended_at && one.thread_id === threadId) : null;
-      return c ? (launch.openFolders(threadId)?.folders ?? coordinatorOpens(coordinatorSettings(c)).flatMap((id) => store.project(id)?.root ?? [])) : [];
+      const open = launch.openFolders(threadId);
+      return c ? (open?.also ? open.folders : coordinatorOpens(coordinatorSettings(c)).flatMap((id) => store.project(id)?.root ?? [])) : [];
     },
     orcaChatOf: (session) => orcaWake.chatOf(session) });
   // A Combine's files copied from a linked computer wait as uploads until its new thread is here (inbox-combine-across.ts).
