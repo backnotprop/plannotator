@@ -111,9 +111,9 @@ import { plural, shortAgentName, tildePath } from './format';
 import { copyMarkdown, threadCopyCount, threadMarkdown } from './copyMarkdown';
 import { shellLine, type ConnectContext } from './harnesses';
 import { Sidebar } from './components/Sidebar';
-import { UsagePeek } from './components/Usage';
 import { ActivityChart } from './components/ActivityChart';
-import { AccountsProvider, useAccounts } from './useAccounts';
+import { AccountsProvider } from './useAccounts';
+import { OverviewProvider, useOverview } from './useOverview';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
 import { SidebarShell } from './shell/sidebar';
 import { InboxList } from './components/InboxList';
@@ -240,6 +240,7 @@ import { ArtifactsWall, wallRowRoute } from './components/ArtifactsWall';
 import { readArtifactPins, sayArtifactPinHeld } from './artifactPins';
 import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agents/agentFaces';
 import { DraftsPage, draftThrownAway } from './compose/DraftsPage';
+import { AccountsPage } from './components/AccountsPage';
 import { BoardPage } from './board/BoardPage';
 import { useBoardWrites } from './board/boardWrites';
 import { PullsPage, pullsPageAddress, ReviewsOff } from './pulls/PullsPage';
@@ -696,7 +697,9 @@ function Inbox() {
   /** Each pane's thread on screen and whether anything covers it (panes/onScreen.ts). */
   const [panesOnScreen] = useState(createPanesOnScreen);
   const [openThreadCovered, setOpenThreadCovered] = useState(false);
+  const { refresh: readAccounts } = useOverview();
   const notifications = useInboxNotifications({
+    onFailedTurn: readAccounts,
     settings: settings?.notifications ?? null,
     // Agent news rings the doorbell by its rules and the person's choice (sound.ts); notices it rang for are silent.
     onAgentNews: sound.arrived,
@@ -2334,9 +2337,6 @@ function Inbox() {
 
   // A phone shows one screen at a time (phone.ts, inbox.css), and its keyboard shrinks the window.
   const phone = usePhone();
-  const { read: readAccounts } = useAccounts();
-  /** The Usage row the peek hangs from; null is closed. */
-  const [usageRow, setUsageRow] = useState<HTMLElement | null>(null);
   useEffect(() => (phone ? trackKeyboard() : undefined), [phone]);
   // A ⌘V with focus on something that takes no text (a question's choice, the page) goes to the text
   // field the person was writing in: dictation apps paste with a synthetic ⌘V (pasteTarget.ts).
@@ -5182,6 +5182,8 @@ function Inbox() {
         phone={phone}
       />
     );
+  } else if (route.page === 'accounts') {
+    main = <AccountsPage phone={phone} />;
   } else if (route.page === 'drafts') {
     main = (
       <DraftsPage
@@ -5419,7 +5421,7 @@ function Inbox() {
       {/* The sidebar's Customize panel (approval "inbox-sidebar-customize"): one for the window, beside the sidebar or, on a phone, a bottom sheet. */}
       {!tourOn && (
         <SidebarCustomizer
-          drawn={customizerDrawnItems({ board: Boolean(boardEnabled), grid: gridOn, scheduled: scheduledOn, reviews: Boolean(pullsShown), usage: settings?.cswap === true, phone, reviewOnly })}
+          drawn={customizerDrawnItems({ board: Boolean(boardEnabled), grid: gridOn, scheduled: scheduledOn, reviews: Boolean(pullsShown), usage: true, phone, reviewOnly })}
           machines={machines.all.length > 0} reviewOnly={reviewOnly}
           // Opened from Settings on a desktop, where the sidebar is closed: it opens, so the person sees each change.
           onOpen={() => {
@@ -5563,12 +5565,7 @@ function Inbox() {
             mcpCommand={settings?.mcp_command ?? null}
             onShortcuts={() => setMapOpen(true)} onTour={settings?.tour && !tourOn ? startTour : undefined} version={latest?.version ?? settings?.version ?? 'dev'}
             onFeedback={setFeedbackOpen /* the Help menu's Feedback or Common questions: the dialog on that tab */}
-            onUsage={(row) => {
-              setUsageRow(usageRow ? null : row);
-              if (!usageRow) void readAccounts();
-            }}
-            usageOpen={usageRow !== null}
-            usageInstalled={settings?.cswap === true}
+            onAccounts={() => leave({ page: 'accounts', project: null, thread: null })}
             footHeld={settings === null && !settingsReadFailed && !settingsLate}
           />
           )
@@ -5578,15 +5575,6 @@ function Inbox() {
           {main}
         </main>
       </SidebarShell>
-      <UsagePeek
-        anchor={usageRow}
-        phone={phone}
-        onClose={() => setUsageRow(null)}
-        onSettings={() => {
-          setUsageRow(null);
-          leave({ page: 'settings', project: null, thread: null, section: 'accounts' });
-        }}
-      />
       {mapOpen && (
         <ShortcutMap
           onClose={() => setMapOpen(false)}
@@ -6111,7 +6099,9 @@ export function InboxApp() {
         {/* Every tooltip in the window (Tip): 150 ms to open, and the next one at once within 400 ms. */}
         <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS} disableHoverableContent>
           <AccountsProvider>
-            <Inbox />
+            <OverviewProvider>
+              <Inbox />
+            </OverviewProvider>
           </AccountsProvider>
         </TooltipProvider>
       </ThemeProvider>
