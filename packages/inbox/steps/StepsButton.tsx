@@ -87,6 +87,11 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
     return () => observer.disconnect();
   }, [lists.length > 0]);
   const first = stepsButtonList(lists, answeredSince);
+  // The line gone (with the checklist, or no list to show): nothing else clears the marks its fit left on the row.
+  useLayoutEffect(() => {
+    const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
+    return () => ['data-foot-close', 'data-steps-fit'].forEach((mark) => buttons?.removeAttribute(mark));
+  }, [!!first]);
   // Read at each render; the minute tick below draws it again while its words follow the clock.
   const line = first ? stepsEdgeLine(first, { answeredSince, lastHeard: lastHeardOf(messages, first.agent.session) }) : null;
   const ticks = !!line?.ticks;

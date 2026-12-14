@@ -12,6 +12,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbox/coordinator-types';
+import { panelGroups } from './useCoordinatorLines';
 import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import { expectFocusOn } from '../../../tests/helpers/focus';
@@ -65,8 +66,7 @@ const LINES = [
   line('msg_page', 'Pagination', { agentState: 'idle', last_agent_at: iso(30 * MIN) }),
 ];
 const linesOf = (lines: CoordinatorLine[]): CoordinatorLines => {
-  const order = ['needs_you', 'stuck', 'working', 'in_review', 'merged'] as const;
-  return { lines, byId: new Map(lines.map((l) => [l.id, l])), groups: order.map((group) => ({ group, lines: lines.filter((l) => l.place.group === group) })).filter((g) => g.lines.length > 0) };
+  return { lines, byId: new Map(lines.map((l) => [l.id, l])), groups: panelGroups(lines) };
 };
 
 const coordinator = (over: Partial<InboxCoordinator> = {}): InboxCoordinator => ({
@@ -114,7 +114,7 @@ test.skipIf(!hasDom)('the list: groups in order with counts; a quiet second line
   const { CoordinatorList } = await import('./CoordinatorList');
   await render(<CoordinatorList coordinator={coordinator()} lines={linesOf(LINES)} onOpen={() => {}} />);
   const groups = [...document.querySelectorAll('[data-co-group-of]')].map((g) => [g.getAttribute('data-co-group-of'), g.querySelector('.ib-co-gh')!.textContent]);
-  expect(groups).toEqual([['needs_you', 'Needs you 1'], ['stuck', 'Stuck 1'], ['working', 'Working 2'], ['merged', 'Merged 1']]);
+  expect(groups).toEqual([['needs_you', 'Needs you 1'], ['stuck', 'Stuck 1'], ['working', 'Working 2'], ['done', 'Done 1']]);
   const row = (id: string) => document.querySelector(`[data-co-row="${id}"]`)!;
   expect(row('msg_retry').querySelector('.ib-co-l2')?.textContent).toBe('Retry on 429, or return the error?');
   expect(row('msg_ledger').querySelector('.ib-co-l2')?.textContent).toBe('tests failing');
@@ -336,3 +336,61 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+test.skipIf(!hasDom)('a quiet worker resurfaces above both folds for a question, and an archived worker opens from Done', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const opened: string[] = [];
+  globalThis.fetch = Object.assign(async () => Response.json({ on: true, steps: [] }), { preconnect: realFetch.preconnect });
+  const waiting = line('msg_wait', 'Build number', {}, { quiet_at: iso(2 * MIN) });
+  const archived = line('msg_last', 'Windows upgrade', {});
+  archived.place = { ...archived.place, group: 'done', mark: 'archived' };
+  const list = (target: CoordinatorLine) => <CoordinatorList coordinator={coordinator({ managed: [target.entry, archived.entry] })}
+    lines={linesOf([target, archived])} onOpen={(id) => opened.push(id)} />;
+  await render(list(waiting));
+  const header = (group: string) => host!.querySelector<HTMLButtonElement>(`[data-co-group-of="${group}"] button`)!;
+  expect(header('quiet').getAttribute('aria-expanded')).toBe('false');
+  expect(header('done').getAttribute('aria-expanded')).toBe('false');
+  expect(host!.querySelector('[data-co-row]')).toBeNull();
+  await act(async () => header('done').click());
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-row="msg_last"]')!.click());
+  expect(opened).toEqual([]);
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-peek="msg_last"] .ib-co-open-thread')!.click());
+  expect(opened).toEqual(['msg_last']);
+  const ask = line(waiting.id, 'Build number', { open: 1, prompt: 'Which build?' }, waiting.entry);
+  await rerender(list(ask));
+  expect(host!.querySelector('[data-co-group-of="needs_you"]')?.textContent).toContain('Which build?');
+  expect(header('quiet')).toBeNull();
+  await rerender(list(waiting));
+  expect(header('quiet').getAttribute('aria-expanded')).toBe('false');
+  expect(header('done').getAttribute('aria-expanded')).toBe('true');
+});
+
+test.skipIf(!hasDom)('main Inbox keeps a pending question clickable while the coordinator and its Quiet group are folded', async () => {
+  const { CoordinatorInbox } = await import('./CoordinatorInbox');
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const { putList } = await import('../data/queries/list');
+  const client = new QueryClient();
+  const opened: string[] = [];
+  const workers = ['waiting', 'active'].map((name) => line('msg_' + name, name, {}, { quiet_at: name === 'waiting' ? iso(MIN) : undefined }));
+  const c = coordinator({ managed: workers.map((w) => w.entry) });
+  const update = (open: boolean) => putList(client, { sections: [{ id: 'quiet', threads: workers.map(({ row }, i) => ({
+    ...row, section: 'quiet', created_at: iso(MIN), resolved_at: null, participants: [], sent: null, waiting_since: null,
+    author: { kind: 'agent', host: 'codex', session: 'ses_worker' },
+    questions: { open: open && i === 0 ? 1 : 0, prompt: open && i === 0 ? 'Which build?' : null },
+  })) }] } as unknown as Parameters<typeof putList>[1]);
+  update(false);
+  await render(<QueryClientProvider client={client}><CoordinatorInbox live={[c]} onOpen={(row) => opened.push(row.thread_id)} /></QueryClientProvider>);
+  expect(host!.querySelector('[data-co-child]')).toBeNull();
+  await act(async () => update(true));
+  const child = () => host!.querySelector<HTMLButtonElement>('[data-co-child="msg_waiting"]');
+  expect(child()?.textContent).toContain('Which build?');
+  await act(async () => child()!.click());
+  expect(opened).toEqual(['msg_waiting']);
+  await act(async () => update(false));
+  expect(child()).toBeNull();
+  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-co-inbox-head [aria-expanded]')!.click());
+  expect(host!.querySelector('[data-co-child="msg_active"]')).not.toBeNull();
+  expect(child()).toBeNull();
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-group-of="quiet"] button')!.click());
+  expect(child()).not.toBeNull();
+});

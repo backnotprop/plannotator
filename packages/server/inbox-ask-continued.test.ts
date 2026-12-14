@@ -196,6 +196,14 @@ test("no continuing session, one that did not say it can answer, or one of anoth
   await other.poll("ses-new", "opencode", { ...CONTINUES, [INBOX_ASK_POLL_FIELD]: true });
   expect(await other.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer" });
 
+  // OpenCode 2's plugin answers live: an older one that never says `ask` can't, and Side's Debug can find out why.
+  const olderOpenCode = world("opencode");
+  await olderOpenCode.poll("ses-old", "opencode", {});
+  expect(await olderOpenCode.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer", ask_possible: true });
+  const openCode = world("opencode");
+  await openCode.poll("ses-old", "opencode", { [INBOX_ASK_POLL_FIELD]: true });
+  expect(await openCode.read()).not.toHaveProperty("ask_reason");
+
   // An agent that never answers live: whatever its connection says.
   const codex = world("codex");
   await codex.poll("ses-old", "codex", { [INBOX_ASK_POLL_FIELD]: true });

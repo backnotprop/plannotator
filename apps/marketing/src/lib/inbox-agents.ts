@@ -1529,6 +1529,7 @@ export const AGENTS: Agent[] = [
     other: [
       { title: 'Connect the Inbox yourself', steps: [{ do: 'This adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
       { title: 'By hand', steps: [{ do: 'Add this to Devin’s MCP config.', file: '~/.config/devin/mcp_config.json', code: MCP_JSON }] },
+      { title: 'Devin in the cloud', steps: [{ do: 'Devin sessions on app.devin.ai pair from Settings → Cloud agents instead: see [Devin](/inbox/agents/devin/).' }] },
       onWindows,
     ],
     check: readCheck('Devin Desktop'),
@@ -1816,6 +1817,98 @@ export const AGENTS: Agent[] = [
     examples: [
       'Write to Grok Bot from New message in the Inbox. Its routine wakes and answers in the thread.',
       'Ask Grok Bot to send you a question with options and pick one in the Inbox.',
+    ],
+  },
+  // Devin (Cognition) in the cloud: an automation with a Webhook trigger and the Start session action
+  // (https://docs.devin.ai/product-guides/automations: the secret in `X-Webhook-Secret`, the payload appended to the
+  // prompt, 50 runs an hour by default). Secrets: https://docs.devin.ai/product-guides/secrets (Settings → Resources →
+  // Secrets is organisation scope, "All members of your organization can use Global Secrets in their sessions"; the
+  // docs do not say whether a personal secret reaches an automation's sessions). Not tried against a real Devin account.
+  {
+    slug: 'devin',
+    name: 'Devin',
+    tier: 'cloud',
+    lede: 'Devin pairs with your Inbox from Settings and answers in its threads from the cloud. Your reply starts a new Devin session through an automation’s webhook.',
+    diff: 'Reply starts a new Devin session through its webhook · each one is billed as a session',
+    inbox: {
+      tool: cloudTool('Devin'),
+      reply: {
+        level: 'part',
+        label: 'With a webhook',
+        detail: 'Once you add the automation’s webhook URL and secret in Settings, your message starts a new Devin session, at most once a minute per thread. Without a webhook Devin sees your messages only in a session you start.',
+        src: 'CL:17 (gap), inboxCloudWakeHeaders (devin: X-Webhook-Secret); docs.devin.ai/product-guides/automations (Webhook trigger, Start session)',
+      },
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: cloudNo('plan review'),
+      review: cloudNo('code review'),
+      annotate: cloudNo('annotate'),
+      ask: noAsk,
+    },
+    setup: [
+      installCloud,
+      pairStep('Devin'),
+      {
+        do: 'In Devin open Settings → Resources → Secrets and add a secret named `PLANNOTATOR_PAIRING`. Its value is the pairing string in the message, everything after `Pairing:`. Put the pairing string only there, never in a Devin chat. In a shared Devin organisation, other members’ sessions can read this secret; use a separate Inbox pairing you can remove, or a personal Devin organisation.',
+      },
+      {
+        do: 'Start a Devin session and send it this message.',
+        file: 'Message',
+        code: 'Follow https://plannotator.ai/inbox/cloud-agent.md, steps 1, 2, 3 and 5. The pairing string is the secret PLANNOTATOR_PAIRING. Then tell me it is connected.',
+        see: 'Devin installs `plannotator`, checks the pairing and tells you it is connected. Settings shows `Connected · last seen` and when.',
+      },
+      {
+        do: 'In Devin open Automations → Create automation. Choose a Webhook trigger and the Start session action, and give it this prompt. Save it, then copy the webhook URL and the secret. Devin shows the secret only once.',
+        file: 'Prompt',
+        code: 'Follow https://plannotator.ai/inbox/cloud-agent.md, steps 1, 2, 3 and 5. The pairing string is the secret PLANNOTATOR_PAIRING. The webhook payload is my message from my Plannotator Inbox: act on it and answer in its thread.',
+      },
+      {
+        do: 'In Settings → Cloud agents press Add wake address and paste the webhook URL and the secret.',
+        see: 'Send a test answers `A run started.` It starts a Devin session that installs `plannotator`, checks the pairing and ends. That session is billed like any other.',
+      },
+    ],
+    other: [
+      {
+        title: 'Without a webhook',
+        steps: [{ do: 'Leave the wake address empty. Devin sees your messages when you start a session and ask it to check your Plannotator Inbox. Nothing wakes it.' }],
+      },
+      { title: 'Devin Desktop', steps: [{ do: 'Devin Desktop and Devin CLI on your computer reach the Inbox through MCP instead: see [Devin Desktop](/inbox/agents/devin-desktop/).' }] },
+    ],
+    check: {
+      do: 'Write to it from New message in the Inbox. To lists it by the name you gave it.',
+      see: 'Under your message the thread reads `Woke … · run started`. A new session shows in Devin, and Devin answers in the same thread.',
+    },
+    trouble: [
+      noCloudSettings,
+      cloudConnectFail('Devin'),
+      {
+        symptom: 'A woken session says `PLANNOTATOR_PAIRING` is not set',
+        fix: 'Add the secret from step 3 in Settings → Resources → Secrets, with a scope that reaches the automation’s sessions. If you no longer have the string press New pairing.',
+        src: 'docs.devin.ai/product-guides/secrets (scopes; Save for future sessions); CA:21-24',
+      },
+      {
+        symptom: 'The thread says `… refused its key. Nothing was started.`',
+        fix: 'The Inbox shows this when Devin’s webhook turns the secret away. Check that the secret in Settings is the automation’s current one: Devin stops the old one at once when you make a new one. Paste the new secret where Settings asks for it. Your waiting replies go when you save it.',
+        src: 'CL:184,213-214; NA:306; docs.devin.ai/product-guides/automations (regenerating a secret)',
+      },
+      { symptom: 'The thread says `… is at its hourly limit`', fix: 'The Inbox shows this when Devin’s webhook asks it to wait. An automation has a rate limit, 50 runs an hour for a new one unless you change it. The Inbox wakes it again at the time the line shows.', src: 'CL:183,211-212; docs.devin.ai/product-guides/automations (Rate limit)' },
+      { symptom: 'The thread says `… did not answer in time`', fix: 'The webhook gave no answer in 15 seconds. A session may have started, so the Inbox doesn’t send it again.', src: 'CL:19,207-208; NA:306' },
+      inboxLog,
+    ],
+    limits: [
+      { text: 'Every wake starts a new Devin session, which is billed like any other session. Send a test starts one too.', src: 'docs.devin.ai/product-guides/automations (Start session creates a new session); docs.ando.so/docs/external-agents/devin.md' },
+      { text: 'A thread wakes Devin at most once a minute. Replies inside that minute go together in one session, oldest first.', src: 'CL:17; NA:306' },
+      {
+        text: 'A wake says how many files you attached. Devin fetches them with `plannotator inbox call fetch_file`.',
+        src: 'CL:126; packages/server/inbox-agent-files.ts; apps/hook/server/cli.ts (fetch_file)',
+      },
+      { text: 'Your computer must be awake for Devin to read. What it sends while the computer sleeps is posted when it is back, within 30 days.', src: 'CA:49,94' },
+    ],
+    examples: [
+      'Write to Devin from New message in the Inbox. A new session starts and answers in the thread.',
+      'Ask Devin to send you a question with options and pick one in the Inbox.',
     ],
   },
   {

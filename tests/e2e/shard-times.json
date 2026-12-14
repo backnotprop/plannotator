@@ -22,7 +22,7 @@
   "html-viewer-resource-policy.spec.ts": 3,
   "image-region-comments.spec.ts": 21,
   "inbox-accounts-machines.spec.ts": 12,
-  "inbox-accounts-peek.spec.ts": 16,
+  "inbox-accounts-page.spec.ts": 16,
   "inbox-accounts.spec.ts": 16,
   "inbox-ack.spec.ts": 33,
   "inbox-action-copy-blocks.spec.ts": 19,
