@@ -244,7 +244,7 @@ export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTar
 /** What a press of Send is for: full screen's (`stayFull`), the route choice's (`routed`), the replaced pick's guard's. */
 type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
 
-export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null }: ThreadPaneProps) {
+export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker = false, onPaneFocus, inReviews = false, reviewView = null, onInReviews, notice, headLine = null, footNote = null, thread: threadRead, threadSteps = null, codeReview = false, pullReview, machine = null, onMachineUpdate, onNewMessageWith, outbox = NO_OUTBOX, outboxAll, onDismissOutbox, sent, onQuestions, onSentRead, onPickSaves, onChanged, onTakenBack, draftChanged = 0, filesChanged = 0, draftSignal = null, filesSignal = null, onClose, file, onOpenFile, onOpenGuide, lookSeq, seenThrough = null, onSeen, covered = false, parked = false, onScreenChange, row, drawn = null, onMarkRead, onMarkUnread, onAck, onAction, onArchive, pinned = false, onPin, priority, onSnooze, onUnsnooze, snoozeBlocked, replyRequest, onReplyOpened, onSide, onSideWords, replyWords = null, onReplyWordsTaken, backLabel = 'Inbox', fileBackLabel, cardChip, phone = false, stacked = false, fileStacked = false, namedFile = null, onOpenNamedFile, remote = false, onBackToList, onToast, linkOf, onInboxLink, fullFromSide = false, fullExitFile = null, landing = null, onLanded, artifacts: artifactsRoute = false, onArtifacts, links: linksRoute = false, onLinks, decide = null, threadAlone = false, paired = false, fullSidebar = true, onFull, run: runLine, attachCommand = null, onRunChanged, openedWith = null, snoozeBack = null, agentContext = null, agentFilter = null, onAgentFilter, replyPart = null, onReplyPartTaken, onReplyPartOutcome, onOpenCanvas = null, sketchHeader = null, sketchHeaderKey = '', speakerNames = null, tagSeam = null, onMessageAgent = null, questionsExtra = null }: ThreadPaneProps) {
   /**
    * The questions this pane's own saves brought back (by `<message id>/<key>`), and how many saves landed. The thread
    * drawn is the one read, its questions never older than these: a read that left before the last keys were saved
@@ -657,7 +657,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   let fold = foldState;
   if (!fold || fold.threadId !== thread.thread_id) {
     const plan = runFolds(planFolds(thread.messages, fresh, boundary), thread.messages);
-    fold = { threadId: thread.thread_id, folded: plan.folded, hidden: plan.hidden, shown: plan.hidden.map(() => 0), stepped: NO_IDS };
+    fold = { threadId: thread.thread_id, folded: coordinatorChat ? new Set<string>() : plan.folded, hidden: plan.hidden, shown: plan.hidden.map(() => 0), stepped: NO_IDS };
     setFoldState(fold);
   }
   // Opened from Reviews: decided once too, on the Inbox's fold (`reviewOpenPlan`). A reply sent or a Done ticked here never
@@ -862,7 +862,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const [fileQuestionFocus, setFileQuestionFocus] = useState<{ key: string; seq: number } | null>(null);
 
   const returnPlace = useReturnPlace(thread.thread_id, bodyRef, threadRef);
-  const questionsOnly = useQuestionsOnly(thread.thread_id, thread.messages);
+  const questionsOnly = useQuestionsOnly(thread.thread_id, thread.messages, questionsExtra);
   /** Scroll to a card or a message, focus it, and ring it briefly; a folded message opens first. */
   const jumpTo = useCallback((target: JumpTarget) => {
     // A question inside an attached file (issue #2828): its card is in the file, which opens on it. The questions view on: its card, else the thread.
@@ -3458,6 +3458,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   const wakingSession = askedSession && repliedTo?.wakes === true ? askedSession : null;
   const replySession = lastTo?.session ?? askedSession;
   const shownRun = runLineSpeaks(runLine, replySession ?? root.to?.session ?? null, launchedAt) ? runLine : null;
+  const runInMessage = !!shownRun && !coordinatorChat;
   const replyWaiting = !!replySession && !last.delivery && !(lastTo === null && sent?.checked_at);
   // A 👍 the Inbox sent through to a waking session and that session has not taken yet (the person's reply
   // is not the last message then: the 👍 is offered only before it): its line reads the same connection.
@@ -3479,6 +3480,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   // A reply waiting on a gone launched agent can still move: not taken, not archived. The line offers it while another session could take it.
   const waitingCanMove = !!lastTo && !isDelivered(last, thread.messages[0]!) && !resolved;
   const anotherCanTake = (pendingLive?.sessions ?? []).some((s) => s.session !== lastTo?.session && !lastTags.some((tag) => tag.session === s.session && tag.delivery && !tag.handed_away));
+  const runLineEl = shownRun && <RunLine run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} />;
   const ownerHost = lastTo?.host ?? (repliedTo?.author.kind === 'agent' ? (repliedTo.author.host ?? null) : null);
   const waitingTags = lastTags.filter((t) => readsConnection(t.wakes, t.host) && !t.delivery).map((t) => t.session);
   const { connections: tagConnections, load: loadTagConnections } = useTagConnections(thread.thread_id, waitingTags, waitingTags.length > 0, parked);
@@ -4333,7 +4335,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
   // A phone's header gives way one step at a time so it stays on one line with room for the subject (headFit.ts):
   // tighter padding, the Artifacts count, then the way back's label; the subject shows only with room to read.
   const headRef = useRef<HTMLDivElement>(null);
-  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0))].join('|');
+  const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
   const headFittedFor = useRef('');
   const fitHeadRef = useRef<(force?: boolean) => void>(() => {});
   fitHeadRef.current = (force = false) => {
@@ -4598,7 +4600,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 rule, `threadChipName`; in Reviews, `barName`) with its heading after it, muted, else its heading; cut, a
                 tap opens it whole (thread/ThreadBarTitle.tsx). The pane's h2, the focus target when focus has nowhere else to go. */}
             <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />{!artifactsOn && swarmUi.button}
-            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0)} />}
+            {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0)} />}
             {/* The thread's PRs (approval "inbox-pr-binding"): Artifacts' sibling, right before it (the owner, 2026-12-09), at its icon's size;
                 none, no button (the ⋯ menu's Add a pull request shows it with its card open on the Add field). */}
             {!artifactsOn && pullsOffered && (
@@ -4633,7 +4635,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 </button>
               </Tip>
             )}
-            {!one && !artifactsOn && !(phone && coordinatorChat) && (
+            {!one && !artifactsOn && !(phone && coordinatorChat) && !(coordinatorChat && allOpen) && (
               <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
                 <button
                   type="button"
@@ -4830,23 +4832,15 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                 </article>,
               );
             }
-            if (message === last && shownRun && !runInCard) {
-              before.push(
-                <div className="ib-msg" key="perm-run">
-                  <RunLine run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} />
-                </div>,
-              );
-            }
+            if (message === last && runInMessage && !runInCard) before.push(<div className="ib-msg" key="perm-run">{runLineEl}</div>);
             return before;
           }
           if (isQuietNote(message)) { // the Inbox's own note: one quiet line in place of the message, never "You"
-            before.push(<QuietNote key={message.id} message={message} agent={message.to ? toName(message, message.to) : 'the agent'}>{message === last && shownRun && !runInCard && <RunLine run={shownRun} canOpen={!!openTerminal} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} />}</QuietNote>);
+            before.push(<QuietNote key={message.id} message={message} agent={message.to ? toName(message, message.to) : 'the agent'}>{message === last && runInMessage && !runInCard && <RunLine run={shownRun} canOpen={!!openTerminal} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} />}</QuietNote>);
             return before;
           }
           if (message.scheduled_run) {
-            const tail = message === last && shownRun && !runInCard && (
-              <RunLine run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} />
-            );
+            const tail = message === last && runInMessage && !runInCard && runLineEl;
             before.push(<RunDivider key={message.id} message={message} messages={thread.messages} run={runLine} tail={tail} />);
             return before;
           }
@@ -5043,7 +5037,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
                     ))}
                   </ul>
                 )}
-                {message === last && shownRun && !runInCard && <RunLine run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} />}{message === last && !shownRun && launched && !machine && message.author.kind === 'agent' && <RunLineAfter launchId={launched.id} agent={launched.agent} />}
+                {message === last && runInMessage && !runInCard && runLineEl}{message === last && !shownRun && launched && !machine && message.author.kind === 'agent' && <RunLineAfter launchId={launched.id} agent={launched.agent} />}
                 {message === last && !shownRun && (delivered || inboxTagsOnly(last, askedBy(last))) && tagLines.length > 0 && (
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>
@@ -5123,6 +5117,7 @@ export function ThreadPane({ coordinatorChat = false, coordinatorWorker = false,
           return before;
         })}
         {threadMoves.end.map((move) => moveLine(move))}
+        {coordinatorChat && shownRun && !runInCard && <div className="ib-co-runfoot" data-co-run-foot=""><RunLine lead={runLead} run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div>}
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}
         {!questionsOnly.on && sendStrip}

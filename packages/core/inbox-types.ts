@@ -358,6 +358,18 @@ export function isInboxAssistantRelay(message: { author: { kind: string }; coord
   return message.author.kind === "person" && message.coordinator_note?.kind === "assistant";
 }
 
+/**
+ * A reply that closes the question or settles the plan, but the person did not write it: no look, act or send of theirs.
+ */
+export function isInboxCoordinatorReply(message: { author: { kind: string }; coordinator_note?: { kind: string } | null }): boolean {
+  return message.author.kind === "person" && (message.coordinator_note?.kind === "answer" || message.coordinator_note?.kind === "plan");
+}
+
+/** A coordinator's id starts `coo_`. Picks stored before pickers had an id have none. */
+export function isInboxCoordinatorPick(picker: { id?: unknown } | null | undefined): boolean {
+  return typeof picker?.id === "string" && picker.id.startsWith("coo_");
+}
+
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
 /**
  * One of the Inbox's own notes to the asking agent: Mark read's set-aside
@@ -415,13 +427,15 @@ export function inboxPersonAnsweredSince(
     not_marked?: readonly string[] | null;
     ack_of?: string | null;
     tidy?: InboxTidyMark | null;
+    coordinator_note?: { kind: string } | null;
   }[],
   since: string,
 ): boolean {
   const after = Date.parse(since) || 0;
   return messages.some(
     (message) =>
-      (message.author.kind === "person" && !isInboxNote(message) && Date.parse(message.created_at) >= after) ||
+      // Their coordinator's answer or plan press is not the person answering (`isInboxCoordinatorReply`).
+      (message.author.kind === "person" && !isInboxNote(message) && !isInboxCoordinatorReply(message) && Date.parse(message.created_at) >= after) ||
       (message.author.kind === "agent" && message.ack != null && Date.parse(message.ack.at) >= after),
   );
 }
@@ -773,8 +787,11 @@ export interface InboxMessage {
    * note that tells that agent to catch up, addressed to it (`to`), with the `launch` that starts it when it is a new
    * one. The chat moves by this message's `handoff`, which the store writes at once for an agent already running and,
    * for a new one, as it records the note delivered: until then the chat is still its former agent's.
+   *
+   * `answer` and `plan`: the coordinator answered for the person through their own Send. Not an Inbox note, so it closes
+   * the question and settles the plan; `isInboxCoordinatorReply` keeps it from reading as the person's.
    */
-  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" };
+  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan" };
   /**
    * On an agent's message in a coordinator's chat written by a session that is not its agent while that agent runs
    * (stamped as it is written, server inbox-mcp.ts): words in the chat, never a claim on it. The thread's owner and the
@@ -4501,6 +4518,8 @@ export type InboxDraftStatus = "live" | "ended" | "none";
 
 /** One live session as compose lists it (`GET /api/inbox/sessions`). */
 export interface InboxComposeSession {
+  /** A coordinator launched this session. New message offers it only in search. */
+  coordinator_started?: true;
   session: string;
   host: string;
   started_at: string;

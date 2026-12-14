@@ -4,7 +4,7 @@
  * the cache's rebuild, the id formats, actors and the thread link.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Recorded } from "@plannotator/contract/events";
@@ -212,6 +212,48 @@ for (let i = 0; i < 25; i++) await store.append(id, { by, event: { type: "messag
     expect(store.state(id).seq).toBe(51);
   });
 
+  test("a holder stalled past the lock's 60 s, its lock taken over meanwhile, appends nothing: space_busy, one seq each", async () => {
+    const { root, store, agent } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
+    const marks = join(root, "marks");
+    mkdirSync(marks);
+    const script = join(root, "stalled.ts");
+    writeFileSync(
+      script,
+      `import { existsSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { SpaceStore } from ${JSON.stringify(join(import.meta.dir, "store.ts"))};
+const [root, id, marks] = process.argv.slice(2);
+const pause = new Int32Array(new SharedArrayBuffer(4));
+// Called inside the write, the lock held: the lock grows old (a holder stalled past 60 s), then waits for the test.
+const store = new SpaceStore(root, () => {
+  const old = new Date(Date.now() - 120_000);
+  utimesSync(join(root, id, ".lock"), old, old);
+  writeFileSync(join(marks, "paused"), "");
+  while (!existsSync(join(marks, "go"))) Atomics.wait(pause, 0, 0, 10);
+  return new Date();
+});
+const by = { kind: "agent", id: "agt_" + "a".repeat(32), name: "Stalled" };
+try {
+  await store.append(id, { by, event: { type: "message.posted", text: "stalled" }, idempotency: { key: "k", request: "r" } });
+  console.log("appended");
+} catch (error) {
+  console.log(error.code);
+}
+`,
+    );
+    const stalled = Bun.spawn([process.execPath, script, store.root, id, marks], { stdout: "pipe", stderr: "pipe" });
+    for (let i = 0; i < 1000 && !existsSync(join(marks, "paused")); i++) await Bun.sleep(10);
+    // Another process (this one) judges the old lock dead, takes it over and writes seq 2.
+    await store.append(id, { by: agent, event: { type: "message.posted", text: "took over" } });
+    writeFileSync(join(marks, "go"), "");
+    expect((await new Response(stalled.stdout).text()).trim()).toBe("space_busy");
+    expect(await stalled.exited).toBe(0);
+    expect(store.read(id).damaged).toBeNull();
+    expect(store.events(id).map((r) => [r.seq, r.event.type === "message.posted" ? r.event.text : r.event.type])).toEqual([[1, "plan.created"], [2, "took over"]]);
+    expect(existsSync(join(store.root, id, "keys.jsonl"))).toBe(false);
+  });
+
   test("ids are hosted's format; actors are minted once and kept; a thread links without touching the log", async () => {
     const { store, agent, person } = await world();
     const { id } = await store.create({ by: agent, title: "Passkeys", summary: "", threadId: "msg_thread1" });
@@ -230,5 +272,26 @@ for (let i = 0; i < 25; i++) await store.append(id, { by, event: { type: "messag
     // The log holds only the space's own events.
     expect(reopened.events(id).map((r) => r.event.type)).toEqual(["plan.created"]);
     expect(await refusal(() => reopened.state("pln_../../etc"))).toBe("not_found: No such space.");
+  });
+
+  test("the windows hear each event that lands, once; a replay or a refusal says nothing, and a failing listener refuses nothing", async () => {
+    const { store, agent } = await world();
+    const heard: [string, number][] = [];
+    store.listen(() => {
+      throw new Error("a closed stream");
+    });
+    const off = store.listen((id, seq) => heard.push([id, seq]));
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
+    const key = { key: "msg-1", request: spaceRequestHash({ text: "hi" }) };
+    await store.append(id, { by: agent, event: { type: "message.posted", text: "hi" }, idempotency: key });
+    await store.append(id, { by: agent, event: { type: "message.posted", text: "hi" }, idempotency: key });
+    expect(await refusal(() => store.append(id, { by: agent, event: version(3) }))).toStartWith("invalid_transition");
+    off();
+    await store.append(id, { by: agent, event: { type: "message.posted", text: "after" } });
+    expect(heard).toEqual([
+      [id, 1],
+      [id, 2],
+    ]);
+    expect(store.state(id).seq).toBe(3);
   });
 });

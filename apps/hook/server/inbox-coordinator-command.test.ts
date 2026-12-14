@@ -35,8 +35,6 @@ describe("parse", () => {
     expect(call(["summary", "-"])).toEqual({ verb: "summary", stdin: true });
     expect(call(["summary", "Stuck: Ledger", "Merged: links"])).toEqual({ verb: "summary", text: "Stuck: Ledger\nMerged: links" });
     expect(call(["summary", "--clear"])).toEqual({ verb: "summary", clear: true });
-    expect(call(["flag", "msg_01Q2/q-9a1c", "--why", "The run moved."])).toEqual({ verb: "flag", question: "msg_01Q2/q-9a1c", why: "The run moved." });
-    expect(call(["unflag", "msg_01Q2/q-9a1c"])).toEqual({ verb: "unflag", question: "msg_01Q2/q-9a1c" });
     expect(call(["quiet", "msg_01LEDGER"])).toEqual({ verb: "quiet", thread: "msg_01LEDGER" });
     expect(call(["unquiet", "msg_01LEDGER"])).toEqual({ verb: "unquiet", thread: "msg_01LEDGER" });
     expect(call(["point", "msg_01LEDGER"])).toEqual({ verb: "point", thread: "msg_01LEDGER" });
@@ -62,6 +60,25 @@ describe("parse", () => {
     expect(parseCoordinatorCommand(["open", "../shots/a.png"], "/work/site")).toMatchObject({ ok: true, call: { path: "/work/shots/a.png" } });
     expect(parseCoordinatorCommand(["open", "/tmp/x.html"], "/work/site")).toMatchObject({ ok: true, call: { path: "/tmp/x.html" } });
     for (const argv of [["open"], ["open", "a.png", "b.png"], ["open", "a.png", "--any"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
+  });
+
+  test("a worker's questions and plans: pass-up, take-back, answer with one --pick per choice, plan start or send-back", () => {
+    const call = (argv: string[]) => {
+      const parsed = parseCoordinatorCommand(argv);
+      return parsed.ok ? { ...parsed.call, ...(parsed.stdin ? { stdin: parsed.stdin } : {}) } : parsed.error;
+    };
+    expect(call(["pass-up", "msg_01Q2/q-9a1c", "--why", "It deletes backups."])).toEqual({ verb: "pass-up", item: "msg_01Q2/q-9a1c", why: "It deletes backups." });
+    expect(call(["pass-up", "msg_01PLAN"])).toEqual({ verb: "pass-up", item: "msg_01PLAN" });
+    expect(call(["take-back", "msg_01PLAN"])).toEqual({ verb: "take-back", item: "msg_01PLAN" });
+    expect(call(["answer", "msg_01Q2/q-9a1c", "--pick", "macOS", "--pick", "Linux", "--why", "Both ship."])).toEqual({ verb: "answer", question: "msg_01Q2/q-9a1c", pick: ["macOS", "Linux"], why: "Both ship." });
+    expect(call(["answer", "msg_01Q2/q-9a1c", "--words", "Harbor 2"])).toEqual({ verb: "answer", question: "msg_01Q2/q-9a1c", words: "Harbor 2" });
+    expect(call(["answer", "msg_01Q2/q-9a1c", "--words", "-"])).toEqual({ verb: "answer", question: "msg_01Q2/q-9a1c", stdin: "words" });
+    expect(call(["plan", "msg_01PLAN", "start"])).toEqual({ verb: "plan", message: "msg_01PLAN", outcome: "start" });
+    expect(call(["plan", "msg_01PLAN", "send-back", "--comments", "Keep 03:00."])).toEqual({ verb: "plan", message: "msg_01PLAN", outcome: "send_back", comments: "Keep 03:00." });
+    expect(call(["plan", "msg_01PLAN", "send-back", "--comments", "-"])).toEqual({ verb: "plan", message: "msg_01PLAN", outcome: "send_back", stdin: "comments" });
+    for (const argv of [["pass-up"], ["pass-up", "a", "b"], ["take-back"], ["take-back", "msg_1", "--why", "x"], ["answer", "msg_1/q"], ["answer", "msg_1", "--pick", "A"], ["answer", "msg_1/q", "--pick", "A", "--words", "w"], ["answer", "msg_1/q", "--pick", " "], ["plan", "msg_1"], ["plan", "msg_1", "approve"], ["plan", "msg_1", "send-back"], ["plan", "msg_1", "start", "--comments", "x"], ["plan", "msg_1", "start", "x"]]) {
+      expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    }
   });
 
   test("bad usage is refused with words", () => {

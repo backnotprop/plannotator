@@ -122,7 +122,7 @@ describe("who may call", () => {
       [{ verb: "show", thread: "../x" }, "thread"],
       [{ verb: "list", state: "shipping" }, "state"],
       [{ verb: "summary" }, "text"],
-      [{ verb: "flag", question: "msg_q/q-1" }, "why"],
+      [{ verb: "flag", question: "msg_q/q-1", why: "x" }, "verb"],
     ] as const) {
       expect(await call(body as Record<string, unknown>)).toMatchObject({ status: 422, json: { code: "validation_error", field } });
     }
@@ -261,31 +261,6 @@ describe("keep what the person sees true", () => {
     expect(coordinators.get(id)!.summary!.text.split("\n")).toHaveLength(8);
     expect((await call({ verb: "summary", clear: true }))?.json.json).toEqual({ lines: 0, at: null });
     expect(coordinators.get(id)!.summary).toBeUndefined();
-  });
-
-  test("flag and unflag: a question waiting on the person in its own live thread; the person's answer stands", async () => {
-    const { call, coordinators, id } = setup();
-    const flagged = await call({ verb: "flag", question: "msg_q/q-1", why: "  The run moved to Studio.\n" });
-    expect(flagged?.json.json).toEqual({ question: "msg_q/q-1", flagged: true, why: "The run moved to Studio." });
-    expect(coordinators.get(id)!.managed[0]!.flagged![0]).toMatchObject({ question_id: "msg_q/q-1", question: "Round half up or half even?", decision: null });
-    expect((await call({ verb: "flag", question: "msg_oq/q-3", why: "x" }))?.json.code).toBe("thread_not_managed");
-    expect((await call({ verb: "flag", question: "msg_q/q-9", why: "x" }))?.json.code).toBe("question_not_found");
-    expect((await call({ verb: "flag", question: "msg_gone/q-1", why: "x" }))?.json.code).toBe("question_not_found");
-    expect((await call({ verb: "flag", question: "msg_fq/q-2", why: "x" }))?.json.code).toBe("question_not_open");
-    expect((await call({ verb: "flag", question: "q-1", why: "x" }))?.status).toBe(422);
-    // The person kept it: it cannot be flagged again or taken back.
-    coordinators.decideFlag(id, "msg_led", "msg_q/q-1", "kept");
-    expect((await call({ verb: "flag", question: "msg_q/q-1", why: "Again." }))?.json.code).toBe("flag_decided");
-    expect((await call({ verb: "unflag", question: "msg_q/q-1" }))?.json.code).toBe("flag_decided");
-    expect(coordinators.get(id)!.managed[0]!.flagged![0]!.decision).toBe("kept");
-  });
-
-  test("unflag takes back a flag the person has not answered", async () => {
-    const { call, coordinators, id } = setup();
-    expect((await call({ verb: "unflag", question: "msg_q/q-1" }))?.json.code).toBe("flag_not_found");
-    await call({ verb: "flag", question: "msg_q/q-1", why: "Moved on." });
-    expect((await call({ verb: "unflag", question: "msg_q/q-1" }))?.json.json).toEqual({ question: "msg_q/q-1", flagged: false });
-    expect(coordinators.get(id)!.managed[0]!.flagged).toBeUndefined();
   });
 
   test("quieting and restoring workers in a burst leaves the last choice in effect", async () => {

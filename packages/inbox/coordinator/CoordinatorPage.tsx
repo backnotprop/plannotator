@@ -40,6 +40,9 @@ const ACTIVITY_ICON: Record<InboxCoordinatorActivity['kind'], Parameters<typeof 
   stopped: 'stop',
   restarted: 'restart',
   switched: 'swap',
+  passed_up: 'minus',
+  answered: 'reply',
+  planned: 'check',
 };
 
 function Instructions({ coordinator }: { coordinator: InboxCoordinator }) {

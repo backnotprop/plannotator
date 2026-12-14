@@ -121,6 +121,7 @@ packages/inbox/coordinator/coordinatorNavCurrent.test.tsx
 packages/inbox/coordinator/coordinatorNewEntry.test.tsx
 packages/inbox/coordinator/coordinatorNotRunning.test.tsx
 packages/inbox/coordinator/coordinatorOff.test.tsx
+packages/inbox/coordinator/coordinatorPassedUp.test.tsx
 packages/inbox/coordinator/coordinatorPeek.test.tsx
 packages/inbox/coordinator/coordinatorPresence.test.tsx
 packages/inbox/coordinator/coordinatorScreen.test.tsx
@@ -219,6 +220,9 @@ packages/inbox/rowAgents.test.tsx
 packages/inbox/rowTip.test.tsx
 packages/inbox/softQuietRows.test.tsx
 packages/inbox/sidebarQuiet.test.tsx
+packages/inbox/spaces/spacesSidebar.test.tsx
+packages/inbox/spaces/spacesAddress.test.ts
+packages/inbox/spaces/spacesApi.test.ts
 packages/inbox/leakedSubject.test.tsx
 packages/inbox/connectPromptRow.test.tsx
 packages/inbox/agentsPagePill.test.tsx

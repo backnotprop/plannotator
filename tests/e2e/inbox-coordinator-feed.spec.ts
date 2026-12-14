@@ -1,0 +1,362 @@
+/** The coordinator chat as a message feed (approval "coordinator-chat-feed"). FEED_SHOTS=<dir> also writes pictures. */
+import { expect, test, devices, type Locator, type Page } from './inbox-test';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { NO_BROWSER } from '../helpers/no-browser';
+import { refuseRealClaudeConfig } from '../helpers/real-data-dir';
+import { markTourDecided } from '../helpers/tour-decided';
+import { installFakeClaude } from '../helpers/fake-claude';
+import { installFakePi } from '../helpers/fake-pi';
+import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const shots = process.env.FEED_SHOTS ? resolve(process.env.FEED_SHOTS) : null;
+
+async function feedShape(pane: Locator) {
+  return pane.evaluate((section) => {
+    const body = section.querySelector<HTMLElement>('.ib-pbody')!;
+    const articles = [...body.querySelectorAll<HTMLElement>('article.ib-message')];
+    const box = (el: Element | null) => (el ? el.getBoundingClientRect() : null);
+    const lastOf = (who: string) => [...articles].reverse().find((a) => a.dataset.author === who) ?? null;
+    const person = box(lastOf('person')?.querySelector('.ib-body') ?? null);
+    const agent = box(lastOf('agent')?.querySelector('.ib-body') ?? null);
+    const foot = body.querySelector('[data-co-run-foot]');
+    const lastArticle = articles.at(-1) ?? null;
+    return {
+      folded: body.querySelectorAll('article.ib-folded').length,
+      runsInMessages: body.querySelectorAll('article.ib-message .ib-run').length,
+      footWorking: !!foot?.querySelector('.ib-run[data-run="working"]'),
+      footAfterEveryMessage: !!foot && !!lastArticle && !!(lastArticle.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING),
+      footIsLast: !!foot && [...body.children].filter((c) => (c as HTMLElement).offsetHeight > 1 && !c.matches('[data-fold-room], .ib-sr, .ib-npill-wrap')).at(-1) === foot,
+      person: person && { left: person.left, right: person.right },
+      agent: agent && { left: agent.left, right: agent.right },
+    };
+  });
+}
+
+test.afterAll(async () => removeInboxScratch());
+
+test('the coordinator chat is a message feed: the person on the right, the coordinator on the left, nothing folded, and its work at the foot', async ({ browser }) => {
+  test.setTimeout(240_000);
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  const root = inboxScratch('plannotator-coordinator-feed-');
+  const bin = join(root, 'bin');
+  const dataDir = join(root, 'data');
+  const configDir = refuseRealClaudeConfig(join(root, 'claude-config'), 'inbox-coordinator-feed.spec');
+  for (const dir of [join(root, 'home'), bin, dataDir, configDir]) mkdirSync(dir, { recursive: true });
+  const home = realpathSync(join(root, 'home'));
+  writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  writeFileSync(join(configDir, '.claude.json'), '{}');
+  const fake = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { workMs: 300, body: "On it. I'll start a thread for each repo and tell you here when something needs you." } });
+  markTourDecided(dataDir);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true }, inboxLaunch: { enabled: true, fullPermissions: false }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  const env = {
+    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, CLAUDE_CONFIG_DIR: configDir, PLANNOTATOR_DATA_DIR: dataDir,
+    PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0',
+    PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_FEEDBACK_URL: 'http://127.0.0.1:9/feedback',
+  };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  expect(started.status, started.stderr).toBe(0);
+  rememberInboxOf(dataDir);
+  const { port } = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number };
+  const harbor = join(home, 'code', 'harbor');
+  mkdirSync(harbor, { recursive: true });
+  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: harbor, env: { PATH: '/usr/bin:/bin', HOME: home } });
+  const picture = join(harbor, 'download-page.png');
+  const art = await browser.newPage({ viewport: { width: 390, height: 640 } });
+  await art.setContent('<body style="margin:0;display:grid;place-items:center;height:100vh;background:#f4f4f5;font:600 28px system-ui">Download Harbor 2.4</body>');
+  await art.screenshot({ path: picture });
+  await art.close();
+  const mcp = async (args: Record<string, unknown>) => {
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: harbor, ...args } } }),
+    });
+    const text = await res.text();
+    return JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string; message_id: string } } };
+  };
+  await mcp({ body: 'harbor is ready.', agent_session: 'ses-harbor-seed', agent_host: 'claude-code' });
+
+  const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light' });
+  const page = await desk.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(started.stdout.trim());
+  await page.locator('[data-coordinator-new]').first().click();
+  const d = page.locator('dialog[data-compose]');
+  await d.getByRole('textbox', { name: 'Message' }).fill('Look after the 2.4 release across our repos. Keep me posted here.');
+  await d.getByRole('textbox', { name: 'Thread name' }).fill('Release desk');
+  await d.locator('[data-compose-send]').click();
+  await expect(d).toHaveCount(0);
+  await expect.poll(() => fake.wakes().length, { timeout: 30_000 }).toBeGreaterThan(0);
+  const first = fake.wakes()[0]!;
+  const session = first.sessionId;
+  const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
+  await expect(chatPane.locator('article[data-author="agent"]').first()).toBeVisible({ timeout: 30_000 });
+  const chat = (await chatPane.getAttribute('data-thread-id'))!;
+  const as = (args: Record<string, unknown>) => mcp({ reply_to: first.id, agent_session: session, agent_host: 'claude-code', ...args });
+  const settle = async (n: number) => expect(chatPane.locator('article.ib-message')).toHaveCount(n, { timeout: 30_000 });
+
+  await as({
+    body: "Here's the plan for 2.4. Three threads are going: the changelog, the download page and the signing fix.",
+    steps: [
+      { step: 'Changelog', status: 'done' },
+      { step: 'Download page', status: 'doing' },
+      { step: 'Signing fix', status: 'waiting', note: 'Waits on Apple notarization' },
+      { step: 'Tag and publish', status: 'todo' },
+    ],
+  });
+  await settle(3);
+
+  const reply = async (words: string) => {
+    const write = chatPane.locator('[data-reply-button]');
+    if (await write.isVisible()) await write.click();
+    const box = chatPane.getByRole('textbox', { name: /^(Reply|Message)/ });
+    await box.fill(words);
+    await chatPane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+  };
+  fake.configure({ body: "The signing fix is waiting on Apple's notary service. I'll check it again within the hour." });
+  await reply('How is the signing fix going?');
+  await settle(5);
+  await as({ body: `The download page is done. This is how it looks on a phone:\n\n![The new download page](${picture})` });
+  await as({
+    body: [
+      'Two of the three are ready. One thing needs you.',
+      '',
+      ':::question',
+      'Ship 2.4 on Friday, or wait for the signing fix?',
+      '',
+      'The changelog and download page are ready. Signing waits on Apple, usually a day.',
+      '',
+      '- [ ] Ship Friday without the signing fix',
+      '- [ ] Wait for the signing fix',
+      '',
+      'Recommended: Wait for the signing fix',
+      ':::',
+    ].join('\n'),
+  });
+  await as({
+    body: [
+      "Downloads since 2.3 went out, by day:",
+      '',
+      '```html',
+      '<div style="display:flex;gap:6px;align-items:flex-end;height:90px;font:12px system-ui;color:var(--foreground)">',
+      ...[34, 52, 47, 61, 58, 73, 80].map((v, i) => `<div style="flex:1;text-align:center"><div style="height:${v}px;background:var(--chart-1);border-radius:4px 4px 0 0"></div>${['M', 'T', 'W', 'T', 'F', 'S', 'S'][i]}</div>`),
+      '</div>',
+      '```',
+    ].join('\n'),
+  });
+  await settle(8);
+  await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ verb: 'summary', text: 'Done: changelog for 2.4\nDone: download page, on desktop and phone\nWaiting: signing fix, on Apple notarization', by: { host: 'claude-code', session, name: 'Claude Code' } }),
+  });
+
+  // Its turn keeps running: "Claude Code is working", and what the person writes meanwhile waits.
+  fake.configure({ hold: true });
+  await reply('Wait for the signing fix, then ship.');
+  await expect(chatPane.locator('.ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+  await reply('And post the release notes in the docs channel when it ships.');
+  await expect(chatPane.getByText(/Undelivered/)).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1500);
+
+  const pane = chatPane;
+  // The header offers nothing to fold.
+  await expect(pane.locator('[data-expand-all]')).toHaveCount(0);
+  const shape = await feedShape(pane);
+  expect(shape.folded, 'no message folds to a one-line row').toBe(0);
+  expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
+  expect(shape.footWorking, '"Claude Code is working" at the foot').toBe(true);
+  expect(shape.footAfterEveryMessage && shape.footIsLast, 'the work line is the feed\'s last thing').toBe(true);
+  // While it works its face is at the foot, not in the header.
+  await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toBeVisible();
+  await expect(pane.locator('[data-co-run-foot] .ib-co-face[data-moving] .am')).toBeVisible();
+  await expect(pane.locator('[data-co-run-foot] .ib-co-arc')).toHaveCount(0);
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeHidden();
+  // The person's bubble ends where the coordinator's text ends, and starts well right of it.
+  expect(shape.person!.left).toBeGreaterThan(shape.agent!.left + 120);
+  expect(Math.abs(shape.person!.right - shape.agent!.right)).toBeLessThan(40);
+  // Its waiting reply says so under the bubble, with Take back.
+  const waiting = pane.locator('article[data-author="person"]').last();
+  await expect(waiting.getByText(/Undelivered/)).toBeVisible();
+  await expect(waiting.getByRole('button', { name: 'Take back' })).toBeVisible();
+  // No header on the bubble, yet Reply and More are there on hover.
+  const mine = pane.locator('article[data-author="person"]').first();
+  await expect(mine.locator('.ib-fl-nm')).toBeHidden();
+  await page.mouse.move(1, 1);
+  await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '0');
+  await mine.locator('.ib-body').hover();
+  await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '1');
+  await expect(mine.locator('[data-message-reply]')).toBeVisible();
+  await expect(mine.locator('[data-message-more]')).toBeVisible();
+
+  const scrollTo = (p: Page, end: boolean) => p.evaluate((toEnd) => {
+    const body = document.querySelector<HTMLElement>('section.ib-pane[data-co-chat] .ib-pbody');
+    if (body) body.scrollTop = toEnd ? body.scrollHeight : 0;
+  }, end);
+  const shoot = async (p: Page, name: string) => {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    for (const scheme of ['light', 'dark'] as const) {
+      await p.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      await p.mouse.move(1, 1);
+      await scrollTo(p, true);
+      await p.waitForTimeout(400);
+      await p.screenshot({ path: join(shots, `${name}-${scheme}.png`) });
+    }
+  };
+  const tall = async (p: Page, name: string, size: { width: number; height: number }) => {
+    if (!shots) return;
+    const was = p.viewportSize()!;
+    await p.setViewportSize(size);
+    await p.waitForTimeout(600);
+    for (const scheme of ['light', 'dark'] as const) {
+      await p.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      await scrollTo(p, false);
+      await p.waitForTimeout(400);
+      await p.screenshot({ path: join(shots, `${name}-${scheme}.png`) });
+    }
+    await p.setViewportSize(was);
+  };
+  await shoot(page, 'desktop');
+  await tall(page, 'desktop-whole', { width: 1440, height: 3000 });
+
+  const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
+  const phoneCtx = await browser.newContext({ ...iphone, colorScheme: 'light' });
+  const phone = await phoneCtx.newPage();
+  phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
+  await phone.goto(`${started.stdout.trim()}#thread=${chat}`);
+  const phonePane = phone.locator('section.ib-pane[data-co-chat]').first();
+  await expect(phonePane.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
+  await expect(phonePane.locator('[data-co-run-foot] .ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+  const onPhone = await feedShape(phonePane);
+  expect(onPhone.folded).toBe(0);
+  expect(onPhone.runsInMessages).toBe(0);
+  expect(onPhone.footAfterEveryMessage && onPhone.footIsLast).toBe(true);
+  expect(onPhone.person!.left).toBeGreaterThan(onPhone.agent!.left + 40);
+  // On a phone a tap on the bubble shows its time and More.
+  const phoneMine = phonePane.locator('article[data-author="person"]').first();
+  await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
+  await phoneMine.locator('.ib-body').tap();
+  await expect(phoneMine.locator('[data-message-more]')).toBeVisible();
+  await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
+  await shoot(phone, 'phone');
+  await tall(phone, 'phone-whole', { width: 393, height: 3400 });
+
+  // Its turn ends: the foot empties and the face is back in the header.
+  fake.configure({ hold: false });
+  await expect(pane.locator('[data-co-run-foot]')).toHaveCount(0, { timeout: 60_000 });
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
+  expect(errors).toEqual([]);
+  fake.stopAll();
+  await phoneCtx.close();
+  await desk.close();
+});
+
+const tool = (id: string, toolName: string, args: Record<string, unknown>, waitMs = 900) => ({ waitMs, event: { type: 'tool_execution_start', toolCallId: id, toolName, args } });
+const done = (id: string, waitMs = 700) => ({ waitMs, event: { type: 'tool_execution_end', toolCallId: id, result: { content: [] }, isError: false } });
+const think = (delta: string, waitMs = 300) => ({ waitMs, event: { type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', delta } } });
+const STEPS = [
+  think('Check the three release threads first. '),
+  tool('t1', 'read', { path: 'docs/CHANGELOG.md' }),
+  done('t1'),
+  tool('t2', 'grep', { pattern: 'notarization' }),
+  done('t2'),
+  tool('t3', 'bash', { command: 'gh pr checks 812' }, 1200),
+  done('t3'),
+  tool('t4', 'read', { path: 'site/download/index.html' }, 1200),
+  done('t4'),
+  { gate: 'more' },
+  tool('t5', 'edit', { path: 'docs/release-notes-2.4.md' }, 1500),
+  done('t5', 1500),
+  think('The signing fix still waits on Apple.', 1500),
+];
+
+test('while the coordinator works, its face moves at the foot with its rolling lines, and no arc goes round it', async ({ browser }) => {
+  test.setTimeout(240_000);
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  const root = inboxScratch('plannotator-coordinator-feed-pi-');
+  const bin = join(root, 'bin');
+  const dataDir = join(root, 'data');
+  for (const dir of [join(root, 'home'), bin, dataDir]) mkdirSync(dir, { recursive: true });
+  const home = realpathSync(join(root, 'home'));
+  const fake = installFakePi({ bin, state: join(root, 'fake-pi'), home });
+  fake.configure({ steps: STEPS, hold: true, answer: 'The changelog and download page are ready.' });
+  markTourDecided(dataDir);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true }, inboxLaunch: { enabled: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  const env = {
+    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir,
+    PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0',
+    PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
+  };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  expect(started.status, started.stderr).toBe(0);
+  rememberInboxOf(dataDir);
+  const url = started.stdout.trim();
+  const { port } = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number };
+  const harbor = join(home, 'code', 'harbor');
+  mkdirSync(harbor, { recursive: true });
+  await fetch(`http://127.0.0.1:${port}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { body: 'harbor is ready.', project_path: harbor, agent_session: 'ses-seed', agent_host: 'pi' } } }),
+  });
+
+  const videoDir = shots ? join(shots, 'video') : undefined;
+  const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', ...(videoDir ? { recordVideo: { dir: videoDir, size: { width: 1440, height: 900 } } } : {}) });
+  const page = await desk.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(url);
+  await page.locator('[data-coordinator-new]').first().click();
+  const d = page.locator('dialog[data-compose]');
+  await d.locator('[data-compose-to]').click();
+  await d.locator('[data-compose-start="pi"]').click();
+  await d.getByRole('textbox', { name: 'Message' }).fill('Look after the 2.4 release across our repos. Keep me posted here.');
+  await d.getByRole('textbox', { name: 'Thread name' }).fill('Release desk');
+  await d.locator('[data-compose-send]').click();
+  await expect(d).toHaveCount(0);
+
+  const pane = page.locator('section.ib-pane[data-co-chat]').first();
+  const foot = pane.locator('[data-co-run-foot]');
+  await expect(foot.locator('[data-run-steps-reel] .ib-rsl-row').filter({ hasText: 'CHANGELOG.md' }).first()).toBeAttached({ timeout: 30_000 });
+  await expect(foot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
+  await expect(foot.locator('.ib-co-arc')).toHaveCount(0);
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeHidden();
+  const lineTop = async () => foot.locator('.ib-run-main').evaluate((el) => el.getBoundingClientRect().top);
+  const faceBox = await foot.locator('.ib-co-face').boundingBox();
+  expect(Math.abs(faceBox!.y - (await lineTop())) < 16).toBe(true);
+  await expect(foot.locator('.ib-run-text')).toContainText('4 steps', { timeout: 30_000 });
+  if (shots) await page.screenshot({ path: join(shots, 'lines-desktop-light.png') });
+
+  const phoneCtx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'light' });
+  const phone = await phoneCtx.newPage();
+  phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
+  await phone.goto(`${url}#thread=${await pane.getAttribute('data-thread-id')}`);
+  const phoneFoot = phone.locator('section.ib-pane[data-co-chat] [data-co-run-foot]').first();
+  await expect(phoneFoot.locator('[data-run-steps-reel]')).toBeVisible({ timeout: 30_000 });
+  await expect(phoneFoot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
+  if (shots) {
+    await phone.waitForTimeout(400);
+    await phone.screenshot({ path: join(shots, 'lines-phone-light.png') });
+  }
+
+  fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'The changelog and download page are ready.' });
+  await expect(foot.locator('.ib-run-text')).toContainText('6 steps', { timeout: 30_000 });
+  await page.waitForTimeout(shots ? 4000 : 0);
+  fake.configure({ steps: STEPS, hold: false, open: ['more'], answer: 'The changelog and download page are ready.' });
+  await expect(foot).toHaveCount(0, { timeout: 60_000 });
+  await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
+  await page.waitForTimeout(shots ? 1500 : 0);
+  expect(errors).toEqual([]);
+  fake.stopAll();
+  await phoneCtx.close();
+  const video = page.video();
+  await desk.close();
+  if (video && shots) renameSync(await video.path(), join(shots, 'face-and-lines.webm'));
+});

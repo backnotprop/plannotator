@@ -40,7 +40,7 @@ export function inboxCanonicalBaseUrl(port: number): string {
 }
 
 /**
- * The redirect for a top-level navigation of `/` that reached this port by
+ * The redirect for a top-level navigation of the window's page (`/`, `/spaces/<id>`: the path is kept) that reached this port by
  * another loopback spelling (`127.x.y.z`, `[::1]`, and `localhost` when a
  * subdomain is configured), or null to answer the request as it is.
  * `canonicalBaseUrl` is the start-time address (inboxCanonicalBaseUrl), so a
@@ -59,7 +59,8 @@ export function inboxCanonicalBaseUrl(port: number): string {
  */
 export function inboxCanonicalRedirect(req: Request, url: URL, canonicalBaseUrl: string, via: "local" | "tailnet", ownNode = false): Response | null {
   if (via !== "local" && !(via === "tailnet" && ownNode)) return null;
-  if (req.method !== "GET" || url.pathname !== "/") return null;
+  // The caller asks only for the window's page paths (`isWindowPagePath`): `/`, and `/spaces…` while that switch is on.
+  if (req.method !== "GET" || (url.pathname !== "/" && !/^\/spaces(\/[A-Za-z0-9_-]+)?\/?$/.test(url.pathname))) return null;
   if (req.headers.get("sec-fetch-mode") !== "navigate" || req.headers.get("sec-fetch-dest") !== "document") return null;
   if (via === "tailnet") return canonicalRedirect(canonicalBaseUrl, url);
   const target = new URL(canonicalBaseUrl);
@@ -72,12 +73,12 @@ export function inboxCanonicalRedirect(req: Request, url: URL, canonicalBaseUrl:
   return canonicalRedirect(canonicalBaseUrl, url);
 }
 
-/** 307 to the canonical address with the request's query; the browser carries the fragment over. */
+/** 307 to the canonical address with the request's path and query; the browser carries the fragment over. */
 function canonicalRedirect(canonicalBaseUrl: string, url: URL): Response {
   return new Response(null, {
     status: 307,
     headers: {
-      Location: `${new URL(canonicalBaseUrl).href}${url.search}`,
+      Location: new URL(`${url.pathname}${url.search}`, canonicalBaseUrl).href,
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
     },

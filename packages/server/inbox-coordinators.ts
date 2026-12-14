@@ -13,6 +13,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
 import { ulid } from "@plannotator/core/inbox-types";
 import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
 import type {
@@ -22,9 +23,9 @@ import type {
   InboxCoordinator,
   InboxCoordinatorAsk,
   InboxCoordinatorActivity,
-  InboxCoordinatorFlag,
   InboxCoordinatorOpened,
   InboxCoordinatorOpenedWhat,
+  InboxCoordinatorPassedUp,
   InboxCoordinatorReminder,
   InboxCoordinatorSettings,
   InboxCoordinatorThread,
@@ -34,6 +35,7 @@ import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, CO
 import { coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { coordinatorToldStarted } from "@plannotator/shared/inbox/coordinator-watch";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
@@ -41,6 +43,7 @@ export const INBOX_COORDINATORS_FILE = "coordinators.json";
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
   list(): InboxCoordinator[];
+  workerSessions(store: Pick<InboxStore, "message" | "threadOwner">): ReadonlySet<string>;
   get(id: string): InboxCoordinator | null;
   /** A new coordinator for chat `thread_id`. Refused: `already_coordinator`, `thread_held`. */
   make(input: { thread_id: string; name: string | null }, now?: Date): InboxCoordinator;
@@ -59,8 +62,6 @@ export interface InboxCoordinatorStore {
   setInstructions(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>): InboxCoordinator;
-  /** The person's answer to a flag. Null: no such flag on a thread it holds. */
-  decideFlag(id: string, threadId: string, questionId: string, decision: "dismissed" | "kept", now?: Date): InboxCoordinatorFlag | null;
   /** Summary lines the person cleared (each cleaned; one already cleared is cleared again, now). Bounded as coordinator-cleared.ts says. */
   clearLines(id: string, lines: readonly string[], now?: Date): InboxCoordinator;
 
@@ -72,10 +73,9 @@ export interface InboxCoordinatorStore {
   setAsk(id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
-  /** Flags a question in a held thread (again: its words change and the person's answer is cleared). Past the total the oldest answered ones fall off, never a waiting one. */
-  flag(id: string, threadId: string, input: { question_id: string; why: string; question?: string | null; from_message_id?: string | null }, now?: Date): InboxCoordinatorFlag | null;
-  /** Takes a flag back. False: no such flag on a thread it holds. */
-  unflag(id: string, threadId: string, questionId: string): boolean;
+  /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
+  passUp(id: string, threadId: string, items: readonly Omit<InboxCoordinatorPassedUp, "at">[], now?: Date): { added: InboxCoordinatorPassedUp[]; already: InboxCoordinatorPassedUp[] } | null;
+  takeBack(id: string, threadId: string, ids: readonly string[]): string[];
   /** Appends one activity line; the oldest fall off past the cap. */
   log(id: string, input: { kind: InboxCoordinatorActivity["kind"]; thread_id: string | null; text: string }, now?: Date): InboxCoordinatorActivity;
   /** Points the person at a thread it holds (null: at none). Null answer: it does not hold the thread. */
@@ -160,38 +160,32 @@ function stampedOf(value: unknown, clean: (text: unknown) => string | null): { t
   return text ? { text, at: v.at } : null;
 }
 
-function flagOf(value: unknown): InboxCoordinatorFlag | null {
-  const f = value as Partial<InboxCoordinatorFlag> | null;
-  if (!f || typeof f !== "object" || !isText(f.question_id) || !isText(f.at)) return null;
-  const why = cleanLine(f.why, COORDINATOR_CAPS.why);
-  if (!why) return null;
-  const decided = (f.decision === "dismissed" || f.decision === "kept") && isText(f.decided_at);
+/** Fields this build does not know are kept. */
+function passedUpOf(value: unknown): InboxCoordinatorPassedUp | null {
+  const p = value as Partial<InboxCoordinatorPassedUp> | null;
+  if (!p || typeof p !== "object" || !isText(p.id) || !isText(p.at) || (p.kind !== "question" && p.kind !== "plan")) return null;
+  // Never cut (the owner, 2026-12-14: "no limits anywhere").
+  const prompt = cleanLine(p.prompt, Number.POSITIVE_INFINITY);
+  if (!prompt) return null;
   return {
-    ...f,
-    question_id: f.question_id,
-    why,
-    question: cleanLine(f.question, COORDINATOR_CAPS.question),
-    from_message_id: isText(f.from_message_id) ? f.from_message_id : null,
-    at: f.at,
-    decision: decided ? f.decision! : null,
-    decided_at: decided ? f.decided_at! : null,
+    ...p,
+    id: p.id,
+    kind: p.kind,
+    why: cleanLine(p.why, Number.POSITIVE_INFINITY),
+    prompt,
+    from_message_id: isText(p.from_message_id) ? p.from_message_id : null,
+    at: p.at,
   };
 }
 
 /**
- * A thread's flags, bounded at `COORDINATOR_CAPS.flagged_total`: the ones the person answered longest ago fall off
- * first; a flag still waiting on them never does.
+ * A flag an older build wrote, still waiting on the person, read as the passed-up question that replaced flags (the
+ * person, 2026-12-14). One the person dismissed or kept is dropped.
  */
-function boundedFlags(flags: InboxCoordinatorFlag[]): InboxCoordinatorFlag[] {
-  const over = flags.length - COORDINATOR_CAPS.flagged_total;
-  if (over <= 0) return flags;
-  const drop = new Set(
-    flags
-      .filter((f) => f.decision)
-      .sort((a, b) => (a.decided_at ?? "").localeCompare(b.decided_at ?? ""))
-      .slice(0, over),
-  );
-  return flags.filter((f) => !drop.has(f));
+function flagAsPassedUp(value: unknown): InboxCoordinatorPassedUp | null {
+  const f = value as { question_id?: unknown; why?: unknown; question?: unknown; from_message_id?: unknown; at?: unknown; decision?: unknown } | null;
+  if (!f || typeof f !== "object" || !isText(f.question_id) || !f.question_id.includes("/") || f.decision === "dismissed" || f.decision === "kept") return null;
+  return passedUpOf({ id: f.question_id, kind: "question", why: f.why, prompt: isText(f.question) ? f.question : f.question_id, from_message_id: f.from_message_id, at: f.at });
 }
 
 function activityOf(value: unknown): InboxCoordinatorActivity | null {
@@ -220,16 +214,18 @@ const endedOf = (value: unknown) => {
 
 // Fields this build does not know are kept as they are, so a newer build's record survives an older build's write.
 function entryOf(value: unknown): InboxCoordinatorThread | null {
-  const e = value as Partial<InboxCoordinatorThread> | null;
+  const e = value as (Partial<InboxCoordinatorThread> & { flagged?: unknown }) | null;
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "sent" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
-  const { told: rawTold, done_at, released_at, quiet_at, status_line, flagged, ...rest } = e;
+  const { told: rawTold, done_at, released_at, quiet_at, status_line, flagged, passed_up, ...rest } = e;
   const told =
     rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
       ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...toldLastsOf(rawTold), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
-  const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
+  // A file written by hand, or by two writers, may hold the same id twice: the first is kept.
+  const passed = [...(Array.isArray(passed_up) ? passed_up.map(passedUpOf) : []), ...(Array.isArray(flagged) ? flagged.map(flagAsPassedUp) : [])]
+    .filter((p, i, all): p is InboxCoordinatorPassedUp => p !== null && all.findIndex((q) => q?.id === p.id) === i);
   return {
     ...rest,
     thread_id: e.thread_id,
@@ -241,7 +237,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
     ...(released_at ? { released_at } : {}),
     ...(told ? { told } : {}),
     ...(line ? { status_line: line } : {}),
-    ...(flags.length ? { flagged: flags } : {}),
+    ...(passed.length ? { passed_up: passed } : {}),
   };
 }
 
@@ -374,6 +370,26 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   return {
     list: () => load().map(copy),
+    workerSessions(store) {
+      const workers = new Set<string>();
+      const chats = load();
+      for (const c of chats) {
+        for (const entry of c.managed) {
+          const root = store.message(entry.thread_id);
+          // Re-adopting a Done thread replaces its managed entry, but the start stays on its root.
+          if (!root || (entry.how !== "started" && root.coordinator_note?.kind !== "start")) continue;
+          const session = inboxLaunchedSession(root);
+          if (session) workers.add(session);
+        }
+      }
+      for (const c of chats) {
+        if (!workers.size) break;
+        if (c.ended_at) continue;
+        const owner = store.threadOwner(c.thread_id)?.session;
+        if (owner) workers.delete(owner);
+      }
+      return workers;
+    },
     get: (id) => {
       const c = find(id);
       return c ? copy(c) : null;
@@ -432,15 +448,6 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return copy(c);
     },
-    decideFlag(id, threadId, questionId, decision, now = new Date()) {
-      const c = live(id);
-      const flag = heldEntry(c, threadId)?.flagged?.find((f) => f.question_id === questionId);
-      if (!flag) return null;
-      flag.decision = decision;
-      flag.decided_at = now.toISOString();
-      save();
-      return { ...flag };
-    },
     clearLines(id, lines, now = new Date()) {
       const c = live(id);
       const cleared = withCleared(c.cleared, lines, now.toISOString(), c.summary);
@@ -493,33 +500,39 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return copy(c);
     },
-    flag(id, threadId, input, now = new Date()) {
+    passUp(id, threadId, items, now = new Date()) {
       const entry = heldEntry(live(id), threadId);
-      const why = cleanLine(input.why, COORDINATOR_CAPS.why);
-      if (!entry || !why || !isText(input.question_id)) return null;
-      const flag: InboxCoordinatorFlag = {
-        question_id: input.question_id,
-        why,
-        question: cleanLine(input.question, COORDINATOR_CAPS.question),
-        from_message_id: isText(input.from_message_id) ? input.from_message_id : null,
-        at: now.toISOString(),
-        decision: null,
-        decided_at: null,
-      };
-      const others = (entry.flagged ?? []).filter((f) => f.question_id !== input.question_id);
-      // Answered ones fall off past the total, oldest first; one still waiting on the person never does.
-      entry.flagged = boundedFlags([...others, flag]);
-      save();
-      return { ...flag };
+      if (!entry) return null;
+      const at = now.toISOString();
+      const list = entry.passed_up ?? [];
+      const added: InboxCoordinatorPassedUp[] = [];
+      const already: InboxCoordinatorPassedUp[] = [];
+      for (const input of items) {
+        const there = list.find((p) => p.id === input.id);
+        if (there) {
+          already.push({ ...there });
+          continue;
+        }
+        const item = passedUpOf({ ...input, at });
+        if (!item) continue;
+        list.push(item);
+        added.push({ ...item });
+      }
+      if (added.length) {
+        entry.passed_up = list;
+        save();
+      }
+      return { added, already };
     },
-    unflag(id, threadId, questionId) {
+    takeBack(id, threadId, ids) {
       const entry = heldEntry(live(id), threadId);
-      if (!entry?.flagged?.some((f) => f.question_id === questionId)) return false;
-      const rest = entry.flagged.filter((f) => f.question_id !== questionId);
-      if (rest.length) entry.flagged = rest;
-      else delete entry.flagged;
+      const gone = (entry?.passed_up ?? []).filter((p) => ids.includes(p.id)).map((p) => p.id);
+      if (!entry || gone.length === 0) return [];
+      const rest = entry.passed_up!.filter((p) => !gone.includes(p.id));
+      if (rest.length) entry.passed_up = rest;
+      else delete entry.passed_up;
       save();
-      return true;
+      return gone;
     },
     log(id, input, now = new Date()) {
       const c = live(id);

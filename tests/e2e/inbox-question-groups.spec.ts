@@ -82,7 +82,7 @@ async function open(subject: string, body: string) {
   return card;
 }
 
-// The Inbox reads its coordinator store on startup. Seed a real flag before the binary opens it.
+// The Inbox reads its coordinator store on startup. Seed a real passed-up question before the binary opens it.
 function seedCoordinator(dataDir: string, root: string) {
   refuseRealDataDir(dataDir, 'tests/e2e/inbox-question-groups.spec.ts');
   const inbox = InboxStore.open(dataDir);
@@ -97,10 +97,10 @@ function seedCoordinator(dataDir: string, root: string) {
   const store = createInboxCoordinators(dataDir);
   const coordinator = store.make({ thread_id: chat.thread_id, name: 'Launch review' });
   store.add(coordinator.id, { thread_id: work.thread_id, how: 'started', from_message_id: chat.id });
-  store.flag(coordinator.id, work.thread_id, {
-    question_id: work.id + '/' + inbox.questionsOf(work.id)[0]!.key, question: prompt,
+  store.passUp(coordinator.id, work.thread_id, [{
+    id: work.id + '/' + inbox.questionsOf(work.id)[0]!.key, kind: 'question', prompt,
     why: 'The old one clashes with the proxy.', from_message_id: chat.id,
-  });
+  }]);
   return chat.thread_id;
 }
 
@@ -246,24 +246,19 @@ test('a plain question draws none of the new parts', async () => {
   expect(world.errors).toEqual([]);
 });
 
-test('at 414px a coordinator flag leaves the question and reason readable above both touch targets', async () => {
+test('at 414px a passed-up question leaves its words readable above a full-size Send', async () => {
   const page = await world.context.newPage();
   try {
     await page.setViewportSize({ width: 414, height: 896 });
     await page.goto(world.url + '#thread=' + world.chat);
-    // Exercise the flag under its chat message. A loose flag above the conversation has different space.
-    const flag = page.locator('[data-co-chat] article[data-message-article] [data-co-under] [data-co-flag]');
-    await expect(flag).toBeVisible();
-    await expect(flag.getByRole('button')).toHaveCount(2);
-    const fits = await flag.evaluate((el) => {
-      const words = [...el.querySelectorAll<HTMLElement>('.ib-co-flagt, .ib-co-flagwhy')];
+    // Exercise the card under its chat message. A loose one above the conversation has different space.
+    const card = page.locator('[data-co-chat] article[data-message-article] [data-co-under] [data-co-passed-up-question]');
+    await expect(card).toBeVisible();
+    const fits = await card.evaluate((el) => {
+      const words = el.querySelector<HTMLElement>('fieldset.question-block')!;
+      const send = el.querySelector<HTMLElement>('[data-co-passed-up-send]')!.getBoundingClientRect();
       const rect = el.getBoundingClientRect();
-      const bottom = Math.max(...words.map((w) => w.getBoundingClientRect().bottom));
-      return words.length === 2 && words.every((w) => w.scrollHeight <= w.clientHeight && w.scrollWidth <= w.clientWidth)
-        && [...el.querySelectorAll('button')].every((button) => {
-          const box = button.getBoundingClientRect();
-          return box.y >= bottom && box.height >= 44 && box.right <= rect.right;
-        });
+      return words.scrollWidth <= words.clientWidth && send.y >= words.getBoundingClientRect().bottom && send.height >= 44 && send.right <= rect.right;
     });
     expect(fits).toBe(true);
   } finally {

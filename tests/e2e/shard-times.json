@@ -77,6 +77,7 @@
   "inbox-compose.spec.ts": 93,
   "inbox-contents.spec.ts": 41,
   "inbox-context-note-width.spec.ts": 1,
+  "inbox-coordinator-feed.spec.ts": 75,
   "inbox-coordinator-page-phone-webkit.spec.ts": 20,
   "inbox-coordinator-file-tabs.spec.ts": 25,
   "inbox-coordinator-projects.spec.ts": 12,
@@ -390,5 +391,6 @@
   "compact-panel-swipe.spec.ts": 181,
   "review-semantic-pool.spec.ts": 9,
   "inbox-thread-picker.spec.ts": 4,
-  "inbox-thread-picker-machines.spec.ts": 4
+  "inbox-thread-picker-machines.spec.ts": 4,
+  "inbox-desktop-strip.spec.ts": 10
 }
