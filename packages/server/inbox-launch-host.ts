@@ -373,6 +373,11 @@ export interface LaunchHost {
    * running anything there); absent, none.
    */
   choices?(options?: { defaultIn?: string | null }): Promise<Omit<InboxLaunchChoices, "last"> | null>;
+  /**
+   * The binary and env its own usage is read with (OpenCode: `opencode api`, inbox-opencode-usage.ts), the same its
+   * model lists are read with; null when it is not found. None: no usage read here.
+   */
+  usageSource?(): Promise<{ bin: string; env: LaunchEnv; home: string } | null>;
   /** What compose gets while `choices` takes longer than the offer's wait (OpenCode: `reading`). None: no lists. */
   readonly choicesWhileReading?: Omit<InboxLaunchChoices, "last">;
   /** How a launch made now in `folder` starts; fixed on the record at Send (never full in T3 Code or Orca for an agent other than Claude Code). */

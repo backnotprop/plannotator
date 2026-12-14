@@ -3384,6 +3384,11 @@ ${result.text}`);
       return host ? available(host) : null;
     },
 
+    /** Where `agent`'s own usage is read from (its host's `usageSource`); null for no such host, one not offered, or one with no usage read. */
+    usageSourceFor(agent: string): Promise<{ bin: string; env: LaunchEnv; home: string } | null> | null {
+      return offeredHost(agent)?.usageSource?.() ?? null;
+    },
+
     /** Whether `agent` starts in `folder` without a trust prompt (a coordinator's `start` asks first); null for no such host, or one not offered. */
     trustsFolder(agent: string, folder: string): boolean | null {
       return offeredHost(agent)?.trusts(folder) ?? null;

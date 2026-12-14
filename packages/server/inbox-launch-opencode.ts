@@ -827,6 +827,13 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
 
     /** Every login read the Inbox makes: held for the list reads (not a shell that did not answer). */
     loginRead: holdLogin,
+
+    /** Its usage read's binary and env: the list reads' own (`listSource`, filtered by `openCodeListEnv`), so it reads the profile a session uses. */
+    async usageSource() {
+      const e = await ctx.environment();
+      const bin = binOf(e);
+      return bin ? { bin, env: openCodeListEnv((await listSource()).env), home: e.homeDir } : null;
+    },
     choicesWhileReading: OPENCODE_CHOICES_READING,
 
     // The key: the binary (path@version), which env the read starts from, and OpenCode's config and sign-in files'
