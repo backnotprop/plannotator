@@ -25,7 +25,7 @@ export function decideEntryShown(count: number): boolean {
  * One decision, a question or a lone action item: "Decide this one".
  */
 export function decideThreadLabel(count: number, listed: number): string {
-  if (count === 1) return 'Decide this one';
+  if (count === 1 && listed <= 1) return 'Decide this one';
   return count === listed ? `Decide these ${formatCount(count)}` : `Decide ${formatCount(count)} one at a time`;
 }
 
