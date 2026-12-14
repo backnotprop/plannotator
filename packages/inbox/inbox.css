@@ -7122,9 +7122,11 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* 👍 shows no words, on a phone too (they stay its name, and its tip says them to the keyboard). */
 .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 .pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { padding-inline: 10px; justify-content: center; }
-/* Apple's 👍 inks only the left ~3/4 of its advance: trim the advance to the ink, so the glyph sits centred between its
-   seams with Reply's inner gap. A whole-pixel size keeps the bitmap on the centre line at every text size. */
-.pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji { margin-inline: -0.04em -0.29em; font-size: round(var(--ib-fs-15, 15px), 1px); }
+/* Apple's 👍 inks only the left ~3/4 of its advance, on its right in either direction: trim the advance to the ink, so
+   the glyph sits centred between its seams with Reply's inner gap (ReactionTray.tsx marks it; other emoji and other
+   platforms' 👍 fill their advance). A whole-pixel size keeps the bitmap on the centre line at every text size. */
+.pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji[data-apple-thumb] { margin-left: -0.04em; margin-right: -0.29em; }
+.pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji { font-size: round(var(--ib-fs-15, 15px), 1px); }
 /* Every line the same (the owner's pick, 2026-12-14): the answers' segments, and the groups after them (an ended
    session's actions, the step line, the draft note), each take the row's gap back (`--ib-foot-gap`: the literal 8 px
    gap, 6 px tight; change them together) and draw a 1 × 14 line on the edge they share, a seam inside the answers and
