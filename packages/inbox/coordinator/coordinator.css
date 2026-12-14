@@ -542,11 +542,11 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   font-weight: 100 900;
   font-display: swap;
 }
-.ib-co-answer:has(.ib-co-decide) .ib-co-question {
+.ib-co-question:has(+ .ib-co-actions .ib-co-decide) {
   margin: 0 0 9px; padding: 4px 0 0; font-size: var(--ib-fs-14, 14px); font-family: "Geist", var(--font-sans); font-weight: 600; color: var(--foreground);
 }
 .ib-co-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 4px; }
-.ib-co-peek > .ib-co-open-thread, .ib-co-actions, .ib-co-answer > .ib-co-decide { margin-bottom: 9px; }
+.ib-co-peek > .ib-co-open-thread, .ib-co-actions { margin-bottom: 9px; }
 .ib-co-open-thread, .ib-co-decide {
   display: inline-flex; align-items: center; gap: 6px; min-height: 30px; max-width: 100%;
   font: 500 var(--ib-fs-12-5, 12.5px)/16px "Geist", var(--font-sans); cursor: pointer;
@@ -556,14 +556,16 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-open-thread:hover { background: var(--co-step); color: var(--foreground); }
 .ib-co-decide {
   --co-outline: var(--primary);
-  padding-inline: 11px; color: var(--primary); border: 1px solid var(--co-outline);
+  padding-inline: 11px; color: var(--ib-raise-primary-on-tint, var(--foreground)); border: 1px solid var(--co-outline);
   background: color-mix(in srgb, var(--co-outline) 8%, transparent);
 }
+/* Reserve the button’s space while the decision queue catches up with the thread. */
+.ib-co-decide:disabled { visibility: hidden; }
 .ib-co-decide:hover { background: color-mix(in srgb, var(--co-outline) 16%, transparent); }
-.theme-plannotator-graphite .ib-co-decide { --co-outline: #8f80ff; color: #b2a8ff; }
-.theme-plannotator-graphite .ib-co-open-thread { color: #b8b8b8; }
-.theme-plannotator-graphite.light .ib-co-decide { --co-outline: #5c49ee; color: #4725ce; }
-.theme-plannotator-graphite.light .ib-co-open-thread { color: #505050; }
+:is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-decide { --co-outline: #8f80ff; color: #b2a8ff; }
+:is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-open-thread { color: #b8b8b8; }
+:is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-decide { --co-outline: #5c49ee; color: #4725ce; }
+:is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-open-thread { color: #505050; }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-decide, .ib-co-open-thread { position: relative; }
   .ib-co-actions { margin-top: 7px; }
