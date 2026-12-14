@@ -106,6 +106,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     steps: () => null,
     projects: () => [],
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    ...(opts.offered ? { offered: opts.offered } : {}),
     run,
     now: () => state.now,
   });
@@ -202,6 +203,30 @@ describe("start", () => {
     const refused = await t3.start({ agent: undefined });
     expect([refused.status, refused.json.error]).toEqual([422, "agent: which agent to start: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe."]);
     expect(t3.started).toEqual([]);
+  });
+
+  test("person names the agent start uses with no --agent, in every case: an Antigravity chat while Antigravity is not offered is neither promised nor started", async () => {
+    const offer = { antigravity: false };
+    for (const [startsWith, chatHost, antigravity, expected] of [
+      [null, "antigravity", false, null],
+      [null, "antigravity", true, "antigravity"],
+      ["antigravity", "claude-code", false, "claude-code"],
+      ["antigravity", "t3", false, null],
+      ["pi", "antigravity", false, "pi"],
+      [null, "codex", false, "codex"],
+    ] as const) {
+      offer.antigravity = antigravity;
+      const w = setup({ offered: (agent) => agent === "antigravity" && offer.antigravity });
+      w.owners.msg_chat!.host = chatHost;
+      w.coordinators.setSettings(w.me().id, { starts_with: startsWith });
+      const person = await w.call({ verb: "person" });
+      expect(person.json.json.settings.starts_with_now).toBe(expected);
+      const settingsLine = (person.json.text as string).split("\n").find((l) => l.startsWith("Their settings: "));
+      expect(settingsLine).toBe(expected ? `Their settings: start new threads with ${{ antigravity: "Antigravity", "claude-code": "Claude Code", pi: "Pi", codex: "Codex" }[expected]} · look after every project` : "Their settings: look after every project");
+      const started = await w.start({ agent: undefined });
+      expect(started.status).toBe(expected ? 200 : 422);
+      expect(w.started.map((s) => (s.body.to as { launch: { agent: string } }).launch.agent)).toEqual(expected ? [expected] : []);
+    }
   });
 
   test("refused, with nothing started: an agent it cannot start, no or two places, a project not here, a folder its agent does not trust", async () => {

@@ -24,7 +24,7 @@ import { inboxHostName, isInboxActionReport, isInboxNote, isInboxSessionId, isT3
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorStartAgents, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorStartsWithNow, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
@@ -58,6 +58,8 @@ export interface CoordinatorAgentDeps {
   steps: (threadId: string) => InboxSteps | null;
   /** This computer's projects: `person` names the ones the person's "Looks after" holds. */
   projects: () => { id: string; name: string }[];
+  /** Whether New message offers the agent now (as `createCoordinatorRun`'s): `person` names only an agent `start` can start. Absent: never. */
+  offered?: (agent: string) => boolean;
   /**
    * The thread's agent is stopped now: its newest launch's run line, a session the person started there too (whose
    * thread `stop` and `restart` refuse, `person_took_over`). Absent: never read as stopped.
@@ -267,7 +269,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         // What the person wrote for it and chose on its page: only this chat's own agent reads them (`coordinatorOfSession`).
         const instructions = c.instructions ?? null;
         const { starts_with, looks_after } = coordinatorSettings(c);
-        const settings = { starts_with, looks_after };
+        // What `start` with no --agent would start now (`coordinatorStartsWithNow`, as inbox-coordinator-run.ts reads it).
+        const starts_with_now = coordinatorStartsWithNow(starts_with, deps.threadOwner(c.thread_id)?.host ?? null, (kind) => deps.offered?.(kind) === true);
+        const settings = { starts_with, starts_with_now, looks_after };
         const json = { ...chatPersonOf(chat), instructions, settings, cleared, threads };
         const head = `In your chat: last here ${json.last_here ? `${ageWords(t - Date.parse(json.last_here))} ago` : "never"}.`;
         // A saved time the file holds but no clock can read: the words without when.
@@ -276,7 +280,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           ? [`Their instructions for you${Number.isFinite(savedAt) ? ` (saved ${ageWords(t - savedAt)} ago)` : ""}:`, ...instructions.text.split("\n").map((l) => (l ? `  ${l}` : ""))]
           : ["They gave you no instructions."];
         const clears = cleared.map((x) => `  summary line they cleared (${x.at}): ${x.text}`);
-        return { text: [head, ...wrote, settingsText(settings, deps.projects, deps.threadOwner(c.thread_id)?.host ?? null),...clears, ...threads.map(personText)].join("\n"), json };
+        return { text: [head, ...wrote, settingsText(settings, deps.projects), ...clears, ...threads.map(personText)].join("\n"), json };
       }
       let entry = liveEntry(c, ask.thread!);
       if (!entry) {
@@ -387,9 +391,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
 }
 
 /** The person's settings in the words of their page; a project not on this computer reads as its id. */
-function settingsText(s: InboxCoordinatorSettings, projects: CoordinatorAgentDeps["projects"], chatHost: string | null): string {
-  // "The chat's agent": the chat's own host, when `start` can start it.
-  const startsWith = s.starts_with ?? (chatHost && coordinatorStartAgents(() => true).includes(chatHost) ? chatHost : null);
+function settingsText(s: InboxCoordinatorSettings & { starts_with_now: string | null }, projects: CoordinatorAgentDeps["projects"]): string {
+  const startsWith = s.starts_with_now;
   const known = s.looks_after === "all" ? [] : projects();
   const looks = s.looks_after === "all" ? "every project" : s.looks_after.map((id) => known.find((p) => p.id === id)?.name ?? id).join(", ");
   return `Their settings: ${startsWith ? `start new threads with ${inboxHostName(startsWith)} · ` : ""}look after ${looks}`;

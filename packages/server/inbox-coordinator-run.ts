@@ -25,7 +25,7 @@ import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-c
 import { INBOX_HOST_NAMES, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, coordinatorStartAgents, coordinatorStartsWithNow } from "@plannotator/shared/inbox/coordinator-fields";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { readsAsYou } from "./inbox-sessions";
@@ -254,10 +254,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
 
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
     // The fixed kinds, and Antigravity only while New message offers it (unless its off switch is set): read per start.
-    const startable = coordinatorStartAgents((kind) => deps.offered?.(kind) === true);
-    // "The chat's agent" (no starts_with): the host of the chat's owner now, the one the page's Agent row shows.
-    const chatHost = deps.threadOwner(c.thread_id)?.host ?? null;
-    const agent = ask.agent ?? coordinatorSettings(c).starts_with ?? (chatHost && startable.includes(chatHost) ? chatHost : undefined);
+    const offered = (kind: string) => deps.offered?.(kind) === true;
+    const startable = coordinatorStartAgents(offered);
+    // No --agent: what `person` names (the chat's agent is the host of the chat's owner now, as the page's Agent row shows).
+    const agent = ask.agent ?? coordinatorStartsWithNow(coordinatorSettings(c).starts_with, deps.threadOwner(c.thread_id)?.host ?? null, offered) ?? undefined;
     if (!agent) throw bad("agent", `which agent to start: ${startable.join(", ")}.`);
     if (!startable.includes(agent)) throw bad("agent", `one of ${startable.join(", ")}.`);
     if ((ask.project === undefined) === (ask.folder === undefined)) throw bad("project", "a project (--project) or a folder (--folder), one of them.");
