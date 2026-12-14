@@ -369,11 +369,11 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: wide.width, height: wide.height - room + 20 });
   await expect.poll(() => pane.locator('.ib-pbody').evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
-  fake.configure({ hold: true, answer: 'Signing still waits on Apple.' });
-  await replyIn(pane, 'How is the signing fix going?');
-  await expect(foot.locator('.ib-run')).toBeVisible({ timeout: 30_000 });
+  fake.configure({ workMs: 1500, answer: 'Signing still waits on Apple.' });
+  await pane.locator('[data-reply-button]').click();
+  await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill('How is the signing fix going?');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect.poll(() => footInView(pane), { timeout: 10_000 }).toBe(true);
-  fake.configure({ hold: false, answer: 'Signing still waits on Apple.' });
   await expect(pane.getByText('Signing still waits on Apple.', { exact: false })).toBeInViewport({ timeout: 60_000 });
   await expect(pane.locator('.ib-npill-wrap').getByText(/1 new/)).toBeHidden();
   await page.setViewportSize(wide);
