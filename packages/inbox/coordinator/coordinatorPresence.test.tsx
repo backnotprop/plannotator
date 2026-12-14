@@ -96,7 +96,7 @@ test.skipIf(!hasDom)("one Totman per chat in the header and sidebar until a face
   );
   const face = host.querySelector('.ib-co-face')!;
   expect(face.getAttribute('data-co-face')).toBe('lch_a1');
-  const src = face.querySelector('img')?.getAttribute('src');
+  const src = face.querySelector('img')!.getAttribute('src');
   expect(src).toBeTruthy();
   expect([...host.querySelectorAll('.ib-co-totman')].map((img) => img.getAttribute('src'))).toEqual([src, src]);
 
