@@ -1017,12 +1017,15 @@ test('J7: the shortcut map, from anywhere', async () => {
   await expect(item).toBeFocused();
   await press('Enter');
   await expect(map()).toBeVisible();
+  // Show keys on buttons starts off (its default); the map's switch turns it on, and the keycaps appear.
   await tabTo(map().locator('[data-map-hints]'));
-  await press('Space');
   await expect(map().locator('[data-map-hints]')).toHaveAttribute('aria-checked', 'false');
+  await expect(keycaps()).toHaveCount(0);
+  await press('Space');
+  await expect(map().locator('[data-map-hints]')).toHaveAttribute('aria-checked', 'true');
   await press('Escape');
   await at('map closed', { focus: button, address: addr(checkout), view: 'thread' });
-  await expect(keycaps()).toHaveCount(0);
+  await expect(keycaps().first()).toBeVisible();
   expect(await page.evaluate(() => history.length), 'the map from the Help menu adds no history').toBe(beforeButton);
 });
 
