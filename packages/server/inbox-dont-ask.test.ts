@@ -1,7 +1,7 @@
 /**
  * "Don't ask again" (inbox-dont-ask.ts, shared/inbox/dont-ask.ts). What regresses: a tick that changes the answer's
  * revision (a sent answer reads unsent again); a reply that does not ask the agent, or asks it with the wrong id;
- * `add_rule` from the person's words not shown where they look, a duplicate or a missing `replaces` written, a cloud
+ * `add_rule` from the person's words not saved, a duplicate or a missing `replaces` written, a multi-line rule split, a cloud
  * agent saving without the person's tick, or past the rules' room; the line
  * missing from the agent kind's own rules that replace the shared ones; the person's own rule asked of the agent
  * again; Undo leaving the line behind; and the rules written anywhere but the test's own folder. No Inbox runs.
@@ -10,7 +10,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxPromptHost, InboxPromptsChange, InboxRuleAdded } from "@plannotator/core/inbox-types";
+import type { InboxPromptHost, InboxPromptsChange } from "@plannotator/core/inbox-types";
 import { loadConfig, type PlannotatorConfig } from "@plannotator/shared/config";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_ADD_RULE_ALREADY, INBOX_ADD_RULE_NO_SESSION, INBOX_ADD_RULE_NO_SUCH_RULE, INBOX_ADD_RULE_REFUSED } from "@plannotator/shared/inbox/dont-ask";
@@ -45,11 +45,7 @@ function world(options: { host?: string; rules?: { shared?: string; pi?: string 
   const store = InboxStore.open(dir, { now: () => new Date((clock += 1000)) });
   const project = store.ensureProject({ name: "harbor", root: join(dir, "harbor") });
   const memory = memoryConfig(options.rules);
-  let held: Record<string, InboxRuleAdded[]> = {};
-  const pending = { load: () => held, save: (all: Record<string, InboxRuleAdded[]>) => void (held = all) };
-  // The person's press: a request that says `window` (the real check is inbox-cross-site.ts isWindowRequest).
-  const personPress = (req: Request) => req.headers.get("x-test-window") === "1";
-  const dontAsk = createInboxDontAsk({ store, loadConfig: memory.loadConfig, saveRules: memory.saveRules, refreshNotes: async () => {}, wakes: () => WAKES, pending, personPress });
+  const dontAsk = createInboxDontAsk({ store, loadConfig: memory.loadConfig, saveRules: memory.saveRules, refreshNotes: async () => {}, wakes: () => WAKES });
   let keys = 0;
   const author = { kind: "agent" as const, host: options.host ?? "claude-code", session: "ses-charlie", name: null };
   const asked = store.sendMessage({
@@ -64,17 +60,7 @@ function world(options: { host?: string; rules?: { shared?: string; pi?: string 
   const send = () => store.sendReply(asked.id, { questions: [{ key: q().key, revision: q().revision }], idempotency_key: `k${keys++}` }).reply;
   const tick = (on = true) => dontAsk.press(asked.id, q().key, { on });
   const sharedRules = () => memory.config.prompts.inbox.rules;
-  /** The rows the window draws on a message (Undo not pressed). */
-  const rows = (id: string) => (store.message(id)?.rule_added ?? []).filter((row) => !row.undone_at);
-  /** A row's Undo, pressed in the window (`window`) or by a bare call. */
-  const undo = (messageId: string, id: string, window = true) =>
-    dontAsk.route(
-      new Request(`http://x/api/inbox/messages/${messageId}/rule-added`, { method: "POST", headers: window ? { "x-test-window": "1" } : {} }),
-      `/api/inbox/messages/${messageId}/rule-added`,
-      (body, status) => Response.json(body, { status: status ?? 200 }),
-      async () => ({ undo: true, id }),
-    );
-  return { store, dontAsk, asked, q, pick, send, tick, memory, sharedRules, author, rows, undo, project, pending: () => held };
+  return { store, dontAsk, asked, q, pick, send, tick, memory, sharedRules, author, project };
 }
 
 describe("the tick", () => {
@@ -130,51 +116,21 @@ describe("add_rule", () => {
   }
   const RULE = "Deploy harbor's staging copy yourself once its tests are green; don't ask.";
 
-  test("the person's request: the card says the rule; a second rule on that reply is one from their words, shown under it", async () => {
+  test("the person's request: the card says the rule; more rules from their words are saved at once, nothing drawn in the thread", async () => {
     const w = await asked();
     const added = await w.dontAsk.addByAgent({ rule: `${RULE}\n`, reply_to: w.reply.id, agent_session: "ses-charlie" });
     expect(added).toEqual({ text: RULE, question: `${w.asked.id}/${w.q().key}` });
     expect(w.sharedRules()).toBe(RULE);
     expect(w.q().dont_ask?.rule).toMatchObject({ text: RULE, by: "agent", slots: ["shared"] });
-    expect(w.rows(w.reply.id)).toEqual([]);
+    const before = w.store.thread(w.asked.thread_id)!.messages.length;
     await w.dontAsk.addByAgent({ rule: "Another one.", reply_to: w.reply.id, agent_session: "ses-charlie" });
-    await w.dontAsk.addByAgent({ rule: "And a third.", reply_to: w.reply.id, agent_session: "ses-charlie" });
+    await w.dontAsk.addByAgent({ rule: "And a third.", agent_session: "ses-bob", agent_host: "claude-code" });
     expect(w.sharedRules()).toBe(`${RULE}\nAnother one.\nAnd a third.`);
     expect(w.q().dont_ask?.rule?.text).toBe(RULE);
-    // Two saves under one message: each keeps its own row, and each row's Undo takes out only its own line.
-    expect(w.rows(w.reply.id).map((row) => row.text)).toEqual(["Another one.", "And a third."]);
-    await w.undo(w.reply.id, w.rows(w.reply.id)[0]!.id);
-    expect(w.sharedRules()).toBe(`${RULE}\nAnd a third.`);
-    expect(w.rows(w.reply.id).map((row) => row.text)).toEqual(["And a third."]);
+    expect(w.store.thread(w.asked.thread_id)!.messages.length).toBe(before);
   });
 
-  test("from words with no reply_to: shown under the newest message of the session's thread, which reads as new again", async () => {
-    const w = world();
-    w.pick();
-    const reply = w.send();
-    w.store.markSeen(w.asked.thread_id);
-    expect(w.store.listRow(w.asked.thread_id)?.unseen).toBe(0);
-    await w.dontAsk.addByAgent({ rule: RULE, agent_session: "ses-charlie", agent_host: "claude-code" });
-    expect(w.sharedRules()).toBe(RULE);
-    expect(w.rows(reply.id).map((row) => row.text)).toEqual([RULE]);
-    // The row is news on its thread as a new message would be, until the person looks.
-    expect(w.store.listRow(w.asked.thread_id)?.unseen).toBe(1);
-    w.store.markSeen(w.asked.thread_id);
-    expect(w.store.listRow(w.asked.thread_id)?.unseen).toBe(0);
-  });
-
-  test("a session that never wrote: the row waits, and goes on that session's next message", async () => {
-    const w = world();
-    await w.dontAsk.addByAgent({ rule: "Be brief.", agent_session: "ses-bob", agent_host: "claude-code" });
-    expect(w.sharedRules()).toBe("Be brief.");
-    expect(w.pending()["ses-bob"]?.map((row) => row.text)).toEqual(["Be brief."]);
-    const next = w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "claude-code", session: "ses-bob", name: null }, body: "Done.", thread: "bob", idempotency_key: "bob-1" }).message;
-    w.dontAsk.attachPending(next);
-    expect(w.rows(next.id).map((row) => row.text)).toEqual(["Be brief."]);
-    expect(w.pending()["ses-bob"]).toBeUndefined();
-  });
-
-  test("with no session at all it is refused: nothing could show the change", async () => {
+  test("with no session at all it is refused", async () => {
     const w = world();
     await expect(w.dontAsk.addByAgent({ rule: "Be brief." })).rejects.toThrow(INBOX_ADD_RULE_NO_SESSION);
     expect(w.sharedRules()).toBeUndefined();
@@ -191,59 +147,12 @@ describe("add_rule", () => {
     expect(w.sharedRules()).toBe("Merge when green.");
   });
 
-  test("Undo on the message: a new line goes, a replaced one comes back with the line it replaced kept", async () => {
-    const w = world({ rules: { shared: "Be brief." } });
-    w.pick();
-    const reply = w.send();
-    await w.dontAsk.addByAgent({ rule: RULE, reply_to: reply.id, agent_session: "ses-charlie" });
-    // A bare call (an agent's curl) is not the person's press: nothing changes.
-    expect((await w.undo(reply.id, w.rows(reply.id)[0]!.id, false))!.status).toBe(403);
-    expect(w.sharedRules()).toBe(`Be brief.\n${RULE}`);
-    await w.undo(reply.id, w.rows(reply.id)[0]!.id);
-    expect(w.sharedRules()).toBe("Be brief.");
-    expect(w.rows(reply.id)).toEqual([]);
-    await w.dontAsk.addByAgent({ rule: "Be very brief.", replaces: "Be brief.", reply_to: reply.id, agent_session: "ses-charlie" });
-    expect(w.sharedRules()).toBe("Be very brief.");
-    // The row shows the new line and the one it replaced.
-    expect(w.rows(reply.id)).toMatchObject([{ text: "Be very brief.", was: "Be brief." }]);
-    await w.undo(reply.id, w.rows(reply.id)[0]!.id);
-    expect(w.sharedRules()).toBe("Be brief.");
-  });
-
-  test("a removal leaves a row with the line taken out; Undo puts it back where it was", async () => {
-    const w = world({ rules: { shared: `Be brief.\n${RULE}\nMerge when green.` } });
-    w.pick();
-    const reply = w.send();
-    await w.dontAsk.addByAgent({ rule: "", replaces: RULE, reply_to: reply.id, agent_session: "ses-charlie" });
-    expect(w.sharedRules()).toBe("Be brief.\nMerge when green.");
-    expect(w.rows(reply.id)).toMatchObject([{ text: "", was: RULE }]);
-    await w.undo(reply.id, w.rows(reply.id)[0]!.id);
-    expect(w.sharedRules()).toBe(`Be brief.\n${RULE}\nMerge when green.`);
-  });
-
-  test("a row whose change no longer stands reads gone (no Undo that would do nothing); one that stands does not", async () => {
-    const w = world({ rules: { shared: "Be brief.\nMerge when green." } });
-    w.pick();
-    const reply = w.send();
-    await w.dontAsk.addByAgent({ rule: RULE, reply_to: reply.id, agent_session: "ses-charlie" });
-    await w.dontAsk.addByAgent({ rule: "", replaces: "Be brief.", reply_to: reply.id, agent_session: "ses-charlie" });
-    const gone = () => w.dontAsk.asTheyStand(w.store.message(reply.id)!).rule_added!.map((row) => row.gone ?? false);
-    expect(gone()).toEqual([false, false]);
-    // Later the added line is replaced, and the removed one is written back (Settings, another agent, a linked machine).
-    await w.dontAsk.addByAgent({ rule: "Deploy staging yourself.", replaces: RULE, agent_session: "ses-charlie" });
-    w.memory.saveRules({ inbox: { rules: `${w.sharedRules()}\nBe brief.` } });
-    // The replacement's own row (on the same newest message) still stands.
-    expect(gone()).toEqual([true, true, false]);
-  });
-
-  test("Undo of a replacement whose new line was already a rule restores exactly the rules before it", async () => {
-    const w = world({ rules: { shared: "Be brief.\nMerge when green.\nShip on Fridays." } });
-    w.pick();
-    const reply = w.send();
-    await w.dontAsk.addByAgent({ rule: "Ship on Fridays.", replaces: "Be brief.", reply_to: reply.id, agent_session: "ses-charlie" });
-    expect(w.sharedRules()).toBe("Merge when green.\nShip on Fridays.");
-    await w.undo(reply.id, w.rows(reply.id)[0]!.id);
-    expect(w.sharedRules()).toBe("Be brief.\nMerge when green.\nShip on Fridays.");
+  test("replaces naming one line of a multi-line rule finds no rule and splits nothing", async () => {
+    const rules = "Deploys:\n  - staging yourself\n  - production: ask\nBe brief.";
+    const w = world({ rules: { shared: rules } });
+    await expect(w.dontAsk.addByAgent({ rule: "", replaces: "- staging yourself", agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_NO_SUCH_RULE);
+    await expect(w.dontAsk.addByAgent({ rule: "Deploy freely.", replaces: "Deploys:", agent_session: "ses-charlie" })).rejects.toThrow(INBOX_ADD_RULE_NO_SUCH_RULE);
+    expect(w.sharedRules()).toBe(rules);
   });
 
   test("a cloud agent saves only what the person's tick asked for", async () => {

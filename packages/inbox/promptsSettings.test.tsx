@@ -365,6 +365,21 @@ test.skipIf(!hasDom)('Rules for your agents: on top, the reminder folded under i
   expect(q(el, '[data-rules-add]')).not.toBeNull();
 });
 
+test.skipIf(!hasDom)('every rule is its own line with a remove button: one press takes out that rule alone, the others exactly as written', async () => {
+  const rules = 'Keep messages short.\nDeploys:\n  - staging yourself\n  - production: ask\n\nMerge when green.';
+  const sent = server(withRules({ shared: rules }));
+  const el = mount(withRules({ shared: rules }), false);
+  const lines = () => [...el.querySelectorAll('[data-rules-text="shared"] [data-rule]')].map((li) => li.textContent);
+  expect(lines()).toEqual(['Keep messages short.', 'Deploys:\n  - staging yourself\n  - production: ask', 'Merge when green.']);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[1]!);
+  expect(sent.at(-1)).toEqual({ inbox: { rules: 'Keep messages short.\nMerge when green.' } });
+  expect(lines()).toEqual(['Keep messages short.', 'Merge when green.']);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[0]!);
+  await click(el.querySelectorAll('[data-rules-text="shared"] [data-rule-remove]')[0]!);
+  expect(sent.at(-1)).toEqual({ inbox: { rules: null } });
+  expect(q(el, '[data-rules-add]')).not.toBeNull();
+});
+
 test.skipIf(!hasDom)("Rules for one agent: For picks the agent's own box; Save writes only its key", async () => {
   const sent = server(withRules({ shared: 'Keep messages short.' }));
   const el = mount(withRules({ shared: 'Keep messages short.' }), false);

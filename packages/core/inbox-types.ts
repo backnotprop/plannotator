@@ -1188,8 +1188,6 @@ export interface InboxMessage {
    * Absent on every other message and on older records.
    */
   ack?: InboxAck | null;
-  /** Each change an agent made to the person's rules shown on this message (InboxRuleAdded), oldest first: one row with Undo each. */
-  rule_added?: InboxRuleAdded[] | null;
   /**
    * On a person's reply: the agent sessions they tagged with `@` (approval
    * "inbox-tag-agents", Lines variant), in the order typed, never the session
@@ -2323,31 +2321,6 @@ export interface InboxDontAsk {
 }
 
 /**
- * A change an agent made to the person's rules with `add_rule` (no card's tick), on the message it shows under: the
- * person's message `reply_to` named, else the newest in the saving session's thread, else that session's next
- * message. `text` is the line now in the rules ("" when it was removed), `was` the line it replaced or removed (null:
- * a new line): the row says "Added to your rules" or "Removed from your rules", with Undo. `slots` where it changed and
- * `index` the line's place in each, so Undo puts back exactly what was there; `kept`: `text` was already a rule, so
- * the change only took `was` out. `undone_at`: Undo was pressed (the row goes).
- */
-export interface InboxRuleAdded {
-  id: string;
-  text: string;
-  was: string | null;
-  by: "agent";
-  at: string;
-  slots: ("shared" | InboxPromptHost)[];
-  index?: Partial<Record<"shared" | InboxPromptHost, number>>;
-  kept?: true;
-  undone_at?: string | null;
-  /**
-   * On the window's thread read only: the change no longer stands (its line was replaced or taken out since, or a
-   * removed line is back), so the row shows the line as it is now and no Undo. Absent from an older Inbox.
-   */
-  gone?: true;
-}
-
-/**
  * Decision mode (approval "inbox-decision-mode"; on unless Settings →
  * Capabilities turns it off): one open or
  * picked question or action item, with what a card needs to be answered
@@ -2441,12 +2414,6 @@ export interface InboxMessageWire extends InboxMessage {
    * the window records the next look. Absent from an older Inbox.
    */
   seq?: number;
-  /**
-   * On `GET /api/inbox/threads/:id` only: the seq of the line that last added a row to `rule_added`. Newer than the
-   * person's last look, the message opens unfolded (core `planFolds`), so the row shows with no click. Absent when the
-   * message has no row, and from an older Inbox.
-   */
-  rule_seq?: number;
   /**
    * On a person's reply, on `GET /api/inbox/threads/:id` only: how many of
    * the person's annotations (on attached files or a guided review's diffs)
@@ -4463,8 +4430,8 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `plan-decisions`: its reply route takes a plan card's switched key decisions (`plan.decisions`). A press carrying a
  * switch to a machine without it is refused here, nothing sent (server inbox-plan-decisions-far.ts).
  * `rules`: the person's rules for agents are one list with it (its list's `rules`; server inbox-rules-shared.ts), and
- * its door takes "Don't ask again" on its threads' cards and the Undo of a rule an agent saved there
- * (`messages/:id/questions/:key/dont-ask`, `messages/:id/rule-added`). A machine without it shows neither on its threads.
+ * its door takes "Don't ask again" on its threads' cards (`messages/:id/questions/:key/dont-ask`). A machine without it
+ * shows none on its threads.
  */
 export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "rules"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];

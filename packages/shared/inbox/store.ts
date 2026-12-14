@@ -87,7 +87,6 @@ import {
   type InboxQuestion,
   type InboxQuestionRecord,
   type InboxDontAsk,
-  type InboxRuleAdded,
   type InboxReplyDraft,
   type InboxPin,
   type InboxPriorityBefore,
@@ -1023,8 +1022,6 @@ export class InboxStore {
    * order like `resolvedSeq`; read by a linked computer's Combine archive guard (`unarchiveSeq`).
    */
   private readonly unarchivedSeq = new Map<string, number>();
-  /** The seq of the line that last added a rule change row to each message (`addRuleRow`): news, as an agent message is. */
-  private readonly ruleRowSeq = new Map<string, number>();
   /**
    * The roots of threads the person started whose address moved ("Send to
    * another session": a later root line names another `to.session`). Derived
@@ -1321,7 +1318,6 @@ export class InboxStore {
         if (archive === null) this.resolvedSeq.delete(record.id);
         else this.resolvedSeq.set(record.id, archive);
         if (prev?.resolved_at != null && record.resolved_at == null) this.unarchivedSeq.set(record.id, line.seq);
-        if ((record.rule_added?.length ?? 0) > (prev?.rule_added?.length ?? 0)) this.ruleRowSeq.set(record.id, line.seq);
         if (movesAddress(prev, record)) this.readdressed.add(record.id);
         // A thread the person started routes by name only once an AGENT names it (sendMessage):
         // indexed at that line, in seq order, so later sends with the name join it and a replay
@@ -2625,7 +2621,6 @@ export class InboxStore {
         return {
           ...message,
           ...(seq === undefined ? {} : { seq }),
-          ...(this.ruleRowSeq.has(message.id) ? { rule_seq: this.ruleRowSeq.get(message.id)! } : {}),
           ...(message.author.kind === "person" ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
           // The person's own words as typed, when the store kept them apart (`sendReply`): the window draws them as they are.
           ...(message.author.kind === "person" && typeof this.messages.get(message.id)?.own_words === "string" ? { own_words: this.messages.get(message.id)!.own_words } : {}),
@@ -2774,9 +2769,7 @@ export class InboxStore {
     }
     // A reply of the person's is a look at everything before it.
     const seenSeq = Math.max(root.person_seen_seq ?? 0, lastPersonSeq);
-    // A rule change row an agent added (addRuleRow) is news as its message would be.
-    const rowSeq = (m: InboxMessage) => this.ruleRowSeq.get(m.id) ?? 0;
-    const unseen = messages.filter((m) => (m.author.kind === "agent" && seqOf(m) > seenSeq) || rowSeq(m) > seenSeq).length;
+    const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq).length;
     // A reply that tags agents is read for each recipient by its own delivery:
     // it stays Sent until every session a connection wakes has it (an agent
     // that only reads the Inbox never holds it there).
@@ -2823,7 +2816,7 @@ export class InboxStore {
     // the agent has not read), and goes back to the archive on its own once
     // handled. Derived; the thread stays resolved until the person acts.
     const archiveSeq = this.archiveSeq(threadId);
-    const agentAfterArchive = archiveSeq !== null && messages.some((m) => (m.author.kind === "agent" && seqOf(m) > archiveSeq) || rowSeq(m) > archiveSeq);
+    const agentAfterArchive = archiveSeq !== null && messages.some((m) => m.author.kind === "agent" && seqOf(m) > archiveSeq);
     // Mark read on a came-back thread sends it back to the archive: while
     // that read stands, the person's reply before it no longer holds it out.
     const readAt = this.readAt(root, messages);
@@ -4459,34 +4452,6 @@ export class InboxStore {
     return this.questionWire(written);
   }
 
-  /**
-   * One more change an agent made to the person's rules, shown on this message (`InboxMessage.rule_added`): its thread
-   * has something new, as a new agent message would make it (`ruleRowSeq`), an archived one too.
-   */
-  addRuleRow(messageId: string, row: InboxRuleAdded): InboxMessage {
-    const message = this.messages.get(messageId);
-    if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
-    const written: InboxMessage = { ...message, rule_added: [...(message.rule_added ?? []), row] };
-    this.appendMessage(written, this.stamp());
-    return written;
-  }
-
-  /** The row's Undo was pressed: it stays in the record, marked, and the window drops it. */
-  undoRuleRow(messageId: string, rowId: string): InboxMessage {
-    const message = this.messages.get(messageId);
-    if (!message?.rule_added?.some((row) => row.id === rowId && !row.undone_at)) throw new InboxError("message_not_found", `No rule change ${rowId} on ${messageId}.`);
-    const at = this.stamp();
-    const written: InboxMessage = { ...message, rule_added: message.rule_added.map((row) => (row.id === rowId ? { ...row, undone_at: at } : row)) };
-    this.appendMessage(written, at);
-    return written;
-  }
-
-  /** The newest message of the thread `session` last wrote in, or null when it wrote none. */
-  sessionThreadLatest(session: string): InboxMessage | null {
-    const latest = this.messages.get(this.latestAgentIds.get(session) ?? "");
-    return latest ? (this.threadMessages(latest.thread_id).at(-1) ?? null) : null;
-  }
-
   /** When `session` first wrote (or was first written to) in the Inbox; null when never. */
   sessionFirstAt(session: string): string | null {
     return this.messages.get(this.firstSessionIds.get(session) ?? "")?.created_at ?? null;
@@ -4869,9 +4834,6 @@ export class InboxStore {
     for (const id of this.threadMembers.get(threadId) ?? []) {
       const seq = this.messageSeq.get(id) ?? 0;
       const message = this.messages.get(id);
-      // A rule change row (addRuleRow) is looked at as an agent message is.
-      const row = this.ruleRowSeq.get(id) ?? 0;
-      if (row > 0 && (throughSeq === undefined || row <= throughSeq)) latestAgent = Math.max(latestAgent, row);
       if (message?.author.kind === "agent") {
         if (throughSeq === undefined || seq <= throughSeq) latestAgent = Math.max(latestAgent, seq);
       } else if (message && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message)) seen = Math.max(seen, seq);
@@ -8245,7 +8207,6 @@ export class InboxStore {
     this.messageSeq.clear();
     this.resolvedSeq.clear();
     this.unarchivedSeq.clear();
-    this.ruleRowSeq.clear();
     this.readdressed.clear();
     this.questions.clear();
     this.sentBefore.clear();

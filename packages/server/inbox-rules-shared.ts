@@ -165,6 +165,8 @@ export interface RulesSharedHost {
   /** Rewrites every agent note Plannotator wrote, as Settings' Save does. */
   refreshNotes: () => Promise<unknown>;
   now?: () => number;
+  /** Whether config.json reads now: one that does not would read as no rules at all, and is neither sent nor merged into. */
+  readable?: () => boolean;
 }
 
 export function createRulesShared(host: RulesSharedHost) {
@@ -172,8 +174,13 @@ export function createRulesShared(host: RulesSharedHost) {
     const held = host.loadConfig().inboxRulesStamp;
     return Number.isSafeInteger(held) ? (held as number) : 0;
   };
-  /** This Inbox's list; for a linked machine (`peer`, its link id), with what the two last agreed on. */
-  const state = (peer: string | null = null): SharedRules => {
+  const readable = () => host.readable?.() ?? true;
+  /**
+   * This Inbox's list; for a linked machine (`peer`, its link id), with what the two last agreed on. Null while
+   * config.json does not read: an empty list from it would take every rule out on the linked machines.
+   */
+  const state = (peer: string | null = null): SharedRules | null => {
+    if (!readable()) return null;
     const agreed = peer ? bases()[peer] : undefined;
     const { stamp: _stamp, ...base } = agreed ?? ({} as Base);
     return { rules: rulesOfConfig(host.loadConfig()), stamp: stampNow(), ...(agreed ? { base: base as RuleSlots } : {}) };
@@ -206,7 +213,9 @@ export function createRulesShared(host: RulesSharedHost) {
     },
     /** A linked machine's rules, read in its list: merged three ways against what the two last agreed on. */
     adopt(peer: string, far: SharedRules): boolean {
-      const mine = state().rules;
+      const own = state();
+      if (!own) return false;
+      const mine = own.rules;
       const all = bases();
       const held = all[peer];
       // Read late, older than a list of that machine already merged: nothing in it is news.

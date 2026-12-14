@@ -89,6 +89,7 @@ import {
   inboxWritingStyleOfConfigText,
   INBOX_HELD_POLL_FIELD,
   INBOX_UNDELIVERABLE_POLL_FIELD,
+  INBOX_RULES_CHANGED_POLL_FIELD,
   INBOX_OFF_POLL_FIELD,
   INBOX_OFF_TOOL_TEXT,
   inboxOffRefuses,
@@ -2347,6 +2348,8 @@ export class InboxLink {
       ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
       // The Orca chat it is: the Inbox wakes that chat through Orca while this session sleeps.
       ...(orcaChat ? { [INBOX_ORCA_CHAT_POLL_FIELD]: orcaChat } : {}),
+      // Its wakes' words carry the "rules changed" paragraph (inboxWakeText).
+      [INBOX_RULES_CHANGED_POLL_FIELD]: true,
       ...(project ? { project_path: project } : {}),
       // The session's title (additive): the To picker's name for it; empty clears it.
       ...(label === null ? {} : { label }),

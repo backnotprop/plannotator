@@ -1158,13 +1158,19 @@ export function inboxReminderWithRules(reminder: string, rules: string | null | 
   const head = `${reminder}\n\n${INBOX_RULES_LEAD}\n`
   const all = withToolName(rules.trim(), toolName)
   if (head.length + all.length <= INBOX_REMINDER_MAX_CHARS) return head + all
-  // Past the room: as many whole rules as fit (a line at the margin with the indented lines under it), then a line that more exist.
-  let kept = ''
-  for (const rule of all.split(/\n(?=\S)/)) {
-    const next = kept ? `${kept}\n${rule}` : rule
-    if (head.length + next.length + 1 + INBOX_RULES_MORE_LINE.length > INBOX_REMINDER_MAX_CHARS) break
-    kept = next
+  // Past the room: as many whole rules as fit (a line at the margin with the indented lines under it), picked from the
+  // newest (the latest an agent saved is the one the session is least likely to know), shown in their own order, then
+  // a line that more exist. The session's first wake or tool result then carries them all (inbox-rules-told.ts).
+  const units = all.split(/\n(?=\S)/)
+  const room = INBOX_REMINDER_MAX_CHARS - head.length - 1 - INBOX_RULES_MORE_LINE.length
+  const picked = new Set<number>()
+  let used = -1
+  for (let i = units.length - 1; i >= 0; i--) {
+    if (used + units[i]!.length + 1 > room) continue
+    used += units[i]!.length + 1
+    picked.add(i)
   }
+  const kept = units.filter((_, i) => picked.has(i)).join('\n')
   return kept ? `${head}${kept}\n${INBOX_RULES_MORE_LINE}` : reminder
 }
 
@@ -2042,6 +2048,13 @@ export const INBOX_HELD_POLL_FIELD = 'held'
  * ignores it; an older connection never sends it.
  */
 export const INBOX_UNDELIVERABLE_POLL_FIELD = 'undeliverable'
+
+/**
+ * Poll field (additive): `true` from a connection that puts a wake's `rules_changed` paragraph into the words it
+ * delivers. The Inbox attaches the paragraph to a poll's wakes only for a session whose polls say so; for an older
+ * connection it stays untold and goes with that session's next Inbox tool result.
+ */
+export const INBOX_RULES_CHANGED_POLL_FIELD = 'rules_changed'
 
 /** The `undeliverable` poll field read, or null when absent or malformed. */
 export function parseInboxUndeliverable(value: unknown): { id: string; reason: string; since: number } | null {

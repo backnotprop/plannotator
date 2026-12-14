@@ -365,7 +365,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "description": "One line, in your words."
         },
         "reply_to": {
-          "description": "The id of the person's message it came from (their words or their answers), when it came from the Inbox: they see it there with Undo.",
+          "description": "The id of the person's message it came from (their words or their answers), when it came from the Inbox.",
           "type": "string"
         },
         "replaces": {

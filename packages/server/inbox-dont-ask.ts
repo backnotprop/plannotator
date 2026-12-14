@@ -10,24 +10,19 @@
  * - `undo`: the line leaves the rules it went into, and the tick with it.
  *
  * The `add_rule` tool: any session of an agent on this computer saves a rule from what the person told it or from how
- * they keep deciding (no tick needed), changes one (`replaces`) or removes one (`replaces` with an empty `rule`). The
- * person's Undo is the only check, so every change leaves a row (`InboxMessage.rule_added`, one per change): "Added
- * to your rules · Undo" (a replacement shows the line it replaced when opened) or "Removed from your rules · Undo",
- * under the person's message `reply_to` names, else the newest message of the session's thread, else the session's
- * next message; the row is news on its thread as a new message is. A call with no session is refused: nothing could
- * show it. When `reply_to` holds the person's "Don't ask again" request for a question this session asked, the card
- * shows it, as before. A cloud agent (through the agent door) saves only such a request.
- *
- *   POST /api/inbox/messages/:id/rule-added   { undo: true, id }   a row's Undo (the person's press only, as the card's)
+ * they keep deciding (no tick needed), changes one (`replaces`) or removes one (`replaces` with an empty `rule`). It
+ * acts at once and draws nothing in a thread (owner, 2026-12-14: "I don't even want to pollute the screen"): the
+ * person sees every rule in Settings, one line each, and takes any out there. A call with no session is refused.
+ * When `reply_to` holds the person's "Don't ask again" request for a question this session asked, the card shows it,
+ * as before. A cloud agent (through the agent door) saves only such a request.
  *
  * A rule is one more line at the end of the "All agents" rules, and of the asking agent kind's own rules when it has
  * them (they replace the shared ones for that agent). Past the room the rules have, it is refused with Settings'
  * own words (inboxRulesFitError).
  */
-import { randomUUID } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
-import { INBOX_PROMPT_HOSTS, type InboxDontAsk, type InboxMessage, type InboxPromptHost, type InboxPromptsChange, type InboxQuestionRecord, type InboxRuleAdded } from "@plannotator/core/inbox-types";
+import { INBOX_PROMPT_HOSTS, type InboxDontAsk, type InboxPromptHost, type InboxPromptsChange, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { INBOX_WINDOW_ONLY_BODY } from "./inbox-cross-site";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
@@ -66,17 +61,13 @@ export interface InboxDontAskDeps {
    * other (inbox-rules-told.ts `saving`).
    */
   saving?: (session: string, host: string | null) => () => void;
-  /** Rows of saves with no message to show under yet, by session: they go on that session's next message. */
-  pending?: { load: () => Record<string, InboxRuleAdded[]>; save: (all: Record<string, InboxRuleAdded[]>) => void };
   /** The person's own press (a window here, a paired phone, a linked machine's window): the routes refuse anything else. */
   personPress?: (req: Request, body: Record<string, unknown>) => boolean;
 }
 
 type Saver = { session: string; host: InboxPromptHost | null } | null;
-type Changed = { slots: Slot[]; index: Partial<Record<Slot, number>>; kept?: true };
 
 const ROUTE = /^\/api\/inbox\/messages\/([^/]+)\/questions\/([^/]+)\/dont-ask$/;
-const ADDED_ROUTE = /^\/api\/inbox\/messages\/([^/]+)\/rule-added$/;
 
 const promptHost = (host: string | null | undefined): InboxPromptHost | null =>
   host && (INBOX_PROMPT_HOSTS as readonly string[]).includes(host) ? (host as InboxPromptHost) : null;
@@ -94,7 +85,18 @@ const ruleRefused = (text: string) => {
 export function createInboxDontAsk(deps: InboxDontAskDeps) {
   const { store } = deps;
 
-  const linesOf = (current: string | null) => (current ?? "").split("\n").map((line) => line.trim());
+  /**
+   * Each line of a slot that is a whole rule by itself (at the margin, nothing indented under it), trimmed; null for
+   * any other line, so a `replaces` naming one line of a multi-line rule finds no rule and splits none.
+   */
+  const linesOf = (current: string | null) => {
+    const lines = (current ?? "").split("\n");
+    return lines.map((line, i) => {
+      if (line.trim() === "" || /^\s/.test(line)) return null;
+      const next = lines.slice(i + 1).find((later) => later.trim() !== "");
+      return next !== undefined && /^\s/.test(next) ? null : line.trim();
+    });
+  };
   const set = (change: InboxPromptsChange, slot: Slot, text: string | null) => {
     if (slot === "shared") change.inbox!.rules = text;
     else change.inbox!.runtimes = { ...change.inbox!.runtimes, [slot]: { rules: text } };
@@ -116,19 +118,17 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
    * Adds the line to the shared rules and the agent kind's own; the slots it went into (none where the same line
    * already is: never a second copy), or the refusal.
    */
-  async function addRule(text: string, host: InboxPromptHost | null, saver: Saver = null): Promise<Changed> {
+  async function addRule(text: string, host: InboxPromptHost | null, saver: Saver = null): Promise<Slot[]> {
     const rules = inboxRulesModel(deps.loadConfig(), deps.wakes());
     const own = host && rules.runtimes[host] !== null ? host : null;
     const slots = (["shared", ...(own ? [own] : [])] as Slot[]).filter((slot) => !linesOf(slot === "shared" ? rules.shared : rules.runtimes[slot]).includes(text));
     const change: InboxPromptsChange = { inbox: {} };
-    const index: Changed["index"] = {};
     for (const slot of slots) {
       const current = slot === "shared" ? rules.shared : rules.runtimes[slot];
-      index[slot] = current ? current.split("\n").length : 0;
       set(change, slot, current ? `${current}\n${text}` : text);
     }
     if (slots.length > 0) await write(change, saver, true);
-    return { slots, index };
+    return slots;
   }
 
   /**
@@ -149,73 +149,26 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     if (Object.keys(change.inbox!).length > 0) await write(change, null, false);
   }
 
-  /** Puts the line back where it was in each slot (Undo of a removal), unless that slot holds it again. */
-  async function restoreRule(text: string, slots: readonly Slot[], index: Changed["index"]): Promise<void> {
-    const rules = inboxRulesModel(deps.loadConfig(), deps.wakes());
-    const change: InboxPromptsChange = { inbox: {} };
-    for (const slot of slots) {
-      const current = slot === "shared" ? rules.shared : rules.runtimes[slot];
-      if (linesOf(current).includes(text)) continue;
-      const lines = current === null ? [] : current.split("\n");
-      lines.splice(Math.min(index[slot] ?? lines.length, lines.length), 0, text);
-      set(change, slot, lines.join("\n"));
-    }
-    if (Object.keys(change.inbox!).length > 0) await write(change, null, false);
-  }
-
   /**
-   * In `slots`, the line `from` (as written) becomes `to`; with `to` empty, or a line that slot holds already (`kept`),
-   * `from` is taken out. The slots it changed and the line's place in each (none: nothing is written).
+   * In every slot, the rule `from` (a whole one-line rule, as written) becomes `to`; with `to` empty, or a rule that
+   * slot holds already, `from` is taken out. The slots it changed (none: nothing is written).
    */
-  async function editRule(from: string, to: string, slots: readonly Slot[], saver: Saver = null): Promise<Changed> {
+  async function editRule(from: string, to: string, saver: Saver): Promise<Slot[]> {
     const rules = inboxRulesModel(deps.loadConfig(), deps.wakes());
     const change: InboxPromptsChange = { inbox: {} };
-    const changed: Changed = { slots: [], index: {} };
-    for (const slot of slots) {
+    const changed: Slot[] = [];
+    for (const slot of ["shared", ...INBOX_PROMPT_HOSTS] as Slot[]) {
       const current = slot === "shared" ? rules.shared : rules.runtimes[slot];
       const at = linesOf(current).indexOf(from);
       if (current === null || at < 0) continue;
       const lines = current.split("\n");
-      if (to === "" || linesOf(current).includes(to)) {
-        lines.splice(at, 1);
-        if (to !== "") changed.kept = true;
-      } else lines[at] = to;
+      if (to === "" || linesOf(current).includes(to)) lines.splice(at, 1);
+      else lines[at] = to;
       set(change, slot, lines.join("\n").trim() || null);
-      changed.slots.push(slot);
-      changed.index[slot] = at;
+      changed.push(slot);
     }
-    if (changed.slots.length > 0) await write(change, saver, to !== "");
+    if (changed.length > 0) await write(change, saver, to !== "");
     return changed;
-  }
-
-  /** The rows waiting for their session's next message. */
-  const pending = (): Record<string, InboxRuleAdded[]> => deps.pending?.load() ?? {};
-
-  /**
-   * Where the person sees a change: under their message it came from, else the newest in the session's thread, else
-   * (the session never wrote) on its next message.
-   */
-  function show(row: InboxRuleAdded, replyTo: string | null, session: string): void {
-    const named = replyTo ? store.message(replyTo) : null;
-    const under = named?.author.kind === "person" && !named.taken_back_at ? named : store.sessionThreadLatest(session);
-    if (under) {
-      store.addRuleRow(under.id, row);
-      return;
-    }
-    const all = pending();
-    deps.pending?.save({ ...all, [session]: [...(all[session] ?? []), row] });
-  }
-
-  /** A session wrote a message: the rows its saves left waiting go on it. */
-  function attachPending(message: InboxMessage): void {
-    const session = message.author.kind === "agent" ? message.author.session : null;
-    if (!session) return;
-    const all = pending();
-    const rows = all[session];
-    if (!rows?.length) return;
-    const { [session]: _taken, ...rest } = all;
-    deps.pending?.save(rest);
-    for (const row of rows) store.addRuleRow(message.id, row);
   }
 
   /** Questions whose rule is being saved now: a second request for one (a parallel `add_rule`) finds it taken. */
@@ -259,7 +212,7 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
       if (text === "" || text.length > INBOX_DONT_ASK_RULE_MAX) throw new InboxError("validation_error", `rule: one line, 1-${INBOX_DONT_ASK_RULE_MAX} characters.`, { field: "rule" });
       if (now?.rule || saving.has(record.id)) throw new InboxError("validation_error", "rule: this question already added one. Undo it first.", { field: "rule" });
       return claimed(record.id, async () => {
-        const { slots } = await addRule(text, hostOf(found));
+        const slots = await addRule(text, hostOf(found));
         // The record as it is now: a Send that landed during the save carries its reply's id, and its answer is sent.
         const latest = store.questionRecord(record.id) ?? record;
         const was = latest.dont_ask ?? null;
@@ -274,30 +227,14 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     return store.setDontAsk(messageId, key, tellNow(record, { at, reply_id: null, rule: null }));
   }
 
-  /** A row's Undo: the rules go back to what they were before that change (a new line out, a removed or replaced one back). */
-  async function undoAdded(messageId: string, rowId: string) {
-    const row = store.message(messageId)?.rule_added?.find((r) => r.id === rowId && !r.undone_at);
-    if (!row) throw new InboxError("message_not_found", `No rule change ${rowId} on ${messageId}.`);
-    if (row.was === null) await removeRule(row.text, row.slots);
-    else if (row.text === "" || row.kept) await restoreRule(row.was, row.slots, row.index ?? {});
-    else await editRule(row.text, row.was, row.slots);
-    return store.undoRuleRow(messageId, rowId);
-  }
-
   /** The window's press; null for any other path. */
   async function route(req: Request, path: string, json: (body: unknown, status?: number) => Response, readBody: (req: Request) => Promise<Record<string, unknown>>): Promise<Response | null> {
-    const added = ADDED_ROUTE.exec(path);
-    const match = added ? null : ROUTE.exec(path);
-    if (!added && !match) return null;
+    const match = ROUTE.exec(path);
+    if (!match) return null;
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
     const body = await readBody(req);
     // The person's rules change only by the person's own press: an agent's bare call writes nothing as theirs.
     if (deps.personPress && !deps.personPress(req, body)) return json(INBOX_WINDOW_ONLY_BODY, 403);
-    if (added) {
-      if (body.undo !== true || typeof body.id !== "string") throw new InboxError("validation_error", "body: { undo: true, id }.");
-      const message = await undoAdded(decodeURIComponent(added[1]!), body.id);
-      return json({ message_id: message.id, rule_added: message.rule_added ?? [] });
-    }
     const question = await press(decodeURIComponent(match![1]!), decodeURIComponent(match![2]!), body);
     return json({ question });
   }
@@ -320,13 +257,13 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     const session = input.agent_session?.trim() || null;
     const replyTo = input.reply_to?.trim() || null;
     const host = promptHost(input.agent_host?.trim());
-    // Nothing could show a change made with no session, and the person's Undo is the check: refused.
+    // The session is who hears its own change apart from every other's (inbox-rules-told.ts): one is needed.
     if (!session) throw new InboxError("validation_error", INBOX_ADD_RULE_NO_SESSION, { field: "agent_session" });
     // Found and claimed with no await between: a parallel call finds this request taken.
     const open = replaces === null ? openRequest(replyTo, session) : undefined;
     if (open) {
       return claimed(open.record.id, async () => {
-        const { slots } = await addRule(text, hostOf(open), { session, host: hostOf(open) });
+        const slots = await addRule(text, hostOf(open), { session, host: hostOf(open) });
         const at = new Date().toISOString();
         // The record as it is now (a press may have landed meanwhile): the line is in, so the card says so.
         const latest = store.questionRecord(open.record.id)?.dont_ask ?? open.record.dont_ask!;
@@ -336,32 +273,16 @@ export function createInboxDontAsk(deps: InboxDontAskDeps) {
     }
     if (isInboxCloudHost(input.agent_host?.trim())) throw new InboxError("not_allowed", INBOX_ADD_RULE_REFUSED);
     const saver = { session, host };
-    let changed: Changed;
     if (replaces === null) {
-      changed = await addRule(text, host, saver);
-      if (changed.slots.length === 0) throw new InboxError("validation_error", INBOX_ADD_RULE_ALREADY, { field: "rule" });
+      if ((await addRule(text, host, saver)).length === 0) throw new InboxError("validation_error", INBOX_ADD_RULE_ALREADY, { field: "rule" });
     } else {
       if (text === replaces) throw new InboxError("validation_error", INBOX_ADD_RULE_ALREADY, { field: "rule" });
-      changed = await editRule(replaces, text, ["shared", ...INBOX_PROMPT_HOSTS], saver);
-      if (changed.slots.length === 0) throw new InboxError("validation_error", INBOX_ADD_RULE_NO_SUCH_RULE, { field: "replaces" });
+      if ((await editRule(replaces, text, saver)).length === 0) throw new InboxError("validation_error", INBOX_ADD_RULE_NO_SUCH_RULE, { field: "replaces" });
     }
-    // Every change shows where the person looks, with Undo: an addition, a replacement (with the line it replaced), a removal.
-    show({ id: `rr_${randomUUID().slice(0, 12)}`, text, was: replaces, by: "agent", at: new Date().toISOString(), slots: changed.slots, index: changed.index, ...(changed.kept ? { kept: true as const } : {}) }, replyTo, session);
     return { text, question: null };
   }
 
-  /**
-   * The message as the window reads it: a row whose change no longer stands (its line since replaced or taken out, or
-   * a removed line back) is marked `gone`, so it shows no Undo that would do nothing.
-   */
-  function asTheyStand<T extends InboxMessage>(message: T): T {
-    if (!message.rule_added?.length) return message;
-    const rules = inboxRulesModel(deps.loadConfig(), deps.wakes());
-    const holds = (row: InboxRuleAdded, line: string) => row.slots.some((slot) => linesOf(slot === "shared" ? rules.shared : rules.runtimes[slot]).includes(line));
-    return { ...message, rule_added: message.rule_added.map((row) => (row.undone_at || (row.text !== "" ? holds(row, row.text) : !holds(row, row.was ?? "")) ? row : { ...row, gone: true as const })) };
-  }
-
-  return { route, press, addByAgent, attachPending, asTheyStand };
+  return { route, press, addByAgent };
 }
 
 export type InboxDontAskSetup = ReturnType<typeof createInboxDontAsk>;

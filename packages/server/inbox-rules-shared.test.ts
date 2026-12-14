@@ -23,7 +23,7 @@ function machine(rules: string | null = null, own: Record<string, string> = {}) 
     refreshNotes: async () => {},
   });
   /** Its list as the machine `reader` reads it (with what the two last agreed on). */
-  const list = (reader: string | null = null): SharedRules => JSON.parse(JSON.stringify(shared.state(reader)));
+  const list = (reader: string | null = null): SharedRules => JSON.parse(JSON.stringify(shared.state(reader)!));
   return { config, shared, list, rules: () => rulesOfConfig(config).shared, type: (text: string | null) => shared.save({ inbox: { rules: text } }) };
 }
 
@@ -133,6 +133,18 @@ describe("three-way merge", () => {
     settle({ a, b });
     expect(a.rules()).toBe("Mine.");
     expect(b.rules()).toBe("Mine.");
+  });
+
+  test("a machine whose config.json does not read sends no list and merges none: nothing is wiped on either side", () => {
+    let reads = true;
+    const config = { prompts: { inbox: { rules: "Be brief." as string | null } } } as Record<string, any>;
+    const b = createRulesShared({ loadConfig: () => (reads ? config : {}), saveConfig: (patch) => Object.assign(config, patch), savePrompts: () => {}, refreshNotes: async () => {}, readable: () => reads });
+    const a = machine("Be brief.");
+    a.shared.adopt("b", b.state("a")!);
+    reads = false;
+    expect(b.state("a")).toBeNull();
+    expect(b.adopt("a", a.list("b"))).toBe(false);
+    expect(a.rules()).toBe("Be brief.");
   });
 
   test("emptying an agent kind's own slot both machines had empties it on the other", () => {

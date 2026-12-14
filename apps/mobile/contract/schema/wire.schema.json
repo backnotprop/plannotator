@@ -5093,9 +5093,6 @@
         "seq": {
           "type": "integer"
         },
-        "rule_seq": {
-          "type": "integer"
-        },
         "sent_annotations": {
           "type": "number"
         },
@@ -5992,19 +5989,6 @@
           "anyOf": [
             {
               "$ref": "#/$defs/InboxAck"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "rule_added": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "$ref": "#/$defs/InboxRuleAdded"
-              }
             },
             {
               "type": "null"
@@ -7732,93 +7716,6 @@
         "prompt",
         "stopped",
         "holds_up"
-      ],
-      "additionalProperties": true,
-      "x-source": "packages/core/inbox-types.ts"
-    },
-    "InboxRuleAdded": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "text": {
-          "type": "string"
-        },
-        "was": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "by": {
-          "type": "string",
-          "const": "agent"
-        },
-        "at": {
-          "type": "string"
-        },
-        "slots": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "claude-code",
-              "opencode",
-              "pi",
-              "shared"
-            ],
-            "x-open": true
-          }
-        },
-        "index": {
-          "type": "object",
-          "properties": {
-            "claude-code": {
-              "type": "number"
-            },
-            "pi": {
-              "type": "number"
-            },
-            "opencode": {
-              "type": "number"
-            },
-            "shared": {
-              "type": "number"
-            }
-          },
-          "additionalProperties": true
-        },
-        "kept": {
-          "type": "boolean",
-          "const": true
-        },
-        "undone_at": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "gone": {
-          "type": "boolean",
-          "const": true
-        }
-      },
-      "required": [
-        "id",
-        "text",
-        "was",
-        "by",
-        "at",
-        "slots"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"

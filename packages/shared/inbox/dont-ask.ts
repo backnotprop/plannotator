@@ -21,7 +21,7 @@ export const INBOX_ADD_RULE_DESCRIPTION =
 export const INBOX_ADD_RULE_FIELD = "One line, in your words.";
 
 /** The `reply_to` field's description. */
-export const INBOX_ADD_RULE_REPLY_TO_FIELD = "The id of the person's message it came from (their words or their answers), when it came from the Inbox: they see it there with Undo.";
+export const INBOX_ADD_RULE_REPLY_TO_FIELD = "The id of the person's message it came from (their words or their answers), when it came from the Inbox.";
 
 /** The `replaces` field's description. */
 export const INBOX_ADD_RULE_REPLACES_FIELD = "A rule of theirs, exactly as written, that this one changes. With an empty rule, it is removed.";
@@ -35,8 +35,8 @@ export const INBOX_ADD_RULE_REFUSED = "add_rule: nothing to save. Save a rule on
 /** `replaces` names no line of their rules. */
 export const INBOX_ADD_RULE_NO_SUCH_RULE = "add_rule: no rule reads exactly that. Copy it from their rules as you were given them.";
 
-/** A call with no session (a bare CLI call): the person sees each change under that session's messages, so none could show it. */
-export const INBOX_ADD_RULE_NO_SESSION = "add_rule: run it from your session (agent_session): the person sees each change to their rules under your messages, with Undo.";
+/** A call with no session (a bare CLI call). */
+export const INBOX_ADD_RULE_NO_SESSION = "add_rule: run it from your session (agent_session).";
 
 /** The line is in their rules already. */
 export const INBOX_ADD_RULE_ALREADY = "add_rule: they already have that rule.";

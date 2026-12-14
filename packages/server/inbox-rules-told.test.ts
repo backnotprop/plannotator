@@ -9,7 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INBOX_RULES_LEAD, inboxWakeText } from "@plannotator/shared/inbox/connection";
+import { INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE, inboxReminderText, inboxReminderWithRules, inboxWakeText } from "@plannotator/shared/inbox/connection";
 import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
 import { loadConfig } from "@plannotator/shared/config";
 import { inboxCloudWakeText, INBOX_CLOUD_TEXT_MAX } from "@plannotator/core/inbox-cloud";
@@ -134,6 +134,44 @@ describe("the paragraph's framing, and a hand edit", () => {
       if (was === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = was;
     }
+  });
+});
+
+describe("what each session can hear, and the file", () => {
+  test("a poll that does not say it carries the paragraph leaves it untold on wakes; the next tool result carries it", () => {
+    const w = world({ shared: "Be brief." });
+    w.told.seen("ses-old", "claude-code", false);
+    w.told.seen("ses-new", "claude-code", true);
+    w.set("Merge when green.");
+    expect(w.told.paragraph("ses-old", null, "msg_1")).toBe("");
+    expect(w.told.paragraph("ses-new", null, "msg_1")).toBe(changed("Merge when green."));
+    expect(w.told.paragraph("ses-old", null, null)).toBe(changed("Merge when green."));
+  });
+
+  test("rules the start reminder had to cut ride whole on the session's first result; the reminder keeps the newest", () => {
+    const many = Array.from({ length: 200 }, (_, i) => `Rule ${String(i).padStart(3, "0")}: ${"keep this in mind ".repeat(3).trim()}`).join("\n");
+    const reminder = inboxReminderWithRules(inboxReminderText(), many);
+    expect(reminder).toContain(INBOX_RULES_MORE_LINE);
+    expect(reminder).toContain("Rule 199:");
+    expect(reminder).not.toContain("Rule 000:");
+    const w = world({ shared: many });
+    w.told.seen("ses-a", "claude-code");
+    expect(w.told.paragraph("ses-a", null, null)).toBe(changed(many));
+    expect(w.told.paragraph("ses-a", null, null)).toBe("");
+  });
+
+  test("a session not told for a month leaves the file at the next start; nothing changed writes nothing", () => {
+    const w = world({ shared: "Be brief." });
+    w.told.wake("ses-cloud");
+    const saved = JSON.parse(readFileSync(w.file, "utf8"));
+    saved.sessions["ses-gone"] = { host: null, hash: "x", at: "2026-10-01T00:00:00.000Z" };
+    writeFileSync(w.file, JSON.stringify(saved));
+    const after = w.open();
+    expect(Object.keys(JSON.parse(readFileSync(w.file, "utf8")).sessions)).toEqual(["ses-cloud"]);
+    writeFileSync(w.file, "untouched");
+    after.wake("ses-cloud");
+    after.seen("ses-cloud", null);
+    expect(readFileSync(w.file, "utf8")).toBe("untouched");
   });
 });
 

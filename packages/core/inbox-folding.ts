@@ -87,11 +87,6 @@ export function holdsRunCard(message: InboxMessageWire): boolean {
   return message.author.kind === 'agent' && /^[ \t]*:::[ \t]*(run|secret)\b/im.test(message.body) && (parseInboxRunBlocks(message.body).length > 0 || parseInboxSecretBlocks(message.body).length > 0);
 }
 
-/** A change to the person's rules shows on the message (`rule_added`) and came after their last look: it opens like a pick. */
-export function holdsUnseenRuleRow(message: InboxMessageWire, boundary: number): boolean {
-  return (message.rule_seq ?? 0) > boundary && (message.rule_added ?? []).some((row) => !row.undone_at);
-}
-
 export interface FoldPlan {
   /** The messages that open folded to one line. */
   folded: Set<string>;
@@ -123,7 +118,7 @@ export const OPEN_NEWEST_MAX = 20;
  * newest OPEN_NEWEST_MAX (the read messages above it fold as before), so the
  * "New since you looked" line sits right above that fold and the thread
  * opens where it did. The thread's first message is never hidden. One
- * holding a pick not sent, a run or secret card (holdsRunCard), or a rule change not yet seen (holdsUnseenRuleRow), stays open.
+ * holding a pick not sent, or a run or secret card (holdsRunCard), stays open, as before.
  */
 export function planFolds(messages: readonly InboxMessageWire[], fresh: ReadonlySet<string>, boundary: number | null): FoldPlan {
   const folded = new Set<string>();
@@ -148,7 +143,7 @@ export function planFolds(messages: readonly InboxMessageWire[], fresh: Readonly
     early = [];
   };
   messages.forEach((message, index) => {
-    const pick = holdsUnsentPick(message) || holdsRunCard(message) || holdsUnseenRuleRow(message, boundary);
+    const pick = holdsUnsentPick(message) || holdsRunCard(message);
     if (many && index >= firstNew && index < newestFrom) {
       flush();
       if (pick) {
