@@ -1,9 +1,8 @@
 /**
  * A coordinator's presence (docs/agent-guides/inbox-coordinator.md; owner's pick "presence 2", 2026-12-03), in the
  * coordinator's chunk:
- * - `CoordinatorFace`: its face is its chat's agent's face, kept and picked as every agent's is (agents/agentFaces.ts,
- *   the face picker and "Animate it": the 48 px face is that agent's own animated mark, agents/AgentMark.tsx); none
- *   picked, the agent's own mark. While a pass runs, the Inbox's working arc turns round it (still under reduced motion).
+ * - `CoordinatorFace`: a Totman in the sidebar and header unless the person picked a face. The 48 px recap
+ *   keeps the agent's own animated mark and picker. While a pass runs, the working arc turns round the face.
  *   Its agent's status mark (working, waiting on the person, stopped…) sits on its corner, here and in the header,
  *   not on its messages' marks (statusOnTop.ts).
  * - `CoordinatorPresence`: the recap's greeting, pass state and clearable summary.
@@ -15,6 +14,8 @@ import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
 import { Icon } from '../icons';
 import { shortTime } from '../format';
+import { useAgentFace } from '../agents/agentFaces';
+import { totmanForChat } from './totman';
 import { AgentMark } from '../agents/AgentMark';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
 import { chatAgentHost, StillFace, useChatAgent } from './CoordinatorStillFace';
@@ -41,10 +42,17 @@ export const coordinatorName = (coordinator: InboxCoordinator, chat: { thread_na
  */
 export function CoordinatorFace({ chat, host, name, size, checking = false, status }: { chat: string; host: string | null; name: string; size: 48 | 30 | 20; checking?: boolean; status?: boolean }) {
   const agent = useChatAgent(chat);
+  const picked = useAgentFace(agent?.id);
   const mark = useRexMarkOf(status && agent ? agent.id : null);
   return (
     <span className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-checking={checking ? '' : undefined}>
-      {size === 48 && agent ? <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} /> : <StillFace agent={agent} host={host} />}
+      {size !== 48 && picked === 'agent' ? (
+        <img className="ib-co-totman" alt="" draggable={false} src={totmanForChat(chat)} />
+      ) : size === 48 && agent ? (
+        <AgentMark id={agent.id} host={agent.host} name={name} agent={agent} size={44} />
+      ) : (
+        <StillFace agent={agent} host={host} />
+      )}
       {checking && (
         <svg className="ib-co-arc" viewBox="0 0 100 100" aria-hidden="true">
           <circle cx="50" cy="50" r="47" />

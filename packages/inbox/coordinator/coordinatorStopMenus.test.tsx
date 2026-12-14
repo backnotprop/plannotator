@@ -263,7 +263,7 @@ test.skipIf(!hasDom)('switch off: no "…" on any sidebar entry', async () => {
   expect(side.querySelector('[data-coordinator-more], [data-coordinator-nav]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('one coordinator: its entry\'s "…" beside the "+", named for it; by keyboard its menu stops it once; the thread on screen stays and focus goes to New coordinator', async () => {
+test.skipIf(!hasDom)('one coordinator: its entry\'s "…" under the "+", named for it; by keyboard its menu stops it once; the thread on screen stays and focus goes to New coordinator', async () => {
   const c = coordinator(1);
   given(true, [c]);
   window.location.hash = '#thread=msg_other';
@@ -272,7 +272,7 @@ test.skipIf(!hasDom)('one coordinator: its entry\'s "…" beside the "+", named 
   await until(() => more(c) !== null, 'its "…"');
   const entry = side.querySelector<HTMLElement>(`[data-coordinator-nav="${c.id}"]`)!;
   const trigger = more(c)!;
-  const plus = side.querySelector<HTMLElement>('[data-coordinator-new="entry"]')!;
+  const plus = side.querySelector<HTMLElement>('[data-coordinator-new="group"]')!;
   // Beside the entry, never inside it (a press on it would open the chat); after the "+", as a project row's ⋯.
   expect(entry.contains(trigger)).toBe(false);
   expect(trigger.parentElement).toBe(entry.parentElement);
@@ -298,7 +298,7 @@ test.skipIf(!hasDom)('one coordinator: its entry\'s "…" beside the "+", named 
   expectFocusOn(fresh, 'New coordinator, in the stopped entry\'s place');
 });
 
-test.skipIf(!hasDom)('two coordinators: a "…" on each entry and the "+" on the heading only; one stopped, the other\'s entry goes under Inbox', async () => {
+test.skipIf(!hasDom)('two coordinators: a "…" on each entry and the "+" on the heading only; one stopped, the other stays in the group', async () => {
   const [a, b] = [coordinator(1), coordinator(2)];
   given(true, [a, b]);
   const side = await sidebar();
@@ -308,15 +308,13 @@ test.skipIf(!hasDom)('two coordinators: a "…" on each entry and the "+" on the
   await press(more(a)!);
   await until(() => !!document.querySelector(`[data-coordinator-menu="${a.id}"]`), 'its menu');
   await press(document.querySelector<HTMLElement>(`[data-coordinator-menu="${a.id}"] [data-coordinator-stop]`)!);
-  await until(() => side.querySelector('[data-coordinator-group]') === null, 'the group gone');
+  await until(() => !more(a), 'the stopped entry gone');
   expect(posts).toEqual([`/api/inbox/coordinators/${a.id}/end`]);
   const left = [...side.querySelectorAll<HTMLElement>('[data-coordinator-nav]')];
   expect(left.map((e) => e.getAttribute('data-coordinator-nav'))).toEqual([b.id]);
-  // Under Inbox now, with the "+" and its own "…".
-  const navs = [...side.querySelectorAll('.ib-nav')];
-  expect(navs.indexOf(left[0]!)).toBe(navs.indexOf(side.querySelector('[data-inbox-nav]')!) + 1);
+  expect(left[0]!.closest('[data-coordinator-group]')).not.toBeNull();
   expect(more(b)).not.toBeNull();
-  expect(side.querySelector('[data-coordinator-new="entry"]')).not.toBeNull();
+  expect(side.querySelector('[data-coordinator-new="group"]')).not.toBeNull();
   expectFocusOn(left[0], 'the entry now in its place');
 });
 

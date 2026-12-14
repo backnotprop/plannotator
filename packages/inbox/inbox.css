@@ -13544,6 +13544,22 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-sb-sheet-in .ib-secrow .ib-proj-sort { position: static; flex: none; width: 44px; height: 44px; opacity: 1; border-radius: 10px; }
 .pn-inbox .ib-sb-sheet-in .ib-secrow .ib-proj-sort .ib-ic { width: 20px; height: 20px; }
 .pn-inbox .ib-sb-sheet-in .ib-agentsec { display: flex; flex-direction: column; flex: none; }
+
+/* One rule above the two text headings. Keep the disclosure beside each label even with a waiting count. */
+[data-coordinator-group]::before { content: ""; height: 1px; margin: 11px 8px 8px; background: var(--ib-hair); }
+.pn-inbox .ib-sidescroll:has(> [data-coordinator-group]) [data-sheet-section="projects"] .ib-secrow { margin-top: 1px; }
+.pn-inbox .ib-sidescroll [data-coordinator-group] > .ib-secrow { margin-top: 0; }
+.pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec > .ib-secrow { margin-top: 6px; }
+.pn-inbox .ib-sidescroll [data-coordinator-group][data-closed] + .ib-agentsec > .ib-secrow { margin-top: 1px; }
+.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec { gap: 6px; font-weight: 560; }
+.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) .ib-side-sec-tail { margin-left: 0; display: inline-flex; align-items: center; gap: 6px; }
+.pn-inbox .ib-sidescroll :is([data-coordinator-group], [data-coordinator-group] + .ib-agentsec) svg.ib-side-sec-chev { visibility: visible; }
+@media (min-width: 768px) and (hover: hover) {
+  .pn-inbox .ib-sidescroll [data-coordinator-group] .ib-proj-sort,
+  .pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec [data-agents-add="agent"] { right: 4px; }
+  .pn-inbox .ib-sidescroll [data-coordinator-group] + .ib-agentsec [data-agents-add="machine"] { right: 30px; }
+}
+
 /* Rows: 44 px at least, and a name in full on up to two lines. */
 .pn-inbox .ib-sb-sheet-in .ib-side :is(.ib-proj, .ib-pin) { height: auto; min-height: 44px; padding-top: 12px; padding-bottom: 12px; }
 .pn-inbox .ib-sb-sheet-in .ib-side :is(.ib-proj, .ib-pin) .ib-name { flex: 1 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow: hidden; overflow-wrap: anywhere; line-height: 1.34; text-align: start; }
