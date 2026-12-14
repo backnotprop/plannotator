@@ -106,6 +106,14 @@ export interface InboxCoordinatorActivity {
   at: string;
 }
 
+/** A request in the coordinator chat. Several requests can point to one message. */
+export interface InboxCoordinatorAsk {
+  key: string;
+  message_id: string;
+  name: string;
+  state: "in-progress" | "open" | "complete";
+}
+
 export interface InboxCoordinator {
   /** `coo_<ulid>`. */
   id: string;
@@ -114,6 +122,8 @@ export interface InboxCoordinator {
   /** The person's name for it; null reads as the chat's thread name. */
   name: string | null;
   managed: InboxCoordinatorThread[];
+  /** Independent of worker lifetimes, in the order the coordinator logged them. */
+  asks?: InboxCoordinatorAsk[];
   created_at: string;
   ended_at?: string | null;
   /** The coordinator's "since you were last here" lines, and when it wrote them. */

@@ -28,6 +28,32 @@
 .ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
 .ib-co-group ul { list-style: none; margin: 0; padding: 0; }
 
+.ib-co-asks { margin-top: 18px; border-top: 1px solid var(--ib-hair); }
+.ib-co-asks h3 { display: flex; align-items: center; gap: 7px; margin: 0; padding: 14px 8px 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 550; }
+.ib-co-asks button {
+  display: flex; gap: 9px; align-items: center; text-align: left; width: 100%; min-height: 35px; padding: 5px 8px;
+  font: inherit; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 450; border: 0; border-radius: 6px;
+  color: var(--foreground); background: none; cursor: pointer; overflow-wrap: anywhere;
+}
+.ib-co-asks button:is(:hover, :focus-visible, [data-selected]) { background: var(--ib-sel); }
+.ib-co-asks button > svg { flex: none; color: var(--muted-foreground); }
+.ib-co-asks [data-state="in-progress"] > .pn-space-icon { color: var(--primary); }
+.ib-co-asks [data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
+.ib-co-ask-status { margin-left: auto; font-weight: 400; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-asks h3 { font-size: var(--ib-fs-15, 15px); }
+  .ib-co-asks button { min-height: 46px; font-size: var(--ib-fs-14, 14px); }
+}
+
+/* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
+.pn-inbox [data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) [data-message-article].ib-q-target {
+  box-shadow: none; outline: 0;
+}
+[data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) .ib-q-target .ib-body {
+  --co-ask-fill: color-mix(in oklch, var(--primary) 14%, transparent);
+  background: var(--co-ask-fill); box-shadow: 0 0 0 6px var(--co-ask-fill); border-radius: 3px;
+}
+
 .ib-co-row {
   display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; min-height: 32px; padding: 0 8px;
   border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit;
@@ -195,6 +221,7 @@
 /* A flagged question: the question and the person's two answers on the first line, the reason muted beneath the
    question on its left edge (at most two lines). Both are cut after a whole word when short of room. */
 .ib-co-flag {
+  container: ib-co-flag / inline-size;
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ic q acts" ". why ."; align-items: center;
   column-gap: 10px; row-gap: 2px; padding: 5px 4px 5px 2px; font-size: var(--ib-fs-13, 13px);
 }
@@ -207,6 +234,16 @@
 .ib-co-flagwhy:empty { display: none; }
 .ib-co-flagacts { grid-area: acts; display: inline-flex; gap: 4px; }
 .ib-co-flagdone { grid-area: acts; color: var(--muted-foreground); }
+
+/* A narrow flag gets a full line for the question and another for the actions.
+   Measure the flag itself so a narrow desktop pane behaves like a phone. */
+@container ib-co-flag (max-width: 32rem) {
+  .ib-co-flagt, .ib-co-flagwhy { grid-column: 2 / -1; display: block; -webkit-line-clamp: unset; line-clamp: none; overflow-wrap: anywhere; }
+  .ib-co-flagic { align-self: start; margin-top: 3px; }
+  .ib-co-flagacts, .ib-co-flagdone { grid-area: 3 / 2 / auto / -1; justify-self: start; margin-top: 6px; }
+  .ib-co-flagacts { flex-wrap: wrap; }
+  .pn-inbox .ib-co-flagacts .ib-co-btn { height: auto; min-height: 44px; }
+}
 
 /* Buttons: the Inbox's quiet ones. */
 .pn-inbox .ib-co-btn {

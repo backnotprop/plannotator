@@ -63,6 +63,17 @@ The person sets these on your setup page; you read them, you do not change them.
 - \`instructions\`: what the person wrote for you to follow, whole.
   \`plannotator inbox coordinator instructions\`
 
+**Asks**
+
+Log each request the person makes in this chat. They can select it under Threads to jump to their original message. Give each request a short key of your own, even when one message contains several requests.
+
+- \`ask <key> --from <message> --name "<request>" --state <open|in-progress|complete>\` adds a request. Use the ID of the person's message in this chat.
+- \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the request is fulfilled.
+- \`asks\` lists the keys, states, message IDs and requests. Check it after a restart and reuse the same key for updates.
+
+\`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test a clean Mac install" --state in-progress\`
+\`plannotator inbox coordinator ask mac-install --state complete\`
+
 **Run threads**
 
 - \`start\`: a new agent session in its own thread. Give the agent, the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting.
