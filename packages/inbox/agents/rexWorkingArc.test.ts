@@ -7,19 +7,20 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { AtRule, Rule } from 'postcss';
 import { parseSheet } from '../../ui/scripts/build-inbox-thread-css';
 
 const sheet = (file: string) => parseSheet(readFileSync(resolve(import.meta.dir, file), 'utf8'));
 const rex = sheet('rexMark.css');
 const sheets = [rex, sheet('../coordinator/coordinator.css')];
-const media = (node: Rule) => (node.parent?.type === 'atrule' ? (node.parent as AtRule).params : null);
+type Rule = { selector: string; parent?: unknown };
+const media = (node: Rule) => {
+  const at = node.parent as { type?: string; params?: string } | undefined;
+  return at?.type === 'atrule' ? at.params! : null;
+};
 
 test('the working turn animates transform only', () => {
-  let frames: AtRule | undefined;
-  rex.walkAtRules('keyframes', (at) => { if (at.params === 'rex-working') frames = at; });
   const props = new Set<string>();
-  frames!.walkDecls((decl) => void props.add(decl.prop));
+  rex.walkAtRules('keyframes', (at) => { if (at.params === 'rex-working') at.walkDecls((decl) => void props.add(decl.prop)); });
   expect([...props].sort()).toEqual(['animation-timing-function', 'transform']);
 });
 
