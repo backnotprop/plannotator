@@ -3,6 +3,7 @@
  * - Under the chat message a thread came from: one line per thread it holds, and the Inbox's own wait card
  *   (components/RowBadge.tsx `WaitCard`) for a thread held up on the person. Drawn into that message's article.
  * - Flagged questions: "Dismiss the question" / "It still matters", the person's answer to the coordinator.
+ * - Passed-up questions and plans (PassedUp.tsx): the worker's own card, answered into the worker's thread.
  * Every thread's line and summary line links both ways with its row in the list (coordinatorFocus.ts).
  */
 import { useLayoutEffect, useState, type ReactNode } from 'react';
@@ -15,6 +16,7 @@ import { linkHandlers, useCoordinatorMarks } from './coordinatorFocus';
 import { lineTip } from './CoordinatorList';
 import { coordinatorWrites } from './coordinatorStore';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
+import { PassedUpView, passedUpOf } from './PassedUp';
 
 type Open = (thread: string) => void;
 
@@ -143,21 +145,31 @@ export function flagsOf(coordinator: InboxCoordinator): (InboxCoordinatorFlag & 
  */
 export function CoordinatorUnder({ coordinator, lines, messageIds, onOpen }: { coordinator: InboxCoordinator; lines: CoordinatorLines; messageIds: ReadonlySet<string>; onOpen: Open }) {
   const flags = flagsOf(coordinator);
-  const byMessage = new Map<string, { lines: CoordinatorLine[]; flags: typeof flags }>();
-  const at = (id: string) => byMessage.get(id) ?? byMessage.set(id, { lines: [], flags: [] }).get(id)!;
+  const passed = passedUpOf(coordinator);
+  const byMessage = new Map<string, { lines: CoordinatorLine[]; flags: typeof flags; passed: typeof passed }>();
+  const at = (id: string) => byMessage.get(id) ?? byMessage.set(id, { lines: [], flags: [], passed: [] }).get(id)!;
   for (const line of lines.lines) if (line.entry.from_message_id && messageIds.has(line.entry.from_message_id)) at(line.entry.from_message_id).lines.push(line);
   const loose = flags.filter((f) => !(f.from && messageIds.has(f.from)));
   for (const flag of flags) if (flag.from && messageIds.has(flag.from)) at(flag.from).flags.push(flag);
+  const loosePassed = passed.filter((p) => !(p.from && messageIds.has(p.from)));
+  for (const item of passed) if (item.from && messageIds.has(item.from)) at(item.from).passed.push(item);
   const flagView = (flag: (typeof flags)[number]) => <FlagLine key={`${flag.thread_id}:${flag.question_id}`} coordinator={coordinator} line={lines.byId.get(flag.thread_id) ?? null} flag={flag} />;
+  const passedView = (item: (typeof passed)[number]) => <PassedUpView key={`${item.thread_id}:${item.id}`} item={item} line={lines.byId.get(item.thread_id) ?? null} onOpen={onOpen} />;
   return (
     <>
-      {loose.length > 0 && <div className="ib-co-loose">{loose.map(flagView)}</div>}
+      {(loose.length > 0 || loosePassed.length > 0) && (
+        <div className="ib-co-loose">
+          {loose.map(flagView)}
+          {loosePassed.map(passedView)}
+        </div>
+      )}
       {[...byMessage].map(([messageId, under]) => (
         <Under key={messageId} chatId={coordinator.thread_id} messageId={messageId}>
           {under.lines.map((line) => (
             <ThreadLine key={line.id} line={line} onOpen={onOpen} />
           ))}
           {under.flags.map(flagView)}
+          {under.passed.map(passedView)}
         </Under>
       ))}
     </>
