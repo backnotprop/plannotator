@@ -562,8 +562,8 @@ describe("the person's setup page", () => {
     expect(all.json.json).toEqual({
       looks_after: "all",
       projects: [
-        { id: "prj_l", name: "ledger", folder: "/work/ledger", yours: false },
-        { id: "prj_h", name: "harbor", folder: "/work/harbor", yours: true },
+        { id: "prj_l", name: "ledger", folder: "/work/ledger", your_chat_is_here: false },
+        { id: "prj_h", name: "harbor", folder: "/work/harbor", your_chat_is_here: true },
       ],
     });
     w.coordinators.setSettings(w.me().id, { looks_after: ["prj_l"] });

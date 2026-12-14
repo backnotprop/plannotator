@@ -310,9 +310,9 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const list = deps
       .projects()
       .filter((p) => looks === "all" || looks.includes(p.id))
-      .map((p) => ({ id: p.id, name: p.name, folder: p.root, yours: p.id === here }));
+      .map((p) => ({ id: p.id, name: p.name, folder: p.root, your_chat_is_here: p.id === here }));
     const head = looks === "all" ? "You look after every project on this computer." : "You look after these projects only.";
-    const text = [head, ...list.map((p) => [p.name, p.id, p.folder, p.yours && "your chat is here"].filter(Boolean).join(" · "))].join("\n");
+    const text = [head, ...list.map((p) => [p.name, p.id, p.folder, p.your_chat_is_here && "your chat is here"].filter(Boolean).join(" · "))].join("\n");
     return { text, json: { looks_after: looks === "all" ? "all" : "some", projects: list } };
   };
 
