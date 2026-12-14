@@ -141,6 +141,8 @@ export interface CoordinatorWatch {
    * which says it again if the start fails. Its count of wakes stays: the watch's own wakes start it this way too.
    */
   chatStarted(threadId: string): void;
+  /** Its chat went to another agent (inbox-coordinator-switch.ts): the former one's waits end (`wait` exits 3) and what each had read is forgotten, so the new agent's start fresh. */
+  switched(coordinatorId: string): void;
   close(): void;
 }
 
@@ -737,6 +739,12 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (closed) return;
       const c = coordinatorOfChat(deps.coordinators.list(), threadId);
       if (c) setNotRunning(c.id, null);
+    },
+    switched(coordinatorId) {
+      for (const w of [...waiters]) if (w.c === coordinatorId) finishWait(w, { ended: true });
+      places.delete(coordinatorId);
+      lastSelf.delete(coordinatorId);
+      setNotRunning(coordinatorId, null);
     },
     restart(coordinatorId) {
       if (closed || !deps.on()) return false;

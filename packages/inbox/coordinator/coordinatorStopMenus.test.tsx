@@ -152,16 +152,16 @@ test.skipIf(!hasDom)('the chat\'s "…": Stop coordinator only on a live coordin
   mount(<Pane thread={chat()} />);
   expect(coordinatorItems(await openChatMenu())).toEqual([]);
   unmount();
-  // On: the page's item, then Stop coordinator, as menu items by their words.
+  // On: the page's item, Switch agent…, then Stop coordinator, as menu items by their words.
   given(true, [coordinator(1)]);
   mount(<Pane thread={chat()} />);
   let menu = await openChatMenu();
-  expect(coordinatorItems(menu)).toEqual(['page', 'stop']);
+  expect(coordinatorItems(menu)).toEqual(['page', 'switch', 'stop']);
   const stop = menu.querySelector<HTMLElement>('[data-coordinator-item="stop"]')!;
   expect(stop.getAttribute('role')).toBe('menuitem');
   expect(stop.textContent).toBe('Stop coordinator');
   const items = [...menu.querySelectorAll('[role="menuitem"]')];
-  expect(items.indexOf(stop)).toBe(items.indexOf(menu.querySelector('[data-coordinator-item="page"]')!) + 1);
+  expect(items.indexOf(stop)).toBe(items.indexOf(menu.querySelector('[data-coordinator-item="switch"]')!) + 1);
   unmount();
   // Another thread (not its chat), and the chat of a coordinator that has ended: no Stop.
   given(true, [coordinator(1, 'msg_elsewhere')]);

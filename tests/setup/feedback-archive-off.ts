@@ -59,11 +59,6 @@ delete process.env.PLANNOTATOR_AGENT_TOOL;
 // (apps/relay/test) sets its `wrangler dev` URL in the env it spawns.
 process.env.PLANNOTATOR_RELAY_URL = "http://127.0.0.1:9";
 
-// "Share this space" sends a plan to a Spaces host (packages/shared/spaces/). Tests never reach one: a closed
-// loopback port refuses at once. A test of the share hands its client a stand-in (tests/helpers/fake-spaces.ts).
-// tests/spaces-host-pin.test.ts guards this.
-process.env.PLANNOTATOR_SPACES_URL = "http://127.0.0.1:9";
-
 // Computer sign-in (packages/server/plannotator-account.ts): tests never reach a sign-in service. A test of it starts
 // a stand-in (tests/helpers/stand-in-sign-in.ts) and names its address; plannotator-account.test.ts guards this pin.
 process.env.PLANNOTATOR_ACCOUNT_URL = "http://127.0.0.1:9";

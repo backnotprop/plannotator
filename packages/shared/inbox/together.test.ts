@@ -32,6 +32,11 @@ describe("which waiting messages share a turn", () => {
     expect(ids(inboxTogether(waiting.slice(3), waiting[3]!, true))).toEqual(["msg_C", "msg_D"]);
   });
 
+  test("Send now in another thread never takes along what was written after the press in this one", () => {
+    const waiting = [reply("A", { now: true }), reply("B"), reply("C", { now: true, thread_id: "msg_OTHER" })];
+    expect(ids(inboxTogether(waiting, waiting[0]!, true))).toEqual(["msg_A"]);
+  });
+
   test("a turn has a bound, so a flood or huge pastes go in over several", () => {
     const many = Array.from({ length: INBOX_TOGETHER_MAX + 5 }, (_, n) => reply(String(n)));
     expect(inboxTogether(many, many[0]!)).toHaveLength(INBOX_TOGETHER_MAX);
