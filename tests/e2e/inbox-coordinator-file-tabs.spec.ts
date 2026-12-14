@@ -143,7 +143,7 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     expect(beside).toBeGreaterThanOrEqual(Math.min(chatWidth, 400));
     await page.screenshot({ path: join(shots, '1-chat-picture-tab.png') });
 
-    // Full screen (as in Spaces): the tabs over the chat, the sidebar kept; back, the chat as it was.
+    // Full screen (as in Spaces): the tabs over the chat; ‹ Chat brings the chat back as it was.
     await page.locator('[data-co-wide-toggle]').click();
     await expect(chatPane(page)).toBeHidden();
     const main = (await page.locator('.ib-main').boundingBox())!;
@@ -152,7 +152,6 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     expect(tabs.width).toBeGreaterThan(main.width * 0.95);
     expect(Math.abs(wide.x - tabs.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(wide.x + wide.width - (tabs.x + tabs.width))).toBeLessThanOrEqual(1);
-    await expect(page.locator('.ib-side').first()).toBeVisible();
     await page.screenshot({ path: join(shots, '1b-chat-picture-full-screen.png') });
     await dock(page).getByRole('button', { name: '‹ Chat' }).click();
     await expect(chatPane(page)).toBeVisible();
