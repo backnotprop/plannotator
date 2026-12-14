@@ -8,7 +8,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { expectFocusOn } from '../../../../tests/helpers/focus';
@@ -170,4 +170,29 @@ test.skipIf(!hasDom)('the card closes only when the person it shows leaves, afte
   act(() => root!.render(<people.SpacePeople people={crew().filter((one) => one.id !== 'Bo' && one.id !== 'Cy')} now={0} />));
   await settle();
   expect(card()).toBeNull();
+});
+
+test.skipIf(!hasDom)('a card a hover opened before the mount closes when its person leaves, and stays closed', async () => {
+  // happy-dom has no :hover; the face under the pointer is the one hovered.
+  const matches = Element.prototype.matches;
+  const hovered = function (this: Element, selector: string): boolean {
+    return selector === ':hover' ? this.getAttribute('aria-label') === 'Bo' : matches.call(this, selector);
+  };
+  const hover = spyOn(Element.prototype, 'matches').mockImplementation(hovered as Element['matches']);
+  try {
+    const host = draw(<people.SpacePeople people={crew()} now={0} />);
+    act(() => {
+      face(host, 'Bo').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 260)));
+    expect(card()?.querySelector('.pn-space-card-person span')?.textContent).toBe('Bo');
+    act(() => root!.render(<people.SpacePeople people={crew().filter((one) => one.id !== 'Bo')} now={0} />));
+    await settle();
+    expect(card()).toBeNull();
+    act(() => root!.render(<people.SpacePeople people={crew()} now={0} />));
+    await settle();
+    expect(card()).toBeNull();
+  } finally {
+    hover.mockRestore();
+  }
 });
