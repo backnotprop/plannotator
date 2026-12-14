@@ -177,6 +177,42 @@ describe('built-in theme text contrast', () => {
     expect(short).toEqual([]);
   });
 
+  test("the space thread's amber count and accent words read at 4.5:1 on every fill they sit on, in every theme whose own text does there", () => {
+    const space = readFileSync(join(UI, 'components', 'space', 'space.css'), 'utf8');
+    const base = readFileSync(join(UI, 'theme.css'), 'utf8');
+    // Token, the theme colour it mixes, and the fills under it as a share of the foreground over the card (0: the card;
+    // 0.07: --pn-space-control, the filter's grey).
+    const words = [
+      ['--pn-space-risk-text-on-control', '--warning', [0, 0.07]],
+      ['--pn-space-accent-text', '--primary', [0]],
+    ] as const;
+    const short: string[] = [];
+    for (const [name, token, fills] of words) {
+      const values = [...space.matchAll(new RegExp(`${name}:\\s*([^;]+);`, 'g'))].map((m) => m[1]!.trim());
+      expect(values.length).toBe(2);
+      const share = (value: string) => Number(new RegExp(`var\\(${token}[^)]*\\)\\s+(\\d+)%`).exec(value)?.[1] ?? NaN) / 100;
+      const shares = { dark: share(values[0]!), light: share(values[1]!) };
+      expect(Number.isFinite(shares.dark) && Number.isFinite(shares.light)).toBe(true);
+      const fallback = { dark: rule(base, ':root')[token], light: rule(base, '.light')[token] ?? rule(base, ':root')[token] };
+      for (const theme of BUILT_IN_THEMES) {
+        const css = readFileSync(join(UI, 'themes', `${theme.id}.css`), 'utf8');
+        const dark = rule(css, `.theme-${theme.id}`);
+        const modes = { dark, light: { ...dark, ...rule(css, `.theme-${theme.id}.light`) } };
+        for (const mode of ['dark', 'light'] as const) {
+          if ((theme.modeSupport === 'dark-only' && mode === 'light') || (theme.modeSupport === 'light-only' && mode === 'dark')) continue;
+          const [colour, fg, card] = [modes[mode][token] ?? fallback[mode], modes[mode]['--foreground'], modes[mode]['--card']].map((v) => parseCssColor(v!)!);
+          for (const fill of fills) {
+            const under = mixOklab(card!, fg!, fill);
+            if (contrastRatio(fg!, under) < FLOOR) continue;
+            const ratio = contrastRatio(mixOklab(fg!, colour!, shares[mode]), under);
+            if (ratio < FLOOR) short.push(`${name} ${theme.id} ${mode} on ${fill} ${ratio.toFixed(2)}`);
+          }
+        }
+      }
+    }
+    expect(short).toEqual([]);
+  });
+
   test('the allow-list holds only pairs that still fail, at the ratio they have, and none the hard rules forbid', () => {
     const now = new Map(rows.map((r) => [key(r), r.ratio]));
     for (const a of allowed) {

@@ -109,8 +109,17 @@ const Mark = ({ name }: { name: "Comment16" | "CircleCheck16" }) => (
 );
 
 /** A file as a card; the default for `renderFile`. */
-export const SpaceFileCard = ({ file, onOpen }: { file: SpaceFile; onOpen: () => void }) => (
-  <button type="button" className="pn-space-file-card" onClick={onOpen} title={file.path}>
+export const SpaceFileCard = ({
+  file,
+  onOpen,
+  fixed = false,
+}: {
+  file: SpaceFile;
+  onOpen: () => void;
+  /** A fixed width (264px) rather than its column's. */
+  fixed?: boolean | undefined;
+}) => (
+  <button type="button" className="pn-space-file-card" data-fixed={fixed ? "" : undefined} onClick={onOpen} title={file.path}>
     <span className="pn-space-file-box">
       <SpaceFileIcon path={file.path} kind={file.kind} size={16} />
     </span>
@@ -250,7 +259,7 @@ const BitbucketMark = () => (
   </svg>
 );
 
-const RefIcon = ({ provider }: { provider: string }) => {
+export const RefIcon = ({ provider }: { provider: string }) => {
   if (provider === "github") return <Pierre name="BrandGithub16" className="pn-space-ref-icon" />;
 
   if (provider === "linear") return <Pierre name="BrandLinear16" className="pn-space-ref-icon" />;

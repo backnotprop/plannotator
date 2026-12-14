@@ -231,3 +231,119 @@ test.skipIf(!hasDom)('a kind mark fades when done, turns amber when it waits on 
   expect(space.kindTone({ stage: 'sent_back', needsYou: false, agents: 0 })).toBe('accent');
   expect(space.kindTone({ stage: 'writing', needsYou: false, agents: 0 })).toBe('icon');
 });
+
+const group = (key: string, parts: import('./SpaceThread').SpaceThreadPart[]) => ({
+  key,
+  avatar: <span />,
+  name: 'Claude Code',
+  meta: '10:40 AM',
+  parts,
+});
+
+const thread = (over: Partial<Parameters<typeof space.SpaceThread>[0]> = {}) => (
+  <space.SpaceThread
+    filter="all"
+    onFilter={() => {}}
+    counts={{ questions: 1, decisions: 2 }}
+    groups={[]}
+    decisions={[]}
+    onOpenFile={() => {}}
+    onOpenAttachment={() => {}}
+    {...over}
+  />
+);
+
+test.skipIf(!hasDom)('the thread filter is one radio group: arrows, Home and End move the choice and the focus', () => {
+  const picked: string[] = [];
+  let filter: 'all' | 'questions' | 'decisions' = 'all';
+  const host = draw(thread());
+  const redraw = () =>
+    act(() =>
+      root!.render(
+        thread({
+          filter,
+          onFilter: (next) => {
+            picked.push(next);
+            filter = next;
+          },
+        }),
+      ),
+    );
+  redraw();
+  const radios = () => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  expect(host.querySelector('[role="radiogroup"]')?.getAttribute('aria-label')).toBe('Show');
+  expect(radios().map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+  radios()[0]!.focus();
+  const press = (key: string) => {
+    act(() => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+    redraw();
+  };
+  press('ArrowRight');
+  expect(document.activeElement?.textContent).toBe('Questions1');
+  press('End');
+  press('ArrowRight');
+  press('Home');
+  expect(picked).toEqual(['questions', 'decisions', 'all', 'all']);
+  expect(radios().map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+});
+
+test.skipIf(!hasDom)('an empty thread says so, decisions list their choice, and an open question shows the host card once it loads', () => {
+  const host = draw(thread());
+  expect(host.querySelector('.pn-space-th-empty')?.textContent).toBe('Nothing here yet.');
+  act(() => root!.render(thread({ filter: 'questions' })));
+  expect(host.querySelector('.pn-space-th-empty')?.textContent).toBe('No questions yet.');
+  act(() =>
+    root!.render(
+      thread({ filter: 'decisions', decisions: [{ id: 'd', title: 'Fallback', chosen: 'Keep codes', turnedDown: 'Passkeys only' }] }),
+    ),
+  );
+  expect(host.querySelector('[data-decision="d"]')?.textContent).toBe('FallbackKeep codesTurned down: Passkeys only');
+
+  const question = (card?: React.ReactNode) =>
+    group('q', [
+      { key: 'q', kind: 'question', question: { state: 'open', prompt: 'Cookie or token?', choices: ['Cookie', 'Token'], card } },
+    ]);
+  act(() => root!.render(thread({ groups: [question()] })));
+  expect(host.querySelector('.pn-space-th-question[data-loading]')?.textContent).toBe('Question for youCookie or token?');
+  act(() => root!.render(thread({ groups: [question(<button type="button">Cookie</button>)] })));
+  expect(host.querySelector('.pn-space-th-open button')?.textContent).toBe('Cookie');
+});
+
+test.skipIf(!hasDom)('a failed send puts the words back without losing newer typing, a rejected send says so, and Enter sends once', async () => {
+  const sent: string[] = [];
+  let settle: (error: string | undefined) => void = () => {};
+  const onSend = (text: string) => {
+    sent.push(text);
+    return new Promise<string | undefined>((resolve) => {
+      settle = resolve;
+    });
+  };
+  const host = draw(thread({ composer: { onSend } }));
+  const field = () => host.querySelector('textarea')!;
+  const type = (text: string) =>
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      set.call(field(), text);
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  const enter = () => act(() => field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+
+  type('Ship it');
+  enter();
+  enter();
+  expect(sent).toEqual(['Ship it']);
+  expect(field().value).toBe('');
+  type('and the docs');
+  await act(async () => settle('Offline'));
+  expect(field().value).toBe('Ship it\n\nand the docs');
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Offline');
+
+  act(() => root!.render(thread({ composer: { onSend: () => Promise.reject(new Error('down')) } })));
+  type('Again');
+  await act(async () => {
+    enter();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(field().value).toBe('Again');
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Not sent. Try again.');
+});

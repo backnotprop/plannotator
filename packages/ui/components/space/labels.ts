@@ -36,6 +36,23 @@ export interface SpaceLabels {
   readonly removeLink: string;
   readonly addLink: string;
   readonly addLinkHelp: string;
+  readonly all: string;
+  readonly questionsFilter: string;
+  readonly noQuestions: string;
+  readonly nothingYet: string;
+  readonly noDecisions: string;
+  readonly turnedDown: (option: string) => string;
+  readonly loadingEarlier: string;
+  /** The line above the first item the reader has not seen. */
+  readonly newMarker: string;
+  readonly writeToEveryone: string;
+  readonly send: string;
+  readonly question: string;
+  readonly questionForYou: string;
+  /** The name of the All / Questions / Decisions choice. */
+  readonly threadFilter: string;
+  /** A send that failed without saying why. */
+  readonly notSent: string;
 }
 
 const count = new Intl.NumberFormat();
@@ -79,6 +96,20 @@ export const defaultSpaceLabels: SpaceLabels = {
   removeLink: "Remove link",
   addLink: "Add link",
   addLinkHelp: "Add a link to a pull request, issue or ticket",
+  all: "All",
+  questionsFilter: "Questions",
+  noQuestions: "No questions yet.",
+  nothingYet: "Nothing here yet.",
+  noDecisions: "No key decisions yet.",
+  turnedDown: (option) => `Turned down: ${option}`,
+  loadingEarlier: "Loading earlier messages",
+  newMarker: "New",
+  writeToEveryone: "Write to everyone on this plan",
+  send: "Send",
+  question: "Question",
+  questionForYou: "Question for you",
+  threadFilter: "Show",
+  notSent: "Not sent. Try again.",
 };
 
 export type SpaceLabelsInput = Partial<Omit<SpaceLabels, "stepStatus" | "fileKinds">> & {

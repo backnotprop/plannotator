@@ -3,6 +3,17 @@ export { SpacePeople, agentLine, initials, peopleOrder } from "./SpacePeople";
 export { SpaceText } from "./SpaceText";
 export { SpaceTabs, type SpaceTab } from "./SpaceTabs";
 export {
+  SpaceThread,
+  type SpaceAttachment,
+  type SpaceComposer,
+  type SpaceInline,
+  type SpaceThreadDecision,
+  type SpaceThreadFilter,
+  type SpaceThreadGroup,
+  type SpaceThreadPart,
+  type SpaceThreadQuestion,
+} from "./SpaceThread";
+export {
   SpaceOverview,
   SpaceFileCard,
   type SpaceArtifact,
