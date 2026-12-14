@@ -22,7 +22,7 @@ import { shortTime } from '../format';
 import { GroupBand } from '../components/GroupBand';
 import { useListFilter } from '../listFilter';
 import { readRoute } from '../app/route';
-import { hashOf } from '../app/writeRoute';
+import { hashOf, writeRoute } from '../app/writeRoute';
 import { recordApp, SuperMark } from './rowLook';
 import { useSuperOn } from './superOn';
 import { useSuperCounts, useSuperThreads, type SuperRecord } from './superStore';
@@ -223,7 +223,7 @@ function QuietBandOf({ record }: { record: SuperRecord }) {
   const openEntry = (entry: QuietEntry) => {
     openQuietEntry({ superId: record.id, entry, by: by(entry) });
     const route = readRoute();
-    if (route.thread) window.location.hash = hashOf({ ...route, thread: null });
+    if (route.thread) writeRoute({ ...route, thread: null });
   };
   return (
     <div className="ib-group sp-quiet" role="group" aria-label={W.quietBand} data-super-quiet={record.id}>

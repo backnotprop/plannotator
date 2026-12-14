@@ -221,6 +221,7 @@ packages/inbox/softQuietRows.test.tsx
 packages/inbox/sidebarQuiet.test.tsx
 packages/inbox/spaces/spacesSidebar.test.tsx
 packages/inbox/spaces/spacesAddress.test.ts
+packages/inbox/spaces/spacesApi.test.ts
 packages/inbox/leakedSubject.test.tsx
 packages/inbox/connectPromptRow.test.tsx
 packages/inbox/agentsPagePill.test.tsx

@@ -145,8 +145,7 @@
 @import "../../packages/inbox/inboxFont.css";
 /* An agent's links to threads as chips and cards (packages/inbox/threadRefs/). */
 @import "../../packages/inbox/threadRefs/threadRefs.css";
-/* A local space's page (packages/inbox/spaces/), drawn with the shared space parts (packages/ui/components/space). */
-@import "../../packages/ui/components/space/space.css";
+/* A local space's page frame (packages/inbox/spaces/); the shared space parts' styles come with its chunk (SpacesPage.tsx). */
 @import "../../packages/inbox/spaces/spaces.css";
 
 /* Window controls (inbox-window.md): read-only, for a desktop host, the line the panes' heads centre on while it has

@@ -1,11 +1,12 @@
-/* The Spaces page (SpacesPage.tsx): two panes as hosted Spaces draws a space (its state, then its tabs), each under a
-   bar the height of the Inbox's own heads; the list of spaces beside an empty pane. The parts inside are
-   @plannotator/ui's (space.css). */
+/* The Spaces page's frame (SpacesRoute.tsx, SpacesPage.tsx): two panes as hosted Spaces draws a space (its state, then
+   its tabs), the list of spaces beside an empty pane. The heads are the Inbox's own (`.ib-lhead`, `.ib-phead`: their
+   height, the window controls' room, the drag band, a phone's safe area), with a rule under them. The parts inside are
+   @plannotator/ui's (space.css, loaded with the page's chunk). */
 .ib-spc { flex: 1 1 0; min-width: 0; min-height: 0; align-self: stretch; display: flex; height: 100%; background: var(--card); }
 .ib-spc-state { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
 .ib-spc-side { flex: 1.1 1 0; min-width: 0; display: flex; flex-direction: column; }
-.ib-spc-head { flex: none; height: var(--ib-host-head-h, 46px); display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--border); }
-.ib-spc-tabs { padding: 0 8px; }
+.ib-spc-head { border-bottom: 1px solid var(--border); }
+.ib-spc-tabs { padding-inline: 8px; }
 .ib-spc-scroll { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 28px 40px 56px; }
 .ib-spc-body[hidden] { display: none; }
 /* The Overview and the thread pad themselves 16px: 24 more puts their edge 40px in, as the state's and hosted Spaces'. */
@@ -19,8 +20,6 @@
 .ib-spc-open svg { width: 14px; height: 14px; color: var(--muted-foreground); }
 
 .ib-spc-list { flex: none; width: 360px; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--card); }
-.ib-spc-list .ib-spc-head { padding: 0 16px; }
-.ib-spc-h { margin: 0; font-size: 14px; font-weight: 500; color: var(--foreground); }
 .ib-spc-rows { flex: 1 1 0; min-height: 0; overflow: auto; margin: 0; padding: 8px; list-style: none; }
 .ib-spc-rows li { content-visibility: auto; contain-intrinsic-size: auto 36px; }
 .ib-spc-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border-radius: 8px; text-align: left; font-size: 14px; color: var(--foreground); background: transparent; }
