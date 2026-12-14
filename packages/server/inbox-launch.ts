@@ -3542,15 +3542,6 @@ ${result.text}`);
       return out;
     },
 
-    /** A session a launch here runs, as its host sees it now: since when its turn runs, and its last output (absent: the host can't tell). Null: none here runs it. */
-    sessionLiveness(session: string): { busySince: number | null; lastOutputAt?: number | null } | null {
-      const root = roots().find((m) => m.to?.session === session && !m.launch!.deleted_at);
-      const host = root ? hostOf(root.launch!) : null;
-      const state = host ? withOutput(host, root!.launch!, session, host.live(session)) : null;
-      if (!state) return null;
-      return { busySince: state.busy === true ? state.busySince : null, ...(state.lastOutputAt !== undefined ? { lastOutputAt: state.lastOutputAt } : {}) };
-    },
-
     /** Changes when any launched thread's line would: part of the windows' delivery signature. */
     signature(): string {
       return inOnePass(() =>

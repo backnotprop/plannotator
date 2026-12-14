@@ -1775,8 +1775,6 @@ export function createInboxLiveSessions(options: {
     },
     replyTarget,
     seenOverMcp,
-    /** When `session` last called an Inbox tool over MCP (`seenOverMcp`), this Inbox's run only; null when not. */
-    lastToolOf: (session: string): number | null => mcpSeen.get(session)?.lastSeen ?? null,
     route,
     allLive,
     hostPolled,

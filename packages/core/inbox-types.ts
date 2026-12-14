@@ -1753,12 +1753,6 @@ export function inboxRunInRex(run: Pick<InboxRun, "rex"> | null | undefined): bo
   return !!run?.rex && !run.rex.unavailable && !run.rex.refused;
 }
 
-/** The person's messages a session has not taken yet: how many, and when the oldest was written. */
-export interface InboxQueued {
-  count: number;
-  oldest_at: string;
-}
-
 /** What a launched thread's run line shows (the thread route's `run`). */
 export interface InboxRun {
   state: InboxRunState;
@@ -4448,14 +4442,6 @@ export interface InboxComposeSession {
   last_seen_at: string;
   busy: boolean | null;
   idle_since: string | null;
-  /** Since when its current turn runs; null while it is not busy or that is not known. Additive. */
-  busy_since?: string | null;
-  /** When its agent last wrote anything, as the Inbox's launch of it saw (null: nothing yet). Absent: no launch here can tell. Additive. */
-  last_output_at?: string | null;
-  /** When it last called an Inbox tool over MCP since this Inbox started; null: not since. Additive. */
-  last_tool_at?: string | null;
-  /** The person's messages it has not taken yet. Absent: none. Additive. */
-  queued?: InboxQueued;
   /** The thread it last wrote in, or null when it has not written in the Inbox. */
   last_thread: { id: string; subject: string | null; at: string } | null;
   /** Where it works, when that is another folder of a combined project than the group's `root`. */
