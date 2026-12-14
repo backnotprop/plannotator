@@ -6,6 +6,7 @@
  * coordinator here at once.
  */
 import { useSyncExternalStore } from 'react';
+import type { InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
@@ -28,6 +29,28 @@ export interface CoordinatorsState {
 
 const OFF: CoordinatorsState = { on: false, live: [] };
 let state: CoordinatorsState = OFF;
+const none: ReadonlySet<string> = new Set();
+let owned = none;
+
+/** A live chat has its own sidebar entry. Its workers stay in Threads until released, including Done. */
+export function coordinatorListIds(live: readonly InboxCoordinator[]): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const chat of live) {
+    ids.add(chat.thread_id);
+    for (const entry of chat.managed) if (!entry.released_at) ids.add(entry.thread_id);
+  }
+  return ids;
+}
+
+export function useCoordinatorListIds() {
+  return useSyncExternalStore(subscribe, () => owned, () => none);
+}
+
+export function withoutCoordinators(sections: readonly InboxListSection[], ids: ReadonlySet<string>) {
+  return !ids.size ? sections : sections.map((section) => ({
+    ...section, threads: section.threads.filter((row) => !ids.has(row.thread_id)),
+  }));
+}
 let all: InboxCoordinator[] = [];
 const listeners = new Set<() => void>();
 let started = false;
@@ -37,6 +60,8 @@ let again = false;
 function publish(on: boolean, list: InboxCoordinator[]) {
   all = list;
   state = on ? { on: true, live: list.filter((c) => !c.ended_at) } : OFF;
+  const next = coordinatorListIds(state.live);
+  if (owned.size !== next.size || [...next].some((id) => !owned.has(id))) owned = next;
   for (const listener of listeners) listener();
 }
 

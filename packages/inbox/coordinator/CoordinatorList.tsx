@@ -70,7 +70,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
           <span className="ib-co-name" dir="auto">
             {title}
           </span>
-          {status && !history && (
+          {status && (
             <span className="ib-co-status" dir="auto">
               {status}
             </span>
@@ -80,10 +80,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
           {/* With a peek, the count is drawn by its own button over this column; the row keeps it for a screen reader. */}
           <span className="ib-co-steps">{peekable && !history ? count && <span className="ib-sr">{count}</span> : count}</span>
         </span>
-        {suggestion ? (
-          <span className="ib-co-suggestion" dir="auto"><strong>Proposed next step</strong> {suggestion}</span>
-        ) : history && status && <span className="ib-co-status" dir="auto">{status}</span>}
-        {second && second !== status && !(history && peekOpen && line.place.group === 'needs_you') && (
+        {second && second !== status && (
           <span className="ib-co-l2" dir="auto">
             {second}
           </span>
@@ -103,7 +100,10 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
           {!history && count ? <span aria-hidden="true">{count}</span> : <Icon name={peekOpen ? 'chevU' : 'chevD'} size={12} />}
         </button>
       )}
-      {peekOpen && peekable && <CoordinatorPeek id={peekId} threadId={line.id} count={count} events={events} face={face} onEmpty={closeEmpty}>{history?.(line)}</CoordinatorPeek>}
+      {peekOpen && peekable && <CoordinatorPeek id={peekId} threadId={line.id} count={count} events={events} face={face} onEmpty={closeEmpty}>{history && <>
+        {suggestion && <div className="ib-co-suggestion" dir="auto"><strong>Proposed next step</strong> {suggestion}</div>}
+        {history(line)}
+      </>}</CoordinatorPeek>}
     </li>
   );
 }

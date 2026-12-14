@@ -8,7 +8,7 @@
  * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat (a group of them for two or more).
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -22,7 +22,7 @@ import { CoordinatorTabs, type TabsProps } from './CoordinatorTabs';
 import { Modal } from '../components/Updates';
 import { SidebarTrigger } from '../shell/sidebar';
 import { CoordinatorUnder } from './CoordinatorChat';
-import { CoordinatorFace, CoordinatorTitle, CoordinatorPresence, coordinatorName, useChatAgent } from './CoordinatorPresence';
+import { CoordinatorFace, CoordinatorTitle, CoordinatorPresence as RecapBody, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { chatAgentHost } from './CoordinatorStillFace';
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
@@ -32,6 +32,7 @@ import { NEW_COORDINATOR, openNewCoordinator } from './coordinatorCompose';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
+import { RecapContext } from './CoordinatorScreen';
 import { useCoordinatorLines } from './useCoordinatorLines';
 import css from './coordinator.css?inline';
 
@@ -61,20 +62,19 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   sidebar?: boolean;
   compact?: boolean;
   showList?: () => void;
-  open?: (thread: string) => void;
 }
 
 /** The recap is an explicit read. Opening the chat leaves its unread or linked message in place. */
-export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, showList, open, onToast }: HeaderProps) {
-  const [recap, setRecap] = useState(false);
+export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, showList }: HeaderProps) {
+  const recap = useContext(RecapContext);
   const lines = useCoordinatorLines(coordinator);
   const pending = lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0;
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
-      <CoordinatorTitle coordinator={coordinator} thread={thread} onRecap={phone ? () => setRecap(true) : undefined} />
+      <CoordinatorTitle coordinator={coordinator} thread={thread} onRecap={phone ? () => recap?.setOpen(true) : undefined} />
       {!phone && (
-        <button type="button" className="ib-co-btn ib-co-recap" aria-label="Recap" aria-haspopup="dialog" title="Recap" onClick={() => setRecap(true)}>
+        <button type="button" className="ib-co-btn ib-co-recap" aria-label="Recap" aria-haspopup="dialog" title="Recap" onClick={() => recap?.setOpen(true)}>
           <Icon name="clock" size={15} /><span>Recap</span>
         </button>
       )}
@@ -83,13 +83,19 @@ export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, 
           Threads{pending > 0 && <span className="ib-co-needed">{pending}<span className="ib-sr"> need you</span></span>}
         </button>
       )}
-      {recap && (
-        <Modal label="Recap" testId="coordinator-recap" onClose={() => setRecap(false)} ownKeys className="ib-co-summary">
-          <div className="ib-co-summary-top"><strong>Recap</strong><button type="button" className="ib-co-btn" aria-label="Close recap" onClick={() => setRecap(false)}><Icon name="x" size={16} /></button></div>
-          <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={(id) => { setRecap(false); open?.(id); }} phone={phone} onToast={onToast} />
-        </Modal>
-      )}
     </>
+  );
+}
+
+function CoordinatorPresence(props: React.ComponentProps<typeof RecapBody>) {
+  const recap = useContext(RecapContext);
+  if (!recap?.open) return null;
+  const close = () => recap.setOpen(false);
+  return (
+    <Modal label="Recap" testId="coordinator-recap" onClose={close} ownKeys className="ib-co-summary">
+      <div className="ib-co-summary-top"><strong>Recap</strong><button type="button" className="ib-co-btn" aria-label="Close recap" onClick={close}><Icon name="x" size={16} /></button></div>
+      <RecapBody {...props} onOpen={(id) => { close(); props.onOpen(id); }} />
+    </Modal>
   );
 }
 
@@ -112,7 +118,7 @@ function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeak
   useLayoutEffect(() => () => onStatusOnTop?.(null), [onStatusOnTop]);
 }
 
-export function CoordinatorNotice({ coordinator, thread, open, onSpeakers, onStatusOnTop }: CoordinatorPartProps) {
+export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers, onStatusOnTop, onToast }: CoordinatorPartProps) {
   const lines = useCoordinatorLines(coordinator);
   useSpeakers(coordinator, thread, onSpeakers, onStatusOnTop);
 
@@ -120,6 +126,7 @@ export function CoordinatorNotice({ coordinator, thread, open, onSpeakers, onSta
   return (
     <>
       <CoordinatorNotRunning coordinator={coordinator} />
+      <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
       <CoordinatorUnder coordinator={coordinator} lines={lines} messageIds={messageIds} onOpen={open} />
     </>
   );

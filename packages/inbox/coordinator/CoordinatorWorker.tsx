@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
+import { createLookPoster } from '../data/actions/seen';
+import { SEEN_RETRIES, SEEN_RETRY_MS } from '../app/constants';
 import { inboxApi } from '../api';
 import { latestAgentSeq } from '../seenOnSight';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
@@ -20,7 +22,15 @@ function useWorker(line: CoordinatorLine, visible: boolean) {
   const held = useHeldThread(id, true);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
-  const retry = () => setAttempt((n) => n + 1);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  useEffect(() => {
+    if (!visible) return;
+    return client.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'invalidate') return;
+      const [, kind, key] = event.query.queryKey;
+      if (kind === 'thread' && key === id) retry();
+    });
+  }, [client, id, visible, retry]);
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
@@ -57,6 +67,7 @@ export function WorkerHistory({ line, open, visible }: { line: CoordinatorLine; 
   return (
     <>
       {notice}
+      {!notice && !questions.length && <div className="ib-co-retry">No questions yet</div>}
       {questions.map((q) => (
         <button type="button" className="ib-co-question" key={q.message_id + ':' + q.key}
           onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
@@ -90,17 +101,34 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   // A disclosure is a preview. Only opening a worker tab counts as a look, through the messages actually loaded.
   const [through, setThrough] = useState<number | null>(null);
   const opened = useRef(false);
-  const seen = (seq: number, first = false) => {
-    setThrough((old) => Math.max(seq, old ?? 0));
-    void inboxApi.seen(id, seq, first).then(() => host.refreshList(false)).catch(() => {});
-  };
+  const openingSeq = useRef<number | null>(null);
+  const poster = useMemo(() => createLookPoster({
+    retries: SEEN_RETRIES,
+    retryMs: SEEN_RETRY_MS,
+    track: host.trackLook,
+    send: (key, seq) => inboxApi.seen(key, seq, openingSeq.current === seq),
+    landed: (_, seq) => {
+      setThrough((old) => Math.max(seq, old ?? 0));
+      return host.refreshList(false);
+    },
+  }), [host.trackLook, host.refreshList]);
+  useEffect(() => () => poster.stop(), [poster]);
   useEffect(() => {
     if (!visible) opened.current = false;
     if (!visible || !active || opened.current || !held) return;
     opened.current = true;
+    if (held.thread.messages.every((m) => typeof m.seq === 'number')) setThrough((old) => old ?? 0);
     const seq = latestAgentSeq(held.thread);
-    if (seq !== null) seen(seq, true);
-  }, [visible, active, held]);
+    openingSeq.current = seq;
+    if (seq !== null) poster.post(id, seq);
+  }, [visible, active, held, poster, id]);
+  const launched = !!(held?.run || held?.thread.swarm || held?.thread.messages.some((m) => m.launch));
+  useEffect(() => {
+    if (!visible) return;
+    return host.stepsBus.subscribe((change) => {
+      if (change === '*' || (change === 'presence' && launched)) retry();
+    });
+  }, [visible, launched, host.stepsBus, retry]);
   if (!held) return notice;
   const thread = held.thread;
   const steps = threadStepsRead(id, host.settings?.steps);
@@ -108,7 +136,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   return (
     <StatusOnTop.Provider value={null}>
       <DiagramThreadScope scope={scope} thread={thread} showToast={host.showToast} afterWrite={host.afterWrite}>
-        <ThreadPane thread={thread} row={line.row} sent={line.row.sent ?? null} notice={notice}
+        <ThreadPane coordinatorWorker thread={thread} row={line.row} sent={line.row.sent ?? null} notice={notice}
           phone={phone} covered={!visible} parked={!visible} onPaneFocus={onFocus} backLabel="Threads" onClose={close}
           threadSteps={steps === null ? null : { on: steps, subscribe: host.stepsBus.subscribe }}
           agentContext={host.threadAgentContext} run={held.run} attachCommand={held.attach_command ?? null} onRunChanged={retry}
@@ -120,7 +148,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
             void host.refreshList(false);
             return true;
           }}
-          seenThrough={through} onSeen={(seq) => { if (visible) seen(seq); }}
+          seenThrough={through} onSeen={(seq) => { if (visible && seq > (through ?? 0)) poster.post(id, seq); }}
           onMarkRead={(read) => void host.markRead(id, read)} onMarkUnread={() => void host.markUnread(id)}
           onAck={(message, on, agent, reaction, was) => void host.acknowledge(id, message, on, agent, reaction, was)}
           onAction={host.markAction} onArchive={(next) => void host.archive(id, thread.messages[0]!.id, next)}

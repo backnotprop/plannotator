@@ -18,6 +18,7 @@ export interface TabsProps {
   show: (next: WorkerTarget | null) => void;
   compact: boolean;
   visible: boolean;
+  obscured?: boolean;
   onCompact: (compact: boolean) => void;
   onBack: () => void;
   workerFocus: boolean;
@@ -34,11 +35,12 @@ interface DockProps extends TabsProps {
 
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
-export function CoordinatorTabs({ coordinator, thread, lines, host, target, show, compact, visible, phone,
+export function CoordinatorTabs({ coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, workerFocus, onWorkerFocus, openOutside }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
   const [tabs, setTabs] = useState<string[]>([]);
   const id = target?.id;
+  const viewing = visible && !obscured;
   useLayoutEffect(() => {
     const parent = dock.current?.parentElement;
     if (!parent || typeof ResizeObserver === 'undefined') return;
@@ -60,11 +62,11 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   }, [coordinator, id, tabs, show]);
 
   useLayoutEffect(() => {
-    if (!visible) return;
+    if (!viewing) return;
     const tab = dock.current?.querySelector<HTMLButtonElement>('.ib-co-tabs button[aria-pressed="true"]');
     tab?.closest('.ib-co-tab')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     if (id || compact) tab?.focus({ preventScroll: true });
-  }, [id, visible, compact, tabs.length]);
+  }, [id, viewing, compact, tabs.length]);
 
   const close = (key: string) => {
     setTabs(tabs.filter((t) => t !== key));
@@ -77,7 +79,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   };
 
   return (
-    <div ref={dock} className="ib-co-dock" hidden={!visible} data-compact={compact || undefined}>
+    <div ref={dock} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus) || undefined} data-compact={compact || undefined}>
       <nav className="ib-co-tabs" aria-label="Coordinator threads">
         {compact && <button type="button" className="ib-co-btn" onClick={onBack}>‹ Chat</button>}
         <button type="button" className="ib-co-tab" aria-pressed={!id} onClick={() => show(null)}>
@@ -89,7 +91,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
             const name = line ? titleOf(line.row) : 'Thread';
             return (
               <div key={key} className="ib-co-tab">
-                <button type="button" aria-pressed={id === key} onClick={() => show({ id: key })} title={name}>{name}</button>
+                <button type="button" data-worker-tab={key} aria-pressed={id === key} onClick={() => show({ id: key })} title={name}>{name}</button>
                 <button type="button" aria-label={`Close ${name}`} onClick={() => close(key)}><Icon name="x" size={13} /></button>
               </div>
             );
@@ -98,7 +100,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
       </nav>
       <div className="ib-co-panel" hidden={!!id}>
         <CoordinatorList coordinator={coordinator} lines={lines} face={coordinatorFaceOf(thread)} onOpen={(key) => show({ id: key })}
-          history={(line) => <WorkerHistory line={line} open={show} visible={visible && !id} />} />
+          history={(line) => <WorkerHistory line={line} open={show} visible={viewing && !id} />} />
       </div>
       {tabs.map((key) => {
         const line = lines.byId.get(key);
@@ -108,7 +110,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
             {host && line ? (
               <RegionBoundary name="Worker thread" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
                 <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
-                  visible={visible && selected} active={visible && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
+                  visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
                   close={() => close(key)} />
               </RegionBoundary>
             ) : <button className="ib-co-btn" type="button" onClick={() => openOutside(key)}>Open in Inbox</button>}

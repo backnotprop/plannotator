@@ -202,7 +202,12 @@ test.skipIf(!hasDom)('no greeting before its threads are counted: never "Nothing
   const held = { thread_id: 'msg_a', how: 'started' as const, from_message_id: null, added_at: iso(60 * MIN) };
   const c = coordinator('C1', 'Release week', { managed: [held], summary: { text: 'harbor is waiting on you.', at: iso(60 * MIN) } });
   const client = new QueryClient();
-  const host = await render(<CoordinatorHead coordinator={c} thread={chatThread(c)} />, client);
+  const { CoordinatorNotice } = await import('./CoordinatorParts');
+  const { CoordinatorRecap } = await import('./CoordinatorScreen');
+  const host = await render(<CoordinatorRecap owner={c.id}>
+    <CoordinatorHead coordinator={c} thread={chatThread(c)} />
+    <CoordinatorNotice coordinator={c} thread={chatThread(c)} phone={false} open={() => {}} />
+  </CoordinatorRecap>, client);
   expect(host.querySelector('[data-co-presence]')).toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>('.ib-co-recap')!.click());
   // It holds a thread and the list is not read: its summary's lead-in, no sentence about the counts.

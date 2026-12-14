@@ -308,11 +308,10 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-tab > button:last-child { display: flex; align-items: center; justify-content: center; width: 26px; padding: 0; }
 .ib-co-tabs .ib-co-tab:is([aria-pressed=true], :has([aria-pressed=true])) { background: var(--ib-sel); color: var(--foreground); }
 .ib-co-tabs button:hover { background: var(--muted); color: var(--foreground); }
-.ib-co-panel .ib-co-row { padding: 6px 8px 6px 31px; }
+.ib-co-panel .ib-co-row { padding-inline-start: 30px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
-.ib-co-panel .ib-co-name { flex: 1; min-width: 0; max-width: none; }
-.ib-co-panel .ib-co-status { padding-left: 24px; line-height: 18px; }
-.ib-co-suggestion { padding-left: 24px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; overflow-wrap: anywhere; }
+.ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 96px)); }
+.ib-co-suggestion { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; overflow-wrap: anywhere; }
 .ib-co-suggestion strong { font-weight: 550; color: var(--foreground); margin-right: 4px; }
 .ib-co-panel .ib-co-steps { width: auto; min-width: 25px; }
 .pn-inbox .ib-co-panel .ib-co-count { top: 2px; left: 0; right: auto; justify-content: center; height: 30px; }
@@ -329,6 +328,22 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-head { gap: 6px; padding-inline: 0; }
   .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
 }
+
+/* The compact entry uses the same draft, upload and send paths as the expanded editor. */
+.ib-co-input { display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+.ib-co-input:focus-within { border-color: var(--ring); }
+.ib-co-write { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 8px; min-height: 36px; text-align: left; font: inherit; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); background: none; border: none; cursor: text; }
+.ib-co-write > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-picks { font-size: var(--ib-fs-12-5, 12.5px); color: var(--foreground); }
+.ib-co-attach { display: grid; place-items: center; position: relative; color: var(--muted-foreground); width: 34px; height: 34px; border-radius: 8px; }
+.ib-co-attach input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.ib-co-attach:hover { background: var(--muted); color: var(--foreground); }
+.ib-co-attach:focus-within { outline: 2px solid var(--ring); }
+.pn-inbox .ib-co-input .ib-btn { display: inline-flex; justify-content: center; align-items: center; padding: 0; width: 34px; height: 34px; border-radius: 9px; }
+.ib-co-receipt { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 1.6; margin-top: 5px; }
+[data-co-chat] .ib-pfoot .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 44px; padding-block: 10px 6px; }
+.ib-co-receipt summary { cursor: pointer; width: fit-content; }
+.ib-co-receipt[open] > span { display: block; }
 
 /* The page: in the chat's place (the chat's pane stays drawn, hidden, so nothing in it is lost). Only that chat's pane
    hides: the page draws the rule for its own chat (CoordinatorPage.tsx), so another pane in a split view stays. */
@@ -416,19 +431,3 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 }
-
-/* The compact entry uses the same draft, upload and send paths as the expanded editor. */
-.ib-co-input { display: flex; align-items: center; gap: 6px; padding: 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
-.ib-co-input:focus-within { border-color: var(--ring); }
-.ib-co-write { min-width: 0; flex: 1; display: flex; align-items: center; gap: 8px; padding: 0 8px; min-height: 36px; text-align: left; font: inherit; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); background: none; border: none; cursor: text; }
-.ib-co-write > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-picks { font-size: var(--ib-fs-12-5, 12.5px); color: var(--foreground); }
-.ib-co-attach { display: grid; place-items: center; position: relative; color: var(--muted-foreground); width: 34px; height: 34px; border-radius: 8px; }
-.ib-co-attach input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.ib-co-attach:hover { background: var(--muted); color: var(--foreground); }
-.ib-co-attach:focus-within { outline: 2px solid var(--ring); }
-.pn-inbox .ib-co-input .ib-btn { display: inline-flex; justify-content: center; align-items: center; padding: 0; width: 34px; height: 34px; border-radius: 9px; }
-.ib-co-receipt { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 1.6; margin-top: 5px; }
-[data-co-chat] .ib-pfoot .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 44px; padding-block: 10px 6px; }
-.ib-co-receipt summary { cursor: pointer; width: fit-content; }
-.ib-co-receipt[open] > span { display: block; }

@@ -1,6 +1,6 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
  * have their own focus and reading positions. The window route stays on the coordinator. */
-import { cloneElement, useCallback, useState, type ReactElement } from 'react';
+import { cloneElement, createContext, type ReactNode, useCallback, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { PaneScopeContext, usePaneScope } from '../panes/scope';
 import type { ThreadSlotHost } from '../thread/slotHost';
@@ -9,6 +9,15 @@ import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { useCoordinatorTags } from './coordinatorTags';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
 import { StatusOnTop } from './statusOnTop';
+
+/** The heading opens the recap drawn with the notice's existing worker data. */
+export const RecapContext = createContext<{ open: boolean; setOpen: (open: boolean) => void } | null>(null);
+
+export function CoordinatorRecap({ children, owner }: { children: ReactNode; owner?: string }) {
+  const [shown, setShown] = useState<string | null>(null);
+  const value = owner ? { open: shown === owner, setOpen: (open: boolean) => setShown(open ? owner : null) } : null;
+  return <RecapContext.Provider value={value}>{children}</RecapContext.Provider>;
+}
 
 interface ScreenProps {
   thread: InboxThread;
@@ -45,7 +54,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setOnTop(null);
     setWorkerFocus(false);
   }
-  if (!coordinator) return <StatusOnTop.Provider value={null}><PaneScopeContext.Provider value={scope}>{pane}</PaneScopeContext.Provider>{null}</StatusOnTop.Provider>;
+  if (!coordinator) return <StatusOnTop.Provider value={null}><CoordinatorRecap><PaneScopeContext.Provider value={scope}>{pane}</PaneScopeContext.Provider></CoordinatorRecap>{null}</StatusOnTop.Provider>;
   const narrow = phone || compact;
   const covered = narrow && showSide;
   const back = () => {
@@ -72,15 +81,17 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   );
   return (
     <StatusOnTop.Provider value={onTop}>
-      <PaneScopeContext.Provider value={workerFocus || covered ? { ...scope, active: false } : scope}>
-        {cloneElement(pane, {
-          notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
-          coordinatorChat: true, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
-          covered: covered || pane.props.covered, parked: covered || pane.props.parked,
-        })}
-      </PaneScopeContext.Provider>
+      <CoordinatorRecap owner={coordinator.id}>
+        <PaneScopeContext.Provider value={workerFocus || covered ? { ...scope, active: false } : scope}>
+          {cloneElement(pane, {
+            notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
+            coordinatorChat: true, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+            covered: covered || pane.props.covered, parked: covered || pane.props.parked,
+          })}
+        </PaneScopeContext.Provider>
+      </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
-        <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide}
+        <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
           onCompact={setCompact} onBack={back} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>

@@ -340,10 +340,11 @@ test.skipIf(!hasDom)('a completed worker keeps its answer under the chevron. The
   }
   await render(<Dock />);
   expect(reads).toHaveLength(0);
-  expect(li(done.id).querySelector('.ib-co-suggestion')?.textContent).toContain('Compare tablet sizes');
+  expect(li(done.id).querySelector('.ib-co-suggestion')).toBeNull();
   expect(li(done.id).querySelector('[data-co-group="needs_you"]')).toBeNull();
   await act(async () => count(done.id)!.click());
   await settle();
+  expect(li(done.id).querySelector('.ib-co-suggestion')?.textContent).toContain('Compare tablet sizes');
   const answer = peek(done.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!;
   expect(answer.textContent).toContain('Desktop');
   expect(reads.some((r) => r.includes('/seen') || r.includes(PAGE.id))).toBe(false);
