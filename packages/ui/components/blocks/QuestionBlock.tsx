@@ -651,10 +651,11 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   // A host's files in the answer (QuestionFilesContext): a paste or drop into the card's fields goes to them.
   const AnswerFiles = useContext(QuestionFilesContext);
   const filesTake = useRef<QuestionFilesTake | null>(null);
-  const takesFiles = !!AnswerFiles && !readOnly;
+  // A skipped question carries no files: a paste into its note pastes as anywhere else.
+  const takesFiles = !!AnswerFiles && !readOnly && !answer?.skipped;
   const setFiles = (images: QuestionAnswerFile[]) => {
-    const { images: _i, ...rest } = answerRef.current ?? emptyQuestionAnswer(indexed);
-    const next = images.length > 0 ? { ...rest, images } : rest;
+    // `[]` when the last one goes: a host that keeps files for an answer without the field must hear it.
+    const next = { ...(answerRef.current ?? emptyQuestionAnswer(indexed)), images };
     // Two uploads landing before the host draws the first: the second builds on it.
     answerRef.current = next;
     commit(next);
@@ -738,8 +739,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       commit(rest);
       return;
     }
-    const { other: _o, text: _t, ...rest } = base;
-    commit({ ...rest, selected: [], skipped: true });
+    // A skip carries no files: any on the card go with the words.
+    const { other: _o, text: _t, images, ...rest } = base;
+    commit({ ...rest, selected: [], skipped: true, ...(images?.length ? { images: [] } : {}) });
   };
 
   const acceptRecommended = () => {

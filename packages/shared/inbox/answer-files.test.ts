@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { QuestionAnswer } from "@plannotator/core/question-block";
+import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/question-block";
 import { InboxStore } from "./store";
 import { inboxUploadAttachments, receiveInboxUpload } from "./uploads";
 
@@ -39,6 +39,39 @@ describe("files in a question's answer", () => {
     store.savePicks(message.id, [{ key: question.key, revision: question.revision, answer: answer([{ path: `${upload.upload_id}/hero.png`, name: "hero" }]) }]);
     expect(store.questionsOf(message.id)[0]!.answer?.images).toEqual([{ path: `${upload.upload_id}/hero.png`, name: "hero" }]);
     expect(store.commentPictureUploadIds().has(upload.upload_id)).toBe(true);
+  });
+
+  test("no cap; a kept file keeps its stored name; a save without `images` keeps them; `[]` and a skip take them out", async () => {
+    const { store, message, answer } = await world();
+    const many = await Promise.all(Array.from({ length: 12 }, (_, i) => receiveInboxUpload(store.dir, `shot-${i}.png`, new Blob([PNG]).stream(), { at: new Date(0).toISOString() })));
+    const files = many.map((u) => ({ path: `${u.upload_id}/${u.name}`, name: u.name.replace(/\.png$/, "") }));
+    const save = (next: QuestionAnswer) => {
+      const q = store.questionsOf(message.id)[0]!;
+      store.savePicks(message.id, [{ key: q.key, revision: q.revision, answer: next }]);
+      return store.questionsOf(message.id)[0]!.answer;
+    };
+    expect(save(answer(files))?.images).toHaveLength(12);
+    expect(save(answer([{ ...files[0]!, name: "renamed", kind: "file" }, ...files.slice(1)]))?.images?.[0]).toEqual(files[0]);
+    // The phone app or an older window saves the note only.
+    const { images: _drop, ...older } = answer(undefined);
+    expect(save({ ...older, note: "brighter" })?.images).toHaveLength(12);
+    expect(save({ ...answer(files), skipped: true, other: undefined })?.images).toBeUndefined();
+    save(answer(files.slice(0, 1)));
+    expect(save(answer([]))?.images).toBeUndefined();
+  });
+
+  test("a malformed `images` field is ignored, never the whole answer", () => {
+    const parsed = parseQuestionAnswer({ v: 1, key: "q-0000abcd", kind: "single", prompt: "Which?", selected: [], other: "This one", images: [{ path: 3 }] });
+    expect(parsed).toMatchObject({ other: "This one" });
+    expect(parsed?.images).toBeUndefined();
+    expect(parseQuestionAnswer({ v: 1, key: "q-0000abcd", kind: "single", prompt: "Which?", selected: [], images: [] })?.images).toEqual([]);
+  });
+
+  test("a Send's answer uploads are what the listed answers hold, so a Send that lists no uploads still carries them", async () => {
+    const { store, message, upload, question, answer } = await world();
+    store.savePicks(message.id, [{ key: question.key, revision: question.revision, answer: answer([{ path: `${upload.upload_id}/hero.png`, name: "hero" }]) }]);
+    expect(store.replyAnswerUploads(message.id, [{ key: question.key, revision: question.revision + 1 }])).toEqual([upload.upload_id]);
+    expect(store.replyAnswerUploads(message.id, [])).toEqual([]);
   });
 
   test("the Send names the file under its question by its path on disk, and the sent answer names the attachment", async () => {

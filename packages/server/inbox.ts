@@ -10403,8 +10403,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // (its uploads are gone by then); the rest checks the message first.
             // A reply to an earlier run of a routine says that run ended (inbox-scheduled.ts); a replay answers as before.
             if (!(tagKey && store.replyByKey(messageId, tagKey))) scheduled.checkReply(messageId, body.to);
-            const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
-            if (!Array.isArray(uploads)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
+            const listed = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
+            if (!Array.isArray(listed)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
+            // The pictures pasted into the answers it sends go too, whichever window sent it (the phone app, an older one).
+            const uploads = [...new Set([...listed, ...store.replyAnswerUploads(messageId, body.questions)])];
             const replayKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
             const fresh = uploads.length > 0 && !store.replyByKey(messageId, replayKey);
             if (fresh && !store.message(messageId)) throw new InboxError("message_not_found", `No message ${messageId}.`);

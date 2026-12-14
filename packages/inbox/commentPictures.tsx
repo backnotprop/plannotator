@@ -12,6 +12,9 @@ import { CommentFilesContext, commentFilesHost } from './commentFiles';
 import { QuestionFilesContext } from '@plannotator/ui/components/blocks/questionAnswerFiles';
 import { QuestionAnswerFiles } from './questionFiles';
 
+/** Whether a picture still uploads into one of a thread's question cards (questionUploads.ts): its Send waits. */
+export { questionUploading } from './questionUploads';
+
 const named = new Set<string>();
 
 function freshName(name: string, taken: readonly string[]): string {

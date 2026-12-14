@@ -2325,7 +2325,7 @@ export const attachedFileLines = (list: readonly QuestionAnswerFile[] | undefine
   return out;
 };
 
-const cap =(value: string, max: number): string => (value.length > max ? value.slice(0, max) : value);
+const cap = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value);
 
 /**
  * An answer's copy of its question's prompt, cut at `MAX_QUESTION_PROMPT_CHARS`
@@ -2356,8 +2356,11 @@ export const parseQuestionAnswer = (value: unknown): QuestionAnswer | null => {
   if (v.skipped !== undefined && typeof v.skipped !== 'boolean') return null;
   if (v.by_reply !== undefined && typeof v.by_reply !== 'boolean') return null;
   if (v.sourceLine !== undefined && !(Number.isInteger(v.sourceLine) && (v.sourceLine as number) > 0)) return null;
-  if (v.images !== undefined && !(Array.isArray(v.images) && v.images.every(isAnswerFile))) return null;
-  const images = ((v.images as QuestionAnswerFile[] | undefined) ?? []).map((f) => ({ path: f.path, name: f.name, ...(f.kind ? { kind: f.kind } : {}) }));
+  // Absent (or malformed: ignored, never the whole answer) is not the same as `[]`: a host keeps what it stored for an
+  // answer without the field (a window that does not know it), and `[]` takes the last file out.
+  const images = Array.isArray(v.images) && v.images.every(isAnswerFile)
+    ? v.images.map((f) => ({ path: f.path, name: f.name, ...(f.kind ? { kind: f.kind } : {}) }))
+    : undefined;
 
   const selected = [...new Set((v.selected as string[])
     .map((s) => s.trim())
@@ -2378,7 +2381,7 @@ export const parseQuestionAnswer = (value: unknown): QuestionAnswer | null => {
     ...(v.skipped === true ? { skipped: true } : {}),
     ...(v.skipped === true && v.by_reply === true ? { by_reply: true } : {}),
     ...(typeof v.sourceLine === 'number' ? { sourceLine: v.sourceLine } : {}),
-    ...(images.length > 0 ? { images } : {}),
+    ...(images ? { images } : {}),
   };
 };
 

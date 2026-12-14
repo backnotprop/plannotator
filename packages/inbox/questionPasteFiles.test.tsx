@@ -16,16 +16,20 @@ import { QuestionBlock } from '@plannotator/ui/components/blocks/QuestionBlock';
 import { QuestionFilesContext } from '@plannotator/ui/components/blocks/questionAnswerFiles';
 import { CommentFilesContext, type CommentFilesHost } from './commentFiles';
 import { QuestionAnswerFiles } from './questionFiles';
+import { QuestionMessageContext, questionUploading } from './questionUploads';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const DOC = ':::question\nWhich hero image for the landing page?\n\n- [ ] Dunes\n- [ ] Harbor at dusk\n:::\n';
 
 let uploaded: InboxUpload[] = [];
+/** While set, uploads wait for it (a big screenshot still on its way). */
+let gate: Promise<void> | null = null;
 const host_: CommentFilesHost = {
   machine: null,
   uploader: {
     upload: async (file) => {
+      if (gate) await gate;
       const upload: InboxUpload = { upload_id: `upl_01JD2Q9V8Y6K3M4N5P7R8S9T0${uploaded.length}`, name: file.name, size: file.size, kind: 'image', sha256: 'a'.repeat(64), created_at: '2026-12-14T10:00:00.000Z' };
       uploaded.push(upload);
       return upload;
@@ -37,9 +41,9 @@ const host_: CommentFilesHost = {
 let answer: QuestionAnswer | null = null;
 let replyPastes = 0;
 
-function Card() {
+function Card({ initial }: { initial?: QuestionAnswer }) {
   const indexed = indexQuestionBlocks(parseMarkdownToBlocks(DOC))[0]!;
-  const [value, setValue] = useState<QuestionAnswer | undefined>();
+  const [value, setValue] = useState<QuestionAnswer | undefined>(initial);
   return (
     // The reply box's own paste, as if it sat around the card.
     <div onPaste={(_event: ClipboardEvent) => void (replyPastes += 1)}>
@@ -51,18 +55,24 @@ function Card() {
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
 
-async function mount(seam = true) {
+const THREAD = 'thr_01JD2Q9V8Y6K3M4N5P7R8S9T0A';
+
+function tree(seam: boolean, shown: boolean, initial?: QuestionAnswer) {
+  const card = shown ? <Card initial={initial} /> : null;
+  return seam ? (
+    <CommentFilesContext.Provider value={host_}>
+      <QuestionFilesContext.Provider value={QuestionAnswerFiles}>
+        <QuestionMessageContext.Provider value={{ id: 'msg_01JD2Q9V8Y6K3M4N5P7R8S9T0B', thread_id: THREAD }}>{card}</QuestionMessageContext.Provider>
+      </QuestionFilesContext.Provider>
+    </CommentFilesContext.Provider>
+  ) : card;
+}
+
+async function mount(seam = true, initial?: QuestionAnswer) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  const card = <Card />;
-  await act(async () =>
-    root!.render(seam ? (
-      <CommentFilesContext.Provider value={host_}>
-        <QuestionFilesContext.Provider value={QuestionAnswerFiles}>{card}</QuestionFilesContext.Provider>
-      </CommentFilesContext.Provider>
-    ) : card),
-  );
+  await act(async () => root!.render(tree(seam, true, initial)));
 }
 
 afterEach(async () => {
@@ -73,7 +83,19 @@ afterEach(async () => {
   answer = null;
   uploaded = [];
   replyPastes = 0;
+  gate = null;
 });
+
+/** Uploads wait until the returned function is called. */
+function holdUploads(): () => Promise<void> {
+  let open = () => {};
+  gate = new Promise<void>((resolve) => (open = resolve));
+  return async () => {
+    open();
+    gate = null;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  };
+}
 
 /** A paste on `target` carrying `files` and/or text, as the reply box's paste test makes one. Whether it was prevented. */
 async function paste(target: HTMLElement, content: { files?: File[]; text?: string }): Promise<boolean> {
@@ -115,12 +137,70 @@ describe.skipIf(!hasDom)('a picture pasted into a question card', () => {
     expect(answer?.images).toHaveLength(1);
   });
 
-  test('× takes it out of the answer', async () => {
+  test('× takes it out: focus goes to the next tile, then back to the field; the last one sends `images: []`', async () => {
+    const { question } = indexQuestionBlocks(parseMarkdownToBlocks(DOC))[0]!;
+    await mount(true, { v: 1, key: question.key, kind: 'single', prompt: question.prompt, selected: [], other: 'Brighter' });
+    await paste(other(), { files: [png(), new File([new Uint8Array([137, 80, 78, 71])], 'dusk.png', { type: 'image/png' })] });
+    expect(answer?.images).toHaveLength(2);
+    const removes = () => host!.querySelectorAll<HTMLButtonElement>('[data-question-files] .ib-cp-fx');
+    await act(async () => removes()[0]!.click());
+    expect(answer?.images?.map((f) => f.name)).toEqual(['dusk']);
+    expectFocusOn(removes()[0]!);
+    await act(async () => removes()[0]!.click());
+    expect(answer?.images).toEqual([]);
+    expect(answer?.other).toBe('Brighter');
+    expect(tiles()).toHaveLength(0);
+    expectFocusOn(other());
+  });
+
+  test('Skip drops the pictures on the card from that answer', async () => {
     await mount();
     await paste(other(), { files: [png()] });
-    await act(async () => host!.querySelector<HTMLButtonElement>('[data-question-files] .ib-cp-fx')!.click());
-    expect(answer?.images).toBeUndefined();
+    await act(async () => Array.from(host!.querySelectorAll('button')).find((b) => b.textContent === 'Skip')!.click());
+    expect(answer?.skipped).toBe(true);
+    expect(answer?.images).toEqual([]);
     expect(tiles()).toHaveLength(0);
+  });
+
+  test('a card at rest holds no uploader: the first paste starts it', async () => {
+    const added: string[] = [];
+    const real = document.addEventListener;
+    document.addEventListener = function (this: Document, type: string, ...rest: unknown[]) {
+      added.push(type);
+      return (real as (...args: unknown[]) => void).apply(this, [type, ...rest]);
+    } as typeof document.addEventListener;
+    try {
+      await mount();
+      expect(added.filter((type) => type === 'beforeinput')).toHaveLength(0);
+      await paste(other(), { files: [png()] });
+      expect(answer?.images).toHaveLength(1);
+    } finally {
+      document.addEventListener = real;
+    }
+  });
+
+  test('the Send waits while a picture uploads; the tile stays put as it moves into the answer', async () => {
+    await mount();
+    const open = holdUploads();
+    await paste(other(), { files: [png()] });
+    expect(questionUploading(THREAD)).toBe(true);
+    const tile = tiles()[0];
+    await open();
+    expect(questionUploading(THREAD)).toBe(false);
+    expect(answer?.images).toHaveLength(1);
+    expect(tiles()).toHaveLength(1);
+    expect(tiles()[0]).toBe(tile!);
+  });
+
+  test('a card that closes mid-upload (the next card, another thread): the picture still lands in its answer', async () => {
+    await mount();
+    const open = holdUploads();
+    await paste(other(), { files: [png()] });
+    await act(async () => root!.render(tree(true, false)));
+    expect(questionUploading(THREAD)).toBe(true);
+    await open();
+    expect(questionUploading(THREAD)).toBe(false);
+    expect(answer?.images).toEqual([{ path: `${uploaded[0]!.upload_id}/hero.png`, name: 'hero' }]);
   });
 
   test('text alone pastes as today: nothing uploaded, the paste goes on as it always did', async () => {

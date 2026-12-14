@@ -24,8 +24,8 @@ import { snoozeBackAbove } from '../snoozeBack';
 import { FootLine } from './FootLine';
 import { HeldLine, HeldScopeContext, useHeldWrite } from './heldWrite';
 import { annotationOf, attachmentFeedback, attachmentImageUrl, fileCommentCounts, inboxViewKind, isFileComment, OWN_MESSAGE_COMMENT_ROW, readableVersion } from '../attachments';
-import { answerPictureUploads, withPictures } from '../commentPictureFiles';
-import { CommentPictures } from '../commentPictures';
+import { withPictures } from '../commentPictureFiles';
+import { CommentPictures, questionUploading } from '../commentPictures';
 import { closedByArchive, fileQuestionRecords, type FileQuestions } from '../fileQuestions';
 import { ArchivedFoot } from '../parts/ArchivedFoot';
 import { ThreadMeta } from '../parts/ThreadMeta';
@@ -2917,7 +2917,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
       if (options.stayFull) fileToThread();
       return;
     }
-    if (replyFiles.uploading) {
+    if (replyFiles.uploading || questionUploading(thread.thread_id)) {
       setError(UPLOADING_LINE);
       return;
     }
@@ -3208,7 +3208,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
         const feedback = withSkillsBlock(annotationsFeedback, skills);
         // The agents tagged anywhere in this Send ride the last reply (a tag in a file comment sends the whole reply).
         const tags = sendTags.get(part.key) ?? [];
-        const files = withPictures([...(last ? uploads : []), ...answerPictureUploads(target, current.messages)], own);
+        const files = withPictures(last ? uploads : [], own);
         requests.push({ messageId: target.message.id, input: {
           idempotency_key: sentKeys.keys?.get(part.key) ?? newUuid(),
           words: last ? replyWordsWithMentions(thread.thread_id, words) : '',

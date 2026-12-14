@@ -7,16 +7,24 @@ import { inboxCommentPicture, isInboxAttachmentId, type InboxAttachment } from "
 import type { QuestionAnswer, QuestionAnswerFile } from "@plannotator/core/question-block";
 import { readInboxUpload } from "./uploads";
 
-/** A pick's files: one the stored answer already holds stays as it is; each new one must be a pending upload (`check`). */
+/**
+ * A pick's files. No `images` (the phone app, an older window): what is stored stays. A file the stored answer holds
+ * stays as stored (its name and kind); each new one must be a pending upload (`check`). `[]` takes them all out, and a
+ * skip carries none.
+ */
 export function withAnswerFiles(
   answer: QuestionAnswer,
   stored: QuestionAnswer | null,
   check: (images: QuestionAnswerFile[]) => QuestionAnswerFile[] | undefined,
 ): QuestionAnswer {
-  if (!answer.images) return answer;
-  const had = new Set((stored?.images ?? []).map((file) => file.path));
-  const checked = new Map((check(answer.images.filter((file) => !had.has(file.path))) ?? []).map((file) => [file.path, file]));
-  return { ...answer, images: answer.images.map((file) => checked.get(file.path) ?? file) };
+  const { images, ...rest } = answer;
+  if (answer.skipped) return rest;
+  const had = new Map((stored?.images ?? []).map((file) => [file.path, file]));
+  if (!images) return had.size > 0 ? { ...rest, images: [...had.values()] } : rest;
+  const listed = [...new Map(images.map((file) => [file.path, file])).values()];
+  const checked = new Map((check(listed.filter((file) => !had.has(file.path))) ?? []).map((file) => [file.path, file]));
+  const kept = listed.flatMap((file) => had.get(file.path) ?? checked.get(file.path) ?? []);
+  return kept.length > 0 ? { ...rest, images: kept } : rest;
 }
 
 /** The uploads the answer's files still name (the sweep keeps them while the pick waits). */
