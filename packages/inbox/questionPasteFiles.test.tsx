@@ -7,7 +7,7 @@
  * DOM-gated (DOM_TESTS=1).
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import React, { act, useState, type ClipboardEvent } from 'react';
+import { act, useState, type ClipboardEvent } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { indexQuestionBlocks, type QuestionAnswer } from '@plannotator/core/question-block';
 import type { InboxUpload } from '@plannotator/core/inbox-types';
