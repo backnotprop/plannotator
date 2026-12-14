@@ -270,7 +270,7 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
     sweep(): void {
       const t = now();
       for (const root of options.roots()) {
-        for (const { message, at } of openPermissionQuestions(store, root.thread_id)) {
+        for (const { message, at } of openPermissionQuestions(store, root)) {
           if (!leases.has(message.id)) leases.set(message.id, { launchId: root.launch!.id, expires: t + leaseMs, holding: 0, lastHeldAt: t, askedAt: at });
         }
       }

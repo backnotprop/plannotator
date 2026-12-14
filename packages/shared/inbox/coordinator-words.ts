@@ -5,6 +5,7 @@
  * never a name it gave itself.
  */
 import { INBOX_LAUNCHED_LINE, INBOX_MOVED_WAKE_INSTRUCTION, inboxLaunchedLines } from "./connection";
+import { COORDINATOR_SWITCH_NOTICE } from "./coordinator-switch-words";
 import { COORDINATOR_MADE_NOTE, coordinatorWatchNoticeOf } from "./coordinator-watch-words";
 import { assistantRelayFenced } from "@plannotator/core/inbox-cloud";
 
@@ -59,7 +60,7 @@ export const assistantRelayBody = assistantRelayFenced;
  * the command's `lead` (connection.ts `InboxReplyCommand.lead`): a host that names the tools its own way (Codex's
  * `send_message`, codexWakeText) words them as it words the rest of the wake, never the coordinator's words. Null: not one.
  */
-export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant"; name?: string } | null }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
+export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch"; name?: string } | null; launch?: unknown }, body: string, host: string, launched?: unknown): { moved: true; notice: string; body: string; lead?: string } | null {
   const kind = message.coordinator_note?.kind;
   // The person's assistant passing their words on: named by the pairing's name, as the window names it; the words fenced
   // with the note's own tag.
@@ -75,6 +76,12 @@ export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { k
     return { moved: true, notice: coordinatorTellNotice(host), body: `${lead}\n\n${body}`, lead };
   }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
+  // The person gave a coordinator's chat to this agent (server inbox-coordinator-switch.ts). One just started for it also
+  // reads where the person reads (the launched line's second sentence) and its folder, as a thread a coordinator starts.
+  if (kind === "switch") {
+    const lead = [...(message.launch ? [LAUNCHED_READS_LINE, ...inboxLaunchedLines(launched).slice(1)] : []), COORDINATOR_START_REPLY_LINE].join("\n");
+    return { moved: true, notice: COORDINATOR_SWITCH_NOTICE, body: `${lead}\n\n${body}`, lead };
+  }
   // The Inbox's watch, to the coordinator's own agent in its chat (server inbox-coordinator-watch.ts): a change note, a
   // digest or a reminder, each with its own first line; the note that the chat was just made a coordinator takes the
   // Inbox's plain notice line, being about no thread.
