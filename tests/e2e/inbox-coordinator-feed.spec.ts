@@ -365,7 +365,12 @@ test('while the coordinator works, its face moves at the foot with its rolling l
 
   // The chat just fits, and the person's send is what first makes it overflow: the view follows it to the
   // foot's "Pi is working", and the answer lands in view, with no "1 new".
-  const room = await pane.locator('.ib-pbody').evaluate((b) => b.clientHeight - b.scrollHeight);
+  const room = await pane.locator('.ib-pbody').evaluate((b) => {
+    const top = b.getBoundingClientRect().top - b.scrollTop;
+    const end = Math.max(...[...b.querySelectorAll('article.ib-message, [data-co-run-foot]')].map((el) => el.getBoundingClientRect().bottom));
+    return b.clientHeight - (end - top) - parseFloat(getComputedStyle(b).paddingBottom);
+  });
+  expect(room, 'the chat fits before the send').toBeGreaterThan(20);
   const wide = page.viewportSize()!;
   await page.setViewportSize({ width: wide.width, height: wide.height - room + 20 });
   await expect.poll(() => pane.locator('.ib-pbody').evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
