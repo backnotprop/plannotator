@@ -295,6 +295,11 @@ test('the coordinator opens a picture by its path: on a computer its tab opens a
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const page = await context.newPage();
   try {
+    // Open to the side back off (the test before turned it on): the chat's viewer is then `.ib-main > .ib-view`.
+    await page.goto(`${url}#settings/appearance`);
+    const toggle = page.locator('[data-settings-split-view] button[role="switch"]');
+    if ((await toggle.getAttribute('aria-checked')) === 'true') await toggle.click();
+    await expect(page.locator('[data-settings-split-view="off"]')).toHaveCount(1);
     await page.goto(`${url}#thread=${chat}`);
     await expect(dock(page)).toBeVisible({ timeout: 30_000 });
     const answer = await coordinator({ verb: 'open', path: join(folder, 'design', 'hero.png') });
