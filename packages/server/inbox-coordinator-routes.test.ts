@@ -446,7 +446,7 @@ describe("the person's parts", () => {
     ]) {
       expect((await call(at(id, "settings"), { body: { settings } }))?.status).toBe(422);
     }
-    expect(coordinators.get(id)?.settings).toEqual({ starts_with: "codex", looks_after: ["prj_a", "prj_b"] });
+    expect(coordinators.get(id)?.settings).toEqual({ starts_with: "codex", looks_after: ["prj_a", "prj_b"], opens: [] });
   });
 
   test("flags: the person dismisses or keeps what the coordinator flagged, by the question's id; an ended coordinator takes no writes", async () => {

@@ -191,7 +191,7 @@ describe("see", () => {
     const { call, coordinators, id } = setup();
     const none = await call({ verb: "person" });
     expect(none?.json.json.instructions).toBeNull();
-    expect(none?.json.json.settings).toEqual({ starts_with: null, starts_with_now: "claude-code", looks_after: "all" });
+    expect(none?.json.json.settings).toEqual({ starts_with: null, starts_with_now: "claude-code", looks_after: "all", opens: [] });
     expect(none?.json.text).toContain("They gave you no instructions.");
     expect(none?.json.text).toContain("Their settings: start new threads with Claude Code · look after every project");
 
@@ -199,7 +199,7 @@ describe("see", () => {
     coordinators.setSettings(id, { starts_with: "codex", looks_after: ["prj_h", "prj_gone"] });
     const seen = await call({ verb: "person" });
     expect(seen?.json.json).toMatchObject({ instructions: { text: "Never merge without my yes.\nKeep at most two threads open on harbor.", at: at(3) } });
-    expect(seen?.json.json.settings).toEqual({ starts_with: "codex", starts_with_now: "codex", looks_after: ["prj_h", "prj_gone"] });
+    expect(seen?.json.json.settings).toEqual({ starts_with: "codex", starts_with_now: "codex", looks_after: ["prj_h", "prj_gone"], opens: [] });
     const lines = seen?.json.text.split("\n");
     expect(lines.slice(1, 5)).toEqual([
       "Their instructions for you (saved 3 h ago):",
@@ -228,7 +228,7 @@ describe("see", () => {
       },
     });
     const seen = await call({ verb: "person" });
-    expect(seen?.json.json.settings).toEqual({ starts_with: "codex", starts_with_now: "codex", looks_after: ["prj_h", "prj_l"] });
+    expect(seen?.json.json.settings).toEqual({ starts_with: "codex", starts_with_now: "codex", looks_after: ["prj_h", "prj_l"], opens: [] });
     expect(seen?.json.text.split("\n").slice(1, 4)).toEqual(["Their instructions for you:", "  Ask before you touch ledger.", "Their settings: start new threads with Codex · look after harbor, ledger"]);
   });
 });
