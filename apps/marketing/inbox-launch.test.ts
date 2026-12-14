@@ -274,6 +274,19 @@ describe('Plannotator Inbox launch switch', () => {
     }
   });
 
+  // The Any cloud agent page shows a webhook author the request an Other agent's wake sends. Its headers and the
+  // keys of its two bodies must be the ones the Inbox sends, so the page can't drift from the code.
+  test("the Any cloud agent page's wake request is the one the Inbox sends", async () => {
+    const cloud = await import('../../packages/core/inbox-cloud');
+    const steps = AGENTS.find((a) => a.slug === 'any-cloud-agent')!.other.find((o) => o.title === 'The wake request')!.steps;
+    const [request, body, testBody] = steps.map((s) => s.code ?? '');
+    for (const [name, value] of Object.entries(cloud.inboxCloudWakeHeaders('other', 'KEY'))) expect(request).toContain(`${name}: ${value}`);
+    const wake = { name: 'Nightly fixer', thread: { id: 't', subject: 's', url: 'u' }, items: [{ id: 'm', at: 'a', body: 'b', files: 0 }], open: { questions: 0, actions: 0 } };
+    expect(Object.keys(JSON.parse(body!))).toEqual(Object.keys(cloud.inboxCloudWakeBody('other', wake)));
+    expect(Object.keys(JSON.parse(body!).messages[0])).toEqual(Object.keys((cloud.inboxCloudWakeBody('other', wake).messages as object[])[0]!));
+    expect(JSON.parse(testBody!)).toEqual(cloud.inboxCloudTestBody('other', 'Nightly fixer'));
+  });
+
   // Each tier's line on the overview says what every agent in it has. The
   // keys behind it must be exactly the columns where none of the tier's
   // agents answers no, so the words can't claim what one of them lacks.
