@@ -432,6 +432,7 @@ describe("plannotator inbox restart", () => {
       track(box);
       expect(restart.code).toBe(0);
       await reply("Actually, the second one.", "after");
+      expect(delivered).toEqual([]);
       busy = false;
       // Both wait by now, so they may go in as one turn or two (inboxTogether): what counts is each reply once, oldest first.
       const words = ["The first title.", "Actually, the second one."];
@@ -450,6 +451,7 @@ describe("plannotator inbox restart", () => {
       expect(messages.map((m) => m.delivery?.session)).toEqual([session, session]);
       await Bun.sleep(500);
       expect(arrivals()).toEqual(words);
+      expect(delivered.length).toBeLessThanOrEqual(2);
     } finally {
       wake.dispose();
     }
