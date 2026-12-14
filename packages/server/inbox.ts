@@ -5161,11 +5161,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A ship changed (started, stopped, the watch saw a change, the agent logged a step): the ships are read again. Windows only.
         const onShips = () => send(`event: ships\ndata: {}\n\n`);
         if (windowId) shipListeners.add(onShips);
-        // `coordinator`'s record changed (inbox-coordinators.ts): read it again. This computer's windows only (never through a device door), and only while the switch is on.
+        // `coordinator`'s record changed (inbox-coordinators.ts): read it again. This computer's windows, and a linked
+        // computer that asks (`coordinators=1`, mark `coordinators`); never a phone; only while the switch is on.
         const onCoordinators = () => coordinatorOn() && send(`event: coordinators\ndata: {}\n\n`);
-        const stopRecord = windowId && !fromDeviceDoor.has(req) ? coordinators.subscribe(onCoordinators) : () => {};
+        const coordinatorsHeard = windowId && !fromDeviceDoor.has(req) ? true : url.searchParams.get("coordinators") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
+        const stopRecord = coordinatorsHeard ? coordinators.subscribe(onCoordinators) : () => {};
         // Which held threads' agents are stopped moved (a Stop, a start again): the record's answer says so, so read it again.
-        if (windowId && !fromDeviceDoor.has(req)) heldStoppedListeners.add(onCoordinators);
+        if (coordinatorsHeard) heldStoppedListeners.add(onCoordinators);
         const stopCoordinators = () => {
           stopRecord();
           heldStoppedListeners.delete(onCoordinators);
@@ -6783,6 +6785,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (!coordinatorWatch?.restart(c.id)) throw new InboxError("not_restarted", "It could not be started again; try again in a moment.");
     },
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
+    machineDoor: (req) => ((door) => (door?.platform === MACHINE_PLATFORM ? { window: door.window } : null))(fromDeviceDoor.get(req)),
+    far: () => machines.farCoordinators.read(),
+    holds: (threadId) => !!store.thread(threadId),
     readBody: (req) => readBody(req),
     json,
     serverSession,
@@ -10889,6 +10894,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ownVersions: () => ({ current: version, latest: updates.knownLatest() }),
       gridOn,
       canvasOn: () => canvasCap.on(),
+      coordinatorOn: () => coordinatorOn(),
       // As a compose draft saved here: the windows read their Drafts again.
       onDraftsKept: () => {
         for (const listener of draftListeners) listener(null);

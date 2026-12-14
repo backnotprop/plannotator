@@ -3,7 +3,8 @@
  * on (`setCoordinatorSwitch`, from the settings): read from `GET /api/inbox/coordinators` when something first draws
  * it, again when the switch turns on, and on each `event: coordinators`. Off, nothing is requested. The route's 404
  * (off on the server) or 403 (a device door) still leave `on` false, and nothing coordinator-shaped draws. Writes are the person's (the window's routes); each answer replaces its
- * coordinator here at once.
+ * coordinator here at once. The read asks `machines=1`: a linked computer's coordinators come with `machine`, and their
+ * writes go there through the forward (`/api/inbox/m/<machine>/…`).
  */
 import { useSyncExternalStore } from 'react';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
@@ -73,7 +74,7 @@ export function readCoordinators(): Promise<void> {
   }
   reading = (async () => {
     try {
-      const wire = await get<InboxCoordinatorsWire>(inboxUrl('/coordinators'));
+      const wire = await get<InboxCoordinatorsWire>(inboxUrl('/coordinators', 'machines=1'));
       // Turned off while the read ran: it stays off.
       if (switchOn) publish(true, wire.coordinators);
     } catch (error) {
@@ -134,10 +135,13 @@ export function useIsCoordinatorChat(threadId?: string | null): boolean {
 }
 
 async function write(path: string, body: Record<string, unknown>): Promise<InboxCoordinator> {
-  const answer = await post<{ coordinator: InboxCoordinator }>(inboxUrl(path), body);
-  const next = all.some((c) => c.id === answer.coordinator.id) ? all.map((c) => (c.id === answer.coordinator.id ? answer.coordinator : c)) : [...all, answer.coordinator];
+  // A linked computer's coordinator: the press goes to it, and its answer stays named as its.
+  const machine = all.find((c) => path.startsWith(`/coordinators/${c.id}/`))?.machine ?? null;
+  const answer = await post<{ coordinator: InboxCoordinator }>(inboxUrl(path, undefined, machine), body);
+  const coordinator = machine ? { ...answer.coordinator, machine } : answer.coordinator;
+  const next = all.some((c) => c.id === coordinator.id) ? all.map((c) => (c.id === coordinator.id ? coordinator : c)) : [...all, coordinator];
   publish(true, next);
-  return answer.coordinator;
+  return coordinator;
 }
 
 /** Who a coordinator goes to: an agent running now, or a new one; `cancel`: the start under way. */
