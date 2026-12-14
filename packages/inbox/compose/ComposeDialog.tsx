@@ -1354,7 +1354,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const swarmOn = useSwarmSwitch();
   const swarm = useSwarmPicks({
     nameOf,
-    on: swarmOn && !transport && !box,
+    on: swarmOn && !transport && !box, held: co.on, // Coordinator ticked: no Swarm here; its picks come back unticked.
     first: target ? { session: target.session, machineKey: targetOn ?? HERE, target, machineName: targetMachineName } : null,
     starting: start ? { machineKey: start.machine ?? HERE, name: start.name, host: start.agent } : null,
     machines: toMachines,
