@@ -1236,7 +1236,8 @@ describe('the rolling lines from a Claude Code session the Inbox started', () =>
     // A subagent's own request and call: not the session's steps.
     await drain(hook('turn.step')(world.$, { turnId: 'sub-1', index: 0, agentId: 'agent-1' }, stream([{ kind: 'tool', index: 1, id: 'toolu_sub', name: 'Read' }])))
     await hook('tool.call')(world.$, { tool: 'Read', tool_use_id: 'toolu_sub', agentId: 'agent-1', file_path: '/w/a.ts' }, async () => ({ result: {} }))
-    const answer = await hook('tool.call')(world.$, { tool: 'Bash', tool_use_id: 'toolu_1', command: 'bun test' }, async () => ({ result: { stdout: '3 pass\n1 fail\n', stderr: '' }, isError: true }))
+    // As the engine answers an errored call: what the model read in `text`, the error text in `result`.
+    const answer = await hook('tool.call')(world.$, { tool: 'Bash', tool_use_id: 'toolu_1', command: 'bun test' }, async () => ({ result: 'Exit code 1\n3 pass\n1 fail', text: 'Exit code 1\n3 pass\n1 fail', isError: true }))
     await hook('turn.complete')(world.$, { turnId: 'turn-1', answer: 'Done.' }, pass)
     await world.ticks(1)
     await settle()
@@ -1247,7 +1248,7 @@ describe('the rolling lines from a Claude Code session the Inbox started', () =>
 
   test('its turn, words, tool with its input and the tool’s end go to the Inbox, and the call’s result is untouched', async () => {
     const { sent, answer } = await run('rolling-lines', true)
-    expect(answer).toEqual({ result: { stdout: '3 pass\n1 fail\n', stderr: '' }, isError: true })
+    expect(answer).toEqual({ result: 'Exit code 1\n3 pass\n1 fail', text: 'Exit code 1\n3 pass\n1 fail', isError: true })
     expect(sent).toEqual([
       { kind: 'turn_start' },
       { kind: 'words', as: 'thinking', text: 'Run the tests first.' },

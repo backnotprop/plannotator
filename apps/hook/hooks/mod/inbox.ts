@@ -2258,7 +2258,10 @@ export class InboxLink {
    * the tick.
    */
   step(event: InboxBridgeStep): void {
-    if (!this.wantsSteps) return
+    if (!this.wantsSteps) {
+      this.stepQueue = []
+      return
+    }
     const last = this.stepQueue[this.stepQueue.length - 1]
     if (event.kind === 'words' && last?.kind === 'words' && last.as === event.as) last.text += event.text
     else this.stepQueue.push(event.kind === 'words' ? { ...event } : event)
@@ -2266,17 +2269,22 @@ export class InboxLink {
   }
 
   private async sendSteps(): Promise<void> {
+    if (!this.wantsSteps) this.stepQueue = []
     if (this.stepSending || this.stepQueue.length === 0) return
     this.stepSending = true
     const events = this.stepQueue
     this.stepQueue = []
+    let taken = false
     try {
-      await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_STEPS_EVENT, events })
+      const sent = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_STEPS_EVENT, events })
+      taken = !!sent && sent.status === 200
     } finally {
       this.stepSending = false
+      // Not taken (the Inbox restarting, a refused token): kept in order, and tried again at the next tick.
+      if (!taken) this.stepQueue = [...events, ...this.stepQueue]
     }
     // What came while it went: at once when it holds more than words.
-    if (this.stepQueue.some((event) => event.kind !== 'words')) void this.sendSteps()
+    if (taken && this.stepQueue.some((event) => event.kind !== 'words')) void this.sendSteps()
   }
 
   private async bridge(path: string, body: Record<string, unknown>): Promise<HttpResult | null> {
@@ -2380,8 +2388,9 @@ export class InboxLink {
       // Auto reload: this connection reloads Plannotator itself when the answer says a reload loads a newer one.
       ...(this.options.reload ? { [INBOX_AUTO_RELOAD_POLL_FIELD]: true } : {}),
     })
+    // An Inbox that did not answer does not ask: what was gathered goes once it asks again.
+    this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text)
     if (!response || response.status !== 200) return null
-    this.stepsWanted = parseInboxStepsWanted(response.text)
     if (parseInboxAskWaits(response.text)) void this.startAskClient()
     if (this.options.reload) {
       this.options.reload.setOffer(parseInboxReloadOffer(response.text))

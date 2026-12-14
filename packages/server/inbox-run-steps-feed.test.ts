@@ -99,7 +99,7 @@ test("the detail helpers: a command's last line that says something; an edit's l
   expect(textChangeDetail("same", "same")).toBeUndefined();
 });
 
-test("Claude Code: the plugin's events, a tool named first and described once its input is whole", () => {
+test("Claude Code: the plugin's events, a tool named as its request streams and described as its call starts", () => {
   const { steps, feeds, shown } = setup();
   feeds.claude(L, [
     { kind: "turn_start" },
@@ -115,10 +115,11 @@ test("Claude Code: the plugin's events, a tool named first and described once it
     { kind: "nonsense" },
     "not an event",
   ]);
-  // A call heard only with its input, never by its name first: no step of its own.
+  // A call heard only as it starts (its name missed while the request streamed) is a step all the same.
   expect(shown()).toEqual([
     ["Thinking", "Check the lock first.", "done"],
     ["Ran bun test lock", "2 fail", "failed"],
+    ["Used plannotator_inbox", null, "open"],
     ["Writing", "Fixed.", "open"],
   ]);
   feeds.claude(L, [{ kind: "turn_end" }]);

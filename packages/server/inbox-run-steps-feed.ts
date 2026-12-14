@@ -202,9 +202,8 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
           case "tool": {
             if (!key) break;
             const words = inboxToolStepWords({ name: text(event.name) || null, input: event.input });
-            // Its name comes first and its input once whole: the same call, described again.
-            if (event.input === undefined) steps.begin(launchId, { key, ...words });
-            else steps.update(launchId, key, words);
+            // Named as its request streams, then described as its call starts (`tool.call`): the same step, by its id.
+            steps.begin(launchId, { key, ...words });
             break;
           }
           case "tool_end":
