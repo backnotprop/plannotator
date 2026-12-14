@@ -9097,7 +9097,8 @@ export class InboxStore {
       // own). After a rename the root no longer holds the Send's name, so only the body is compared.
       const typed = message.named_by?.kind === "person" ? message.thread_name : null;
       if (message.body !== body || (!renamedSince(message) && typed !== (auto ? null : threadName))) {
-        throw new InboxError("idempotency_key_reused", "This idempotency_key was already used for a different message.", { message_id: message.id });
+        // The thread rides the refusal: a Send keyed for one thing (Side's Debug, one per thread) opens the one it made.
+        throw new InboxError("idempotency_key_reused", "This idempotency_key was already used for a different message.", { message_id: message.id, thread_id: message.thread_id });
       }
       return { message, replayed: true };
     }
