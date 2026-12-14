@@ -20,6 +20,7 @@
  * outside a host names its CLI.
  */
 
+import type { RunStepFeeds } from "./inbox-run-steps-feed";
 import { join } from "node:path";
 import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
 import type { INBOX_T3_HOST, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
@@ -29,7 +30,7 @@ import type { resolveInboxLaunch } from "@plannotator/shared/config";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_UPLOADS_DIR } from "@plannotator/shared/inbox/uploads";
-import type { AgentEnvironment } from "./inbox-agents";
+import type { AgentEnvironment, AgentRunResult } from "./inbox-agents";
 import type { LaunchEnv } from "./inbox-launch-env";
 
 /**
@@ -269,6 +270,7 @@ export interface LaunchHostContext {
   displayFolder: (path: string) => string;
   /** The mod's bridge poll (createInboxLaunch's `live`), for a host whose sessions connect through the mod. */
   bridge: { runStateOf(session: string): LaunchLive | null };
+  steps?: RunStepFeeds;
   /**
    * Whether an agent session belongs elsewhere than launch `launchId`: another launch (deleted or not) started it, or
    * its first message in this Inbox (one it wrote, or a person's that went to it) is in another thread than that
@@ -377,6 +379,12 @@ export interface LaunchHost {
    * running anything there); absent, none.
    */
   choices?(options?: { defaultIn?: string | null }): Promise<Omit<InboxLaunchChoices, "last"> | null>;
+  /**
+   * Runs its own usage read (OpenCode: `opencode api`, inbox-opencode-usage.ts) with the binary, env and turn its model
+   * lists are read with, in the home folder, never killed before `hardLimitMs`; null when it is not found. None: no
+   * usage read here.
+   */
+  usageRun?(hardLimitMs: number): Promise<AgentRunResult | null>;
   /** What compose gets while `choices` takes longer than the offer's wait (OpenCode: `reading`). None: no lists. */
   readonly choicesWhileReading?: Omit<InboxLaunchChoices, "last">;
   /** How a launch made now in `folder` starts; fixed on the record at Send (never full in T3 Code or Orca for an agent other than Claude Code). */

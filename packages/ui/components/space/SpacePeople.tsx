@@ -1,45 +1,14 @@
 import { Popover } from "@base-ui/react/popover";
-import type { ReactNode } from "react";
-import { defaultSpaceLabels, type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
-import type { SpaceAgent, SpacePerson, SpacePresence } from "./types";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
+import { agentLine, type Group, initials, peopleOrder } from "./people";
+import type { SpacePerson } from "./types";
 
-const order = { online: 0, quiet: 1, offline: 2 } satisfies Record<SpacePresence["kind"], number>;
+export { agentLine, initials, peopleOrder } from "./people";
 
-interface Group {
-  readonly person: SpacePerson;
-  readonly agents: readonly SpaceAgent[];
-  readonly online: boolean;
-}
+const hoverDelay = 200;
 
-/** You first, then people with an agent online; each person's agents online, quiet, then offline. */
-export const peopleOrder = (people: readonly SpacePerson[]): Group[] =>
-  people
-    .map((person) => ({
-      person,
-      agents: [...person.agents].sort((a, b) => order[a.presence.kind] - order[b.presence.kind]),
-      online: person.me || person.agents.some((agent) => agent.presence.kind === "online"),
-    }))
-    .sort((a, b) => Number(b.person.me) - Number(a.person.me) || Number(b.online) - Number(a.online));
-
-export const initials = (name: string) => {
-  const words = name.trim().split(/\s+/u);
-
-  return `${Array.from(words[0] ?? "")[0] ?? ""}${Array.from(words[1] ?? "")[0] ?? ""}`.toUpperCase();
-};
-
-/** What an agent is doing, in the words the space uses everywhere. */
-export const agentLine = (agent: SpaceAgent, now: number, labels: SpaceLabels = defaultSpaceLabels) => {
-  const { presence, step } = agent;
-
-  if (presence.kind === "online") return step === undefined ? labels.online : labels.workingOn(step);
-
-  const word =
-    presence.kind === "quiet"
-      ? labels.quietFor(Math.max(0, Math.floor((now - presence.since) / 60_000)))
-      : labels.offline;
-
-  return step === undefined ? word : `${word} · ${step}`;
-};
+type Handle = ReturnType<typeof Popover.createHandle<readonly string[]>>;
 
 const Card = ({ group, now, labels }: { group: Group; now: number; labels: SpaceLabels }) => (
   <>
@@ -76,42 +45,43 @@ const Face = ({ group }: { group: Group }) => (
   </span>
 );
 
-const Faces = ({
-  label,
-  groups,
-  now,
-  labels,
-  container,
-  children,
-}: {
-  label: string;
-  groups: readonly Group[];
-  now: number;
-  labels: SpaceLabels;
-  container: HTMLElement | null | undefined;
-  children: ReactNode;
-}) => (
-  <Popover.Root>
-    <Popover.Trigger openOnHover delay={200} closeDelay={120} aria-label={label} className="pn-space-face-button">
-      {children}
-    </Popover.Trigger>
-    <Popover.Portal container={container}>
-      <Popover.Positioner side="bottom" align="start" sideOffset={6} collisionPadding={8} className="pn-space-positioner">
-        <Popover.Popup aria-label={labels.people} className="pn-space-popup">
-          {groups.map((group, index) => (
-            <div key={group.person.id} className="pn-space-card" data-after={index > 0 ? "" : undefined}>
-              <Card group={group} now={now} labels={labels} />
-            </div>
-          ))}
-        </Popover.Popup>
-      </Popover.Positioner>
-    </Popover.Portal>
-  </Popover.Root>
-);
+const whenIdle = (run: () => void) => {
+  if (typeof requestIdleCallback === "function") {
+    const id = requestIdleCallback(run, { timeout: 2000 });
+
+    return () => {
+      cancelIdleCallback(id);
+    };
+  }
+
+  const id = setTimeout(run, 1);
+
+  return () => {
+    clearTimeout(id);
+  };
+};
+
+// A tap focuses and enters the face before its click: mounting then would swap the button under the
+// finger and lose the click. Only a mouse hover or keyboard focus mounts early; a tap mounts on its click.
+const keyboardFocus = (el: Element) => {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return false;
+  }
+};
+
+interface Intent {
+  readonly id: string;
+  readonly press: boolean;
+  readonly at: number;
+}
 
 /**
  * The people in a space, people first: hover or press a face to see that
- * person's agents and what each is doing.
+ * person's agents and what each is doing. The popover mounts once the row has
+ * drawn and the page is idle (or at the first hover, focus or press), so a
+ * space's first draw doesn't pay for it; what happened before then carries over.
  */
 export const SpacePeople = ({
   people,
@@ -134,44 +104,198 @@ export const SpacePeople = ({
 }) => {
   const labels = spaceLabels(given);
   const groups = peopleOrder(people);
-
-  if (groups.length === 0) return null;
-
+  const prefix = useId();
   const room = Math.max(1, Math.floor(max));
   const fits = groups.length <= room ? groups.length : Math.max(1, room - 1);
   const rest = groups.slice(fits);
+  const byId = new Map(groups.map((group) => [group.person.id, group]));
+  const idsOf = new Map<string, readonly string[]>([
+    ...groups.slice(0, fits).map((group) => [`${prefix}-${group.person.id}`, [group.person.id]] as const),
+    [`${prefix}-more`, rest.map((group) => group.person.id)] as const,
+  ]);
+  const [handle, setHandle] = useState<Handle>();
+  const row = useRef<HTMLDivElement>(null);
+  const intent = useRef<Intent | undefined>(undefined);
+  const focused = useRef<string | undefined>(undefined);
+  const openIds = useRef<readonly string[]>([]);
+  // A press before the mount opens the card through the handle, which Base UI doesn't count as a press;
+  // the next press on that face then closes it, as a press-opened card does.
+  const replayed = useRef<string | undefined>(undefined);
+  const [gone, setGone] = useState(false);
+
+  const ready = () => {
+    const active = document.activeElement;
+
+    focused.current = active instanceof HTMLElement && active.id !== "" && row.current?.contains(active) === true ? active.id : undefined;
+    setHandle((was) => was ?? Popover.createHandle<readonly string[]>());
+  };
+
+  useEffect(() => (handle === undefined ? whenIdle(ready) : undefined), [handle]);
+
+  useLayoutEffect(() => {
+    const id = focused.current;
+
+    focused.current = undefined;
+
+    if (handle === undefined || id === undefined) return;
+
+    const lost = document.activeElement === null || document.activeElement === document.body;
+
+    if (lost) document.getElementById(id)?.focus();
+  }, [handle]);
+
+  useEffect(() => {
+    const wanted = intent.current;
+
+    intent.current = undefined;
+
+    if (handle === undefined || wanted === undefined) return undefined;
+
+    if (wanted.press) {
+      replayed.current = wanted.id;
+      openIds.current = idsOf.get(wanted.id) ?? [];
+      handle.open(wanted.id);
+
+      return undefined;
+    }
+
+    const timer = setTimeout(
+      () => {
+        if (document.getElementById(wanted.id)?.matches(":hover") !== true) return;
+
+        openIds.current = idsOf.get(wanted.id) ?? [];
+        handle.open(wanted.id);
+      },
+      Math.max(0, hoverDelay - (performance.now() - wanted.at)),
+    );
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [handle]);
+
+  useEffect(() => {
+    const present = new Set(people.map((one) => one.id));
+
+    if (handle?.isOpen !== true || openIds.current.length === 0 || openIds.current.some((id) => present.has(id))) return;
+
+    handle.close();
+    setGone(true);
+  }, [people, handle]);
+
+  if (groups.length === 0) return null;
+
+
+  const trigger = (id: string, label: string, shown: readonly Group[], face: ReactNode) =>
+    handle !== undefined ? (
+      <Popover.Trigger
+        key={id}
+        id={id}
+        handle={handle}
+        payload={shown.map((group) => group.person.id)}
+        openOnHover
+        delay={hoverDelay}
+        closeDelay={120}
+        aria-label={label}
+        className="pn-space-face-button"
+        onClick={(event) => {
+          if (replayed.current !== id || !handle.isOpen) return;
+
+          event.preventBaseUIHandler();
+          replayed.current = undefined;
+          handle.close();
+        }}
+      >
+        {face}
+      </Popover.Trigger>
+    ) : (
+      <button
+        key={id}
+        id={id}
+        type="button"
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={false}
+        className="pn-space-face-button"
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "mouse") return;
+          if (intent.current?.press !== true) intent.current = { id, press: false, at: performance.now() };
+          ready();
+        }}
+        onFocus={(event) => {
+          if (keyboardFocus(event.currentTarget)) ready();
+        }}
+        onClick={() => {
+          intent.current = { id, press: true, at: performance.now() };
+          ready();
+        }}
+      >
+        {face}
+      </button>
+    );
 
   return (
     <div
+      ref={row}
       role="group"
       aria-label={labels.people}
       className={`pn-space-people${className === undefined ? "" : ` ${className}`}`}
       data-size={size}
     >
-      {groups.slice(0, fits).map((group) => (
-        <Faces
-          key={group.person.id}
-          label={group.person.name}
-          groups={[group]}
-          now={now}
-          labels={labels}
-          container={portalContainer}
-        >
-          <Face group={group} />
-        </Faces>
-      ))}
-      {rest.length > 0 && (
-        <Faces
-          label={labels.morePeople(rest.length)}
-          groups={rest}
-          now={now}
-          labels={labels}
-          container={portalContainer}
-        >
+      {groups
+        .slice(0, fits)
+        .map((group) => trigger(`${prefix}-${group.person.id}`, group.person.name, [group], <Face group={group} />))}
+      {rest.length > 0 &&
+        trigger(
+          `${prefix}-more`,
+          labels.morePeople(rest.length),
+          rest,
           <span aria-hidden className="pn-space-face">
             +{rest.length}
-          </span>
-        </Faces>
+          </span>,
+        )}
+      {handle !== undefined && (
+        <Popover.Root
+          handle={handle}
+          onOpenChange={(open, details) => {
+            if (!open) {
+              replayed.current = undefined;
+
+              return;
+            }
+
+            const trigger = details.trigger?.id;
+
+            setGone(false);
+            if (trigger !== undefined) openIds.current = idsOf.get(trigger) ?? [];
+            // Another face took the card over: a later press on the replayed face opens it, not closes it.
+            if (trigger !== undefined && trigger !== replayed.current) replayed.current = undefined;
+          }}
+        >
+          {({ payload }) => {
+            const shown = gone ? [] : (payload ?? []).flatMap((id) => byId.get(id) ?? []);
+
+            return shown.length === 0 ? null : (
+              <Popover.Portal container={portalContainer}>
+                <Popover.Positioner
+                  side="bottom"
+                  align="start"
+                  sideOffset={6}
+                  collisionPadding={8}
+                  className="pn-space-positioner"
+                >
+                  <Popover.Popup aria-label={labels.people} className="pn-space-popup">
+                    {shown.map((group, index) => (
+                      <div key={group.person.id} className="pn-space-card" data-after={index > 0 ? "" : undefined}>
+                        <Card group={group} now={now} labels={labels} />
+                      </div>
+                    ))}
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            );
+          }}
+        </Popover.Root>
       )}
     </div>
   );

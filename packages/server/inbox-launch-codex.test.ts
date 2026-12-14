@@ -86,6 +86,8 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
     onChange: () => {},
+    // As the Inbox does: what Terminal did not take goes on here at once (wake is made just below).
+    lookAgain: () => void wake.sweep(),
     log: (line) => void logs.push(line),
     selfCommand: ["plannotator"],
     now: () => Date.now() + clock.ahead,
@@ -518,6 +520,25 @@ describe("Codex through the launch engine, against the fake codex", () => {
       }, 20_000);
     }
 
+    test("Terminal does not open while a delivery was cut off, two replies waiting: both go on here by themselves, in order, each once", async () => {
+      const t = await failed({ state: { exitMs: 700 } });
+      writeFileSync(join(t.fake.bin, "osascript"), "#!/bin/sh\nexit 1\n");
+      t.clock.ahead = 120_000;
+      t.store.sendReply(t.root.id, { words: "Try it now.", idempotency_key: "cut-1" });
+      await until("the move under way", () => t.fake.calls().some((call) => call.event === "closing"));
+      t.store.sendReply(t.root.id, { words: "And the tests.", idempotency_key: "cut-2" });
+      const refused = await t.open().then((response) => response!.status, (error: { code?: string }) => error.code);
+      expect(refused).not.toBe(200);
+      // The engine's own timer (launch.sweep) but no wake look by hand, and no clock moved past a retry's wait.
+      const texts = () => t.fake.turnTexts().join("\n");
+      await until("both delivered", () => (t.launch.sweep(true), texts().includes("Try it now.") && texts().includes("And the tests.")));
+      await Bun.sleep(300);
+      const all = texts();
+      expect(all.split("Try it now.")).toHaveLength(2);
+      expect(all.split("And the tests.")).toHaveLength(2);
+      expect(all.indexOf("Try it now.")).toBeLessThan(all.indexOf("And the tests."));
+    }, 20_000);
+
     test("Terminal does not open: the reply that waited goes on here by itself", async () => {
       const t = await failed({ state: { exitMs: 700 } });
       writeFileSync(join(t.fake.bin, "osascript"), "#!/bin/sh\nexit 1\n");
@@ -541,6 +562,27 @@ describe("Codex through the launch engine, against the fake codex", () => {
       expect([texts().split("Try it now.").length, texts().split("And the tests.").length]).toEqual([2, 2]);
       expect(texts().indexOf("Try it now.")).toBeLessThan(texts().indexOf("And the tests."));
     }, 20_000);
+
+    for (const press of ["Open in Terminal", "Stop"] as const) {
+      test(`${press} during the move with two replies waiting, then the person writes at once: all three go in, in order, each once`, async () => {
+        const t = await failed({ state: { exitMs: 700 } });
+        t.clock.ahead = 120_000;
+        t.store.sendReply(t.root.id, { words: "Try it now.", idempotency_key: "first" });
+        await until("the move under way", () => t.fake.calls().some((call) => call.event === "closing"));
+        t.store.sendReply(t.root.id, { words: "And the tests.", idempotency_key: "second" });
+        if (press === "Stop") await t.stopRoute(t.root.launch!.id);
+        else expect((await t.open())!.status).toBe(200);
+        await Bun.sleep(1_500);
+        // Within the half minute a failed delivery waits before it is tried again: no clock moves on here.
+        t.store.sendReply(t.root.id, { words: "Go on here.", idempotency_key: "third" });
+        const texts = () => t.fake.turnTexts().slice(1).join("\n");
+        await until("all three delivered", () => (t.launch.sweep(true), void t.wake.sweep(), ["Try it now.", "And the tests.", "Go on here."].every((w) => texts().includes(w))));
+        await Bun.sleep(500);
+        const words = ["Try it now.", "And the tests.", "Go on here."];
+        expect(words.map((w) => texts().split(w).length - 1)).toEqual([1, 1, 1]);
+        expect(words.map((w) => texts().indexOf(w))).toEqual([...words.map((w) => texts().indexOf(w))].sort((a, b) => a - b));
+      }, 25_000);
+    }
 
     test("Stop pressed while Terminal is slow to open, which then fails: it stays stopped, and what waited waits for the next reply", async () => {
       const t = await failed({ state: { exitMs: 700 } });

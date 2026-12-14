@@ -403,6 +403,8 @@ export function useInboxNotifications(options: {
   otherTabInFront?: () => boolean;
   /** The thread is open and visible (its pane mounted and not covered): a question in it raises nothing while in front. */
   threadOnScreen?: (threadId: string) => boolean;
+  /** A launched session's turn failed (once per failed turn): it may have hit a limit, so the accounts read again. */
+  onFailedTurn?: () => void;
 }): InboxNotifications {
   const [permission, setPermission] = useState(currentPermission);
   /** The Inbox holds a thread (a list read showed one): the plain ask and the blocked line wait for it. */
@@ -425,6 +427,8 @@ export function useInboxNotifications(options: {
   soundRef.current = { news: options.onAgentNews };
   const tabsRef = useRef({ onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront });
   tabsRef.current = { onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront };
+  const onFailedTurnRef = useRef(options.onFailedTurn);
+  onFailedTurnRef.current = options.onFailedTurn;
   const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor }>());
   const counted = useRef(new Set<string>());
   /** Every thread a list read showed this page: a later line of one of those roots is never a new thread. */
@@ -565,6 +569,7 @@ export function useInboxNotifications(options: {
       if (isFailedTurnNote(message, event.first) && !counted.current.has(failed)) {
         counted.current.add(failed);
         pendingFailed.current.push({ messageId: message.id, key: failed });
+        onFailedTurnRef.current?.();
       }
     } else if (event.kind === 'question') {
       const q = event.question;
