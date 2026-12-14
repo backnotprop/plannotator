@@ -38,6 +38,13 @@ async function feedShape(pane: Locator) {
 
 test.afterAll(async () => removeInboxScratch());
 
+async function replyIn(pane: Locator, words: string) {
+  const write = pane.locator('[data-reply-button]');
+  if (await write.isVisible()) await write.click();
+  await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
+  await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+}
+
 const footInView = (pane: Locator) =>
   pane.evaluate((section) => {
     const body = section.querySelector('.ib-pbody')!.getBoundingClientRect();
@@ -118,13 +125,7 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   });
   await settle(3);
 
-  const reply = async (words: string) => {
-    const write = chatPane.locator('[data-reply-button]');
-    if (await write.isVisible()) await write.click();
-    const box = chatPane.getByRole('textbox', { name: /^(Reply|Message)/ });
-    await box.fill(words);
-    await chatPane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
-  };
+  const reply = (words: string) => replyIn(chatPane, words);
   fake.configure({ body: "The signing fix is waiting on Apple's notary service. I'll check it again within the hour." });
   await reply('How is the signing fix going?');
   await settle(5);
@@ -167,8 +168,6 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   fake.configure({ hold: true });
   await reply('Wait for the signing fix, then ship.');
   await expect(chatPane.locator('.ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
-  // The view follows the person's own send down to "… is working" at the foot, as an ordinary thread does.
-  await expect.poll(() => footInView(chatPane), { timeout: 10_000 }).toBe(true);
   await reply('And post the release notes in the docs channel when it ships.');
   await expect(chatPane.getByText(/Undelivered/)).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1500);
@@ -233,17 +232,6 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   };
   await shoot(page, 'desktop');
 
-  // Opened again with the coordinators read after the thread, as on a reload: still nothing folds, every bubble keeps its words.
-  const coordinators = /\/api\/inbox\/coordinators(\?|$)/;
-  await page.route(coordinators, async (route) => {
-    await new Promise((r) => setTimeout(r, 1500));
-    await route.continue();
-  });
-  await page.reload();
-  await expect(pane.locator('[data-co-run-foot] .ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
-  expect((await feedShape(pane)).folded, 'nothing folds after a reload').toBe(0);
-  for (const words of ['Wait for the signing fix, then ship.', "Here's the plan for 2.4."]) await expect(pane.getByText(words, { exact: false }).first()).toBeVisible();
-  await page.unroute(coordinators);
   await tall(page, 'desktop-whole', { width: 1440, height: 3000 });
 
   const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
@@ -374,6 +362,42 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   await expect(foot).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
   await page.waitForTimeout(shots ? 1500 : 0);
+
+  // Another turn, so the chat holds read messages that an ordinary thread would fold.
+  fake.configure({ hold: false, answer: 'Signing still waits on Apple.' });
+  await replyIn(pane, 'How is the signing fix going?');
+  await expect(pane.getByText('Signing still waits on Apple.')).toBeVisible({ timeout: 60_000 });
+  await expect(foot).toHaveCount(0, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+
+  // A reload whose coordinators arrive after the chat has drawn: nothing folds, and no message is an empty row.
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const coordinators = /\/api\/inbox\/coordinators(\?|$)/;
+  await page.route(coordinators, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  const chat = page.locator('section.ib-pane').first();
+  await expect(chat.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
+  release();
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  await page.unroute(coordinators);
+  const step = pane.locator('[data-fold-step]');
+  while (await step.count()) await step.first().click();
+  expect(await pane.locator('article.ib-message').evaluateAll((all) => all.filter((a) => a.hasAttribute('data-folded') || a.getBoundingClientRect().height < 30 || !a.textContent?.trim()).length), 'no folded or empty message after a reload').toBe(0);
+  await expect(pane.getByText('How is the signing fix going?')).toBeVisible();
+
+  // The person's send: the view follows it to the foot, and the answer lands in view with no "1 new".
+  await pane.locator('.ib-pbody').evaluate((body) => body.scrollTo({ top: body.scrollHeight }));
+  fake.configure({ hold: true, answer: 'The changelog is done.' });
+  await replyIn(pane, 'Tell me when the changelog is done.');
+  await expect(foot.locator('.ib-run')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => footInView(pane), { timeout: 10_000 }).toBe(true);
+  fake.configure({ hold: false, answer: 'The changelog is done.' });
+  await expect(pane.getByText('The changelog is done.')).toBeInViewport({ timeout: 60_000 });
+  await expect(page.getByText(/^1 new$/)).toHaveCount(0);
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
