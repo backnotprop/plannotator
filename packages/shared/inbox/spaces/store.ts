@@ -271,8 +271,10 @@ export class SpaceStore {
       const result = { seq: parsed.data.seq, stage: applied.state.stage, ...write.extra };
       // The key first: a crash before the event leaves a key whose line is not in the log, which counts as no key.
       held();
-      if (write.idempotency) appendLine(join(dir, "keys.jsonl"), JSON.stringify({ ...write.idempotency, seq: parsed.data.seq, line: sha256(line), result } satisfies KeyLine));
-      held();
+      if (write.idempotency) {
+        appendLine(join(dir, "keys.jsonl"), JSON.stringify({ ...write.idempotency, seq: parsed.data.seq, line: sha256(line), result } satisfies KeyLine));
+        held();
+      }
       // A sessionless agent's `agt_` goes on record with the write that lands (`actor`), before its event: a crash in
       // between leaves an actor with no write, never a write by an actor the person cannot start.
       const owed = this.owed.get(write.by);
