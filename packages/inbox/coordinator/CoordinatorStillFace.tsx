@@ -10,7 +10,7 @@ import type { InboxAgent, InboxMessage } from '@plannotator/core/inbox-types';
 import { FaceOfMark } from '../icons';
 import { useShownAgentFace } from '../agents/projectFace';
 import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
-import { chatAgentIs, useCoordinators } from './coordinatorStore';
+import { useCoordinators } from './coordinatorStore';
 
 /**
  * This chat's agent (its face is the coordinator's), once the agents are read: the session that owns the chat now
@@ -19,10 +19,13 @@ import { chatAgentIs, useCoordinators } from './coordinatorStore';
 export function useChatAgent(chat: string): InboxAgent | null {
   const groups = useInboxAgents(true);
   const coordinator = useCoordinators().live.find((c) => c.thread_id === chat);
+  const owner = coordinator?.chat_agent?.session ?? null;
+  // The chat's launches are also those of a former agent and of one still starting: never its agent by that alone.
+  const launched = !coordinator?.switched && !coordinator?.switching;
   return useMemo(() => {
     const agents = inboxAgentsFlat(groups);
-    return (coordinator && (agents.find((a) => chatAgentIs(coordinator, a, false)) || agents.find((a) => chatAgentIs(coordinator, a)))) || null;
-  }, [groups, coordinator]);
+    return (owner && agents.find((a) => a.session === owner || a.continues?.includes(owner))) || (launched && agents.find((a) => a.launch?.thread_id === chat)) || null;
+  }, [groups, chat, owner, launched]);
 }
 
 /** The chat's agent's host until the agents are read: its owner's (`chat_agent`), else the launch's. */
