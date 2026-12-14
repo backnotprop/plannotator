@@ -262,10 +262,14 @@ export async function startPlannotatorServer(
   // shows and a stale one is refused (409), so nobody approves unseen text.
   let planRevision = 0;
   let decisionSettled = false;
-  // Set the moment a decision passes the revision check, before its awaits
-  // (note integrations): updatePlan then refuses, so the plan a decision
-  // names cannot be swapped while that decision is still being recorded.
-  let decisionClaimed = false;
+  // Hold the revision while a decision awaits note integrations. Count claims
+  // so one failed save cannot release another request still in progress.
+  let decisionClaims = 0;
+  const planSaveFailed = (error: unknown): Response => {
+    decisionClaims -= 1;
+    console.error("[plannotator] Failed to save plan:", error);
+    return Response.json({ error: "Could not save the plan. Check the plan save directory and retry." }, { status: 500 });
+  };
   // Stale-tab guard (packages/core/server-session.ts): advertised on
   // /api/plan, echoed by every decision; a different nonce is a tab left open
   // on a port a NEW server now owns, refused with 409 session_mismatch. A
@@ -281,7 +285,7 @@ export async function startPlannotatorServer(
       unsentAnnotations: draftKey
         ? countUnsentDraftComments(loadDraft(draftKey)) + (planDocumentDrafts?.countUnsent(countUnsentDraftComments) ?? 0)
         : 0,
-      decided: decisionSettled || decisionClaimed,
+      decided: decisionSettled || decisionClaims > 0,
     }),
   };
 
@@ -857,7 +861,7 @@ export async function startPlannotatorServer(
             // Match Pi: a retry before shutdown must not archive a second decision.
             if (decisionSettled) return Response.json({ ok: true, duplicate: true });
             if (isStaleRevision(rawApproveBody)) return staleRevisionResponse();
-            decisionClaimed = true;
+            decisionClaims += 1;
             try {
               const body = (rawApproveBody ?? {}) as {
                 obsidian?: ObsidianConfig;
@@ -923,11 +927,15 @@ export async function startPlannotatorServer(
             // Save annotations and final snapshot (if enabled)
             let savedPath: string | undefined;
             if (planSaveEnabled) {
-              const annotations = feedback || "";
-              if (annotations) {
-                saveAnnotations(slug, annotations, planSaveCustomPath);
+              try {
+                const annotations = feedback || "";
+                if (annotations) {
+                  saveAnnotations(slug, annotations, planSaveCustomPath);
+                }
+                savedPath = saveFinalSnapshot(slug, "approved", plan, annotations, planSaveCustomPath);
+              } catch (error) {
+                return planSaveFailed(error);
               }
-              savedPath = saveFinalSnapshot(slug, "approved", plan, annotations, planSaveCustomPath);
             }
 
             // Archive the submission BEFORE the draft (the reviewer's other
@@ -959,7 +967,7 @@ export async function startPlannotatorServer(
             if (checkServerSession(rawDenyBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
             if (decisionSettled) return Response.json({ ok: true, duplicate: true });
             if (isStaleRevision(rawDenyBody)) return staleRevisionResponse();
-            decisionClaimed = true;
+            decisionClaims += 1;
             try {
               if (!rawDenyBody || typeof rawDenyBody !== "object") throw new Error("no body");
               const body = rawDenyBody as {
@@ -984,8 +992,12 @@ export async function startPlannotatorServer(
             // Save annotations and final snapshot (if enabled)
             let savedPath: string | undefined;
             if (planSaveEnabled) {
-              saveAnnotations(slug, feedback, planSaveCustomPath);
-              savedPath = saveFinalSnapshot(slug, "denied", plan, feedback, planSaveCustomPath);
+              try {
+                saveAnnotations(slug, feedback, planSaveCustomPath);
+                savedPath = saveFinalSnapshot(slug, "denied", plan, feedback, planSaveCustomPath);
+              } catch (error) {
+                return planSaveFailed(error);
+              }
             }
 
             archivePlanDecision("denied", feedback);
@@ -1071,7 +1083,7 @@ export async function startPlannotatorServer(
     waitForDecision: () => decisionPromise,
     ...(donePromise && { waitForDone: () => donePromise }),
     updatePlan: (next) => {
-      if (mode === "archive" || decisionSettled || decisionClaimed) return null;
+      if (mode === "archive" || decisionSettled || decisionClaims > 0) return null;
       if (samePlanText(next, plan)) return { revision: planRevision, version: versionInfo.version, unchanged: true };
       // Same bookkeeping a resubmission gets from a fresh server.
       slug = generateSlug(next);
