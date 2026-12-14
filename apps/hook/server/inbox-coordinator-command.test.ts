@@ -12,6 +12,16 @@ import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
 
 describe("parse", () => {
+  test("an ask takes a stable key, a source on creation and the three request states", () => {
+    const args = ["ask", "mac", "--name", "Clean install", "--from", "msg_one", "--state", "in-progress", "--json"];
+    expect(parseCoordinatorCommand(args)).toMatchObject({ ok: true, json: true, call: { verb: "ask", key: "mac", from: "msg_one", name: "Clean install", state: "in-progress" } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--state", "complete"])).toMatchObject({ ok: true, call: { key: "mac", state: "complete" } });
+    expect(parseCoordinatorCommand(["asks"])).toMatchObject({ ok: true, call: { verb: "asks" } });
+    for (const argv of [["ask", "mac"], ["ask", "a b", "--state", "open"], ["ask", "mac", "--state", "working"], ["asks", "--from", "msg_one"], ["list", "--state", "complete"]]) {
+      expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    }
+  });
+
   test("each verb's words and flags", () => {
     const call = (argv: string[]) => {
       const parsed = parseCoordinatorCommand(argv);
@@ -25,11 +35,12 @@ describe("parse", () => {
     expect(call(["summary", "-"])).toEqual({ verb: "summary", stdin: true });
     expect(call(["summary", "Stuck: Ledger", "Merged: links"])).toEqual({ verb: "summary", text: "Stuck: Ledger\nMerged: links" });
     expect(call(["summary", "--clear"])).toEqual({ verb: "summary", clear: true });
-    expect(call(["flag", "msg_01Q2/q-9a1c", "--why", "The run moved."])).toEqual({ verb: "flag", question: "msg_01Q2/q-9a1c", why: "The run moved." });
-    expect(call(["unflag", "msg_01Q2/q-9a1c"])).toEqual({ verb: "unflag", question: "msg_01Q2/q-9a1c" });
+    expect(call(["quiet", "msg_01LEDGER"])).toEqual({ verb: "quiet", thread: "msg_01LEDGER" });
+    expect(call(["unquiet", "msg_01LEDGER"])).toEqual({ verb: "unquiet", thread: "msg_01LEDGER" });
     expect(call(["point", "msg_01LEDGER"])).toEqual({ verb: "point", thread: "msg_01LEDGER" });
     expect(call(["start", "--agent", "codex", "--project", "ledger", "--name", "Ledger rounding bug", "--body", "Fix it."])).toEqual({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Fix it." });
     expect(call(["start", "--folder", "~/harbor", "--name", "Dry run", "--body", "-"])).toEqual({ verb: "start", folder: "~/harbor", name: "Dry run", stdin: true });
+    expect(call(["start", "--agent", "codex", "--model", "gpt-6.2-astra", "--effort", "high", "--project", "ledger", "--name", "n", "--body", "b"])).toEqual({ verb: "start", agent: "codex", model: "gpt-6.2-astra", effort: "high", project: "ledger", name: "n", body: "b" });
     expect(call(["tell", "msg_01QUILL", "PR", "#212", "merged."])).toEqual({ verb: "tell", thread: "msg_01QUILL", text: "PR #212 merged." });
     expect(call(["tell", "msg_01QUILL", "-"])).toEqual({ verb: "tell", thread: "msg_01QUILL", stdin: true });
     for (const verb of ["adopt", "release", "done", "stop"]) expect(call([verb, "msg_01HARBOR"])).toEqual({ verb, thread: "msg_01HARBOR" });
@@ -43,8 +54,27 @@ describe("parse", () => {
     expect(call(["pass", "done", "--json"])).toEqual({ verb: "pass", pass: "done", json: true });
   });
 
+  test("a worker's questions and plans: pass-up, take-back, answer with one --pick per choice, plan start or send-back", () => {
+    const call = (argv: string[]) => {
+      const parsed = parseCoordinatorCommand(argv);
+      return parsed.ok ? { ...parsed.call, ...(parsed.stdin ? { stdin: parsed.stdin } : {}) } : parsed.error;
+    };
+    expect(call(["pass-up", "msg_01Q2/q-9a1c", "--why", "It deletes backups."])).toEqual({ verb: "pass-up", item: "msg_01Q2/q-9a1c", why: "It deletes backups." });
+    expect(call(["pass-up", "msg_01PLAN"])).toEqual({ verb: "pass-up", item: "msg_01PLAN" });
+    expect(call(["take-back", "msg_01PLAN"])).toEqual({ verb: "take-back", item: "msg_01PLAN" });
+    expect(call(["answer", "msg_01Q2/q-9a1c", "--pick", "macOS", "--pick", "Linux", "--why", "Both ship."])).toEqual({ verb: "answer", question: "msg_01Q2/q-9a1c", pick: ["macOS", "Linux"], why: "Both ship." });
+    expect(call(["answer", "msg_01Q2/q-9a1c", "--words", "Harbor 2"])).toEqual({ verb: "answer", question: "msg_01Q2/q-9a1c", words: "Harbor 2" });
+    expect(call(["answer", "msg_01Q2/q-9a1c", "--words", "-"])).toEqual({ verb: "answer", question: "msg_01Q2/q-9a1c", stdin: "words" });
+    expect(call(["plan", "msg_01PLAN", "start"])).toEqual({ verb: "plan", message: "msg_01PLAN", outcome: "start" });
+    expect(call(["plan", "msg_01PLAN", "send-back", "--comments", "Keep 03:00."])).toEqual({ verb: "plan", message: "msg_01PLAN", outcome: "send_back", comments: "Keep 03:00." });
+    expect(call(["plan", "msg_01PLAN", "send-back", "--comments", "-"])).toEqual({ verb: "plan", message: "msg_01PLAN", outcome: "send_back", stdin: "comments" });
+    for (const argv of [["pass-up"], ["pass-up", "a", "b"], ["take-back"], ["take-back", "msg_1", "--why", "x"], ["answer", "msg_1/q"], ["answer", "msg_1", "--pick", "A"], ["answer", "msg_1/q", "--pick", "A", "--words", "w"], ["answer", "msg_1/q", "--pick", " "], ["plan", "msg_1"], ["plan", "msg_1", "approve"], ["plan", "msg_1", "send-back"], ["plan", "msg_1", "start", "--comments", "x"], ["plan", "msg_1", "start", "x"]]) {
+      expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    }
+  });
+
   test("bad usage is refused with words", () => {
-    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"]]) {
+    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["quiet"], ["unquiet", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"], ["send", "ses_1", "--model", "m", "--name", "n", "--body", "b"], ["start", "--effort", "", "--project", "ledger", "--name", "n", "--body", "b"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
   });
@@ -139,6 +169,9 @@ describe("run", () => {
     const on = harness();
     expect(await runInboxCoordinatorCommand(["--help"], on.deps)).toBe(0);
     expect(on.out.join("")).toContain("plannotator inbox coordinator point <thread>");
+    // The agent learns where the person's instructions and settings reach it, and that it follows them.
+    expect(on.out.join("")).toMatch(/`person \[<thread>\]`[^\n]*with no thread, also the instructions and settings/);
+    expect(on.out.join("")).toContain("Follow their instructions.");
     const off = harness(undefined, false);
     expect(await runInboxCoordinatorCommand(["--help"], off.deps)).toBe(1);
     expect(await runInboxCoordinatorCommand(["bogus"], off.deps)).toBe(1);

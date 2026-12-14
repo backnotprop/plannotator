@@ -393,7 +393,7 @@ describe("plannotator inbox restart", () => {
     expect(log.split("\n").filter((line) => line.startsWith("Plannotator Inbox: "))).toHaveLength(2);
   }, 60_000);
 
-  test("an agent session's wake carries on across a restart: a held reply and a new one are each delivered once", async () => {
+  test("an agent session's wake carries on across a restart: a held reply and a new one are each delivered once, in order", async () => {
     const box = sandbox();
     const live = await background(box);
     const project = join(box.root, "project");
@@ -432,11 +432,13 @@ describe("plannotator inbox restart", () => {
       track(box);
       expect(restart.code).toBe(0);
       await reply("Actually, the second one.", "after");
+      expect(delivered).toEqual([]);
       busy = false;
-      for (let i = 0; i < 400 && delivered.length < 2; i++) await Bun.sleep(50);
-      expect(delivered).toHaveLength(2);
-      expect(delivered[0]).toContain("The first title.");
-      expect(delivered[1]).toContain("Actually, the second one.");
+      // Both wait by now, so they may go in as one turn or two (inboxTogether): what counts is each reply once, oldest first.
+      const words = ["The first title.", "Actually, the second one."];
+      const arrivals = () => delivered.join("\n").match(/The first title\.|Actually, the second one\./g) ?? [];
+      for (let i = 0; i < 400 && new Set(arrivals()).size < 2; i++) await Bun.sleep(50);
+      expect(arrivals()).toEqual(words);
       // The new Inbox recorded both deliveries, and nothing is delivered again.
       const now = readInboxRegistry(box.dataDir)!;
       let messages: InboxMessageWire[] = [];
@@ -448,7 +450,8 @@ describe("plannotator inbox restart", () => {
       }
       expect(messages.map((m) => m.delivery?.session)).toEqual([session, session]);
       await Bun.sleep(500);
-      expect(delivered).toHaveLength(2);
+      expect(arrivals()).toEqual(words);
+      expect(delivered.length).toBeLessThanOrEqual(2);
     } finally {
       wake.dispose();
     }

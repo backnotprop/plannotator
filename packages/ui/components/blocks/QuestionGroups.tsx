@@ -11,8 +11,8 @@
  *    recommended choice (`QuestionReasoning`).
  * 3. "Based on", at the bottom, only when there is something to look at (small previews) or a Details fold.
  *
- * Captions are sentence case, quiet and never uppercase. Groups are made by spacing and type only: no borders, wells
- * or boxes. The badge face reuses the Inbox's raised-pill tokens (`--ib-pill-*`), with plain fallbacks elsewhere.
+ * The Inbox opts into Ledger. Flat labels share a column even on phones and a rule leads into the choices.
+ * Other hosts keep the raised badges and captions described above.
  */
 import React, { useId, useState } from 'react';
 import type { ParsedQuestion, QuestionDetails } from '@plannotator/core/question-block';
@@ -50,15 +50,14 @@ export const QUESTION_BADGE_ICONS: Record<'goal' | 'stakes' | 'stopped' | 'holds
   holdsUp: 'Waiting',
 };
 
-// A narrow card (a phone, a narrow pane; `@max-[30rem]/qcard`, the card's own width) puts each badge above its text.
-// The classes are written out whole: Tailwind only sees literal class names.
-
-/** One raised badge: a Pierre icon and one or two words, sentence case, the same padding on both sides. */
-export function QuestionBadge({ icon, tone = 'neutral', children }: { icon: QuestionIconName | null; tone?: QuestionBadgeTone; children: React.ReactNode }) {
+/** A fact label, either flat (Ledger) or on a raised badge. */
+export function QuestionBadge({ icon, tone = 'neutral', flat, children }: { icon: QuestionIconName | null; tone?: QuestionBadgeTone; flat?: boolean; children: React.ReactNode }) {
   return (
     <span
-      className="annotation-exclude mt-0.5 inline-flex h-5 shrink-0 select-none items-center gap-[5px] rounded-[6px] px-[7px] pt-px text-[11.5px] font-[550] leading-none @max-[30rem]/qcard:mt-0 @max-[30rem]/qcard:justify-self-start"
-      style={{ ...BADGE_FACE[tone], boxShadow: BADGE_SHADOW }}
+      className={flat
+        ? 'annotation-exclude inline-flex h-5 select-none items-center gap-1.5 text-[12.5px] font-[550] leading-none @max-[30rem]/qcard:text-[12px]'
+        : 'annotation-exclude mt-0.5 inline-flex h-5 shrink-0 select-none items-center gap-[5px] rounded-[6px] px-[7px] pt-px text-[11.5px] font-[550] leading-none @max-[30rem]/qcard:mt-0 @max-[30rem]/qcard:justify-self-start'}
+      style={flat ? undefined : { ...BADGE_FACE[tone], boxShadow: BADGE_SHADOW }}
       data-pinpoint-ignore=""
       data-question-badge={tone}
       // The row's text says the word to a screen reader once ("Goal: …"), so the badge is not read twice.
@@ -75,6 +74,7 @@ export const questionRidesOn = (question: ParsedQuestion): boolean => !!question
 
 interface RowProps {
   part: string;
+  flat?: boolean;
   icon: QuestionIconName | null;
   tone?: QuestionBadgeTone;
   word: string;
@@ -86,9 +86,9 @@ interface RowProps {
 
 // The words alone carry the part (and the id the card's description names), as the plain lines did before. Each row
 // takes the group's two columns (subgrid), so every badge is as wide as the widest; narrow, one column: badge, then text.
-const Row = ({ part, icon, tone, word, id, children, after }: RowProps) => (
+const Row = ({ part, flat, icon, tone, word, id, children, after }: RowProps) => (
   <div className="col-span-full grid grid-cols-subgrid items-start @max-[30rem]/qcard:gap-y-1" data-question-row={part}>
-    <QuestionBadge icon={icon} tone={tone}>{word}</QuestionBadge>
+    <QuestionBadge icon={icon} tone={tone} flat={flat}>{word}</QuestionBadge>
     {/* The agent's words set the direction (`dir="auto"`: Hebrew or Arabic from the right); the spoken label has a `dir` of its own, which keeps it out. */}
     <p className="m-0 min-w-0 text-[13px] leading-5 text-foreground/90" dir="auto">
       <span className="sr-only" dir="auto">{word}: </span>
@@ -103,29 +103,33 @@ export function QuestionRidesOn({
   question,
   inline,
   stakesId,
+  flat,
   irreversible,
 }: {
   question: ParsedQuestion;
   inline: Inline;
   stakesId: string;
+  flat?: boolean;
   irreversible: React.ReactNode;
 }) {
   return (
     <div
-      className="mt-2.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(0,1fr)] @max-[30rem]/qcard:gap-y-2.5"
+      className={flat
+        ? 'mt-3 grid grid-cols-[minmax(83px,max-content)_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(77px,max-content)_minmax(0,1fr)] @max-[30rem]/qcard:gap-x-2 @max-[19rem]/qcard:grid-cols-[minmax(0,1fr)]'
+        : 'mt-2.5 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2.5 gap-y-1.5 @max-[30rem]/qcard:grid-cols-[minmax(0,1fr)] @max-[30rem]/qcard:gap-y-2.5'}
       data-question-group="rides-on"
     >
-      {question.goal && <Row part="goal" icon={QUESTION_BADGE_ICONS.goal} tone="primary" word="Goal">{inline(question.goal)}</Row>}
+      {question.goal && <Row flat={flat} part="goal" icon={QUESTION_BADGE_ICONS.goal} tone="primary" word="Goal">{inline(question.goal)}</Row>}
       {question.stakes && (
-        <Row part="stakes" icon={QUESTION_BADGE_ICONS.stakes} word="Stakes" id={stakesId} after={irreversible}>
+        <Row flat={flat} part="stakes" icon={QUESTION_BADGE_ICONS.stakes} word="Stakes" id={stakesId} after={irreversible}>
           {inline(question.stakes)}
         </Row>
       )}
       {question.waits?.stopped && (
-        <Row part="stopped" icon={QUESTION_BADGE_ICONS.stopped} tone="warning" word="Stopped">{inline(question.waits.stopped)}</Row>
+        <Row flat={flat} part="stopped" icon={QUESTION_BADGE_ICONS.stopped} tone="warning" word="Stopped">{inline(question.waits.stopped)}</Row>
       )}
       {question.waits?.holdsUp && (
-        <Row part="holds-up" icon={QUESTION_BADGE_ICONS.holdsUp} tone="warning" word="Holds up">{inline(question.waits.holdsUp.join('; '))}</Row>
+        <Row flat={flat} part="holds-up" icon={QUESTION_BADGE_ICONS.holdsUp} tone="warning" word="Holds up">{inline(question.waits.holdsUp.join('; '))}</Row>
       )}
     </div>
   );
@@ -158,9 +162,9 @@ export function QuestionWhyLine({ why, inline, id, label }: { why: string; inlin
 }
 
 /** Group 3: "Based on", then what the card rests on (the previews, the Details fold); never the context. */
-export const QuestionBasedOn = ({ children }: { children: React.ReactNode }) => (
+export const QuestionBasedOn = ({ children, caption = true }: { children: React.ReactNode; caption?: boolean }) => (
   <div className="mt-3" data-question-group="based-on">
-    <QuestionGroupCaption part="based-on">Based on</QuestionGroupCaption>
+    {caption && <QuestionGroupCaption part="based-on">Based on</QuestionGroupCaption>}
     {children}
   </div>
 );

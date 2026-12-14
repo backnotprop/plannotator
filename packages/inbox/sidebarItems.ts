@@ -17,7 +17,6 @@ export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tag
   projects: 'folder',
   inbox: 'inbox',
   grid: 'grid',
-  plans: 'map',
   board: 'board',
   scheduled: 'scheduled',
   reviews: 'reviews',
@@ -32,8 +31,6 @@ export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tag
 
 export interface SidebarFeatures {
   board: boolean;
-  /** Plans (config.json `inboxPlans`): absent or false while off, so nothing of it shows, in the menu and Customize too. */
-  plans?: boolean;
   /** Grid (Settings → Capabilities → Experimental, approval "inbox-agent-grid"): absent or false while off. */
   grid?: boolean;
   /** Routines (Settings → Capabilities): absent in a sidebar drawn without them. */
@@ -62,17 +59,17 @@ export interface SidebarFeatures {
 
 /**
  * What the full Inbox has and code review only does not draw (the owner's mock S4 and the round-1 notes, 2026-11-23:
- * the Inbox, Artifacts, Agents, Projects, Board, Plans and Routines rows, New message and the Connect agent pill, which read Copy prompt then). Starred, Tags
+ * the Inbox, Artifacts, Agents, Projects, Board and Routines rows, New message and the Connect agent pill, which read Copy prompt then). Starred, Tags
  * and Grid stay as they are.
  */
-export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'plans', 'scheduled', 'new-message', 'copy-prompt'];
+export const FULL_INBOX_ITEMS: readonly InboxSidebarItem[] = ['inbox', 'artifacts', 'agents', 'projects', 'board', 'scheduled', 'new-message', 'copy-prompt'];
 
 /**
  * What the window's Customize panel lists (App.tsx), from the switches the window knows: the capabilities that draw a
- * row (Board, Plans, Grid, Routines, Reviews) and Usage. Every row the sidebar draws for them is in the panel too;
+ * row (Board, Grid, Routines, Reviews) and Usage. Every row the sidebar draws for them is in the panel too;
  * Routines was once left out, so the panel never offered it.
  */
-export function customizerDrawnItems(on: { board: boolean; plans: boolean; grid: boolean; scheduled: boolean; reviews: boolean; usage: boolean; phone: boolean; reviewOnly?: boolean }): ReadonlySet<InboxSidebarItem> {
+export function customizerDrawnItems(on: { board: boolean; grid: boolean; scheduled: boolean; reviews: boolean; usage: boolean; phone: boolean; reviewOnly?: boolean }): ReadonlySet<InboxSidebarItem> {
   return drawnSidebarItems(on);
 }
 
@@ -80,7 +77,6 @@ export function customizerDrawnItems(on: { board: boolean; plans: boolean; grid:
 export function drawnSidebarItems(features: SidebarFeatures): ReadonlySet<InboxSidebarItem> {
   const off = new Set<InboxSidebarItem>();
   if (!features.board) off.add('board');
-  if (features.plans !== true) off.add('plans');
   if (features.grid !== true) off.add('grid');
   if (features.scheduled !== true) off.add('scheduled');
   if (!features.reviews) off.add('reviews');

@@ -191,6 +191,8 @@ export function createVibePermissions(
   asked(target: VibeTarget, id: number | string, params: Record<string, any>, cached: VibeToolCall | undefined, cwd: string): void;
   turnEnded(ref: string): void;
   processEnded(target: VibeTarget): void;
+  /** Whether an approval of the session waits for the person. */
+  waiting(ref: string): boolean;
 } {
   const { store } = options;
   const log = options.log ?? (() => {});
@@ -253,6 +255,8 @@ export function createVibePermissions(
       withdrawWhere((p) => p.target === target);
     },
 
+    waiting: (ref) => [...pending.values()].some((p) => p.target.ref === ref),
+
     /** Every second: answer each request the person decided; withdraw an open question no request is behind any more. */
     sweep(): void {
       for (const p of [...pending.values()]) {
@@ -273,7 +277,7 @@ export function createVibePermissions(
       const held = new Set([...pending.values()].map((p) => p.messageId));
       for (const root of options.roots()) {
         if (root.launch!.agent !== INBOX_VIBE_HOST) continue;
-        for (const { message } of openPermissionQuestions(store, root.thread_id)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
+        for (const { message } of openPermissionQuestions(store, root)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
       }
     },
 

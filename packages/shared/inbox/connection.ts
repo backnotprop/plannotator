@@ -1016,7 +1016,7 @@ export const INBOX_REMINDER_TEXT =
  * come back by itself there, so it says to read the thread.
  */
 export const INBOX_REMINDER_TEXT_NO_WAKE =
-  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} Their reply does not come back here by itself: read the thread later with read_thread. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
+  `Plannotator Inbox is on: when you finish long work, or need a decision only the person can make, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
 
 /**
  * The reminder naming the tool as the host registered it. Claude Code defers
@@ -1059,7 +1059,7 @@ export const INBOX_COMMAND_BRIEFING = [
   `- ${INBOX_USE_RULE}`,
   `- ${INBOX_THREAD_RULE}`,
   '- Send with a `plannotator_inbox` tool when you have one (it can be listed with a prefix and may need loading through tool search first): `action` `send_message`, with a markdown `body`. Otherwise call `send_message` on the Inbox\'s MCP server, `plannotator inbox mcp`.',
-  "- send_message's result says whether the person's reply arrives in this session by itself. When it does, do not wait or poll for it: end your turn or go on with other work. When it does not, go on with your work and read the thread later with read_thread.",
+  "- send_message's result says whether the person's reply arrives in this session by itself. When it does, do not wait or poll for it: end your turn or go on with other work. When it does not, do what the send result says.",
   `- ${INBOX_CHANNEL_RULE}`,
   `- ${INBOX_FOLLOW_THROUGH_RULE}`,
   `- ${INBOX_BRIEFING_NEVER_RUN}`,
@@ -1746,6 +1746,11 @@ export interface InboxReplyCommand {
    */
   lead?: string
   /**
+   * One of the Inbox's own notes that is worded as a plain reply (Mark read's set-aside note, a late Undo's): not the
+   * person's words, so it never shares a turn with them. Absent on the person's own messages.
+   */
+  note?: boolean
+  /**
    * On a reply handed to a session the person tagged with `@` that does not
    * own the thread (approval "inbox-tag-agents"): the owning session's agent,
    * named from its host (`Claude Code`). The wake takes
@@ -1953,7 +1958,7 @@ export function inboxHandedAwayLine(to: string): string {
  * Every name in core's INBOX_HOST_NAMES must be here (this contract may not
  * import it); `connection-tags.test.ts` fails when one is missing.
  */
-export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'Vibe', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server', 'ChatGPT dot']
+export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'Vibe', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server', 'ChatGPT dot', 'Devin']
 
 /** An agent name a wake line carries: one of INBOX_WAKE_AGENT_NAMES (spacing folded), else '' (the caller says "another agent"). */
 function wakeName(value: unknown): string {
@@ -2224,6 +2229,13 @@ export const INBOX_STEER_POLLS_POLL_FIELD = 'steer_polls'
 export const INBOX_ASK_POLL_FIELD = 'ask'
 
 /**
+ * The agents whose Inbox connection can say `ask` (INBOX_ASK_POLL_FIELD): Claude Code's mod, Pi's extension (Oh My
+ * Pi's too: it connects as `pi`) and OpenCode 2's plugin. `ask_possible` on `GET …/ask`; another agent's connection
+ * never says it, so its threads are never asked live.
+ */
+export const INBOX_ASK_HOSTS: readonly string[] = ['claude-code', 'pi', 'opencode']
+
+/**
  * Set (`true`) on every poll answer while a question waits for this session
  * and its Ask AI client has not connected, and a held poll ends at once. The
  * connection then runs the client against `inboxAskBridgeBase(session)`, with
@@ -2242,6 +2254,26 @@ export function inboxAskBridgeBase(session: string): string {
 export function parseInboxAskWaits(text: string): boolean {
   try {
     return (JSON.parse(text) as Record<string, unknown>)[INBOX_ASK_WAITS_FIELD] === true
+  } catch {
+    return false
+  }
+}
+
+/** On every poll answer to a Claude Code session the Inbox started: send `steps` events. Older peers never meet it. */
+export const INBOX_STEPS_WANTED_FIELD = 'steps_wanted'
+
+export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
+
+export type InboxBridgeStep =
+  | { kind: 'turn_start' }
+  | { kind: 'turn_end' }
+  | { kind: 'words'; as: 'thinking' | 'writing'; text: string }
+  | { kind: 'tool'; id: string; name: string; input?: unknown }
+  | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string }
+
+export function parseInboxStepsWanted(text: string): boolean {
+  try {
+    return (JSON.parse(text) as Record<string, unknown>)[INBOX_STEPS_WANTED_FIELD] === true
   } catch {
     return false
   }
@@ -2277,6 +2309,56 @@ export function parseInboxReloadOffer(text: string): InboxReloadOffer | null {
   } catch {
     return null
   }
+}
+
+/** On a `delivered` event: how many messages went in as that one turn (2 or more). Absent: it went in alone. An older Inbox ignores it. */
+export const INBOX_TOGETHER_EVENT_FIELD = 'together'
+
+/** The most messages one turn carries (`inboxTogether`), and their words together: past either, the rest go in next. */
+export const INBOX_TOGETHER_MAX = 50
+export const INBOX_TOGETHER_MAX_CHARS = 100_000
+
+/** Plain words of the person's, which may share a turn. A notice, a 👍, a hand-off, a tag or a Re-ask is worded as a wake of its own. */
+function inboxPlainCommand(command: InboxReplyCommand): boolean {
+  return !command.tidy && !command.ack_of && !command.moved && !command.note && !command.handoff && !command.handed_away && !command.tagged && !command.reask
+}
+
+/**
+ * The messages that go in with `first`, as one turn (owner, 2026-12-14: "When it finishes, all together"): the plain
+ * ones waiting after it in the same thread, in the order they were written, up to the first that needs a wake of its
+ * own. `first` leads the answer. `urgent` (Send now): only up to the newest one the person sent now, so a message
+ * written after the press still waits. Another thread's messages never share the turn.
+ */
+export function inboxTogether(waiting: readonly InboxReplyCommand[], first: InboxReplyCommand, urgent = false): InboxReplyCommand[] {
+  const at = waiting.findIndex((command) => command.id === first.id)
+  if (at < 0 || !inboxPlainCommand(first)) return [first]
+  const group = [first]
+  let chars = first.body.length
+  for (const command of waiting.slice(at + 1)) {
+    if (command.thread_id !== first.thread_id) continue
+    chars += command.body.length
+    if (!inboxPlainCommand(command) || group.length >= INBOX_TOGETHER_MAX || chars > INBOX_TOGETHER_MAX_CHARS) break
+    group.push(command)
+  }
+  if (!urgent) return group
+  // The press may be on one past a note that goes in alone: the ones before the note still share their turn.
+  const pressed = waiting.map((command) => command.now === true).lastIndexOf(true)
+  return group.filter((command) => command === first || waiting.indexOf(command) <= pressed)
+}
+
+/**
+ * The wake for messages that go in as one turn: each worded as it would be alone, its own id in its first line,
+ * after one line that says how many there are; the closing line once. One message is `inboxWakeText`, unchanged.
+ * `wordOf`: how one is worded for a host with its own tool names (Codex, Vibe).
+ */
+export function inboxWakeTogetherText(commands: readonly InboxReplyCommand[], now: number = Date.now(), wordOf: (command: InboxReplyCommand) => string = (command) => inboxWakeText(command, now)): string {
+  if (commands.length === 1) return wordOf(commands[0]!)
+  const closing = `\n\n${INBOX_WAKE_CLOSING_LINE}`
+  const parts = commands.map((command, index) => {
+    const text = wordOf(command)
+    return index < commands.length - 1 && text.endsWith(closing) ? text.slice(0, -closing.length) : text
+  })
+  return `Plannotator Inbox: ${commands.length} messages from the person in one thread, oldest first. Read them all before you act; a later one can change an earlier one. One answer can cover them: reply to the newest (${commands.at(-1)!.id}).\n\n${parts.join('\n\n---\n\n')}`
 }
 
 /**

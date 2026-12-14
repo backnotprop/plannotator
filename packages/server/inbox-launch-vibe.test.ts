@@ -7,9 +7,10 @@
  * goes in (never a second prompt at once, never lost to a Stop); Stop cancels the turn and ends the process, and the
  * next reply loads the session again with the same identity; the model pick rides the process env, never a config write; no API key is a clear line; a failed turn
  * is a note; an approval is the permission card, but the Inbox's own tool, and every approval of a launch with full
- * permissions, is allowed once with no card. No Inbox server is started.
+ * permissions, is allowed once with no card; a turn is silent only with nothing written and no tool call open for 10
+ * min. No Inbox server is started.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -197,6 +198,33 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     expect(t.rpc("session/new")).toHaveLength(1);
   }, 30_000);
 
+  test("silent: a turn that wrote nothing for 12 min is, from its start; output again ends it and the signature with it", async () => {
+    const t = setup();
+    const root = await t.send("A QUIET SPEAKLATER SLOW job.");
+    const since = await until("working", async () => ((await t.launch.runOf(root.id))?.state === "working" ? (await t.launch.runOf(root.id))!.since : null));
+    const before = t.launch.signature();
+    cleanup.push(() => setSystemTime());
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    expect(await t.launch.runOf(root.id)).toMatchObject({ state: "working", since, last_output_at: null, silent: true, silent_since: since });
+    expect(t.launch.signature()).not.toBe(before);
+    t.fake.set({ speak: true });
+    const said = await until("its output", async () => (await t.launch.runOf(root.id))?.last_output_at);
+    expect(Date.parse(said)).toBe(Date.now());
+    expect((await t.launch.runOf(root.id))?.silent).toBeUndefined();
+    expect(t.launch.signature()).toBe(before);
+  }, 30_000);
+
+  test("not silent while a tool call is open: a Plannotator review waiting on the person for 12 min", async () => {
+    const t = setup();
+    const root = await t.send("A QUIET OPENCALL SLOW job.");
+    await until("its open call", async () => (await t.launch.runOf(root.id))?.last_output_at);
+    cleanup.push(() => setSystemTime());
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    const run = await t.launch.runOf(root.id);
+    expect(run?.state).toBe("working");
+    expect(run?.silent).toBeUndefined();
+  }, 30_000);
+
   test("model: Vibe's own list, no effort column; a pick goes on the process env at start and again on load", async () => {
     const t = setup({ state: { models: ["mistral-medium-latest", "devstral-2"] } });
     const choices = await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "mistral-vibe")?.choices);
@@ -275,6 +303,26 @@ describe("Mistral Vibe through the launch engine, against the fake vibe-acp", ()
     await until("the reply marked delivered", () => t.store.message(good.id)!.delivery);
     await until("the line cleared", async () => (await afterTurn(t, root)).run === null);
     expect((await afterTurn(t, root)).notes).toHaveLength(1);
+  });
+
+  test("Try again on a failed turn that took several messages sends all of them again, as one turn", async () => {
+    const t = setup({ state: { turnMs: 1_500 } });
+    const root = await t.send("Do it.");
+    await until("the first turn", () => t.rpc("session/prompt").length === 1);
+    t.store.sendReply(root.id, { words: "Use Parquet.", idempotency_key: "again-1" });
+    const last = t.store.sendReply(root.id, { words: "No, use CSV.", idempotency_key: "again-2" }).reply!;
+    t.fake.set({ failTurn: "Rate limit exceeded." });
+    await until("the failed turn", async () => t.store.message(last.id)!.delivery && (await afterTurn(t, root)).run?.state === "failed");
+    t.fake.set({});
+    const before = t.rpc("session/prompt").length;
+    expect((await t.retryRoute(t.store.message(root.id)!.launch!.id))!.status).toBe(200);
+    await until("it went in again", () => t.rpc("session/prompt").length > before);
+    const again = JSON.stringify(t.rpc("session/prompt").slice(before));
+    expect(again).toContain("Use Parquet.");
+    expect(again).toContain("No, use CSV.");
+    expect(again).not.toContain("Do it.");
+    await Bun.sleep(500);
+    expect(t.rpc("session/prompt")).toHaveLength(before + 1);
   });
 
   test("a refusal is \"couldn't answer\" with its own note only, never a second one, and no Try again: a press sends nothing", async () => {

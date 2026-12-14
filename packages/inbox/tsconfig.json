@@ -25,6 +25,8 @@
       "@plannotator/shared/inbox/canvas/*": ["../shared/inbox/canvas/*"],
       // The thread pane's model (pure), built from what the window holds for a thread.
       "@plannotator/shared/inbox/thread-pane": ["../shared/inbox/thread-pane.ts"],
+      // A local space's fold (the contract's `apply` and kinds), for the Spaces page's chunk (spaces/).
+      "@plannotator/shared/inbox/spaces/fold": ["../shared/inbox/spaces/fold.ts"],
       // The guide reader's shape; the reader itself is checked by tsconfig.guide.json.
       "#guide-reader": ["./guide/reader-module.d.ts"],
       "#surface-guide-reader": ["./guide/surface-reader-module.d.ts"],
@@ -36,7 +38,8 @@
       "#canvas-board": ["./canvas/CanvasBoard.tsx"]
     }
   },
-  "include": ["**/*.ts", "**/*.tsx"],
+  // globals.d.ts declares the CSS and image imports, as in apps/inbox/tsconfig.json.
+  "include": ["**/*.ts", "**/*.tsx", "../ui/globals.d.ts"],
   // guideFeedback.test.ts compares the window's export with review-editor's, which does not compile under these settings.
   // One path per line, so two changes that each add one do not touch the same line.
   "exclude": [

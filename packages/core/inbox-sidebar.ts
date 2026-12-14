@@ -52,7 +52,6 @@ export const INBOX_SIDEBAR_ITEMS = [
   // inbox"); it was last in the top stack before. A saved layout keeps its own order (`MOVED_IN_DEFAULT`).
   { id: 'drafts', label: 'Drafts', place: 'stack', stack: 'top', hideable: true },
   { id: 'grid', label: 'Grid', place: 'stack', stack: 'top', hideable: true },
-  { id: 'plans', label: 'Spaces', place: 'stack', stack: 'top', hideable: true },
   { id: 'board', label: 'Board', place: 'stack', stack: 'top', hideable: true },
   { id: 'scheduled', label: 'Routines', place: 'stack', stack: 'top', hideable: true },
   { id: 'artifacts', label: 'Artifacts', place: 'stack', stack: 'top', hideable: true },
@@ -63,7 +62,7 @@ export const INBOX_SIDEBAR_ITEMS = [
   { id: 'tags', label: 'Tags', place: 'middle', hideable: true },
   { id: 'projects', label: 'Projects', place: 'middle', hideable: true },
   { id: 'copy-prompt', label: 'Connect agent', place: 'stack', stack: 'bottom', hideable: true },
-  { id: 'usage', label: 'Usage', place: 'stack', stack: 'bottom', hideable: true },
+  { id: 'usage', label: 'Accounts', place: 'stack', stack: 'bottom', hideable: true },
   { id: 'settings', label: 'Settings', place: 'stack', stack: 'bottom', hideable: false },
   // The "?" menu (the owner's pick, 2026-11-30, option A): What's new, Keyboard shortcuts, the tour, Docs, Feedback and
   // Common questions in one menu where the keyboard button was. It took the place of two items, Feedback (a row of
@@ -168,7 +167,7 @@ export function inboxSidebarReadStored(value: unknown): InboxSidebarLayout | nul
  * repeated one counts once, a locked item is never hidden, and an item the layout does not name (one this build
  * added) takes its default place: after the item before it by default, if that is in the same stack. An item whose
  * default place moved (`MOVED_IN_DEFAULT`) counts as that item before or after only where it sits in its new default
- * place: a layout saved earlier holds Drafts last, so Grid or Spaces missing from it still lands under Inbox, as before,
+ * place: a layout saved earlier holds Drafts last, so Grid missing from it still lands under Inbox, as before,
  * and one saved with Drafts under Inbox gets them under Drafts. Null when nothing was saved (not an object).
  */
 export function inboxSidebarRead(value: unknown): InboxSidebarLayout | null {
@@ -211,8 +210,8 @@ const MAX_NAMES = 64;
 
 /**
  * A layout sent to be saved, read strictly: `{ top, bottom, hidden }`, each a list of item names this build knows
- * (Feedback and Keyboard shortcuts too, from a page an older build drew: read as `inboxSidebarRead` reads a saved
- * layout). Null for anything else (the server answers `422`). Then read as `inboxSidebarRead` reads it.
+ * (Feedback, Keyboard shortcuts and `plans` too, from a page an older build drew: read as `inboxSidebarRead` reads a
+ * saved layout, which drops `plans`). Null for anything else (the server answers `422`). Then read as `inboxSidebarRead` reads it.
  */
 export function inboxSidebarCheck(value: unknown): InboxSidebarLayout | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -220,7 +219,7 @@ export function inboxSidebarCheck(value: unknown): InboxSidebarLayout | null {
   if (Object.keys(raw).some((key) => key !== 'top' && key !== 'bottom' && key !== 'hidden')) return null;
   for (const key of ['top', 'bottom', 'hidden'] as const) {
     const list = raw[key];
-    if (!Array.isArray(list) || list.length > MAX_NAMES || !list.every((name) => isInboxSidebarItem(name) || (typeof name === 'string' && foldedIntoHelp(name)))) return null;
+    if (!Array.isArray(list) || list.length > MAX_NAMES || !list.every((name) => isInboxSidebarItem(name) || (typeof name === 'string' && (foldedIntoHelp(name) || name === 'plans')))) return null;
   }
   return inboxSidebarRead(raw);
 }

@@ -5,11 +5,11 @@
  * Every text is cleaned the same way: control characters and bidirectional overrides are taken out (a tab reads as a
  * space; CRLF as one line break), and outer space is trimmed. A one-line field folds line breaks into spaces. What the
  * person writes (instructions, settings) is refused past its cap, so none of their words is lost unseen; what the
- * coordinator writes (status lines, summary, flags, activity) is cut at its cap.
+ * coordinator writes (status lines, summary, activity) is cut at its cap.
  */
 import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
-export { COORDINATOR_START_AGENTS, COORDINATOR_WHEN_OFFERED, coordinatorStartAgents, isCoordinatorStartAgent } from "./coordinator-agents";
+export { COORDINATOR_START_AGENTS, COORDINATOR_WHEN_OFFERED, coordinatorStartAgents, coordinatorStartsWithNow, isCoordinatorStartAgent } from "./coordinator-agents";
 
 export const COORDINATOR_CAPS = {
   /** Characters in a held thread's status line. */
@@ -19,39 +19,25 @@ export const COORDINATOR_CAPS = {
   summary_lines: 8,
   /** Characters in the person's instructions. */
   instructions: 4000,
-  /**
-   * A flag: its reason, its quoted question; flags per thread waiting on the person (an 11th is refused), and flags
-   * kept per thread in all (past it the oldest the person already answered fall off; a waiting one never does).
-   */
+  /** The reason the coordinator gives with its own answer. */
   why: 280,
-  question: 400,
-  flagged: 10,
-  flagged_total: 40,
   /** Activity lines kept (the oldest fall off), and characters in one. */
   activity: 100,
   activity_text: 200,
-  /** `max_open`'s range. */
-  max_open_min: 1,
-  max_open_max: 12,
   /** `looks_after`: project ids, and characters in one. */
   looks_after: 50,
   project: 200,
   /** Characters in `starts_with`. */
   agent: 40,
-  /**
-   * Threads it let go of (released or done) kept per coordinator: past it the ones let go longest ago fall off (adopt
-   * and release over and over never grows the file), except a start of the last 24 hours, which the day's cap counts.
-   */
-  released: 100,
 } as const;
 
 export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.freeze({
   starts_with: null,
-  max_open: 4,
   looks_after: "all",
+  opens: [],
 }) as InboxCoordinatorSettings;
 
-export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note", "stopped", "restarted"];
+export const COORDINATOR_ACTIVITY_KINDS: readonly InboxCoordinatorActivityKind[] = ["started", "adopted", "released", "done", "status", "flagged", "told", "woke", "summary", "note", "stopped", "restarted", "switched", "passed_up", "answered", "planned"];
 
 const AGENT_RE = /^[a-z0-9][a-z0-9._-]*$/;
 // C0 and C1 controls but tab and line feed, line/paragraph separators, and the bidirectional embeddings, overrides and isolates.
@@ -150,6 +136,12 @@ export interface CoordinatorFieldRefusal {
 }
 
 /**
+ * Settings an earlier build kept and this one has not: dropped when read, never kept as a newer build's field, and
+ * ignored in a change (a window of that build still sends `max_open`).
+ */
+const RETIRED_SETTINGS: ReadonlySet<string> = new Set(["before_start", "max_open"]);
+
+/**
  * The person's change to the settings, checked strictly: a refusal names the first field that is wrong. Fields not
  * named are left as they are; an empty object changes nothing.
  */
@@ -158,7 +150,7 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
   const raw = input as Record<string, unknown>;
   const patch: Partial<InboxCoordinatorSettings> = {};
   for (const key of Object.keys(raw)) {
-    if (!(key in COORDINATOR_DEFAULT_SETTINGS)) return { field: key, message: `settings: no field ${JSON.stringify(cut(key, 40))}.` };
+    if (!(key in COORDINATOR_DEFAULT_SETTINGS) && !RETIRED_SETTINGS.has(key)) return { field: key, message: `settings: no field ${JSON.stringify(cut(key, 40))}.` };
   }
   if ("starts_with" in raw) {
     const agent = raw.starts_with;
@@ -166,34 +158,38 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
     else if (typeof agent === "string" && agent.length <= COORDINATOR_CAPS.agent && AGENT_RE.test(agent)) patch.starts_with = agent;
     else return { field: "starts_with", message: "starts_with: an agent's id, or null." };
   }
-  if ("max_open" in raw) {
-    const n = raw.max_open;
-    if (typeof n !== "number" || !Number.isInteger(n) || n < COORDINATOR_CAPS.max_open_min || n > COORDINATOR_CAPS.max_open_max) {
-      return { field: "max_open", message: `max_open: a whole number from ${COORDINATOR_CAPS.max_open_min} to ${COORDINATOR_CAPS.max_open_max}.` };
-    }
-    patch.max_open = n;
-  }
   if ("looks_after" in raw) {
     const scope = raw.looks_after;
-    if (scope === "all") patch.looks_after = "all";
-    else if (Array.isArray(scope) && scope.length > 0 && scope.length <= COORDINATOR_CAPS.looks_after) {
-      const ids: string[] = [];
-      for (const id of scope) {
-        const clean = typeof id === "string" ? cleanLine(id, COORDINATOR_CAPS.project + 1) : null;
-        if (!clean || textLength(clean) > COORDINATOR_CAPS.project) return { field: "looks_after", message: `looks_after: "all", or up to ${COORDINATOR_CAPS.looks_after} project ids.` };
-        if (!ids.includes(clean)) ids.push(clean);
-      }
-      patch.looks_after = ids;
-    } else return { field: "looks_after", message: `looks_after: "all", or up to ${COORDINATOR_CAPS.looks_after} project ids.` };
+    const ids = scope === "all" ? scope : projectIdsOf(scope);
+    if (!ids || ids.length === 0) return { field: "looks_after", message: `looks_after: "all", or up to ${COORDINATOR_CAPS.looks_after} project ids.` };
+    patch.looks_after = ids;
+  }
+  if ("opens" in raw) {
+    const ids = projectIdsOf(raw.opens);
+    if (!ids) return { field: "opens", message: `opens: up to ${COORDINATOR_CAPS.looks_after} project ids.` };
+    patch.opens = ids;
   }
   return patch;
 }
 
+/** Project ids, cleaned, each once; null when one is not an id or there are too many. */
+function projectIdsOf(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > COORDINATOR_CAPS.looks_after) return null;
+  const ids: string[] = [];
+  for (const id of value) {
+    const clean = typeof id === "string" ? cleanLine(id, COORDINATOR_CAPS.project + 1) : null;
+    if (!clean || textLength(clean) > COORDINATOR_CAPS.project) return null;
+    if (!ids.includes(clean)) ids.push(clean);
+  }
+  return ids;
+}
+
+/** The projects whose files a coordinator opens: the ones ticked, whether or not it looks after every project. */
+export const coordinatorOpens = (settings: Pick<InboxCoordinatorSettings, "looks_after" | "opens">): readonly string[] =>
+  settings.looks_after === "all" ? settings.opens : settings.looks_after;
+
 export const isFieldRefusal = (value: unknown): value is CoordinatorFieldRefusal =>
   !!value && typeof value === "object" && typeof (value as CoordinatorFieldRefusal).field === "string" && typeof (value as CoordinatorFieldRefusal).message === "string";
-
-/** Settings an earlier build kept and this one has not: dropped when read, never kept as a newer build's field. */
-const RETIRED_SETTINGS: ReadonlySet<string> = new Set(["before_start"]);
 
 /**
  * Settings read from the file, leniently: each field that is wrong reads as its default; a field this build does not

@@ -6,6 +6,7 @@
  * coordinator here at once.
  */
 import { useSyncExternalStore } from 'react';
+import type { InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorsWire } from '../../shared/inbox/coordinator-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
@@ -28,6 +29,28 @@ export interface CoordinatorsState {
 
 const OFF: CoordinatorsState = { on: false, live: [] };
 let state: CoordinatorsState = OFF;
+const none: ReadonlySet<string> = new Set();
+let owned = none;
+
+/** A live chat has its own sidebar entry. Its workers stay in Threads until released, including Done. */
+export function coordinatorListIds(live: readonly InboxCoordinator[]): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const chat of live) {
+    ids.add(chat.thread_id);
+    for (const entry of chat.managed) if (!entry.released_at) ids.add(entry.thread_id);
+  }
+  return ids;
+}
+
+export function useCoordinatorListIds() {
+  return useSyncExternalStore(subscribe, () => owned, () => none);
+}
+
+export function withoutCoordinators(sections: readonly InboxListSection[], ids: ReadonlySet<string>) {
+  return !ids.size ? sections : sections.map((section) => ({
+    ...section, threads: section.threads.filter((row) => !ids.has(row.thread_id)),
+  }));
+}
 let all: InboxCoordinator[] = [];
 const listeners = new Set<() => void>();
 let started = false;
@@ -37,6 +60,8 @@ let again = false;
 function publish(on: boolean, list: InboxCoordinator[]) {
   all = list;
   state = on ? { on: true, live: list.filter((c) => !c.ended_at) } : OFF;
+  const next = coordinatorListIds(state.live);
+  if (owned.size !== next.size || [...next].some((id) => !owned.has(id))) owned = next;
   for (const listener of listeners) listener();
 }
 
@@ -103,6 +128,11 @@ export function useCoordinators(): CoordinatorsState {
 export const coordinatorOfChat = (list: CoordinatorsState, threadId: string | null | undefined): InboxCoordinator | null =>
   (threadId && list.live.find((c) => c.thread_id === threadId)) || null;
 
+/** Subscribe the window to a change of layout only, never to every status update. */
+export function useIsCoordinatorChat(threadId?: string | null): boolean {
+  return useSyncExternalStore(subscribe, () => !!coordinatorOfChat(state, threadId), () => false);
+}
+
 async function write(path: string, body: Record<string, unknown>): Promise<InboxCoordinator> {
   const answer = await post<{ coordinator: InboxCoordinator }>(inboxUrl(path), body);
   const next = all.some((c) => c.id === answer.coordinator.id) ? all.map((c) => (c.id === answer.coordinator.id ? answer.coordinator : c)) : [...all, answer.coordinator];
@@ -110,16 +140,21 @@ async function write(path: string, body: Record<string, unknown>): Promise<Inbox
   return answer.coordinator;
 }
 
+/** Who a coordinator goes to: an agent running now, or a new one; `cancel`: the start under way. */
+export type CoordinatorSwitchTo = { session: string } | { launch: { agent: string; model?: string; effort?: string; primary_agent?: string } } | { cancel: true };
+
 /** The person's writes. Each throws the route's `InboxApiError` on a refusal. */
 export const coordinatorWrites = {
-  make: (threadId: string) => write('/coordinators', { thread_id: threadId }),
+  make: (threadId: string, scope?: 'all' | 'ticked') => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),
   instructions: (id: string, text: string | null) => write(`/coordinators/${id}/instructions`, { instructions: text }),
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
-  decide: (id: string, threadId: string, questionId: string, decision: 'dismissed' | 'kept') => write(`/coordinators/${id}/flags`, { thread_id: threadId, question_id: questionId, decision }),
+  addFolder: (id: string, folder: string, create: boolean) => write(`/coordinators/${id}/settings`, { settings: {}, add_folder: folder, ...(create ? { create: true } : {}) }),
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
   /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
   restart: (id: string) => write(`/coordinators/${id}/restart`, {}),
+  /** Another agent runs it from here on (a running one at once; a new one once it took the chat, `switching` until then). */
+  switchAgent: (id: string, to: CoordinatorSwitchTo) => write(`/coordinators/${id}/switch`, { ...to }),
 };
 
 /**
