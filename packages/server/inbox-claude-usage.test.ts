@@ -131,6 +131,32 @@ describe("createClaudeUsage", () => {
     for (const file of readdirSync(t.bin).filter((name) => name.startsWith("stdin-"))) expect(readFileSync(join(t.bin, file), "utf8")).toBe(CLAUDE_USAGE_INPUT);
   });
 
+  test("an added account named main is read from its own folder, not served Main's reading", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(11, 11));
+    t.account("main", "Main too", signedIn(77, 77));
+    const read = await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read();
+    expect(read.state === "accounts" && read.accounts.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([
+      ["Main", 11],
+      ["Main too", 77],
+    ]);
+    expect(t.calls()).toHaveLength(2);
+  });
+
+  test("an added account runs without the login variables that would outrank its folder; Main keeps them", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(1, 1));
+    t.account("work", "Work", signedIn(2, 2));
+    // The fake logs which of the variables it was given, per folder.
+    const script = readFileSync(join(t.bin, "claude"), "utf8").replace("/bin/cat \"$HERE/answer\"", 'printf "%s:%s%s%s\\n" "${CLAUDE_CONFIG_DIR:-main}" "${CLAUDE_CODE_OAUTH_TOKEN:+oauth}" "${ANTHROPIC_API_KEY:+key}" "${ANTHROPIC_AUTH_TOKEN:+auth}" >> "$BIN/vars.log"\n/bin/cat "$HERE/answer"');
+    writeFileSync(join(t.bin, "claude"), script);
+    const env = { ...t.environment.env, CLAUDE_CODE_OAUTH_TOKEN: "stand-in", ANTHROPIC_API_KEY: "stand-in", ANTHROPIC_AUTH_TOKEN: "stand-in" };
+    const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: t.home, env });
+    await createClaudeUsage({ environment, dataDir: t.dataDir }).read();
+    const vars = readFileSync(join(t.bin, "vars.log"), "utf8").trim().split("\n").sort();
+    expect(vars).toEqual([`${claudeAccountDir(t.dataDir, "work")}:`, "main:oauthkeyauth"].sort());
+  });
+
   test("one run per account at a time, and its answer serves the next read; Refresh reads again once that time has passed", async () => {
     const t = setup();
     writeFileSync(join(t.bin, "answer"), signedIn(10, 10));

@@ -67,6 +67,18 @@ export function readClaudeAccountFolders(dataDir: string): ClaudeAccountFolder[]
   });
 }
 
+/** Set in the environment, these outrank a folder's own login, so an added account would read Main's. */
+export const LOGIN_VARIABLES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
+
+function withoutLoginVariables(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+  const out = { ...env };
+  for (const name of LOGIN_VARIABLES) delete out[name];
+  return out;
+}
+
+/** Main's key among the readings: not an id `FOLDER_ID` takes, so no added account can share its run. */
+const MAIN_KEY = "";
+
 export const claudeAccountDir = (dataDir: string, id: string) => join(dataDir, "accounts", "claude", id);
 
 function usageWindow(value: unknown): InboxUsageWindow | null {
@@ -135,8 +147,9 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
   const reads = new Map<string, { running: Promise<Reading> | null; startedAt: number; last: { at: number; reading: Reading } | null }>();
 
   const runOnce = async (claude: string, configDir: string | null): Promise<Reading> => {
-    // Main: exactly the environment plain `claude` gets. An added account: its own folder, nothing else changed.
-    const env = configDir ? { ...environment.env, CLAUDE_CONFIG_DIR: configDir } : environment.env;
+    // Main: exactly the environment plain `claude` gets. An added account: its own folder, and none of the variables
+    // that would outrank the folder's own login.
+    const env = configDir ? { ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: configDir } : environment.env;
     const run = await runUntilExit([claude, ...CLAUDE_USAGE_ARGS], env, hardLimitMs, {
       cwd: environment.homeDir,
       platform: environment.platform,
@@ -188,7 +201,7 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
       const claude = environment.which("claude");
       if (!claude) return { state: "not_installed" };
       const folders = readClaudeAccountFolders(dataDir);
-      const rows = [{ key: "main", name: "Main", configDir: null as string | null }, ...folders.map((folder) => ({ key: folder.id, name: folder.name, configDir: claudeAccountDir(dataDir, folder.id) }))];
+      const rows = [{ key: MAIN_KEY, name: "Main", configDir: null as string | null }, ...folders.map((folder) => ({ key: folder.id, name: folder.name, configDir: claudeAccountDir(dataDir, folder.id) }))];
       const accounts = await Promise.all(
         rows.map(async (row, index): Promise<InboxAccount> => {
           const one = readOne(claude, row.key, row.configDir, fresh);
