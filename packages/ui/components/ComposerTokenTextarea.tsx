@@ -33,7 +33,8 @@ const KEEP_TEXT_CHILD_EMPTY = '';
  * With `dir="auto"`, on the textarea and on its mirror alike: each line takes its own direction from its first
  * letter (a Hebrew or Arabic line from the right, an English line from the left), and both boxes lay the words out
  * the same way, so a token's highlight stays on its word. English text lays out as before. A class, not a style
- * attribute: the mirror carries no `style` unless it has to (the gutter sync below writes there).
+ * attribute: the mirror's `style` is left to its visibility (hidden while the textarea draws the words) and the
+ * gutter sync below.
  */
 const LINE_DIRECTION = '[unicode-bidi:plaintext]';
 
