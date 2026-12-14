@@ -40,6 +40,7 @@ import {
 } from "../../tests/helpers/inbox-world";
 import { expectMeasuredCost } from "../../tests/helpers/inbox-tool-cost";
 import { openCode2PlanReminder } from "./plan-reminder";
+import { OPENCODE_LAUNCH_WATCH_ENV } from "@plannotator/shared/inbox/opencode-launch";
 import { lastMessage, messageText, startScriptedModel, type ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "../../tests/helpers/scripted-model";
 
 const opencodeBin = process.env.OPENCODE2_BIN;
@@ -536,6 +537,70 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
     await idle(host, session);
     w.proof(`form ${form.id}: the Inbox showed session ${session} waiting on a question until it was answered`);
   }, 300_000);
+
+  test("the Inbox's shared server: sessions in two folders on one OpenCode, each listed, each reply delivered once; one taken off the list is let go", async () => {
+    const w = createInboxWorld("plannotator-inbox-oc2-", "05-shared-server", "opencode2");
+    worlds.push(w);
+    knob(w, true);
+    startInbox(w);
+    const watchFile = path.join(w.dataDir, "inbox", "opencode-sessions.json");
+    const seenFile = `${watchFile}.seen`;
+    mkdirSync(path.dirname(watchFile), { recursive: true });
+    writeFileSync(watchFile, JSON.stringify({ sessions: [] }));
+    const other = path.join(w.root, "second-project");
+    mkdirSync(other, { recursive: true });
+    const m = model((request) => {
+      const last = lastMessage(request);
+      const wake = /^Plannotator Inbox: .* \((msg_[^)]+)\)$/.exec(last.text.split("\n", 1)[0] ?? "");
+      return last.role === "user" && wake ? { text: "Noted." } : null;
+    });
+    const host = await openOpenCode(w, m, { env: { PLANNOTATOR_INBOX_LAUNCHED: "1", [OPENCODE_LAUNCH_WATCH_ENV]: watchFile } });
+    // A session in each folder, as the Inbox makes them on its one server.
+    const inFolder = async <T,>(folder: string, method: string, route: string, body?: unknown): Promise<T> => {
+      const response = await fetch(`${host.url}${route}`, { method, headers: { ...AUTH, "x-opencode-directory": encodeURIComponent(folder), "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const text = await response.text();
+      if (!response.ok) throw new Error(`${method} ${route} answered ${response.status}: ${text}`);
+      return (text ? JSON.parse(text) : null) as T;
+    };
+    const sessions: string[] = [];
+    for (const folder of [w.project, other]) {
+      const session = (await inFolder<{ data: { id: string } }>(folder, "POST", "/api/session", { location: { directory: folder } })).data.id;
+      sessions.push(session);
+      writeFileSync(watchFile, JSON.stringify({ sessions }));
+      await waitFor("the plugin to say it watches the session", () => existsSync(seenFile) && (JSON.parse(readFileSync(seenFile, "utf8")).sessions as string[]).includes(session), 30_000);
+      await inFolder(folder, "POST", `/api/session/${session}/prompt`, { text: "Ask the person what to do on a 409." });
+      await waitFor("the send_message result", () => m.requests.filter((request) => lastMessage(request).role === "tool").length === sessions.length, 60_000);
+      await inFolder(folder, "POST", `/api/experimental/session/${session}/wait`, {});
+    }
+    const sent = m.requests.map((request) => lastMessage(request)).filter((last) => last.role === "tool" && last.text.includes('"message_id"')).map((last) => JSON.parse(last.text.slice(last.text.indexOf("{"))) as { message_id: string; thread_id: string });
+    expect(sent).toHaveLength(2);
+    // Each thread is its session's own, in its own folder.
+    expect((await thread(w, sent[0]!.thread_id)).project.root).toBe(w.project);
+    expect((await thread(w, sent[1]!.thread_id)).project.root).toBe(other);
+
+    // A reply to each: one wake turn in each session, never two.
+    const replies = [await personSends(w, sent[0]!.message_id, "Retry with the same key."), await personSends(w, sent[1]!.message_id, "Log the body.")];
+    await waitFor("both wakes at the model", () => wakeRequests(m).length >= 2, 60_000);
+    await Bun.sleep(4_000);
+    expect(wakeRequests(m).map((text) => /\((msg_[^)]+)\)$/.exec(text.split("\n", 1)[0]!)?.[1]).sort()).toEqual([...replies].sort());
+    for (const session of sessions) expect(wakeRows(host, session)).toHaveLength(1);
+    w.proof(`one server, sessions ${sessions.join(" and ")} in two folders: each reply woke its own session once`);
+
+    // Taken off the list: the plugin says it let go, and a reply to it waits for the Inbox.
+    writeFileSync(watchFile, JSON.stringify({ sessions: [sessions[1]] }));
+    await waitFor("the plugin to say it let go", () => !(JSON.parse(readFileSync(seenFile, "utf8")).sessions as string[]).includes(sessions[0]!), 10_000);
+    await personSends(w, sent[0]!.message_id, "One more thing.");
+    await Bun.sleep(5_000);
+    expect(wakeRows(host, sessions[0]!)).toHaveLength(1);
+    w.proof(`${sessions[0]} taken off the list: no wake after 5 s`);
+
+    // Listed again (the Inbox continues it here): the waiting reply goes in, once.
+    writeFileSync(watchFile, JSON.stringify({ sessions }));
+    await waitFor("the waiting reply to go in", () => wakeRows(host, sessions[0]!).length === 2, 60_000);
+    await Bun.sleep(3_000);
+    expect(wakeRows(host, sessions[0]!)).toHaveLength(2);
+    w.proof(`${sessions[0]} listed again: the waiting reply went in once`);
+  }, 900_000);
 
   test("two OpenCode 2 servers on one session: the reply goes to the one the person works in, once", async () => {
     const w = createInboxWorld("plannotator-inbox-oc2-", "03-two-servers-follow-the-person", "opencode2");

@@ -121,7 +121,7 @@ headed `— Feedback · 2 comments.` under `Files: notes.md, mock.html`, and
 
 ### OpenCode 2: sessions the Inbox starts
 
-In a server the Inbox started (`PLANNOTATOR_INBOX_LAUNCHED=1`), the plugin's wake watches each root session as it is created (`session.created`), not only once it ran, so the Inbox's first message reaches a session that has had no turn; with `PLANNOTATOR_INBOX_LAUNCHED_SESSION` it watches that session from the start (a restart). The rest is "OpenCode" in `inbox-launch.md`. Test: `inbox-v2-wake.test.ts` "OpenCode 2 started by the Inbox".
+In a server the Inbox started (`PLANNOTATOR_INBOX_LAUNCHED=1`), the plugin's wake watches each root session as it is created (`session.created`), not only once it ran, so the Inbox's first message reaches a session that has had no turn; with `PLANNOTATOR_INBOX_LAUNCHED_SESSION` it watches that session from the start (a restart). On the Inbox's shared server (`PLANNOTATOR_INBOX_LAUNCHED_WATCH`) it follows the Inbox's watch list (`follow` in `apps/opencode-plugin/inbox.ts`): each listed session watched, one taken off disposed, and what it watches written back to `<list>.seen`. The rest is "OpenCode" in `inbox-launch.md`. Test: `inbox-v2-wake.test.ts` "OpenCode 2 started by the Inbox".
 
 ### OpenCode 2: a prompt waiting in the terminal (Inbox)
 

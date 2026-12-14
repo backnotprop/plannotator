@@ -737,7 +737,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const nothing = (text: string): ResumeResult => ({ exitCode: 0, text, failure: null });
 
   /** OpenCode's session for a launch, on a server made for it: `start` keeps that server, `rexCommand` ends it. */
-  const makeSession = async (launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv }): Promise<{ ok: true; session: string; server: OpenCodeServer } | ({ ok: false } & LaunchStartFailure)> => {
+  /** `unwatched`: made for another process to run (Rex's tab): never on the shared server's watch list. */
+  const makeSession = async (launch: InboxLaunchRecord, input: { name: string; login: LaunchEnv; unwatched?: boolean }): Promise<{ ok: true; session: string; server: OpenCodeServer } | ({ ok: false } & LaunchStartFailure)> => {
     const sharing = sharesNow();
     const result = sharing ? await sharedServer(input.login) : await spawnServer(launch, null, input.login, () => false);
     if (!result.ok) {
@@ -786,7 +787,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     const session = created?.data?.id;
     if (!openCodeSessionIdOk(session)) return failed(said ? `OpenCode did not make a session: ${said}` : "OpenCode did not make a session");
     s.session = session;
-    if (s.shared) {
+    if (s.shared && !input.unwatched) {
       s.shared.hosts!.set(session, s);
       procs.set(session, s);
       writeWatchList();
@@ -1034,7 +1035,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       holdLogin(input.login);
       let session = input.resume ? (launch.session_ref ?? "") : "";
       if (!session) {
-        const made = await makeSession(launch, input);
+        const made = await makeSession(launch, { ...input, unwatched: true });
         if (!made.ok) return made;
         await end(made.server, "close");
         session = made.session;
