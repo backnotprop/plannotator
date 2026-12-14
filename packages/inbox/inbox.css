@@ -6990,8 +6990,9 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 @keyframes ib-st-rise { from { opacity: 0; transform: translateY(6px); } }
 /* The session working on this very step (`data-steps-live`): the step's name rests in the muted ink and a bright band
    sweeps across it, 1.6 s, then rests 0.8 s. The band is the name's own paint (background-clip: text), only its
-   position moves; the muted ink stays readable (at least 4.5:1). None with reduced motion; a hidden tab paints nothing. */
-@media (prefers-reduced-motion: no-preference) {
+   position moves; the muted ink stays readable (at least 4.5:1). None with reduced motion; a hidden tab paints nothing.
+   None in forced colors either: there the paint is dropped and a transparent fill would leave no text. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .ib-st-name[data-steps-live] {
     /* 40% to 60% of a 250% wide paint: the band starts and ends wholly off the name, so nothing is lit at rest. */
     background: linear-gradient(90deg, var(--muted-foreground) 40%, var(--foreground) 50%, var(--muted-foreground) 60%) 100% 0 / 250% 100% no-repeat;

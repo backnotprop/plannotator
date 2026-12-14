@@ -6,8 +6,9 @@
  * Base UI's Popover carries the keys (Escape closes, focus back to the line) and `aria-expanded`. No keyboard shortcut.
  *
  * It shows the list that waits on the person, else the newest (one list per agent session; the panel shows them
- * all). It moves only when the step changes (the words rise once) and when the session starts or stops (the dot
- * fills or empties); nothing loops, so an idle session's line is still. A polite live region says the new step.
+ * all). It moves when the step changes (the words rise once), when the session starts or stops (the dot fills or
+ * empties), and while the session works on the step (a band sweeps its name); an idle session's line is still.
+ * A polite live region says the new step.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
