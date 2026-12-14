@@ -299,6 +299,7 @@ packages/inbox/openInTerminal.test.tsx
 packages/inbox/runTrustHowto.test.tsx
 packages/inbox/runLineClone.test.tsx
 packages/inbox/runLineOrca.test.tsx
+packages/inbox/runLineSilence.test.tsx
 packages/inbox/sessionLabelPicker.test.tsx
 packages/inbox/toPickerAntigravity.test.tsx
 packages/inbox/sessionLabels.test.tsx

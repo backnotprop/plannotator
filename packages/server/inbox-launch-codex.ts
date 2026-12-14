@@ -56,6 +56,9 @@ export const CODEX_HELD_ELSEWHERE = "This Codex thread is open in another Codex.
 /** The stopped line's words (`stoppedNote`) when this Inbox never ran the thread's app-server (it was restarted). */
 export const CODEX_STOPPED_NOTE = "The Inbox restarted, which ended it. Your reply continues it.";
 
+/** Items that are the agent's words, reasoning or the person's echo: an open one is not a call that may run long. */
+const CODEX_TALK_ITEMS: ReadonlySet<unknown> = new Set(["userMessage", "agentMessage", "reasoning"]);
+
 /** How long a new app-server may take to answer `initialize`, and each start step after it. */
 const READY_MS = 30_000;
 /** One request's answer (a turn's own work comes as notifications). */
@@ -513,6 +516,10 @@ interface CodexProcess {
   ready: boolean;
   /** The turn running now, and since when (ms). */
   turn: { id: string; since: number } | null;
+  /** When it last sent an `item/*` notification for its thread, or anything for a sub-agent's (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
+  /** This turn's items that started and have not completed, words and reasoning aside: `LaunchLive.callOpen`. */
+  openItems: Set<string>;
   waiters: Map<string, { resolve: (result: Rpc) => void; reject: (error: Error) => void }>;
   stderr: string;
   ended: Promise<number>;
@@ -661,8 +668,20 @@ export function createCodexLaunchHost(
       else cannotAsk(p, message.id, message.method, params);
       return;
     }
-    // Notifications of another thread (a subagent's) only count as life.
-    if (params.threadId !== undefined && params.threadId !== p.thread) return;
+    // Notifications of another thread (a subagent's) count as life and as its output, nothing more.
+    if (params.threadId !== undefined && params.threadId !== p.thread) {
+      p.outputAt = Date.now();
+      return;
+    }
+    // Its own items only: the person's words echoed as a turn starts are not its output.
+    if (message.method.startsWith("item/") && params.item?.type !== "userMessage") p.outputAt = Date.now();
+    // A command, tool call or sub-agent item runs from its start to its end; its words and reasoning are not calls.
+    const itemId = params.item?.id;
+    if (typeof itemId === "string" && !CODEX_TALK_ITEMS.has(params.item.type)) {
+      if (message.method === "item/started") p.openItems.add(itemId);
+      else if (message.method === "item/completed") p.openItems.delete(itemId);
+    }
+    if (message.method === "turn/started" || message.method === "turn/completed") p.openItems.clear();
     switch (message.method) {
       case "turn/started": {
         const id = params.turn?.id;
@@ -748,7 +767,7 @@ export function createCodexLaunchHost(
       return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text };
     }
     const key = thread ?? `pending-${launch.id}`;
-    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiters: new Map(), stderr: "", ended: null as never, turnError: null, ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } };
+    const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
@@ -1056,7 +1075,7 @@ export function createCodexLaunchHost(
       if (upgrading.has(session)) return { busy: true, busySince: null, polls: polls.get(session) ?? 0 };
       const p = running(session);
       if (!p || !p.ready) return null;
-      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0 };
+      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0, lastOutputAt: p.outputAt ?? null, callOpen: p.openItems.size > 0 };
     },
 
     /** The failure its last turn's `turn/completed` said (its note is already in the thread), on this Inbox's process. */

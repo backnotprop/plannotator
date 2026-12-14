@@ -45,7 +45,7 @@ import { existsSync } from "node:fs";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
 import type { InboxLaunchAgent, InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { closeChildInput, writeToChild, type ChildInput } from "./child-input";
-import { acpRememberCall } from "./inbox-launch-acp-call";
+import { acpRememberCall, acpTrackOpen } from "./inbox-launch-acp-call";
 import type { LaunchEnv } from "./inbox-launch-env";
 import { launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchHostDelivery, type LaunchTurnText, type LaunchHost, type LaunchHostContext, type LaunchHostPermissions, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
@@ -129,10 +129,14 @@ export interface AcpProcess extends AcpTarget {
   refusedSteer?: true;
   /** The last turn's error, refusal or limit (its note is in the thread): null once a turn starts or one ends well. */
   failed?: LaunchTurnError | null;
+  /** When the agent last sent a `session/update` for its session (ms): `LaunchLive.lastOutputAt`. */
+  outputAt?: number;
   /** Callers waiting for the turn to end, in order: each is told whether it holds the next turn. */
   waiting: ((ok: boolean) => void)[];
   waiters: Map<string, { resolve: (result: AcpRpc) => void; reject: (error: Error) => void }>;
   toolCalls: Map<string, AcpToolCall>;
+  /** This turn's tool calls that started and have not completed or failed: `LaunchLive.callOpen`. */
+  openCalls: Set<string>;
   stderr: string;
   ended: Promise<number>;
 }
@@ -325,6 +329,8 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     const turn: NonNullable<AcpProcess["turn"]> = into ?? { since: Date.now(), prompts: new Set(), latest: null };
     const before = turn.latest;
     p.turn = turn;
+    // A new turn starts with no call open; Send now goes into the running turn, whose calls stay open.
+    if (into === null) p.openCalls.clear();
     p.failed = null;
     threads?.onChange();
     // Unique across Inbox runs: a note's idempotency key never meets an earlier run's.
@@ -428,7 +434,9 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       return;
     }
     if (message.method !== "session/update" || params.sessionId !== p.ref) return;
+    p.outputAt = Date.now();
     const update = (params.update ?? {}) as AcpRpc;
+    acpTrackOpen(p.openCalls, update);
     if (acpRememberCall(p.toolCalls, update, TOOL_CALLS_KEPT)) return;
     spec.onUpdate?.(p, update);
   };
@@ -465,7 +473,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, cancelled: false, missing: false, text: acpCause(text), output: text };
     }
-    const p: AcpProcess = { launchId: launch.id, session, nonce: randomUUID(), ref: ref ?? "", cwd: launch.folder, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiting: [], waiters: new Map(), toolCalls: new Map(), stderr: "", ended: null as never };
+    const p: AcpProcess = { launchId: launch.id, session, nonce: randomUUID(), ref: ref ?? "", cwd: launch.folder, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, waiting: [], waiters: new Map(), toolCalls: new Map(), openCalls: new Set(), stderr: "", ended: null as never };
     p.ended = proc.exited.then((code) => {
       p.exited = true;
       p.exitCode = code;
@@ -641,7 +649,7 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
     live(session: string): LaunchLive | null {
       const p = bySession(session);
       if (!p || !p.ready) return null;
-      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0 };
+      return { busy: p.turn !== null, busySince: p.turn?.since ?? null, polls: polls.get(session) ?? 0, lastOutputAt: p.outputAt ?? null, callOpen: p.openCalls.size > 0 };
     },
 
     /** Whether Send now can put an item into the session's running turn. */

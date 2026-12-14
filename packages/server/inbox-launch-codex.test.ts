@@ -5,9 +5,10 @@
  * `codex app-server` in the project's folder with the person's env, starts a thread there and puts the root in as its
  * first turn (never through `codex queue`); a reply is a new turn; Stop interrupts the running turn and ends the
  * process, and the next reply resumes the thread; no login is a clear line; a failed turn is a note; an approval is
- * the permission card; the person's `config.toml` is never written. No Inbox server is started.
+ * the permission card; the person's `config.toml` is never written; a turn is silent only with nothing written, by it
+ * or its sub-agents, and no command open for 10 min. No Inbox server is started.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -245,6 +246,48 @@ describe("Codex through the launch engine, against the fake codex", () => {
     await until("it resumed the thread", () => t.fake.rpc("thread/resume").some((call) => call.pid === again.pid && call.params.threadId === thread));
     await until("the new reply went in on it", () => t.fake.rpc("turn/start").some((call) => call.pid === again.pid && JSON.stringify(call.params.input).includes("Please go on.")));
     expect(t.fake.rpc("thread/start")).toHaveLength(1);
+  }, 30_000);
+
+  test("liveness: its own items move last_output_at, the person's echoed words do not; a turn that says nothing keeps it old while its start moves", async () => {
+    const t = setup({ state: { turnMs: 1500 } });
+    const root = await t.send("First job.");
+    const run = await until("its output", async () => {
+      const line = await t.launch.runOf(root.id);
+      return line?.state === "working" && line.last_output_at ? line : null;
+    });
+    const said = run.last_output_at!;
+    expect(Date.parse(said)).toBeGreaterThanOrEqual(Date.parse(run.since!));
+    await until("the turn ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+
+    t.store.sendReply(root.id, { words: "A QUIET SLOW job.", idempotency_key: "reply-quiet" });
+    const quiet = await until("the quiet turn", async () => {
+      const line = await t.launch.runOf(root.id);
+      return line?.state === "working" && Date.parse(line.since!) > Date.parse(said) ? line : null;
+    });
+    await Bun.sleep(300);
+    expect(quiet.last_output_at).toBe(said);
+    expect((await t.launch.runOf(root.id))!.last_output_at).toBe(said);
+  }, 30_000);
+
+  test("silent: 12 quiet min with nothing open is; a sub-agent's activity ends it; an open command (a Plannotator review waiting on the person) never is", async () => {
+    const t = setup();
+    cleanup.push(() => setSystemTime());
+    const root = await t.send("A QUIET SUBAGENT SLOW job.");
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    expect((await t.launch.runOf(root.id))?.silent).toBe(true);
+    t.fake.set({ speak: true });
+    await until("the sub-agent's output", async () => (await t.launch.runOf(root.id))?.silent === undefined);
+    expect((await t.launch.runOf(root.id))?.state).toBe("working");
+    setSystemTime();
+
+    const open = setup();
+    const reviewing = await open.send("A QUIET OPENCALL SLOW job.");
+    await until("its open command", async () => (await open.launch.runOf(reviewing.id))?.last_output_at);
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    const run = await open.launch.runOf(reviewing.id);
+    expect(run?.state).toBe("working");
+    expect(run?.silent).toBeUndefined();
   }, 30_000);
 
   test("model and effort: Codex's own list with each model's levels; a pick goes on thread/start and again on thread/resume; a level the model lacks is refused", async () => {

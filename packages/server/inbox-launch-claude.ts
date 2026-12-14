@@ -363,17 +363,45 @@ export function claudeTurnErrorOf(tail: string): LaunchTurnError | null {
 }
 
 /**
- * The end of a transcript, CLAUDE_TRANSCRIPT_TAIL_BYTES at most, read only; null when there is no such file or it
- * can't be read. Kept per path while its size and time stay the same, so an idle session's file is read once.
+ * Whether the last turn in a transcript's end has a tool call open: an assistant `tool_use` with no `tool_result` for
+ * it after it (a command, a Task's sub-agent, a Plannotator review waiting on the person). `cut`: the end read is not
+ * the whole file, so a turn whose prompt is not in it may hold an older call: open, as it can't tell.
  */
-const transcriptTails = new Map<string, { size: number; mtime: number; result: LaunchTurnError | null }>();
-export function claudeTranscriptTurnError(path: string): LaunchTurnError | null {
+export function claudeCallOpenOf(tail: string, cut: boolean): boolean {
+  const answered = new Set<string>();
+  const lines = tail.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let entry: { type?: unknown; isMeta?: unknown; isSidechain?: unknown; message?: { content?: unknown } };
+    try {
+      entry = JSON.parse(lines[i]!);
+    } catch {
+      continue;
+    }
+    if (!entry || typeof entry !== "object" || entry.isSidechain === true || entry.isMeta === true) continue;
+    const content = entry.message && typeof entry.message === "object" ? entry.message.content : undefined;
+    const parts = (Array.isArray(content) ? content : []) as { type?: unknown; id?: unknown; tool_use_id?: unknown }[];
+    if (entry.type === "user") {
+      // A prompt began the turn: nothing before it is open. An entry with any tool result is results, never a prompt.
+      if (!parts.some((part) => part?.type === "tool_result")) return false;
+      for (const part of parts) if (typeof part.tool_use_id === "string") answered.add(part.tool_use_id);
+    } else if (entry.type === "assistant" && parts.some((part) => part?.type === "tool_use" && typeof part.id === "string" && !answered.has(part.id))) return true;
+  }
+  return cut;
+}
+
+/**
+ * The end of a transcript, CLAUDE_TRANSCRIPT_TAIL_BYTES at most, read only: its last turn's error, whether a call is
+ * open, and when the file was last written; null when there is no such file or it can't be read. Kept per path while
+ * its size and time stay the same, so an idle session's file is read once.
+ */
+const transcriptTails = new Map<string, { size: number; mtime: number; turnError: LaunchTurnError | null; callOpen: boolean }>();
+function claudeTranscriptTail(path: string): { mtime: number; turnError: LaunchTurnError | null; callOpen: boolean } | null {
   let fd: number | null = null;
   try {
     const stat = statSync(path);
     if (!stat.isFile()) return null;
     const kept = transcriptTails.get(path);
-    if (kept && kept.size === stat.size && kept.mtime === stat.mtimeMs) return kept.result;
+    if (kept && kept.size === stat.size && kept.mtime === stat.mtimeMs) return kept;
     const length = Math.min(stat.size, CLAUDE_TRANSCRIPT_TAIL_BYTES);
     const buffer = Buffer.alloc(length);
     fd = openSync(path, "r");
@@ -381,14 +409,23 @@ export function claudeTranscriptTurnError(path: string): LaunchTurnError | null 
     // A read that starts inside a line drops that line (it is not whole); a whole file starts at its first.
     let text = buffer.subarray(0, read).toString("utf8");
     if (stat.size > length) text = text.slice(text.indexOf("\n") + 1);
-    const result = claudeTurnErrorOf(text);
-    transcriptTails.set(path, { size: stat.size, mtime: stat.mtimeMs, result });
+    const result = { size: stat.size, mtime: stat.mtimeMs, turnError: claudeTurnErrorOf(text), callOpen: claudeCallOpenOf(text, stat.size > length) };
+    transcriptTails.set(path, result);
     return result;
   } catch {
     return null;
   } finally {
     if (fd !== null) closeSync(fd);
   }
+}
+
+/** The error the transcript's last turn ended in (`claudeTurnErrorOf` on its end); null for none or no file. */
+export const claudeTranscriptTurnError = (path: string): LaunchTurnError | null => claudeTranscriptTail(path)?.turnError ?? null;
+
+/** When the transcript was last written and whether its turn has a call open; null: no such file (the run line can't tell). */
+export function claudeTranscriptOutput(path: string): { at: number; callOpen: boolean } | null {
+  const tail = claudeTranscriptTail(path);
+  return tail ? { at: tail.mtime, callOpen: tail.callOpen } : null;
 }
 
 /** How long a launch folder's real path (or that it has none) is kept by `claudeFolderReals`. */
@@ -910,6 +947,21 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
 
     /** The mod's bridge poll. */
     live: (session: string) => ctx.bridge.runStateOf(session),
+
+    /**
+     * When its transcript was last written (Claude Code appends every message and tool call of a turn to it), and
+     * whether a call of its turn is open (a Task's sub-agent writes its own file, so its open Task call stands for it).
+     * Null: no transcript found, so it can't tell.
+     */
+    output(launch: InboxLaunchRecord, session: string) {
+      const configDir = claudeConfigDir(claudeFiles());
+      for (const folder of new Set([launch.folder, folderReal(launch.folder)])) {
+        const path = claudeTranscriptPath(configDir, folder, session);
+        const found = path ? claudeTranscriptOutput(path) : null;
+        if (found) return found;
+      }
+      return null;
+    },
 
     /**
      * The error the launched session's last turn ended in, from the end of its own transcript (read only; Claude

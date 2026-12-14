@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { inboxRunInRex, inboxRunInT3, type InboxRun } from '@plannotator/core/inbox-types';
 import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
-import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
+import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxRunSilenceWords, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
@@ -300,14 +300,18 @@ function AgentRunLine({
         </button>
       );
       break;
-    case 'working':
+    case 'working': {
+      // A turn known to have gone quiet says so (core inbox-run-line.ts has the words).
+      const silence = inboxRunSilenceWords(run, now);
       text = (
         <>
           {name} is working{minutes ? ` · ${minutes}` : ''}
+          {silence ? <span data-run-silent=""> · {silence}</span> : null}
         </>
       );
       actions = stopHere;
       break;
+    }
     case 'waiting_answer':
       // A permission prompt asked above, as a question card (screen 09): answering it is the action.
       text = (
