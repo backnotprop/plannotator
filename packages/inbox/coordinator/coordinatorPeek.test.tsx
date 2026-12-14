@@ -244,7 +244,7 @@ test.skipIf(!hasDom)('the steps read is aborted when the peek closes or the list
 test.skipIf(!hasDom)('a worker without steps, events or questions still opens in place and offers its thread', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const opened: string[] = [];
-  globalThis.fetch = (async () => Response.json({ on: true, steps: [] })) as typeof fetch;
+  globalThis.fetch = Object.assign(async () => Response.json({ on: true, steps: [] }), { preconnect: realFetch.preconnect });
   await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([QUIET])} onOpen={(t) => opened.push(t)} />);
   await act(async () => rowButton(QUIET.id)!.click());
   await settle();
