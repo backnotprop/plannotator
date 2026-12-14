@@ -41,6 +41,17 @@ type ChatFileState = { state: 'none' } | ({ state: 'open' | 'behind' } & ChatFil
 const OPENED_FRESH_MS = 2 * 60_000;
 const openedHandled = new Map<string, string>();
 
+/** The viewers focus themselves as they open; an agent's open hands focus back to wherever the person had it. */
+function keepFocus(): void {
+  const before = document.activeElement;
+  if (!(before instanceof HTMLElement) || before === document.body) return;
+  const back = (event: FocusEvent) => {
+    if (event.target instanceof Element && event.target.closest('.ib-view, .ib-co-tabs') && before.isConnected) before.focus({ preventScroll: true });
+  };
+  document.addEventListener('focusin', back);
+  setTimeout(() => document.removeEventListener('focusin', back), 1500);
+}
+
 export interface ChatFileTabs {
   tab: { name: string } | null;
   open: boolean;
@@ -119,7 +130,10 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     openedHandled.set(coordinator.id, opened.at);
     if (!(Date.now() - Date.parse(opened.at) <= OPENED_FRESH_MS)) return;
     if (phone) setPhoneOpened(opened);
-    else revealLatest.current(opened);
+    else {
+      keepFocus();
+      revealLatest.current(opened);
+    }
   }, [coordinator?.id, opened?.at, scope.active]); // eslint-disable-line react-hooks/exhaustive-deps
   if (owner !== coordinator?.id) {
     setOwner(coordinator?.id);

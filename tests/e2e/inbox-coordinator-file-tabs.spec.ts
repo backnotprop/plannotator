@@ -302,9 +302,13 @@ test('the coordinator opens a picture by its path: on a computer its tab opens a
     await expect(page.locator('[data-settings-split-view="off"]')).toHaveCount(1);
     await page.goto(`${url}#thread=${chat}`);
     await expect(dock(page)).toBeVisible({ timeout: 30_000 });
+    // The person is in the chat: the agent's open does not take their focus.
+    const here = chatPane(page).getByRole('button', { name: 'Recap' });
+    await here.focus();
     const answer = await coordinator({ verb: 'open', path: join(folder, 'design', 'hero.png') });
-    expect(answer.text).toBe('Opened hero.png in the tabs beside your chat.');
+    expect(answer.text).toMatch(/^Opened hero\.png in the tabs beside your chat\./);
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+    await expect(here).toBeFocused();
     await expect(fileTab(page, 'chat')).toHaveText('hero.png');
     await expect(viewer(page).locator('img').first()).toBeVisible();
     expect(route(page)).toContain('ref=');
