@@ -3,13 +3,12 @@
  * something coordinator-shaped draws (coordinatorLazy.tsx), never in the window's main bundle. Its stylesheet comes
  * with it, put in the page when the chunk arrives (as the canvas's does).
  *
- * - `CoordinatorNotice`: above a coordinator chat's messages (its presence with the summary; on a phone, the "Threads"
- *   toggle and its list) and its threads under the messages they came from.
- * - `CoordinatorHead`: in the pane's header once the presence has gone up with the chat (CoordinatorPresence.tsx).
- * - `CoordinatorSide`: beside the chat, its list; or, while open, its page in the chat's place.
+ * - `CoordinatorNotice`: restart notices, flags and related workers attached to chat messages.
+ * - `CoordinatorHead`: persistent identity, Recap and the narrow layout's Threads button.
+ * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat (a group of them for two or more).
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -19,19 +18,21 @@ import { formatCount } from '../format';
 import { useListModel } from '../data/queries/list';
 import { gridRows } from '../grid/gridInput';
 import { gridAskedByCoordinator } from '../grid/gridOn';
-import { CoordinatorList } from './CoordinatorList';
+import { CoordinatorTabs, type TabsProps } from './CoordinatorTabs';
+import { Modal } from '../components/Updates';
+import { SidebarTrigger } from '../shell/sidebar';
 import { CoordinatorUnder } from './CoordinatorChat';
-import { CoordinatorFace, CoordinatorHead, CoordinatorPresence, coordinatorName, useChatAgent } from './CoordinatorPresence';
+import { CoordinatorFace, CoordinatorTitle, CoordinatorPresence as RecapBody, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { chatAgentHost } from './CoordinatorStillFace';
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
 import { NEW_COORDINATOR, openNewCoordinator } from './coordinatorCompose';
-import { coordinatorFaceOf } from './CoordinatorPeek';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
+import { RecapContext } from './CoordinatorScreen';
 import { useCoordinatorLines } from './useCoordinatorLines';
 import css from './coordinator.css?inline';
 
@@ -46,7 +47,7 @@ export interface CoordinatorPartProps {
   coordinator: InboxCoordinator;
   thread: InboxThread;
   phone: boolean;
-  /** Opens a thread in the Inbox. */
+  /** Selects a worker in the right-hand tabs. */
   open: (thread: string) => void;
   /** The names its chat's messages are drawn with: the coordinator's name for its agent's sessions. */
   onSpeakers?: (names: ReadonlyMap<string, string> | null) => void;
@@ -56,7 +57,47 @@ export interface CoordinatorPartProps {
   onToast?: CoordinatorToast;
 }
 
-export { CoordinatorHead };
+interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator' | 'onToast'> {
+  phone?: boolean;
+  sidebar?: boolean;
+  compact?: boolean;
+  showList?: () => void;
+}
+
+/** The recap is an explicit read. Opening the chat leaves its unread or linked message in place. */
+export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, showList }: HeaderProps) {
+  const recap = useContext(RecapContext);
+  const lines = useCoordinatorLines(coordinator);
+  const pending = lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0;
+  return (
+    <>
+      {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
+      <CoordinatorTitle coordinator={coordinator} thread={thread} onRecap={phone ? () => recap?.setOpen(true) : undefined} />
+      {!phone && (
+        <button type="button" className="ib-co-btn ib-co-recap" aria-label="Recap" aria-haspopup="dialog" title="Recap" onClick={() => recap?.setOpen(true)}>
+          <Icon name="clock" size={15} /><span>Recap</span>
+        </button>
+      )}
+      {compact && (
+        <button type="button" className="ib-co-btn ib-co-show" onClick={showList} data-co-phone-toggle="">
+          Threads{pending > 0 && <span className="ib-co-needed">{pending}<span className="ib-sr"> need you</span></span>}
+        </button>
+      )}
+    </>
+  );
+}
+
+function CoordinatorPresence(props: React.ComponentProps<typeof RecapBody>) {
+  const recap = useContext(RecapContext);
+  if (!recap?.open) return null;
+  const close = () => recap.setOpen(false);
+  return (
+    <Modal label="Recap" testId="coordinator-recap" onClose={close} ownKeys className="ib-co-summary">
+      <div className="ib-co-summary-top"><strong>Recap</strong><button type="button" className="ib-co-btn" aria-label="Close recap" onClick={close}><Icon name="x" size={16} /></button></div>
+      <RecapBody {...props} onOpen={(id) => { close(); props.onOpen(id); }} />
+    </Modal>
+  );
+}
 
 /**
  * The coordinator's own messages carry its name: its agent's sessions (the one it runs as now and those before) map to
@@ -77,46 +118,24 @@ function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeak
   useLayoutEffect(() => () => onStatusOnTop?.(null), [onStatusOnTop]);
 }
 
-/** Once per chat opened: the pane shows its top, where its presence is, after the thread's own landing. */
-function useSummaryFirst(threadId: string, on: boolean) {
-  useEffect(() => {
-    if (!on) return;
-    const timer = setTimeout(() => {
-      const body = document.querySelector(`section.ib-pane[data-thread-id="${CSS.escape(threadId)}"] [data-coordinator-since]`);
-      body?.scrollIntoView({ block: 'start' });
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [threadId, on]);
-}
-
 export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers, onStatusOnTop, onToast }: CoordinatorPartProps) {
   const lines = useCoordinatorLines(coordinator);
   useSpeakers(coordinator, thread, onSpeakers, onStatusOnTop);
-  const [listOpen, setListOpen] = useState(false);
+
   const messageIds = useMemo(() => new Set(thread.messages.map((m) => m.id)), [thread.messages]);
   return (
     <>
       <CoordinatorNotRunning coordinator={coordinator} />
       <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
-      {phone && lines.lines.length > 0 && (
-        <div className="ib-co-phone">
-          <button type="button" className="ib-co-btn" aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)} data-co-phone-toggle="">
-            <Icon name={listOpen ? 'chevU' : 'chevD'} size={14} />
-            {`Threads ${lines.lines.length}`}
-          </button>
-          {listOpen && <CoordinatorList coordinator={coordinator} lines={lines} onOpen={open} face={coordinatorFaceOf(thread)} />}
-        </div>
-      )}
       <CoordinatorUnder coordinator={coordinator} lines={lines} messageIds={messageIds} onOpen={open} />
     </>
   );
 }
 
-export function CoordinatorSide({ coordinator, thread, phone, open }: CoordinatorPartProps) {
+export function CoordinatorSide({ coordinator, thread, phone, open, ...tabs }: CoordinatorPartProps & TabsProps) {
   const lines = useCoordinatorLines(coordinator);
   const chat = thread.thread_id;
   const pageOpen = useCoordinatorPageOpen(chat);
-  useSummaryFirst(chat, !!coordinator.summary);
   // The list's steps and looks come with Grid's fields: asked for while this screen shows.
   useEffect(() => {
     gridAskedByCoordinator(true);
@@ -127,8 +146,8 @@ export function CoordinatorSide({ coordinator, thread, phone, open }: Coordinato
   const root = thread.messages[0];
   const agent = chatAgentHost(coordinator, root);
   const name = coordinatorName(coordinator, thread);
-  if (pageOpen) return <CoordinatorPage coordinator={coordinator} name={name} agent={agent} lines={lines} onOpen={open} />;
-  return phone ? null : <CoordinatorList coordinator={coordinator} lines={lines} onOpen={open} face={coordinatorFaceOf(thread)} />;
+  if (pageOpen) return <CoordinatorPage coordinator={coordinator} name={name} agent={agent} lines={lines} onOpen={(id) => { closeCoordinatorPage(chat); open(id); }} />;
+  return <CoordinatorTabs {...tabs} coordinator={coordinator} thread={thread} phone={phone} lines={lines} />;
 }
 
 /**

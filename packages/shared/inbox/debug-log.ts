@@ -159,7 +159,7 @@ const WINDOW_EVENTS = new Set([
 /** The interactions the window times (packages/inbox/perfMarks.ts) that a `slow_ui` line may name. */
 const PERF_WHATS = new Set(["first-list", "thread-open", "list-back", "record-refresh", "theme", "theme-settled", "expand-all", "keystroke", "send"]);
 /** The window's pages (packages/inbox/app/route.ts), for a slow moment's `pg`. */
-const PAGES = new Set(["inbox", "settings", "whats-new", "drafts", "tour", "board", "reviews", "prs", "artifacts", "scheduled", "plans", "grid"]);
+const PAGES = new Set(["inbox", "settings", "whats-new", "drafts", "tour", "board", "reviews", "prs", "artifacts", "scheduled", "grid"]);
 /** What ran a long frame's script, as Chrome's long-animation-frame timing says (`invokerType`). */
 const INVOKER_KINDS = new Set(["classic-script", "module-script", "event-listener", "user-callback", "resolve-promise", "reject-promise"]);
 /** A function's name from the Inbox's own bundle: one identifier, nothing else. */

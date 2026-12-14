@@ -143,8 +143,8 @@ test.skipIf(!hasDom)('the hover link: pointing at a thread in the chat steps its
   const chatLine = pane.querySelector<HTMLElement>('[data-co-line="msg_ledger"]')!;
   const listRow = document.querySelector<HTMLElement>('[data-co-row="msg_ledger"]')!;
   expect(chatLine).not.toBeNull();
-  // Steps read the same in the chat as in the list.
-  expect(pane.querySelector('[data-co-line="msg_export"] .ib-co-tsteps')?.textContent).toBe(listRowSteps());
+  // The linked row already carries the count. Leave space for the name and state in chat.
+  expect(pane.querySelector('[data-co-line="msg_export"]')?.textContent).not.toContain(listRowSteps()!);
   await act(async () => chatLine.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
   expect(listRow.hasAttribute('data-co-hover')).toBe(true);
   expect(document.querySelector('[data-co-row="msg_retry"]')!.hasAttribute('data-co-hover')).toBe(false);

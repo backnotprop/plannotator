@@ -1,6 +1,6 @@
 /**
- * Where an open document's contents rail sits in the Inbox (parts/FileContentsRail.tsx, used by the attachment pane
- * and the Plans page): in the thread rail's band. The owner, 2026-11-30, on the rail beside a document: "now that
+ * Where an open document's contents rail sits in the Inbox (parts/FileContentsRail.tsx, used by the attachment pane):
+ * in the thread rail's band. The owner, 2026-11-30, on the rail beside a document: "now that
  * it's shorter, it should be a little bit more to the right ... it shouldn't be so close to the content. And the
  * content can maybe just give more width", then, shown three built ways, "C · Same band as the thread rail".
  *
