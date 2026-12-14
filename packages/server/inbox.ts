@@ -279,6 +279,9 @@ import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@pl
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
 import { createCloudAccounts } from "./inbox-cloud-accounts";
+import { boatAccount, boatMachine } from "./inbox-boat-machine";
+import { codexRolloutFile, createCloudMoves } from "./inbox-cloud-move";
+import { claudeTranscriptPath } from "./inbox-launch-claude";
 import { createInboxAccountRoutes } from "./inbox-account-routes";
 import { createPlannotatorAccount, type PlannotatorAccount } from "./plannotator-account";
 import { computerName as thisComputerName } from "./computer-name";
@@ -550,6 +553,8 @@ import { claimOldClaudeCode, oldClaudeCodeFields, oldClaudeCodeHere } from "./in
 import {
   agentSpec,
   claudeCodeModOn,
+  claudeConfigDir,
+  codexHome,
   connectInboxAgents,
   createAgentEnvironment,
   createAgentEnvironmentFor,
@@ -6217,6 +6222,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // What the list shows from Rex (inbox-rex.ts, made below): a place line or the app moving says `agents` too.
   let rexVersion: () => number = () => 0;
   let rexWatch: () => void = () => {};
+  // Moves to boat and back (inbox-cloud-move.ts): each change of one is news to the Agents list.
+  let cloudMovesVersion = 0;
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     launch.sweep(deliveryListeners.size > 0);
@@ -6232,7 +6239,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const sessions = presence !== lastPresenceSignature;
     const moved = sessions || signature !== lastDeliverySignature;
     const labels = live.labelVersion() !== lastLabelVersion;
-    const agentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}`;
+    const agentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}`;
     const agents = agentsSignature !== lastAgentsSignature;
     lastAgentsSignature = agentsSignature;
     if (!moved && !labels && !agents) return;
@@ -6348,6 +6355,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * a screen no one there looks at. Answered at once from the last read; a stale one starts the next in the
    * background (never waited on).
    */
+  /** This Inbox's agents moved to boat, or on their way there or back (`InboxAgent.moved`, inbox-cloud-move.ts). */
+  const withMoves = (groups: InboxAgentsGroup[]): InboxAgentsGroup[] =>
+    groups.map((group) => {
+      if (group.machine && group.machine !== machines.selfId) return group;
+      const boat = cloudAccounts.isLinked("boat") ? { boat: true as const } : {};
+      const moved = (agent: InboxAgent): InboxAgent => {
+        const where = cloudMoves.movedOf(agent.session);
+        return where ? { ...agent, moved: where } : agent;
+      };
+      return { ...group, ...boat, agents: group.agents.map(moved), ...(group.past_cap ? { past_cap: group.past_cap.map(moved) } : {}) };
+    });
   const withRexPlaces = (groups: InboxAgentsGroup[], reach: InboxRexReach | null): InboxAgentsGroup[] => {
     const at = groups.findIndex((group) => !group.machine || group.machine === machines.selfId);
     const own = at >= 0 ? groups[at]! : null;
@@ -6521,6 +6539,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             throw new Error("boat and Conductor are not reached from the test sandbox without cloudAccountsFetch.");
           }
         : undefined),
+  });
+  // Move an agent to the person's boat account and back (inbox-cloud-move.ts), with the key Settings → Cloud agents keeps.
+  const cloudMoves = createCloudMoves({
+    dataDir,
+    computer: () => phones?.machineDoor.computerName() ?? "this computer",
+    session: (session) => {
+      const host = live.hostOf(session);
+      return host ? { host, name: null, folder: live.workFolderOf(session), busy: live.runStateOf(session)?.busy === true } : null;
+    },
+    sessionFile: async (host, folder, session) => {
+      if (host === "codex") return codexRolloutFile(codexHome(agentEnvironment), session);
+      const path = claudeTranscriptPath(claudeConfigDir(agentEnvironment), folder, session);
+      return path && existsSync(path) ? path : null;
+    },
+    boat: async () => {
+      const key = await cloudAccounts.keyOf("boat");
+      return key ? { account: boatAccount(key, cloudAccounts.fetch), machine: (id) => boatMachine(id, key, cloudAccounts.fetch) } : null;
+    },
+    recordMove: (threadId, move) => {
+      store.recordMove(threadId, move);
+    },
+    changed: () => {
+      cloudMovesVersion += 1;
+    },
   });
   const composioFetch: ComposioFetch | undefined =
     options.superComposioFetch ??
@@ -8022,7 +8064,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const phone = door !== undefined && !fromMachine;
         const listed = faces ? rows.agents.map((group) => ({ ...group, faces: faces.faces, faces_rev: faces.rev, face_tiles: true as const })) : rows.agents;
         // Where this computer's agents live and what their panes say, as Rex says now, in every window; Show in Rex by where the window is.
-        const agents = withRexPlaces(listed, phone ? null : thisComputersWindow(req, via) ? "here" : "away");
+        const agents = withMoves(withRexPlaces(listed, phone ? null : thisComputersWindow(req, via) ? "here" : "away"));
         // And the "Show archived" switch, which every linked machine keeps the same (inbox-show-archived.ts), the
         // artifacts pinned here (mark `artifact-pins`): that machine's windows show them on this Inbox's threads, and the
         // saved reaction emoji (inbox-reactions-shared.ts), the capability switches with their flips (inbox-capability-set.ts),
@@ -10021,6 +10063,23 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Reopened notes it held go once its Undo window has passed (store.tellSetAside).
         scheduleSetAside(threadId);
         return json(result);
+      }
+
+      // Move an agent to the person's boat account (`{ thread_id }`), Cancel a move under way, and Bring back.
+      const moveMatch = /^\/api\/inbox\/agents\/([^/]+)\/(move|move-cancel|bring-back)$/.exec(path);
+      if (moveMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const session = decodeURIComponent(moveMatch[1]!);
+        if (moveMatch[2] === "move-cancel") {
+          cloudMoves.cancel(session);
+          return json({ session, moved: cloudMoves.movedOf(session) ?? null });
+        }
+        if (moveMatch[2] === "bring-back") return json({ session, moved: cloudMoves.back(session) });
+        const threadId = typeof body.thread_id === "string" ? body.thread_id : "";
+        if (!threadId || !store.thread(threadId)) throw new InboxError("validation_error", "thread_id: the agent's thread.", { field: "thread_id" });
+        return json({ session, moved: cloudMoves.move(session, threadId) });
       }
 
       // Remove an agent from a thread, and the toast's Undo (approval "inbox-remove-agent-from-thread"): `{ session }`.

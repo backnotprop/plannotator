@@ -11,7 +11,7 @@ import { MachineSidebarWord } from '../components/MachineUpdate';
 import { Tip } from '../components/Tip';
 import { AgentMark, type AgentMarkPicks } from './AgentMark';
 import { GOGGLES_FRAME, GOGGLES_LENSES, GOGGLES_MOUTH } from './goggles';
-import { agentFacts, agentHostName, agentRowName, agentsGroups, type AgentEntry } from './model';
+import { agentFacts, agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { rexMarkWords, shownMarkOf } from './rexMark';
 import { useAgentStatusOn } from './agentStatus';
@@ -19,6 +19,8 @@ import { agentsGroupKey, useAgentOrderHold, useHeldAgentOrder } from './heldOrde
 import { AGENT_NEW_MESSAGE_LABEL, agentTakesNewMessage } from './agentNewMessage';
 import { useMachineFolds } from './machineFolds';
 import { MachineFold } from './MachineFold';
+import { postCloudMove, type CloudMoveAction } from '../data/actions/cloudMove';
+import { CloudAccountMark } from '../cloud/accountMarks';
 
 /**
  * The sidebar's Agents section (approval "inbox-agents-section", and the owner's rulings of 2026-11-09), in place
@@ -168,6 +170,8 @@ const AgentRow = memo(
     onStop?: (entry: AgentEntry) => void;
     onDelete?: (entry: AgentEntry) => void;
     onShowInRex?: (entry: AgentEntry) => void;
+    /** Move to boat, Cancel move and Bring back, on a Claude Code or Codex agent of a machine with boat linked. */
+    onCloudMove?: (entry: AgentEntry, action: CloudMoveAction) => void;
     announce?: (text: string) => void;
     picks: AgentMarkPicks;
   }) {
@@ -200,7 +204,17 @@ const AgentRow = memo(
     // Show in Rex only where it works now (the list said so for this window): never a dead item.
     const onShowInRex = entry.agent.place?.show === true && !props.phone ? props.onShowInRex : undefined;
     const onNewMessage = props.onNewMessage;
-    const hasMenu = !!(onNewMessage || onRename || onStop || onDelete || onShowInRex);
+    const moved = entry.agent.moved;
+    const cloudMove: { action: CloudMoveAction; label: string } | null = !props.onCloudMove
+      ? null
+      : moved?.state === 'there'
+        ? { action: 'bring-back', label: `Bring back to ${moved.home}` }
+        : moved?.state === 'moving'
+          ? { action: 'move-cancel', label: 'Cancel move' }
+          : !moved || moved.state === 'failed'
+            ? { action: 'move', label: 'Move to boat' }
+            : null;
+    const hasMenu = !!(onNewMessage || onRename || onStop || onDelete || onShowInRex || cloudMove);
     const launchName = agentHostName(entry.agent.host, entry.agent.runtime);
     const row = (children: ReactNode) => (
       <div
@@ -238,9 +252,10 @@ const AgentRow = memo(
         />,
       );
     }
-    const act = (action: 'message' | 'rename' | 'reset' | 'stop' | 'delete' | 'rex') => {
+    const act = (action: 'message' | 'rename' | 'reset' | 'stop' | 'delete' | 'rex' | 'cloud') => {
       setMenuOpen(false);
       setContextOpen(false);
+      if (action === 'cloud') return cloudMove && props.onCloudMove?.(entry, cloudMove.action);
       if (action === 'message') {
         toCompose.current = true;
         // Compose closed: focus back to the row's ⋯, where the menu would have left it.
@@ -286,7 +301,14 @@ const AgentRow = memo(
             Show in Rex
           </Menu.Item>
         )}
-        {(onNewMessage || onRename || onShowInRex) && (onStop || onDelete) && <Menu.Separator className="ib-pm-sep" />}
+        {(onNewMessage || onRename || onShowInRex) && cloudMove && <Menu.Separator className="ib-pm-sep" />}
+        {cloudMove && (
+          <Menu.Item className="ib-pmi" label={cloudMove.label} onClick={() => act('cloud')} data-agent-action={cloudMove.action}>
+            {cloudMove.action === 'bring-back' ? <Icon name="laptop" size={15} /> : cloudMove.action === 'move' ? <span className="ib-pmi-mark"><CloudAccountMark provider="boat" /></span> : <Icon name="x" size={15} />}
+            {cloudMove.label}
+          </Menu.Item>
+        )}
+        {(onNewMessage || onRename || onShowInRex || cloudMove) && (onStop || onDelete) && <Menu.Separator className="ib-pm-sep" />}
         {onStop && (
           <Menu.Item className="ib-pmi" label={`Stop ${launchName}`} onClick={() => act('stop')} data-agent-action="stop">
             <Icon name="xCircle" size={15} />
@@ -455,6 +477,16 @@ export function AgentsSection(props: AgentsSectionProps) {
   deleteNow.current = props.onDelete;
   const canStop = props.onStop !== undefined;
   const canDelete = props.onDelete !== undefined;
+  // Move to boat (inbox-cloud-move.ts): a Claude Code or Codex agent with a thread, on a machine whose boat is linked.
+  const movable = (entry: AgentEntry) => {
+    if (entry.agent.moved) return entry.agent.moved.state !== 'back';
+    const own = groupsRead?.find((g) => (g.machine ?? props.machines.self) === (entry.machine ?? props.machines.self));
+    return own?.boat === true && !!entry.thread && (entry.agent.host === 'claude-code' || entry.agent.host === 'codex') && !isCloudAgent(entry.agent);
+  };
+  const onCloudMove = useCallback((entry: AgentEntry, action: CloudMoveAction) => {
+    const machine = entry.machine === props.machines.self ? null : entry.machine;
+    postCloudMove(entry.agent.session, machine, action, action === 'move' ? entry.thread?.id : undefined).catch((err: unknown) => props.announce?.(err instanceof Error ? err.message : String(err)));
+  }, [props.machines.self, props.announce]);
   const onStop = useMemo(() => (canStop ? (entry: AgentEntry) => stopNow.current?.(entry.agent, entry.machine === props.machines.self ? null : entry.machine) : undefined), [canStop, props.machines.self]);
   const onDelete = useMemo(() => (canDelete ? (entry: AgentEntry) => deleteNow.current?.(entry.agent, entry.machine === props.machines.self ? null : entry.machine) : undefined), [canDelete, props.machines.self]);
   const rexNow = useRef(props.onShowInRex);
@@ -562,6 +594,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                     onStop={onStop}
                     onDelete={onDelete}
                     onShowInRex={linked && away ? undefined : onShowInRex}
+                    onCloudMove={!away && movable(entry) && (!linked || machineTakes(linked, props.machines, 'cloud-move')) ? onCloudMove : undefined}
                     picks={picks}
                     announce={props.announce}
                   />,

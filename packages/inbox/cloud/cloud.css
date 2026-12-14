@@ -83,3 +83,62 @@
 .ib-cla-note { display: block; margin-top: 4px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }
 /* boat's blue mark vanishes on a dark tile: in dark, the light chip of the approved dark drawing. */
 :root:not(.light) .pn-inbox .ib-cla-mk[data-provider="boat"] { background: #ededed; }
+
+/* The boat mark in an agent's ⋯ menu (Move to boat), the size of the menu's icons. */
+.ib-pmi-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.ib-pmi-mark > svg,
+.ib-pmi-mark > img {
+  width: 100%;
+  height: 100%;
+}
+:root:not(.light) .ib-pmi-mark:has(> svg) {
+  border-radius: 4px;
+  background: #ededed;
+}
+
+/* A move's line in the thread: boat's mark where the other lines have their icon. */
+.ib-tmove-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.ib-tmove-mark > svg {
+  width: 100%;
+  height: 100%;
+}
+:root:not(.light) .ib-tmove-mark {
+  border-radius: 3px;
+  background: #ededed;
+}
+
+/* While a move runs, or after one stopped: a quiet box at the thread's end, its buttons at the right. */
+.ib-cmove {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--muted);
+  align-items: center;
+}
+.ib-cmove .ib-tmove-t {
+  flex: 1;
+  min-width: 0;
+}
+.ib-cmove-b {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font: inherit;
+  color: var(--foreground);
+  background: transparent;
+}
+.ib-cmove-b:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--foreground) 8%, transparent);
+}

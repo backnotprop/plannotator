@@ -1832,6 +1832,11 @@ export function createInboxLiveSessions(options: {
     steerHanded,
     steerDone,
     hostOf: (session: string): string | null => sessions.get(session)?.host ?? mcpSeen.get(session)?.host ?? null,
+    /** The folder a session started in (its conversation's), else where it works now; null when it never said. */
+    workFolderOf: (session: string): string | null => {
+      const entry = sessions.get(session);
+      return entry ? (entry.folder ?? entry.cwd) : null;
+    },
     hostSessions,
     reloadOfferFor,
     reloadAnswerFor,
