@@ -26,7 +26,8 @@ const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as t
 const { useInboxAsk } = (hasDom ? await import('./useInboxAsk') : {}) as typeof import('./useInboxAsk');
 const { SideButtonContext } = (hasDom ? await import('./sideButton') : {}) as typeof import('./sideButton');
 const { forgetSideDebug } = (hasDom ? await import('./useSideDebug') : {}) as typeof import('./useSideDebug');
-const { NO_SIDE_HERE } = (hasDom ? await import('./sideCommand') : {}) as typeof import('./sideCommand');
+const { readAskWords } = (hasDom ? await import('./askWords') : {}) as typeof import('./askWords');
+const { NO_SIDE_HERE } =(hasDom ? await import('./sideCommand') : {}) as typeof import('./sideCommand');
 const { resetSkillCatalogCache, setSkillCatalogTransport, resetSkillCatalogTransport } = (hasDom ? await import('@plannotator/ui/utils/skillCatalog') : {}) as typeof import('@plannotator/ui/utils/skillCatalog');
 const { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillFilter, inboxSkillsBlock } = (hasDom ? await import('../skills') : {}) as typeof import('../skills');
 
@@ -76,6 +77,9 @@ afterEach(async () => {
   root = null;
   host = null;
   globalThis.fetch = realFetch;
+  askPost = 'ok';
+  skillsDelay = 0;
+  heldDraft = null;
   if (hasDom) {
     resetSkillCatalogTransport();
     resetSkillCatalogCache();
@@ -94,19 +98,27 @@ let draft: string | null = null;
 type AskState = { canAsk: true } | { canAsk: false; reason?: string };
 const CAN: AskState = { canAsk: true };
 
+/** How the Inbox answers a question: at once, refused, or when the test lets it (`release`). */
+type AskPost = 'ok' | 'fails' | { held: Promise<'ok' | 'fails'> };
+let askPost: AskPost = 'ok';
+/** The skill list's answer waits this long (a cold list at Send). */
+let skillsDelay = 0;
+/** The reply draft the Inbox holds when the thread opens. */
+let heldDraft: string | null = null;
+
 /** The Inbox's answers: the thread's Ask model (its questions kept, as the Inbox keeps them), its reply draft, the skills the person has, and New message's launch block. */
 function serve(ask: AskState, skills: SkillCatalogEntry[] = []) {
   wrote = [];
-  draft = null;
+  draft = heldDraft;
   const turns: Record<string, unknown>[] = [];
   const conversation = () => (turns.length ? { v: 1, thread_id: ROOT, seen_at: null, turns } : null);
   resetSkillCatalogCache();
-  setSkillCatalogTransport(async () => skills);
+  setSkillCatalogTransport(async () => (skillsDelay ? new Promise((done) => setTimeout(() => done(skills), skillsDelay)) : skills));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-    if (method === 'GET' && url.endsWith(`/threads/${ROOT}/ask`)) {
+    if (method === 'GET' && url.endsWith('/ask')) {
       const why = ask.canAsk ? {} : { ask_reason: ask.reason, ask_possible: true };
       return Response.json({ subject: 'Retry budget', project: PROJECT.name, conversation: conversation(), running: null, can_ask: ask.canAsk, ...why, agent: { host: 'claude-code', name: 'Claude Code' } });
     }
@@ -114,10 +126,13 @@ function serve(ask: AskState, skills: SkillCatalogEntry[] = []) {
     if (url.includes('/draft')) {
       if (url.endsWith('/draft/delete')) draft = null;
       else if (method === 'POST' && typeof body.body === 'string') draft = body.body;
-      return Response.json({ draft: null });
+      const held = draft !== null ? { v: 1, thread_id: ROOT, body: draft, created_at: '2026-11-08T10:01:00.000Z', updated_at: '2026-11-08T10:01:00.000Z' } : null;
+      return Response.json({ draft: held });
     }
     if (method !== 'GET') wrote.push({ url, body });
     if (method === 'POST' && url.endsWith(`/threads/${ROOT}/ask`)) {
+      const outcome = typeof askPost === 'string' ? askPost : await askPost.held;
+      if (outcome === 'fails') return Response.json({ error: 'The Inbox could not save that question.' }, { status: 500 });
       const turn = { id: body.turn_id, at: '2026-11-08T10:05:00.000Z', session: 'ses_a', host: 'claude-code', question: body.question };
       turns.push(turn);
       return Response.json({ conversation: conversation(), turn, provider_id: null });
@@ -140,8 +155,8 @@ async function until(check: () => boolean | Promise<boolean>, what: string, ms =
 }
 
 /** The thread and the window's Ask, wired as App wires them (Side's state through SideButtonContext). */
-function ThreadWithAsk({ phone = false }: { phone?: boolean }) {
-  const ask = useInboxAsk({ on: true, codeReview: false, threadId: ROOT, phone, openThread: () => {}, replyInThread: () => {}, debug: { project: { id: PROJECT.id, root: PROJECT.root }, version: '0.0.0', showToast: () => {} } });
+function ThreadWithAsk({ phone = false, askThread = ROOT }: { phone?: boolean; askThread?: string | null }) {
+  const ask = useInboxAsk({ on: true, codeReview: false, threadId: askThread, phone, openThread: () => {}, replyInThread: () => {}, debug: { project: { id: PROJECT.id, root: PROJECT.root }, version: '0.0.0', showToast: () => {} } });
   return (
     <SideButtonContext.Provider value={ask.sideButton}>
       <div className="pn-inbox">
@@ -173,19 +188,24 @@ const footLine = () => document.querySelector<HTMLElement>('.ib-error[role="aler
 const asked = () => wrote.filter((w) => w.url.endsWith(`/threads/${ROOT}/ask`)).map((w) => w.body.question);
 
 /** The thread on screen with its reply box open. */
-async function openReply(ask: AskState, skills: SkillCatalogEntry[] = [], phone = false) {
-  serve(ask, skills);
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  await act(async () => {
-    root = createRoot(host!);
-    root.render(<ThreadWithAsk phone={phone} />);
-  });
-  await settle();
+async function openReply(ask: AskState, skills: SkillCatalogEntry[] = [], phone = false, askThread: string | null = ROOT) {
+  await showThread(ask, skills, phone, askThread);
   await until(() => document.querySelector('[data-reply-button]') !== null, 'the Reply button');
   await act(async () => document.querySelector<HTMLElement>('[data-reply-button]')!.click());
   await until(() => replyBox() !== null, 'the reply box');
   await act(async () => replyBox()!.focus());
+  await settle();
+}
+
+/** The thread on screen, its reply box as the Inbox left it. `askThread`: the thread the window's side chat follows. */
+async function showThread(ask: AskState, skills: SkillCatalogEntry[] = [], phone = false, askThread: string | null = ROOT, fresh = true) {
+  if (fresh) serve(ask, skills);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  await act(async () => {
+    root = createRoot(host!);
+    root.render(<ThreadWithAsk phone={phone} askThread={askThread} />);
+  });
   await settle();
 }
 
@@ -256,6 +276,93 @@ for (const name of ['side', 'btw']) {
     await until(() => draft === null || draft === '', 'the draft to clear', 5000);
   });
 }
+
+test.skipIf(!hasDom)('any case: /SIDE and /Btw ask in the side chat too', async () => {
+  await openReply(CAN);
+  await type(replyBox()!, '/SIDE why five?');
+  await send();
+  await until(() => chatShows('why five?'), 'the question in the side chat');
+  await type(replyBox()!, '/Btw and why 16 seconds?');
+  await send();
+  await until(() => asked().length === 2, 'the second question');
+  expect(asked()).toEqual(['why five?', 'and why 16 seconds?']);
+  expect(wrote.every((w) => w.url.endsWith('/ask'))).toBe(true);
+});
+
+test.skipIf(!hasDom)('a refused question: its words wait in the side chat box, and the reply lets go of them only then', async () => {
+  askPost = 'fails';
+  await openReply(CAN);
+  await type(replyBox()!, '/side why?');
+  await send();
+  await until(() => askBox()?.value === 'why?', 'the words in the chat box');
+  expect(readAskWords(ROOT)).toBe('why?');
+  await until(() => replyBox() === null || replyBox()!.value === '', 'the reply to clear');
+  expect(asked()).toEqual(['why?']);
+});
+
+test.skipIf(!hasDom)('the chat closes while the question is on its way and it is refused: the words are kept for the chat, and the reply keeps them until then', async () => {
+  let release: (outcome: 'ok' | 'fails') => void = () => {};
+  askPost = { held: new Promise((done) => (release = done)) };
+  await openReply(CAN);
+  await type(replyBox()!, '/side why?');
+  await until(() => draft === '/side why?', 'the draft to save', 5000);
+  await send();
+  await until(() => asked().length === 1, 'the question to leave');
+  // Still on its way: the reply has not let go.
+  expect(replyBox()!.value).toBe('/side why?');
+  await act(async () => root?.unmount());
+  root = null;
+  await act(async () => release('fails'));
+  await settle();
+  expect(readAskWords(ROOT)).toBe('why?');
+  // The thread comes back: its draft still has them too, so nothing was lost.
+  expect(draft).toBe('/side why?');
+});
+
+test.skipIf(!hasDom)('Send with the reply box closed: the kept draft is asked, and let go of, so the next Send asks nothing again', async () => {
+  await openReply(CAN);
+  await type(replyBox()!, '/side why is the cap five?');
+  await until(() => draft === '/side why is the cap five?', 'the draft to save', 5000);
+  // Escape closes the box; the words stay in the draft, and the thread's Send still sends them.
+  await key(replyBox()!, 'Escape');
+  await until(() => replyBox() === null, 'the box to close');
+  const sendButton = () => document.querySelector<HTMLElement>('[data-foot-buttons] button.ib-pri');
+  await until(() => sendButton() !== null, 'the Send of the kept draft');
+  await act(async () => sendButton()!.click());
+  await settle();
+  await until(() => chatShows('why is the cap five?'), 'the question in the side chat');
+  await until(() => draft === null || draft === '', 'the draft to clear', 5000);
+  expect(asked()).toEqual(['why is the cap five?']);
+  expect(replyBox() === null || replyBox()!.value === '').toBe(true);
+});
+
+for (const [what, askThread] of [
+  ['a pane showing another thread than the side chat (Decision mode, a second pane)', 'msg_01K7SIDECMDOTHERTHREAD0001'],
+  ["a thread the side chat does not follow at all (a linked computer's: App gives Ask no thread)", null],
+] as const) {
+  test.skipIf(!hasDom)(`${what}: neither is listed, and /side is held, never asked in another thread's chat`, async () => {
+    await openReply(CAN, [SHAPE], false, askThread);
+    await type(replyBox()!, '/');
+    await until(() => listed().length > 0, 'the "/" list');
+    expect(listed()).toEqual(['shape']);
+    await type(replyBox()!, '/side why five?');
+    await send();
+    await until(() => footLine() !== null, 'the line under the box');
+    expect(footLine()!.textContent).toBe(NO_SIDE_HERE);
+    expect(replyBox()!.value).toBe('/side why five?');
+    expect(wrote).toEqual([]);
+  });
+}
+
+test.skipIf(!hasDom)("a skill of the person's own named side, its list not read yet at Send: the reply still goes to the thread", async () => {
+  skillsDelay = 1500;
+  await openReply(CAN, [OWN_SIDE]);
+  await type(replyBox()!, '/side the B side please');
+  await send();
+  await until(() => wrote.length > 0, 'the reply to go');
+  expect(asked()).toEqual([]);
+  expect(JSON.stringify(wrote)).toContain('the B side please');
+});
 
 test.skipIf(!hasDom)('the keyboard picks /side; a Send of the name alone sends nothing and keeps it, focused', async () => {
   await openReply(CAN);

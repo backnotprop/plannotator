@@ -96,11 +96,21 @@ export function AskChat({ threadId, store, model, picked, phone, focusRequest, s
       sources.current = [...sources.current, { quote: seed.words.trim(), line: seed.source }];
       saveAskSources(threadId, sources.current);
     }
-    if (seed.send && !busy && !postingRef.current) void send(seed.words.trim());
+    // A `send`'s words: `taken` once the question went, or once they are kept in the box (askWords.ts) if it did not.
+    if (seed.send && !busy && !postingRef.current) return void send(seed.words.trim(), seed.taken);
+    if (seed.send) keepInBox(seed.words.trim());
     else setWords((box) => (box.trim() ? `${box.trimEnd()}\n${seed.words}` : seed.words));
     // The box has them now (and keeps them per thread, askWords.ts): whoever handed them over may let go of its copy.
     seed.taken?.();
   }, [seed?.token]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Words put after the box's and kept at once (askWords.ts), so they outlive this chat closing before it draws again. */
+  const keepInBox = (text: string) => {
+    const kept = readAskWords(threadId);
+    const merged = kept.trim() ? `${kept.trimEnd()}\n${text}` : text;
+    saveAskWords(threadId, merged);
+    setWords(merged);
+  };
 
   // The stream ended here: read what the Inbox kept, whether or not its event came first.
   const wasStreaming = useRef(false);
@@ -156,8 +166,11 @@ export function AskChat({ threadId, store, model, picked, phone, focusRequest, s
     return posted;
   };
 
-  /** Ask the box's words, or `handed` words (a seed's `send`), which leave the box as it is unless the ask fails. */
-  const send = async (handed?: string) => {
+  /**
+   * Ask the box's words, or `handed` words (a seed's `send`), which leave the box as it is unless the ask fails; then
+   * `taken`, once the question went or its words are kept in the box.
+   */
+  const send = async (handed?: string, taken?: () => void) => {
     const question = handed ?? words.trim();
     if (!question || busy || postingRef.current) return;
     postingRef.current = true;
@@ -169,13 +182,14 @@ export function AskChat({ threadId, store, model, picked, phone, focusRequest, s
     const source = askSourceFor(question, sources.current);
     try {
       const posted = await post(turnId, question, source);
+      taken?.();
       // Only now: a refused question keeps its words, and words added meanwhile stay.
       if (handed === undefined) setWords((box) => (box.trim() === question ? '' : box));
       sources.current = sources.current.filter((s) => !question.includes(s.quote));
       saveAskSources(threadId, sources.current);
       if (posted.provider_id) answer(posted, question, posted.provider_id, undefined, source);
     } catch (cause) {
-      if (handed !== undefined) setWords((box) => (box.trim() ? `${box.trimEnd()}\n${question}` : question));
+      if (handed !== undefined) (keepInBox(question), taken?.());
       else if (!readAskWords(threadId)) saveAskWords(threadId, question);
       setProblem(errorText(cause, 'That question did not go through. Try again.'));
       // A damaged file was set aside by this refusal, so the read has changed.
