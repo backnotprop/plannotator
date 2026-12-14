@@ -134,7 +134,7 @@ export function panelGroups(lines: CoordinatorLine[]): CoordinatorLines['groups'
 
 export function useCoordinatorLines(coordinator: InboxCoordinator | null): CoordinatorLines {
   const list = useListModel(useQueryClient());
-  const groups = useInboxAgents();
+  const groups = useInboxAgents(true);
   const labels = useSessionLabels();
   const now = useMinuteClock();
   const sections = list?.sections ?? null;

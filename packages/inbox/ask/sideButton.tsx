@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { INBOX_HOST_NAMES } from '@plannotator/core/inbox-types';
+import { INBOX_HOST_NAMES, type InboxAskReason } from '@plannotator/core/inbox-types';
 import { HostMark, hostHasMark } from '@plannotator/ui/components/inbox-thread/icons';
 
 /** How the selection bar draws Side (ui AnnotationToolbar `sideButton`): icon-only, named by its tooltip. */
@@ -8,6 +8,8 @@ export interface SideButton {
   icon?: ReactNode;
   /** The tooltip and the accessible name. */
   label: string;
+  /** Why the thread's owner can't be asked now: Side is drawn in its place, disabled, with this as its tooltip and name. */
+  off?: string;
 }
 
 /** Side with no agent mark to draw: the two bubbles, "Side chat". */
@@ -29,6 +31,14 @@ export function sideButtonFor(host: string | null | undefined): SideButton {
   if (!host || !hostHasMark(host)) return PLAIN;
   const name = agentName(host);
   return { icon: <HostMark host={host} />, label: name ? `Side chat with ${name}` : PLAIN.label };
+}
+
+/** Why Side is off, as its tooltip says it (`ask_reason` on the thread's Ask read); null: no reason to show. */
+export function sideOffWords(reason: InboxAskReason | undefined, host: string | null | undefined): string | null {
+  if (reason === 'not_connected') return `${(host && agentName(host)) || 'This agent'} isn't connected to this Inbox`;
+  if (reason === 'session_ended') return 'This session has ended';
+  if (reason === 'agent_cannot_answer') return "This agent can't be asked from here";
+  return null;
 }
 
 /**

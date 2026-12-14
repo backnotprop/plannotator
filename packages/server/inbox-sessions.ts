@@ -1352,10 +1352,16 @@ export function createInboxLiveSessions(options: {
     return !!entry && isLive(entry) && entry.tags;
   };
 
-  /** The host of a live session whose connection can answer Ask AI (its poll said `ask`), else null. */
-  const askHostOf = (session: string): string | null => {
-    const entry = sessions.get(session);
-    return entry?.ask === true && isLive(entry) ? entry.host : null;
+  /**
+   * The live session that answers Ask AI for `session`, and its host: itself, or the session its conversation goes
+   * on under (`standInOf`: after /clear, a fork or a resume) when that one is the same agent, `host`. Only a
+   * connection whose poll said `ask`; else null.
+   */
+  const askerOf = (session: string, host: string | null): { session: string; host: string } | null => {
+    const stand = standInOf(session);
+    if (!stand || stand.entry.ask !== true) return null;
+    if (stand.session !== session && stand.entry.host !== host) return null;
+    return { session: stand.session, host: stand.entry.host };
   };
 
   /** How a session is connected now (live, no grace), or null when its connection does not poll. */
@@ -1812,7 +1818,7 @@ export function createInboxLiveSessions(options: {
     holdsPollNow,
     composeTarget,
     connectionOf,
-    askHostOf,
+    askerOf,
     deliveryConnectionOf,
     lastIdleOf,
     steerableSessions,

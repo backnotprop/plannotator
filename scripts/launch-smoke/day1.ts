@@ -48,7 +48,7 @@ if (isRealDataDir(dataDir)) throw new Error(`refusing the real data dir ${dataDi
 
 const { startInboxServer } = await import("../../packages/server/inbox");
 const { createAgentEnvironmentFor } = await import("../../packages/server/inbox-agents");
-const { createClaudeHost } = await import("../../packages/server/inbox-launch-claude");
+const { CLAUDE_LIST_ENV, createClaudeHost } = await import("../../packages/server/inbox-launch-claude");
 const { createLoginEnv, launchSettingsEnv, launchSpawnEnv } = await import("../../packages/server/inbox-launch-env");
 
 // A stand-in login shell: a clean env with one CLAUDE_* marker, so the person's real rc files never decide the result.
@@ -182,7 +182,7 @@ try {
     sessionsMade.push(ownShort);
     writeFileSync(pids, `session own ${ownShort}\n`, { flag: "a" });
   }
-  const raw = await e.run([e.which("claude")!, "agents", "--json", "--all", "--cwd", work], { timeoutMs: 15_000, cwd: work });
+  const raw = await e.run([e.which("claude")!, "agents", "--json", "--all", "--cwd", work], { timeoutMs: 15_000, cwd: work, env: CLAUDE_LIST_ENV });
   writeFileSync(join(logDir, "agents.json"), raw.stdout);
   const listed = JSON.parse(raw.stdout) as any[];
   const nameOf = (session: string) => listed.find((x) => x.sessionId === session)?.name ?? null;

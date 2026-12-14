@@ -77,7 +77,7 @@ function marksNow(groups: readonly InboxAgentsGroup[] | null, on: boolean): Map<
   if (kept && kept.on === on) return kept.marks;
   const out = new Map<string, ShownMark>();
   for (const group of groups) {
-    for (const agent of group.agents) {
+    for (const agent of [...group.agents, ...(group.past_cap ?? [])]) {
       const mark = shownMarkOf(agent, on);
       if (!mark) continue;
       out.set(agent.id, mark);

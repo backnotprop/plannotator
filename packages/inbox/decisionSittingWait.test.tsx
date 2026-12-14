@@ -4,7 +4,7 @@
  * own decisions are held. Pressed in that moment, the sitting waits for its thread's read, then: (a) shows the cards
  * with the thread's name; (b) ends, when the thread has nothing left (answered on another device); (c) when every
  * try fails, says so with Try again. What regresses if this fails: the sitting has no name, or the person is left on
- * "Reading what waits on you…" with no way on.
+ * "Reading what waits on you…" with no way on. (d) One decision in the thread is offered too ("Decide this one").
  *
  * App's own wiring (useDecideSitting, readKeptDecisions, DecisionMode) over a stubbed decisions read; no Inbox.
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -17,6 +17,7 @@ import type { InboxDecision } from '@plannotator/core/inbox-types';
 import type { SettingsModel } from './api';
 import type { DecideSitting } from './app/useDecideSitting';
 import { newDecisionWatch } from './decisions/model';
+import { decideThreadLabel } from './decisions/entry';
 
 const hasDom = typeof document !== 'undefined';
 const { useDecideSitting } = (hasDom ? await import('./app/useDecideSitting') : {}) as typeof import('./app/useDecideSitting');
@@ -131,7 +132,7 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
     <>
       {entry && (
         <button type="button" data-decide-entry="" onClick={entry.onDecide}>
-          Decide these {entry.count}
+          {decideThreadLabel(entry.count, entry.count)}
         </button>
       )}
       {paneOpen && decideQuestion?.available(T, ALL[1]!.id) && (
@@ -236,6 +237,21 @@ test.skipIf(!hasDom)('(c) every read fails: it goes again, then says it could no
   expect(await until(() => q('[data-decision-scope]')?.textContent === SUBJECT, 2_000)).toBe(true);
   expect(q('[data-decision-read-failed]')).toBeNull();
 }, 15_000);
+
+test.skipIf(!hasDom)('(d) one decision waits in the thread: the way in is offered, and its sitting is "1 of 1"', async () => {
+  answer = () => Promise.resolve({ decisions: [decision('q-1'), decision('q-9', 'msg_other')] });
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<Window paneOpen />);
+  });
+  expect(await until(() => q('[data-decide-entry]') !== null, 2_000)).toBe(true);
+  expect(q('[data-decide-entry]')?.textContent).toBe('Decide this one');
+  act(() => q('[data-decide-entry]')!.click());
+  expect(await until(() => q('[data-decision-head]')?.textContent?.includes('1 of 1') === true, 2_000)).toBe(true);
+});
 
 test.skipIf(!hasDom)('a coordinator can decide just the second worker question and return focus to its disclosure', async () => {
   host = document.createElement('div');
