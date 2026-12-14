@@ -62,6 +62,7 @@ function KeyHolder({ held, draftKey }: { held: HeldKeys; draftKey: string | unde
   return createPortal(
     <textarea
       ref={ref}
+      data-pn-portal=""
       aria-label="Comment"
       tabIndex={-1}
       className="fixed left-0 top-0 h-px w-px resize-none opacity-0"

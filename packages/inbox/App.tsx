@@ -115,7 +115,7 @@ import { UsagePeek } from './components/Usage';
 import { ActivityChart } from './components/ActivityChart';
 import { AccountsProvider, useAccounts } from './useAccounts';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
-import { SidebarShell } from './shell/SidebarShell';
+import { SidebarShell } from './shell/sidebar';
 import { InboxList } from './components/InboxList';
 import { useTidy } from './components/Tidy';
 import { openPaneUnsaved } from './components/AttachmentPane';
@@ -184,7 +184,6 @@ import { adoptSavedSidebar, hearSidebarEvent, sidebarLayoutReadMark, useSidebarC
 import { adoptShowArchived } from './showArchived';
 import { useArchivedGroup } from './data/actions/archivedGroup';
 import { sidebarTipDue, useSidebarTip } from './sidebarTip';
-import { bandTipDue, useBandTipHost } from './bandTip';
 import { SidebarTipCard } from './components/SidebarTipCard';
 import { SidebarCustomizer } from './components/SidebarCustomizer';
 import { customizerDrawnItems } from './sidebarItems';
@@ -4030,10 +4029,6 @@ function Inbox() {
   // first-run screen. The person's Inbox stays loaded underneath
   // and comes back as it was.
   const tourOn = route.page === 'tour';
-  // The Group tip (bandTip.ts): a band's one-time tooltip about its menu. Held back as every one-time thing is: another
-  // dialog or tip of this load claimed or up, the page not clear, something typed or open, a menu, a toast or a dialog.
-  // A thread covering the list (a phone, a stacked window, full screen) or a hidden page: the list is out of sight.
-  const bandTipHost = useBandTipHost(bandTipDue(settings) && !tourOn && !firstRun && lineLatch !== null, () => revealBlocked || lineBusy || !listIntroClear || revealHeldBack() || modalOpen() || (route.thread !== null && (phone || stack.thread || full)) || document.visibilityState === 'hidden');
   // Ask AI, on in every Inbox but the tour's (off, this reads nothing and draws nothing), and
   // only once the settings say which this page is. A linked machine's thread has no chat here. Beside it, the canvas's reply.
   const [askReply, setAskReply] = useState<{ threadId: string; words: string } | null>(null), [canvasReply, setCanvasReply] = useState<import('./canvas/replyPart').CanvasReplyFor | null>(null);
@@ -4505,8 +4500,8 @@ function Inbox() {
   // The tip claimed or up: the load arms nothing else meanwhile and reads the line again (`lineBusy`), as a dialog's claim does.
   const sidebarTipBusy = sidebarTip.stage === 'claimed' || sidebarTip.stage === 'open';
   useEffect(() => setLineTipBusy(sidebarTipBusy), [sidebarTipBusy]);
-  // The thread's message rail: shown or not (every window), and its one-time tip (thread/tickRailPref.ts): not on a stale page.
-  useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !blockedButGap && !lineBusy && !sidebarTipBusy && !stalePage.inbox, showToast, say);
+  // The thread's message rail: shown or not (every window), and its one-time pointer (thread/tickRailPref.ts): not on a stale page.
+  useTickRailHost(settings, settings?.reveal?.rail_tip === true && !tourOn && !firstRun && !blockedButGap && !lineBusy && !sidebarTipBusy && !stalePage.inbox, showToast, say);
   threadFullRef.current = full;
   // Every way out of full screen (‹ Inbox, Escape, ⌘B): the sidebar and the list come back as the window has room.
   const leaveFull = () => {
@@ -5316,7 +5311,6 @@ function Inbox() {
           onSendNow={(row) => void sendNowFromRow(row)}
           onRowAction={rowAction}
           bulk={bulk}
-          bandTip={bandTipHost}
           onSnooze={snoozeOn ? (row, until) => void snooze(row, until) : undefined}
           snoozesOf={(row) => rowSnoozes(row, machines)}
           snoozeBlockedOf={(row) => (pageOffersUpdates(settings) ? snoozeBlockedBy(row, machines) : null)}

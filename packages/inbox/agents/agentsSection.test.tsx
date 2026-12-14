@@ -728,8 +728,9 @@ test.skipIf(!hasDom)('cloud agents sit last under a plain "Cloud agents" caption
   expect(surface()!.querySelector('[data-machine]')).toBeNull();
   expect(cloudCap()!.textContent).toBe('Cloud agents');
   expect(groupOf(cloudCap()!)).toBe(groups[1]!);
-  // Plain words, as quiet as a machine's caption, and nothing to press (there is no machine to filter by).
-  expect(cloudCap()!.querySelector('button')).toBeNull();
+  // Plain words, as quiet as a machine's caption, and no filter to press (there is no machine to filter by): its one
+  // button is its fold (machineFolds.test.tsx).
+  expect([...cloudCap()!.querySelectorAll('button')].map((b) => b.getAttribute('data-agents-fold'))).toEqual(['cloud']);
   expect(cloudCap()!.querySelector('.ib-proj')!.classList.contains('ib-proj-quiet')).toBe(true);
   // Only cloud agents: the caption still says what they are.
   act(() => setInboxAgents([group([grok('cloud.0123456789ab')])]));

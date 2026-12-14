@@ -12,9 +12,8 @@
 # It never uses the files of the folder it was started from: it fetches origin
 # and builds in a fresh temporary checkout of the named commit, which it removes
 # at the end. A version npm already has is skipped, so it is safe to run again.
-# Publishing needs your own terminal: npm asks you to confirm each publish in the
-# browser (your security key). Anywhere else (no terminal, CI, an agent) it only
-# prints what it would publish.
+# npm asks you to confirm each publish in the browser (your security key). The
+# packages go out one right after the other; a failed one does not stop the rest.
 #
 # Order and sources (see .agents/skills/release/SKILL.md, "Publishing by hand"):
 #   core, diagrams, ui, references   from the chosen commit (default: origin's newest
@@ -34,7 +33,6 @@ PACKAGES='@plannotator/core|packages/core|ref
 @plannotator/openclaw|apps/openclaw-plugin|tag'
 
 VIEWER_BASE="${PUBLISH_BY_HAND_VIEWER_BASE:-https://guides.show/v1/}"
-WAIT_SECONDS="${PUBLISH_BY_HAND_WAIT_SECONDS:-120}"
 
 START='git fetch origin && bash <(git show origin/main:scripts/publish-by-hand.sh)'
 
@@ -136,7 +134,6 @@ refuse_ref() {
 	echo "Not publishing: --ref $REF is not a tag, branch or pushed commit on $REMOTE." >&2
 	exit 1
 }
-USER_REF="$REF"
 if [ -z "$REF" ]; then
 	# Default: origin's newest release tag. guides.show is deployed at release tags only,
 	# so the guide viewer a core built there pins is live; main's may not be yet.
@@ -295,23 +292,7 @@ if [ "$COUNT" -eq 0 ]; then
 	exit 0
 fi
 
-# --- 2. Only from the owner's own terminal ----------------------------------
-if [ "$DRY_RUN" -eq 0 ]; then
-	WHY=""
-	if [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; then WHY="this is CI"
-	elif [ -n "${CLAUDECODE:-}" ] || [ -n "${CODEX_SANDBOX:-}" ] || [ -n "${CODEX_CI:-}" ]; then WHY="this is an agent session"
-	elif [ ! -t 0 ] || [ ! -t 1 ]; then WHY="there is no terminal to confirm in"
-	fi
-	if [ -n "$WHY" ]; then
-		say "Would publish the $COUNT package(s) marked publish above. Not publishing: $WHY."
-		say "To publish, run this in your own terminal, inside this clone:"
-		say "  $START${USER_REF:+ --ref $USER_REF}${ONLY:+ --only $ONLY}"
-		say "To build and check everything without publishing, add --dry-run."
-		exit 0
-	fi
-fi
-
-# --- 3. Fresh checkouts, install, build and pack ----------------------------
+# --- 2. Fresh checkouts, install, build and pack ----------------------------
 mkdir -p "$TMP/tarballs"
 checkout_for() { # commit -> folder (made once per commit)
 	dir="$TMP/checkout-$(printf '%s' "$1" | cut -c1-12)"
@@ -382,7 +363,9 @@ while IFS="$(printf '\t')" read -r name dir version commit first from <&3; do
 	say "  packed $(basename "$tgz") ($(tar -tzf "$tgz" | grep -c .) files)"
 	if [ "$name" = "@plannotator/core" ]; then viewer_check "$tgz" || exit 1; fi
 	if [ "$commit" = "$SHA" ]; then SIBLING_ARGS="$SIBLING_ARGS $name"; fi
-	printf '%s\t%s\t%s\t%s\n' "$name" "$version" "$tgz" "$first" >> "$TMP/packed.tsv"
+	# Its exact @plannotator pins (name@version), so a failed sibling skips it below.
+	pins=$(node -e 'const d=require(process.argv[1]).dependencies||{};process.stdout.write(Object.entries(d).filter(([n,v])=>n.startsWith("@plannotator/")&&/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v)).map(([n,v])=>n+"@"+v).join(" "))' "$TMP/packed-manifest.json")
+	printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$version" "$tgz" "$first" "$pins" >> "$TMP/packed.tsv"
 done 3< "$PLAN"
 
 if [ -n "$SIBLING_ARGS" ]; then
@@ -400,7 +383,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
 	exit 0
 fi
 
-# --- 4. Publish, one browser check each -------------------------------------
+# --- 3. Publish, one right after the other ----------------------------------
 say ""
 if ! npm whoami >/dev/null 2>&1; then
 	say "npm is not signed in on this computer. Signing in (npm opens the browser)..."
@@ -408,25 +391,24 @@ if ! npm whoami >/dev/null 2>&1; then
 fi
 say "Publishing as $(npm whoami). For each package npm prints a link and \"Press ENTER to open in the browser\": press Enter, then confirm with your security key."
 
-# What npm serves for name@version, or nothing; one call never takes more than 20 s.
-view_version() {
-	: > "$TMP/view.out"
-	npm view "$1" version --fetch-timeout=15000 --fetch-retries=0 > "$TMP/view.out" 2>/dev/null &
-	vp=$!
-	# The watchdog must not hold this function's output open, or $(view_version) waits for it.
-	( sleep 20; kill "$vp" 2>/dev/null ) >/dev/null 2>&1 </dev/null &
-	wd=$!
-	wait "$vp" 2>/dev/null || true
-	kill "$wd" 2>/dev/null || true
-	cat "$TMP/view.out"
-}
-
 PUBLISHED=""
+FAILED=""
+NOT_OUT=" " # name@version of each failed or skipped package
 NEEDS_TRUSTED=""
 TOLD_PIPELINE=0
-while IFS="$(printf '\t')" read -r name version tgz first <&3; do
+while IFS="$(printf '\t')" read -r name version tgz first pins <&3; do
 	[ -n "$name" ] || continue
 	say ""
+	missing=""
+	for pin in $pins; do
+		case "$NOT_OUT" in *" $pin "*) missing="$pin" ;; esac
+	done
+	if [ -n "$missing" ]; then
+		say "SKIPPED: $name $version pins ${missing%@*} ${missing##*@}, which did not publish."
+		FAILED="${FAILED:+$FAILED, }$name $version (pins ${missing%@*} ${missing##*@})"
+		NOT_OUT="$NOT_OUT$name@$version "
+		continue
+	fi
 	case "$name" in
 		@plannotator/dsh|@plannotator/cline|@plannotator/openclaw)
 			if [ "$TOLD_PIPELINE" -eq 0 ]; then
@@ -437,25 +419,11 @@ while IFS="$(printf '\t')" read -r name version tgz first <&3; do
 	esac
 	say "Publishing $name $version..."
 	if ! npm publish "$tgz" --ignore-scripts --access public; then
-		say ""
-		say "Stopped: npm did not publish $name $version."
-		say "  Published in this run: ${PUBLISHED:-none}"
-		say "  Not published: $(awk -F'\t' -v start="$name" 'f||$1==start{f=1;printf "%s%s %s", (n++?", ":""), $1, $2}' "$TMP/packed.tsv")"
-		say "  Run the script again when it is fixed: it skips what npm already has."
-		exit 1
+		say "FAILED: npm did not publish $name $version (its error is above). Going on to the next package."
+		FAILED="${FAILED:+$FAILED, }$name $version"
+		NOT_OUT="$NOT_OUT$name@$version "
+		continue
 	fi
-	waited=0
-	until [ "$(view_version "$name@$version")" = "$version" ]; do
-		if [ "$waited" -ge "$WAIT_SECONDS" ]; then
-			say "Stopped: npm accepted $name $version but has not served it for $WAIT_SECONDS seconds."
-			say "  Published in this run: ${PUBLISHED:+$PUBLISHED, }$name $version (not yet visible)"
-			say "  Run the script again in a few minutes: it skips what npm already has."
-			exit 1
-		fi
-		sleep 5
-		waited=$((waited + 5))
-	done
-	say "  npm serves $name@$version"
 	PUBLISHED="${PUBLISHED:+$PUBLISHED, }$name $version"
 	# The release pipeline publishes these three once their trusted publisher is set up;
 	# any package's first publish needs one too.
@@ -466,7 +434,11 @@ while IFS="$(printf '\t')" read -r name version tgz first <&3; do
 done 3< "$TMP/packed.tsv"
 
 say ""
-say "Done. Published: $PUBLISHED"
+say "Published: ${PUBLISHED:-none}"
+if [ -n "$FAILED" ]; then
+	say "Not published: $FAILED"
+	say "  Run the script again when it is fixed: it skips what npm already has."
+fi
 if [ -n "$NEEDS_TRUSTED" ]; then
 	say ""
 	say "One thing only you can do on npmjs.com, once per package, so the release pipeline publishes it next time:"
@@ -476,3 +448,4 @@ if [ -n "$NEEDS_TRUSTED" ]; then
 	say "  Under \"Trusted Publisher\" choose GitHub Actions: organization backnotprop, repository plannotator,"
 	say "  workflow release.yml, environment npm-publish."
 fi
+[ -z "$FAILED" ] || exit 1

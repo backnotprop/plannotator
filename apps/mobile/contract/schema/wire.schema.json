@@ -4418,6 +4418,7 @@
         "archived",
         "done",
         "holding",
+        "landed",
         "new",
         "priority",
         "quiet",
@@ -4963,6 +4964,10 @@
         },
         "event_count": {
           "type": "integer"
+        },
+        "landed": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [

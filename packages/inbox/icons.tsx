@@ -228,17 +228,6 @@ function FaceMark({ face, big, children }: { face: OurFace; big?: boolean; child
  * the bar a tint of the same colour behind it, cut away around the P so the letter stays clean at 16 px.
  * Decorative (`aria-hidden`); the caller sizes and colours it (`className`).
  */
-/**
- * IconBook, outline 16 px, of Pierre's icons 2.0 beta (Apache-2.0, https://github.com/pierrecomputer/pierre), colours
- * through currentColor: a plan card's mark (plan/PlanCard.tsx), on its band and its full plan's tile.
- */
-export function PlanBookGlyph({ size = 16 }: { size?: number }) {
-  return (
-    <svg viewBox="0 0 16 16" width={size} height={size} fill="none" aria-hidden="true" focusable="false" data-plan-book="">
-      <path fill="currentColor" d="M12.5 0.375C13.3975 0.375 14.125 1.10254 14.125 2V11C14.125 11.6621 13.7283 12.2302 13.1602 12.4834C13.0631 12.5675 12.9688 12.6453 12.8818 12.7139C12.6484 12.8978 12.5 13.1814 12.5 13.5C12.5 13.8768 12.7087 14.2045 13.0166 14.375H13.5C13.8452 14.375 14.125 14.6548 14.125 15C14.125 15.3452 13.8452 15.625 13.5 15.625H4C2.82639 15.625 1.875 14.6736 1.875 13.5V3C1.875 1.55025 3.05025 0.375 4.5 0.375H12.5ZM4 12.625C3.51675 12.625 3.125 13.0168 3.125 13.5C3.125 13.9832 3.51675 14.375 4 14.375H11.7041C11.5749 14.1104 11.5 13.8143 11.5 13.5C11.5 13.1862 11.5724 12.8892 11.7012 12.625H4ZM4.5 1.625C3.74061 1.625 3.125 2.24061 3.125 3V11.5645C3.39199 11.4436 3.68785 11.375 4 11.375H4.5V1.625ZM5.5 11.375H12.5C12.7071 11.375 12.875 11.2071 12.875 11V2C12.875 1.79289 12.7071 1.625 12.5 1.625H5.5V11.375Z" />
-    </svg>
-  );
-}
 
 export function PlannotatorMark({ className }: { className?: string }) {
   return (

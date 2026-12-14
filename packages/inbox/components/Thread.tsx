@@ -4,7 +4,7 @@ import { postDecisions, threadHasQuestionCards } from '../decisionExport';
 import { ThreadPullsButton } from '../threadPulls/ThreadPulls';
 import { machineOf } from '../inboxUrl';
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { capturePlace, holdPlace, landingBlock, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
+import { capturePlace, holdPlace, landingBlock, landingTop, latestInViewTop, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { noteReviews } from '../contextNotes/model';
@@ -191,12 +191,11 @@ export type { ThreadPaneProps };
 import { DeliveredLine, EndedActions } from '../parts/EndedActions';
 import { ReactionTray } from './ReactionTray';
 import { MessageReactHost, useMessageReactApi } from '../thread/MessageReactHost';
-import { ReactFace } from '../thread/ReactStrip';
 import { footAck } from '../thread/footAck';
 import { useHoldPress } from '../holdPress';
 import { threadChipName } from '../threadChip';
 import { OpenQuestionsButton } from './OpenQuestions';
-import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
+import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, markFootWraps, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
 import { useTextUnderFoot } from '../footLine';
 import { usePhoneFootFit } from '../thread/phoneFootFit';
 import { clearPhoneHead, fitPhoneHead } from '../headFit';
@@ -812,14 +811,14 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
   const foldBand = (run: number): React.ReactNode => {
     const rest = stillHidden(fold.hidden[run]!, fold.shown[run]);
     const total = rest.length;
-    const n = Math.min(FOLD_STEP, total);
+    const n = Math.min(FOLD_STEP, total), runs = earlierRunsLabel(rest, thread.messages);
     return (
       <div className="ib-mfold ib-mfold-steps" key={`fold-${run}`} data-middle-fold="" role="group" aria-label={`${plural(total, 'earlier message')} folded`}>
         <div className="ib-mfold-row">
           <button type="button" className="ib-mfold-b ib-mfold-step" data-fold-head="" data-fold-step="" onClick={() => stepRun(run, false)} aria-label={`Show ${plural(n, 'earlier message')}`}>
             <span>
               <Icon name="arrowUp" size={14} />
-              {earlierRunsLabel(rest, thread.messages) ?? `Show ${formatCount(n)} earlier`}
+              <span className="ib-mfold-n">{runs?.[0] ?? `Show ${formatCount(n)} earlier`}</span>{runs && <span className="ib-mfold-range">{runs[1]}</span>}
               {n < total && <span className="ib-mfold-when"> · {formatCount(total)} hidden</span>}
             </span>
           </button>
@@ -1906,8 +1905,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const previous = divider?.previousElementSibling as HTMLElement | null | undefined;
     // The back line must be on screen: the message above it (held open by an unsent pick, say) stays in view only if the line still fits below it.
     const above = previous && (!divider!.hasAttribute('data-snooze-back-line') || previous.offsetHeight + divider!.offsetHeight + 12 <= body.clientHeight) ? previous : null;
-    body.scrollTop = divider ? Math.max(0, (above ? above.offsetTop : divider.offsetTop) - 6) : latestInViewTop(body);
-  }, [foldState, thread.thread_id]);
+    body.scrollTop = divider ? Math.max(0, above ? landingTop(above, phone) : divider.offsetTop - 6) : latestInViewTop(body, phone);
+  }, [foldState, thread.thread_id, phone]);
 
   // After a fold or an open: the message the person acted on stays where it
   // was, and keeps focus. Then the header subject and the pill follow. Only
@@ -4082,8 +4081,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     const key = `${row.getBoundingClientRect().width}|${footSig}`;
     if (!force && key === rowFittedFor.current) return;
     rowFittedFor.current = key;
-    // Only with the draft status at the row's end (a computer's foot); a phone's buttons fit themselves.
-    const fit = footStatusShown ? fitWholeFootRowForms(row) : null;
+    const fit = footStatusShown ? fitWholeFootRowForms(row) : null; // only with the draft status (a computer's foot)
+    markFootWraps(row);
     setRowFit((current) => (current?.level === fit?.level && current?.max === fit?.max ? current : fit));
   };
   // Every render (after the open questions button drew itself), and whenever the row's width changes.
@@ -4608,7 +4607,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                 }}
                 onPost={decisionsPostable ? postOn : undefined}
                 postOnAdd={postAfterAdd}
-                review={pullReview}
+                review={pullReview} phone={phone}
               />
             )}{artifactsButton && (
               <Tip content={withShortcut(artifactsOn ? 'Back to the thread' : linksOnly ? 'Links' : 'Artifacts: every file, image and guided review in this thread', { scope: inboxThreadShortcuts, action: 'artifacts' })}>
@@ -4946,6 +4945,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   filesOpen,
                   changed: fileCount > 0 ? changedCount(messageFiles) : 0,
                   live: liveMessage(message),
+                  face: reactApi.offered(message) ? (reactApi.plain() ? 'plain' : 'skills') : null,
                   acts,
                   copy: newestCopyHost,
                 }}
@@ -5127,7 +5127,6 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                     onMoved={onChanged}
                   />
                 )}
-                {!phone && reactApi.offered(message) && <ReactFace messageId={message.id} plain={reactApi.plain()} />}
               </div>
               </ArmScope>
             </article>,
@@ -5309,11 +5308,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   openRequest={trayRequest}
                 />
               )}
-              {/* The session ended (the note above says so): what the person can do about it, with Reply; one line on a phone too (thread/phoneFootFit.ts). */}
-              {endedActions}
-              {/* What is open comes right after the actions (Reply, the reaction, an ended session's two): the open
-                  questions, then the checklist, at the buttons' usual gap, never pushed to the bar's far end (the owner,
-                  2026-11-08: "I want them next to the button"). The order here is the tab order too. */}
+              {/* What is open comes right after Reply and the reaction, one group with them ("Uniform A"): the open questions, then
+                  Plan; then an ended session's two, then the checklist's line, each after a hairline. This is the tab order too. */}
               {/* The thread's open questions (approval "inbox-thread-open-questions"): a list that takes the person to each
                   card, with Re-ask at its foot (owner, 2026-10-23: the open questions again, in one message per session). */}
               {openQShown && (
@@ -5343,6 +5339,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               )}
               {/* A plan waiting for Start (plan/PlanWaiting.tsx), then the agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
               <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
+              {/* The session ended (the note above says so): what the person can do about it; one line on a phone too (thread/phoneFootFit.ts). */}
+              {endedActions}
               {stepLists.length > 0 && (
                 <StepsButton
                   lists={stepLists}
@@ -5353,7 +5351,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   }}
                   boardCard={threadSteps?.boardCard ?? null}
                   onPane={sidePane.into('working')}
-                  answeredSince={stepsAnswered}
+                  answeredSince={stepsAnswered} messages={thread.messages}
                 />
               )}
               {/* The in-thread New message button is off (approval "inbox-acknowledge", 2026-10-15): Reply and compose cover it.

@@ -694,9 +694,9 @@ export interface PlannotatorConfig {
    */
   inboxMarkReadWarning?: boolean;
   /**
-   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): shown unless false. False once the person
-   * hid it (its right-click menu, the thread's ⋯ menu, or the rail's one-time tip). Written by those
-   * (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
+   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): off unless true. True once the person showed
+   * it from the thread's ⋯ menu (or Undo on a hide); false once they hid it (its right-click menu, the ⋯ menu). Written
+   * by those (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
    */
   inboxThreadTicks?: boolean;
   /**
@@ -905,17 +905,15 @@ export interface PlannotatorConfig {
     launch_tip?: { shownAt?: string; key?: string; launchedAt?: string };
     /** The Sidebar tip (packages/shared/inbox/sidebar-tip.ts): held while unseen, stamped once seen, outside the line. */
     sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
-    /** The Group tip (packages/shared/inbox/band-tip.ts): stamped once when shown, or when a band's menu was opened first. */
-    band_tip?: { shownAt?: string; key?: string; usedAt?: string };
     /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
     swarm_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
     /**
-     * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
-     * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
+     * The message rail pointer at the thread's ⋯ (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside
+     * the line. (An earlier tip beside the rail kept `ticks_tip`, read by nothing now.)
      */
-    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string; heldKey?: string; heldAt?: string; holds?: number };
+    rail_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The "Update Claude Code" dialog (packages/shared/inbox/old-claude-code.ts): stamped once when shown, outside the line. */
     old_claude_code?: { shownAt?: string; key?: string; version?: string };
   };
@@ -3755,6 +3753,23 @@ export function resolveForgejoToken(
     }
   }
   return null;
+}
+
+/**
+ * The hosts (`host`, or `host:port`) of the https Forgejo / Gitea origins a token is configured for, the same
+ * sources `resolveForgejoToken` reads: the only Forgejo hosts the Inbox ever asks about a pull request (#4700). An
+ * http origin is left out: a pull request's link, and so its key, is always https.
+ */
+export function forgejoTokenHosts(config: PlannotatorConfig, env: Record<string, string | undefined> = process.env): Set<string> {
+  const hosts = new Set<string>();
+  const add = (origin: string | undefined) => {
+    const normalized = origin ? normalizeForgejoOrigin(origin) : null;
+    if (normalized?.startsWith("https://") && resolveForgejoToken(config, normalized, env)) hosts.add(normalized.slice("https://".length));
+  };
+  add(env.PLANNOTATOR_FORGEJO_URL?.trim());
+  const tokens = config.forgejoTokens;
+  if (tokens && typeof tokens === "object" && !Array.isArray(tokens)) for (const key of Object.keys(tokens)) add(key);
+  return hosts;
 }
 
 /**

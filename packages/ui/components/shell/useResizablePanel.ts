@@ -1,13 +1,14 @@
 // Copied from the Workspaces app's useResizablePanel hook for the Inbox
 // sidebar (the owner, 2026-10-09: the same component and motion).
-// Port: the width persists through Plannotator's cookie storage instead of
-// localStorage, as every Plannotator setting does (a session's port changes).
+// Port: the width persists through Plannotator's storage (the host's
+// `storageBackend` seam, cookies by default) instead of localStorage, and only
+// under a `storageKey`: without one it remembers nothing.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { storage } from "@plannotator/ui/utils/storage";
+import { storage } from "../../utils/storage";
 
 interface UseResizablePanelOptions {
-	storageKey: string;
+	storageKey?: string;
 	defaultWidth?: number;
 	minWidth?: number;
 	maxWidth?: number;
@@ -66,8 +67,8 @@ export interface ResizeHandleProps {
 	style: React.CSSProperties;
 }
 
-function getStoredWidth(storageKey: string, minWidth: number, maxWidth: number) {
-	const saved = storage.getItem(storageKey);
+function getStoredWidth(storageKey: string | undefined, minWidth: number, maxWidth: number) {
+	const saved = storageKey && storage.getItem(storageKey);
 	if (!saved) return undefined;
 	const n = Number(saved);
 	// Clamp finite out-of-range values instead of rejecting (contract §3:
@@ -274,7 +275,7 @@ export function useResizablePanel({
 						// widthRef is always clamped ≥ minWidth here, so only
 						// accepted widths ever reach storage.
 						setWidth(widthRef.current);
-						storage.setItem(storageKey, String(widthRef.current));
+						if (storageKey) storage.setItem(storageKey, String(widthRef.current));
 					}
 				}
 				cleanup();
@@ -298,7 +299,7 @@ export function useResizablePanel({
 			widthRef.current = w;
 			applyRef.current?.(w);
 			setWidth(w);
-			storage.setItem(storageKey, String(w));
+			if (storageKey) storage.setItem(storageKey, String(w));
 		},
 		[effectiveMax, minWidth, storageKey],
 	);

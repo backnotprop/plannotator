@@ -178,8 +178,9 @@ test('desktop: the button sits after Edit draft, its list names state and place,
   const foot = pane.locator('.ib-pfoot');
   const button = foot.locator('[data-open-questions]');
   // 6 listed: the queue, rate limits, the 409, the flag (picked), the new logging one, the runbook. The replaced one is
-  // left out. The button counts the 5 unanswered: the flag is in the draft (approval "reply-bar-pairs").
-  await expect(button).toHaveText('5 open questions');
+  // left out. The button counts the 5 unanswered: the flag is in the draft (approval "reply-bar-pairs"). The 409
+  // stopped the agent: the button says so beside the count ("Uniform A").
+  await expect(button).toHaveText('5 open questions· Stopped');
   await expect(button).toHaveAttribute('aria-haspopup', 'menu');
   await expect(button).toHaveAttribute('aria-expanded', 'false');
   await expect(foot.getByRole('button', { name: 'Re-ask', exact: true })).toHaveCount(0);
@@ -268,8 +269,8 @@ test('phone (WebKit, iPhone 15) with a pick waiting: the buttons on one row, and
       const button = page.locator('.ib-pfoot [data-open-questions]');
       // A pick waits: Send, Draft 1 and this button share one row, so the label is as short as it must be.
       await expect(page.locator('.ib-pfoot [data-edit-draft] [data-draft-count]')).toHaveText('1');
-      await expect(button).toHaveText(/^5( open( questions)?)?$/);
-      await expect(button).toHaveAccessibleName('5 open questions');
+      await expect(button).toHaveText(/^5( open( questions)?)?· Stopped$/);
+      await expect(button).toHaveAccessibleName('5 open questions, Stopped');
       expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await expectOneRow(page);
       await button.click();
@@ -305,8 +306,9 @@ test('beside a file (the 440 px thread column) with a pick waiting: every foot b
     await expect(pane.locator('.ib-pfoot [data-foot-status] [data-draft-foot]')).toContainText('1 pick');
     const button = pane.locator('.ib-pfoot [data-open-questions]');
     // Without a Re-ask button beside it (it is in the list now) the full words may fit; the name is whole either way.
-    await expect(button).toHaveAccessibleName('5 open questions');
-    await expect(button).toHaveText(/^5( open)?( questions)?$/);
+    // The 409 question stopped the agent: the name says so ("Uniform A"), and the words do where they fit.
+    await expect(button).toHaveAccessibleName('5 open questions, Stopped');
+    await expect(button).toHaveText(/^5( open)?( questions)?· Stopped$/);
     await expectOneRow(page);
     if (width === 1280) {
       await page.mouse.move(10, 10);
@@ -316,7 +318,7 @@ test('beside a file (the 440 px thread column) with a pick waiting: every foot b
   await page.setViewportSize({ width: 1440, height: 900 });
   // Without a file the full words come back.
   await page.goto(`${world.url}#thread=${world.threadId}`);
-  await expect(page.locator('section.ib-pane .ib-pfoot [data-open-questions]')).toHaveText('5 open questions');
+  await expect(page.locator('section.ib-pane .ib-pfoot [data-open-questions]')).toHaveText('5 open questions· Stopped');
   expect(world.errors).toEqual([]);
 });
 
@@ -326,7 +328,7 @@ test('phone (Chromium, Pixel 7) with a pick waiting: every foot button on one ro
     const page = await context.newPage();
     await page.goto(`${world.url}#thread=${world.threadId}`);
     await expect(page.locator('.ib-pfoot [data-edit-draft] [data-draft-count]')).toHaveText('1');
-    await expect(page.locator('.ib-pfoot [data-open-questions]')).toHaveAccessibleName('5 open questions');
+    await expect(page.locator('.ib-pfoot [data-open-questions]')).toHaveAccessibleName('5 open questions, Stopped');
     await expectOneRow(page);
     await shot(page, 'fix-phone-412-pick');
   } finally {
@@ -456,7 +458,7 @@ test('Skip from the list: "Skip…", tick two, "Skip 2" saves what the card\'s S
   }
   expect(skipShape(byCard.answer)).toMatchObject({ selected: [], skipped: true });
   // Saved skips are answers in the draft: the button counts the 2 still unanswered (the 409 and the logging one).
-  await expect(button).toHaveText('2 open questions');
+  await expect(button).toHaveText('2 open questions· Stopped');
   // At rest again: three skipped rows, quiet.
   await page.mouse.move(10, 10);
   for (const scheme of ['light', 'dark'] as const) {

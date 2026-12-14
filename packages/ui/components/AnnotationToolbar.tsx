@@ -466,6 +466,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   return createPortal(
     <div
       ref={toolbarRef}
+      data-pn-portal=""
       data-pn-annotation-toolbar-centered={isCentered ? 'true' : undefined}
       // Touch placement (host opt-in, finger pointer): which side of the
       // selection it took. theme.css sizes the buttons for a thumb here.

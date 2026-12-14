@@ -15,7 +15,6 @@
  */
 
 import type { InboxStepStatus } from '@plannotator/core/inbox-types';
-import { pieGeometry } from './model';
 
 export function StepGlyph({ status, size = 14 }: { status: InboxStepStatus; size?: number }) {
   const box = { width: size, height: size, viewBox: '0 0 14 14', 'aria-hidden': true as const };
@@ -69,4 +68,22 @@ export function StepsPie({ done, total, size = 13 }: { done: number; total: numb
       {full ? <circle className="w" cx={c} cy={c} r={ri} /> : path ? <path className="w" d={path} /> : null}
     </svg>
   );
+}
+
+/**
+ * The plan's mark (Linear's project progress): a ring, and the done share as a wedge inside it. On the foot's button
+ * when no step is worked on or waits (fresh, all done), and on each list's head. `path` is null for none done; `full`
+ * for all.
+ */
+export function pieGeometry(done: number, total: number, size: number): { c: number; r: number; ri: number; path: string | null; full: boolean } {
+  const c = size / 2;
+  const r = c - 0.9;
+  const ri = r - 2;
+  const share = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
+  if (share >= 1) return { c, r, ri, path: null, full: true };
+  if (share <= 0) return { c, r, ri, path: null, full: false };
+  const angle = share * 2 * Math.PI;
+  const x = c + ri * Math.sin(angle);
+  const y = c - ri * Math.cos(angle);
+  return { c, r, ri, path: `M${c} ${c}V${c - ri}A${ri} ${ri} 0 ${share > 0.5 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}Z`, full: false };
 }

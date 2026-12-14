@@ -12,15 +12,15 @@
 import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { useEndedSessions } from '../components/ReplyRoute';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
-import { planCommentPlaces, planFiles } from './planModel';
-import { planPressWord } from './planDecisionsModel';
+import { planCommentPlaces, planFiles } from '@plannotator/ui/components/plan-card/planModel';
+import { planPressWord } from '@plannotator/ui/components/plan-card/planDecisionsModel';
 import { planMarkNow } from './planSwitches';
 import { isInboxNote, type InboxAnnotationRecord, type InboxAttachmentState, type InboxMessageWire, type InboxStepsWire } from '@plannotator/core/inbox-types';
 import { sameSession, type SendTarget } from '../sendTargets';
 import { usePlanShare, type PlanSendMark } from './planShare';
 
 export { usePlanWaiting, PlanWaitingChip } from './PlanWaiting';
-export { planHoldsFiles } from './planModel';
+export { planHoldsFiles } from '@plannotator/ui/components/plan-card/planModel';
 export type { PlanSendMark } from './planShare';
 
 export interface PlanThreadInput {

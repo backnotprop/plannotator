@@ -280,7 +280,7 @@ export const DiffDisplayOptionsPopover: React.FC<DiffDisplayOptionsPopoverProps>
           {triggerContent}
         </Popover.Trigger>
       </HostTitle>
-      <Popover.Portal>
+      <Popover.Portal data-pn-portal="">
         <Popover.Positioner align="end" sideOffset={6} className="z-50">
           <Popover.Popup
             aria-label="Diff display"

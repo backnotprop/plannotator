@@ -2,14 +2,14 @@
 // (the owner, 2026-10-09: the same component and motion): the resizable
 // width as an element-scoped MotionValue, the reversible resize-to-dismiss,
 // click-to-collapse on the edge, the peek, and `--sidebar-width` as the
-// committed at-rest width. Port: the open state is the Inbox's (`open` /
-// `onOpenChange`, from its settings store), so the snap-close and the edge
-// click call `onOpenChange` directly instead of Workspaces' close and open
-// refs; the width range is the Inbox's (232 px is the record's width;
+// committed at-rest width. Port: the open state is the host's (`open` /
+// `onOpenChange`; uncontrolled from `defaultOpen` without them), so the
+// snap-close and the edge click set it directly instead of Workspaces' close
+// and open refs; the width range is the Inbox's (232 px is the record's width;
 // Workspaces runs 275 in 240 to 520); the page frame, search, assistant and
 // the rest of AppShell stay in Workspaces.
 
-import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMotionValue, type MotionValue } from "motion/react";
 
 import { CollapsibleEdge, ResizeHandle } from "./CollapsibleEdge";
@@ -26,26 +26,41 @@ const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 520;
 
 export function SidebarShell({
-	open,
-	onOpenChange,
+	open: openProp,
+	onOpenChange: onOpenChangeProp,
+	defaultOpen = true,
+	widthStorageKey,
+	toggleShortcut,
 	navigation,
 	className,
 	toggleNotice = null,
 	children,
 }: {
-	open: boolean;
+	open?: boolean;
+	onOpenChange?: (open: boolean) => void;
+	/** The first open state when `open` is not passed. */
+	defaultOpen?: boolean;
+	/** Where the dragged width is remembered (the `storageBackend` seam). None: nothing is remembered. */
+	widthStorageKey?: string;
+	/** See SidebarProvider: a ⌘/Ctrl key that toggles the sidebar. None by default. */
+	toggleShortcut?: string;
 	/** A dot on the sidebar toggle while the sidebar is closed (an update waiting). */
 	toggleNotice?: SidebarToggleNotice | null;
-	onOpenChange: (open: boolean) => void;
 	/** The sidebar's contents, drawn docked, in the peek and in the phone sheet. */
 	navigation: ReactNode;
 	className?: string;
 	children: ReactNode;
 }) {
+	const [ownOpen, setOwnOpen] = useState(defaultOpen);
+	const open = openProp ?? ownOpen;
+	const onOpenChange = (next: boolean) => {
+		if (openProp === undefined) setOwnOpen(next);
+		onOpenChangeProp?.(next);
+	};
 	// Latest-ref via effect, read only by the hook's pointer handlers.
 	const widthApplyRef = useRef<(width: number) => void>(() => {});
 	const sidebarResize = useResizablePanel({
-		storageKey: "plannotator-inbox-sidebar-width",
+		storageKey: widthStorageKey,
 		defaultWidth: SIDEBAR_DEFAULT,
 		minWidth: SIDEBAR_MIN,
 		maxWidth: SIDEBAR_MAX,
@@ -79,6 +94,7 @@ export function SidebarShell({
 			onOpenChange={onOpenChange}
 			widthValue={sidebarWidth}
 			toggleNotice={toggleNotice}
+			toggleShortcut={toggleShortcut}
 			className={className}
 			style={{ "--sidebar-width": `${sidebarResize.width}px` } as CSSProperties}
 		>

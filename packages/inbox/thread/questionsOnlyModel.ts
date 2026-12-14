@@ -12,7 +12,7 @@
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { OpenActionItem, OpenQuestion } from '../openQuestions';
-import { hasPlanBlock } from '../plan/planModel';
+import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 
 /** One message's cards in one part of the view: its questions (keys, in its order), then its action items. */
 export interface QuestionsOnlyGroup {

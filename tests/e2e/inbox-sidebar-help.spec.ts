@@ -70,8 +70,14 @@ async function pick(page: Page, item: string): Promise<void> {
   await help(page).focus();
   await page.keyboard.press('Enter');
   await expect(menu(page)).toBeVisible();
-  for (let i = 0; i < 8 && (await focused(page)) !== item; i++) await page.keyboard.press('ArrowDown');
-  expect(await focused(page)).toBe(item);
+  // Each press waits for focus to land on the next row: read at once, a slow move looked like no move and the loop ran past.
+  for (let i = 0; i < 8; i++) {
+    const at = await focused(page);
+    if (at === item) break;
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(() => focused(page)).not.toBe(at);
+  }
+  await expect.poll(() => focused(page)).toBe(item);
   await page.keyboard.press('Enter');
 }
 

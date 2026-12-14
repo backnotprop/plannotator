@@ -198,8 +198,14 @@ claude --plugin-dir ./apps/hook
 
 ## Development
 
+Use Bun for source builds so the repository's dependency patches are applied.
+An unpatched file-tree dependency can leave the Code Review page blank.
+
+The Inbox app's Vite build needs about 4 GB of Node heap, more than Node's default on a machine with 8 GB of RAM. Its
+`build` and `build:surface` scripts (`apps/inbox/package.json`) start Node with `--max-old-space-size=4096` themselves.
+
 ```bash
-bun install
+bun install --frozen-lockfile
 
 # Run any app
 bun run dev:hook       # Hook server (plan review)
@@ -370,6 +376,8 @@ These are the flags `.github/workflows/release.yml` compiles with; without the `
 **Partial-diff compatibility patch (#2264).** `patches/@pierre%2Fdiffs@1.7.2.patch` lets `FileDiff.loadFilesIfNecessary()` return without hydrating when no `loadDiffFiles` callback is configured. Plannotator already loads and validates full contents through `/api/file-content`; a missing or stale response must leave a readable partial diff, not crash either review surface when `expandUnchanged` is enabled. Pierre still hides expansion controls for partial diffs without a loader, and `prepareForEditing()` still rejects incomplete content. Carry this patch forward when upgrading `@pierre/diffs` until upstream supports externally hydrated partial diffs without throwing. The same patch adds the `cutLongLines` option (long lines drawn whole, never cut; see "Long lines are always drawn whole" in `guides-and-shared-ui.md`): carry it forward too, in the stock patch and in `vendor/pierre-diffs/fork.patch`. So is change (10) of `vendor/pierre-diffs/FORK.md` (`InteractionManager.reconnectHoveredLine`: the gutter "+" stays on the line a still pointer rests on when every row is drawn again); `packages/review-editor/utils/diffPlusAfterRedraw.test.ts` checks both copies.
 
 **Release versions:** a release bumps 11 version files together, `apps/dsh-plugin/package.json` (`@plannotator/dsh`), `apps/cline-plugin/package.json` (`@plannotator/cline`) and `apps/openclaw-plugin/package.json` (`@plannotator/openclaw`) among them; `scripts/check-release-version.mjs` lists them and fails on a mismatch. The full procedure is [`.agents/skills/release/SKILL.md`](../../.agents/skills/release/SKILL.md). `bun run build` also builds the DeepSeek Harness plugin (`build:dsh`), the Cline plugin (`build:cline`) and the OpenClaw plugin (`build:openclaw`), whose type checks and tests run in the release workflow's `test` job with everything else.
+
+**npm publish re-runs.** Each publish step in `release.yml`'s `npm-publish` job runs `scripts/npm-publish-once.sh <tarball> <npm publish flags>`: it reads the name and version from the tarball, skips a version npm already has (`npm view`; a 404 means not there, any other error fails the step), and retries a Sigstore transparency log error (`TLOG_CREATE_ENTRY_ERROR`) once, after checking the version did not land anyway. So "Re-run failed jobs" finishes a release whose publish stopped halfway. `scripts/npm-publish-once.test.ts` guards it with a stub npm.
 
 **OpenClaw on npm and ClawHub.** `release.yml` packs `@plannotator/openclaw` like `@plannotator/cline` (an `NPM_SUBJECTS` tarball, scanned and in the SBOM attestation) and publishes it last, in a step allowed to fail until the owner has published its first version by hand and set up its npm trusted publisher; remove that step's `continue-on-error` then. ClawHub is not automated yet: after a release, publish the same version to ClawHub (`clawhub package publish` from `apps/openclaw-plugin`, after `bun run build:openclaw`; the tarball must carry `dist/`, `openclaw.plugin.json` and `package.json`), and bump `openclaw.compat` and `openclaw.build` in its package.json when it is checked against a newer OpenClaw.
 

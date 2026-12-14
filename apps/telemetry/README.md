@@ -20,8 +20,13 @@ Nothing else: no IP address, no header, no `request.cf` field (country, city, ne
 ## Routes
 
 - `POST /ping`: a body over 160 bytes gets `413`, by its Content-Length before any byte is read, or once the read passes 160 bytes; a body that is not exactly those four keys (`version` X.Y.Z, `age_week` 1-4, `tool` one of the five, `first` 0 or 1), or those four and `favicon` (one of `glass`, `yellow`, `face`, `none`), gets `400`; otherwise the upserts and `204`.
-- `GET /totals`: `{"days":[{"day","users","age_week":{"1":..},"versions":{"0.28.46":..},"tools":{"plan":..},"favicon":{"glass":..}}]}` for the last 90 days, public (`access-control-allow-origin: *`). Served from the Cache API (`caches.default`) for 5 minutes, so repeated GETs do not read D1. `users`, `age_week` and `versions` count computers (from `daily_total`); `tools` counts computers per tool (from `daily`); `favicon` counts computers per favicon (from `daily_favicon`), only from releases that send it, so it adds up to less than `users` while older releases still ping.
-- Anything else: `404`; a wrong method: `405`.
+- Anything else, `/totals` included: `404`; a wrong method: `405`.
+
+Nothing reads the tables back over HTTP. The owner reads all totals with a read-only D1 query, as for the usage totals (below, "Reading the usage totals"), for example users per day:
+
+```sh
+bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, SUM(n) AS users FROM daily_total GROUP BY day ORDER BY day"
+```
 
 ## Usage reports (`POST /usage`)
 
@@ -68,7 +73,7 @@ A report's `v` is the version of the fact list it was built against. The Worker 
 - Version 1: the first list.
 - Version 2: adds the Inbox switches `swarm`, `coordinator` and `thread_pane`, so every experimental switch is reported. Only the `inbox` group changed: plan, annotate and code review reports are still version 1.
 - Version 3: adds the Inbox list's view (`inbox.list.view_smart`, `view_simple`, `view_agents`), a switch of view (`view_switched`), its orders (`sort_recent`, `sort_sent`), and the person's own use that day: whether they used the Inbox window (`inbox.person.used`), how many Sends they made (`inbox.person.sends`) and how many times they opened a thread (`inbox.person.threads_opened`). Again only the `inbox` group changed.
-- Version 4: adds thirteen Inbox facts on how the person keeps up (`USAGE_KEEPING_UP_FACTS`; their rules and buckets: `docs/agent-guides/server-and-storage.md`, "Keeping up"): `inbox.threads.open`, `inbox.threads.waiting` and `inbox.threads.idle_7d` (buckets `0`, `1-5`, `6-20`, `21-100`, `101-500`, `501+`), `inbox.answer_time.{under_5m,under_1h,under_1d,longer}`, `inbox.answered_how.{recommended,other_choice,own_words}` and `inbox.questions.withdrawn` (the usual buckets), `inbox.messages.ask_nothing` (`few`, `0-25%`, `25-50%`, `50-75%`, `75-100%`) and `inbox.answer_hours` (`0`, `1-3`, `4-8`, `9-12`, `13+`). A version-4 fact holds only a value from its own list (another fact's bucket, a number or any other text is `400`). Its rows are keyed by the fact's text like every other: no migration. They are not published: `GET /totals` is unchanged (below, "Why there is no public endpoint yet"). `test/fixtures/usage-report-v3.json` is a version-3 report as releases before version 4 send it (`usage-report-v2.json` the same for version 2).
+- Version 4: adds thirteen Inbox facts on how the person keeps up (`USAGE_KEEPING_UP_FACTS`; their rules and buckets: `docs/agent-guides/server-and-storage.md`, "Keeping up"): `inbox.threads.open`, `inbox.threads.waiting` and `inbox.threads.idle_7d` (buckets `0`, `1-5`, `6-20`, `21-100`, `101-500`, `501+`), `inbox.answer_time.{under_5m,under_1h,under_1d,longer}`, `inbox.answered_how.{recommended,other_choice,own_words}` and `inbox.questions.withdrawn` (the usual buckets), `inbox.messages.ask_nothing` (`few`, `0-25%`, `25-50%`, `50-75%`, `75-100%`) and `inbox.answer_hours` (`0`, `1-3`, `4-8`, `9-12`, `13+`). A version-4 fact holds only a value from its own list (another fact's bucket, a number or any other text is `400`). Its rows are keyed by the fact's text like every other: no migration. They are not published (below, "Why there is no public endpoint yet"). `test/fixtures/usage-report-v3.json` is a version-3 report as releases before version 4 send it (`usage-report-v2.json` the same for version 2).
 
 A fact added after version 1 writes its `0` row too. Releases from before it send the same group without that fact, so its `0` count cannot be worked out from `daily_usage_reports`. With the zero stored, the sum of the fact's rows is the number of reports that carried it. No new table and no migration: rows are keyed by the fact's text.
 
@@ -78,11 +83,9 @@ To add a fact: give it `since` (the new version) in `packages/core/usage-metrics
 
 Why there is no public endpoint yet: anyone can send reports. A day takes reports for 7 days after it ends, so someone could send forged reports into a day that is still open, for example 5 reports for every value of every fact. Once the day is published, every count is then at least 5, so a rule that hides counts from 1 to 4 shows them all, and subtracting the forged 5 gives back the real counts. On a day with one real report, that is that person's whole report. Some facts are also tied to each other (the Inbox's count of agents started is `0` exactly when the count for each place it can start them is `0`), so published counts can be combined to give a small count. Until both are solved, the totals are not published.
 
-`GET /totals` is unchanged.
-
 ### To deploy (the owner or the ops orchestrator runs these; never CI)
 
-Safe before any release sends: the migration only adds two tables, and the Worker only adds one route, `POST /usage` (`/ping` and `/totals` answer exactly as before; their tests are unchanged). Order matters: migration first, then the Worker (a Worker that writes to tables that do not exist yet would answer `/usage` with an error). Deploy before the release that sends. A release that sends to a Worker that is not deployed yet, or is down, loses nothing: the client gets a 404 or an error, says nothing, and tries again the next day for up to 7 days.
+Safe before any release sends: the migration only adds two tables, and the Worker only adds one route, `POST /usage` (`/ping` answers exactly as before; its tests are unchanged). Order matters: migration first, then the Worker (a Worker that writes to tables that do not exist yet would answer `/usage` with an error). Deploy before the release that sends. A release that sends to a Worker that is not deployed yet, or is down, loses nothing: the client gets a 404 or an error, says nothing, and tries again the next day for up to 7 days.
 
 Run every step in order. Run steps 0 and 1 from the repository root, and every later step from `apps/telemetry` (`cd apps/telemetry`). Every D1 command names the database, `plannotator-ping`.
 
@@ -131,9 +134,9 @@ Run every step in order. Run steps 0 and 1 from the repository root, and every l
 
 6. Before: note today's ping totals, to compare after.
    ```sh
-   curl -s https://ping.plannotator.ai/totals | head -c 300
+   bunx wrangler d1 execute plannotator-ping --remote --command "SELECT day, SUM(n) AS users FROM daily_total GROUP BY day ORDER BY day DESC LIMIT 2"
    ```
-   Expected: `{"days":[{"day":"…","users":…` (the live totals).
+   Expected: today's and yesterday's `users`.
 
 7. See the pending migration.
    ```sh
@@ -159,7 +162,7 @@ Run every step in order. Run steps 0 and 1 from the repository root, and every l
     ```
     Expected: `Uploaded plannotator-ping`, `Deployed plannotator-ping triggers`, `ping.plannotator.ai (custom domain)`.
 
-11. Check, after deploying. Each request below is refused before any write, so these add nothing to the totals. (`GET /totals` is answered from a 5-minute cache that may have been filled before the deploy, so it alone proves nothing: the POSTs below reach the new Worker directly.)
+11. Check, after deploying. Each request below is refused before any write, so these add nothing to the totals.
     ```sh
     # The ping still works: an invalid ping body is refused by the ping route.
     curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' https://ping.plannotator.ai/ping
@@ -169,14 +172,13 @@ Run every step in order. Run steps 0 and 1 from the repository root, and every l
     curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: text/plain' -d '{}' https://ping.plannotator.ai/usage
     # The usage totals are not public.
     curl -s -o /dev/null -w '%{http_code}\n' https://ping.plannotator.ai/usage-totals
+    # Neither are the ping totals.
+    curl -s -o /dev/null -w '%{http_code}\n' https://ping.plannotator.ai/totals
     ```
-    Expected, line by line: `400`, `400`, `415`, `404`. A `404` on the second or third line means the old Worker is still serving: wait a minute and run them again.
+    Expected, line by line: `400`, `400`, `415`, `404`, `404`. A `404` on the second or third line, or a `200` on the last, means the old Worker is still serving: wait a minute and run them again.
 
-12. After the cache window (5 minutes after step 11), check the ping totals again.
-    ```sh
-    curl -s https://ping.plannotator.ai/totals | head -c 300
-    ```
-    Expected: the same shape as in step 6, with today's `users` the same or higher.
+12. A few minutes later, run step 6's query again.
+    Expected: today's `users` the same or higher.
 
 Rollback, if any check fails (from `apps/telemetry`):
 ```sh

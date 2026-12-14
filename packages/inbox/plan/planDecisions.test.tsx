@@ -16,7 +16,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
-import { planDecisionCommentLine, planFootActions } from './planDecisionsModel';
+import { planDecisionCommentLine, planFootActions } from '@plannotator/ui/components/plan-card/planDecisionsModel';
 import { planMarkNow, planSwitchKey, setPlanSwitchStore } from './planSwitches';
 
 const hasDom = typeof document !== 'undefined';
