@@ -411,6 +411,7 @@ export function createInboxLaunch(options: {
 }) {
   const { store, json } = options;
   const runSteps = options.runSteps ?? createRunSteps();
+  const stepFeeds = createRunStepFeeds(runSteps);
   const now = options.now ?? Date.now;
   /**
    * When this Inbox started: a launch from before it may have been waiting already (`waitedFromBefore`), and a wait
@@ -658,7 +659,7 @@ export function createInboxLaunch(options: {
     startLog,
     displayFolder: options.displayFolder,
     bridge: options.live,
-    steps: createRunStepFeeds(runSteps),
+    steps: stepFeeds,
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),
     branchThere: (folder, branch) => gitBranchThere(gitRuntime, folder, branch, START_PLACES_WAIT_MS),
@@ -3586,6 +3587,23 @@ ${result.text}`);
           return [{ launch_id: launch.id, session, thread_id: root.thread_id, host: launch.agent, project_id: root.project_id, started_at: launch.started_at, started: !!launch.session_ref, run: run?.state ?? null, turn_error: run?.turn_error === true, scratch: launch.scratch ? basename(launch.folder) : null, scheduled: !!root.scheduled_run, ...(launch.inner ? { inner: launch.inner } : {}), rex: inboxLaunchRexUnstoppable(launch), t3: inboxLaunchInT3(launch), orca: inboxLaunchInOrca(launch), adopted: !!launch.adopted_session }];
         }),
       );
+    },
+
+    /**
+     * The launch a Claude Code session runs for, when the Inbox started it (not deleted): its rolling lines come from
+     * the session's own plugin (`steps_wanted` on its poll, then `steps` events). Null for any other session.
+     */
+    claudeLaunchOf(session: string): string | null {
+      for (const root of roots()) {
+        const launch = root.launch!;
+        if (!launch.deleted_at && launch.agent === "claude-code" && inboxLaunchedSession(root) === session) return launch.id;
+      }
+      return null;
+    },
+
+    /** A Claude Code session's `steps` event, into its launch's rolling lines. */
+    claudeSteps(launchId: string, events: unknown): void {
+      stepFeeds.claude(launchId, events);
     },
 
     /** The `orca` an Orca start runs, with its env (the Orca wake sends a reply through the same one); null when none. */

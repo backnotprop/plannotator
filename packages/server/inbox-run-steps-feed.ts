@@ -77,6 +77,8 @@ export interface RunStepFeeds {
   opencode(launchId: string, event: unknown): void;
   /** One ACP `session/update`'s `update`. The turn's start and end are the launcher's (`steps.turnStart`/`turnEnd`). */
   acp(launchId: string, update: unknown): void;
+  /** A Claude Code session's `steps` bridge event (the plugin's `turn.step` chunks and `tool.call` ends): its events. */
+  claude(launchId: string, events: unknown): void;
 }
 
 export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
@@ -180,6 +182,35 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
       if (type === "session.tool.success" || type === "session.tool.failed") {
         opencodeTools.delete(key);
         return steps.finish(launchId, key, { failed: type === "session.tool.failed" });
+      }
+    },
+
+    claude(launchId, raw) {
+      for (const one of Array.isArray(raw) ? raw : []) {
+        const event = obj(one);
+        const key = id(event.id);
+        switch (event.kind) {
+          case "turn_start":
+            steps.turnStart(launchId);
+            break;
+          case "turn_end":
+            steps.turnEnd(launchId);
+            break;
+          case "words":
+            steps.words(launchId, event.as === "thinking" ? "Thinking" : "Writing", text(event.text));
+            break;
+          case "tool": {
+            if (!key) break;
+            const words = inboxToolStepWords({ name: text(event.name) || null, input: event.input });
+            // Its name comes first and its input once whole: the same call, described again.
+            if (event.input === undefined) steps.begin(launchId, { key, ...words });
+            else steps.update(launchId, key, words);
+            break;
+          }
+          case "tool_end":
+            if (key) steps.finish(launchId, key, { detail: text(event.detail) || undefined, failed: event.failed === true });
+            break;
+        }
       }
     },
 

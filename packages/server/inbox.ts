@@ -197,6 +197,8 @@ import { messageReaskInput, reaskAllReachable, reaskThreadAll } from "@plannotat
 import {
   INBOX_ASK_BRIDGE_PREFIX,
   INBOX_ASK_WAITS_FIELD,
+  INBOX_BRIDGE_STEPS_EVENT,
+  INBOX_STEPS_WANTED_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_MAX_MS,
   INBOX_BRIDGE_POLL_PATH,
@@ -5552,12 +5554,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told,
       // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
       const reloadOffer = () => live.reloadAnswerFor(session, body);
+      // The rolling lines: a Claude Code session the Inbox started sends what it does (`steps` events, below).
+      const stepsWanted = bridgeHost(body) === "claude-code" && launch.claudeLaunchOf(session) !== null ? { [INBOX_STEPS_WANTED_FIELD]: true } : {};
       const items = handedOut();
       const now = commands(items);
       if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
       if (now.length > 0 || waitMs === 0 || ask.waits(session)) {
         answered();
-        return json({ commands: now, ...askWaits(), ...reloadOffer() });
+        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted });
       }
       return new Promise<Response>((resolve) => {
         let done = false;
@@ -5574,7 +5578,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           } finally {
             answered();
           }
-          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer() }));
+          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted }));
         };
         const timer = setTimeout(finish, waitMs);
         const unsubscribe = store.subscribe((line) => {
@@ -5612,6 +5616,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const host = bridgeHost(body);
     if (body.type === "state") {
       live.stateChanged(session, host, body);
+      return json({ ok: true });
+    }
+    // What a Claude Code session the Inbox started did (the rolling lines); any other session's is not kept.
+    if (body.type === INBOX_BRIDGE_STEPS_EVENT) {
+      const launchId = host === "claude-code" ? launch.claudeLaunchOf(session) : null;
+      if (launchId) launch.claudeSteps(launchId, body.events);
       return json({ ok: true });
     }
     // An item this session took for a session its conversation continues is recorded for that one, the session

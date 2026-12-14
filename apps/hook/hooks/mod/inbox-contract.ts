@@ -2208,6 +2208,32 @@ export function parseInboxAskWaits(text: string): boolean {
 }
 
 /**
+ * The rolling lines under "<agent> is working" (inbox-launch.md, "The rolling lines"): set (`true`) on every poll
+ * answer to a Claude Code session the Inbox started. Its connection then sends what the session does in each main
+ * turn as `{ type: INBOX_BRIDGE_STEPS_EVENT, events }` bridge events, gathered over a moment. A state, not an event:
+ * an older connection never reads it, and an older Inbox never sets it, so neither meets the other's new event.
+ */
+export const INBOX_STEPS_WANTED_FIELD = 'steps_wanted'
+
+export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
+
+/** One thing the session did, in a `steps` event: its turn's start and end, its words, a tool call and its end. */
+export type InboxBridgeStep =
+  | { kind: 'turn_start' }
+  | { kind: 'turn_end' }
+  | { kind: 'words'; as: 'thinking' | 'writing'; text: string }
+  | { kind: 'tool'; id: string; name: string; input?: unknown }
+  | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string }
+
+export function parseInboxStepsWanted(text: string): boolean {
+  try {
+    return (JSON.parse(text) as Record<string, unknown>)[INBOX_STEPS_WANTED_FIELD] === true
+  } catch {
+    return false
+  }
+}
+
+/**
  * The poll field (`true`) by which a Claude Code connection says it reloads
  * Plannotator by itself (`/reload-plugins`, owner approval "cc-auto-reload")
  * when a poll answer carries INBOX_RELOAD_FIELD. An older connection never

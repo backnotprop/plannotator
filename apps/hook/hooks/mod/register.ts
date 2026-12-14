@@ -93,6 +93,7 @@
  * logic lives behind `Host` in controller.ts.
  */
 
+import { stepTap, stepThrough } from './run-steps'
 import { AUTO_RELOAD_ARGS, AUTO_RELOAD_COMMAND, hidesReloadOutput } from './auto-reload'
 import { PlannotatorMod } from './controller'
 import {
@@ -1618,7 +1619,14 @@ export function register(on: On) {
   // companion plugin's hook reports through openForCompanion, 2.1.326+) or settles. No other tool's permission prompt
   // is seen, so none is told.
   // The body stays inline: Claude Code's check of this module follows `$` only into functions at the top of the file.
-  on('tool.call', async ($: Engine, e: any, next: Next) => {
+  // The rolling lines (inbox-launch.md, "The rolling lines"): what a session the Inbox started does in its main turns,
+  // sent through the bridge (InboxLink.step) while the Inbox asks for it (run-steps.ts). Watched only: every chunk and
+  // result goes on as it came. A subagent's own steps are not the session's: the subagent's call is one step.
+  const stepLink = () => (allowed && mod && !mod.isDisposed && mod.inbox?.wantsSteps ? mod.inbox : null)
+  on('tool.call', async ($: Engine, e: any, passOn: Next) => {
+    // The rolling lines: a main-loop call's end, as its result tells it, or plainly done when answered here.
+    const step = stepThrough(e?.agentId ? null : stepLink(), e, passOn)
+    const next = step.next
     const callId = typeof e?.tool_use_id === 'string' && e.tool_use_id ? e.tool_use_id : null
     const candidate = allowed && callId && (e.tool === ASK_QUESTION_TOOL || e.tool === SHELL_TOOL) ? mod : null
     const watching = candidate && !candidate.isDisposed ? candidate : null
@@ -1673,6 +1681,7 @@ export function register(on: On) {
       }
     } finally {
       if (watching && callId) watching.onToolSettled(callId)
+      step.settled()
     }
   })
 
@@ -1874,6 +1883,7 @@ export function register(on: On) {
 
   on('turn.start', async ($: Engine, e: any, next: Next) => {
     if (!e.agentId) await plainReminderAgain($)
+    if (!e.agentId) stepLink()?.step({ kind: 'turn_start' })
     // A main turn no prompt.submit of ours saw start (our own plugin turns):
     // the conversation is classified here, before its first answer exists,
     // whatever session.start has decided yet.
@@ -1902,12 +1912,13 @@ export function register(on: On) {
     if (instance && !instance.isDisposed) instance.onLoopStep(typeof e.agentId === 'string' ? e.agentId : undefined)
     // A main-loop model request is going out: a reply Send now put into the turn is in it (inbox.ts).
     if (instance && !instance.isDisposed && !e.agentId && typeof e.turnId === 'string') instance.onMainStep(e.turnId)
-    if (!instance || !instance.turns.ownsTurn(e.turnId)) return yield* next(e)
+    const tap = stepTap(e.agentId ? null : stepLink())
+    if (!instance || !instance.turns.ownsTurn(e.turnId)) return yield* tap(next(e))
     // A question's turn that someone else's prompt entered settles here: this
     // request carries their prompt, so nothing it says is the question's answer.
     instance.onTurnStep(e.turnId)
-    if (!instance.turns.ownsTurn(e.turnId)) return yield* next(e)
-    const stream = next(e)
+    if (!instance.turns.ownsTurn(e.turnId)) return yield* tap(next(e))
+    const stream = tap(next(e))
     let step = await stream.next()
     while (!step.done) {
       const chunk = step.value
@@ -1921,6 +1932,7 @@ export function register(on: On) {
   })
 
   on('turn.complete', async ($: Engine, e: any, next: Next) => {
+    if (!e.agentId) stepLink()?.step({ kind: 'turn_end' })
     if (allowed && mod && !mod.isDisposed && !e.agentId && typeof e.turnId === 'string') {
       mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
     }
