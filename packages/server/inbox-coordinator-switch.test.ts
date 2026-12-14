@@ -300,8 +300,22 @@ describe("to a new agent", () => {
     expect((await w.switchTo({ session: NEW })).code).toBeUndefined();
     await save([w.project.id, harbor.id]);
     expect(opened(note)).toEqual([website.root]);
+    // A folder inside a repository added now, with no launch of the chat's agent to keep it: the next agent gets that folder, not the repository.
+    const inside = join(w.folder, "..", "data", "agents-home", "mono", "packages", "api");
+    mkdirSync(inside, { recursive: true });
+    Bun.spawnSync(["git", "init", "-q"], { cwd: join(w.folder, "..", "data", "agents-home", "mono") });
+    const added = await w.window(`/api/inbox/coordinators/${(await w.record()).id}/settings`, { settings: {}, add_folder: realpathSync(inside) });
+    expect([added.status, added.status === 200 ? "" : await added.text()]).toEqual([200, ""]);
     // Given to a new one again: what is ticked now.
-    expect(opened((await w.switchTo(start)).coordinator!.switching!.message_id)).toEqual([harbor.root]);
+    const third = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    expect(opened(third)).toEqual([harbor.root, realpathSync(inside)]);
+    await w.switchTo({ cancel: true });
+
+    // Given back to the agent the chat started with: its old launch opens what is ticked now, not what was then.
+    await w.poll("session-f1", FAKE);
+    expect((await w.switchTo({ session: "session-f1" })).code).toBeUndefined();
+    await until(() => opened(chat)?.length === 2, "its folders brought up to date");
+    expect(opened(chat)).toEqual([harbor.root, realpathSync(inside)]);
   }, 30_000);
 
   test("a start that fails leaves the chat with its agent; Cancel takes the line away, and another pick works", async () => {

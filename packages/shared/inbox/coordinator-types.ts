@@ -154,6 +154,8 @@ export interface InboxCoordinator {
   sits_in?: string;
   /** On `GET /api/inbox/coordinators` only (never stored): a switch its new agent has not taken yet. Absent: none, or an older Inbox. */
   switching?: InboxCoordinatorSwitching;
+  /** The folders its ticked projects open by (a project's root, or the worktree or subfolder picked of it), whoever is its agent. Absent: never settled yet. */
+  folders?: string[];
   /** The chat's newest switch that was settled (its note), so it is settled once, over a restart too. */
   switched?: { message_id: string; at: string };
   /** The reminders it set (`remind`), oldest first; one is gone once it fires or is forgotten. */

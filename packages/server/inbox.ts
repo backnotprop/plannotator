@@ -6656,13 +6656,28 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const found = own ? null : await findProjects(one).catch(() => null);
       return { folder: one, projects: own ? [own.id] : (found?.projects.map((p) => p.id) ?? []), unknown: found?.unresolved === true };
     }));
-  // What a new agent in its chat starts with (a switch, or a reply in place of one that ended): what its agent has open,
-  // else its ticked projects, by the folders last picked of them.
-  const coordinatorStartFolders = async (c: InboxCoordinator): Promise<string[]> => {
-    const open = launch.openFolders(c.thread_id);
-    if (open?.also) return open.folders;
-    const picked = await coordinatorPicked(open?.folders ?? launch.lastFolders(c.thread_id));
-    return coordinatorFolders({ ids: coordinatorOpens(coordinatorSettings(c)), before: [], picked, rootOf: (id) => store.project(id)?.root ?? null });
+  /**
+   * The folders a coordinator's ticked projects open by, kept on its record, so they hold whoever is its agent. `before`:
+   * the projects ticked until this Save; `added`: the folder just picked. Null once it ended. Its record is read again
+   * after each wait on git, until nothing changed meanwhile.
+   */
+  const settleCoordinatorFolders = async (id: string, before: readonly string[] | null = null, added: string | null = null): Promise<string[] | null> => {
+    for (let tries = 0; ; tries++) {
+      const c = coordinators.get(id);
+      if (!c || c.ended_at) return null;
+      const open = launch.openFolders(c.thread_id);
+      const last = launch.lastFolders(c.thread_id);
+      const base = c.folders ?? [...(open?.folders ?? []), ...last];
+      const picked = await coordinatorPicked([...new Set([...base, ...(added ? [added] : [])])]);
+      const now = coordinators.get(id);
+      if (!now || now.ended_at) return null;
+      const ids = coordinatorOpens(coordinatorSettings(now));
+      if (tries < 5 && JSON.stringify([c.folders, coordinatorOpens(coordinatorSettings(c))]) !== JSON.stringify([now.folders, ids])) continue;
+      const settled = !!c.folders || !!open?.also || last.length > 0;
+      const folders = coordinatorFolders({ ids, before: settled ? (before ?? ids) : [], picked, rootOf: (one) => store.project(one)?.root ?? null });
+      coordinators.setFolders(id, folders);
+      return folders;
+    }
   };
   const coordinatorRoutes = createInboxCoordinatorRoutes({
     on: coordinatorOn,
@@ -6694,14 +6709,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
     onProjects: async (c, { before, folder }) => {
-      const open = launch.openFolders(c.thread_id);
-      const picked = await coordinatorPicked([...(open?.folders ?? []), ...(folder ? [folder] : [])]);
-      // Read again after the wait: stopped meanwhile, nothing is opened or told.
+      const folders = await settleCoordinatorFolders(c.id, before, folder);
       const now = coordinators.get(c.id);
-      if (!now || now.ended_at) return;
-      const ids = coordinatorOpens(coordinatorSettings(now));
-      const changed = launch.setAlsoFolders(c.thread_id, coordinatorFolders({ ids, before: open?.also ? (before ?? ids) : [], picked, rootOf: (id) => store.project(id)?.root ?? null }));
-      if (changed || before) coordinatorMadeNotes!.projectsChanged(now);
+      if (!folders || !now) return;
+      if (launch.setAlsoFolders(c.thread_id, folders) || before) coordinatorMadeNotes!.projectsChanged(now);
     },
     projectOfFolder: async (folder, create) => {
       const real = await launch.folderToOpen(folder, create);
@@ -6845,10 +6856,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     sessions: () => compose.sessionsModel(),
     launch,
     resolveProject,
-    opens: coordinatorStartFolders,
+    opens: async (c) => (await settleCoordinatorFolders(c.id)) ?? [],
     running: (session) => live.isSessionLive(session),
     continues: (session) => live.continuesOf(session),
     onSwitched: (id, from, to) => {
+      // Given back to an agent this chat started before: its launch opens what is ticked now, from its next start on.
+      const chat = coordinators.get(id)?.thread_id;
+      if (chat) void settleCoordinatorFolders(id).then((folders) => folders && launch.setAlsoFolders(chat, folders)).catch((error) => process.stderr.write(`[coordinator switch] ${id}: its folders were not brought up to date: ${error instanceof Error ? error.message : String(error)}\n`));
       coordinatorWatch?.switched(id);
       heldStoppedSoon();
       // An agent the Inbox launched has its face under its launch's id (the window's `InboxAgent.id`).
@@ -7014,7 +7028,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store, launch, live, resolveProject,
     opens: async (threadId) => {
       const c = coordinatorOn() ? coordinators.list().find((one) => !one.ended_at && one.thread_id === threadId) : null;
-      return c ? coordinatorStartFolders(c) : [];
+      return c ? ((await settleCoordinatorFolders(c.id)) ?? []) : [];
     },
     orcaChatOf: (session) => orcaWake.chatOf(session) });
   // A Combine's files copied from a linked computer wait as uploads until its new thread is here (inbox-combine-across.ts).
