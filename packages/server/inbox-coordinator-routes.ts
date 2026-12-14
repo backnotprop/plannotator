@@ -24,11 +24,11 @@
 import type { InboxCoordinator, InboxCoordinatorsWire } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import { chatRefusal, isLiveEntry, makeRefusal, type CoordinatorChatRoot } from "@plannotator/shared/inbox/coordinator";
-import { COORDINATOR_CAPS, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_CAPS, coordinatorOpens, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest } from "./inbox-cross-site";
-import type { InboxCoordinatorStore } from "./inbox-coordinators";
+import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 
 export const INBOX_COORDINATORS_ROUTE = "/api/inbox/coordinators";
 
@@ -62,6 +62,10 @@ export interface InboxCoordinatorRoutesOptions {
   onMade?: (coordinator: InboxCoordinator) => void;
   /** After a Save that changed the instructions' text: the Inbox tells the chat's agent. */
   onInstructions?: (coordinator: InboxCoordinator) => void;
+  /** After a Save that changed its projects: the Inbox opens their folders to the chat's agent and tells it. */
+  onProjects?: (coordinator: InboxCoordinator) => void;
+  /** New coordinator's ticked projects, as its Send started the chat: the one it sits in, then the others. Absent: none. */
+  ticked?: (threadId: string) => Promise<string[]>;
 }
 
 const STATUS: Record<string, number> = {
@@ -107,6 +111,12 @@ function nameOf(value: unknown): string | null {
   if (typeof value !== "string" || value.trim().length > NAME_MAX) throw new InboxError("validation_error", `name: up to ${NAME_MAX} characters.`, { field: "name" });
   return value.trim() || null;
 }
+
+/** What a coordinator is told of its projects: a Save that leaves it the same tells nothing. */
+const scopeKey = (c: InboxCoordinator): string => {
+  const settings = coordinatorSettings(c);
+  return JSON.stringify([settings.looks_after, coordinatorOpens(settings)]);
+};
 
 export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOptions) {
   const { json } = options;
@@ -164,7 +174,17 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         if (isFieldRefusal(patch)) throw new InboxError("validation_error", patch.message, { field: patch.field });
         if (patch.starts_with && !options.knownAgent(patch.starts_with)) throw new InboxError("validation_error", "starts_with: an agent's id, or null.", { field: "starts_with" });
         if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
-        return done(options.coordinators.setSettings(id, patch));
+        if (patch.opens && !patch.opens.every(options.projectExists)) throw new InboxError("validation_error", "opens: this Inbox's project ids.", { field: "opens" });
+        const was = options.coordinators.get(id);
+        const saved = options.coordinators.setSettings(id, patch);
+        if (was && scopeKey(was) !== scopeKey(saved)) {
+          try {
+            options.onProjects?.(saved);
+          } catch (error) {
+            process.stderr.write(`[coordinator] the projects of ${id} were saved, not told: ${error instanceof Error ? error.message : String(error)}\n`);
+          }
+        }
+        return done(saved);
       }
       if (action === "clear") return done(options.coordinators.clearLines(id, clearLinesOf(body.lines)));
       if (action === "restart") {
@@ -184,6 +204,9 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     }
     const threadId = threadIdOf(body.thread_id);
     const name = nameOf(body.name);
+    // New coordinator's picker: the projects ticked there only, or every project with the ticked ones' files open.
+    const scope = body.looks_after;
+    if (scope !== undefined && scope !== "all" && scope !== "ticked") throw new InboxError("validation_error", 'looks_after: "all" or "ticked".', { field: "looks_after" });
     // An agent in it: its owner, or the agent the Inbox is starting there (New coordinator's Send: no session yet).
     const root = options.root(threadId);
     const refusal = chatRefusal(root, !!root?.launch || !!options.owner?.(threadId));
@@ -195,7 +218,9 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       const { code, message, ...details } = twice;
       throw new InboxError(code, message, details);
     }
-    const made = options.coordinators.make({ thread_id: threadId, name });
+    const ticked = scope ? ((await options.ticked?.(threadId)) ?? []).slice(0, COORDINATOR_CAPS.looks_after) : [];
+    let made = options.coordinators.make({ thread_id: threadId, name });
+    if (ticked.length > 0) made = options.coordinators.setSettings(made.id, scope === "ticked" ? { looks_after: ticked } : { opens: ticked });
     // The record is saved: a note that cannot be written must not turn the make into a failure the window would retry.
     try {
       options.onMade?.(made);

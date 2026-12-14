@@ -156,6 +156,27 @@ export function codexWritesTrust(configText: string | null): boolean {
   return mode === "workspace-write" || mode === "danger-full-access";
 }
 
+/**
+ * A coordinator's other ticked projects (`also_folders`) as Codex's own writable folders, with the person's kept (an
+ * override replaces their list). Only workspace-write reads it. A folder added later opens at the next resume. One the
+ * thread was started with stays open to it for good (codex 0.174.0 keeps it as a workspace root whatever a resume
+ * sends), so an empty list, which is still sent, closes only those added later. A `default_permissions` profile is the person's own sandbox and is left alone.
+ */
+export function codexAlsoFolders(configText: string | null, also: readonly string[] | undefined): Rpc {
+  if (!also) return {};
+  let parsed: Record<string, any> = {};
+  try {
+    parsed = configText ? (Bun.TOML.parse(configText) as Record<string, any>) : {};
+  } catch {
+    return {};
+  }
+  const profile = typeof parsed.profile === "string" ? parsed.profiles?.[parsed.profile] : undefined;
+  if (profile?.default_permissions !== undefined || parsed.default_permissions !== undefined) return {};
+  const own = profile?.sandbox_workspace_write?.writable_roots ?? parsed.sandbox_workspace_write?.writable_roots;
+  const kept = Array.isArray(own) ? own.filter((path: unknown): path is string => typeof path === "string") : [];
+  return { "sandbox_workspace_write.writable_roots": [...new Set([...kept, ...also])] };
+}
+
 const realPathOr = (path: string) => {
   try {
     return realpathSync(path);
@@ -707,6 +728,7 @@ export function createCodexLaunchHost(
       ...codexTrustOverride(text, launch.folder, real, codexTrustRoot(real), codexWritesTrust(text)),
       ...(data ? { [`mcp_servers.${INBOX_MCP_SERVER_NAME}.env.PLANNOTATOR_DATA_DIR`]: data } : {}),
       ...(own ? codexInboxToolsConfig() : {}),
+      ...codexAlsoFolders(text, launch.also_folders),
       ...codexThreadChoice(launch).config,
     };
     return Object.keys(config).length > 0 ? config : null;

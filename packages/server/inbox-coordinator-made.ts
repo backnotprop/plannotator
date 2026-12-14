@@ -21,7 +21,7 @@
 import type { InboxAddressee, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveCoordinator } from "@plannotator/shared/inbox/coordinator";
-import { coordinatorInstructionsNote } from "@plannotator/shared/inbox/coordinator-setup-words";
+import { COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED, coordinatorInstructionsNote } from "@plannotator/shared/inbox/coordinator-setup-words";
 import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorNoteName } from "./inbox-coordinator-run";
 
@@ -37,7 +37,7 @@ export interface CoordinatorMadeStore<L = unknown> {
 }
 
 /** What a held note is for; its words are made when it is written, so they are never out of date. */
-type NoteKind = "made" | "instructions";
+type NoteKind = "made" | "instructions" | "projects" | "setup";
 
 type ChatOwner = { host: string; session: string };
 
@@ -51,8 +51,9 @@ function readyOwner<L>(store: CoordinatorMadeStore<L>, c: InboxCoordinator, look
 function writeNote<L>(store: CoordinatorMadeStore<L>, c: InboxCoordinator, owner: ChatOwner, kind: NoteKind = "made"): InboxMessage | null {
   const to: InboxAddressee = { host: owner.host, session: owner.session };
   const setup = store.setup?.(c);
+  const first = kind === "projects" ? COORDINATOR_PROJECTS_CHANGED : kind === "setup" ? COORDINATOR_SETUP_CHANGED : COORDINATOR_MADE_NOTE;
   return store.tellAsCoordinator(c.thread_id, {
-    body: kind === "instructions" ? coordinatorInstructionsNote(c.instructions?.text) : setup ? `${COORDINATOR_MADE_NOTE}\n\n${setup}` : COORDINATOR_MADE_NOTE,
+    body: kind === "instructions" ? coordinatorInstructionsNote(c.instructions?.text) : setup ? `${first}\n\n${setup}` : first,
     to,
     coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" },
   });
@@ -97,6 +98,8 @@ export interface CoordinatorMadeNotes {
   made(c: InboxCoordinator): InboxMessage | null;
   /** The person saved other instructions: told now, or held as the made note is (which carries them itself). */
   instructionsChanged(c: InboxCoordinator): InboxMessage | null;
+  /** The person saved other projects: the same way, and one note with a held one of the instructions. */
+  projectsChanged(c: InboxCoordinator): InboxMessage | null;
   /** A wake under the person's words in chat `threadId` carried the recap: a held note for it is not needed. */
   recapped(threadId: string): void;
   /** Something changed (the store, a run line): a held note is looked at again shortly. */
@@ -165,10 +168,18 @@ export function createCoordinatorMadeNotes<L>(deps: CoordinatorMadeNotesDeps<L>)
     return null;
   };
 
+  const changedNote = (c: InboxCoordinator, kind: "instructions" | "projects"): InboxMessage | null => {
+    const before = held.get(c.id)?.kind;
+    // A made note still held says the setup page as it is when it is written: nothing more to hold.
+    if (before === "made") return null;
+    held.delete(c.id);
+    return tell(c, before && before !== kind ? "setup" : kind);
+  };
+
   return {
     made: (c) => tell(c, "made"),
-    // A made note still held says the instructions as they are when it is written: nothing more to hold.
-    instructionsChanged: (c) => (held.get(c.id)?.kind === "made" ? null : tell(c, "instructions")),
+    instructionsChanged: (c) => changedNote(c, "instructions"),
+    projectsChanged: (c) => changedNote(c, "projects"),
     recapped(threadId) {
       for (const [id, { chat }] of [...held]) if (chat === threadId) held.delete(id);
     },

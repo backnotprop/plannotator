@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { COORDINATOR_SETUP_CHANGED } from "@plannotator/shared/inbox/coordinator-setup-words";
 import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { createCoordinatorMadeNotes, COORDINATOR_MADE_SETTLE_MS, type CoordinatorMadeNotesDeps } from "./inbox-coordinator-made";
 import { createInboxCoordinators } from "./inbox-coordinators";
@@ -291,6 +292,18 @@ describe("the person saves other instructions", () => {
     expect(notes.check()).toBe(1);
     expect(tells[0]!.body).toContain("Second words.");
     expect(notes.check()).toBe(0);
+  });
+
+  test("projects and instructions saved before it is live go as one note that says both", () => {
+    const { coordinators, notes, state, tells, make } = setup();
+    const c = make();
+    notes.recapped("msg_chat");
+    notes.projectsChanged(coordinators.setSettings(c.id, { looks_after: ["prj_a"] }));
+    notes.instructionsChanged(coordinators.setInstructions(c.id, "Be brief."));
+    state.live = true;
+    expect(notes.check()).toBe(1);
+    expect(tells).toHaveLength(1);
+    expect(tells[0]!.body.startsWith(COORDINATOR_SETUP_CHANGED)).toBe(true);
   });
 
   test("while the made note is still held, only that one goes, as a made note", () => {

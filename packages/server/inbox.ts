@@ -453,6 +453,7 @@ import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxS
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
+import { coordinatorOpens } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
@@ -6671,11 +6672,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Its agent still starting (New coordinator's Send): the same note once it is live, unless the recap told it first.
     onMade: (c) => coordinatorMadeNotes!.made(c),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
+    // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
+    onProjects: (c) => {
+      launch.setAlsoFolders(c.thread_id, coordinatorOpens(coordinatorSettings(c)).flatMap((id) => store.project(id)?.root ?? []));
+      coordinatorMadeNotes!.projectsChanged(c);
+    },
+    ticked: async (threadId) => {
+      const root = store.message(threadId);
+      if (!root?.launch) return [];
+      const ids = [root.project_id];
+      for (const folder of root.launch.also_folders ?? []) ids.push((store.listProjects().find((p) => p.root === folder) ?? (await resolveProject(folder))).id);
+      return [...new Set(ids)];
+    },
   });
   // What its setup page says, under the recap and the made note (coordinator-setup-words.ts).
   const coordinatorSetup = (c: InboxCoordinator): string => {
     const looks = coordinatorSettings(c).looks_after;
-    return coordinatorSetupLines({ projects: looks === "all" ? null : looks.map((id) => store.project(id)?.name ?? id), instructions: c.instructions?.text });
+    const names = (ids: readonly string[]) => ids.map((id) => store.project(id)?.name ?? id);
+    return coordinatorSetupLines({ projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), instructions: c.instructions?.text });
   };
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {

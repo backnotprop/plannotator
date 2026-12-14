@@ -80,6 +80,8 @@ export interface InboxCoordinatorSettings {
   max_open: number;
   /** Every project, or these project ids. */
   looks_after: "all" | string[];
+  /** With `looks_after: "all"`: the projects ticked too, whose files it opens (`coordinatorOpens`). A list of projects opens them all. */
+  opens: string[];
 }
 
 export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted";

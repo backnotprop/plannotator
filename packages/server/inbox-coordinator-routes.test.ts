@@ -62,6 +62,7 @@ function setup(start: { on?: boolean } = {}) {
   const tells: { threadId: string; input: Parameters<CoordinatorMadeStore["tellAsCoordinator"]>[1] }[] = [];
   // What each Save that changed the instructions told the chat's agent.
   const saves: (string | null)[] = [];
+  const projects: unknown[] = [];
   const notes: CoordinatorMadeStore = {
     threadOwner: (threadId) => ({ host: "codex", session: `ses_${threadId}` }),
     tellAsCoordinator: (threadId, input) => {
@@ -88,6 +89,8 @@ function setup(start: { on?: boolean } = {}) {
       if (state.failNote) throw new Error("disk full");
       saves.push(c.instructions?.text ?? null);
     },
+    onProjects: (c) => void projects.push(c.settings),
+    ticked: async () => ["prj_a", "prj_b"],
     notRunning: () => state.notRunning,
     restart: async (c) => {
       if (state.restartFails) throw new InboxError("not_restarted", "It could not be started again.");
@@ -111,7 +114,7 @@ function setup(start: { on?: boolean } = {}) {
     if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { dir, state, coordinators, call, tells, saves, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
+  return { dir, state, coordinators, call, tells, saves, projects, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
 }
 
 const END = "/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/end";
@@ -349,13 +352,40 @@ describe("the person's parts", () => {
     expect(coordinators.get(id)?.instructions?.text).toBe("Propose first.");
   });
 
+  test("New coordinator's picker: the ticked projects only, or every project with the ticked ones' files open", async () => {
+    for (const [looks_after, settings] of [
+      ["ticked", { looks_after: ["prj_a", "prj_b"], opens: [] }],
+      ["all", { looks_after: "all", opens: ["prj_a", "prj_b"] }],
+      [undefined, { looks_after: "all", opens: [] }],
+    ] as const) {
+      const { call } = setup();
+      const made = await call("/api/inbox/coordinators", { body: { thread_id: "msg_chat", ...(looks_after ? { looks_after } : {}) } });
+      const c = made?.json.coordinator;
+      expect({ looks_after: "all", opens: [], ...c.settings }).toMatchObject(settings);
+    }
+    expect((await setup().call("/api/inbox/coordinators", { body: { thread_id: "msg_chat", looks_after: ["prj_a"] } }))?.status).toBe(422);
+  });
+
+  test("a Save that changes its projects is told once; one that leaves them as they were, or changes something else, is not", async () => {
+    const { call, coordinators, projects } = setup();
+    const id = made(coordinators);
+    const save = (settings: Record<string, unknown>) => call(at(id, "settings"), { body: { settings } });
+    await save({ max_open: 2 });
+    await save({ looks_after: "all" });
+    expect(projects).toEqual([]);
+    await save({ looks_after: ["prj_a"] });
+    await save({ looks_after: ["prj_a"] });
+    await save({ looks_after: "all", opens: ["prj_a"] });
+    expect(projects).toHaveLength(2);
+  });
+
   test("settings: each field checked, the rest kept, defaults until changed", async () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
     const one = await call(at(id, "settings"), { body: { settings: { max_open: 2 } } });
-    expect(one?.json.coordinator.settings).toEqual({ starts_with: null, max_open: 2, looks_after: "all" });
+    expect(one?.json.coordinator.settings).toEqual({ starts_with: null, max_open: 2, looks_after: "all", opens: [] });
     const two = await call(at(id, "settings"), { body: { settings: { starts_with: "codex", looks_after: ["prj_a", "prj_a", " prj_b "] } } });
-    expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", max_open: 2, looks_after: ["prj_a", "prj_b"] });
+    expect(two?.json.coordinator.settings).toEqual({ starts_with: "codex", max_open: 2, looks_after: ["prj_a", "prj_b"], opens: [] });
     for (const settings of [
       { max_open: 0 },
       { max_open: 13 },

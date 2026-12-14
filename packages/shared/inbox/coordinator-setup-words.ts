@@ -15,19 +15,33 @@ export const COORDINATOR_SETUP_PROJECTS_MAX = 10;
 export const COORDINATOR_INSTRUCTIONS_CHANGED = "The person changed your instructions on your setup page in their Plannotator Inbox. They hold from now on; there is nothing to answer.";
 export const COORDINATOR_INSTRUCTIONS_CLEARED = "The person cleared your instructions on your setup page in their Plannotator Inbox. The ones you had no longer hold; there is nothing to answer.";
 
+/** The note's first words when the person changed which projects it looks after, or whose files it opens. */
+export const COORDINATOR_PROJECTS_CHANGED = "The person changed your projects on your setup page in their Plannotator Inbox. This holds from now on; there is nothing to answer.";
+/** Both changed before it could be told. */
+export const COORDINATOR_SETUP_CHANGED = "The person changed your setup page in their Plannotator Inbox. This holds from now on; there is nothing to answer.";
+
 /** Whether a note's body is about the setup page, not a thread: its wake takes the Inbox's plain notice line. */
-export const isCoordinatorSetupNote = (body: string) => body.startsWith(COORDINATOR_INSTRUCTIONS_CHANGED) || body === COORDINATOR_INSTRUCTIONS_CLEARED;
+export const isCoordinatorSetupNote = (body: string) =>
+  [COORDINATOR_INSTRUCTIONS_CHANGED, COORDINATOR_PROJECTS_CHANGED, COORDINATOR_SETUP_CHANGED].some((words) => body.startsWith(words)) || body === COORDINATOR_INSTRUCTIONS_CLEARED;
 
 /** A project's name as one line of the Inbox's own words holds it: no brackets or line breaks. */
 const named = (name: string) => name.replace(/[[\]\p{Cc}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 
-/** The projects it looks after: `null` is every project on this computer. */
-export function coordinatorScopeLine(projects: readonly string[] | null): string {
-  const where = "Their ids and folders: plannotator inbox coordinator projects";
-  if (projects === null) return `[You look after every project on this computer. ${where}]`;
+const namesOf = (projects: readonly string[]) => {
   const shown = projects.slice(0, COORDINATOR_SETUP_PROJECTS_MAX).map(named);
   const more = projects.length - shown.length;
-  return `[You look after these projects only: ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}. ${where}]`;
+  return `${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+};
+
+/**
+ * The projects it looks after (`null`: every project on this computer), and the ones whose files it can open
+ * (`opens`, with every project; a list of projects opens them all). Only said past one: its own is always open.
+ */
+export function coordinatorScopeLine(projects: readonly string[] | null, opens: readonly string[] = []): string {
+  const where = "Their ids and folders: plannotator inbox coordinator projects";
+  const start = "When code needs changing in one, start an agent there.";
+  if (projects === null) return `[You look after every project on this computer. ${opens.length > 1 ? `You can open files in ${namesOf(opens)}. ${start} ` : ""}${where}]`;
+  return `[You look after these projects only: ${namesOf(projects)}. ${projects.length > 1 ? `You can open files in each. ${start} ` : ""}${where}]`;
 }
 
 /** The person's instructions, in their words; "" when there are none. */
@@ -43,8 +57,8 @@ export function coordinatorInstructionsLines(text: string | null | undefined): s
 }
 
 /** Both, as a wake carries them. */
-export function coordinatorSetupLines(setup: { projects: readonly string[] | null; instructions: string | null | undefined }): string {
-  return [coordinatorScopeLine(setup.projects), coordinatorInstructionsLines(setup.instructions)].filter(Boolean).join("\n\n");
+export function coordinatorSetupLines(setup: { projects: readonly string[] | null; opens?: readonly string[]; instructions: string | null | undefined }): string {
+  return [coordinatorScopeLine(setup.projects, setup.opens), coordinatorInstructionsLines(setup.instructions)].filter(Boolean).join("\n\n");
 }
 
 /** The note the person's Save of the instructions writes to a running coordinator. */

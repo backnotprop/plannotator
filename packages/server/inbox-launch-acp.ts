@@ -476,15 +476,18 @@ export function createAcpLaunchHost(ctx: LaunchHostContext, spec: AcpAgentSpec, 
       answered = true;
       const unusable = spec.initialized?.(hello) ?? null;
       if (unusable) return await fail(unusable);
+      // A coordinator's other ticked projects, for an agent that says it takes them; sent with every load, as ACP asks (agy 1.5.30 keeps one it had when a later load leaves it out).
+      const takesFolders = !!hello.agentCapabilities?.sessionCapabilities?.additionalDirectories;
+      const also = launch.also_folders && takesFolders ? { additionalDirectories: launch.also_folders } : {};
       let id: string;
       if (ref) {
         // The agent replays the history as updates before it answers: none of it is a turn.
-        await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session) }, readyMs);
+        await request(p, "session/load", { sessionId: ref, cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
         // The replayed history's tool calls are over: none of their input may be merged into a new call.
         p.toolCalls.clear();
         id = ref;
       } else {
-        const made = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session) }, readyMs);
+        const made = await request(p, "session/new", { cwd: launch.folder, mcpServers: mcpServers(session), ...also }, readyMs);
         if (typeof made.sessionId !== "string" || !made.sessionId) return await fail(`${name} answered session/new without a session`);
         id = made.sessionId;
         p.ref = id;

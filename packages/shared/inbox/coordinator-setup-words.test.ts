@@ -23,6 +23,13 @@ test("a project's name cannot close the Inbox's line; many projects are counted,
   expect(coordinatorScopeLine(Array.from({ length: 12 }, (_, i) => `p${i}`))).toContain("and 2 more");
 });
 
+test("it is told whose files it can open only when that is more than its own project", () => {
+  expect(coordinatorScopeLine(["harbor"])).not.toContain("open files");
+  expect(coordinatorScopeLine(["harbor", "ledger"])).toContain("You can open files in each.");
+  expect(coordinatorScopeLine(null, ["harbor"])).not.toContain("open files");
+  expect(coordinatorScopeLine(null, ["harbor", "ledger"])).toContain("You can open files in harbor, ledger.");
+});
+
 test("no instructions: the scope alone", () => {
   expect(coordinatorSetupLines({ projects: null, instructions: null })).toBe(coordinatorScopeLine(null));
 });
