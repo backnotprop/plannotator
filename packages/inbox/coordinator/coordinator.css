@@ -585,6 +585,13 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-actions .ib-co-decide { padding-inline: 6px; }
   .ib-co-actions .ib-co-open-thread { padding-inline: 2px; }
 }
+
+/* On a phone, what the coordinator opened waits under the bar: "<name> is open · View". */
+.ib-co-opened { flex: none; display: flex; align-items: baseline; gap: 4px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-co-opened > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
+.pn-inbox .ib-co-opened-view { flex: none; padding: 12px 8px; margin: -12px -8px; border: 0; background: none; color: var(--foreground); font: inherit; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; cursor: pointer; }
+.pn-inbox .ib-co-opened-view:hover { text-decoration-color: currentColor; }
+
 /* The coordinator chat as a message feed (approval "coordinator-chat-feed"). Coordinator chat only. */
 .pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
 .pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in oklch, var(--foreground) 11%, var(--card)); }
