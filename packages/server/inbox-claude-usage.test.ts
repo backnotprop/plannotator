@@ -195,7 +195,7 @@ describe("createClaudeUsage", () => {
   test("no claude on the PATH is not installed, and runs nothing", async () => {
     const t = setup();
     rmSync(join(t.bin, "claude"));
-    expect(await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read()).toEqual({ state: "not_installed" });
+    expect(await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read()).toEqual({ state: "not_installed", tool: "claude" });
   });
 });
 

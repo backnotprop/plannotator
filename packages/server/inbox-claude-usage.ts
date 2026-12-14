@@ -202,7 +202,7 @@ export function createClaudeUsage({ environment, dataDir, timeoutMs = INBOX_ACCO
   return {
     async read({ fresh = false }: { fresh?: boolean } = {}): Promise<InboxAccountsRead> {
       const claude = environment.which("claude");
-      if (!claude) return { state: "not_installed" };
+      if (!claude) return { state: "not_installed", tool: "claude" };
       const folders = readClaudeAccountFolders(dataDir);
       const rows = [{ key: MAIN_KEY, name: "Main", configDir: null as string | null }, ...folders.map((folder) => ({ key: folder.id, name: folder.name, configDir: claudeAccountDir(dataDir, folder.id) }))];
       const accounts = await Promise.all(

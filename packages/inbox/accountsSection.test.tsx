@@ -535,9 +535,9 @@ test.skipIf(!hasDom)('failed: a plain line for each reason, never its code; Refr
     await until(() => line()?.getAttribute('data-accounts-failed') === reason, reason);
     seen.add(line()!.textContent!);
   }
-  // Update is what a person can do about a format this build doesn't know.
+  // Only an older machine's claude-swap read fails as a whole, so updating it is what a person can do; an answer too big to read says so.
   expect(line()?.textContent).toContain('Update');
-  expect(seen.size).toBe(3);
+  expect(seen.size).toBe(2);
   expect(el.textContent).not.toMatch(/run_failed|bad_output|unknown_schema/);
   expect(el.querySelector('[data-account]')).toBeNull();
   serve(SAMPLE);
@@ -824,7 +824,7 @@ test.skipIf(!hasDom)('a linked machine that does not give a list says so in its 
     { id: 'ibx_old', name: 'Old', answer: () => ({ state: 'needs_update' }) },
     { id: 'ibx_odd', name: 'Odd', answer: () => ({ state: 'unreachable' }) },
     { id: 'ibx_slow', name: 'Slow', answer: () => ({ state: 'failed', reason: 'timed_out' }) },
-    { id: 'ibx_bare', name: 'Bare', answer: () => ({ state: 'not_installed' }) },
+    { id: 'ibx_bare', name: 'Bare', answer: () => ({ state: 'not_installed', tool: 'claude' }) },
     { id: 'ibx_wait', name: 'Wait', answer: () => new Promise(() => {}) },
   ];
   const el = await open('accounts');
@@ -833,7 +833,7 @@ test.skipIf(!hasDom)('a linked machine that does not give a list says so in its 
   expect(quiet('ibx_away')).toBe('Asleep');
   expect(quiet('ibx_old')).toBe('Update Plannotator');
   expect(quiet('ibx_odd')).toBe('The Inbox did not answer.');
-  expect(quiet('ibx_slow')).toBe('Claude Code timed out.');
+  expect(quiet('ibx_slow')).toBe('Update Plannotator on that machine.');
   expect(quiet('ibx_wait')).toBe('Reading accounts…');
   expect(machineOf(el, 'ibx_bare')!.querySelector('[data-accounts-missing] div')?.textContent).toBe("Claude Code isn't installed on Bare.");
   // None of it is this machine's alert, and none holds up this machine's list.

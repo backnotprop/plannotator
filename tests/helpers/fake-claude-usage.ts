@@ -7,7 +7,8 @@
  *
  * Each run appends the account it was for to `calls.log`. The answers can change between reads: call
  * `writeFakeClaude` again. Its files are replaced by rename, so a run never reads one half-written, and a run takes
- * its answer when it starts. An account with no answer prints nothing, as a Claude Code that never answered.
+ * its answer when it starts, in one read. An account with no answer prints nothing, as a Claude Code that never
+ * answered. Anything but the usage read (`claude -p …`) exits 2.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -59,26 +60,24 @@ export function fakeClaudeStdout(answer: Exclude<FakeClaudeAnswer, { hang: true 
 export function writeFakeClaude(dir: string, answers: Record<string, FakeClaudeAnswer>): string {
   mkdirSync(join(dir, 'answers'), { recursive: true });
   for (const [key, answer] of Object.entries(answers)) {
-    const file = join(dir, 'answers', key);
-    if ('hang' in answer) {
-      replaceFile(file, '', 0o644);
-      replaceFile(`${file}.mode`, 'hang', 0o644);
-      continue;
-    }
-    replaceFile(file, fakeClaudeStdout(answer), 0o644);
-    replaceFile(`${file}.mode`, `${answer.delay ?? 0} ${'exit' in answer ? (answer.exit ?? 0) : 0}`, 0o644);
+    // One file, its mode on the first line and the text after it, so a run never takes one answer's text with another's exit.
+    const mode = 'hang' in answer ? 'hang 0' : `${answer.delay ?? 0} ${'exit' in answer ? (answer.exit ?? 0) : 0}`;
+    replaceFile(join(dir, 'answers', key), `${mode}\n${'hang' in answer ? '' : fakeClaudeStdout(answer)}`, 0o644);
   }
   replaceFile(
     join(dir, 'claude'),
     [
       '#!/bin/sh',
+      // Only the usage read: anything else (a sign-in, a sign-out) is not this fake's to answer.
+      '[ "$1" = -p ] || exit 2',
       'key=main',
       '[ -n "$CLAUDE_CONFIG_DIR" ] && key=$(/usr/bin/basename "$CLAUDE_CONFIG_DIR")',
       `printf '%s\\n' "$key" >> ${quoted(join(dir, 'calls.log'))}`,
       `answer=${quoted(join(dir, 'answers'))}/$key`,
       '[ -f "$answer" ] || exit 0',
-      'out=$(/bin/cat "$answer")',
-      'set -- $(/bin/cat "$answer.mode")',
+      'all=$(/bin/cat "$answer")',
+      'set -- $(printf \'%s\\n\' "$all" | /usr/bin/head -n 1)',
+      'out=$(printf \'%s\\n\' "$all" | /usr/bin/tail -n +2)',
       `[ "$1" = hang ] && while :; do printf . >> ${quoted(join(dir, 'ticks'))}; /bin/sleep 0.05; done`,
       '[ "$1" != 0 ] && /bin/sleep "$1"',
       // A subshell: a closed pipe ends only it, and the run still goes on to its end.

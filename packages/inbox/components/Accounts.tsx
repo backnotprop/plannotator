@@ -7,9 +7,10 @@ import { CodeBox } from './ConnectPicker';
 import { clockTime, monthDay, weekdayName } from '../format';
 
 export const FAILURE_TEXT: Record<AccountsFailure, string> = {
-  timed_out: 'Claude Code timed out.',
-  run_failed: 'Claude Code failed.',
-  bad_output: 'Claude Code gave an unreadable answer.',
+  // A whole read fails only on a linked machine (an answer too big to read); the rest came from an older Plannotator.
+  timed_out: 'Update Plannotator on that machine.',
+  run_failed: 'Update Plannotator on that machine.',
+  bad_output: "That machine's answer couldn't be read.",
   unknown_schema: 'Update Plannotator on that machine.',
   unreachable: 'The Inbox did not answer.',
 };

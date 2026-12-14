@@ -179,7 +179,7 @@ function filesUnder(dir: string): string[] {
 test.skipIf(process.platform === "win32")("no claude on PATH reads as not installed, and runs nothing", async () => {
   const w = await world({ claude: null });
   expect(readdirSync(w.bin)).toEqual([]);
-  expect(await w.read()).toEqual({ state: "not_installed" });
+  expect(await w.read()).toEqual({ state: "not_installed", tool: "claude" });
 });
 
 describe.skipIf(process.platform === "win32")("who may read", () => {
@@ -312,7 +312,16 @@ describe.skipIf(process.platform === "win32")("a linked machine's accounts, thro
   test("a machine without Claude Code says so, as this one would", async () => {
     const far = await world({ claude: null });
     const near = await world();
-    expect(await near.readOf(await link(near, far))).toEqual({ state: "not_installed" });
+    expect(await near.readOf(await link(near, far))).toEqual({ state: "not_installed", tool: "claude" });
+  });
+
+  test("an older machine, which still reads through claude-swap, needs an update when it has none or its read fails: not Claude Code", async () => {
+    let sends: () => Response = () => Response.json({ state: "not_installed" });
+    const near = await world({ linkedTo: standInDoor(() => sends()) });
+    await onlineMachine(near);
+    expect(await near.readOf(FAR)).toEqual({ state: "needs_update" });
+    sends = () => Response.json({ state: "failed", reason: "timed_out" });
+    expect(await near.readOf(FAR)).toEqual({ state: "needs_update" });
   });
 
   test("a machine that is gone is offline, at once, and this machine's read goes on", async () => {
@@ -458,7 +467,7 @@ describe.skipIf(process.platform === "win32")("a linked machine's accounts, thro
     expect(JSON.stringify(read)).not.toMatch(/sk-ant|kept out/);
 
     sends = () => Response.json({ state: "failed", reason: "a sentence from the other side" });
-    expect(await near.readOf(FAR)).toEqual({ state: "failed", reason: "run_failed" });
+    expect(await near.readOf(FAR)).toEqual({ state: "needs_update" });
 
     // A machine that answers is awake. A shape this build can't read is a version apart, however the rows came.
     for (const answer of [() => Response.json({ state: "accounts", accounts: [{ number: 1 }, { number: "one" }] }), () => Response.json({ state: "a newer state" })]) {

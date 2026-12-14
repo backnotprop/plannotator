@@ -7,7 +7,7 @@
  * claude-swap's rows: the same shape, read the same way.
  */
 
-import type { InboxAccount, InboxAccountsFailure, InboxAccountsRead, InboxAccountUsage, InboxMachineAccountsRead, InboxUsageWindow } from "@plannotator/core/inbox-types";
+import type { InboxAccount, InboxAccountUsage, InboxMachineAccountsRead, InboxUsageWindow } from "@plannotator/core/inbox-types";
 /** How long a person waits for a read. The run goes on. */
 export const INBOX_ACCOUNTS_TIMEOUT_MS = 20_000;
 /** How long this Inbox waits for a linked machine: past its limit above, so a slow run comes back as its own `timed_out`. */
@@ -77,8 +77,6 @@ function account(row: unknown): InboxAccount | null {
   };
 }
 
-const FAILURES: readonly string[] = ["timed_out", "run_failed", "bad_output", "unknown_schema"] satisfies InboxAccountsFailure[];
-const failed = (reason: InboxAccountsFailure): InboxAccountsRead => ({ state: "failed", reason });
 
 function accountList(rows: unknown[]): InboxAccount[] | null {
   const accounts = rows.map(account);
@@ -93,8 +91,10 @@ function accountList(rows: unknown[]): InboxAccount[] | null {
  */
 export function parsePeerAccounts(value: unknown): InboxMachineAccountsRead {
   if (!isRecord(value)) return { state: "unreachable" };
-  if (value.state === "not_installed") return { state: "not_installed" };
-  if (value.state === "failed") return failed(typeof value.reason === "string" && FAILURES.includes(value.reason) ? (value.reason as InboxAccountsFailure) : "run_failed");
+  // Only an older Plannotator, which still reads through claude-swap, answers "not installed" without naming Claude
+  // Code, or a whole read that failed: what that machine needs is an update, not Claude Code.
+  if (value.state === "not_installed") return value.tool === "claude" ? { state: "not_installed", tool: "claude" } : { state: "needs_update" };
+  if (value.state === "failed") return { state: "needs_update" };
   const accounts = value.state === "accounts" && Array.isArray(value.accounts) ? accountList(value.accounts.slice(0, MACHINE_ACCOUNTS_MAX_ROWS)) : null;
   return accounts ? { state: "accounts", accounts } : { state: "needs_update" };
 }
