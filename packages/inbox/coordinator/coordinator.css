@@ -525,9 +525,9 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"]:has(+ .ib-message[data-author="person"]) .ib-body { border-bottom-right-radius: 8px; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-body [data-print-region="article"] > :last-child { margin-bottom: 0; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
-.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 2px 10px; margin: 5px 6px 0; padding: 0; border: 0; background: none; box-shadow: none; text-align: right; line-height: 1.5; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: block; width: auto; margin: 5px 6px 0; padding: 0; border: 0; background: none; box-shadow: none; text-align: right; line-height: 1.5; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-dl-main, .ib-dl-text, .ib-tipwrap) { display: inline; }
-.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-dl-acts { display: inline-flex; gap: 10px; white-space: nowrap; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-dl-acts { display: inline-flex; gap: 10px; margin-left: 10px; white-space: nowrap; vertical-align: baseline; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered svg { display: inline-block; vertical-align: -2px; margin: 0 4px 0 0; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-sendnow, .ib-takeback) {
   display: inline; min-width: 0; min-height: 0; height: auto; padding: 0; border: 0; background: none; font: inherit; font-weight: 550; color: var(--foreground);
