@@ -9,7 +9,7 @@ import { askNewestAnswer, askUnseen } from './askModel';
 import { closeSideCircle, readSideClosed, reopenSideCircle, sideCircleClosed, subscribeSideClosed } from '../data/sideCircleClosed';
 import { useKeptState } from '../data/keptState';
 import { sideQuote } from './askWords';
-import { sideButtonFor, type SideButton } from './sideButton';
+import { sideButtonFor, sideOffWords, type SideButton } from './sideButton';
 import { SideChatCorner, takeSideFlight, type SideFlight } from './SideChatCorner';
 
 interface ChatState {
@@ -45,8 +45,9 @@ export interface InboxAskOptions {
 export interface InboxAskParts {
   /**
    * Side in a message's or a file's selection bar (approval "inbox-ask-ai-flow", 2026-11-08): the selected
-   * words, quoted, open the thread's chat. Undefined while this thread cannot ask (`can_ask` false, Ask off),
-   * and in the phone layout (`phone`, App's usePhone), where the owner keeps the selection bar without it.
+   * words, quoted, open the thread's chat. Undefined while this thread cannot ask (`can_ask` false, Ask off) with no
+   * reason from the Inbox, and in the phone layout (`phone`, App's usePhone), where the owner keeps the selection bar
+   * without it. With a reason (`ask_reason`), `sideButton.off` draws Side disabled, and nothing calls this.
    */
   side: ((selected: string, source?: string) => void) | undefined;
   /**
@@ -273,7 +274,9 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
   const sideWords = useCallback((words: string, taken?: () => void) => askWith(words, undefined, taken), [askWith]);
 
   const sideHost = model?.agent?.host ?? null;
-  const sideButton = useMemo(() => sideButtonFor(sideHost), [sideHost]);
+  // The owner can't be asked now, and the Inbox says why: Side stays in the bar, disabled, its tooltip the reason.
+  const sideOff = !canAsk && !phone ? sideOffWords(model?.ask_reason, sideHost) : null;
+  const sideButton = useMemo(() => ({ ...sideButtonFor(sideHost), ...(sideOff ? { off: sideOff } : {}) }), [sideHost, sideOff]);
 
   // The minimized chat's circle (the owner, 2026-11-20): this thread has a chat, on a computer (no Ask on phones).
   const flight = useRef<SideFlight | null>(null);
@@ -283,7 +286,7 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
   return {
     askWith,
     corner,
-    side: canAsk && !phone ? side : undefined,
+    side: (canAsk || sideOff) && !phone ? side : undefined,
     sideWords: canAsk && !phone ? sideWords : undefined,
     sideButton,
     layer: askFor ? (
