@@ -6,7 +6,8 @@
  * - a hand-written `<kbd>` or `aria-keyshortcuts` literal in the Inbox (its key
  *   drifts from the key that acts; the settings never reach it);
  * - Show keys on buttons off still drawing a keycap, or dropping
- *   `aria-keyshortcuts` with it (a screen reader would lose the key);
+ *   `aria-keyshortcuts` with it (a screen reader would lose the key); keycaps on
+ *   buttons coming back by default, or an earlier "off" being lost;
  * - Single-key shortcuts off still naming a single key that no longer acts,
  *   or dropping a chord that still does;
  * - the settings not surviving a reload (their cookies).
@@ -23,6 +24,7 @@ const hasDom = typeof document !== 'undefined';
 const hint = (hasDom ? await import('./shortcuts/hint') : {}) as typeof import('./shortcuts/hint');
 const prefs = (hasDom ? await import('./shortcuts/prefs') : {}) as typeof import('./shortcuts/prefs');
 const scopes = (hasDom ? await import('./shortcuts') : {}) as typeof import('./shortcuts');
+const { storage } = await import('@plannotator/ui/utils/storage');
 
 let root: Root | null = null;
 afterEach(() => {
@@ -30,8 +32,9 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = '';
-  prefs.setKeyHints(true);
   prefs.setSingleKeys(true);
+  storage.removeItem(prefs.KEY_HINTS_COOKIE);
+  prefs.reloadShortcutPrefs();
 });
 
 function sources(dir: string, out: string[] = []): string[] {
@@ -92,21 +95,55 @@ function mount(node: React.ReactNode): HTMLElement {
   return host;
 }
 
-test.skipIf(!hasDom)('keycaps follow Show keys on buttons; aria-keyshortcuts stays', () => {
-  const { ShortcutHint, shortcutAria } = hint;
+test.skipIf(!hasDom)('keycaps on buttons are hidden by default and follow Show keys on buttons; aria-keyshortcuts, tooltips and the Help menu keep the key', () => {
+  const { ShortcutHint, shortcutAria, withShortcut } = hint;
   const host = mount(
     <>
       <ShortcutHint scope={scopes.inboxThreadShortcuts} action="markRead" />
       <ShortcutHint scope={scopes.inboxThreadShortcuts} action="send" />
+      <span data-tip="">{withShortcut('Artifacts', { scope: scopes.inboxThreadShortcuts, action: 'artifacts' })}</span>
+      <ShortcutHint scope={scopes.inboxAppShortcuts} action="openMap" listing />
     </>,
   );
-  const shown = () => [...host.querySelectorAll('[data-shortcut-hint]')].map((el) => `${el.getAttribute('data-shortcut-hint')}=${el.getAttribute('data-keycap')}`);
-  expect(shown()).toEqual(['inbox-thread.markRead=E', `inbox-thread.send=${hint.hintText({ scope: scopes.inboxThreadShortcuts, action: 'send' })}`]);
-  act(() => prefs.setKeyHints(false));
-  expect(shown()).toEqual([]);
+  const shown = () => [...host.querySelectorAll('kbd[data-shortcut-hint]')].map((el) => `${el.getAttribute('data-shortcut-hint')}=${el.getAttribute('data-keycap')}`);
+  const tipKeys = () => host.querySelectorAll('[data-tip] kbd').length;
+  expect(prefs.shortcutPrefs().hints).toBe(false);
+  expect(shown()).toEqual(['inbox-app.openMap=?']);
+  expect(tipKeys()).toBe(2);
   expect(shortcutAria({ scope: scopes.inboxThreadShortcuts, action: 'markRead' })).toBe('E');
   act(() => prefs.setKeyHints(true));
-  expect(shown().length).toBe(2);
+  expect(shown()).toEqual(['inbox-thread.markRead=E', `inbox-thread.send=${hint.hintText({ scope: scopes.inboxThreadShortcuts, action: 'send' })}`, 'inbox-app.openMap=?']);
+  act(() => prefs.setKeyHints(false));
+  expect(shown()).toEqual(['inbox-app.openMap=?']);
+});
+
+test.skipIf(!hasDom)('the route chooser\'s "Esc goes back" is guidance: it shows with Show keys on buttons off', async () => {
+  const { EscNote } = await import('./components/ReplyRoute');
+  const host = mount(<EscNote />);
+  expect(prefs.shortcutPrefs().hints).toBe(false);
+  const note = host.querySelector('[data-esc-note]');
+  expect(note?.textContent?.trim()).toBe('goes back');
+  expect(note?.querySelector('kbd')?.getAttribute('data-shortcut-hint')).toBe('inbox-app.leavePage');
+});
+
+test.skipIf(!hasDom)('Show keys on buttons: a browser that never chose gets off; an earlier "off" is kept; a choice survives a reload', async () => {
+  const storageMod = await import('@plannotator/ui/utils/storage');
+  const stored = new Map<string, string>();
+  storageMod.setStorageBackend({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, v), removeItem: (k) => void stored.delete(k) });
+  try {
+    prefs.reloadShortcutPrefs();
+    expect(prefs.shortcutPrefs().hints).toBe(false);
+    stored.set(prefs.KEY_HINTS_COOKIE, 'off'); // turned off before the default changed
+    prefs.reloadShortcutPrefs();
+    expect(prefs.shortcutPrefs().hints).toBe(false);
+    prefs.setKeyHints(true);
+    expect(stored.get(prefs.KEY_HINTS_COOKIE)).toBe('on');
+    prefs.reloadShortcutPrefs();
+    expect(prefs.shortcutPrefs().hints).toBe(true);
+  } finally {
+    storageMod.resetStorageBackend();
+    prefs.reloadShortcutPrefs();
+  }
 });
 
 test.skipIf(!hasDom)('Single-key shortcuts off: single keys are neither drawn nor named; chords keep both', () => {
@@ -117,7 +154,10 @@ test.skipIf(!hasDom)('Single-key shortcuts off: single keys are neither drawn no
       <ShortcutHint scope={scopes.inboxSearchShortcuts} action="openSearch" />
     </>,
   );
-  act(() => prefs.setSingleKeys(false));
+  act(() => {
+    prefs.setKeyHints(true);
+    prefs.setSingleKeys(false);
+  });
   expect([...host.querySelectorAll('[data-shortcut-hint]')].map((el) => el.getAttribute('data-shortcut-hint'))).toEqual(['inbox-search.openSearch']);
   expect(shortcutAria({ scope: scopes.inboxThreadShortcuts, action: 'reply' })).toBeUndefined();
   // ⌘K stays, `/` goes.
@@ -138,7 +178,7 @@ test.skipIf(!hasDom)('aria-keyshortcuts names each key the way assistive technol
   ]);
 });
 
-test.skipIf(!hasDom)('both settings survive a reload, and only "off" is stored', async () => {
+test.skipIf(!hasDom)('both settings survive a reload; single keys store only "off"', async () => {
   const storage = await import('@plannotator/ui/utils/storage');
   const stored = new Map<string, string>();
   storage.setStorageBackend({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, v), removeItem: (k) => void stored.delete(k) });
@@ -150,7 +190,7 @@ test.skipIf(!hasDom)('both settings survive a reload, and only "off" is stored',
     expect(prefs.shortcutPrefs()).toEqual({ singleKeys: false, hints: false });
     prefs.setSingleKeys(true);
     prefs.setKeyHints(true);
-    expect(stored.size).toBe(0);
+    expect(Object.fromEntries(stored)).toEqual({ [prefs.KEY_HINTS_COOKIE]: 'on' });
     prefs.reloadShortcutPrefs();
     expect(prefs.shortcutPrefs()).toEqual({ singleKeys: true, hints: true });
   } finally {
