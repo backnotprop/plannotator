@@ -438,7 +438,8 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
 
     const screens = () => fake.calls().filter((c) => c.event === "cli" && c.argv.includes("--server")) as { password?: string | null }[];
     const open = async () => {
-      const terminal = Bun.spawn(["/bin/sh", "-c", command], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+      // exec: the pid closed is the screen's (Linux's sh runs a -c command in a child).
+      const terminal = Bun.spawn(["/bin/sh", "-c", `exec ${command}`], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
       cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
       const before = screens().length;
       await until("OpenCode's screen on the server", () => screens().length > before);
@@ -469,7 +470,7 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     const made = await host.start(launch, { name: "Tidy", login: {} });
     if (!made.ok) throw new Error(made.text);
     const pid = fake.starts()[0]!.pid;
-    const terminal = Bun.spawn(["/bin/sh", "-c", host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    const terminal = Bun.spawn(["/bin/sh", "-c", `exec ${host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)}`], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
     cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
     await until("the Terminal", () => fake.calls().some((c) => c.event === "cli" && c.argv.includes("--server")));
     await host.stop(made.session);
@@ -480,7 +481,7 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     const next = again({ idleMs: 300 });
     // Its password file kept: a Terminal opened from the next Inbox reaches the server too.
     await next.resume({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord);
-    const later = Bun.spawn(["/bin/sh", "-c", next.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    const later = Bun.spawn(["/bin/sh", "-c", `exec ${next.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)}`], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
     cleanup.push(() => void (fake.alive(later.pid) && process.kill(later.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
     await until("the second Terminal", () => fake.calls().filter((c) => c.event === "cli" && c.argv.includes("--server") && (c as { password?: string }).password).length === 2);
     expect(fake.starts()).toHaveLength(1);
@@ -504,7 +505,7 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     // Terminal and the login shell take a while.
     await Bun.sleep(1_000);
     expect(fake.alive(pid)).toBe(true);
-    const terminal = Bun.spawn(["/bin/sh", "-c", command], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    const terminal = Bun.spawn(["/bin/sh", "-c", `exec ${command}`], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
     cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
     await until("the Terminal on the server", () => fake.calls().some((c) => c.event === "cli" && c.argv.includes("--server") && (c as { password?: string }).password));
     await Bun.sleep(900);
