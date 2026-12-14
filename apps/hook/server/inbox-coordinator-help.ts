@@ -73,7 +73,7 @@ Log each request the person makes in this chat. They can select it under Threads
   \`plannotator inbox coordinator agents\`
 - \`send <session>\`: a new thread to an agent that is already running (its session from \`agents\`). Give a short name and what you want done with what done means. Its first message is shown as from you, never as the person's.
   \`plannotator inbox coordinator send cloud.3f9a1c2b7d4e --name "Weekly changelog" --body "Draft the changelog for this week's merged PRs. Done means the draft in this thread."\`
-- \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person. One per thread per minute.
+- \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person.
   \`plannotator inbox coordinator tell msg_01QUILL "PR #212 merged. Close your last step."\`
 - \`adopt <thread>\`: look after a thread that already exists, only when the person asks. To take over a thread, find its id with \`plannotator inbox call search\`.
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
@@ -89,8 +89,6 @@ Log each request the person makes in this chat. They can select it under Threads
 - Not in the trial: handing a thread to another agent, answering an agent's terminal prompt. When one is needed, tell the person.
 
 When you pass on what the person wants, quote their words. Do not approve, merge or release anything for them unless they asked for exactly that in your chat.
-
-Limits: 30 starts and sends a day, 20 reminders. A refusal says when it will work.
 
 **Keep what the person sees true**
 
@@ -171,7 +169,7 @@ done
 
 Rules for any watch you write:
 
-- Use \`wait\`. Do not write a loop that calls \`list\`, \`show\` or \`read_thread\` with \`sleep\`. If you must check something \`wait\` has no event for, check at most once a minute.
+- Use \`wait\`. Do not write a loop that calls \`list\`, \`show\` or \`read_thread\` with \`sleep\`.
 - A loop must end by itself: \`wait\`'s exit 3, a fixed count, or the event it was for. Exit 4 means the Inbox restarted: run the same \`wait\` again. Never start one with \`nohup\`, \`disown\` or a scheduler.
 - One watch per thing. Stop it when the thing has happened.
 - No token, key or pairing string in a script. These commands need none.
@@ -197,7 +195,7 @@ The summary, on each pass:
 - A line they cleared: leave that thread out until something new happens in it, then write what is new. Do not reword a cleared line to bring it back.
 - \`would_wonder\` is what they would ask if they looked now. Each one becomes a summary line, a status line or a flag, until it is no longer true.
 
-Flags: at most 10 per thread wait on the person at once; the person's answers to older ones drop off past 40 per thread. Flag only a question the work has moved past, and \`unflag\` one that matters again.
+Flag only a question the work has moved past, and \`unflag\` one that matters again.
 
 ## Commands and flags
 
@@ -225,5 +223,5 @@ plannotator inbox coordinator forget <reminder> | --all
 plannotator inbox coordinator wait (--thread <t> --on <event>[,<event>] | --any) [--timeout <dur>]
 \`\`\`
 
-Every command takes \`--json\`. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator, your session has ended, or more than 4 of your waits are open (the oldest ends): stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. All of your waits together return at most once a minute. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
+Every command takes \`--json\`. Durations: \`90s\`, \`45m\`, \`3h\`, \`2d\`. \`wait\`: timeout 1 m to 2 h; exit 3 when your chat is no longer a coordinator or your session has ended: stop that watch. Exit 4 when the Inbox restarted or did not answer: run the same \`wait\` again. Each watch (the same \`--thread\` and \`--on\`, or \`--any\`) gets every event it asks for once, in order: events in between come with its next return, unless an Inbox note already told you. A watch with no \`wait\` open for 2 minutes starts again from then.
 `;
