@@ -251,7 +251,8 @@ test('at 414px a coordinator flag leaves the question and reason readable above 
   try {
     await page.setViewportSize({ width: 414, height: 896 });
     await page.goto(world.url + '#thread=' + world.chat);
-    const flag = page.locator('[data-co-flag]');
+    // Exercise the flag under its chat message. A loose flag above the conversation has different space.
+    const flag = page.locator('[data-co-chat] article[data-message-article] [data-co-under] [data-co-flag]');
     await expect(flag).toBeVisible();
     await expect(flag.getByRole('button')).toHaveCount(2);
     const fits = await flag.evaluate((el) => {
