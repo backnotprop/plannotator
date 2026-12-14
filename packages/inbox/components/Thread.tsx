@@ -56,7 +56,7 @@ import { highlightSearchHits } from '../search/highlight';
 import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
-import { waitTogether, waitingWith } from '../waitingTogether';
+import { useOpenNewLast, waitTogether, waitingWith } from '../waitingTogether';
 import { atEnd, followBy, lookThrough, measureFirstLines, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
@@ -849,15 +849,7 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     });
     return true;
   }, []);
-  // The newest message was taken back: the one before it is the last now, and the last carries the delivery line with
-  // what waits and its buttons (approval "inbox-send-all"), so it opens.
-  const lastShown = useRef<{ threadId: string; id: string } | null>(null);
-  useLayoutEffect(() => {
-    const id = (lastNonNote(thread.messages) ?? thread.messages[0]!).id;
-    const before = lastShown.current;
-    lastShown.current = { threadId: thread.thread_id, id };
-    if (before && before.threadId === thread.thread_id && before.id !== id && !thread.messages.some((m) => m.id === before.id)) unfold(id);
-  }, [thread, unfold]);
+  useOpenNewLast(thread, unfold);
 
   // Each message's `#123` refs, its cards' and the Links view's link into the repo messageRefRepo.ts picks for it.
   const refRepos = useMessageRefRepos(thread, row);
@@ -3496,6 +3488,10 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
     if (tag.handed_away) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop when its turn ends.` } };
     return { tag, name, line };
   });
+  const lineInputs = {
+    time: whenTime, sendingNow: !!last.deliver_now_at, connection: recipientConnection, stuck, handed: handedItem(recipientConnection, last.id), together: last.delivery?.together,
+    ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
+  };
   const deliveredNow: DeliveryLine | null =
     last.author.kind !== 'person' || inboxTagsOnly(last, askedBy(last))
       ? null
@@ -3503,31 +3499,19 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
         ? deliveryLine({
             name: last.delivery ? toName(last, last.delivery) : last.to ? toName(last, last.to) : (authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session)),
             deliveredAt: last.delivery?.at ?? (recipientConnection?.polls ? (sent?.checked_at ?? null) : null),
-            time: whenTime,
             // A Codex reply whose `codex queue` ran out of time may not have gone: saved, not queued.
             wakes: !recipientConnection?.polls && !uncertainItem(recipientConnection, last.id),
-            sendingNow: !!last.deliver_now_at,
-            connection: recipientConnection,
             undelivered: undelivered ? { host: authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session), ...(lastTo.host === INBOX_ASSISTANT_WAITING_HOST ? { assistant: true } : {}) } : null,
-            stuck,
-            handed: handedItem(recipientConnection, last.id),
-            together: last.delivery?.together,
-            ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
+            ...lineInputs,
           })
         : deliveryLine({
             name: recipientName(repliedTo),
             // A reply that tags agents: the owner's own delivery, never another recipient's.
             deliveredAt: lastTags.length > 0 ? (last.delivery?.at ?? sent?.recipients?.find((r) => r.owner)?.delivered_at ?? null) : (sent?.checked_at ?? null),
             readBy: sent?.read_by ? hostName(sent.read_by) : null,
-            time: whenTime,
             wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id),
-            sendingNow: !!last.deliver_now_at,
-            connection: recipientConnection,
             askerEnded: wordsEnded && wordsAsking && !(repliedTo && inboxSessionlessSend(repliedTo)) ? { name: wordsAsking.name } : null, // never for a reply to a script's post
-            stuck,
-            handed: handedItem(recipientConnection, last.id),
-            together: last.delivery?.together,
-            ...waitInputs(recipientConnection, last.id, { ...last, into_turn: last.delivery?.into_turn ?? null }),
+            ...lineInputs,
           });
   // A hand-off inside its Undo window (approval "inbox-tag-handoff") goes to nobody yet: its line says when.
   const heldHandoff = last.author.kind === 'person' && !!last.handoff && !last.handoff.settled_at && !last.handoff.undone_at;

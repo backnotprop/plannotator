@@ -3,8 +3,10 @@
  * they go in together, so one line speaks for all of them. Which ones wait, and since when, is the server's word
  * (`connection.waits`); this only picks this thread's own out of it.
  */
-import { isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { useLayoutEffect, useRef } from 'react';
+import { isInboxNote, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
 import type { DeliveryLine, RecipientConnection } from './deliveryLine';
+import { lastNonNote } from './folding';
 
 /**
  * The earlier messages of the thread that wait with `last`, oldest first. One that goes in on its own (a note, a 👍, a
@@ -28,4 +30,18 @@ export function waitTogether(line: DeliveryLine | null, also: readonly InboxMess
   const { wait } = line;
   const autoSendAt = wait.autoSendAt && after ? earliest([wait.autoSendAt, ...clocks.flatMap((clock) => (clock.auto_since ? [new Date(Date.parse(clock.auto_since) + after).toISOString()] : []))]) : wait.autoSendAt;
   return { ...line, wait: { ...wait, since: earliest([wait.since, ...clocks.map((clock) => clock.since)]), autoSendAt, count: also.length + 1 } };
+}
+
+/**
+ * The newest message was taken back: the one before it is the last now, and the last carries the delivery line with
+ * what waits and its buttons (approval "inbox-send-all"), so it opens.
+ */
+export function useOpenNewLast(thread: InboxThread, open: (id: string) => void): void {
+  const shown = useRef<{ threadId: string; id: string } | null>(null);
+  useLayoutEffect(() => {
+    const id = (lastNonNote(thread.messages) ?? thread.messages[0]!).id;
+    const before = shown.current;
+    shown.current = { threadId: thread.thread_id, id };
+    if (before && before.threadId === thread.thread_id && before.id !== id && !thread.messages.some((m) => m.id === before.id)) open(id);
+  }, [thread, open]);
 }
