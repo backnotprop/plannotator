@@ -1,93 +1,93 @@
 /**
- * One list of the person's rules on every linked machine (inbox-rules-shared.ts), between two machines that each keep
- * their own config in memory and read each other's list as a linked Inbox does. What regresses: a rule saved on one
- * machine never reaching the other (either way), a line lost when two lists first meet or two saves cross, the two
- * machines settling on different orders, a line taken out on one coming back from the other, a Settings save of
- * other prompts bumping the revision, and an older Inbox's list (no `rules`) read as an empty one.
+ * The person's rules as one list on linked machines (inbox-rules-shared.ts). What regresses: a rule typed on one
+ * machine lost to saves on another, a removal not spreading, a stale or empty list wiping rules, machines that never
+ * settle on one list, an agent kind's own slot made on a machine that had none, multi-line rules flattened. Machines
+ * are in memory here; the two-process case is in inbox-archived-machines.test.ts.
  */
 import { describe, expect, test } from "bun:test";
-import type { InboxPromptsChange } from "@plannotator/core/inbox-types";
-import { createRulesShared, readSharedRules, type SharedRules } from "./inbox-rules-shared";
+import { INBOX_PROMPT_HOSTS, type InboxPromptsChange } from "@plannotator/core/inbox-types";
+import { createRulesShared, readSharedRules, ruleUnits, rulesOfConfig, type SharedRules } from "./inbox-rules-shared";
 
-type Config = { prompts?: { inbox?: { rules?: string; reminder?: string; runtimes?: Record<string, { rules?: string }> } }; inboxRulesRev?: number; inboxRulesSynced?: boolean };
+type Config = { prompts?: { inbox?: { rules?: string | null; runtimes?: Record<string, { rules?: string | null }> } }; inboxRulesBases?: unknown; inboxRulesPrevious?: unknown };
 
-function machine(rules?: string) {
-  const config: Config = { prompts: { inbox: rules ? { rules } : {} } };
-  let other: { state: () => SharedRules } | null = null;
-  const savePrompts = (change: InboxPromptsChange) => {
-    const inbox = (config.prompts!.inbox ??= {});
-    if (change.inbox && "rules" in change.inbox) inbox.rules = change.inbox.rules ?? undefined;
-    if (change.inbox && "reminder" in change.inbox) inbox.reminder = change.inbox.reminder ?? undefined;
-    for (const [host, own] of Object.entries(change.inbox?.runtimes ?? {})) (inbox.runtimes ??= {})[host] = { rules: own?.rules ?? undefined };
-  };
+/** One machine: its config.json in memory, and its list as a linked machine reads it. */
+function machine(rules: string | null = null, own: Record<string, string> = {}) {
+  const config: Config = { prompts: { inbox: { rules, runtimes: Object.fromEntries(Object.entries(own).map(([h, r]) => [h, { rules: r }])) } } };
   const shared = createRulesShared({
     loadConfig: () => config,
     saveConfig: (patch) => Object.assign(config, patch),
-    savePrompts,
-    far: () => (other ? [other.state()] : []),
+    savePrompts: (change: InboxPromptsChange) => {
+      if (change.inbox && "rules" in change.inbox) config.prompts!.inbox!.rules = change.inbox.rules;
+      for (const [host, slot] of Object.entries(change.inbox?.runtimes ?? {})) config.prompts!.inbox!.runtimes![host] = { rules: slot?.rules ?? null };
+    },
     refreshNotes: async () => {},
   });
-  return { config, shared, linkTo: (to: { shared: { state: () => SharedRules } } | null) => (other = to?.shared ?? null), rules: () => config.prompts?.inbox?.rules };
+  const list = (): SharedRules => JSON.parse(JSON.stringify(shared.state()));
+  return { config, shared, list, rules: () => rulesOfConfig(config).shared, type: (text: string | null) => shared.save({ inbox: { rules: text } }) };
 }
 
-/** Each machine reads the other's list (a linked Inbox's list read), a few rounds, as the peer link does. */
-function settle(a: ReturnType<typeof machine>, b: ReturnType<typeof machine>) {
-  for (let round = 0; round < 3; round++) {
-    a.shared.adopt(JSON.parse(JSON.stringify(b.shared.state())));
-    b.shared.adopt(JSON.parse(JSON.stringify(a.shared.state())));
+/** Each machine reads every other's list until nothing changes (a link's polls). */
+function settle(machines: Record<string, ReturnType<typeof machine>>) {
+  for (let round = 0; round < 6; round++) {
+    let moved = false;
+    for (const [id, m] of Object.entries(machines)) for (const [other, o] of Object.entries(machines)) if (other !== id && m.shared.adopt(other, o.list())) moved = true;
+    if (!moved) return round;
   }
+  throw new Error("never settled");
 }
 
-function pair(aRules?: string, bRules?: string) {
-  const a = machine(aRules);
-  const b = machine(bRules);
-  a.linkTo(b);
-  b.linkTo(a);
-  return { a, b };
-}
-
-describe("the person's rules across two linked machines", () => {
-  test("first link: every line of both, once, in the same order on both", () => {
-    const { a, b } = pair("Be brief.\nMerge when green.", "Bring pictures.\nBe brief.");
-    settle(a, b);
-    expect(a.rules()).toBe("Bring pictures.\nBe brief.\nMerge when green.");
+describe("three-way merge", () => {
+  test("the review's loss case: X typed on A while away, two agent saves on B: all three on both, in one order", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    // A goes to sleep; the person adds X there; agents on B save two rules.
+    a.type("Be brief.\nX: ask before deploys.");
+    b.type("Be brief.\nMerge when green.");
+    b.type("Be brief.\nMerge when green.\nShip on Fridays.");
+    settle({ a, b });
+    expect(ruleUnits(a.rules()).sort()).toEqual(["Be brief.", "Merge when green.", "Ship on Fridays.", "X: ask before deploys."]);
     expect(b.rules()).toBe(a.rules());
-    expect(a.shared.state().rev).toBe(b.shared.state().rev);
   });
 
-  test("a save on A reaches B, a save on B reaches A, and a line taken out on one stays out on both", () => {
-    const { a, b } = pair("Be brief.");
-    settle(a, b);
-    a.shared.save({ inbox: { rules: "Be brief.\nMerge when green." } });
-    settle(a, b);
-    expect(b.rules()).toBe("Be brief.\nMerge when green.");
-    b.shared.save({ inbox: { rules: "Merge when green." } });
-    settle(a, b);
-    expect(a.rules()).toBe("Merge when green.");
-    expect(b.rules()).toBe("Merge when green.");
+  test("a removal on one side spreads, and a list read again (a repeated poll) changes nothing", () => {
+    const a = machine("Be brief.\nMerge when green.");
+    const b = machine();
+    settle({ a, b });
+    b.type("Be brief.");
+    const said = b.list();
+    settle({ a, b });
+    expect(a.rules()).toBe("Be brief.");
+    expect(a.shared.adopt("b", said)).toBe(false);
+    expect(a.rules()).toBe("Be brief.");
   });
 
-  test("two saves of the same revision before either read the other: both lines kept, on both", () => {
-    const { a, b } = pair("Be brief.");
-    settle(a, b);
-    // Neither has read the other's list since.
-    a.linkTo(null);
-    b.linkTo(null);
-    a.shared.save({ inbox: { rules: "Be brief.\nMerge when green." } });
-    b.shared.save({ inbox: { rules: "Be brief.\nBring pictures." } });
-    expect(a.shared.state().rev).toBe(b.shared.state().rev);
-    a.linkTo(b);
-    b.linkTo(a);
-    settle(a, b);
-    expect(a.rules()).toBe(b.rules());
-    expect(a.rules()?.split("\n").sort()).toEqual(["Be brief.", "Bring pictures.", "Merge when green."]);
-  });
-
-  test("a save of other prompts moves no revision; an older Inbox's list carries no rules and is never read as none", () => {
-    const { a } = pair("Be brief.");
-    a.shared.save({ inbox: { reminder: "Short." } });
-    expect(a.shared.state().rev).toBe(0);
+  test("an empty or broken list takes out only what the two had agreed on; the list before is kept", () => {
+    const a = machine("Be brief.");
+    const b = machine();
+    settle({ a, b });
+    a.type("Be brief.\nMine only, since.");
+    a.shared.adopt("b", { rules: { shared: null, runtimes: Object.fromEntries(INBOX_PROMPT_HOSTS.map((h) => [h, null])) as never } });
+    expect(a.rules()).toBe("Mine only, since.");
+    expect((a.config.inboxRulesPrevious as { rules: { shared: string } }).rules.shared).toBe("Be brief.\nMine only, since.");
+    expect(readSharedRules({ rules: "garbage" })).toBeNull();
     expect(readSharedRules(undefined)).toBeNull();
-    expect(readSharedRules({ rev: 3 })).toBeNull();
+  });
+
+  test("three machines settle on the same list with every side's additions", () => {
+    const [a, b, c] = [machine("One."), machine("Two."), machine("Three.")];
+    settle({ a, b, c });
+    expect(ruleUnits(a.rules()).sort()).toEqual(["One.", "Three.", "Two."]);
+    expect(b.rules()).toBe(a.rules());
+    expect(c.rules()).toBe(a.rules());
+  });
+
+  test("an agent kind's own slot merges only where both have one; multi-line rules keep their lines", () => {
+    const a = machine("Be brief.", { pi: "Pi only." });
+    const b = machine("Deploys:\n  - staging yourself\n  - production: ask");
+    settle({ a, b });
+    expect(rulesOfConfig(b.config).runtimes.pi).toBeNull();
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.");
+    expect(ruleUnits(a.rules())).toContain("Deploys:\n  - staging yourself\n  - production: ask");
   });
 });

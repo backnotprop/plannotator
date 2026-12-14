@@ -162,7 +162,7 @@ export interface InboxCloudWakeInput {
   thread: { id: string; subject: string; url: string };
   items: readonly InboxCloudWakeItem[];
   open: { questions: number; actions: number };
-  /** The person's rules, when they changed since this agent last heard them (server inbox-rules-told.ts): after the messages. */
+  /** The person's rules after their lead, on every wake (server inbox-rules-told.ts): before the messages. */
   rules?: string;
 }
 
@@ -193,6 +193,8 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
     input.open.actions > 0 ? `${input.open.actions} action item${input.open.actions === 1 ? "" : "s"}` : "",
   ].filter(Boolean);
   lines.push(`Still open in the thread: ${open.length > 0 ? open.join(", ") : "nothing"}.`);
+  // The person's rules, on every wake (a cloud run starts fresh): ahead of the messages, so a cut never reaches them.
+  if (input.rules) lines.push("", input.rules);
   lines.push("");
   const whose = coordinator ? "The coordinator's" : relayed ? "The assistant's" : persons ? "Their" : "The";
   lines.push(input.items.length === 1 ? `${whose} message:` : `${whose} ${input.items.length} messages, oldest first:`);
@@ -202,7 +204,6 @@ export function inboxCloudWakeText(input: InboxCloudWakeInput): string {
     lines.push("", item.body.trim() || "(no words)");
     if (item.files > 0) lines.push("", `(${item.files} file${item.files === 1 ? "" : "s"} attached in the Inbox; files are not sent with a wake.)`);
   });
-  if (input.rules) lines.push("", "---", "", input.rules);
   const text = lines.join("\n");
   if (text.length <= INBOX_CLOUD_TEXT_MAX) return text;
   const note = "\n\n(Cut here: the rest is in the Inbox thread.)";

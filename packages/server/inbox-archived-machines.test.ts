@@ -134,10 +134,13 @@ describe("the Archived group across linked machines", () => {
       expect((await press(`messages/${asked}/questions/${key}/dont-ask`, { rule: "Merge when checks pass." })).status).toBe(200);
       expect(b.store.questionsOf(asked)[0]!.dont_ask?.rule).toMatchObject({ text: "Merge when checks pass.", by: "person" });
       await client.callTool({ name: "add_rule", arguments: { rule: "Bring pictures before UI decisions.", agent_session: "ses_b" } });
-      expect(b.store.message(asked)!.rule_added?.text).toBe("Bring pictures before UI decisions.");
+      const row = b.store.message(asked)!.rule_added!.at(-1)!;
+      expect(row.text).toBe("Bring pictures before UI decisions.");
       expect(loadConfig().prompts?.inbox?.rules).toBe("Merge when checks pass.\nBring pictures before UI decisions.");
-      expect((await press(`messages/${asked}/rule-added`, { undo: true })).status).toBe(200);
-      expect(b.store.message(asked)!.rule_added).toBeNull();
+      // An agent's bare call to the Undo route is not the person's press: refused, nothing changes.
+      expect((await post(b.port, `/api/inbox/messages/${asked}/rule-added`, { undo: true, id: row.id })).status).toBe(403);
+      expect((await press(`messages/${asked}/rule-added`, { undo: true, id: row.id })).status).toBe(200);
+      expect(b.store.message(asked)!.rule_added!.at(-1)!.undone_at).toBeTruthy();
       expect(loadConfig().prompts?.inbox?.rules).toBe("Merge when checks pass.");
 
       // B asleep: its archived row stays, marked away; Unarchive is held (202) and lands when B is back.

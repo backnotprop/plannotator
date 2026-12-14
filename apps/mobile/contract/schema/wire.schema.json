@@ -5998,7 +5998,10 @@
         "rule_added": {
           "anyOf": [
             {
-              "$ref": "#/$defs/InboxRuleAdded"
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InboxRuleAdded"
+              }
             },
             {
               "type": "null"
@@ -7733,6 +7736,9 @@
     "InboxRuleAdded": {
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string"
+        },
         "text": {
           "type": "string"
         },
@@ -7765,9 +7771,42 @@
             ],
             "x-open": true
           }
+        },
+        "index": {
+          "type": "object",
+          "properties": {
+            "claude-code": {
+              "type": "number"
+            },
+            "pi": {
+              "type": "number"
+            },
+            "opencode": {
+              "type": "number"
+            },
+            "shared": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": true
+        },
+        "kept": {
+          "type": "boolean",
+          "const": true
+        },
+        "undone_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
+        "id",
         "text",
         "was",
         "by",

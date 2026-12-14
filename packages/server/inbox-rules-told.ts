@@ -1,16 +1,20 @@
 /**
  * Running sessions hear when the person's rules change ("Rules for your agents", config.json `prompts.inbox`): a save
- * by an agent (`add_rule`), a Settings edit, an Undo, or a linked machine's list (inbox-rules-shared.ts). A session
- * reads the rules when it starts (the reminder, the note, the MCP instructions); from then on the Inbox keeps, in
- * memory, the rules it last told that session. When they differ, the session's next wake or Inbox tool result carries
- * one paragraph: the rules as they are now (or that they were cleared). Then that session knows them.
+ * by an agent (`add_rule`), a Settings edit, an Undo, a linked machine's list (inbox-rules-shared.ts) or a hand edit
+ * of config.json. A session reads the rules when it starts (the reminder, the note, the MCP instructions); from then
+ * on the Inbox keeps a hash of the rules it last told that session (`rules-told.json`, so a restart forgets nothing).
+ * When the rules differ, the session's next wake or Inbox tool result carries one paragraph: the rules as they are now
+ * (or that they were cleared). Then that session knows them.
+ *
+ * A session the Inbox meets for the first time read the rules at its start, unless it wrote in the Inbox before the
+ * rules last changed (a host that does not poll, met first after the change): it is told.
  *
  * A wake can be handed out again (a poll answered twice, a cloud wake retried): the same item carries the same
  * paragraph again, so nothing is lost when the first hand-out never arrived. No polling, no timers.
- *
- * Cloud agents never get the rules at their start, so a cloud session starts knowing none: its first wake carries
- * them when there are any.
  */
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { INBOX_PROMPT_HOSTS } from "@plannotator/core/inbox-types";
 import { inboxAgentWords, inboxReminderRulesText, INBOX_RULES_LEAD } from "@plannotator/shared/inbox/connection";
 import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
@@ -29,44 +33,127 @@ export function inboxRulesFor(config: unknown, host: string | null): string | nu
   return inboxReminderRulesText(config, own);
 }
 
-interface Known {
-  host: string | null;
-  rules: string | null;
-  /** The item that carried the last paragraph, and that paragraph: handed out again, it carries it again. */
-  carrier: string | null;
-  text: string;
+/** A small JSON file read and written whole (written by rename, so a crash leaves the old one). */
+export function jsonFile<T extends object>(file: string, empty: () => T): { load: () => T; save: (value: T) => void } {
+  return {
+    load: () => {
+      try {
+        const read = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as unknown) : null;
+        return read && typeof read === "object" && !Array.isArray(read) ? (read as T) : empty();
+      } catch {
+        return empty();
+      }
+    },
+    save: (value) => {
+      try {
+        mkdirSync(dirname(file), { recursive: true });
+        const tmp = `${file}.${process.pid}.tmp`;
+        writeFileSync(tmp, JSON.stringify(value));
+        renameSync(tmp, file);
+      } catch {
+        // Not written: this run still holds it.
+      }
+    },
+  };
 }
 
-export function createRulesTold(loadConfig: () => unknown) {
-  const known = new Map<string, Known>();
-  const rulesFor = (host: string | null) => inboxRulesFor(loadConfig(), host);
-  const fresh = (host: string | null, rules: string | null): Known => ({ host, rules, carrier: null, text: "" });
+const hashOf = (text: string | null) => createHash("sha256").update(text ?? "\u0000none").digest("base64url").slice(0, 16);
+
+interface Told {
+  host: string | null;
+  hash: string;
+}
+
+interface Saved {
+  /** The hash of every rule slot, and when it last changed. */
+  all: string | null;
+  changed_at: string | null;
+  sessions: Record<string, Told>;
+}
+
+export interface RulesToldOptions {
+  /** Where the hashes live; none: memory only (tests). */
+  file?: string;
+  /** Whether `session` wrote in the Inbox before `at` (it was running then). */
+  wroteBefore?: (session: string, at: string) => boolean;
+  now?: () => string;
+}
+
+export function createRulesTold(loadConfig: () => unknown, options: RulesToldOptions = {}) {
+  const now = options.now ?? (() => new Date().toISOString());
+  const empty = (): Saved => ({ all: null, changed_at: null, sessions: {} });
+  const disk = options.file ? jsonFile<Saved>(options.file, empty) : null;
+  const read = disk?.load() ?? empty();
+  // Unreadable: every session counts as new.
+  const saved: Saved = read.sessions && typeof read.sessions === "object" ? { all: read.all ?? null, changed_at: read.changed_at ?? null, sessions: read.sessions } : empty();
+  const persist = () => disk?.save(saved);
+  /** The item that carried each session's last paragraph, and that paragraph: handed out again, it carries it again. */
+  const carried = new Map<string, { carrier: string; text: string }>();
+
+  const rulesFor = (host: string | null) => {
+    const config = loadConfig();
+    // Any change of any slot, a hand edit too, moves the time the rules last changed.
+    const all = hashOf(JSON.stringify(INBOX_PROMPT_HOSTS.map((h) => inboxRulesFor(config, h)).concat(inboxRulesFor(config, null))));
+    if (all !== saved.all) {
+      if (saved.all !== null) saved.changed_at = now();
+      saved.all = all;
+      persist();
+    }
+    return inboxRulesFor(config, host);
+  };
+  const set = (session: string, told: Told) => {
+    saved.sessions[session] = told;
+    persist();
+  };
+  /** The session's record; met for the first time, it read the rules as they are now, unless it wrote before they changed. */
+  const met = (session: string, host: string | null, cloud = false): Told => {
+    const held = saved.sessions[session];
+    if (held) return held;
+    const rules = rulesFor(host);
+    const before = !cloud && saved.changed_at !== null && options.wroteBefore?.(session, saved.changed_at) === true;
+    const told = { host, hash: cloud || before ? hashOf(before ? "\u0000before" : null) : hashOf(rules) };
+    set(session, told);
+    return told;
+  };
 
   return {
-    /** A session's first contact (a poll, a tool call): it read the rules as they are now when it started. */
+    /** A session's first contact (a poll, a tool call). */
     seen(session: string, host: string | null): void {
-      if (!known.has(session)) known.set(session, fresh(host, rulesFor(host)));
+      met(session, host);
     },
-    /** The session saved the rules itself: it knows them as they are now. */
-    know(session: string, host: string | null): void {
-      known.set(session, fresh(host ?? known.get(session)?.host ?? null, rulesFor(host ?? known.get(session)?.host ?? null)));
+    /**
+     * A cloud wake's rules, after their lead ("" when none): every wake carries them, as each cloud run starts fresh.
+     * Its tool results in that run then carry only a change made after the wake.
+     */
+    wake(session: string): string {
+      const rules = rulesFor(null);
+      set(session, { host: null, hash: hashOf(rules) });
+      return rules ? `${INBOX_RULES_LEAD}\n${rules}` : "";
+    },
+    /**
+     * Just before `session` saves the rules itself: the returned call, made just after the save, marks it as knowing
+     * the rules now only when it knew them as they were before, so another agent's change it never heard is still told.
+     */
+    saving(session: string, host: string | null): () => void {
+      const at = met(session, host);
+      const before = hashOf(rulesFor(host ?? at.host));
+      return () => {
+        if (saved.sessions[session]?.hash === before) set(session, { host: host ?? at.host, hash: hashOf(rulesFor(host ?? at.host)) });
+      };
     },
     /**
      * The paragraph for `session` on `carrier` (a wake's item id; null for a tool result), or "" when its rules are
      * the ones it knows. `cloud`: a cloud agent, which knows no rules at its first contact.
      */
     paragraph(session: string, host: string | null, carrier: string | null, options: { cloud?: boolean } = {}): string {
-      const held = known.get(session);
-      if (!held) {
-        const now = rulesFor(host);
-        known.set(session, fresh(host, options.cloud ? null : now));
-        if (!options.cloud || now === null) return "";
-      } else if (carrier !== null && held.carrier === carrier) return held.text;
-      const at = known.get(session)!;
-      const now = rulesFor(host ?? at.host);
-      if (at.rules === now) return "";
-      const text = inboxRulesChangedParagraph(now);
-      known.set(session, { host: host ?? at.host, rules: now, carrier, text });
+      const again = carried.get(session);
+      if (carrier !== null && again?.carrier === carrier) return again.text;
+      const at = met(session, host, options.cloud);
+      const rules = rulesFor(host ?? at.host);
+      if (at.hash === hashOf(rules)) return "";
+      const text = inboxRulesChangedParagraph(rules);
+      set(session, { host: host ?? at.host, hash: hashOf(rules) });
+      if (carrier !== null) carried.set(session, { carrier, text });
       return text;
     },
   };

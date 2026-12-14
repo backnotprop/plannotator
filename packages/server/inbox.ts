@@ -518,8 +518,8 @@ import { farRemoteOf } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { createRulesShared, type SharedRules } from "./inbox-rules-shared";
-import { createRulesTold } from "./inbox-rules-told";
-import type { InboxPromptsChange } from "@plannotator/core/inbox-types";
+import { createRulesTold, jsonFile } from "./inbox-rules-told";
+import type { InboxPromptsChange, InboxRuleAdded } from "@plannotator/core/inbox-types";
 import { capabilitySetKeysIn, createCapabilitySet } from "./inbox-capability-set";
 import { createReviewOnly, reviewOnlyShares } from "./inbox-review-only";
 import { createAgentNotes } from "./inbox-review-only-notes";
@@ -4842,15 +4842,46 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // OpenCode 1 cannot bring a reply back as a turn: its default is the no-wake line.
   const promptWakes = () => ({ "claude-code": true, pi: true, opencode: inboxPluginStatus("opencode", agentEnvironment)?.generation !== "1" });
-  // The person's rules, one list on every linked machine (inbox-rules-shared.ts): every change here past every machine's revision.
-  const rulesShared = createRulesShared({ loadConfig, saveConfig, savePrompts: saveInboxPromptsChange, far: () => machines?.rulesCopies() ?? [], refreshNotes: () => agentNotes.refresh() });
+  // The person's rules, one list on every linked machine, merged three ways (inbox-rules-shared.ts).
+  const rulesShared = createRulesShared({ loadConfig, saveConfig, savePrompts: saveInboxPromptsChange, refreshNotes: () => agentNotes.refresh() });
   const saveRulesChange = (change: InboxPromptsChange) => rulesShared.save(change);
-  // Running sessions hear a change of the rules once, on their next wake or Inbox tool result (inbox-rules-told.ts).
-  const rulesTold = createRulesTold(loadConfig);
+  // Running sessions hear a change of the rules once, on their next wake or Inbox tool result, across restarts (inbox-rules-told.ts).
+  const rulesTold = createRulesTold(loadConfig, {
+    file: join(dataDir, "inbox", "rules-told.json"),
+    wroteBefore: (session, at) => {
+      const first = store.sessionFirstAt(session);
+      return first !== null && first < at;
+    },
+  });
   // "Don't ask again" (inbox-dont-ask.ts): the card's tick, the person's own rule and Undo; the agents' add_rule.
-  const dontAsk =createInboxDontAsk({ store, loadConfig, saveRules: saveRulesChange, refreshNotes: () => agentNotes.refresh(), wakes: promptWakes, known: rulesTold.know });
+  const dontAsk = createInboxDontAsk({
+    store,
+    loadConfig,
+    saveRules: saveRulesChange,
+    refreshNotes: () => agentNotes.refresh(),
+    wakes: promptWakes,
+    saving: rulesTold.saving,
+    pending: jsonFile<Record<string, InboxRuleAdded[]>>(join(dataDir, "inbox", "rules-pending.json"), () => ({})),
+    // The person's own press, by the bar a Send's grant has (`noteSend`): a window here, a paired phone, a linked machine's window.
+    personPress: (req, body) => {
+      const door = fromDeviceDoor.get(req);
+      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
+    },
+  });
   mcpContext.dontAsk = dontAsk;
   mcpContext.rulesTold = rulesTold;
+  // A session that saved with no message to show under: the rows go on the next message it writes.
+  const unsubscribeRulePending = store.subscribe((line) => {
+    if (line.kind !== "message" || line.record.author.kind !== "agent" || line.at !== line.record.created_at) return;
+    const record = line.record;
+    queueMicrotask(() => {
+      try {
+        dontAsk.attachPending(record);
+      } catch {
+        // The message is gone: the rows wait for the next one.
+      }
+    });
+  });
 
   /**
    * What Settings and the connect snippets read. `withStore`: the
@@ -5397,16 +5428,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * session the reply tags gets the tagged wake, and the owner of a reply
    * that tags others is told who else it went to.
    */
-  const replyCommand = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
-    const command = replyCommandWorded(reply, sendNow, session);
-    // The person's rules changed since this session last heard them (inbox-rules-told.ts): one paragraph after the words.
+  const replyCommand = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => withRulesChanged(reply, replyCommandWorded(reply, sendNow, session), session);
+  /**
+   * The person's rules changed since this session last heard them (inbox-rules-told.ts): the wake's own paragraph,
+   * after the words. Never on a command worded here for another machine's session (`commandFor`): that machine adds its own.
+   */
+  const withRulesChanged = (reply: InboxMessage, command: InboxReplyCommand, session: string | null): InboxReplyCommand => {
     if (command.tidy || command.ack_of || command.handed_away || command.moved) return command;
     const owner = store.recipientOf(reply);
     const receiver = session ?? owner?.session ?? null;
     if (!receiver) return command;
     const host = reply.tags?.find((t) => t.session === receiver)?.host ?? (owner?.session === receiver ? owner.host : null);
     const rules = rulesTold.paragraph(receiver, host, reply.id);
-    return rules ? { ...command, body: `${command.body}\n\n${rules}` } : command;
+    return rules ? { ...command, rules_changed: rules } : command;
   };
   const replyCommandWorded = (reply: InboxMessage, sendNow = false, session: string | null = null): InboxReplyCommand => {
     // Swarm (inbox-swarm-wake.ts): a ghost thread's words are a notice; a swarm's first message carries its join line.
@@ -5912,7 +5946,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A linked computer's wake for a session one of these four wakes itself goes the same way as a tag here
   // (inbox-far-host-wakes.ts): their store holds it as one more item, worded as that computer worded it.
   const farHosts = farWakeStore(store, farWakes, tellFarDelivered);
-  const wakeCommandOf = (item: InboxMessage, session: string) => farHosts.commandOf(item, session) ?? replyCommand(item, false, session);
+  const wakeCommandOf = (item: InboxMessage, session: string) => {
+    const far = farHosts.commandOf(item, session);
+    return far ? withRulesChanged(item, far, session) : replyCommand(item, false, session);
+  };
   const codexWake = createInboxCodexWake({
     store: farHosts.store,
     environment: agentEnvironment,
@@ -6152,7 +6189,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     agents: cloudAgents,
     pin: (session, root, name, host, unlisted) => live.pinCloud(session, root, name, host, unlisted),
     threadUrl: (threadId) => threadPageUrl(threadId),
-    rulesChanged: (session, carrier) => rulesTold.paragraph(session, null, carrier, { cloud: true }),
+    rules: (session) => rulesTold.wake(session),
     ...options.cloudWake,
   });
   // A start the last run left open ends its pairing now (its line says the Inbox restarted), as does one never begun.
@@ -6272,7 +6309,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     nameOf: (machine) => machines?.nameOf(machine) ?? null,
     holdWrite: (machine, route, body, thread, waitMs) => machines?.holdWrite(machine, route, body, thread, waitMs) ?? null,
     heldWrite: (key) => machines?.heldWrite(key) ?? null,
-    commandFor: (reply, session, now) => replyCommand(reply, now, session),
+    commandFor: (reply, session, now) => replyCommandWorded(reply, now, session),
     sendAs: (input) => farSendMessage(mcpContext, input),
     ownSession: (session) => live.allLive().some((entry) => entry.session === session),
     knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (store.sessionMachine(session) === null && live.mcpAgents().some((agent) => agent.session === session)),
@@ -10915,9 +10952,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // config.json could not be written: this machine keeps its own switch until the next read.
         }
       },
-      rulesSaid: (value: SharedRules) => {
+      rulesSaid: (machine: string, value: SharedRules) => {
         try {
-          rulesShared.adopt(value);
+          rulesShared.adopt(machine, value);
         } catch {
           // config.json could not be written: this machine keeps its own rules until the next read.
         }
@@ -11055,6 +11092,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     rex.close();
     unsubscribeLaunchTip();
     unsubscribeOwnStarts();
+    unsubscribeRulePending();
     ownStarts.close();
     unsubscribeConnectPill();
     unsubscribeAgentWork();

@@ -35,6 +35,9 @@ export const INBOX_ADD_RULE_REFUSED = "add_rule: nothing to save. Save a rule on
 /** `replaces` names no line of their rules. */
 export const INBOX_ADD_RULE_NO_SUCH_RULE = "add_rule: no rule reads exactly that. Copy it from their rules as you were given them.";
 
+/** A call with no session (a bare CLI call): the person sees each change under that session's messages, so none could show it. */
+export const INBOX_ADD_RULE_NO_SESSION = "add_rule: run it from your session (agent_session): the person sees each change to their rules under your messages, with Undo.";
+
 /** The line is in their rules already. */
 export const INBOX_ADD_RULE_ALREADY = "add_rule: they already have that rule.";
 

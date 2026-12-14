@@ -11,6 +11,8 @@
 .ib-da-err { margin: 2px 0 0; padding: 0 7px; font-size: 12px; line-height: 16px; color: var(--destructive); }
 /* The same row under a message (RuleAdded.tsx): flush with the message's words, not the card's foot. */
 [data-rule-added] .ib-da-added, [data-rule-added] .ib-da-rule, [data-rule-added] .ib-da-err { padding-left: 0; }
+/* A replacement, opened: the line it replaced, under the new one. */
+.ib-da-was { display: block; margin-top: 2px; text-decoration: line-through; opacity: 0.75; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-da-b { min-height: 44px; padding-left: 10px; padding-right: 10px; font-size: var(--ib-fs-14, 14px); }
   .pn-inbox .ib-da-added { font-size: var(--ib-fs-14, 14px); }

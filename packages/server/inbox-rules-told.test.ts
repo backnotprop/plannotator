@@ -1,62 +1,105 @@
 /**
  * Running sessions hear a change of the person's rules (inbox-rules-told.ts). What regresses: a change never reaching
- * a running session, reaching it twice, reaching the session that saved it, a lost hand-out taking the paragraph with
- * it, a cloud agent never hearing the rules, cleared rules left standing, and a host's own rules mixed up with the
- * shared ones. No Inbox runs; the config is in memory.
+ * a running session, reaching it twice, a restart forgetting who was told, a host that does not poll missing a change
+ * made before its first contact, the saver hiding another agent's change, a lost hand-out taking the paragraph with
+ * it, a cloud wake without the rules, and cleared rules left standing. No Inbox runs; the config is in memory and the
+ * hashes in the test's own folder.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { INBOX_RULES_LEAD } from "@plannotator/shared/inbox/connection";
 import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
-import { inboxCloudWakeText } from "@plannotator/core/inbox-cloud";
+import { inboxCloudWakeText, INBOX_CLOUD_TEXT_MAX } from "@plannotator/core/inbox-cloud";
 import { createRulesTold } from "./inbox-rules-told";
 
-function world(start: { shared?: string; pi?: string } = {}) {
-  const config: { prompts: { inbox: { rules?: string; runtimes: Record<string, { rules?: string }> } } } = { prompts: { inbox: { rules: start.shared, runtimes: start.pi ? { pi: { rules: start.pi } } : {} } } };
-  const told = createRulesTold(() => config);
-  return { config, told, set: (rules: string | undefined) => (config.prompts.inbox.rules = rules) };
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function world(start: { shared?: string } = {}, wrote: Record<string, string> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "plannotator-rules-told-"));
+  dirs.push(dir);
+  const file = join(dir, "rules-told.json");
+  const config: { prompts: { inbox: { rules?: string; runtimes: Record<string, { rules?: string }> } } } = { prompts: { inbox: { rules: start.shared, runtimes: {} } } };
+  let clock = Date.parse("2026-12-14T09:00:00Z");
+  const open = () => createRulesTold(() => config, { file, now: () => new Date((clock += 1000)).toISOString(), wroteBefore: (session, at) => wrote[session] !== undefined && wrote[session]! < at });
+  return { config, file, open, told: open(), set: (rules: string | undefined) => (config.prompts.inbox.rules = rules) };
 }
 
+const changed = (rules: string) => `${INBOX_RULES_CHANGED_LINE}\n${INBOX_RULES_LEAD}\n${rules}`;
+
 describe("the rules changed paragraph", () => {
-  test("rides once on each running session's next wake or result, not twice, and never on the one that saved", () => {
+  test("rides once on each running session's next wake or result, and again on the same item handed out again", () => {
     const w = world({ shared: "Be brief." });
     w.told.seen("ses-a", "claude-code");
-    w.told.seen("ses-b", "codex");
-    w.told.seen("ses-c", "claude-code");
     expect(w.told.paragraph("ses-a", null, "msg_1")).toBe("");
     w.set("Be brief.\nMerge when green.");
-    w.told.know("ses-c", null);
-    const paragraph = `${INBOX_RULES_CHANGED_LINE}\n${INBOX_RULES_LEAD}\nBe brief.\nMerge when green.`;
-    expect(w.told.paragraph("ses-a", null, "msg_2")).toBe(paragraph);
+    expect(w.told.paragraph("ses-a", null, "msg_2")).toBe(changed("Be brief.\nMerge when green."));
+    expect(w.told.paragraph("ses-a", null, "msg_2")).toBe(changed("Be brief.\nMerge when green."));
     expect(w.told.paragraph("ses-a", null, "msg_3")).toBe("");
-    expect(w.told.paragraph("ses-b", "codex", null)).toBe(paragraph);
-    expect(w.told.paragraph("ses-b", "codex", null)).toBe("");
-    expect(w.told.paragraph("ses-c", null, "msg_4")).toBe("");
-  });
-
-  test("a wake handed out again carries it again; a later item does not", () => {
-    const w = world({ shared: "Be brief." });
-    w.told.seen("ses-a", "pi");
-    w.set("Merge when green.");
-    const first = w.told.paragraph("ses-a", null, "msg_2");
-    expect(first).toContain("Merge when green.");
-    expect(w.told.paragraph("ses-a", null, "msg_2")).toBe(first);
-    expect(w.told.paragraph("ses-a", null, "msg_3")).toBe("");
-  });
-
-  test("cleared rules say so; a session's own slot is the one it compares", () => {
-    const w = world({ shared: "Be brief.", pi: "Pi only." });
-    w.told.seen("ses-pi", "pi");
-    w.told.seen("ses-claude", "claude-code");
     w.set(undefined);
-    expect(w.told.paragraph("ses-pi", null, "msg_1")).toBe("");
-    expect(w.told.paragraph("ses-claude", null, "msg_2")).toBe(INBOX_RULES_CLEARED_LINE);
+    expect(w.told.paragraph("ses-a", null, null)).toBe(INBOX_RULES_CLEARED_LINE);
   });
 
-  test("a cloud agent's first wake carries the rules, in its wake body, and not again", () => {
-    const w = world({ shared: "Bring pictures before any UI decision." });
-    const rules = w.told.paragraph("ses-cloud", "cloud-claude", "msg_1", { cloud: true });
-    const text = inboxCloudWakeText({ name: "Routine", thread: { id: "msg_1", subject: "Ship it", url: "http://x" }, items: [{ id: "msg_1", at: "2026-12-14T00:00:00Z", body: "Go on.", files: 0 }], open: { questions: 0, actions: 0 }, rules });
-    expect(text.endsWith(`\n\n${INBOX_RULES_CHANGED_LINE}\n${INBOX_RULES_LEAD}\nBring pictures before any UI decision.`)).toBe(true);
-    expect(w.told.paragraph("ses-cloud", "cloud-claude", "msg_2", { cloud: true })).toBe("");
+  test("after a restart a change not yet told is told once; what was told stays told; only hashes are kept", () => {
+    const w = world({ shared: "Be brief." });
+    w.told.seen("ses-a", "claude-code");
+    w.told.seen("ses-b", "claude-code");
+    w.set("Merge when green.");
+    expect(w.told.paragraph("ses-a", null, null)).toBe(changed("Merge when green."));
+    const after = w.open();
+    expect(after.paragraph("ses-a", null, null)).toBe("");
+    expect(after.paragraph("ses-b", null, null)).toBe(changed("Merge when green."));
+    expect(after.paragraph("ses-b", null, null)).toBe("");
+    expect(readFileSync(w.file, "utf8")).not.toContain("Merge when green.");
+  });
+
+  test("a host that does not poll, met first after a change, is told when it wrote before the change", () => {
+    const w = world({ shared: "Be brief." }, { "ses-old": "2026-12-14T08:00:00.000Z" });
+    w.told.paragraph("ses-other", null, null);
+    w.set("Merge when green.");
+    w.told.paragraph("ses-other", null, null);
+    expect(w.told.paragraph("ses-old", "claude-code", null)).toBe(changed("Merge when green."));
+    // One that never wrote before read the rules at its start.
+    expect(w.told.paragraph("ses-new", "claude-code", null)).toBe("");
+  });
+
+  test("the saver knows its own change only: another agent's change it never heard is still told", () => {
+    const w = world({ shared: "Be brief." });
+    w.told.seen("ses-a", "claude-code");
+    w.told.seen("ses-b", "claude-code");
+    // ses-b's own save: it knew the rules before, so it knows them after.
+    const doneB = w.told.saving("ses-b", "claude-code");
+    w.set("Be brief.\nMerge when green.");
+    doneB();
+    expect(w.told.paragraph("ses-b", null, null)).toBe("");
+    // ses-a saves next, never having heard ses-b's change: it is still told the whole list.
+    const doneA = w.told.saving("ses-a", "claude-code");
+    w.set("Be brief.\nMerge when green.\nShip on Fridays.");
+    doneA();
+    expect(w.told.paragraph("ses-a", null, null)).toBe(changed("Be brief.\nMerge when green.\nShip on Fridays."));
+  });
+});
+
+describe("cloud agents", () => {
+  test("every wake carries the current rules ahead of the messages, so the cut never reaches them", () => {
+    const w = world({ shared: "Be brief." });
+    expect(w.told.wake("ses-cloud")).toBe(`${INBOX_RULES_LEAD}\nBe brief.`);
+    expect(w.told.wake("ses-cloud")).toBe(`${INBOX_RULES_LEAD}\nBe brief.`);
+    // Within the run, a tool result carries only a change made after the wake.
+    expect(w.told.paragraph("ses-cloud", "cloud-claude", null, { cloud: true })).toBe("");
+    const rules = w.told.wake("ses-cloud");
+    const text = inboxCloudWakeText({
+      name: "Claude Code",
+      thread: { id: "t1", subject: "harbor", url: "http://127.0.0.1/t1" },
+      items: [{ id: "msg_1", at: "2026-12-14T09:00:00Z", body: "x".repeat(INBOX_CLOUD_TEXT_MAX), files: 0 }],
+      open: { questions: 0, actions: 0 },
+      rules,
+    });
+    expect(text.length).toBeLessThanOrEqual(INBOX_CLOUD_TEXT_MAX);
+    expect(text).toContain(rules);
   });
 });

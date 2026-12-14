@@ -1188,8 +1188,8 @@ export interface InboxMessage {
    * Absent on every other message and on older records.
    */
   ack?: InboxAck | null;
-  /** A rule an agent saved from this message or its thread (InboxRuleAdded): the "Added to your rules · Undo" row. Null after Undo. */
-  rule_added?: InboxRuleAdded | null;
+  /** Each change an agent made to the person's rules shown on this message (InboxRuleAdded), oldest first: one row with Undo each. */
+  rule_added?: InboxRuleAdded[] | null;
   /**
    * On a person's reply: the agent sessions they tagged with `@` (approval
    * "inbox-tag-agents", Lines variant), in the order typed, never the session
@@ -2323,17 +2323,23 @@ export interface InboxDontAsk {
 }
 
 /**
- * A rule an agent saved with `add_rule` from the person's words or a pattern it noticed (no card's tick), on the
- * message the save shows under: the person's message `reply_to` named, else the newest in the saving session's
- * thread. The thread shows "Added to your rules · Undo" there. `text` is the line now in the rules, `was` the line it
- * replaced (null: a new line), `slots` where it went, so Undo puts back exactly that.
+ * A change an agent made to the person's rules with `add_rule` (no card's tick), on the message it shows under: the
+ * person's message `reply_to` named, else the newest in the saving session's thread, else that session's next
+ * message. `text` is the line now in the rules ("" when it was removed), `was` the line it replaced or removed (null:
+ * a new line): the row says "Added to your rules" or "Removed from your rules", with Undo. `slots` where it changed and
+ * `index` the line's place in each, so Undo puts back exactly what was there; `kept`: `text` was already a rule, so
+ * the change only took `was` out. `undone_at`: Undo was pressed (the row goes).
  */
 export interface InboxRuleAdded {
+  id: string;
   text: string;
   was: string | null;
   by: "agent";
   at: string;
   slots: ("shared" | InboxPromptHost)[];
+  index?: Partial<Record<"shared" | InboxPromptHost, number>>;
+  kept?: true;
+  undone_at?: string | null;
 }
 
 /**

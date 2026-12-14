@@ -7,6 +7,7 @@ import {
   inboxReminderRulesText,
   inboxReminderWithRules,
   inboxRulesRoom,
+  INBOX_RULES_MORE_LINE,
 } from "@plannotator/shared/inbox/connection";
 import { INBOX_MCP_RULES_ROOMS, INBOX_MCP_TIERS, inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
 
@@ -55,7 +56,9 @@ export function inboxRulesModel(config: PlannotatorConfig, wakes: Wakes, deliver
     const rules = inboxReminderRulesText(config, host);
     if (rules === null || delivery?.notes[host] === "held") return false;
     const reminder = reminderOf(config, host, wakes);
-    return inboxReminderWithRules(reminder, rules, LONGEST_TOOL_NAME) === reminder;
+    // Some or all left out: the reminder carries as many whole rules as fit, then INBOX_RULES_MORE_LINE.
+    const sent = inboxReminderWithRules(reminder, rules, LONGEST_TOOL_NAME);
+    return sent === reminder || sent.endsWith(`\n${INBOX_RULES_MORE_LINE}`);
   });
   // Agents over MCP: the shared text only, in the server instructions' smaller room (inbox-mcp-instructions.ts).
   const mcpText = resolveInboxMcpReminder(config);

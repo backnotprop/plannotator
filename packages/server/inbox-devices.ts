@@ -353,10 +353,10 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // `to`: Send to another session (7.41), a person message no session took yet. `ack`: 👍 Looks good and its Undo (7.56).
   // `reask`: Re-ask, the agent asks its open questions again in one message (7.61).
   { method: "POST", route: /^messages\/([^/]+)\/(picks|reply|resolve|to|ack|send-now|take-back|reask|reopen)$/, window: (m) => `/api/inbox/messages/${m[1]}/${m[2]}` },
-  // "Don't ask again" on this Inbox's threads' cards, and the Undo of a rule an agent saved here, from a linked
-  // machine's window (mark `rules`): the person's rules are one list on both (inbox-rules-shared.ts).
-  { method: "POST", route: /^messages\/([^/]+)\/questions\/([^/]+)\/dont-ask$/, window: (m) => `/api/inbox/messages/${m[1]}/questions/${m[2]}/dont-ask`, machineOnly: true },
-  { method: "POST", route: /^messages\/([^/]+)\/rule-added$/, window: (m) => `/api/inbox/messages/${m[1]}/rule-added`, machineOnly: true },
+  // "Don't ask again" on this Inbox's threads' cards, and the Undo of a change an agent made to the rules here, from
+  // a paired phone or a linked machine's window (mark `rules`): the person's rules are one list on both (inbox-rules-shared.ts).
+  { method: "POST", route: /^messages\/([^/]+)\/questions\/([^/]+)\/dont-ask$/, window: (m) => `/api/inbox/messages/${m[1]}/questions/${m[2]}/dont-ask` },
+  { method: "POST", route: /^messages\/([^/]+)\/rule-added$/, window: (m) => `/api/inbox/messages/${m[1]}/rule-added` },
   // A hand-off's Undo inside its window (approval "inbox-tag-handoff", contract 7.64): the reply goes as an Ask.
   { method: "POST", route: /^messages\/([^/]+)\/handoff\/undo$/, window: (m) => `/api/inbox/messages/${m[1]}/handoff/undo` },
   // A thread's Rename… (mark `thread-name`): a linked machine's window and a phone rename this Inbox's threads here.

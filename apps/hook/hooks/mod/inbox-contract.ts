@@ -1087,10 +1087,22 @@ export function inboxRulesRoom(reminder: string): number {
   return Math.max(0, INBOX_REMINDER_MAX_CHARS - reminder.length - INBOX_RULES_LEAD.length - 3 - INBOX_RULES_MARGIN)
 }
 
+/** After the rules that fit in the reminder, when some did not. */
+export const INBOX_RULES_MORE_LINE = 'Some of their rules did not fit here.'
+
 export function inboxReminderWithRules(reminder: string, rules: string | null | undefined, toolName: string = INBOX_TOOL_NAME): string {
   if (typeof rules !== 'string' || rules.trim() === '') return reminder
-  const text = `${reminder}\n\n${INBOX_RULES_LEAD}\n${withToolName(rules.trim(), toolName)}`
-  return text.length <= INBOX_REMINDER_MAX_CHARS ? text : reminder
+  const head = `${reminder}\n\n${INBOX_RULES_LEAD}\n`
+  const all = withToolName(rules.trim(), toolName)
+  if (head.length + all.length <= INBOX_REMINDER_MAX_CHARS) return head + all
+  // Past the room: as many whole rules as fit (a line at the margin with the indented lines under it), then a line that more exist.
+  let kept = ''
+  for (const rule of all.split(/\n(?=\S)/)) {
+    const next = kept ? `${kept}\n${rule}` : rule
+    if (head.length + next.length + 1 + INBOX_RULES_MORE_LINE.length > INBOX_REMINDER_MAX_CHARS) break
+    kept = next
+  }
+  return kept ? `${head}${kept}\n${INBOX_RULES_MORE_LINE}` : reminder
 }
 
 /**
@@ -1806,6 +1818,12 @@ export interface InboxReplyCommand {
    * an older connection ignores it.
    */
   steps_start?: true
+  /**
+   * The person's rules changed since the receiving session last heard them
+   * (server inbox-rules-told.ts): the wake adds this paragraph after the
+   * person's words, as its own, before the closing line.
+   */
+  rules_changed?: string
   /**
    * What the wake's details line says about the thread (approval
    * "inbox-wake-context"). Absent on a Tidy, a 👍, a hand-off notice and a
@@ -2672,6 +2690,7 @@ export function inboxWakeText(
     steps?: unknown
     pulls_changed?: unknown
     steps_start?: unknown
+    rules_changed?: unknown
     context?: unknown
   },
   now: number = Date.now(),
@@ -2702,7 +2721,8 @@ export function inboxWakeText(
   const stepsLine = steps ? inboxStepsWakeLine(steps) : command.steps_start === true ? INBOX_STEPS_START_WAKE_LINE : ''
   const { body, context } = inboxWakeCommand(command)
   const answers = command.type !== 'message' && /^## Answers to your questions$/m.test(body)
-  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}\n\n${INBOX_WAKE_CLOSING_LINE}`
+  const rules = typeof command.rules_changed === 'string' && command.rules_changed.trim() !== '' ? `\n\n${command.rules_changed.trim()}` : ''
+  const closing = `${answers ? `\n\n${INBOX_ANSWERS_WAKE_LINE}` : ''}${pulls ? `\n\n${inboxPullsWakeLine(pulls)}` : ''}${stepsLine ? `\n\n${stepsLine}` : ''}${rules}\n\n${INBOX_WAKE_CLOSING_LINE}`
   const details = inboxWakeDetailsLine(command.thread_id, context, { now, reask: command.reask === true, queued: wording.queued === true })
   const target = details ? inboxWakeReplyingLine((context as { replying_to?: unknown }).replying_to, now) : ''
   // No details (a brand new thread, a hand-off notice, an older Inbox): the wake still names its thread.
