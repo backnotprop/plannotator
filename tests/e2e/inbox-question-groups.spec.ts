@@ -1,12 +1,12 @@
 /**
- * The grouped question card (#4835: the owner's pick "A · Stakes, then choices"), in a real browser against the
+ * The Inbox Ledger question card, in a real browser against the
  * compiled binary. Nothing is mocked: the binary runs `plannotator inbox --background` under a temp
  * PLANNOTATOR_DATA_DIR and HOME, and a Claude Code agent asks through `plannotator inbox mcp` (scripts/inbox-sim.ts).
  *
  * What regresses if this fails: a card with Goal, Stakes, Holds up, Assumes, several Shows and Details stops drawing
  * the context right under the question and then its groups (what rides on it, the choices, "Based on"); the Details
- * fold stops opening; picking another choice moves Why away from the recommended one; the badges stop sharing one
- * column on a wide card or stop sitting above their words on a phone; a plain question gains any of the new parts.
+ * fold stops opening; picking another choice moves Why away from the recommended one; the labels stop sharing one
+ * column on desktop or phone; a plain question gains any of the new parts.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
@@ -15,6 +15,9 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { InboxStore } from '../../packages/shared/inbox/store';
+import { refuseRealDataDir } from '../helpers/real-data-dir';
+import { createInboxCoordinators } from '../../packages/server/inbox-coordinators';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { png } from './test-png';
@@ -61,6 +64,7 @@ interface World {
   page: Page;
   errors: string[];
   project: string;
+  chat: string;
 }
 
 let world: World;
@@ -78,17 +82,40 @@ async function open(subject: string, body: string) {
   return card;
 }
 
+// The Inbox reads its coordinator store on startup. Seed a real flag before the binary opens it.
+function seedCoordinator(dataDir: string, root: string) {
+  refuseRealDataDir(dataDir, 'tests/e2e/inbox-question-groups.spec.ts');
+  const inbox = InboxStore.open(dataDir);
+  const project = inbox.ensureProject({ name: 'harbor', root });
+  const send = (subject: string, body: string) => inbox.sendMessage({
+    project_id: project.id, subject, body, reply_to: null, thread: null,
+    author: { kind: 'agent', host: 'claude-code', session: 'ses_flag', name: null },
+  }).message;
+  const prompt = 'Which port should the dev server use for the staging preview after the release?';
+  const work = send('Development server', PLAIN.replace('Which port should the dev server use?', prompt));
+  const chat = send('Launch review', 'One question from the team.');
+  const store = createInboxCoordinators(dataDir);
+  const coordinator = store.make({ thread_id: chat.thread_id, name: 'Launch review' });
+  store.add(coordinator.id, { thread_id: work.thread_id, how: 'started', from_message_id: chat.id });
+  store.flag(coordinator.id, work.thread_id, {
+    question_id: work.id + '/' + inbox.questionsOf(work.id)[0]!.key, question: prompt,
+    why: 'The old one clashes with the proxy.', from_message_id: chat.id,
+  });
+  return chat.thread_id;
+}
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-inbox-question-groups-e2e-');
   const dataDir = join(root, 'data');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_EXPERIMENTAL: 'coordinator' };
+  const project = scratchProject(join(root, 'src'), 'harbor');
+  const chat = seedCoordinator(dataDir, project);
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
-  const project = scratchProject(join(root, 'src'), 'harbor');
   mkdirSync(join(project, 'shots'), { recursive: true });
   writeFileSync(join(project, 'shots', 'traffic.png'), png(640, 400, [37, 99, 235]));
   writeFileSync(join(project, 'preview-envs.log'), 'pr-212-search merged 41 days ago\n');
@@ -97,7 +124,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
-  world = { dataDir, url, claude, context, page, errors, project };
+  world = { dataDir, url, claude, context, page, errors, project, chat };
   await fetch(`http://127.0.0.1:${registry().port}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
 });
 
@@ -119,7 +146,7 @@ test('the full card draws its three groups; Details opens; another pick keeps Wh
     const next = el.nextElementSibling;
     return next?.getAttribute('data-question-part') ?? next?.getAttribute('data-question-group') ?? null;
   });
-  expect(await nextOf('[data-question-part="prompt"]')).toBe('context');
+  expect(await nextOf('[data-question-heading]')).toBe('context');
   expect(await nextOf('[data-question-part="context"]')).toBe('rides-on');
   await expect(card.locator('[data-question-part="context"]')).toHaveText('The last 30 days show 0 visits to the 8 old previews.');
   const rides = card.locator('[data-question-group="rides-on"]');
@@ -128,8 +155,13 @@ test('the full card draws its three groups; Details opens; another pick keeps Wh
   await expect(rides.locator('[data-question-row="stakes"] [data-question-irreversible]')).toContainText('Can’t be undone');
   await expect(rides.locator('[data-question-row="holds-up"]')).toContainText('the hosting plan downgrade; the cost report');
 
-  // 2. The choices under "Your options", Why and the two assumptions under the recommended one.
-  await expect(card.locator('[data-question-group-caption="options"]')).toHaveText('Your options');
+  // 2. A hairline leads into the choices. The recommendation and its explanation are one description.
+  await expect(card.locator('[data-question-group-caption="options"]')).toHaveCount(0);
+  await expect(card.locator('[data-question-divider]')).toHaveCSS('border-top-width', '1px');
+  await expect(card.locator('[data-question-divider]')).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+  const recommended = card.getByRole('radio', { name: 'Yes, delete all 8 previews', exact: true });
+  await expect(recommended).toHaveAccessibleDescription(/Recommended.*none of them had a visit in 30 days/);
+  await expect(card.getByRole('radio').nth(1)).toHaveAccessibleDescription('');
   const reasoning = card.locator('[data-question-reasoning]');
   await expect(reasoning.locator('[data-question-part="why"]')).toContainText('none of them had a visit in 30 days');
   await expect(reasoning.locator('[data-question-assumption]')).toHaveCount(2);
@@ -157,41 +189,46 @@ test('the full card draws its three groups; Details opens; another pick keeps Wh
   const rows = card.locator('label[data-question-option]');
   await rows.nth(1).click();
   await expect(rows.nth(1).locator('input')).toBeChecked();
-  const under = await reasoning.evaluate((el) => !!el.previousElementSibling?.querySelector('[data-question-tag="rec"]'));
-  expect(under).toBe(true);
+  await expect(reasoning.locator('[data-question-recommendation]')).toBeVisible();
+  await expect(recommended).not.toBeChecked();
+  expect(await reasoning.evaluate((el) => el.previousElementSibling?.querySelector('input')?.getAttribute('aria-describedby')))
+    .toBe(await reasoning.locator('[data-question-part="why"]').getAttribute('id'));
   expect(world.errors).toEqual([]);
 });
 
-test('badges beside their text on a wide card, above it on a phone; no "Based on" without previews or Details', async () => {
+test('flat labels beside their text on desktop and phone; no "Based on" without previews or Details', async () => {
   const card = await open('Backup window', PLAIN.replace('use?\n', 'use?\nStakes: every developer\'s local setup, and the proxy that two teams share\nHolds up: the demo\n'));
-  await expect(card.locator('[data-question-group-caption]')).toHaveText(['Your options']);
-  // Both boxes are read in one frame: on a phone the thread pane slides in (inbox.css `ib-push`, translateX 28px to 0
-  // with a long ease-out tail), so two separate reads a frame apart see the pane at different offsets (2.08 px apart
-  // was seen) while the badge and its words share one left edge.
-  const boxes = (row: string) =>
-    card.evaluate((el, part) => {
-      const rect = (selector: string) => {
-        const r = el.querySelector(selector)!.getBoundingClientRect();
-        return { x: r.x, y: r.y, width: r.width, height: r.height };
-      };
-      return { badge: rect(`[data-question-row="${part}"] [data-question-badge]`), words: rect(`[data-question-part="${part}"]`) };
-    }, row);
-  // Wide: one badge column (both badges as wide as the widest), each badge left of its words.
-  const [stakes, holds] = [await boxes('stakes'), await boxes('holds-up')];
-  expect(stakes.badge.x + stakes.badge.width).toBeLessThan(stakes.words.x);
-  expect(Math.abs(stakes.badge.width - holds.badge.width)).toBeLessThan(1);
-  // A phone: each badge on its own line above its words, which start at the badge's left edge.
-  // As the other phone checks do (inbox-attachment-stepping, inbox-ask-window): resize, load the thread at that width,
-  // and wait for the card to be drawn there before measuring, so a pane laid out for the wide window is never read.
-  await world.page.setViewportSize({ width: 390, height: 900 });
+  await expect(card.locator('[data-question-group-caption]')).toHaveCount(0);
+  // Read the two columns in one frame, even during the phone's pane transition.
+  const checkColumns = async () => {
+    const rows = await card.locator('[data-question-row]').evaluateAll((rows) => rows.map((row) => {
+      const label = row.querySelector('[data-question-badge]')!;
+      const badge = label.getBoundingClientRect();
+      const words = row.querySelector('[data-question-part]')!.getClientRects()[0]!;
+      const style = getComputedStyle(label);
+      return { right: badge.right, x: words.x, baseline: Math.abs(badge.y - words.y), shadow: style.boxShadow, fill: style.backgroundImage };
+    }));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.shadow).toBe('none');
+      expect(row.fill).toBe('none');
+      expect(row.right).toBeLessThan(row.x);
+      expect(row.baseline).toBeLessThan(5);
+      expect(row.x).toBeCloseTo(rows[0]!.x, 0);
+    }
+  };
+  await checkColumns();
+  await world.page.setViewportSize({ width: 414, height: 896 });
   try {
     await world.page.reload();
-    await expect(card).toBeVisible();
-    await expect(card.locator('[data-question-row="stakes"] [data-question-badge]')).toBeVisible();
     await expect(card.locator('[data-question-part="stakes"]')).toBeVisible();
-    const narrow = await boxes('stakes');
-    expect(narrow.badge.y + narrow.badge.height).toBeLessThanOrEqual(narrow.words.y);
-    expect(Math.abs(narrow.badge.x - narrow.words.x)).toBeLessThan(2);
+    await checkColumns();
+    // Below phone width (e.g. a split pane), the label moves up to leave the words a full line.
+    await world.page.setViewportSize({ width: 320, height: 740 });
+    await expect.poll(() => card.locator('[data-question-row="stakes"]').evaluate((row) =>
+      row.querySelector('[data-question-badge]')!.getBoundingClientRect().bottom <=
+      row.querySelector('[data-question-part]')!.getBoundingClientRect().top,
+    )).toBe(true);
   } finally {
     await world.page.setViewportSize({ width: 1440, height: 900 });
   }
@@ -202,8 +239,34 @@ test('a plain question draws none of the new parts', async () => {
   const card = await open('Dev server port', PLAIN);
   await expect(card.locator('[data-question-part="context"]')).toHaveText('The old one clashes with the proxy.');
   await expect(card.locator(NEW_PARTS)).toHaveCount(0);
+  await expect(card.locator('[data-question-divider]')).toHaveCount(0);
   await expect(card).not.toContainText('Your options');
   await expect(card).not.toContainText('Based on');
   await expect(card.locator('[role="radiogroup"] label[data-question-option]')).toHaveCount(2);
   expect(world.errors).toEqual([]);
+});
+
+test('at 414px a coordinator flag leaves the question and reason readable above both touch targets', async () => {
+  const page = await world.context.newPage();
+  try {
+    await page.setViewportSize({ width: 414, height: 896 });
+    await page.goto(world.url + '#thread=' + world.chat);
+    // Exercise the flag under its chat message. A loose flag above the conversation has different space.
+    const flag = page.locator('[data-co-chat] article[data-message-article] [data-co-under] [data-co-flag]');
+    await expect(flag).toBeVisible();
+    await expect(flag.getByRole('button')).toHaveCount(2);
+    const fits = await flag.evaluate((el) => {
+      const words = [...el.querySelectorAll<HTMLElement>('.ib-co-flagt, .ib-co-flagwhy')];
+      const rect = el.getBoundingClientRect();
+      const bottom = Math.max(...words.map((w) => w.getBoundingClientRect().bottom));
+      return words.length === 2 && words.every((w) => w.scrollHeight <= w.clientHeight && w.scrollWidth <= w.clientWidth)
+        && [...el.querySelectorAll('button')].every((button) => {
+          const box = button.getBoundingClientRect();
+          return box.y >= bottom && box.height >= 44 && box.right <= rect.right;
+        });
+    });
+    expect(fits).toBe(true);
+  } finally {
+    await page.close();
+  }
 });

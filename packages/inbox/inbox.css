@@ -5998,6 +5998,37 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .question-block [data-question-tile] { border-radius: var(--ib-qc-tile-r-s, 9px); }
 /* A picture tile draws its own state (border and tint); its label stays clear. */
 .pn-inbox .question-block [data-question-tile] > label[data-question-option], .pn-inbox .question-block [data-question-tile] > label[data-question-option]:hover, .pn-inbox .question-block [data-question-tile] > label[data-question-option]:has(input:checked) { background: transparent; border-radius: 0; }
+/* Ledger. Let the prompt lead. Status, facts and the reason are text, leaving the
+   selected row and the footer action as the only filled controls. */
+.pn-inbox fieldset[data-question-layout="ledger"] { padding: 16px clamp(15px, 1.3vw, 19px) 12px; }
+.pn-inbox [data-question-heading] > [data-question-part="prompt"] { flex: 1; min-width: 0; font-size: var(--ib-fs-17, 17px); font-weight: 640; letter-spacing: -0.02em; }
+.pn-inbox [data-question-heading] > [data-question-tag] {
+  margin-top: 3px; padding: 0; border: none; background: none; color: var(--muted-foreground);
+  font-size: var(--ib-fs-11-5, 11.5px); font-weight: 500; letter-spacing: normal;
+}
+.pn-inbox [data-question-layout="ledger"] [data-question-row] > p { font-size: var(--ib-fs-13-5, 13.5px); }
+.pn-inbox [data-question-layout="ledger"] [data-question-row="goal"] [data-question-badge] { color: var(--muted-foreground); }
+.pn-inbox [data-question-layout="ledger"] [data-question-row="stakes"] [data-question-badge] { color: color-mix(in oklab, var(--foreground) 90%, transparent); }
+.pn-inbox [data-question-layout="ledger"] [data-question-row="stopped"] [data-question-badge] { color: var(--ib-badge-stop-fg-soft); }
+.pn-inbox [data-question-layout="ledger"] :is([data-question-row="holds-up"] [data-question-badge], [data-question-row] [data-question-irreversible]) { color: var(--ib-badge-hold-fg-soft); }
+.pn-inbox [data-question-recommendation] { font-size: var(--ib-fs-12, 12px); }
+.pn-inbox [data-question-divider] { border-top: 1px solid color-mix(in oklab, var(--foreground) 15%, transparent); }
+/* Align the control with the fact icons, preserving the row's 9px hit area on both sides.
+   Choice changes and reasons share an indent, including the larger phone controls. */
+.pn-inbox [data-question-rows] { margin-inline: -9px; --ib-qc-choice-w-s: 600; }
+.pn-inbox [data-question-layout="ledger"] [data-question-reasoning] { padding-inline-start: var(--qc-choice-indent, 34px); gap: 7px; margin-top: -3px; }
+.pn-inbox [data-question-layout="ledger"] [data-question-part="assumes"] { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; line-height: 21px; }
+.pn-inbox [data-question-layout="ledger"] [data-question-part="assumes"] > ul { margin: 0; padding: 0; }
+.pn-inbox [data-question-rows] [data-question-part="choice"] { font-size: var(--ib-fs-14, 14px); }
+@container (max-width: 30rem) {
+  .pn-inbox [data-question-heading] > [data-question-part="prompt"] { font-size: var(--ib-fs-16, 16px); }
+  .pn-inbox [data-question-layout="ledger"] [data-question-row] > p { font-size: var(--ib-fs-13, 13px); }
+  .pn-inbox [data-question-layout="ledger"] [data-question-part="assumes"] { grid-template-columns: minmax(0, 1fr); }
+  .pn-inbox [data-question-layout="ledger"] [data-question-rows] [data-question-part="choice"] { font-size: var(--ib-fs-15, 15px); }
+  .pn-inbox [data-question-layout="ledger"] [data-question-description] { display: block; margin-top: 2px; font-size: var(--ib-fs-13, 13px); }
+  .pn-inbox [data-question-layout="ledger"] [data-question-description] > span:first-child { display: none; }
+  .pn-inbox [data-question-layout="ledger"] label[data-question-option]:has([data-question-description]) { align-items: start; }
+}
 /* Picture choices (approval "picture-choices-layout", Adaptive). ui's QuestionPictureTiles writes the facts: how many
    choices, each picture's shape and size in pixels (recorded when the message was sent, so known before it loads), how
    long the words run, and a choice without a picture. The layout is drawn here from the room the card has (a container
