@@ -596,13 +596,15 @@ in 0.42.0 (proven by diffing the mounted `outerHTML` against the base commit).
   offsets, `element`), and closes the toolbar; what Side opens is yours. Absent renders no
   button and no extra divider. The Plannotator Inbox uses it for Ask AI.
 - **`AnnotationToolbar` `sideButton`** (forwarded by `Viewer` and
-  `HtmlViewer` beside `onSide`): `{ icon?: ReactNode; label: string }`. Draws
+  `HtmlViewer` beside `onSide`): `{ icon?: ReactNode; label: string; off?: string }`. Draws
   the `onSide` button icon-only, as an ordinary toolbar button the size of its
   neighbours, in the same place between the same dividers: `icon` is its glyph
   (absent means the package's two speech bubbles) and `label` its tooltip and
   accessible name. Absent keeps the two bubbles and the word "Side"; ignored
   without `onSide`. The press is unchanged. The Plannotator Inbox passes the
-  mark of the agent that owns the thread ("Side chat with Claude").
+  mark of the agent that owns the thread ("Side chat with Claude"). `off` (a
+  reason): the same button in the same place, dimmed, `aria-disabled` and
+  inert, with the reason as its tooltip and accessible name.
 - **`inbox-thread/icons` `hostHasMark(host)`**: whether `HostMark` draws that
   host's own mark and not its neutral code glyph, for a place that would rather
   draw something else than the neutral glyph. `HostMark` renders as before.

@@ -601,6 +601,17 @@ export const INBOX_MCP_WAKING_HOSTS: readonly string[] = ["codex", "qwen", "t3",
 /** The first version of each agent MCP alone wakes that can be woken. */
 export const INBOX_MCP_WAKE_MIN_VERSIONS: Readonly<Record<string, string>> = { codex: INBOX_CODEX_QUEUE_MIN_VERSION, qwen: INBOX_QWEN_WAKE_MIN_VERSION };
 
+/**
+ * Why an open thread's owner can't take an Ask AI question now (`ask_reason` on `GET …/ask`, beside `can_ask` false):
+ * the Inbox has no live connection to its session, the session has ended, or it can't be asked from here (an agent
+ * that never answers live, or a connected session that can't: no `ask` in its polls, or live on a linked computer).
+ * Absent from an older Inbox.
+ */
+export type InboxAskReason = "not_connected" | "session_ended" | "agent_cannot_answer";
+export interface InboxAskReasonField {
+  ask_reason?: InboxAskReason;
+}
+
 /** How the person sees an agent: the name it gave, else its host's name, else "An agent". */
 export function inboxAgentName(author: { kind: string; host?: string | null; name?: string | null } | null | undefined): string {
   if (!author || author.kind !== "agent") return "An agent";

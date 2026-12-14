@@ -7089,7 +7089,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A question the person asked is their doing in the thread ("Recent activity", acted.ts).
     onAsked: (threadId) => acted.note(threadId),
     token,
-    hostOf: (session) => live.askHostOf(session),
+    askerOf: (session, host) => live.askerOf(session, host),
+    ended: (session) => store.hasWakingMessage(session) && !live.askerLive(session),
+    connected: (session) => live.connectionOf(session) !== null,
     ...(options.askTimes ? { times: options.askTimes } : {}),
   });
   // Pins: threads pinned to the window's sidebar (packages/server/inbox-pins.ts). A deletion's prune tells the windows too.
