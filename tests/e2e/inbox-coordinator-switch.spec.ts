@@ -280,6 +280,7 @@ test('the coordinator can quiet a worker after a switch and its pending question
   const mode = page.locator('[data-decision-mode]');
   await mode.locator('[data-question-option]').filter({ hasText: 'Build 42' }).click();
   await expect.poll(async () => (await question())?.state).toBe('picked');
+  await expect(panel.locator('.ib-co-question [data-pending]')).toContainText('Build 42');
   await expect(panel.locator(`[data-co-group-of="needs_you"] [data-co-row="${worker}"]`)).toHaveCount(1);
   await mode.locator('[data-decision-send]').click();
   await expect.poll(question).toMatchObject({ state: 'sent', answer: { selected: ['Build 42'] } });
