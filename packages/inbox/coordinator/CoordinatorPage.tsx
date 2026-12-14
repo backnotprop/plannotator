@@ -1,7 +1,7 @@
 /**
  * A coordinator's own page, "Instructions and setup" (docs/agent-guides/inbox-coordinator.md; the owner's yes on the
  * drawn page, 2026-12-03): the person's own instructions (kept in the Inbox, edited in place), how it runs (the agent
- * that runs it, CoordinatorAgent.tsx; the one it starts threads with, how many at once, what it looks after), its recent
+ * that runs it, CoordinatorAgent.tsx; the one it starts threads with, what it looks after), its recent
  * activity, and Stop coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
  * chat. Reminders are not drawn yet: nothing sets one.
  */
@@ -116,15 +116,6 @@ function Settings({ coordinator, agent, lines }: { coordinator: InboxCoordinator
           value={s.starts_with ?? ''}
           options={[{ value: '', label: "The chat's agent" }, ...startAgents.map((a) => ({ value: a, label: hostName(a), mark: <HostMark host={a} /> }))]}
           onChange={(next) => change({ starts_with: next || null })}
-        />
-      </div>
-      <div className="ib-co-set">
-        <span>At most open at once</span>
-        <CoordinatorPick
-          label="At most open at once"
-          value={String(s.max_open)}
-          options={Array.from({ length: COORDINATOR_CAPS.max_open_max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
-          onChange={(next) => change({ max_open: Number(next) })}
         />
       </div>
       <div className="ib-co-set">
