@@ -98,7 +98,12 @@ import "@plannotator/ui/sidebar-shell.css"; // outside any cascade layer
 A space's screen, drawn the same in the Spaces app and the Inbox. The left panel is its state as people trust it: what it is, what to know, key decisions, and progress (the status, then the kind's sections or the steps). Beside it are the tabs (Overview, Thread, and a tab per open file), the Overview tab, and the row of people that opens each person's agents on hover or press. Screen code only: no request, no store; the host turns its own data into the view model and draws each tab's body itself.
 
 ```tsx
-import { SpaceState, SpacePeople, SpaceTabs, spaceTabPanelProps, SpaceOverview, SpaceThread, KindIcon } from "@plannotator/ui/components/space";
+import { SpaceState } from "@plannotator/ui/components/space/SpaceState";
+import { SpacePeople } from "@plannotator/ui/components/space/SpacePeople";
+import { SpaceTabs, spaceTabPanelProps } from "@plannotator/ui/components/space/SpaceTabs";
+import { SpaceOverview } from "@plannotator/ui/components/space/SpaceOverview";
+import { SpaceThread } from "@plannotator/ui/components/space/SpaceThread";
+import { KindIcon } from "@plannotator/ui/components/space/marks";
 import "@plannotator/ui/space.css"; // outside any cascade layer
 
 <SpaceState space={view} title={<MyEditableTitle />} notes={<MyNotes />} onOpenFile={open} />
