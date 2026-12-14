@@ -16,10 +16,10 @@
  * - `start` and `adopt` stay inside the person's "Looks after" (`not_looked_after`).
  * - `tell` is an Inbox note to the thread's agent (store `tellAsCoordinator`), never the person's words; refused for an
  *   agent the person stopped (a note would start it again).
- * - Limits (`COORDINATOR_RUN_LIMITS`): open threads it started, at most the person's "At most open at once"
- *   (`settings.max_open`); 30 starts in any 24 hours; one tell per thread a minute. Adopted threads never count as
- *   starts. Each refusal says when it works again. A start is counted from its checks, before its first await, so two
- *   at once cannot both pass a cap; a start that fails gives its place back.
+ * - Limits (`COORDINATOR_RUN_LIMITS`): 30 starts in any 24 hours; one tell per thread a minute. No limit on how many
+ *   are open. Adopted threads never count as starts. Each refusal says when it works again. A start is counted from
+ *   its checks, before its first await, so two at once cannot both pass the day's cap; a start that fails gives its
+ *   place back.
  * Every text is cleaned and cut as the record's fields are (coordinator-fields.ts).
  */
 import { createHash } from "node:crypto";
@@ -141,7 +141,7 @@ export function coordinatorStartsOf(c: InboxCoordinator, now: number) {
   const started = c.managed.filter((m) => m.how !== "adopted");
   const open = started.filter(isLiveEntry).length;
   const today = started.map((m) => Date.parse(m.added_at)).filter((at) => Number.isFinite(at) && now - at < COORDINATOR_RUN_LIMITS.day_ms).sort((a, b) => a - b);
-  return { open, limit: coordinatorSettings(c).max_open, today };
+  return { open, today };
 }
 
 export function createCoordinatorRun(deps: CoordinatorRunDeps) {
@@ -173,15 +173,11 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return place && deps.startsIn?.(place, agent) === true ? { start_in: place } : {};
   };
 
-  /** The person's open cap and the day's, for a start or a send: the record as it is now, and those still on their way to it. */
+  /** The day's cap, for a start or a send: the record as it is now, and those still on their way to it. */
   const capsCheck = (c: InboxCoordinator, t: number) => {
     const pending = reserved.get(c.id) ?? [];
     const starts = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c, t);
-    const open = starts.open + pending.length;
     const today = [...starts.today, ...pending].sort((a, b) => a - b);
-    if (open >= starts.limit) {
-      throw new InboxError("starts_full", `You have ${open} threads you started or sent open, the most the person allows at once (${starts.limit}). Mark one done or release it to start another.`, { limit: starts.limit });
-    }
     if (today.length >= COORDINATOR_RUN_LIMITS.starts_per_day) {
       const wait = today[today.length - COORDINATOR_RUN_LIMITS.starts_per_day]! + COORDINATOR_RUN_LIMITS.day_ms - t;
       throw new InboxError("starts_today_full", `You started or sent ${COORDINATOR_RUN_LIMITS.starts_per_day} threads in the last 24 hours, the most a day. It works again in ${inWords(wait)}.`, { retry_after_s: Math.ceil(wait / 1000) });
@@ -273,7 +269,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const held = (thread: string) => (deps.coordinators.get(c.id) ?? c).managed.some((m) => m.thread_id === thread && isLiveEntry(m));
     const replayed = (thread: string) => {
       const counts = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c, t);
-      return { text: `Already sent: ${thread} · ${name}. Nothing new was sent.`, json: { thread, name, to, replayed: true, started_open: counts.open, started_limit: counts.limit } };
+      return { text: `Already sent: ${thread} · ${name}. Nothing new was sent.`, json: { thread, name, to, replayed: true, started_open: counts.open } };
     };
     const base = `coordinator-${c.id}-send-${createHash("sha256").update(`${to}\n${name}\n${body}`).digest("hex").slice(0, 24)}`;
     let key = base;
@@ -296,8 +292,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const label = found.s.label ?? hostAgentName(host);
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${label})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c, t);
-    const json = { thread: sent.thread_id, name, to, agent: label, host, project: sent.project?.name ?? found.project.name, cloud: isInboxCloudHost(host), started_open: after.open, started_limit: after.limit, starts_today: after.today.length };
-    return { text: `Sent ${sent.thread_id} · ${name} · to ${label} in ${json.project} · ${after.open} of ${after.limit} started threads open.`, json };
+    const json = { thread: sent.thread_id, name, to, agent: label, host, project: sent.project?.name ?? found.project.name, cloud: isInboxCloudHost(host), started_open: after.open, starts_today: after.today.length };
+    return { text: `Sent ${sent.thread_id} · ${name} · to ${label} in ${json.project}.`, json };
   };
 
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
@@ -339,8 +335,8 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, thread_name: name, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c, t);
-    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open, started_limit: after.limit, starts_today: after.today.length };
-    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} of ${after.limit} started threads open.`, json };
+    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open, starts_today: after.today.length };
+    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""}.`, json };
   };
 
   /** One note to a thread's agent a minute (a `tell`, or a restart's words): else refused, with when it works again. */

@@ -182,14 +182,13 @@ export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_r
 /**
  * The recap under the person's words (v1 §5, v2's pointer and reminders), the plan's line exactly: its live threads
  * counted in the plan's five states (a thread whose state is not known, or done, is left out of the counts), its
- * started threads against the person's limit, its reminders. "none open" when it holds none (not in the plan), with
- * the help command, since no `list` is worth running then.
+ * reminders. "none open" when it holds none (not in the plan), with the help command, since no `list` is worth
+ * running then.
  */
-export function coordinatorRecap(input: { states: readonly CoordinatorRecapState[]; started: { open: number; limit: number }; reminders: number }): string {
+export function coordinatorRecap(input: { states: readonly CoordinatorRecapState[]; reminders: number }): string {
   const count = (...states: CoordinatorRecapState[]) => input.states.filter((s) => states.includes(s)).length;
-  const started = `${input.started.open} of ${input.started.limit} started threads open.`;
   const reminders = `${input.reminders} reminder${input.reminders === 1 ? "" : "s"} set.`;
-  if (input.states.length === 0) return `[Threads you coordinate now: none open. ${started} ${reminders} Help: plannotator inbox coordinator --help]`;
+  if (input.states.length === 0) return `[Threads you coordinate now: none open. ${reminders} Help: plannotator inbox coordinator --help]`;
   const needs = count("needs_person");
-  return `[Threads you coordinate now: ${needs} ${needs === 1 ? "needs" : "need"} the person, ${count("stuck")} stuck, ${count("working")} working, ${count("in_review")} in review, ${count("merged")} merged or shipped. ${started} ${reminders} Each one: plannotator inbox coordinator list]`;
+  return `[Threads you coordinate now: ${needs} ${needs === 1 ? "needs" : "need"} the person, ${count("stuck")} stuck, ${count("working")} working, ${count("in_review")} in review, ${count("merged")} merged or shipped. ${reminders} Each one: plannotator inbox coordinator list]`;
 }

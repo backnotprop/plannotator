@@ -88,8 +88,6 @@ export interface InboxCoordinatorCleared {
 export interface InboxCoordinatorSettings {
   /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
   starts_with: string | null;
-  /** At most this many of its started threads open at once. */
-  max_open: number;
   /** Every project, or these project ids. */
   looks_after: "all" | string[];
 }

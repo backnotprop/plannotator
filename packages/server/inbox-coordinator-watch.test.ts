@@ -422,7 +422,7 @@ describe("the recap", () => {
     w.state.chat = [{ id: "msg_p1", by: "person" }, { id: "msg_p2", by: "person" }, { id: "msg_ack", by: "person", ack: true }];
     const person = (id: string, extra = {}) => ({ id, thread_id: "msg_chat", author: { kind: "person" }, ...extra });
     const recap = w.watch.recap(person("msg_p2"));
-    expect(recap).toMatch(/^\[Threads you coordinate now: 1 needs the person, \d+ stuck, \d+ working, \d+ in review, \d+ merged or shipped(, \d+ not known)?\. 3 of 4 started threads open\. 0 reminders set\. Each one: plannotator inbox coordinator list\]$/);
+    expect(recap).toMatch(/^\[Threads you coordinate now: 1 needs the person, \d+ stuck, \d+ working, \d+ in review, \d+ merged or shipped(, \d+ not known)?\. 0 reminders set\. Each one: plannotator inbox coordinator list\]$/);
     const counts = [...recap!.matchAll(/(\d+) (?:needs?|stuck|working|in review|merged|not known)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
     expect(counts).toBe(3);
     expect(w.watch.recap(person("msg_p1"))).toBeNull();

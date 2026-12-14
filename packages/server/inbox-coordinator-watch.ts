@@ -41,7 +41,6 @@ import { COORDINATOR_URGENT, coordinatorDigestChange, coordinatorEndKey, coordin
 import { coordinatorDigest, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorRecap, coordinatorReminderLine, coordinatorWatchLine, coordinatorWatchNote, type CoordinatorDigestThread } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, coordinatorWakeUrgent, type CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
-import { coordinatorStartsOf } from "./inbox-coordinator-run";
 
 export const COORDINATOR_WATCH_MS = 2 * 60_000;
 export const COORDINATOR_WATCH_SETTLE_MS = 15_000;
@@ -700,7 +699,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
       if (newest && newest.id !== message.id) return null;
       const at = now();
-      return coordinatorRecap({ states: deps.threads(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c, at), reminders: c.reminders?.length ?? 0 });
+      return coordinatorRecap({ states: deps.threads(c, deps.look()).map((t) => stateOf(t, at)), reminders: c.reminders?.length ?? 0 });
     },
     wait(coordinatorId, filter, timeoutMs, signal) {
       return new Promise((resolve) => {

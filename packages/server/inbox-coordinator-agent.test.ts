@@ -6,13 +6,13 @@
  * coordinator's own live list; a rate cap that does not hold; text kept uncleaned or past its cap.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAgent, InboxListRow, InboxThread } from "@plannotator/core/inbox-types";
 import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
 import { inboxAgentRouteAction } from "./inbox-agent-routes";
-import { createInboxCoordinators } from "./inbox-coordinators";
+import { createInboxCoordinators, INBOX_COORDINATORS_FILE } from "./inbox-coordinators";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -36,16 +36,24 @@ const THREADS: Record<string, InboxThread> = {
 const row = (id: string, extra: Partial<InboxListRow> = {}) =>
   ({ thread_id: id, project: { id: "prj_l", name: "ledger" }, thread_name: (THREADS[id] as { thread_name: string }).thread_name, subject: null, created_at: at(10), last_at: at(1), last_agent_at: at(1), section: "quiet", waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null, actions: 0 }, sent: null, unseen: 2, ...extra }) as unknown as InboxListRow;
 
-function setup(start: { on?: boolean } = {}) {
+/** `file`: changes the coordinator as the file holds it, read again by a store started after (an earlier build's file). */
+function setup(start: { on?: boolean; file?: (raw: Record<string, unknown>) => void } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-agent-"));
   roots.push(dir);
   const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>() };
-  const coordinators = createInboxCoordinators(dir);
+  let coordinators = createInboxCoordinators(dir);
   const c = coordinators.make({ thread_id: "msg_chat", name: null });
   coordinators.add(c.id, { thread_id: "msg_led", how: "started", from_message_id: null });
   coordinators.add(c.id, { thread_id: "msg_fern", how: "adopted", from_message_id: null });
   coordinators.add(c.id, { thread_id: "msg_done", how: "started", from_message_id: null });
   coordinators.done(c.id, "msg_done");
+  if (start.file) {
+    const file = join(dir, "inbox", INBOX_COORDINATORS_FILE);
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { coordinators: Record<string, unknown>[] };
+    start.file(raw.coordinators[0]!);
+    writeFileSync(file, JSON.stringify(raw));
+    coordinators = createInboxCoordinators(dir);
+  }
   const route = createCoordinatorAgentRoute({
     on: () => state.on,
     coordinators,
@@ -182,24 +190,23 @@ describe("see", () => {
   test("person with no thread: the person's instructions and settings, to this chat's own agent only", async () => {
     const { call, coordinators, id } = setup();
     const none = await call({ verb: "person" });
-    expect(none?.json.json).toMatchObject({ instructions: null, settings: { starts_with: null, max_open: 4, looks_after: "all" } });
+    expect(none?.json.json.instructions).toBeNull();
+    expect(none?.json.json.settings).toEqual({ starts_with: null, looks_after: "all" });
     expect(none?.json.text).toContain("They gave you no instructions.");
-    expect(none?.json.text).toContain("new threads start with the Inbox's choice · at most 4 of yours open · looking after every project");
+    expect(none?.json.text).toContain("Their settings: you name the agent for each new thread · look after every project");
 
     coordinators.setInstructions(id, "Never merge without my yes.\nKeep at most two threads open on harbor.", new Date(T0 - 3 * H));
-    coordinators.setSettings(id, { starts_with: "codex", max_open: 2, looks_after: ["prj_h", "prj_gone"] });
+    coordinators.setSettings(id, { starts_with: "codex", looks_after: ["prj_h", "prj_gone"] });
     const seen = await call({ verb: "person" });
-    expect(seen?.json.json).toMatchObject({
-      instructions: { text: "Never merge without my yes.\nKeep at most two threads open on harbor.", at: at(3) },
-      settings: { starts_with: "codex", max_open: 2, looks_after: ["prj_h", "prj_gone"] },
-    });
+    expect(seen?.json.json).toMatchObject({ instructions: { text: "Never merge without my yes.\nKeep at most two threads open on harbor.", at: at(3) } });
+    expect(seen?.json.json.settings).toEqual({ starts_with: "codex", looks_after: ["prj_h", "prj_gone"] });
     const lines = seen?.json.text.split("\n");
     expect(lines.slice(1, 5)).toEqual([
       "Their instructions for you (saved 3 h ago):",
       "  Never merge without my yes.",
       "  Keep at most two threads open on harbor.",
       // A project not on this computer: its id.
-      "Their settings: new threads start with Codex · at most 2 of yours open · looking after harbor, prj_gone",
+      "Their settings: start new threads with Codex · look after harbor, prj_gone",
     ]);
     // A thread's own person view, and any other session, never carry them.
     expect((await call({ verb: "person", thread: "msg_led" }))?.json.text).not.toContain("Never merge");
@@ -211,6 +218,18 @@ describe("see", () => {
     const own = await call({ verb: "person" }, { session: "ses_worker" });
     expect(own?.json.json.instructions).toBeNull();
     expect(own?.json.text).not.toContain("Never merge");
+  });
+
+  test("person from an earlier build's file: its open limit is gone; instructions saved at a time no clock reads print without when", async () => {
+    const { call } = setup({
+      file: (c) => {
+        c.instructions = { text: "Ask before you touch ledger.", at: "last Tuesday" };
+        c.settings = { starts_with: "codex", max_open: 2, looks_after: ["prj_h", "prj_l"] };
+      },
+    });
+    const seen = await call({ verb: "person" });
+    expect(seen?.json.json.settings).toEqual({ starts_with: "codex", looks_after: ["prj_h", "prj_l"] });
+    expect(seen?.json.text.split("\n").slice(1, 4)).toEqual(["Their instructions for you:", "  Ask before you touch ledger.", "Their settings: start new threads with Codex · look after harbor, ledger"]);
   });
 });
 

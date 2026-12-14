@@ -79,7 +79,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 When you pass on what the person wants, quote their words. Do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 
-Limits: as many threads you started or sent open at a time as the person allows (4 unless they change it), 30 starts and sends a day, 20 reminders. A refusal says when it will work. \`done\` or \`release\` frees a place.
+Limits: 30 starts and sends a day, 20 reminders. A refusal says when it will work.
 
 **Keep what the person sees true**
 
@@ -115,7 +115,7 @@ You know everything that happened. The person knows only what they opened and wh
 - each of their questions: open and how old, answered and whether anything happened after the answer, replaced, or flagged by you;
 - \`would_wonder\`: plain sentences the Inbox worked out, such as "Merged #212 5 h ago. They were never told." or "Asked 2 d ago. The work moved on: 2 steps done. Does the question still matter?"
 - \`cleared\`: summary lines they cleared. The Inbox hides a line with the same words if you write it again; write it again only when something new happened.
-- with no thread: the instructions the person wrote for you in the Inbox, and their settings (which agent new threads start with, how many may be open, which projects you look after). Follow their instructions.
+- with no thread: the instructions the person wrote for you in the Inbox, and their settings (which agent new threads start with, which projects you look after). Follow their instructions.
 
 Run it before you write the summary, and before you answer "where are we?". Then ask of each thread:
 

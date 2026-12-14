@@ -90,7 +90,6 @@ const STATUS: Record<string, number> = {
   flags_full: 409,
   coordinator_ended: 409,
   rate_limited: 429,
-  starts_full: 409,
   starts_today_full: 429,
   folder_untrusted: 409,
   project_not_found: 404,
@@ -267,12 +266,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const cleared = [...(c.cleared ?? [])].reverse();
         // What the person wrote for it and chose on its page: only this chat's own agent reads them (`coordinatorOfSession`).
         const instructions = c.instructions ?? null;
-        const { starts_with, max_open, looks_after } = coordinatorSettings(c);
-        const settings = { starts_with, max_open, looks_after };
+        const { starts_with, looks_after } = coordinatorSettings(c);
+        const settings = { starts_with, looks_after };
         const json = { ...chatPersonOf(chat), instructions, settings, cleared, threads };
         const head = `In your chat: last here ${json.last_here ? `${ageWords(t - Date.parse(json.last_here))} ago` : "never"}.`;
+        // A saved time the file holds but no clock can read: the words without when.
+        const savedAt = instructions ? Date.parse(instructions.at) : Number.NaN;
         const wrote = instructions
-          ? [`Their instructions for you (saved ${ageWords(t - Date.parse(instructions.at))} ago):`, ...instructions.text.split("\n").map((l) => (l ? `  ${l}` : ""))]
+          ? [`Their instructions for you${Number.isFinite(savedAt) ? ` (saved ${ageWords(t - savedAt)} ago)` : ""}:`, ...instructions.text.split("\n").map((l) => (l ? `  ${l}` : ""))]
           : ["They gave you no instructions."];
         const clears = cleared.map((x) => `  summary line they cleared (${x.at}): ${x.text}`);
         return { text: [head, ...wrote, settingsText(settings, deps.projects), ...clears, ...threads.map(personText)].join("\n"), json };
@@ -396,10 +397,10 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
 
 /** The person's settings in the words of their page; a project not on this computer reads as its id. */
 function settingsText(s: InboxCoordinatorSettings, projects: CoordinatorAgentDeps["projects"]): string {
-  const starts = s.starts_with ? inboxHostName(s.starts_with) : "the Inbox's choice";
+  const starts = s.starts_with ? `start new threads with ${inboxHostName(s.starts_with)}` : "you name the agent for each new thread";
   const known = s.looks_after === "all" ? [] : projects();
   const looks = s.looks_after === "all" ? "every project" : s.looks_after.map((id) => known.find((p) => p.id === id)?.name ?? id).join(", ");
-  return `Their settings: new threads start with ${starts} · at most ${s.max_open} of yours open · looking after ${looks}`;
+  return `Their settings: ${starts} · look after ${looks}`;
 }
 
 function personText(p: ReturnType<typeof personOf>): string {
