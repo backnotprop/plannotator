@@ -38,6 +38,13 @@ async function feedShape(pane: Locator) {
 
 test.afterAll(async () => removeInboxScratch());
 
+const footInView = (pane: Locator) =>
+  pane.evaluate((section) => {
+    const body = section.querySelector('.ib-pbody')!.getBoundingClientRect();
+    const run = section.querySelector('[data-co-run-foot] .ib-run')?.getBoundingClientRect();
+    return !!run && run.bottom <= body.bottom + 1 && run.top >= body.top;
+  });
+
 test('the coordinator chat is a message feed: the person on the right, the coordinator on the left, nothing folded, and its work at the foot', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -160,6 +167,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   fake.configure({ hold: true });
   await reply('Wait for the signing fix, then ship.');
   await expect(chatPane.locator('.ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+  // The view follows the person's own send down to "… is working" at the foot, as an ordinary thread does.
+  await expect.poll(() => footInView(chatPane), { timeout: 10_000 }).toBe(true);
   await reply('And post the release notes in the docs channel when it ships.');
   await expect(chatPane.getByText(/Undelivered/)).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1500);
@@ -223,6 +232,18 @@ test('the coordinator chat is a message feed: the person on the right, the coord
     await p.setViewportSize(was);
   };
   await shoot(page, 'desktop');
+
+  // Opened again with the coordinators read after the thread, as on a reload: still nothing folds, every bubble keeps its words.
+  const coordinators = /\/api\/inbox\/coordinators(\?|$)/;
+  await page.route(coordinators, async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  await page.reload();
+  await expect(pane.locator('[data-co-run-foot] .ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+  expect((await feedShape(pane)).folded, 'nothing folds after a reload').toBe(0);
+  for (const words of ['Wait for the signing fix, then ship.', "Here's the plan for 2.4."]) await expect(pane.getByText(words, { exact: false }).first()).toBeVisible();
+  await page.unroute(coordinators);
   await tall(page, 'desktop-whole', { width: 1440, height: 3000 });
 
   const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
