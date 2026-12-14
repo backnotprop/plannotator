@@ -1639,6 +1639,8 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 .ib-cfield { position: relative; }
 .ib-rtext.pn-ref-input { color: transparent; }
 .ib-rtext.pn-ref-input.pn-ref-composing { color: var(--foreground); }
+/* Selected words look as they do over the mirror: the text under theme.css's 30% primary wash. */
+.ib-rtext.pn-ref-input.pn-ref-composing::selection { color: color-mix(in srgb, var(--foreground) 70%, var(--primary)); }
 .ib-cfield [data-skill-human-only-notice] { padding: 0 12px 6px; margin-top: -2px; }
 /* The skill picker (ComposerField's FloatingSkillMenu): portaled to the Inbox's root (compose: into its dialog) and
    hung off a box laid over the field (compose: the caret's line), so no scrolling foot, clipping pane or stacking
@@ -3915,7 +3917,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   /* One screen at a time: the pane is the screen, edge to edge, with no card around it. */
   .ib-main > :is(.ib-listcol, .ib-pane, .ib-view, .ib-spage, .ib-dpage, .ib-wn, .ib-bpage, .ib-prreview), :where(.ib-main > .ib-panehost) > .ib-panedock > :is(.ib-pane, .ib-view) { border-radius: 0; box-shadow: none; }
   .ib-main > .ib-listcol > .ib-lbody { border-radius: 0; }
-  body:has(.pn-inbox) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select) { font-size: 16px !important; }
+  body:has(.pn-inbox) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select, [data-pn-mobile-editable-mirror]) { font-size: 16px !important; }
   .ib-lbody, .ib-pbody, .ib-spage, .ib-dpage, .ib-docscroll, .ib-gbody, .ib-wn { overscroll-behavior: contain; }
 
   /* one screen at a time: the list stays mounted under an open thread (its scroll kept for Back) */

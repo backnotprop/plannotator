@@ -116,7 +116,7 @@
 .ib-co-face > .ib-mk:not(.ib-face) > svg { width: 70%; height: 70%; }
 .pn-inbox .ib-co-face > .am { --am: var(--f); }
 .pn-inbox .ib-co-face > .am :is(.am-plain, .am-tile) > :is(.ib-mk, .ib-mk > svg, .ib-mk > img) { width: 34px; height: 34px; }
-.ib-co-arc { position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); fill: none; stroke: var(--primary); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 72 300; transform: rotate(-60deg); pointer-events: none; }
+.ib-co-arc { position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); fill: none; stroke: var(--primary); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 72 300; rotate: -60deg; pointer-events: none; }
 .ib-co-face[data-size="30"] .ib-co-arc { inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); stroke-width: 4; }
 .ib-co-face[data-size="20"] .ib-co-arc { inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); stroke-width: 5; }
 @media (prefers-reduced-motion: no-preference) {
