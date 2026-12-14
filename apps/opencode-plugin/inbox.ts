@@ -46,6 +46,7 @@ import {
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool, inboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { SESSION_BRIDGE_EVENT_PATH } from "@plannotator/ai/session-bridge-pull";
+import { directFetchInit } from "@plannotator/shared/loopback-proxy";
 import { runPullSessionBridgeClient } from "@plannotator/ai/session-bridge-pull-client";
 import { createOpenCodeMessageId, createOpenCodeSessionBridge, isAskTurnActive } from "./opencode-session-bridge";
 import type { V2ContextLike } from "./v2-client";
@@ -795,6 +796,8 @@ class OpenCode2Wakes {
         bridge,
         signal: stop.signal,
         log: (message) => console.error(`[Plannotator] Ask AI: ${message}`),
+        // The Inbox is on this computer: never through a proxy the person's shell sets.
+        fetch: (url, init) => fetch(url, directFetchInit(init ?? {})),
       });
     } finally {
       clearTimeout(timer);
@@ -803,12 +806,15 @@ class OpenCode2Wakes {
       bridge.dispose();
       // Only when this side let go: after the Inbox closed the bridge, a new one at the same address may be another client's.
       if (stop.signal.aborted) {
-        await fetch(`${input.baseUrl}${SESSION_BRIDGE_EVENT_PATH}`, {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${input.token}` },
-          body: JSON.stringify({ type: "status", status: "gone" }),
-          signal: AbortSignal.timeout(3_000),
-        }).catch(() => undefined);
+        await fetch(
+          `${input.baseUrl}${SESSION_BRIDGE_EVENT_PATH}`,
+          directFetchInit({
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${input.token}` },
+            body: JSON.stringify({ type: "status", status: "gone" }),
+            signal: AbortSignal.timeout(3_000),
+          }),
+        ).catch(() => undefined);
       }
     }
   }

@@ -2229,10 +2229,10 @@ export const INBOX_STEER_POLLS_POLL_FIELD = 'steer_polls'
 export const INBOX_ASK_POLL_FIELD = 'ask'
 
 /**
- * The agents whose Inbox connection can say `ask` (INBOX_ASK_POLL_FIELD): today only Claude Code's mod. `ask_possible`
- * on `GET …/ask`; another agent's connection never says it, so its threads are never asked live.
+ * The agents whose Inbox connection can say `ask` (INBOX_ASK_POLL_FIELD): Claude Code's mod and OpenCode 2's plugin.
+ * `ask_possible` on `GET …/ask`; another agent's connection never says it, so its threads are never asked live.
  */
-export const INBOX_ASK_HOSTS: readonly string[] = ['claude-code']
+export const INBOX_ASK_HOSTS: readonly string[] = ['claude-code', 'opencode']
 
 /**
  * Set (`true`) on every poll answer while a question waits for this session
