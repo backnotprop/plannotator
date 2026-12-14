@@ -44,7 +44,7 @@ import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange 
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
 import { codeReviewOfferAtStart, codeReviewOfferDue } from "./inbox-code-review-offer";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { timingSafeEqual } from "node:crypto";
@@ -7458,10 +7458,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Settings → Accounts (inbox-accounts.ts): this computer's Claude accounts, read through `cswap`. */
   const accounts = createInboxAccountsFor(agentEnvironment, options.accounts);
   /** With `experimental.accounts`: one folder per account, each read by Claude Code itself (inbox-claude-usage.ts). */
-  const claudeUsage = createClaudeUsage({ environment: agentEnvironment, dataDir, cacheMs: accountsTestOptions(process.env).cacheMs, ...options.accounts });
+  // A sandboxed test Inbox finds `claude` only on the PATH its test names, as its launches do (PLANNOTATOR_TEST_LAUNCH_PATH).
+  const testLaunchPath = process.env.PLANNOTATOR_TEST_SANDBOX && !options.agentEnvironment ? process.env.PLANNOTATOR_TEST_LAUNCH_PATH : undefined;
+  const testHome = join(dataDir, "agents-home");
+  if (testLaunchPath) mkdirSync(testHome, { recursive: true });
+  const accountsEnvironment = testLaunchPath ? createAgentEnvironmentFor({ platform: process.platform, homeDir: testHome, env: { HOME: testHome, PATH: testLaunchPath } }) : agentEnvironment;
+  const claudeUsage = createClaudeUsage({ environment: accountsEnvironment, dataDir, cacheMs: accountsTestOptions(process.env).cacheMs, ...options.accounts });
   const accountsOn = () => resolveExperimental(loadConfig(), "accounts");
   /** Add and Remove for those folders (inbox-claude-accounts.ts). */
-  const claudeAccounts = createClaudeAccounts({ environment: options.accounts?.environment ?? agentEnvironment, dataDir });
+  const claudeAccounts = createClaudeAccounts({ environment: options.accounts?.environment ?? accountsEnvironment, dataDir });
 
   /** "Open in" for attachments: launches an app on this computer, so local only (never the tailnet, never the device door). */
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();

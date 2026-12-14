@@ -86,7 +86,7 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
   const { machines } = useAccounts();
   const [addOpen, setAddOpen] = useState(false);
   const readAgain = () => refresh(true);
-  const add = adding && addOpen ? <AccountAdd rows={groups.find((group) => group.tool === 'claude-code')?.rows ?? []} machines={machines.map(({ id, name }) => ({ id, name }))} onAdded={readAgain} onClose={() => setAddOpen(false)} /> : null;
+  const add = adding && addOpen ? <AccountAdd key="add" rows={groups.find((group) => group.tool === 'claude-code')?.rows ?? []} machines={machines.map(({ id, name }) => ({ id, name }))} onAdded={readAgain} onClose={() => setAddOpen(false)} /> : null;
   useEffect(() => refresh(), [refresh]);
   const clock = new Date(now);
 
@@ -116,9 +116,11 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
           </button>
         )}
       </div>
-      {!groups.some((group) => group.tool === 'claude-code') && add}
       {groups.length === 0 && !busy && <p className="ib-ov-empty">No Claude Code, Codex or OpenCode account found on this computer.</p>}
-      {groups.map((group) => (
+      {/* One keyed list with the groups, under Claude Code's: a read landing mid-sign-in moves the row, never resets it. */}
+      {[
+        ...(add && !groups.some((group) => group.tool === 'claude-code') ? [add] : []),
+        ...groups.flatMap((group) => [
         <section key={group.tool} className="ib-ov-tool" aria-label={group.name} data-ov-tool={group.tool}>
           <div className="ib-ov-th">
             <span className="ib-ov-tn">
@@ -137,9 +139,10 @@ export function AccountsPage({ phone, adding = false }: { phone: boolean; adding
               <AccountRow key={row.key} row={row} group={group} now={clock} onRemoved={adding ? readAgain : null} />
             ))}
           </div>
-          {group.tool === 'claude-code' && add}
-        </section>
-      ))}
+        </section>,
+        ...(group.tool === 'claude-code' && add ? [add] : []),
+        ]),
+      ]}
     </section>
   );
 }

@@ -27,7 +27,7 @@ const usage = (pct: number) => ({ fiveHour: { pct, resetsAt: null, countdown: nu
 const account = (number: number, alias: string, id?: string) => ({ number, alias, email: null, organizationName: null, isOrganization: false, active: number === 1, usageStatus: null, usageError: null, usageRetryAt: null, usage: usage(10 * number), usageAgeSeconds: 0, plan: 'max', ...(id ? { id } : {}) });
 
 /** A stand-in Inbox: the accounts read, and Add and Remove's routes as packages/server/inbox-claude-accounts.ts answers them. */
-function inbox(options: { signIn?: Record<string, unknown>; remove?: string } = {}) {
+function inbox(options: { signIn?: Record<string, unknown>; remove?: string; held?: Promise<void> } = {}) {
   const asked: string[] = [];
   const world = { accounts: [account(1, 'Main'), account(2, 'work', 'acc-work')], finish: false };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -48,7 +48,10 @@ function inbox(options: { signIn?: Record<string, unknown>; remove?: string } = 
       world.accounts = world.accounts.filter((a) => a.id !== 'acc-work');
       return json({ state: 'removed' });
     }
-    if (path.startsWith('/api/inbox/accounts')) return json({ state: 'accounts', accounts: world.accounts });
+    if (path.startsWith('/api/inbox/accounts')) {
+      await options.held;
+      return json({ state: 'accounts', accounts: world.accounts });
+    }
     if (path.startsWith('/api/inbox/machines')) return json({ machines: [] });
     if (path.startsWith('/api/inbox/codex/account')) return json({ account: { state: 'missing' } });
     if (path.startsWith('/api/inbox/opencode/usage')) return json({ usage: { state: 'missing' } });
@@ -65,7 +68,7 @@ async function until(check: () => boolean, what: string, ms = 6000) {
   }
 }
 
-async function page(adding: boolean) {
+async function page(adding: boolean, rows = true) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -80,7 +83,7 @@ async function page(adding: boolean) {
       </SidebarProvider>,
     );
   });
-  await until(() => host!.querySelector('[data-ov-row="claude-code:self:2"]') !== null, 'the rows');
+  if (rows) await until(() => host!.querySelector('[data-ov-row="claude-code:self:2"]') !== null, 'the rows');
   return host;
 }
 
@@ -155,4 +158,15 @@ test.skipIf(!hasDom)('Remove: only an added account has it; it removes that fold
   await until(() => again.querySelector('[data-ov-remove="failed"]') !== null, 'the failure');
   expect(again.querySelector('[data-ov-remove="failed"]')!.textContent).toContain('Couldn’t sign out; kept.');
   expect(rowKeys(again)).toContain('claude-code:self:2');
+}, 20_000);
+
+test.skipIf(!hasDom)('a name typed before the first read lands is still there once Claude Code\'s rows arrive', async () => {
+  let land = () => {};
+  inbox({ held: new Promise<void>((go) => (land = go)) });
+  const el = await page(true, false);
+  await click(el.querySelector('[data-ov-add-open]'));
+  await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'side');
+  land();
+  await until(() => el.querySelector('[data-ov-row="claude-code:self:2"]') !== null, 'the rows');
+  expect((el.querySelector('[aria-label="Account name"]') as HTMLInputElement).value).toBe('side');
 }, 20_000);
