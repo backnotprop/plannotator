@@ -5,7 +5,7 @@ import { ageText, overviewNearLimit, resetText, type OverviewCell, type Overview
 import { SidebarTrigger } from '../shell/sidebar';
 import { claudeAccounts } from '../data/claudeAccounts';
 import { useAccounts } from '../useAccounts';
-import { AccountAdd } from './AccountAdd';
+import { AccountAdd, signInHeld } from './AccountAdd';
 
 function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now: Date }) {
   if ('none' in cell) {
@@ -84,7 +84,7 @@ function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: O
 export function AccountsPage({ phone, adding = false }: { phone: boolean; adding?: boolean }) {
   const { groups, busy, newest, now, refresh, readIfNone } = useOverview();
   const { machines } = useAccounts();
-  const [addOpen, setAddOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(signInHeld);
   const readAgain = () => refresh(true);
   const add = adding && addOpen ? <AccountAdd key="add" rows={groups.find((group) => group.tool === 'claude-code')?.rows ?? []} machines={machines.map(({ id, name }) => ({ id, name }))} onAdded={readAgain} onClose={() => setAddOpen(false)} /> : null;
   // Opening the page reads nothing more: the reads keep their timing, and Refresh is here.

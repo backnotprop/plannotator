@@ -10,6 +10,13 @@ type Step =
   | { kind: 'signing'; id: string; url: string | null; code: boolean }
   | { kind: 'duplicate'; sameAs: number }
   | { kind: 'failed'; text: string };
+/** The code box: idle, sending, sent (Claude Code is checking it), refused, or the machine was away. */
+type CodeState = 'idle' | 'sending' | 'sent' | 'refused' | 'away';
+
+/** A sign-in in progress outlives the page: leave for a thread and come back, and its row is still here. */
+type Held = { id: string; name: string; machine: string | null; url: string | null; code: boolean; sent: boolean };
+let held: Held | null = null;
+export const signInHeld = () => held !== null;
 
 /** Words for an answer that ends a sign-in without adding an account. */
 function endWords(answer: InboxClaudeSignIn, where: string | null): string {
@@ -21,26 +28,42 @@ function endWords(answer: InboxClaudeSignIn, where: string | null): string {
 /**
  * Add account on the Accounts page (experimental.accounts; Paper "Proposal · Accounts and usage", Add account 1–3):
  * a row in the Claude Code group. Name it, then Claude Code's own sign-in runs in a new folder on the chosen machine
- * (packages/server/inbox-claude-accounts.ts); the row follows it, with Copy link (no browser opens by itself: the default one is likely signed in to Main) and,
- * only for a page that shows a code (`code` true or absent), a box to pass it on. Done reads the accounts again; the same account again adds nothing and says which row it is.
+ * (packages/server/inbox-claude-accounts.ts, which also stops one left too long and deletes its folder); the row follows
+ * it, with Copy link (no browser opens by itself: the default one is likely signed in to Main) and, only for a page
+ * that shows a code (`code` true or absent), a box to pass it on. A machine that stops answering mid-way is waited
+ * for, not given up on. Done reads the accounts again; the same account again adds nothing and says which row it is.
  */
 export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: OverviewRow[]; machines: { id: string; name: string }[]; onAdded: () => void; onClose: () => void }) {
-  const [name, setName] = useState('');
-  const [machine, setMachine] = useState<string | null>(null);
-  const [step, setStep] = useState<Step>({ kind: 'name' });
+  const [name, setName] = useState(held?.name ?? '');
+  const [machine, setMachine] = useState<string | null>(held?.machine ?? null);
+  const [step, setStep] = useState<Step>(held ? { kind: 'signing', id: held.id, url: held.url, code: held.code } : { kind: 'name' });
   const [code, setCode] = useState('');
+  const [codeState, setCodeState] = useState<CodeState>(held?.sent ? 'sent' : 'idle');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [quiet, setQuiet] = useState(false);
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
   const where = machine ? (machines.find((m) => m.id === machine)?.name ?? null) : null;
 
-  const answered = (answer: InboxClaudeSignIn, id: string) => {
+  useEffect(() => {
+    held = step.kind === 'signing' ? { id: step.id, name: name.trim(), machine, url: step.url, code: step.code, sent: codeState === 'sent' } : null;
+  }, [step, name, machine, codeState]);
+
+  const close = () => {
+    held = null;
+    onClose();
+  };
+
+  const answered = (answer: InboxClaudeSignIn, id: string, polling = false) => {
     if (!live.current) return;
+    // Mid-way, a machine that stops answering is waited for: its sign-in goes on there.
+    if (polling && (answer.state === 'offline' || answer.state === 'unreachable')) return setQuiet(true);
+    setQuiet(false);
     if (answer.state === 'signing_in') setStep({ kind: 'signing', id, url: answer.url, code: answer.code !== false });
     else if (answer.state === 'done') {
       onAdded();
-      onClose();
+      close();
     } else if (answer.state === 'duplicate') setStep({ kind: 'duplicate', sameAs: answer.sameAs });
     else setStep({ kind: 'failed', text: endWords(answer, where) });
   };
@@ -48,9 +71,14 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
   const signingId = step.kind === 'signing' ? step.id : null;
   useEffect(() => {
     if (!signingId) return;
-    const timer = setInterval(() => {
-      claudeAccounts.status(signingId, machine).then((answer) => answered(answer, signingId), () => undefined);
-    }, POLL_MS);
+    const poll = () =>
+      claudeAccounts.status(signingId, machine).then(
+        (answer) => answered(answer, signingId, true),
+        () => live.current && setQuiet(true),
+      );
+    // Back on the page mid-sign-in: ask at once, it may have ended while away.
+    if (held?.id === signingId) void poll();
+    const timer = setInterval(poll, POLL_MS);
     return () => clearInterval(timer);
     // `answered` reads only state setters and props that stay for the sign-in's life.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -72,17 +100,19 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
 
   const cancel = () => {
     if (step.kind === 'signing') void claudeAccounts.remove(step.id, machine).catch(() => undefined);
-    onClose();
+    close();
   };
 
   const sendCode = async () => {
-    if (step.kind !== 'signing' || !code.trim()) return;
-    setBusy(true);
-    await claudeAccounts.code(step.id, code.trim(), machine).catch(() => undefined);
-    if (live.current) {
-      setBusy(false);
+    const given = code.trim();
+    if (step.kind !== 'signing' || !given || codeState === 'sending') return;
+    setCodeState('sending');
+    const answer = await claudeAccounts.code(step.id, given, machine).catch(() => null);
+    if (!live.current) return;
+    if (answer?.ok) {
+      setCodeState('sent');
       setCode('');
-    }
+    } else setCodeState(answer === null || answer.state === 'offline' || answer.state === 'unreachable' ? 'away' : 'refused');
   };
 
   if (step.kind === 'name') {
@@ -109,7 +139,7 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
         <button type="submit" className="ib-btn ib-sm ib-ov-ink" disabled={!name.trim() || busy}>
           Sign in with Claude
         </button>
-        <button type="button" className="ib-ov-txt" onClick={onClose}>
+        <button type="button" className="ib-ov-txt" onClick={close}>
           Cancel
         </button>
         <span className="ib-ov-hint">A name only you see. Next comes a link to Claude’s sign-in page{where ? `, from ${where}` : ''}.</span>
@@ -118,13 +148,14 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
   }
 
   if (step.kind === 'signing') {
+    const waiting = codeState === 'sent' ? 'Checking the code…' : step.url ? `Waiting for you to sign in${where ? ` to ${where}` : ''}` : 'Getting the sign-in link…';
     return (
       <div className="ib-ov-add" data-ov-add="signing">
         <span className="ib-ov-nm">{name.trim()}</span>
         <div className="ib-ov-wait">
           <span className="ib-ov-wait-l" aria-live="polite">
-            <span>Waiting for you to sign in{where ? ` to ${where}` : ''}</span>
-            {step.url && (
+            <span>{waiting}</span>
+            {step.url && codeState !== 'sent' && (
               <button
                 type="button"
                 className="ib-ov-txt ib-ov-link"
@@ -138,8 +169,13 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
               Cancel
             </button>
           </span>
-          {step.url && <span className="ib-ov-hint">Open it in a private window to sign in with a different account.</span>}
-          {step.code && (
+          {quiet && (
+            <span className="ib-ov-hint" data-ov-quiet="">
+              {where ?? 'The Inbox'} isn’t answering right now; still waiting.
+            </span>
+          )}
+          {step.url && codeState !== 'sent' && <span className="ib-ov-hint">Open it in a private window to sign in with a different account.</span>}
+          {step.code && step.url && codeState !== 'sent' && (
             <form
               className="ib-ov-code"
               onSubmit={(event) => {
@@ -148,9 +184,14 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
               }}
             >
               <input className="ib-ov-add-in" aria-label="Code from the sign-in page" placeholder="Code from the sign-in page" value={code} onChange={(event) => setCode(event.target.value)} />
-              <button type="submit" className="ib-btn ib-sm" disabled={!code.trim() || busy}>
+              <button type="submit" className="ib-btn ib-sm" disabled={!code.trim() || codeState === 'sending'}>
                 Send code
               </button>
+              {(codeState === 'refused' || codeState === 'away') && (
+                <span className="ib-ov-end" data-ov-code-failed="">
+                  {codeState === 'refused' ? 'That code didn’t go through. Copy it again from the sign-in page.' : `${where ?? 'That computer'} isn’t answering. Send the code again in a moment.`}
+                </span>
+              )}
             </form>
           )}
         </div>
@@ -161,6 +202,7 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
   const again = () => {
     setStep({ kind: 'name' });
     setCopied(false);
+    setCodeState('idle');
   };
   const same = step.kind === 'duplicate' ? rows.find((row) => row.key === `claude-code:${machine ?? 'self'}:${step.sameAs}`) : null;
   return (
@@ -169,7 +211,7 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
       <button type="button" className="ib-ov-txt ib-ov-link" onClick={again}>
         {step.kind === 'duplicate' ? 'Try another account' : 'Try again'}
       </button>
-      <button type="button" className="ib-ov-txt" onClick={onClose}>
+      <button type="button" className="ib-ov-txt" onClick={close}>
         Close
       </button>
     </div>

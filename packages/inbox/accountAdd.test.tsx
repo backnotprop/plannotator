@@ -29,7 +29,7 @@ const account = (number: number, alias: string, id?: string) => ({ number, alias
 /** A stand-in Inbox: the accounts read, and Add and Remove's routes as packages/server/inbox-claude-accounts.ts answers them. */
 function inbox(options: { signIn?: Record<string, unknown>; remove?: string; held?: Promise<void>; code?: boolean } = {}) {
   const asked: string[] = [];
-  const world = { accounts: [account(1, 'Main'), account(2, 'work', 'acc-work')], finish: false };
+  const world = { accounts: [account(1, 'Main'), account(2, 'work', 'acc-work')], finish: false, status: null as Record<string, unknown> | null, codeOk: true };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const method = init?.method ?? 'GET';
@@ -37,6 +37,8 @@ function inbox(options: { signIn?: Record<string, unknown>; remove?: string; hel
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     if (path.startsWith('/api/inbox/accounts/claude/acc-new')) {
       if (method === 'DELETE') return json({ state: 'removed' });
+      if (path.endsWith('/code')) return json({ ok: world.codeOk });
+      if (world.status) return json(world.status);
       if (!world.finish) return json({ state: 'signing_in', url: 'https://claude.ai/oauth/authorize', ...(options.code === undefined ? {} : { code: options.code }) });
       if (options.signIn) return json(options.signIn);
       world.accounts = [...world.accounts, account(3, 'side', 'acc-side')];
@@ -183,7 +185,66 @@ test.skipIf(!hasDom)('a link that hands the sign-in back by itself has no code b
     expect(row.querySelector('[data-ov-copy-link]')).not.toBeNull();
     expect(row.textContent).toContain('Open it in a private window to sign in with a different account.');
     expect(row.querySelector('[aria-label="Code from the sign-in page"]') !== null).toBe(code);
+    await click(button(row as HTMLElement, 'Cancel'));
     act(() => root!.unmount());
     host!.remove();
   }
+}, 20_000);
+
+async function signingIn(name = 'side') {
+  const stand = inbox();
+  const el = await page(true);
+  await click(el.querySelector('[data-ov-add-open]'));
+  await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, name);
+  await click(button(el, 'Sign in with Claude'));
+  await until(() => el.querySelector('[data-ov-add="signing"]') !== null, 'the sign-in row');
+  return { ...stand, el, row: () => el.querySelector('[data-ov-add="signing"]') as HTMLElement | null };
+}
+
+test.skipIf(!hasDom)('leave the page mid-sign-in and come back: the row is still there, and it ends as the sign-in does', async () => {
+  const { world } = await signingIn('side');
+  act(() => root!.unmount());
+  host!.remove();
+  world.finish = true;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(
+      <SidebarProvider>
+        <AccountsProvider>
+          <OverviewProvider>
+            <AccountsPage phone={false} adding />
+          </OverviewProvider>
+        </AccountsProvider>
+      </SidebarProvider>,
+    );
+  });
+  await until(() => host!.querySelector('[data-ov-row="claude-code:self:3"]') !== null, 'the new row, without opening Add again');
+  expect(host!.querySelector('[data-ov-add]')).toBeNull();
+}, 20_000);
+
+test.skipIf(!hasDom)('a machine that stops answering mid-sign-in is waited for, not given up on', async () => {
+  const { world, row } = await signingIn();
+  world.status = { state: 'offline' };
+  await until(() => row()?.querySelector('[data-ov-quiet]') != null, 'the still-waiting line');
+  expect(row()).not.toBeNull();
+  world.status = null;
+  await until(() => row()?.querySelector('[data-ov-quiet]') == null, 'the line to go once it answers');
+  await click(button(row()!, 'Cancel'));
+}, 20_000);
+
+test.skipIf(!hasDom)('a refused code says so and keeps the box; a taken one shows that it is being checked', async () => {
+  const { world, row } = await signingIn();
+  world.codeOk = false;
+  await type(row()!.querySelector('[aria-label="Code from the sign-in page"]') as HTMLInputElement, 'nope');
+  await click(button(row()!, 'Send code'));
+  await until(() => row()?.querySelector('[data-ov-code-failed]') != null, 'the refusal');
+  expect(row()!.querySelector('[data-ov-code-failed]')!.textContent).toBe('That code didn’t go through. Copy it again from the sign-in page.');
+  world.codeOk = true;
+  await type(row()!.querySelector('[aria-label="Code from the sign-in page"]') as HTMLInputElement, 'the-code');
+  await click(button(row()!, 'Send code'));
+  await until(() => row()?.textContent?.includes('Checking the code…') === true, 'the checking line');
+  expect(row()!.querySelector('[aria-label="Code from the sign-in page"]')).toBeNull();
+  await click(button(row()!, 'Cancel'));
 }, 20_000);
