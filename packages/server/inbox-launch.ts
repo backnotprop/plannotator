@@ -354,7 +354,8 @@ export function createInboxLaunch(options: {
   lookAgain?: () => void;
   /**
    * A thread's agent begins starting, by any path: a first start, Try again, Trust folder, a clone, a reply's (or a
-   * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes).
+   * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes, and
+   * the ACP agents' wakes look again, since what waits for a start is not retried by itself).
    */
   onStart?: (threadId: string) => void;
   /** The argv that runs this Plannotator (the permission hook's command): the Inbox's own `selfCommand`. */
@@ -3387,9 +3388,11 @@ ${result.text}`);
         if (memo.openReply) memo.heldReply = memo.openReply;
       }
       options.onChange();
-      // Cut off by Open in Terminal or a Stop: held, never a failure tried again on its own clock. It goes with what
-      // waits, in order, once the person's next reply starts the session (a retry's wait would put it after them).
-      if (result === "handoff" || (controller.signal.aborted && typeof result === "object" && "failed" in result)) return "hold";
+      // One Send now was putting into the turn stays a failure, so that its mark goes.
+      if (result === "handoff" && how?.now) return { failed: "opened in Terminal" };
+      // Otherwise cut off by Open in Terminal or a Stop: held, never a failure tried again on its own clock. It goes with
+      // what waits, in order, once the session starts again (`lookAgain`, `onStart`): a retry's wait would put it last.
+      if (result === "handoff" || (!how?.now && controller.signal.aborted && typeof result === "object" && "failed" in result)) return "hold";
       return result;
     },
 

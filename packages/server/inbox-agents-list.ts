@@ -167,8 +167,11 @@ const earliest = (...times: (number | null | undefined)[]) => {
 /** Who stays past the cap: waiting on the person, then live, then ended. */
 const keepRank = (agent: InboxAgent) => (agent.state === "waiting" ? 0 : agent.state === "ended" ? 2 : 1);
 
-/** This machine's agents (one group, no `machine`): who is listed, how, and in what order, capped. */
-export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGENTS_LISTED_MAX): InboxAgentsGroup {
+/**
+ * This machine's agents (one group, no `machine`): who is listed, how, and in what order, capped. `keep`: an agent past
+ * the cap it answers true for goes in `past_cap`.
+ */
+export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGENTS_LISTED_MAX, keep?: (agent: InboxAgent) => boolean): InboxAgentsGroup {
   const bySession = new Map<string, InboxAgent>();
   const later = (a: string | null, b: string | null) => (!a ? b : !b ? a : a > b ? a : b);
   /** First seen (ms) by the agent's key in `bySession`; absent: only its threads say. */
@@ -297,10 +300,13 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
   })();
   // Each agent's status mark (inbox-agent-mark.ts), from what its session's connection says now.
   const facts = new Map(evidence.sessions.map((entry) => [entry.session, { busy: entry.busy, blocked: entry.blocked ?? null }] as const));
-  const marked = kept.map((agent) => withAgentStatusMark(agent, facts.get(agent.session) ?? null));
+  const mark = (agent: InboxAgent) => withAgentStatusMark(agent, facts.get(agent.session) ?? null);
+  const marked = kept.map(mark);
+  const listed = new Set(kept);
+  const pastCap = keep && all.length > cap ? all.filter((agent) => !listed.has(agent) && keep(agent)).map(mark) : [];
   // Ended on an earlier day: heard from last before today (only an ended session the evidence gave is dated).
   const earlier = new Set(evidence.today === undefined ? [] : evidence.sessions.filter((entry) => !entry.live && entry.lastSeen < evidence.today!).map((entry) => entry.session));
-  return { agents: marked, total: all.length, ended_today: all.filter((agent) => agent.state === "ended" && !earlier.has(agent.session)).length };
+  return { agents: marked, total: all.length, ended_today: all.filter((agent) => agent.state === "ended" && !earlier.has(agent.session)).length, ...(pastCap.length > 0 ? { past_cap: pastCap } : {}) };
 }
 
 /** The merged view's agents: this Inbox's group first, named by its id, then each linked machine's (`machines.agents`). */
