@@ -465,9 +465,8 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-li { position: relative; border-radius: 6px; }
 .ib-co-li[data-co-open] { background: var(--ib-sel); }
 .ib-co-li[data-co-open] > .ib-co-row:is(:hover, [data-co-hover]) { background: none; }
-.pn-inbox .ib-co-open-thread { margin-bottom: 6px; }
 @media (max-width: 767px), (pointer: coarse) {
-  .ib-co-row, .pn-inbox .ib-co-open-thread, .ib-co-question { min-height: 44px; }
+  .ib-co-row, .ib-co-question { min-height: 44px; }
 }
 .ib-co-peek { padding: 0 8px 8px 32px; font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-co-peek ul { list-style: none; margin: 0; padding: 0; }
@@ -537,12 +536,41 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   [data-co-group-of="needs_you"] .ib-co-child > span:last-child { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; padding-inline-start: 24px; }
 }
 
-.ib-co-answer:has(.ib-co-decide) { border-inline-start: 1px solid var(--ib-hair); padding-inline-start: 6px; margin: 4px 0 9px 4px; }
-.ib-co-answer:has(.ib-co-decide) .ib-co-question { font-size: var(--ib-fs-14, 14px); font-weight: 500; color: var(--foreground); }
-.ib-co-decide {
-  margin-inline-start: 8px; color: var(--primary-foreground); background: var(--primary);
-  min-height: 34px; cursor: pointer; font: inherit; font-size: var(--ib-fs-13, 13px); font-weight: 550;
-  border-radius: 6px; padding: 0 12px; border: 0;
+@font-face {
+  font-family: "Geist";
+  src: url("../../../apps/marketing/public/fonts/geist/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
 }
-.ib-co-decide:hover { filter: brightness(1.08); }
-@media (pointer: coarse) { .ib-co-decide { min-height: 44px; } }
+.ib-co-answer:has(.ib-co-decide) .ib-co-question {
+  margin: 0 0 9px; padding: 4px 0 0; font-size: var(--ib-fs-14, 14px); font-family: "Geist", var(--font-sans); font-weight: 600; color: var(--foreground);
+}
+.ib-co-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 4px; }
+.ib-co-peek > .ib-co-open-thread, .ib-co-actions, .ib-co-answer > .ib-co-decide { margin-bottom: 9px; }
+.ib-co-open-thread, .ib-co-decide {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; max-width: 100%;
+  font: 500 var(--ib-fs-12-5, 12.5px)/16px "Geist", var(--font-sans); cursor: pointer;
+  border: 0; border-radius: 8px; padding: 0 8px; background: none; color: var(--muted-foreground);
+}
+:is(.ib-co-open-thread, .ib-co-decide) svg { flex: none; width: 14px; height: 14px; }
+.ib-co-open-thread:hover { background: var(--co-step); color: var(--foreground); }
+.ib-co-decide {
+  --co-outline: var(--primary);
+  padding-inline: 11px; color: var(--primary); border: 1px solid var(--co-outline);
+  background: color-mix(in srgb, var(--co-outline) 8%, transparent);
+}
+.ib-co-decide:hover { background: color-mix(in srgb, var(--co-outline) 16%, transparent); }
+.theme-plannotator-graphite .ib-co-decide { --co-outline: #8f80ff; color: #b2a8ff; }
+.theme-plannotator-graphite .ib-co-open-thread { color: #b8b8b8; }
+.theme-plannotator-graphite.light .ib-co-decide { --co-outline: #5c49ee; color: #4725ce; }
+.theme-plannotator-graphite.light .ib-co-open-thread { color: #505050; }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-decide, .ib-co-open-thread { position: relative; }
+  .ib-co-actions { margin-top: 7px; }
+  .ib-co-decide::after, .ib-co-open-thread::after { content: ''; position: absolute; inset: -7px 0; }
+  .ib-co-decide::after { inset: -8px -1px; }
+}
+@media (max-width: 344px) {
+  .ib-co-actions .ib-co-decide { padding-inline: 6px; }
+  .ib-co-actions .ib-co-open-thread { padding-inline: 2px; }
+}

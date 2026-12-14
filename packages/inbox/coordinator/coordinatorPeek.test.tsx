@@ -343,8 +343,8 @@ test.skipIf(!hasDom)('the first agent reply is tracked on sight, and uncovering 
 
 test.skipIf(!hasDom)('only a waiting worker question in the decision queue opens that exact card', async () => {
   const { WorkerHistory } = await import('./CoordinatorWorker');
-  const worker = line('msg_wait', 'Sign release', { open: 2, prompt: 'Which build?', section: 'waiting' });
-  const questions = ['sent', 'open', 'picked'].map((state, i) => ({
+  const worker = line('msg_wait', 'Sign release', { open: 3, prompt: 'Which build?', section: 'waiting' });
+  const questions = ['sent', 'open', 'picked', 'open'].map((state, i) => ({
     message_id: 'msg_ask', key: 'q-' + i, prompt: 'Question ' + i, kind: 'single', state,
   }));
   globalThis.fetch = (async () => Response.json({ cursor: 1, thread: {
@@ -356,14 +356,22 @@ test.skipIf(!hasDom)('only a waiting worker question in the decision queue opens
     available: (_: string, id: string) => id !== 'msg_ask/q-1', // Waiting for the agent to re-ask.
     open: (thread: string, id: string) => { opened.push(thread, id); },
   };
-  await render(<WorkerHistory line={worker} visible open={() => {}} decide={decide} />);
+  const threads: string[] = [];
+  const open = ({ id }: { id: string }) => threads.push(id);
+  await render(<WorkerHistory line={worker} visible open={open} decide={decide} />);
   await settle();
-  expect(document.querySelectorAll('.ib-co-question')).toHaveLength(3);
+  expect(document.querySelectorAll('.ib-co-question')).toHaveLength(4);
   const buttons = document.querySelectorAll<HTMLButtonElement>('[data-co-decide]');
-  expect(buttons).toHaveLength(1);
-  await act(async () => buttons[0]!.click());
-  expect(opened).toEqual([worker.id, 'msg_ask/q-2']);
-  await rerender(<WorkerHistory line={worker} visible open={() => {}} />);
+  expect(buttons).toHaveLength(2);
+  await act(async () => { for (const button of buttons) button.click(); });
+  expect(opened).toEqual([worker.id, 'msg_ask/q-2', worker.id, 'msg_ask/q-3']);
+  const links = document.querySelectorAll<HTMLButtonElement>('.ib-co-open-thread');
+  expect(links).toHaveLength(1);
+  await act(async () => links[0]!.click());
+  expect(threads).toEqual([worker.id]);
+  links[0]!.focus();
+  await rerender(<WorkerHistory line={worker} visible open={open} />);
+  expectFocusOn(links[0]!, 'open thread when Decision mode becomes unavailable');
   expect(document.querySelector('[data-co-decide]')).toBeNull();
-  expect(document.querySelectorAll('.ib-co-question')).toHaveLength(3);
+  expect(document.querySelectorAll('.ib-co-question')).toHaveLength(4);
 });

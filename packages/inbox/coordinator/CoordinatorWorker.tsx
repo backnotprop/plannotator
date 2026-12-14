@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { inboxQuestionWaitsOnPerson } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
+import { CircleCheck16, Pierre } from '@plannotator/ui/components/space/pierre';
 import { createLookPoster } from '../data/actions/seen';
 import { SEEN_RETRIES, SEEN_RETRY_MS } from '../app/constants';
 import { inboxApi } from '../api';
@@ -12,6 +13,7 @@ import { putThread, readThread, useHeldThread } from '../data/queries/thread';
 import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
 import type { ThreadSlotHost } from '../thread/slotHost';
+import { OpenThread } from './CoordinatorPeek';
 import { StatusOnTop } from './statusOnTop';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
@@ -67,25 +69,42 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
   useEffect(() => watch?.(line.id), [watch, line.id]);
   const questions = held?.thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind !== 'action') ?? [];
   questions.sort((a, b) => Number(pending(b)) - Number(pending(a)));
+  const cards = questions.map((q) => {
+    const id = q.message_id + '/' + q.key;
+    const canDecide = pending(q) && watch && decide?.available(line.id, id) && decide.open;
+    return { q, id, canDecide };
+  });
+  const first = cards.find((card) => card.canDecide);
+  const prompt = ({ q, canDecide }: typeof cards[number]) => (
+    <button type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined}
+      onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
+      <span dir="auto">{q.prompt}</span>
+      {(!canDecide || q.state === 'picked') && <span data-pending={pending(q) || undefined} dir="auto">{answerOf(q)}</span>}
+    </button>
+  );
+  const decision = ({ id, canDecide }: typeof cards[number]) => canDecide && (
+    <button key={id} type="button" className="ib-co-decide" data-co-decide={id}
+      onClick={(event) => canDecide(line.id, id, event.currentTarget)}>
+      <Pierre icon={CircleCheck16} />Open Decision mode
+    </button>
+  );
   return (
     <>
       {notice}
-      {!notice && !questions.length && <div className="ib-co-retry ib-co-empty-history">No questions yet</div>}
-      {questions.map((q) => {
-        const id = q.message_id + '/' + q.key;
-        const canDecide = pending(q) && watch && decide?.available(line.id, id) && decide.open;
-        return (
-          <div key={id} className="ib-co-answer">
-            <button type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined}
-              onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
-              <span dir="auto">{q.prompt}</span>
-              {(!canDecide || q.state === 'picked') && <span data-pending={pending(q) || undefined} dir="auto">{answerOf(q)}</span>}
-            </button>
-            {canDecide && <button type="button" className="ib-co-decide" data-co-decide={id}
-              onClick={(event) => canDecide(line.id, id, event.currentTarget)}>Open Decision mode</button>}
-          </div>
-        );
-      })}
+      <div className="ib-co-answer">
+        {first && prompt(first)}
+        <div className="ib-co-actions">
+          {first && decision(first)}
+          <OpenThread onOpen={() => open({ id: line.id })} />
+        </div>
+      </div>
+      {!notice && !cards.length && <div className="ib-co-retry ib-co-empty-history">No questions yet</div>}
+      {cards.map((card) => card !== first && (
+        <div key={card.id} className="ib-co-answer">
+          {prompt(card)}
+          {decision(card)}
+        </div>
+      ))}
     </>
   );
 }
