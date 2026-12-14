@@ -45,7 +45,8 @@ import {
 } from "@plannotator/shared/inbox/agent-link";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool, inboxAgentWords } from "@plannotator/shared/inbox/connection";
-import { createOpenCodeMessageId, isAskTurnActive } from "./opencode-session-bridge";
+import { runPullSessionBridgeClient } from "@plannotator/ai/session-bridge-pull-client";
+import { createOpenCodeMessageId, createOpenCodeSessionBridge, isAskTurnActive } from "./opencode-session-bridge";
 import type { V2ContextLike } from "./v2-client";
 
 export const OPENCODE_INBOX_HOST = "opencode";
@@ -751,6 +752,9 @@ class OpenCode2Wakes {
       notify: (message) => {
         console.error(`[Plannotator] ${message}`);
       },
+      // Ask AI on a thread this session owns: the same session bridge "Ask this session" uses in a review, on the
+      // Inbox's ask bridge for the session, so the question runs as a turn here and its answer streams to the Inbox.
+      ...(typeof this.v2.session?.prompt === "function" ? { ask: (bridge: { baseUrl: string; token: string; signal: AbortSignal }) => this.runAsk(sessionID, bridge) } : {}),
       // The session's folder (its `location.directory`, looked up once), so the Inbox lists it under its project.
       projectPath: () => this.directory(sessionID),
       // The session's own title, nothing for a default one.
@@ -758,6 +762,16 @@ class OpenCode2Wakes {
       // What this service loaded and what is on disk now: the Inbox says `opencode2 reload` when it is behind.
       plugin: () => this.pluginReport(),
     };
+  }
+
+  /** One Ask AI client for the session, until the Inbox closes its bridge, the wake ends or this plugin unloads. */
+  private async runAsk(sessionID: string, input: { baseUrl: string; token: string; signal: AbortSignal }): Promise<void> {
+    const bridge = createOpenCodeSessionBridge({ ctx: this.v2, sessionID });
+    try {
+      await runPullSessionBridgeClient({ baseUrl: input.baseUrl, token: input.token, bridge, signal: AbortSignal.any([input.signal, this.controller.signal]) });
+    } finally {
+      bridge.dispose();
+    }
   }
 
   private readonly titles = new Map<string, string>();

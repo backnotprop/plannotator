@@ -38,6 +38,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import {
+  INBOX_ASK_POLL_FIELD,
+  inboxAskBridgeBase,
+  parseInboxAskWaits,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_PATH,
   INBOX_CONTINUES_POLL_FIELD,
@@ -355,6 +358,12 @@ export class InboxAgentConnection {
   }
 
   /** One bridge request for `session` (bearer token from the registry, re-read every time); null when the Inbox did not answer. */
+  /** Where this session's Ask AI client talks to the running Inbox (`inboxAskBridgeBase`), with its token; null with no Inbox. */
+  askBridge(session: string): { baseUrl: string; token: string } | null {
+    const registry = readRegistry(this.dataDir);
+    return registry ? { baseUrl: `http://127.0.0.1:${registry.port}${inboxAskBridgeBase(session)}`, token: registry.token } : null;
+  }
+
   async bridge(path: string, session: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<{ status: number; text: string } | null> {
     const registry = readRegistry(this.dataDir);
     if (!registry) return null;
@@ -540,6 +549,14 @@ export interface InboxWakeTarget {
    * poll repeats it. Null once the prompt is answered or the turn ends. Optional: a host without it never says so.
    */
   blocked?(): InboxBlockedKind | null;
+  /**
+   * Ask AI on a thread this session owns ("Live answers come from the running session" in inbox-messages.md): run
+   * the question client against the Inbox's ask bridge for this session (`baseUrl`, with the Inbox's `token`) and
+   * resolve when it stops. Called when a poll answer says a question waits (`ask_waits`) and no client of this wake
+   * runs; `signal` aborts when the wake is disposed. Optional: a host without it never says `ask`
+   * (INBOX_ASK_POLL_FIELD), so the Inbox never routes a question to it.
+   */
+  ask?(bridge: { baseUrl: string; token: string; signal: AbortSignal }): Promise<void>;
 }
 
 /** A poll's `plugin` as Pi, Oh My Pi and OpenCode 2 send it. */
@@ -577,6 +594,8 @@ export class InboxWake {
   private backoffMs = 0;
   private idleTicks = 0;
   private readonly abort = new AbortController();
+  /** An Ask AI client of this wake runs (`startAsk`). */
+  private asking = false;
   /** Handed out by the Inbox and not yet settled here, in arrival order. */
   private readonly pending = new Map<string, InboxReplyCommand>();
   /** Send now could not go into the running turn: these wait for idle, as before. */
@@ -792,6 +811,29 @@ export class InboxWake {
    * (`project_path`, `started_at`, `busy`, `idle_since`), as the Claude Code
    * mod's does, for the Inbox's live sessions.
    */
+  /**
+   * A question from Ask AI waits on this session: the host's client runs on the Inbox's ask bridge, one at a time.
+   * Only the lease holder polls, so only it gets here. Once the client stops, the next `ask_waits` starts another.
+   */
+  private startAsk(): void {
+    const ask = this.target.ask;
+    if (!ask || this.asking || this.disposed) return;
+    const bridge = this.connection.askBridge(this.sessionId);
+    if (!bridge) return;
+    this.asking = true;
+    let run: Promise<void>;
+    try {
+      run = ask.call(this.target, { ...bridge, signal: this.abort.signal });
+    } catch (error) {
+      run = Promise.reject(error);
+    }
+    void run
+      .catch((error) => this.target.notify(`Ask AI stopped: ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => {
+        this.asking = false;
+      });
+  }
+
   private async pendingNow(waitMs: number): Promise<InboxReplyCommand[] | null> {
     const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(waitMs + 10_000)]);
     let projectPath: string | null | undefined = null;
@@ -846,10 +888,14 @@ export class InboxWake {
         [INBOX_OFF_POLL_FIELD]: this.off,
         // What this process loaded (additive): the Inbox says when the session runs an older one.
         ...(plugin?.version ? { plugin } : {}),
+        // Ask AI: a question for this session can run here, and `ask_waits` will be read.
+        ...(this.target.ask ? { [INBOX_ASK_POLL_FIELD]: true } : {}),
       },
       signal,
     );
-    return response && response.status === 200 ? parseInboxBridgeCommands(response.text) : null;
+    if (!response || response.status !== 200) return null;
+    if (this.target.ask && parseInboxAskWaits(response.text)) this.startAsk();
+    return parseInboxBridgeCommands(response.text);
   }
 
   private async poll(): Promise<void> {
