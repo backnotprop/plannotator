@@ -3,6 +3,8 @@
 // pierreIcons.ts, one export per icon named as Pierre's without "Icon", plus the size, so a bundle keeps only what it draws.
 import { createElement, type ReactNode } from "react";
 
+export { CircleCheck16, Comment16 } from "./pierreIcons";
+
 export type El = readonly [string, Readonly<Record<string, string>>, (readonly El[])?];
 
 export interface PierreIcon {
