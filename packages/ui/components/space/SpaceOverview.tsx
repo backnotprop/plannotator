@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { HostTitle } from "../HostTitle";
 import { useSpaceLiveEffects } from "./live";
 import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
@@ -149,6 +149,25 @@ export const SpaceFileCard = ({
   const { live } = file;
   const loaded = useSpaceLiveEffects(live !== undefined);
   const fx = live === undefined ? undefined : loaded;
+  const writes = live?.doing === "writing" ? live.writes : undefined;
+  const seen = useRef(writes ?? 0);
+  const [replay, setReplay] = useState<number>();
+
+  useLayoutEffect(() => {
+    if (live === undefined) {
+      seen.current = 0;
+
+      setReplay(undefined);
+
+      return;
+    }
+
+    if (writes !== undefined && writes > seen.current) {
+      seen.current = writes;
+
+      setReplay(writes);
+    }
+  }, [live, writes]);
 
   return (
     <HostTitle title={file.path}>
@@ -163,7 +182,13 @@ export const SpaceFileCard = ({
           <span data-line="" className="pn-space-file-name">
             {file.path.split("/").at(-1) ?? file.path}
           </span>
-          {fx === undefined || live === undefined ? <span className="pn-space-file-sub">{file.subtitle}</span> : <fx.Writing text={live.text} />}
+          {live === undefined ? (
+            <span className="pn-space-file-sub">{file.subtitle}</span>
+          ) : fx === undefined ? (
+            <span className="pn-space-live-writing">{live.text}</span>
+          ) : (
+            <fx.Writing text={live.text} />
+          )}
         </span>
         {fx !== undefined && live !== undefined && (
           <>
@@ -172,7 +197,7 @@ export const SpaceFileCard = ({
                 {live.mark}
               </span>
             )}
-            {live.doing === "writing" && <fx.Rebuild key={live.writes} card={self} />}
+            {live.doing === "writing" && replay !== undefined && <fx.Rebuild key={replay} card={self} />}
           </>
         )}
       </button>

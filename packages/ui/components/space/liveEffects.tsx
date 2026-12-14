@@ -5,18 +5,25 @@ const tickMs = 140;
 const braille = "⠁⠃⠉⠙⠑⠋⠛⠓⠊⠚⠅⠇⠍⠝⠕⠏⠟⠗⠎⠞⠥⠧⠺⠭⠽⠵⠿⠷⠾";
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const forced = matchMedia("(forced-colors: active)");
-const ticks = new Set<(tick: number) => void>();
+
+interface Ticker {
+  readonly run: (tick: number) => void;
+  readonly settle: (() => void) | undefined;
+  shown: boolean;
+}
+
+const tickers = new Map<Element, Ticker>();
 let interval: ReturnType<typeof setInterval> | undefined;
 let tick = 0;
 
 const sync = () => {
-  const want = ticks.size > 0 && !motion.matches;
+  const want = !motion.matches && !document.hidden && [...tickers.values()].some((each) => each.shown);
 
   if (want && interval === undefined)
     interval = setInterval(() => {
       tick += 1;
 
-      for (const run of ticks) run(tick);
+      for (const each of tickers.values()) if (each.shown) each.run(tick);
     }, tickMs);
   else if (!want && interval !== undefined) {
     clearInterval(interval);
@@ -25,15 +32,42 @@ const sync = () => {
   }
 };
 
-motion.addEventListener("change", sync);
+const seen =
+  typeof IntersectionObserver === "undefined"
+    ? undefined
+    : new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const each = tickers.get(entry.target);
 
-const onTick = (run: (tick: number) => void) => {
-  ticks.add(run);
+          if (each !== undefined) each.shown = entry.isIntersecting;
+        }
+
+        sync();
+      });
+
+motion.addEventListener("change", () => {
+  if (motion.matches) for (const each of tickers.values()) each.settle?.();
+
+  sync();
+});
+
+document.addEventListener("visibilitychange", sync);
+
+/** True while the shared clock runs: some live part is on screen, the page is shown and motion is allowed. */
+export const clockRunning = () => interval !== undefined;
+
+/** One clock for every live part; a part off screen or on a hidden page is skipped, and none running stops it. */
+const onTick = (el: Element, run: (tick: number) => void, settle?: () => void) => {
+  tickers.set(el, { run, settle, shown: true });
+
+  seen?.observe(el);
 
   sync();
 
   return () => {
-    ticks.delete(run);
+    tickers.delete(el);
+
+    seen?.unobserve(el);
 
     sync();
   };
@@ -41,9 +75,14 @@ const onTick = (run: (tick: number) => void) => {
 
 let colors = new WeakMap<Element, Map<string, string>>();
 
-new MutationObserver(() => {
+/** Forget resolved colours; call after a theme change the clock can't see (one made below <html>). */
+export const recolor = () => {
   colors = new WeakMap();
-}).observe(document.documentElement, { attributeFilter: ["class", "style"] });
+};
+
+new MutationObserver(recolor).observe(document.documentElement, { attributeFilter: ["class", "style"] });
+
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", recolor);
 
 /** A CSS colour as the element sees it, so a host's own tokens on an ancestor apply. */
 const color = (el: HTMLElement, css: string, system: "CanvasText" | "Highlight") => {
@@ -66,8 +105,11 @@ const color = (el: HTMLElement, css: string, system: "CanvasText" | "Highlight")
   return value;
 };
 
-const icon = "var(--pn-space-text-3)";
-const accent = "var(--pn-space-accent)";
+const icon = "var(--pn-space-text-3, color-mix(in oklab, var(--muted-foreground, GrayText) 50%, var(--foreground, CanvasText)))";
+const accent = "var(--pn-space-accent, var(--primary, AccentColor))";
+const ink = "var(--pn-space-text, var(--foreground, CanvasText))";
+const text2 = "var(--pn-space-text-2, color-mix(in oklab, var(--foreground, CanvasText) 85%, var(--card, Canvas)))";
+const ground = "var(--pn-space-bg, var(--card, Canvas))";
 
 const sized = (canvas: HTMLCanvasElement, width: number, height: number) => {
   const ratio = devicePixelRatio;
@@ -131,11 +173,13 @@ export const LiveDots = ({ size }: { size: 12 | 16 }) => {
 
     draw();
 
-    return onTick(() => {
-      for (let i = 0; i < state.length; i += 1) if (Math.random() < 0.3) state[i] = level();
+    return canvas.current === null
+      ? undefined
+      : onTick(canvas.current, () => {
+          for (let i = 0; i < state.length; i += 1) if (Math.random() < 0.3) state[i] = level();
 
-      draw();
-    });
+          draw();
+        });
   }, [size]);
 
   return <canvas ref={canvas} aria-hidden className="pn-space-live pn-space-live-dots" style={{ width: size, height: size }} />;
@@ -181,7 +225,7 @@ const backdrop = (from: HTMLElement, probe: HTMLElement) => {
     if (!/^rgba\(.*,\s*0\)$|^transparent$/u.test(fill)) return fill;
   }
 
-  return color(probe, "var(--pn-space-bg)", "CanvasText");
+  return color(probe, ground, "CanvasText");
 };
 
 /** Sweep a name once: the letters turn to dots and back, left to right. */
@@ -234,7 +278,7 @@ export const decodeName = (name: HTMLElement, layer: HTMLElement) => {
 
     g.fillStyle = color(
       canvas,
-      lv === 2 ? "var(--pn-space-text-2)" : "color-mix(in oklab, var(--pn-space-text) 38%, transparent)",
+      lv === 2 ? text2 : `color-mix(in oklab, ${ink} 38%, transparent)`,
       "CanvasText",
     );
 
@@ -282,28 +326,33 @@ export const IconMatrix = () => {
 
       const lit = color(el, accent, "Highlight");
       const grey = color(el, icon, "CanvasText");
+      const groups = new Map<number, [number, number][]>();
 
       for (let i = 0; i < 7; i += 1)
         for (let j = 0; j < 7; j += 1) {
-          const on = Math.random() < 0.38;
+          const alpha = Math.random() < 0.38 ? ([0.45, 0.75, 1][Math.floor(Math.random() * 3)] ?? 1) : 0.16;
 
-          g.globalAlpha = on ? ([0.45, 0.75, 1][Math.floor(Math.random() * 3)] ?? 1) : 0.16;
-
-          g.fillStyle = on ? lit : grey;
-
-          g.beginPath();
-
-          dot(g, 2.4 + i * 4.2, 2.4 + j * 4.2, 1.24);
-
-          g.fill();
+          groups.set(alpha, [...(groups.get(alpha) ?? []), [2.4 + i * 4.2, 2.4 + j * 4.2]]);
         }
+
+      for (const [alpha, dots] of groups) {
+        g.globalAlpha = alpha;
+
+        g.fillStyle = alpha === 0.16 ? grey : lit;
+
+        g.beginPath();
+
+        for (const [x, y] of dots) dot(g, x, y, 1.24);
+
+        g.fill();
+      }
 
       g.globalAlpha = 1;
     };
 
     draw();
 
-    return onTick(draw);
+    return canvas.current === null ? undefined : onTick(canvas.current, draw);
   }, []);
 
   return <canvas ref={canvas} aria-hidden className="pn-space-live pn-space-live-matrix" />;
@@ -316,16 +365,25 @@ export const Writing = ({ text }: { text: string }) => {
   useLayoutEffect(() => {
     const el = shown.current;
 
-    if (el !== null) el.textContent = text;
+    if (el === null) return undefined;
 
-    return onTick((at) => {
-      const reveal = ((at % 22) / 14) * text.length;
+    el.textContent = text;
 
-      if (el !== null)
-        el.textContent = Array.from(text, (ch, i) =>
-          ch === " " || i < reveal ? ch : (braille[Math.floor(Math.random() * braille.length)] ?? ch),
-        ).join("");
-    });
+    const put = (line: string) => {
+      if (el.textContent !== line) el.textContent = line;
+    };
+
+    return onTick(
+      el,
+      (at) => {
+        const reveal = ((at % 22) / 14) * text.length;
+
+        put(Array.from(text, (ch, i) => (ch === " " || i < reveal ? ch : (braille[Math.floor(Math.random() * braille.length)] ?? ch))).join(""));
+      },
+      () => {
+        put(text);
+      },
+    );
   }, [text]);
 
   return (

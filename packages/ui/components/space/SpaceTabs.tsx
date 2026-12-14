@@ -222,6 +222,7 @@ export const SpaceTabs = ({
                   ) : (
                     tab.name(name)
                   )}
+                  {tab.pulse !== undefined && <span className="pn-space-sr">, {labels.liveTab}</span>}
                   {tab.fresh !== undefined && <span className="pn-space-tab-fresh">{tab.fresh}</span>}
                 </button>
               </HostTitle>

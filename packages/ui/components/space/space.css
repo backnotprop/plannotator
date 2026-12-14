@@ -9,8 +9,7 @@
 .pn-space-tabs,
 .pn-space-overview,
 .pn-space-link-menu,
-.pn-space-thread,
-.pn-space-live {
+.pn-space-thread {
   --pn-space-bg: var(--card, Canvas);
   --pn-space-band: var(--background, Canvas);
   --pn-space-row-hover: var(--pn-space-band);
@@ -44,7 +43,7 @@
   --pn-space-shadow-far: rgb(0 0 0 / 50%);
 }
 
-:where(:root.light) :is(.pn-space, .pn-space-people, .pn-space-popup, .pn-space-tabs, .pn-space-overview, .pn-space-link-menu, .pn-space-thread, .pn-space-live) {
+:where(:root.light) :is(.pn-space, .pn-space-people, .pn-space-popup, .pn-space-tabs, .pn-space-overview, .pn-space-link-menu, .pn-space-thread) {
   --pn-space-good-text: color-mix(in oklab, var(--success, #16a34a) 25%, var(--foreground, CanvasText));
   --pn-space-risk-text: color-mix(in oklab, var(--warning, #d97706) 25%, var(--foreground, CanvasText));
   --pn-space-blocked-text: color-mix(in oklab, var(--destructive, #dc2626) 30%, var(--foreground, CanvasText));
@@ -342,7 +341,7 @@ button.pn-space-file:hover { color: var(--pn-space-text-2); }
 .pn-space-live-window { position: absolute; top: 0; bottom: 0; left: 0; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 4px, #000 calc(100% - 4px), transparent); }
 .pn-space-live-sweep { position: absolute; top: 0; left: 0; }
 .pn-space-live-matrix { position: absolute; top: 1px; left: 1px; width: 30px; height: 30px; pointer-events: none; }
-.pn-space-live-writing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--pn-space-accent-ink); }
+.pn-space-live-writing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--pn-space-accent-ink, color-mix(in oklab, var(--primary, AccentColor) 82%, var(--foreground, CanvasText))); }
 .pn-space-live-rebuild { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
 .pn-space-arts { container-type: inline-size; display: flex; flex-direction: column; gap: 12px; padding-top: 4px; }
 .pn-space-arts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 8px; margin: 0; padding: 0; list-style: none; }

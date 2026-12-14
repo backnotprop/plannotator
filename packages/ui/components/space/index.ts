@@ -36,7 +36,7 @@ export {
   type SpaceFileKind,
   type SpaceKind,
 } from "./marks";
-export { SpaceLiveIcon, SpaceLiveName, spaceLiveEffects, useSpaceLiveEffects } from "./live";
+export { SpaceLiveIcon, SpaceLiveName, spaceLiveEffects } from "./live";
 export { defaultSpaceLabels, spaceLabels, type SpaceLabels, type SpaceLabelsInput } from "./labels";
 export type {
   SpaceAgent,

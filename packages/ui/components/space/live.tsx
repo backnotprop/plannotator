@@ -12,14 +12,21 @@ const load = () =>
   ));
 
 /**
- * The live drawing loads on demand: call `warm()` when an agent starts reading
- * or writing, so it is ready before the first live tab or card draws.
+ * The live drawing loads on demand. `warm()` when an agent starts reading or
+ * writing, so it is ready before the first live tab or card draws; `get()`
+ * resolves when it has loaded (undefined if the load failed, and a later call
+ * tries again). Until then, and after a failed load, live parts show their
+ * words without the drawing. `recolor()` after switching the theme below
+ * <html> (a change on <html> itself, or of the system's colour scheme, is seen).
  */
 export const spaceLiveEffects = {
   warm: () => {
     void load();
   },
   get: load,
+  recolor: () => {
+    loaded?.recolor();
+  },
 };
 
 const useEffects = (enabled: boolean) => {
@@ -89,5 +96,5 @@ export const SpaceLiveName = ({
   );
 };
 
-/** The file card's live parts, once loaded; undefined until then or while nobody works on it. */
+/** The live drawing for a part that is live: undefined while it isn't, or until it has loaded. */
 export const useSpaceLiveEffects = useEffects;
