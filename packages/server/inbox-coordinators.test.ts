@@ -34,6 +34,17 @@ const codeOf = (fn: () => unknown) => {
 };
 
 describe("the file", () => {
+  test("reading a pre-upgrade history preserves the release after a re-adoption", () => {
+    const dir = dataDir();
+    const c = createInboxCoordinators(dir).make({ thread_id: "msg_chat", name: null });
+    const entry = { thread_id: "msg_work", how: "adopted", added_at: c.created_at, from_message_id: null };
+    const managed = [{ ...entry, done_at: c.created_at }, { ...entry, released_at: c.created_at }];
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [{ ...c, managed }] }));
+    const store = createInboxCoordinators(dir);
+    expect(store.get(c.id)!.managed.filter((m) => !m.released_at)).toEqual([]);
+    expect(store.setQuiet(c.id, entry.thread_id, true)).toBeNull();
+  });
+
   test("nothing is written until a coordinator is made; then 0600, and a new store reads it back", () => {
     const dir = dataDir();
     const first = createInboxCoordinators(dir);
@@ -93,13 +104,13 @@ describe("the file", () => {
     writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [c] }));
     const store = createInboxCoordinators(dir);
     const read = store.list()[0]!;
-    expect(read.settings).toEqual({ extra: true, starts_with: null, looks_after: "all" } as never);
+    expect(read.settings).toEqual({ extra: true, starts_with: null, looks_after: "all", opens: [] } as never);
     expect([read.summary, read.pointed, read.managed[0]!.status_line]).toEqual([undefined, undefined, undefined]);
     expect(read.activity?.map((a) => a.kind)).toEqual(["woke"]);
     store.setSummary("coo_1", "Shipped the guide links.");
     const written = JSON.parse(readFileSync(fileOf(dir), "utf8")).coordinators[0];
     expect(written.newer).toBe("kept");
-    expect(written.settings).toEqual({ extra: true, starts_with: null, looks_after: "all" });
+    expect(written.settings).toEqual({ extra: true, starts_with: null, looks_after: "all", opens: [] });
     expect(written.managed[0].later_field).toEqual({ x: 1 });
     expect(written.summary.text).toBe("Shipped the guide links.");
   });
@@ -145,6 +156,38 @@ describe("make, add, release, done, end", () => {
       ["started", true, false],
       ["adopted", false, true],
     ]);
+  });
+
+  test("a long-running coordinator keeps finished work through churn and reload, without reviving a re-released thread", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const { id } = store.make({ thread_id: "msg_chat", name: null });
+    const add = (thread_id: string) => store.add(id, { thread_id, how: "adopted", from_message_id: null });
+    for (let i = 0; i < 102; i++) {
+      add("msg_" + i);
+      store.done(id, "msg_" + i);
+    }
+    add("msg_1");
+    store.release(id, "msg_1");
+    const rows = createInboxCoordinators(dir).get(id)!.managed.filter((row) => !row.released_at);
+    expect(rows).toHaveLength(101);
+    expect(rows[0]?.thread_id).toBe("msg_0");
+    expect(rows.some((row) => row.thread_id === "msg_1")).toBe(false);
+  });
+
+  test("quiet is a reversible coordinator choice, including after completion and restart", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const { id } = store.make({ thread_id: "msg_chat", name: null });
+    store.add(id, { thread_id: "msg_worker", how: "started", from_message_id: null });
+    const first = store.setQuiet(id, "msg_worker", true)!.quiet_at;
+    expect(first).toBeTruthy();
+    expect(store.setQuiet(id, "msg_worker", true, new Date(0))!.quiet_at).toBe(first);
+    store.done(id, "msg_worker");
+    const next = createInboxCoordinators(dir);
+    expect(next.get(id)!.managed[0]?.quiet_at).toBe(first);
+    expect(next.setQuiet(id, "msg_worker", false)!.done_at).toBeTruthy();
+    expect(createInboxCoordinators(dir).get(id)!.managed[0]?.quiet_at).toBeUndefined();
   });
 
   test("listeners hear each change and nothing else; a copy handed out changes nothing kept", () => {

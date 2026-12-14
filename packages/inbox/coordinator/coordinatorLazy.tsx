@@ -10,6 +10,7 @@ import { lazyPart } from '../lazyParts';
 const parts = () => import('./CoordinatorParts');
 export const CoordinatorNoticePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNotice })));
 export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorSide })));
+export const CoordinatorInboxPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorInbox })));
 export const CoordinatorNavPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNavEntries })));
 export const CoordinatorHeadPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorHead })));
 export const CoordinatorPassedUpPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorPassedUp })));

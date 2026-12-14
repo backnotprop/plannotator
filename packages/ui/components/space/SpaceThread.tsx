@@ -14,7 +14,8 @@ import {
 } from "react";
 import { HostTitle } from "../HostTitle";
 import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
-import { type SpaceFileKind, SpaceFileIcon } from "./marks";
+import { SpaceFileIcon } from "./fileMarks";
+import type { SpaceFileKind } from "./marks";
 import { RefIcon, type SpaceFile, SpaceFileCard, type SpaceLinkProvider } from "./SpaceOverview";
 import { SpaceText } from "./SpaceText";
 

@@ -3067,6 +3067,8 @@ export const EXPERIMENTAL_FEATURES = {
   super: "super",
   // The Inbox assistant (docs/agent-guides/inbox-assistant.md): Settings → Capabilities → Experimental, this computer's own.
   assistant: "assistant",
+  // Local spaces (docs/agent-guides/inbox-spaces.md): hidden, no Settings row; this computer's own.
+  spaces: "spaces",
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;

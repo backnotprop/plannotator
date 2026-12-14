@@ -1,28 +1,7 @@
 // What became of a passed-up item is read from the thread, never stored: the thread is its one source of truth.
 import { inboxPlanStates, type InboxPlanMessageLike } from "@plannotator/core/inbox-plan-block";
 import { isInboxCoordinatorPick, isInboxNote, type InboxQuestion } from "@plannotator/core/inbox-types";
-import { cleanLine } from "./coordinator-fields";
 import type { InboxCoordinatorPassedUp } from "./coordinator-types";
-
-const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-
-/** Fields this build does not know are kept. */
-export function passedUpOf(value: unknown): InboxCoordinatorPassedUp | null {
-  const p = value as Partial<InboxCoordinatorPassedUp> | null;
-  if (!p || typeof p !== "object" || !isText(p.id) || !isText(p.at) || (p.kind !== "question" && p.kind !== "plan")) return null;
-  // Never cut (the owner, 2026-12-14: "no limits anywhere"); flags keep their caps.
-  const prompt = cleanLine(p.prompt, Number.POSITIVE_INFINITY);
-  if (!prompt) return null;
-  return {
-    ...p,
-    id: p.id,
-    kind: p.kind,
-    why: cleanLine(p.why, Number.POSITIVE_INFINITY),
-    prompt,
-    from_message_id: isText(p.from_message_id) ? p.from_message_id : null,
-    at: p.at,
-  };
-}
 
 export interface PassedUpThread {
   messages: readonly (InboxPlanMessageLike & { questions?: readonly InboxQuestion[] | null; coordinator_note?: { kind: string; coordinator: string } | null; author: { kind: string } })[];

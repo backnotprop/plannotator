@@ -145,10 +145,11 @@ export type CoordinatorSwitchTo = { session: string } | { launch: { agent: strin
 
 /** The person's writes. Each throws the route's `InboxApiError` on a refusal. */
 export const coordinatorWrites = {
-  make: (threadId: string) => write('/coordinators', { thread_id: threadId }),
+  make: (threadId: string, scope?: 'all' | 'ticked') => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),
   instructions: (id: string, text: string | null) => write(`/coordinators/${id}/instructions`, { instructions: text }),
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
+  addFolder: (id: string, folder: string, create: boolean) => write(`/coordinators/${id}/settings`, { settings: {}, add_folder: folder, ...(create ? { create: true } : {}) }),
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
   /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
   restart: (id: string) => write(`/coordinators/${id}/restart`, {}),

@@ -29,7 +29,7 @@ import type { resolveInboxLaunch } from "@plannotator/shared/config";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_UPLOADS_DIR } from "@plannotator/shared/inbox/uploads";
-import type { AgentEnvironment } from "./inbox-agents";
+import type { AgentEnvironment, AgentRunResult } from "./inbox-agents";
 import type { LaunchEnv } from "./inbox-launch-env";
 
 /**
@@ -232,6 +232,10 @@ export interface LaunchLive {
   tookId?: string | null;
   /** When it took that item (ms): the item kept across a restart of its process is not the new process's turn's. */
   tookAt?: number | null;
+  /** When the agent last wrote anything on its stream (ms); null: nothing since its process started. Absent: the host can't tell. */
+  lastOutputAt?: number | null;
+  /** A tool call, command or sub-agent of its turn started and has not ended (one waiting on the person too): never silent. */
+  callOpen?: boolean;
 }
 
 /** One read of every session the host knows: a session's state by its `session_ref`, `absent` when not listed. */
@@ -373,6 +377,12 @@ export interface LaunchHost {
    * running anything there); absent, none.
    */
   choices?(options?: { defaultIn?: string | null }): Promise<Omit<InboxLaunchChoices, "last"> | null>;
+  /**
+   * Runs its own usage read (OpenCode: `opencode api`, inbox-opencode-usage.ts) with the binary, env and turn its model
+   * lists are read with, in the home folder, never killed before `hardLimitMs`; null when it is not found. None: no
+   * usage read here.
+   */
+  usageRun?(hardLimitMs: number): Promise<AgentRunResult | null>;
   /** What compose gets while `choices` takes longer than the offer's wait (OpenCode: `reading`). None: no lists. */
   readonly choicesWhileReading?: Omit<InboxLaunchChoices, "last">;
   /** How a launch made now in `folder` starts; fixed on the record at Send (never full in T3 Code or Orca for an agent other than Claude Code). */
@@ -454,6 +464,8 @@ export interface LaunchHost {
   sessions(): Promise<LaunchSessions | null>;
   /** The session connected to the Inbox now; null when not. `polls` must rise whenever it shows new life (Stop waits for a higher count). */
   live(session: string): LaunchLive | null;
+  /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), and whether a call is open; null: can't tell (nothing found to read). */
+  output?(launch: InboxLaunchRecord, session: string): { at: number; callOpen: boolean } | null;
   /**
    * Whether `resume` can take a session this Inbox never started (one the person ran in a terminal): `session` is one
    * of this agent's own ids. A reply's Resume row (inbox-reply-launch.ts) is offered and taken only for such a host.
