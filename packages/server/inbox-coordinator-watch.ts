@@ -507,7 +507,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
 
   /** One coordinator's look; answers whether it wrote a note. */
   const lookAt = (c: InboxCoordinator, at: number, look: L, force = false): number => {
-    const all = deps.threads(c, look);
+    const threads = deps.threads(c, look);
     const memo = <T>(fn: (id: string) => T) => {
       const seen = new Map<string, T>();
       return (id: string) => (seen.has(id) ? seen.get(id)! : (seen.set(id, fn(id)), seen.get(id)!));
@@ -525,16 +525,16 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (!reads.has(id)) reads.set(id, coordinatorWatchRead(t, runOf(id), at, ownStop(id), from));
       return reads.get(id)!;
     };
-    // Just after the Inbox started, a thread that reads stopped (not by the person) is left for a later look.
+    // Just after the Inbox started, a stop (not the person's) is left for a later look; all else there goes on.
     const reconnect = startedAt + COORDINATOR_RECONNECT_MS - at;
-    const threads = reconnect > 0 ? all.filter((t) => readOf(t).state !== "stopped" || runOf(t.entry.thread_id)?.stopped_by_person) : all;
-    const held = all.length - threads.length;
-    if (held > 0) lookIn(reconnect);
+    const held = new Set(reconnect > 0 ? threads.filter((t) => readOf(t).state === "stopped" && !runOf(t.entry.thread_id)?.stopped_by_person).map((t) => t.entry.thread_id) : []);
+    if (held.size > 0) lookIn(reconnect);
     // A stop or finish is dated by when the watch first saw it (kept with `told`), so `--on stopped|finished` fire
     // after it and the same one is one event.
     const ended: { thread_id: string; ended: { key: string; at: string } }[] = [];
     const endAt = new Map<string, number | undefined>();
     for (const t of threads) {
+      if (held.has(t.entry.thread_id)) continue;
       const end = endOf(c, t, readOf(t), at);
       endAt.set(t.entry.thread_id, end ? Date.parse(end.at) : undefined);
       if (end && wasOf(c, t)?.ended?.key !== end.key && endsHere.get(c.id)?.get(t.entry.thread_id)?.key !== end.key) ended.push({ thread_id: t.entry.thread_id, ended: end });
@@ -549,7 +549,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
         deps.log(`[coordinator watch] when ${c.id}'s threads ended could not be saved: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    const eventsOf: EventsOf = (t, since, quietMs = 0) => coordinatorEventsSince(t, runOf(t.entry.thread_id), since, at, quietMs, ownStop(t.entry.thread_id), endAt.get(t.entry.thread_id), from);
+    const eventsOf: EventsOf = (t, since, quietMs = 0) => coordinatorEventsSince(t, runOf(t.entry.thread_id), since, at, quietMs, ownStop(t.entry.thread_id), endAt.get(t.entry.thread_id), from).filter((hit) => hit.event !== "stopped" || !held.has(t.entry.thread_id));
     resolveWaits(c, threads, at, eventsOf, readOf);
     const to = deps.owner(c.thread_id);
     const seed: CoordinatorTold[] = [];
@@ -566,6 +566,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
         was = coordinatorToldStarted(was);
       }
       wases.set(id, was);
+      if (held.has(id)) continue;
       // An adopted thread's first read, or a thread the person took over: read silently.
       if (!was || deps.takenOver(id)) {
         if (!was || was.seen !== read.fingerprint) seed.push(told(c, t, read, was, at));
@@ -651,7 +652,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const last = kept(c, lastWake.get(c.id), "wake_at");
     const gap = Math.min(COORDINATOR_WATCH_GAP_MS, ...news.map((n) => n.gap));
     // A digest shows every thread, so it waits for those not back yet.
-    if (held > 0 && !news.some((n) => n.urgent)) return written;
+    if (held.size > 0 && !news.some((n) => n.urgent)) return written;
     if (last !== undefined && at - last < gap) {
       lookIn(gap - (at - last));
       return written;

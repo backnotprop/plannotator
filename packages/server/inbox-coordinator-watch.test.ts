@@ -740,6 +740,24 @@ describe("reminders and wait", () => {
     }
   });
 
+  test("just after an Inbox start, while a resting worker reads stopped: its reminders stay, the stop one fires once it is really gone, and a wait on the person's words there returns them", async () => {
+    const w = setup();
+    await call(w, { thread: "msg_fern", on: "stopped", note: "start it again" });
+    await call(w, { thread: "msg_fern", on: "pr_merged", note: "tell Charlie" });
+    shape(w, "msg_fern", { agent: "idle", run: { state: "stopped" }, person: [{ id: "msg_words", at: T0 + 10_000 }] });
+    const waiting = w.watch.wait(w.id, { thread: "msg_fern", on: ["person_wrote"] }, 30 * MIN);
+    later(w, MIN);
+    w.watch.check();
+    expect(await settled(waiting)).toMatchObject({ event: "person_wrote" });
+    expect(w.notes).toEqual([]);
+    expect(w.coordinators.get(w.id)!.reminders).toHaveLength(2);
+    later(w, 2 * MIN);
+    w.watch.check();
+    expect(w.notes.filter((n) => n.startsWith("Reminder "))).toHaveLength(1);
+    expect(w.notes.find((n) => n.startsWith("Reminder "))).toContain("Your note: start it again");
+    expect(w.coordinators.get(w.id)!.reminders).toHaveLength(1);
+  });
+
   test("a reminder on a thread it no longer holds tells it once that it was dropped", async () => {
     const w = setup();
     await call(w, { thread: "msg_fern", on: "pr_merged", note: "tell Charlie" });
