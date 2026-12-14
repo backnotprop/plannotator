@@ -347,6 +347,12 @@ export function createInboxLaunch(options: {
   /** The windows should read the list and open thread again (a start settled, a stop). */
   onChange: () => void;
   /**
+   * The wakes that deliver through `deliver` should look again now: a session starts again here (a respawn), or what an
+   * Open in Terminal held goes on here after Terminal did not open. A delivery cut off by Stop or Open answered `hold`,
+   * which drops the wake's claim with no retry of its own, and a respawn the engine began itself writes no line.
+   */
+  lookAgain?: () => void;
+  /**
    * A thread's agent begins starting, by any path: a first start, Try again, Trust folder, a clone, a reply's (or a
    * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes).
    */
@@ -1877,6 +1883,9 @@ ${result.text}`);
     const attempt = memo.respawn;
     startsNow(root);
     options.onChange();
+    // What waits for it goes in now, in order: a start no new line asked for (the engine's own sweep, after Terminal
+    // did not open) would otherwise wait for the next line, as a cut-off delivery answered `hold`.
+    setTimeout(() => options.lookAgain?.(), 0);
     // One that runs in Rex starts again in a new Rex tab, as the same session. A resumed session of the person's
     // (`adopted_session`) in the background: never while a process still runs it elsewhere, as at its first start
     // (`adoptHeld`). Not in Rex: its own tab's process can't be told from another (the launch keeps only its pane),
@@ -2583,8 +2592,10 @@ ${result.text}`);
         if (result.exitCode !== 0) {
           host.terminalFailed?.(launch, command);
           // Nothing runs it there: what waited goes on here, unless the person pressed Stop meanwhile (it clears `openReply`).
-          if (memo.openReply) memo.heldReply = held;
+          const back = !!memo.openReply;
+          if (back) memo.heldReply = held;
           memo.openReply = null;
+          if (back) options.lookAgain?.();
         }
         if (result.exitCode !== 0) throw new InboxError("open_unavailable", `Terminal did not open: ${(result.stderr || result.stdout).trim().slice(0, 200)}`);
         return json({ ok: true, command });

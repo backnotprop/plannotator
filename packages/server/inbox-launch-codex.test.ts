@@ -85,6 +85,8 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
     onChange: () => {},
+    // As the Inbox does: what Terminal did not take goes on here at once (wake is made just below).
+    lookAgain: () => void wake.sweep(),
     log: (line) => void logs.push(line),
     selfCommand: ["plannotator"],
     now: () => Date.now() + clock.ahead,
@@ -437,6 +439,25 @@ describe("Codex through the launch engine, against the fake codex", () => {
         expect(t.fake.rpc("thread/resume").at(-1)!.params.threadId).toBe(session);
       }, 20_000);
     }
+
+    test("Terminal does not open while a delivery was cut off, two replies waiting: both go on here by themselves, in order, each once", async () => {
+      const t = await failed({ state: { exitMs: 700 } });
+      writeFileSync(join(t.fake.bin, "osascript"), "#!/bin/sh\nexit 1\n");
+      t.clock.ahead = 120_000;
+      t.store.sendReply(t.root.id, { words: "Try it now.", idempotency_key: "cut-1" });
+      await until("the move under way", () => t.fake.calls().some((call) => call.event === "closing"));
+      t.store.sendReply(t.root.id, { words: "And the tests.", idempotency_key: "cut-2" });
+      const refused = await t.open().then((response) => response!.status, (error: { code?: string }) => error.code);
+      expect(refused).not.toBe(200);
+      // The engine's own timer (launch.sweep) but no wake look by hand, and no clock moved past a retry's wait.
+      const texts = () => t.fake.turnTexts().join("\n");
+      await until("both delivered", () => (t.launch.sweep(true), texts().includes("Try it now.") && texts().includes("And the tests.")));
+      await Bun.sleep(300);
+      const all = texts();
+      expect(all.split("Try it now.")).toHaveLength(2);
+      expect(all.split("And the tests.")).toHaveLength(2);
+      expect(all.indexOf("Try it now.")).toBeLessThan(all.indexOf("And the tests."));
+    }, 20_000);
 
     test("Terminal does not open: the reply that waited goes on here by itself", async () => {
       const t = await failed({ state: { exitMs: 700 } });
