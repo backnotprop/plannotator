@@ -30,7 +30,6 @@ function coordinatorNoticeOf(item: InboxMessage): string | null {
   if (note?.kind === "assistant") return assistantRelayNotice(note.name || "an assistant");
   if (note?.kind !== "start" && note?.kind !== "send" && note?.kind !== "tell" && note?.kind !== "answer" && note?.kind !== "plan") return null;
   const host = note.host && Object.hasOwn(INBOX_HOST_NAMES, note.host) ? INBOX_HOST_NAMES[note.host]! : "an agent";
-  // Its answer to the agent's question or plan, for the person (inbox-coordinator-answer.ts): the notices a local wake leads with.
   if (note.kind === "answer") return coordinatorAnswerNotice(host);
   if (note.kind === "plan") return coordinatorPlanNotice(host);
   // A new thread to an agent already running (`send`) is not a session the coordinator started: the tell notice.

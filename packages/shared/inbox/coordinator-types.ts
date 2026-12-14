@@ -62,23 +62,17 @@ export interface InboxCoordinatorThread {
   status_line?: { text: string; at: string } | null;
   /** Questions in the thread the coordinator thinks may no longer matter. The person dismisses or keeps each. */
   flagged?: InboxCoordinatorFlag[];
-  /**
-   * Questions and plans of the thread's agent the coordinator passed up to the person, as they are (`pass-up`), oldest
-   * first. No count cap. Whether the person answered one since is read from the question or plan, never stored here.
-   */
+  /** Oldest first. Whether one was answered since is read from the thread, never stored here. */
   passed_up?: InboxCoordinatorPassedUp[];
 }
 
-/** A worker's open question or plan the coordinator passed up to the person in its chat (`pass-up`). */
 export interface InboxCoordinatorPassedUp {
   /** A question's id (`<message id>/<key>`), or the plan's message id. */
   id: string;
   kind: "question" | "plan";
-  /** Why it passed it up, in the coordinator's words, when it said. */
   why?: string | null;
-  /** The question's prompt or the plan's summary, as it was then (`COORDINATOR_CAPS.question`). */
+  /** The question's prompt or the plan's summary as it was then, whole. */
   prompt: string;
-  /** The coordinator's chat message it hangs under, when there is one. */
   from_message_id?: string | null;
   at: string;
 }

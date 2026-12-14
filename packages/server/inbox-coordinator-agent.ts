@@ -79,7 +79,7 @@ export interface CoordinatorAgentDeps {
   run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** `remind`, `reminders`, `forget`, `wait` (inbox-coordinator-remind.ts `createCoordinatorRemind`). Absent: they are refused. */
   remind?: (ask: CoordinatorRemindAsk, c: InboxCoordinator, signal?: AbortSignal) => Promise<{ text: string; json: unknown }>;
-  /** `pass-up`, `take-back`, `answer`, `plan` (inbox-coordinator-answer.ts `createCoordinatorAnswer`). Absent: they are refused. */
+  /** Absent: `pass-up`, `take-back`, `answer` and `plan` are refused. */
   answers?: (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
@@ -144,7 +144,6 @@ const STATUS: Record<string, number> = {
 const FIELDS = ["verb", "thread", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "item", "pick", "words", "message", "outcome", "comments"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
-/** `pass-up`, `take-back`: a message's id, or a question's (`<message id>/<key>`). */
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
 
 interface Ask {
@@ -179,7 +178,6 @@ interface Ask {
   reminder?: string;
   all?: boolean;
   timeout?: string;
-  /** `pass-up`, `take-back`, `answer`, `plan` (inbox-coordinator-answer.ts). */
   item?: string;
   pick?: string[];
   words?: string;
@@ -469,14 +467,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   };
 }
 
-/** A held thread's passed-up items, each with what became of it since (read from the thread, never stored). */
 const passedUpOf = (one: CoordinatorThreadIn): PassedUpNow[] => (one.entry.passed_up ?? []).map((p) => passedUpNow(p, one.thread));
 
-/** `list`'s part for them: how many still wait on the person, and how many were answered. */
 function passedUpCount(items: readonly PassedUpNow[]): string | null {
   if (items.length === 0) return null;
   const waiting = items.filter((p) => p.state === "waiting").length;
-  const answered = items.filter((p) => p.answered).length;
+  const answered = items.filter((p) => p.state === "answered").length;
   return `passed up: ${waiting} waiting, ${answered} answered`;
 }
 

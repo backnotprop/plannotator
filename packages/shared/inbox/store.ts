@@ -435,11 +435,10 @@ export interface InboxReplyInput {
   /** The Inbox assistant put it here (server inbox-assistant-router.ts): never from a request's body. */
   routed_by?: InboxMessage["routed_by"];
   /**
-   * The person's coordinator answered for them (server inbox-coordinator-answer.ts, kinds `answer` and `plan`): kept on
-   * the reply, so the wake and the window say whose answer it is. Never from a request's body.
+   * The coordinator's `answer` or `plan`, so the wake and the window say whose answer it is. Never from a request's body.
    */
   coordinator_note?: InboxMessage["coordinator_note"];
-  /** Who picked the answers this Send carries (the coordinator, as `coordinator_note` above). Never from a request's body. Absent: the person. */
+  /** Never from a request's body. Absent: the person. */
   picked_by?: InboxPicker;
   /**
    * The person chose another live session to take this reply, because the

@@ -1,10 +1,6 @@
 /**
- * A worker's question or plan the coordinator passed up (PassedUp.tsx), drawn in the coordinator's chat under the
- * message it came with, over a real Inbox store in a temp folder: the worker's thread is the store's own read, and the
- * window's reply goes into that store as the reply route would write it. What this catches: the question drawn as a
- * quote, not as the thread's card with its choices; a Send that carries anything but that one question (another
- * pick, the thread's other questions); a card that does not fold once answered, or folds without the answer; a plan
- * without its own card and Start; and focus lost when the card folds.
+ * A passed-up question or plan in the coordinator's chat, over a real store: the thread's own card, a Send that carries
+ * only that item, and the fold once it is answered anywhere.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -134,7 +130,6 @@ async function world(body: string, subject: string) {
 test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answers only that question, in the worker\'s thread, and the card folds to its answer', async () => {
   const w = await world(QUESTION, 'Ledger rounding bug');
   const [first, second] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
-  // The person's own draft pick on the other question stays a draft: this Send never carries it.
   w.store.savePicks(w.asked.id, [{ key: second!.key, revision: second!.revision, answer: { v: 1, key: second!.key, kind: 'single', prompt: second!.prompt, selected: ['Yes'] } }]);
   w.reseed();
   const id = `${w.asked.id}/${first!.key}`;
@@ -143,7 +138,6 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
   const item = w.pane.querySelector<HTMLElement>(`[data-co-under="msg_say"] [data-co-passed-up="${id}"]`)!;
   expect(item).not.toBeNull();
   expect(item.querySelector('.ib-co-pu-who')?.textContent).toBe('Codex asks in Ledger rounding bug');
-  // The thread's question card: its prompt, context and both choices, the recommendation marked; only this question.
   const card = item.querySelector<HTMLElement>(`[data-co-passed-up-question="${id}"]`)!;
   expect(card.textContent).toContain('Which refunds should the fix correct?');
   expect(card.textContent).toContain('340 refunds since January are one cent off.');
@@ -160,7 +154,7 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
   await act(async () => send()!.click());
   for (let i = 0; i < 20 && !w.pane.querySelector('[data-co-passed-up-fold]'); i++) await act(() => new Promise((r) => setTimeout(r, 10)));
 
-  // One reply, to the worker's message, carrying this question alone with its answer: no words, no skip, no other pick.
+  // The other question's draft must not go with it.
   expect(w.replies).toHaveLength(1);
   expect(w.replies[0]!.messageId).toBe(w.asked.id);
   expect(w.replies[0]!.body).toMatchObject({ words: '', questions: [{ key: first!.key, revision: first!.revision, answer: { selected: ['Everything since January'] } }] });
@@ -170,7 +164,6 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
   expect(after.map((q) => q.state)).toEqual(['sent', 'picked']);
   expect(after[0]!.picked_by).toEqual({ id: 'person', name: null });
 
-  // Folded: the mark, the prompt, the answer in bold, the time; it opens the worker's thread; focus went to it.
   const fold = w.pane.querySelector<HTMLButtonElement>(`[data-co-passed-up-fold="${id}"]`)!;
   expect(fold).not.toBeNull();
   expect(fold.querySelector('.ib-co-pu-q')?.textContent).toBe('Which refunds should the fix correct?');
@@ -186,7 +179,6 @@ test.skipIf(!hasDom)('answered elsewhere (in its thread): the card is drawn fold
   const w = await world(QUESTION, 'Ledger rounding bug');
   const [first] = w.store.windowThread(w.threadId)!.messages[0]!.questions!;
   w.store.sendReply(w.asked.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key: first!.key, revision: first!.revision, answer: { v: 1, key: first!.key, kind: 'single', prompt: first!.prompt, selected: ['Only new refunds'] } }] });
-  // The window's copy of the thread after that answer (as the stream leaves it).
   w.reseed();
   const id = `${w.asked.id}/${first!.key}`;
   await w.render(w.coordinatorWith({ id, kind: 'question', why: null, prompt: first!.prompt, from_message_id: 'msg_say', at: iso(MIN) }));

@@ -33,17 +33,11 @@ export const COORDINATOR_START_REPLY_LINE = "To answer, use plannotator_inbox se
 export const coordinatorTellNotice = (host: string) =>
   `This message is from the person's coordinator (${host}), not the person. It is not their answer or approval. Questions for the person still go to them in this thread.`;
 
-/**
- * DRAFT, for the owner's approval: the wake's first line when the coordinator answered the agent's question for the
- * person (`answer`), above the reply's usual answers. One line, under the wake's 300 characters.
- */
+/** The wake's first line: one line, under its 300 characters. */
 export const coordinatorAnswerNotice = (host: string) =>
   `The person's coordinator (${host}) answered this for them; the person did not write it. Go on with it as their answer.`;
 
-/**
- * DRAFT, for the owner's approval: the wake's first line when the coordinator started or sent back the agent's plan for
- * the person (`plan`), above the reply's usual plan line. One line, under the wake's 300 characters.
- */
+/** The wake's first line: one line, under its 300 characters. */
 export const coordinatorPlanNotice = (host: string) =>
   `The person's coordinator (${host}) answered your plan for them; the person did not press it. Go on as the line below says.`;
 
@@ -60,10 +54,7 @@ export const assistantRelayNotice = (name: string) => ASSISTANT_RELAY_NOTICE_TEM
 /** DRAFT: how read_thread names the assistant's passed-on words (server inbox-mcp-read.ts `agentAuthor`), never "the person". */
 export const assistantRelayAuthor = (name: string | null | undefined) => `${name?.trim() || "An assistant"}, the person's assistant (passed on)`;
 
-/**
- * DRAFT: how read_thread names the coordinator's answer or plan reply (server inbox-mcp-read.ts `agentAuthor`), stored in
- * the person's place but never read as the person's. `host`: the coordinator's agent as the person sees it, or null.
- */
+/** DRAFT: stored in the person's place, but never read as the person's. */
 export const coordinatorReplyAuthor = (host: string | null) => (host ? `the person's coordinator (${host})` : "the person's coordinator");
 
 /**
@@ -96,8 +87,6 @@ export function coordinatorWakeOf(message: { id?: string; coordinator_note?: { k
     return { moved: true, notice: coordinatorTellNotice(host), body: `${lead}\n\n${body}`, lead };
   }
   if (kind === "tell") return { moved: true, notice: coordinatorTellNotice(host), body };
-  // The coordinator answered the agent's question or plan for the person (server inbox-coordinator-answer.ts): the
-  // reply's own words (its answers, or its plan line) under one notice line saying so.
   if (kind === "answer") return { moved: true, notice: coordinatorAnswerNotice(host), body };
   if (kind === "plan") return { moved: true, notice: coordinatorPlanNotice(host), body };
   // The person gave a coordinator's chat to this agent (server inbox-coordinator-switch.ts). One just started for it also

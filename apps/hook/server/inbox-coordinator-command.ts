@@ -59,23 +59,19 @@ export interface CoordinatorCall {
   reminder?: string;
   all?: boolean;
   timeout?: string;
-  /** `pass-up`, `take-back`: a message's id, or a question's. */
   item?: string;
-  /** `answer`: the choices' labels, one per `--pick`. */
   pick?: string[];
   words?: string;
-  /** `plan`: the plan's message, and Start or Send back. */
   message?: string;
   outcome?: "start" | "send_back";
   comments?: string;
 }
 
-/** Stdin fields: what `-` stands for (summary's `text`, start's `body`, tell's and restart's `text`, answer's `words`, plan's `comments`). */
 type StdinField = false | "text" | "body" | "words" | "comments";
-/** `stdin`: the field `-` stands for, read from stdin. */
+/** `stdin`: the field `-` stands for. */
 export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; session: string | null; json: boolean; stdin: StdinField } | { ok: false; error: string };
 
-/** DRAFT, for the owner's approval: the usage lines of the verbs on a worker's questions and plans. */
+/** DRAFT words: the owner approves them. */
 export const COORDINATOR_ANSWER_USAGE = {
   passUp: "coordinator pass-up takes a message's id, or a question's (<message>/<key>); then --why <sentence> if you like.",
   takeBack: "coordinator take-back takes a message's id, or a question's (<message>/<key>).",
@@ -121,7 +117,6 @@ const TAKES: Record<Verb, string[]> = {
 export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordinatorCommand {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
-  // `--pick` may come once per choice (a question that takes several).
   const picks: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;

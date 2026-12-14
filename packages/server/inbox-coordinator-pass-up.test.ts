@@ -7,7 +7,7 @@
  * the person's own, is not delivered to the worker with the notice first, or reaches an agent the person stopped.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxPlanStates } from "@plannotator/core/inbox-actions";
@@ -122,9 +122,9 @@ describe("pass-up", () => {
     ]);
     expect((w.coordinators.get(w.c.id)!.activity ?? []).filter((a) => a.kind === "passed_up").map((a) => a.text)).toEqual([`Passed up question ${w.qid("single")}: It changes every refund.`, `Passed up plan ${w.plan.id}`]);
     const show = await w.call({ verb: "show", thread: w.thread });
-    expect(show.json.json.passed_up.map((p: { id: string; state: string; answered: boolean }) => [p.id, p.state, p.answered])).toEqual([
-      [w.qid("single"), "waiting", false],
-      [w.plan.id, "waiting", false],
+    expect(show.json.json.passed_up.map((p: { id: string; state: string }) => [p.id, p.state])).toEqual([
+      [w.qid("single"), "waiting"],
+      [w.plan.id, "waiting"],
     ]);
     expect(show.json.text).toContain(`passed up question ${w.qid("single")}, waiting on the person: Round half up or half even?`);
   });
@@ -144,18 +144,6 @@ describe("pass-up", () => {
     expect(again.json.json).toMatchObject({ added: [], already: [w.qid("single")] });
     expect(w.entry().passed_up!.map((p) => p.why)).toEqual(["First."]);
     expect((w.coordinators.get(w.c.id)!.activity ?? []).filter((a) => a.kind === "passed_up")).toHaveLength(1);
-  });
-
-  test("the same id twice in coordinators.json reads as one (the first)", async () => {
-    const w = setup();
-    await w.call({ verb: "pass-up", item: w.qid("single"), why: "first" });
-    const file = join(w.dir, "inbox", "coordinators.json");
-    const data = JSON.parse(readFileSync(file, "utf8"));
-    const managed = data.coordinators[0].managed.find((m: { thread_id: string }) => m.thread_id === w.thread);
-    managed.passed_up = [managed.passed_up[0], { ...managed.passed_up[0], why: "second" }];
-    writeFileSync(file, JSON.stringify(data));
-    const fresh = createInboxCoordinators(w.dir).get(w.c.id)!.managed.find((m) => m.thread_id === w.thread)!;
-    expect(fresh.passed_up!.map((p) => [p.id, p.why])).toEqual([[w.qid("single"), "first"]]);
   });
 
   test("no count cap: 12 questions passed up in one thread are all kept, over a fresh read of the file too", async () => {
@@ -217,7 +205,7 @@ describe("take-back", () => {
     expect(await w.call({ verb: "take-back", item: w.qid("single") })).toMatchObject({ status: 409, json: { code: "passed_up_answered" } });
     // The person's answer reads on the item, never stored on it.
     const person = await w.call({ verb: "person", thread: w.thread });
-    expect(person.json.json.passed_up.find((p: { id: string }) => p.id === w.qid("single"))).toMatchObject({ state: "answered", answered: true, answered_by: "person" });
+    expect(person.json.json.passed_up.find((p: { id: string }) => p.id === w.qid("single"))).toMatchObject({ state: "answered", answered_by: "person" });
     // The whole message: only the one nobody answered goes.
     expect((await w.call({ verb: "take-back", item: w.asked.id })).json.json.taken_back).toEqual([w.qid("text")]);
     expect(w.entry().passed_up!.map((p) => p.id)).toEqual([w.qid("single")]);

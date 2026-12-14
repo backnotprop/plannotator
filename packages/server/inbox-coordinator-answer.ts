@@ -1,26 +1,8 @@
 /**
- * The coordinator's verbs on a worker's questions and plans (`plannotator inbox coordinator pass-up | take-back |
- * answer | plan`), behind the experimental switch `coordinator` (docs/agent-guides/inbox-coordinator.md). Called by
- * the commands' route (inbox-coordinator-agent.ts) after its guards: the switch is on, this computer's own request,
- * and the caller is the session that owns a live coordinator's chat now. Bun only (the Inbox).
- *
- * The person's words (2026-12-14): "control those plans programmatically as well. But like present them to me", and
- * "when an agent has a question... you can just answer it directly ... Coordinator should always be proactive." No
- * limits: no count cap on passed-up items, no rate cap on these verbs.
- *
- * - `pass-up` keeps an open question (`<message>/<key>`), or a message's open plan (else its open questions), on the
- *   held thread's entry as `passed_up`, so the person is shown it in the coordinator's chat as it is. The same item
- *   again answers the one already there. Whether the person answered it since is read from the thread
- *   (coordinator-pass-up.ts), never stored.
- * - `take-back` takes passed-up items back while nobody answered them.
- * - `answer` and `plan` write the person's own reply (`InboxStore.sendReply`): the answers (or the plan's Start or
- *   Send back) are planned, closed and delivered exactly as the person's are. The reply is marked `coordinator_note`
- *   (`answer` / `plan`), and the answers `picked_by` the coordinator, so the wake leads with a notice that the
- *   coordinator answered (coordinator-words.ts) and nothing reads it as the person's own press. Refused when the person
- *   stopped any launch in the thread (a reply starts each again). Its answer says where the reply went in the words the
- *   person's own reply reads (queued, or saved for a session that ended), never "queued" alone.
- *
- * Every sentence an agent reads here is in `COORDINATOR_ANSWER_WORDS` (DRAFT, for the owner's approval).
+ * `pass-up`, `take-back`, `answer` and `plan` (docs/agent-guides/inbox-coordinator.md), after inbox-coordinator-agent.ts's
+ * guards. No count or rate cap (the person, 2026-12-14). `answer` and `plan` go through the person's own Send
+ * (`sendReply`), so they close, plan and deliver exactly as the person's; `coordinator_note` and `picked_by` keep them
+ * from reading as the person's look, act or decision.
  */
 import { capQuestionPrompt, type QuestionAnswer } from "@plannotator/core/question-block";
 import { INBOX_PLAN_REFUSALS, inboxPlanStates, parseInboxPlanBlock } from "@plannotator/core/inbox-actions";
@@ -41,14 +23,10 @@ export const COORDINATOR_ANSWER_VERBS = ["pass-up", "take-back", "answer", "plan
 export type CoordinatorAnswerVerb = (typeof COORDINATOR_ANSWER_VERBS)[number];
 export const isCoordinatorAnswerVerb = (verb: string): verb is CoordinatorAnswerVerb => (COORDINATOR_ANSWER_VERBS as readonly string[]).includes(verb);
 
-/** Characters in an answer's own words (`--words`) and a Send back's comments, as a tell's. */
+/** As a tell's. */
 const WORDS_MAX = 8000;
 
-/**
- * DRAFT, for the owner's approval: every sentence an agent reads from these verbs (refusals and `text` answers). The
- * existing refusals they share (`thread_not_managed`, `question_not_found`, `question_not_open`, `stopped_by_person`,
- * the plan's settled and superseded words) keep their own words.
- */
+/** DRAFT words: the owner approves them. Refusals shared with other verbs keep their own words. */
 export const COORDINATOR_ANSWER_WORDS = {
   notManaged: (thread: string) => `${thread} is not on your list of threads. Your threads: plannotator inbox coordinator list.`,
   noQuestion: (id: string) => `No question ${id} in a thread you coordinate.`,
@@ -76,16 +54,11 @@ export const COORDINATOR_ANSWER_WORDS = {
 
 export interface CoordinatorAnswerAsk {
   verb: CoordinatorAnswerVerb;
-  /** `pass-up`, `take-back`: `<message>` or `<message>/<key>`. */
   item?: string;
-  /** `answer`: `<message>/<key>`. */
   question?: string;
   why?: string;
-  /** `answer`: the choices' labels. */
   pick?: string[];
-  /** `answer`: a written answer, or an "Other" one. */
   words?: string;
-  /** `plan`: the plan's message, and what to do with it. */
   message?: string;
   outcome?: "start" | "send_back";
   comments?: string;
@@ -93,22 +66,14 @@ export interface CoordinatorAnswerAsk {
 
 export interface CoordinatorAnswerDeps {
   coordinators: InboxCoordinatorStore;
-  /** A thread on this computer with its messages' questions and their state (`store.windowThread`), or null. */
   thread: (threadId: string) => InboxThread | null;
-  /** The thread a message is in on this computer, or null. */
   threadOfMessage: (messageId: string) => string | null;
   threadOwner: (threadId: string) => { host: string | null; session: string } | null;
-  /** The person's own reply path (`store.sendReply`). Absent: `answer` and `plan` are refused. */
+  /** Absent: `answer` and `plan` are refused. */
   reply?: (messageId: string, input: InboxReplyInput) => { reply: InboxMessage; replayed: boolean };
-  /**
-   * Every launch in the thread and its run line (the launch engine's `threadRuns`): a reply starts each of them again, so
-   * one the person stopped refuses. Absent: none is.
-   */
+  /** Every launch in the thread: a reply starts each of them again, not only the newest. */
   runs?: (threadId: string) => readonly { run: InboxRun | null }[];
-  /**
-   * Where the thread's latest reply is now, by the rule the person's own reply reads (the list row's `delivery`): queued
-   * for a live session, saved for one that has ended or only reads. Absent or null: saved for its next read.
-   */
+  /** The list row's `delivery`, so the answer says where the reply went as the person's own reply does. */
   delivery?: (threadId: string) => InboxRowDelivery | null;
   now: () => number;
 }
@@ -117,13 +82,12 @@ type Answer = { text: string; json: Record<string, unknown> };
 
 const bad = (field: string, words: string) => new InboxError("validation_error", `${field}: ${words}`, { field });
 const sameLabel = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-/** A question the coordinator may name: not an action item (only the person does one). */
+/** Only the person does an action item. */
 const questionsOf = (m: { questions?: InboxQuestion[] | null }) => (m.questions ?? []).filter((q) => q.kind !== "action");
 
 export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
   const W = COORDINATOR_ANSWER_WORDS;
 
-  /** The held live thread a message is in, its thread read now, and the message; else the right refusal. */
   const held = (c: InboxCoordinator, messageId: string, missing: () => InboxError): { entry: InboxCoordinatorThread; thread: InboxThread; message: InboxThread["messages"][number] } => {
     const threadId = deps.threadOfMessage(messageId);
     if (!threadId) throw missing();
@@ -135,7 +99,6 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     return { entry, thread, message };
   };
 
-  /** The newest message the coordinator's own agent wrote in its chat: what a passed-up item hangs under. */
   const newestChatMessage = (c: InboxCoordinator): string | null => {
     const session = deps.threadOwner(c.thread_id)?.session;
     if (!session) return null;
@@ -149,7 +112,7 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const parts = questionParts(item);
     const messageId = parts?.message ?? item;
     const { entry, thread, message } = held(c, messageId, () => (parts ? new InboxError("question_not_found", W.noQuestion(item)) : new InboxError("plan_not_found", W.nothingThere(item))));
-    // The whole sentence, never cut (the owner, 2026-12-14: "no limits anywhere").
+    // Never cut (the owner, 2026-12-14: "no limits anywhere").
     const why = ask.why === undefined ? null : cleanLine(ask.why, Number.POSITIVE_INFINITY);
     let items: Omit<InboxCoordinatorPassedUp, "at">[];
     if (parts) {
@@ -189,13 +152,13 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const named = (entry?.passed_up ?? []).filter((p) => (parts ? p.id === item : p.id === item || p.id.startsWith(`${item}/`)));
     if (!entry || named.length === 0) throw new InboxError("passed_up_not_found", W.notPassedUp(item));
     const thread = deps.thread(entry.thread_id);
-    const open = named.filter((p) => !passedUpNow(p, thread).answered);
+    const open = named.filter((p) => passedUpNow(p, thread).state !== "answered");
     if (open.length === 0) throw new InboxError("passed_up_answered", W.alreadyAnswered(item));
     const gone = deps.coordinators.takeBack(c.id, entry.thread_id, open.map((p) => p.id));
     return { text: W.tookBack(gone), json: { thread: entry.thread_id, taken_back: gone } };
   };
 
-  /** Each `--pick` matched to one of the question's labels: the same words first, else trimmed and in any case. */
+  /** The same words first, so two labels that differ only in case stay apart. */
   const labelsOf = (q: InboxQuestion, picks: readonly string[]): string[] => {
     const labels = q.choices.map((choice) => choice.label);
     const out: string[] = [];
@@ -207,7 +170,6 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     return out;
   };
 
-  /** A reply starts every launch in the thread again (the launch engine's rule): refused when the person stopped any of them. */
   const stoppedByPerson = (threadId: string) => {
     for (const launch of deps.runs?.(threadId) ?? []) {
       const refusal = personStoppedRefusal(launch);
@@ -215,10 +177,6 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     }
   };
 
-  /**
-   * Where the reply went, in the words the person's own reply reads in the thread (core inbox-delivery-line.ts): queued
-   * for a live session, saved for one that ended (it gets it if resumed) or that only reads the Inbox.
-   */
   const deliveryOf = (threadId: string, asked: InboxMessage) => {
     const name = asked.author.kind === "agent" ? inboxAgentName(asked.author) : "its agent";
     const now = deps.delivery?.(threadId) ?? null;
@@ -248,7 +206,6 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
       if (q.kind === "single" && selected.length > 1) throw bad("pick", W.onePick);
       chosen = { selected };
     } else chosen = { selected: [], other: words! };
-    // A reply starts a stopped agent again: never one the person stopped.
     stoppedByPerson(entry.thread_id);
     if (!deps.reply) throw new InboxError("validation_error", "verb: answer is not taken by this Inbox.", { field: "verb" });
     const value: QuestionAnswer = { v: 1, key: q.key, kind: q.kind as QuestionAnswer["kind"], prompt: capQuestionPrompt(q.prompt), ...chosen };
@@ -279,8 +236,6 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     stoppedByPerson(entry.thread_id);
     if (!deps.reply) throw new InboxError("validation_error", "verb: plan is not taken by this Inbox.", { field: "verb" });
     const t = deps.now();
-    // The person's own Start / Send back (shared/inbox/plan-reply.ts): the lead line, `plan_result`, and on Start the
-    // plan's steps as its agent's checklist, exactly as their press writes them.
     const sent = deps.reply(messageId, {
       idempotency_key: `coordinator-${c.id}-plan-${messageId}`,
       words: comments ?? "",

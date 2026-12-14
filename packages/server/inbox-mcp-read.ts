@@ -328,7 +328,6 @@ export function agentAuthor(author: InboxMessageWire["author"], caller: string |
   if (author.kind === "person" && note?.kind === "assistant") return { kind: "agent", name: assistantRelayAuthor(note.name) };
   // The note that gave a coordinator to another agent (inbox-coordinator-switch.ts): the Inbox's words, not the person's.
   if (author.kind === "person" && note?.kind === "switch") return { kind: "agent", name: "Plannotator Inbox" };
-  // The coordinator's answer or plan reply for the person (inbox-coordinator-answer.ts): the coordinator's, not the person's.
   if (author.kind === "person" && (note?.kind === "answer" || note?.kind === "plan")) return { kind: "agent", name: coordinatorReplyAuthor(note.host ? (INBOX_HOST_NAMES[note.host] ?? note.host) : null) };
   if (author.kind === "person") return { kind: "person" };
   const you = !!caller && author.session === caller;

@@ -6737,8 +6737,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     // remind, reminders, forget, wait (inbox-coordinator-remind.ts): kept in the record, fired by the watch below.
     remind: createCoordinatorRemind({ coordinators, watch: () => coordinatorWatch, now: () => Date.now() }),
-    // pass-up, take-back, answer, plan (inbox-coordinator-answer.ts): a worker's question or plan, passed up to the person
-    // or answered for them through the person's own reply path (the store's Send: planned, closed and delivered as theirs).
     answers: createCoordinatorAnswer({
       coordinators,
       thread: (threadId) => store.windowThread(threadId),

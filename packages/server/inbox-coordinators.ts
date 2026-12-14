@@ -75,12 +75,8 @@ export interface InboxCoordinatorStore {
   flag(id: string, threadId: string, input: { question_id: string; why: string; question?: string | null; from_message_id?: string | null }, now?: Date): InboxCoordinatorFlag | null;
   /** Takes a flag back. False: no such flag on a thread it holds. */
   unflag(id: string, threadId: string, questionId: string): boolean;
-  /**
-   * Passes questions or a plan of a held thread up to the person (`pass-up`). An item already passed up stays as it is
-   * (its first words and time), so the same item twice is one. No count cap. Null: it does not hold the thread.
-   */
+  /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
   passUp(id: string, threadId: string, items: readonly Omit<InboxCoordinatorPassedUp, "at">[], now?: Date): { added: InboxCoordinatorPassedUp[]; already: InboxCoordinatorPassedUp[] } | null;
-  /** Takes passed-up items back (`take-back`): the ids it took away. */
   takeBack(id: string, threadId: string, ids: readonly string[]): string[];
   /** Appends one activity line; the oldest fall off past the cap. */
   log(id: string, input: { kind: InboxCoordinatorActivity["kind"]; thread_id: string | null; text: string }, now?: Date): InboxCoordinatorActivity;
@@ -238,7 +234,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
   const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
-  // One per item: a file written by hand (or by two writers) that holds the same id twice keeps the first.
+  // A file written by hand, or by two writers, may hold the same id twice: the first is kept.
   const passed = Array.isArray(passed_up)
     ? passed_up.map(passedUpOf).filter((p, i, all): p is InboxCoordinatorPassedUp => p !== null && all.findIndex((q) => q?.id === p.id) === i)
     : [];

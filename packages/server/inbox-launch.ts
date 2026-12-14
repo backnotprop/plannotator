@@ -3440,11 +3440,7 @@ ${result.text}`);
       const root = threadLaunch(threadId);
       return root?.launch && !root.launch.deleted_at && hostOf(root.launch) ? { run: runOfRoot(root) } : null;
     },
-    /**
-     * Every launch in the thread and its run line: the launches a person's message starts again (the subscriber's
-     * `maybeRespawn` above), a routine's run included. What a coordinator's answer or plan reply checks for one the
-     * person stopped, since that reply starts each of them, not only the newest.
-     */
+    /** The launches a person's message starts again (`maybeRespawn` above), not only the newest. */
     threadRuns(threadId: string): { run: InboxRun | null }[] {
       const run = store.scheduledRunOf(threadId);
       return [...launchesOf(threadId), ...(run ? [run] : [])].flatMap((root) => (root.launch && !root.launch.deleted_at && hostOf(root.launch) ? [{ run: runOfRoot(root) }] : []));

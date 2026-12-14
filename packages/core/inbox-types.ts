@@ -359,16 +359,13 @@ export function isInboxAssistantRelay(message: { author: { kind: string }; coord
 }
 
 /**
- * The person's coordinator answered a question or a plan for them (`coordinator_note` kind "answer" or "plan").
- * Not an Inbox note: it is a reply for delivery, it closes the question and settles the plan. But the person did not
- * write it, so it is no look, no act and no send of theirs: the row's unseen count, the look boundary, Recent activity
- * and Last sent all read past it.
+ * A reply that closes the question or settles the plan, but the person did not write it: no look, act or send of theirs.
  */
 export function isInboxCoordinatorReply(message: { author: { kind: string }; coordinator_note?: { kind: string } | null }): boolean {
   return message.author.kind === "person" && (message.coordinator_note?.kind === "answer" || message.coordinator_note?.kind === "plan");
 }
 
-/** A question's pick is the person's coordinator's (`picked_by.id` is a coordinator's `coo_` id), not the person's. */
+/** A coordinator's id starts `coo_`. */
 export function isInboxCoordinatorPick(picker: { id: string } | null | undefined): boolean {
   return !!picker && picker.id.startsWith("coo_");
 }
@@ -788,11 +785,8 @@ export interface InboxMessage {
    * one. The chat moves by this message's `handoff`, which the store writes at once for an agent already running and,
    * for a new one, as it records the note delivered: until then the chat is still its former agent's.
    *
-   * `answer` and `plan`: the coordinator answered a worker's open question, or started or sent back its plan, for the
-   * person (server inbox-coordinator-answer.ts), through the person's own reply path (`InboxStore.sendReply`). Not an
-   * Inbox note: it answers the question or the plan as the person's reply does (`plan_result`, the question's
-   * `sent_reply_id`), so the plan reads started and its steps become the checklist. The wake leads with a notice that
-   * the coordinator answered (coordinator-words.ts); a question it answered is `picked_by` the coordinator.
+   * `answer` and `plan`: the coordinator answered for the person through their own Send. Not an Inbox note, so it closes
+   * the question and settles the plan; `isInboxCoordinatorReply` keeps it from reading as the person's.
    */
   coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan" };
   /**
