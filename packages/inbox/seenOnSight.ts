@@ -131,6 +131,17 @@ export function lookThrough(arrivals: readonly InboxMessageWire[], seen: Readonl
 }
 
 /** Scrolled to within AT_END_PX of the bottom. */
+/** A ref callback (its cleanup returned): while `el` grows, the view stays at the end if the person was there. */
+export function keepEndInView(el: HTMLElement | null, body: { readonly current: HTMLElement | null }, wasAtEnd: { readonly current: boolean }): (() => void) | undefined {
+  if (!el || typeof ResizeObserver !== 'function') return undefined;
+  const grows = new ResizeObserver(() => {
+    const view = body.current;
+    if (view && wasAtEnd.current) view.scrollTo({ top: view.scrollHeight });
+  });
+  grows.observe(el);
+  return () => grows.disconnect();
+}
+
 export function atEnd(body: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>): boolean {
   return body.scrollHeight - body.scrollTop - body.clientHeight <= AT_END_PX;
 }
