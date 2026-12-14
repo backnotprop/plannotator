@@ -13822,34 +13822,34 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }
 
 /* Rolling lines (parts/RunSteps.tsx). */
-.ib-rs { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
-.pn-inbox .ib-rs-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
-.pn-inbox .ib-rs-reel:focus-visible, .pn-inbox .ib-rs-close:focus-visible, .pn-inbox .ib-rs-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ib-rs-row { position: absolute; left: 0; right: 0; top: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
-.ib-rs-row .ib-rs-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-rs-row i, .ib-rs-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
-.ib-rs-row[data-s="-1"] { transform: translateY(-21px); opacity: 0; }
-.ib-rs-row[data-s="0"] { transform: translateY(0); opacity: .55; }
-.ib-rs-row[data-s="1"] { transform: translateY(21px); opacity: 1; color: var(--foreground); animation: ib-rs-in .34s cubic-bezier(.22, 1, .36, 1); }
-.ib-rs-row.ib-rs-dt { transform: translateY(42px); opacity: .55; animation: ib-rs-dt .5s ease-out; }
-.ib-rs-row[data-failed] .ib-rs-label { color: var(--destructive); }
-@keyframes ib-rs-in { from { transform: translateY(42px); opacity: 0; } }
-@keyframes ib-rs-dt { 0%, 60% { opacity: 0; } }
+.ib-rsl { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+.pn-inbox .ib-rsl-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
+.pn-inbox .ib-rsl-reel:focus-visible, .pn-inbox .ib-rsl-close:focus-visible, .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-rsl-row { position: absolute; left: 0; right: 0; top: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
+.ib-rsl-row .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-rsl-row i, .ib-rsl-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
+.ib-rsl-row[data-s="-1"] { transform: translateY(-21px); opacity: 0; }
+.ib-rsl-row[data-s="0"] { transform: translateY(0); opacity: .55; }
+.ib-rsl-row[data-s="1"] { transform: translateY(21px); opacity: 1; color: var(--foreground); animation: ib-rsl-in .34s cubic-bezier(.22, 1, .36, 1); }
+.ib-rsl-row.ib-rsl-dt { transform: translateY(42px); opacity: .55; animation: ib-rsl-dt .5s ease-out; }
+.ib-rsl-row[data-failed] .ib-rsl-label { color: var(--destructive); }
+@keyframes ib-rsl-in { from { transform: translateY(42px); opacity: 0; } }
+@keyframes ib-rsl-dt { 0%, 60% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .ib-rs-row { transition: opacity .2s; }
-  .ib-rs-row[data-s="1"], .ib-rs-row.ib-rs-dt { animation: ib-rs-fade .2s; }
-  @keyframes ib-rs-fade { from { opacity: 0; } }
+  .ib-rsl-row { transition: opacity .2s; }
+  .ib-rsl-row[data-s="1"], .ib-rsl-row.ib-rsl-dt { animation: ib-rsl-fade .2s; }
+  @keyframes ib-rsl-fade { from { opacity: 0; } }
 }
-.ib-rs-list { list-style: none; margin: 2px 0 0; padding: 0; max-width: 560px; max-height: 240px; overflow: auto; }
-.ib-rs-list li { display: flex; flex-wrap: wrap; gap: 0 10px; line-height: 21px; }
-.ib-rs-list li .ib-rs-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
-.ib-rs-list li[data-current] .ib-rs-label { color: var(--foreground); }
-.ib-rs-list li[data-failed] .ib-rs-label { color: var(--destructive); }
-.ib-rs-list .ib-rs-detail { order: 3; flex: 1 0 100%; padding-left: 12px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-rs-list .ib-rs-more { opacity: .7; }
-.pn-inbox .ib-rs-close, .pn-inbox .ib-rs-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
-.pn-inbox .ib-rs-close:hover, .pn-inbox .ib-rs-sum:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
-.ib-rs-done { margin-top: 8px; padding-left: 0; }
+.ib-rsl-list { list-style: none; margin: 2px 0 0; padding: 0; max-width: 560px; max-height: 240px; overflow: auto; }
+.ib-rsl-list li { display: flex; flex-wrap: wrap; gap: 0 10px; line-height: 21px; }
+.ib-rsl-list li .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.ib-rsl-list li[data-current] .ib-rsl-label { color: var(--foreground); }
+.ib-rsl-list li[data-failed] .ib-rsl-label { color: var(--destructive); }
+.ib-rsl-list .ib-rsl-detail { order: 3; flex: 1 0 100%; padding-left: 12px; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-rsl-list .ib-rsl-more { opacity: .7; }
+.pn-inbox .ib-rsl-close, .pn-inbox .ib-rsl-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
+.pn-inbox .ib-rsl-close:hover, .pn-inbox .ib-rsl-sum:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
+.ib-rsl-done { margin-top: 8px; padding-left: 0; }
 
 /* ─────────────── Desktop (Plannotator Desktop's window; shell/DesktopRail.tsx) ───────────────
    The person, 2026-12-14, "the Codex way": the window's buttons, then a strip with the sidebar toggle and Back and

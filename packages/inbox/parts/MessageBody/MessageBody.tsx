@@ -46,6 +46,8 @@ import { threadRefLinkMatch } from '../../threadRefs/text';
 import { isPlanBlock } from '../../plan/PlanCard';
 import { QuestionLooksHost, useLooksHost } from './looksHost';
 import { RevealedTextContext } from './revealedText';
+import { routeOf } from '../../app/route';
+import { writeRoute } from '../../app/writeRoute';
 
 /** One message's text, with its question cards (exported for its DOM test). */
 export function MessageBody({
@@ -110,7 +112,7 @@ export function MessageBody({
       event.preventDefault();
       event.stopPropagation();
       if (tapOpens(link)) return;
-      window.location.hash = link.getAttribute('href')!;
+      writeRoute(routeOf(link.getAttribute('href')!));
     },
     [tapOpens],
   );
