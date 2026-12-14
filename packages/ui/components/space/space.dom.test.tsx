@@ -11,7 +11,7 @@ import { afterEach, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { expectFocusOn } from '../../../../tests/helpers/focus';
-import type { SpaceLinkAdd, SpaceOverviewView } from './SpaceOverview';
+import type { SpaceFileLive, SpaceLinkAdd, SpaceOverviewView } from './SpaceOverview';
 import type { SpaceThreadPart } from './SpaceThread';
 import type { SpacePerson, SpaceStateView } from './types';
 
@@ -612,4 +612,66 @@ test.skipIf(!hasDom)('an "Updated …" note with no status sentence is a note, n
   const css = require('node:fs').readFileSync(require('node:path').join(import.meta.dir, 'space.css'), 'utf8') as string;
   expect(css).not.toMatch(/\.pn-space-status\s*>\s*p:first-child/);
   expect(css).toMatch(/\.pn-space-status-text\s*\{[^}]*font-size:\s*16px/);
+});
+
+const loadLive = async () => {
+  await act(async () => {
+    await space.spaceLiveEffects.get();
+  });
+};
+
+test.skipIf(!hasDom)('a tab goes live while an agent writes its document, and is a plain tab again after', async () => {
+  await loadLive();
+  const tabs = (pulse: number | undefined) => (
+    <space.SpaceTabs
+      idPrefix="t"
+      tabs={[{ key: 'file:plan.md', label: 'plan.md', icon: <i data-host-icon="" />, pulse }]}
+      active="file:plan.md"
+      onOpen={() => {}}
+    />
+  );
+  const host = draw(tabs(undefined));
+
+  expect(host.querySelector('[data-host-icon]')).not.toBeNull();
+  expect(host.querySelector('.pn-space-live-dots')).toBeNull();
+
+  act(() => root!.render(tabs(1)));
+  await act(async () => {});
+
+  expect(host.querySelector('[data-host-icon]')).toBeNull();
+  expect(host.querySelector('.pn-space-live-dots')).not.toBeNull();
+  expect(host.querySelector('.pn-space-live-layer')).not.toBeNull();
+  expect(host.querySelector('[role="tab"]')?.textContent).toBe('plan.md');
+
+  act(() => root!.render(tabs(undefined)));
+
+  expect(host.querySelector('[data-host-icon]')).not.toBeNull();
+  expect(host.querySelector('.pn-space-live-layer')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a file card shows who works in it, reads the words out, and rebuilds only on a write', async () => {
+  await loadLive();
+  const card = (live: SpaceFileLive | undefined) => (
+    <space.SpaceFileCard
+      file={{ path: 'docs/plan.md', subtitle: 'Full plan', kind: 'markdown', live }}
+      onOpen={() => {}}
+    />
+  );
+  const host = draw(card(undefined));
+
+  expect(host.querySelector('.pn-space-file-sub')?.textContent).toBe('Full plan');
+
+  act(() => root!.render(card({ text: 'Claude Code · writing', doing: 'writing', writes: 1, mark: <i data-mark="" /> })));
+  await act(async () => {});
+
+  expect(host.querySelector('.pn-space-file-sub')).toBeNull();
+  expect(host.querySelector('.pn-space-live-writing .pn-space-sr')?.textContent).toBe('Claude Code · writing');
+  expect(host.querySelector('[data-mark]')).not.toBeNull();
+  expect(host.querySelector('.pn-space-live-matrix')).not.toBeNull();
+  expect(host.querySelector('.pn-space-live-rebuild')).not.toBeNull();
+
+  act(() => root!.render(card({ text: 'Codex · reading', doing: 'reading', writes: 1 })));
+
+  expect(host.querySelector('.pn-space-live-rebuild')).toBeNull();
+  expect(host.querySelector('.pn-space-live-writing .pn-space-sr')?.textContent).toBe('Codex · reading');
 });
