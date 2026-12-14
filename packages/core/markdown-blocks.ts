@@ -18,6 +18,7 @@ import {
   type TagCloseIndex,
 } from './markdown-structure';
 import { FOOTNOTE_DEF_RE, FOOTNOTE_INDENTED_RE, footnoteKey, referencedDefinitionLabels } from './markdown-footnotes';
+import { tableContentRows } from './markdown-table';
 
 // A table block's cells, importable beside the splitter that makes the block.
 export { parseTableContent } from './markdown-table';
@@ -47,6 +48,7 @@ export interface Block {
   startLine: number; // 1-based line number in source
   blankLinesBefore?: number; // Paragraph only, with parse option keepBlankLines: the blank lines (2+) typed before it
   sourceLineCount?: number; // Number of source lines consumed when it differs from content lines
+  tableRowLineOffsets?: number[]; // Markdown table header and body rows, in render order
   /**
    * Line offset a diagram comment's `sourceLine` is measured from, when it
    * differs from `startLine`. A ```mermaid fence in a document has its opening
@@ -778,7 +780,8 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
         type: 'table',
         content: tableLines.join('\n'),
         order: currentId,
-        startLine: tableStartLine
+        startLine: tableStartLine,
+        tableRowLineOffsets: tableContentRows(tableLines).map(({ offset }) => offset),
       });
       continue;
     }
