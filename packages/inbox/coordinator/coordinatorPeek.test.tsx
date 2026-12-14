@@ -397,7 +397,7 @@ test.skipIf(!hasDom)('only a waiting worker question in the decision queue opens
   }));
   globalThis.fetch = (async () => Response.json({ cursor: 1, thread: {
     thread_id: worker.id, messages: [{ id: 'msg_ask', author: { kind: 'agent' }, questions }],
-  } })) as typeof fetch;
+  } })) as unknown as typeof fetch;
   const opened: string[] = [];
   const decide = {
     watch: () => () => {},
