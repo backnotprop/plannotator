@@ -389,5 +389,6 @@
   "compact-panel-swipe.spec.ts": 181,
   "review-semantic-pool.spec.ts": 9,
   "inbox-thread-picker.spec.ts": 4,
-  "inbox-thread-picker-machines.spec.ts": 4
+  "inbox-thread-picker-machines.spec.ts": 4,
+  "inbox-desktop-strip.spec.ts": 10
 }
