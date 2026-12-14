@@ -274,10 +274,10 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const cleared = [...(c.cleared ?? [])].reverse();
         // What the person wrote for it and chose on its page: only this chat's own agent reads them (`coordinatorOfSession`).
         const instructions = c.instructions ?? null;
-        const { starts_with, looks_after } = coordinatorSettings(c);
+        const { starts_with, looks_after, opens } = coordinatorSettings(c);
         // What `start` with no --agent would start now (`coordinatorStartsWithNow`, as inbox-coordinator-run.ts reads it).
         const starts_with_now = coordinatorStartsWithNow(starts_with, deps.threadOwner(c.thread_id)?.host ?? null, (kind) => deps.offered?.(kind) === true);
-        const settings = { starts_with, starts_with_now, looks_after };
+        const settings = { starts_with, starts_with_now, looks_after, opens };
         const json = { ...chatPersonOf(chat), instructions, settings, cleared, threads };
         const head = `In your chat: last here ${json.last_here ? `${ageWords(t - Date.parse(json.last_here))} ago` : "never"}.`;
         // A saved time the file holds but no clock can read: the words without when.
