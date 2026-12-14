@@ -1,6 +1,7 @@
 export { SpaceState } from "./SpaceState";
-export { SpacePeople, agentLine, initials } from "./SpacePeople";
+export { SpacePeople, agentLine, initials, peopleOrder } from "./SpacePeople";
 export { SpaceText } from "./SpaceText";
+export { defaultSpaceLabels, spaceLabels, type SpaceLabels, type SpaceLabelsInput } from "./labels";
 export type {
   SpaceAgent,
   SpaceDecision,

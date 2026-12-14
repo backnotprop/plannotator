@@ -1,9 +1,34 @@
 import { type ReactNode, useState } from "react";
 import { Chevron, StageIcon, StepIcon } from "./icons";
+import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
 import { SpaceText } from "./SpaceText";
-import type { SpaceDecision, SpaceSection, SpaceStateView, SpaceStep } from "./types";
+import type { SpaceDecision, SpaceSection, SpaceStage, SpaceStateView, SpaceStep } from "./types";
 
-const beforeStart = (stage: SpaceStateView["stage"]) => stage !== "started" && stage !== "done";
+type Level = 1 | 2 | 3 | 4;
+
+const Heading = ({
+  level,
+  className,
+  size,
+  auto = false,
+  children,
+}: {
+  level: number;
+  className: string;
+  size?: "decisions" | "progress";
+  auto?: boolean;
+  children: ReactNode;
+}) => {
+  const Tag = `h${String(Math.min(level, 6))}` as "h1";
+
+  return (
+    <Tag className={className} data-size={size} dir={auto ? "auto" : undefined}>
+      {children}
+    </Tag>
+  );
+};
+
+const beforeStart = (stage: SpaceStage) => stage !== "started" && stage !== "done";
 
 const Facts = ({ facts }: { facts: readonly string[] }) =>
   facts.length === 0 ? null : (
@@ -30,7 +55,15 @@ const DecisionList = ({ decisions }: { decisions: readonly SpaceDecision[] }) =>
   </div>
 );
 
-const Decisions = ({ decisions }: { decisions: readonly SpaceDecision[] }) => {
+const Decisions = ({
+  decisions,
+  labels,
+  level,
+}: {
+  decisions: readonly SpaceDecision[];
+  labels: SpaceLabels;
+  level: number;
+}) => {
   const [open, setOpen] = useState(false);
   const first = decisions[0];
 
@@ -38,9 +71,9 @@ const Decisions = ({ decisions }: { decisions: readonly SpaceDecision[] }) => {
 
   return (
     <section className="pn-space-block">
-      <h2 className="pn-space-head" data-size="decisions">
-        Key decisions
-      </h2>
+      <Heading level={level} className="pn-space-head" size="decisions">
+        {labels.keyDecisions}
+      </Heading>
       <div className="pn-space-wide">
         <DecisionList decisions={decisions} />
       </div>
@@ -53,9 +86,7 @@ const Decisions = ({ decisions }: { decisions: readonly SpaceDecision[] }) => {
             setOpen((was) => !was);
           }}
         >
-          <span>
-            {decisions.length === 1 ? first.text : `${first.text}, and ${String(decisions.length - 1)} more`}
-          </span>
+          <span>{decisions.length === 1 ? first.text : labels.andMore(first.text, decisions.length - 1)}</span>
           <Chevron open={open} />
         </button>
         {open && <DecisionList decisions={decisions} />}
@@ -72,7 +103,7 @@ const Status = ({ space }: { space: SpaceStateView }) => {
   return (
     <div className="pn-space-status">
       {status !== undefined && (
-        <p dir="auto">
+        <p dir="auto" className="pn-space-status-text">
           <span className="pn-space-word" data-tone={status.tone}>
             {/[.!?:]$/u.test(status.word) ? status.word : `${status.word}.`}
           </span>{" "}
@@ -90,19 +121,23 @@ const Status = ({ space }: { space: SpaceStateView }) => {
 
 const Sections = ({
   sections,
+  level,
   onOpenFile,
 }: {
   sections: readonly SpaceSection[];
+  level: number;
   onOpenFile: ((path: string) => void) | undefined;
 }) =>
   sections.map(({ key, label, entries }) =>
     entries.length === 0 ? null : (
       <section key={key} className="pn-space-block">
-        <h3 className="pn-space-subhead">{label}</h3>
+        <Heading level={level} className="pn-space-subhead">
+          {label}
+        </Heading>
         <div className="pn-space-entries">
           {entries.map((entry, index) => (
             <div key={`${String(index)}-${entry.text}`} className="pn-space-entry">
-              <p dir="auto">
+              <p dir="auto" className="pn-space-entry-text">
                 <SpaceText text={entry.text} />
               </p>
               {entry.detail !== undefined && (
@@ -131,12 +166,12 @@ const Sections = ({
     ),
   );
 
-const StepLine = ({ step }: { step: SpaceStep }) => {
+const StepLine = ({ step, labels }: { step: SpaceStep; labels: SpaceLabels }) => {
   if (step.status === "needs_you")
     return (
       <span className="pn-space-small">
         <span className="pn-space-flag" data-tone="risk">
-          Needs you
+          {labels.stepStatus.needs_you}
         </span>{" "}
         <SpaceText text={step.note ?? ""} />
       </span>
@@ -146,7 +181,7 @@ const StepLine = ({ step }: { step: SpaceStep }) => {
     return (
       <span dir="auto" className="pn-space-small">
         <span className="pn-space-flag" data-tone="blocked">
-          Blocked
+          {labels.stepStatus.blocked}
         </span>
         {step.note !== undefined && (
           <>
@@ -179,21 +214,24 @@ const StepLine = ({ step }: { step: SpaceStep }) => {
   );
 };
 
-const StepRow = ({ step }: { step: SpaceStep }) => (
-  <div data-step={step.id} className="pn-space-step" data-status={step.status}>
+const shownWord = (status: SpaceStep["status"]) => status === "needs_you" || status === "blocked";
+
+const StepRow = ({ step, labels }: { step: SpaceStep; labels: SpaceLabels }) => (
+  <li data-step={step.id} className="pn-space-step" data-status={step.status}>
     <span className="pn-space-step-icon">
       <StepIcon status={step.status} />
+      {!shownWord(step.status) && <span className="pn-space-sr">{labels.stepStatus[step.status]}: </span>}
     </span>
     <span className="pn-space-step-body">
       <span dir="auto" className="pn-space-step-title">
         <SpaceText text={step.title} />
       </span>
-      <StepLine step={step} />
+      <StepLine step={step} labels={labels} />
     </span>
-  </div>
+  </li>
 );
 
-const Steps = ({ space }: { space: SpaceStateView }) => {
+const Steps = ({ space, labels }: { space: SpaceStateView; labels: SpaceLabels }) => {
   const [showDropped, setShowDropped] = useState(false);
 
   if (space.steps.length === 0) return <p className="pn-space-empty">{space.noSteps}</p>;
@@ -203,9 +241,11 @@ const Steps = ({ space }: { space: SpaceStateView }) => {
 
   return (
     <div className="pn-space-steps">
-      {live.map((step) => (
-        <StepRow key={step.id} step={step} />
-      ))}
+      <ol className="pn-space-step-list">
+        {live.map((step) => (
+          <StepRow key={step.id} step={step} labels={labels} />
+        ))}
+      </ol>
       {dropped.length > 0 && (
         <button
           type="button"
@@ -215,14 +255,17 @@ const Steps = ({ space }: { space: SpaceStateView }) => {
             setShowDropped((was) => !was);
           }}
         >
-          {dropped.length} dropped
+          {labels.dropped(dropped.length)}
           <Chevron open={showDropped} />
         </button>
       )}
-      {showDropped &&
-        dropped.map((step) => (
-          <StepRow key={step.id} step={step} />
-        ))}
+      {showDropped && (
+        <ol className="pn-space-step-list">
+          {dropped.map((step) => (
+            <StepRow key={step.id} step={step} labels={labels} />
+          ))}
+        </ol>
+      )}
     </div>
   );
 };
@@ -238,6 +281,8 @@ export const SpaceState = ({
   title,
   notes,
   onOpenFile,
+  labels: given,
+  headingLevel = 1,
 }: {
   space: SpaceStateView;
   /** The host's own title (an editable one); default: the title as a heading. */
@@ -245,44 +290,53 @@ export const SpaceState = ({
   /** Drawn after the facts: the host's notes. */
   notes?: ReactNode;
   onOpenFile?: ((path: string) => void) | undefined;
+  labels?: SpaceLabelsInput | undefined;
+  /** The title's heading level; sections sit one below it. Default 1. */
+  headingLevel?: Level | undefined;
 }) => {
+  const labels = spaceLabels(given);
+  const stage = space.stage ?? "started";
   const written = space.sections.some((section) => section.entries.length > 0);
 
   return (
     <div className="pn-space">
-      {beforeStart(space.stage) && space.stageWord !== undefined && (
+      {beforeStart(stage) && space.stageWord !== undefined && (
         <div className="pn-space-stage">
-          <StageIcon stage={space.stage} />
+          <StageIcon stage={stage} />
           <span className="pn-space-stage-word">{space.stageWord}</span>
           {space.stageLine !== undefined && <span className="pn-space-stage-line">{space.stageLine}</span>}
         </div>
       )}
       <div className="pn-space-about">
         {title ?? (
-          <h1 dir="auto" className="pn-space-title">
-            {space.title === "" ? "Untitled" : space.title}
-          </h1>
+          <Heading level={headingLevel} className="pn-space-title" auto>
+            {space.title === "" ? labels.untitled : space.title}
+          </Heading>
         )}
         {space.summary !== "" && (
           <p dir="auto" className="pn-space-summary">
             <SpaceText text={space.summary} />
           </p>
         )}
-        {beforeStart(space.stage) && space.goal !== undefined && (
+        {beforeStart(stage) && space.goal !== undefined && (
           <p dir="auto" className="pn-space-goal">
-            <span>Goal:</span> {space.goal}
+            <span>{labels.goal}</span> {space.goal}
           </p>
         )}
         <Facts facts={space.facts} />
         {notes}
       </div>
-      <Decisions decisions={space.decisions} />
+      <Decisions decisions={space.decisions} labels={labels} level={headingLevel + 1} />
       <section className="pn-space-block pn-space-progress">
-        <h2 className="pn-space-head" data-size="progress">
-          Progress
-        </h2>
+        <Heading level={headingLevel + 1} className="pn-space-head" size="progress">
+          {labels.progress}
+        </Heading>
         <Status space={space} />
-        {written ? <Sections sections={space.sections} onOpenFile={onOpenFile} /> : <Steps space={space} />}
+        {written ? (
+          <Sections sections={space.sections} level={headingLevel + 2} onOpenFile={onOpenFile} />
+        ) : (
+          <Steps space={space} labels={labels} />
+        )}
       </section>
     </div>
   );

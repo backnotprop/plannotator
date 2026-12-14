@@ -16,27 +16,49 @@
   --pn-space-good: color-mix(in oklab, var(--success, #16a34a) 70%, var(--foreground, CanvasText));
   --pn-space-risk: color-mix(in oklab, var(--warning, #d97706) 60%, var(--foreground, CanvasText));
   --pn-space-blocked: color-mix(in oklab, var(--destructive, #dc2626) 70%, var(--foreground, CanvasText));
+  /* Words in those colours: the largest share at which every built-in theme reads at 4.5:1 on the card (themeContrast.test.ts). */
+  --pn-space-good-text: color-mix(in oklab, var(--success, #16a34a) 30%, var(--foreground, CanvasText));
+  --pn-space-risk-text: var(--warning, #d97706);
+  --pn-space-blocked-text: color-mix(in oklab, var(--destructive, #dc2626) 45%, var(--foreground, CanvasText));
   --pn-space-accent: var(--primary, AccentColor);
   --pn-space-accent-ink: color-mix(in oklab, var(--primary, AccentColor) 82%, var(--foreground, CanvasText));
   --pn-space-on-accent: var(--primary-foreground, AccentColorText);
   --pn-space-shadow-ring: color-mix(in oklab, var(--foreground, CanvasText) 10%, transparent);
-  --pn-space-shadow-near: color-mix(in oklab, var(--foreground, CanvasText) 8%, transparent);
-  --pn-space-shadow-far: color-mix(in oklab, var(--foreground, CanvasText) 12%, transparent);
-}
-
-:root:not(.light) .pn-space-popup {
   --pn-space-shadow-near: rgb(0 0 0 / 40%);
   --pn-space-shadow-far: rgb(0 0 0 / 50%);
 }
 
-.pn-space :where(h1, h2, h3, p, ul),
-.pn-space-popup :where(p) {
+:where(:root.light) :is(.pn-space, .pn-space-people, .pn-space-popup) {
+  --pn-space-good-text: color-mix(in oklab, var(--success, #16a34a) 25%, var(--foreground, CanvasText));
+  --pn-space-risk-text: color-mix(in oklab, var(--warning, #d97706) 25%, var(--foreground, CanvasText));
+  --pn-space-blocked-text: color-mix(in oklab, var(--destructive, #dc2626) 30%, var(--foreground, CanvasText));
+  --pn-space-shadow-near: color-mix(in oklab, var(--foreground, CanvasText) 8%, transparent);
+  --pn-space-shadow-far: color-mix(in oklab, var(--foreground, CanvasText) 12%, transparent);
+}
+
+.pn-space-title,
+.pn-space-head,
+.pn-space-subhead,
+.pn-space-summary,
+.pn-space-goal,
+.pn-space-facts,
+.pn-space-decisions > p,
+.pn-space-status-text,
+.pn-space-note,
+.pn-space-entry-text,
+.pn-space-entry > .pn-space-small,
+.pn-space-step-list,
+.pn-space-empty {
   margin: 0;
   padding: 0;
 }
 
-.pn-space :where(button),
-.pn-space-people :where(button) {
+.pn-space-step-list { display: flex; flex-direction: column; list-style: none; }
+
+.pn-space-fold,
+.pn-space-dropped,
+:where(button).pn-space-file,
+.pn-space-face-button {
   margin: 0;
   padding: 0;
   border: 0;
@@ -46,11 +68,16 @@
   text-align: left;
 }
 
-.pn-space :where(button, a):focus-visible,
-.pn-space-people :where(button):focus-visible {
+.pn-space-fold:focus-visible,
+.pn-space-dropped:focus-visible,
+:where(button).pn-space-file:focus-visible,
+.pn-space-face-button:focus-visible,
+.pn-space-link:focus-visible {
   outline: 2px solid var(--pn-space-accent);
   outline-offset: 2px;
 }
+
+.pn-space-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .pn-space {
   display: flex;
@@ -118,11 +145,11 @@
 .pn-space-status { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--pn-space-line); }
 .pn-space-status > p:first-child { font-size: 16px; line-height: 24px; }
 .pn-space-word { font-weight: 500; }
-.pn-space-word[data-tone="good"] { color: var(--pn-space-good); }
-.pn-space-word[data-tone="risk"] { color: var(--pn-space-risk); }
-.pn-space-word[data-tone="blocked"] { color: var(--pn-space-blocked); }
+.pn-space-word[data-tone="good"] { color: var(--pn-space-good-text); }
+.pn-space-word[data-tone="risk"] { color: var(--pn-space-risk-text); }
+.pn-space-word[data-tone="blocked"] { color: var(--pn-space-blocked-text); }
 .pn-space-note { font-size: 12px; line-height: 16px; color: var(--pn-space-text-3); }
-.pn-space-note[data-warn] { color: var(--pn-space-risk); }
+.pn-space-note[data-warn] { color: var(--pn-space-risk-text); }
 
 .pn-space-entries { display: flex; flex-direction: column; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--pn-space-line); }
 .pn-space-entry { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 20px; }
@@ -131,8 +158,8 @@ button.pn-space-file:hover { color: var(--pn-space-text-2); }
 
 .pn-space-small { font-size: 12px; line-height: 18px; color: var(--pn-space-text-2); }
 .pn-space-flag { font-weight: 500; }
-.pn-space-flag[data-tone="risk"] { color: var(--pn-space-risk); }
-.pn-space-flag[data-tone="blocked"] { color: var(--pn-space-blocked); }
+.pn-space-flag[data-tone="risk"] { color: var(--pn-space-risk-text); }
+.pn-space-flag[data-tone="blocked"] { color: var(--pn-space-blocked-text); }
 .pn-space-link { color: var(--pn-space-accent-ink); text-decoration: none; }
 .pn-space-link:hover { text-decoration: underline; }
 
@@ -188,3 +215,9 @@ button.pn-space-file:hover { color: var(--pn-space-text-2); }
 .pn-space-card-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .pn-space-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
 .pn-space-card-line { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--pn-space-text-2); }
+
+@media (forced-colors: active) {
+  .pn-space-bullet,
+  .pn-space-dot { forced-color-adjust: none; background: CanvasText; }
+  .pn-space-popup { border: 1px solid CanvasText; }
+}

@@ -46,7 +46,8 @@ export interface SpaceDecision {
 }
 
 export interface SpaceStateView {
-  readonly stage: SpaceStage;
+  /** Default "started": no stage line, no goal. */
+  readonly stage?: SpaceStage | undefined;
   /** Shown before the space starts: "Waiting for you", "Writing". */
   readonly stageWord?: string | undefined;
   /** Shown beside the stage word: "Version 2 · 6 steps". */
