@@ -295,6 +295,20 @@ describe("what wakes it, and how often", () => {
     for (const id of ids) expect(w.notes[0]).toContain(id);
   });
 
+  test("more news than a note shows: the questions come first, never left to \"And N more\"", () => {
+    const finished = Array.from({ length: 10 }, (_, i) => `msg_done${i}`);
+    const asking = ["msg_ask0", "msg_ask1", "msg_ask2", "msg_ask3"];
+    const w = setup([...finished, ...asking]);
+    w.watch.check();
+    for (const id of finished) shape(w, id, { agent: "idle", steps: { done: 3, total: 3 }, run: { state: "stopped", byPerson: false } });
+    for (const id of asking) shape(w, id, { agent: "idle", questions: [{ id: `${id}_q`, prompt: `Which way for ${id}?`, at: w.state.now }] });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    const lines = w.notes.at(-1)!.split("\n");
+    expect(lines.slice(0, 4).map((line) => asking.find((id) => line.startsWith("Needs the person:") && line.includes(`${id})`)))).toEqual(asking);
+    expect(lines).toContain("And 4 more: plannotator inbox coordinator list");
+  });
+
   test("nothing changed: nothing goes, ever", () => {
     const w = setup();
     for (let i = 0; i < 10; i++) {
