@@ -29,7 +29,8 @@ import { InboxApiError, InboxHeldError, inboxApi, type OutboxView } from '../api
 import { sendReadMs } from '../apiWrite';
 import { awayThreadRead, farMachine, heldSendLine, outboxNotApplied, type HeldMark } from './farThread';
 import { machineOf } from '../inboxUrl';
-import { questionUploadsSettled } from '../questionUploads';
+import { questionUploading } from '../questionUploads';
+import { UPLOADING_LINE } from '../sendFailure';
 import { replyKeysToRenew, type SendTarget, type SentContents } from '../sendTargets';
 import { agentName, formatCount } from '../format';
 import { HostMark, Icon } from '../icons';
@@ -640,9 +641,13 @@ export function DecisionMode(props: DecisionModeProps) {
   const sendGroups = async (keys: readonly string[]) => {
     // An Other answer still being dictated: every way to send (Send, a strip's Try again) waits for its words.
     if (otherVoice.busyNow()) return;
+    // A picture still uploading into one of these threads' cards: as the thread's Send, say so and send nothing yet.
+    const state = queueRef.current;
+    if (keys.some((key) => groupIds(state, key).some((id) => { const thread = state.cache.get(id)?.thread.id; return !!thread && questionUploading(thread); }))) {
+      setError(UPLOADING_LINE);
+      return;
+    }
     setError(null);
-    // A picture still uploading into a card's answer lands in it first, and its save is then one the Send waits for.
-    await questionUploadsSettled();
     const told = savesToldAway.current;
     const release = await saves.forSend();
     if (!release) {

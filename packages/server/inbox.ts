@@ -301,7 +301,8 @@ import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
-import { assertInboxUploadsPending, inboxBodyForAgent, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { inboxBodyForAgent, inboxDiskFullError, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
@@ -10403,16 +10404,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // (its uploads are gone by then); the rest checks the message first.
             // A reply to an earlier run of a routine says that run ended (inbox-scheduled.ts); a replay answers as before.
             if (!(tagKey && store.replyByKey(messageId, tagKey))) scheduled.checkReply(messageId, body.to);
-            const listed = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
-            if (!Array.isArray(listed)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
-            // The pictures pasted into the answers it sends go too, whichever window sent it (the phone app, an older one).
-            const uploads = [...new Set([...listed, ...store.replyAnswerUploads(messageId, body.questions)])];
-            const replayKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
-            const fresh = uploads.length > 0 && !store.replyByKey(messageId, replayKey);
-            if (fresh && !store.message(messageId)) throw new InboxError("message_not_found", `No message ${messageId}.`);
-            const attachments = fresh ? await inboxUploadAttachments(store.dir, uploads, new Date().toISOString()) : [];
-            // The same Send while this one copied is a replay, below; another Send of these files already has them.
-            if (fresh && !store.replyByKey(messageId, replayKey)) assertInboxUploadsPending(store.dir, uploads, attachments);
+            // With the pictures pasted into the answers it sends, whichever window sent it (answer-files.ts).
+            const { attachments, uploads } = await replyAttachments(store, messageId, body, new Date().toISOString());
             let result: ReturnType<typeof store.sendReply>;
             try {
               result = store.sendReply(messageId, {
@@ -10479,8 +10472,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (typeof body.clear_draft === "string") {
               const threadId = store.message(messageId)?.thread_id;
               const words = typeof body.words === "string" ? body.words : undefined;
-              const sentUploads = uploads.filter((id): id is string => typeof id === "string");
-              if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, sentUploads)) {
+              if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, uploads)) {
                 usage.count("inbox.drafts.sent");
                 for (const listener of draftListeners) listener(threadId);
               }
@@ -10499,9 +10491,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // Sent: the uploads are the reply's attachments now, so no reply draft names them any more (one that kept
             // a paste this Send did not carry, or another thread's): each draft that changed is told to its windows.
             else if (attachments.length > 0) {
-              const sentIds = uploads.filter((id): id is string => typeof id === "string");
-              removeInboxUploads(store.dir, sentIds);
-              for (const threadId of store.dropSentUploadsFromReplyDrafts(sentIds)) for (const listener of draftListeners) listener(threadId);
+              removeInboxUploads(store.dir, uploads);
+              for (const threadId of store.dropSentUploadsFromReplyDrafts(uploads)) for (const listener of draftListeners) listener(threadId);
             }
             // `with_thread` (the window's Send, its last reply): the thread as a read of it would answer now, so the
             // sent reply is drawn from this answer, with no read of the thread after it.

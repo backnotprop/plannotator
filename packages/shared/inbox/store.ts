@@ -159,7 +159,7 @@ import { isNewThreadFromMessageAsk } from "@plannotator/core/inbox-reply-quote";
 import { inboxReplyQuoteExcerpt, inboxReplyQuoteLead, inboxReplyQuoteTime, type InboxReplyQuote, type InboxReplyQuoteWhose } from "@plannotator/core/inbox-reply-quote";
 import { agentWhenTime } from "@plannotator/core/inbox-format";
 import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/question-block";
-import { answerFileUploads, answerFilesForAgent, sentAnswerFiles, withAnswerFiles } from "./answer-files";
+import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
@@ -6419,6 +6419,9 @@ export class InboxStore {
         ...(repicked || record.picked_by?.id !== picker.id ? { picked_by: picker, picked_at: repicked ? at : (record.picked_at ?? at) } : {}),
       } satisfies InboxQuestionRecord;
     });
+    // An answer's file the caller did not attach (`replyAttachments` attaches them): never sent as a name with no file.
+    const unattached = answered.flatMap((record) => answerFilesPending(record.answer))[0];
+    if (unattached) throw new InboxError("upload_not_found", `The picture ${unattached.file} in your answer was not attached; send again.`, { field: "questions" });
     const actionsSent = stagedActions.map(
       (record) => ({ ...record, sent_revision: record.revision, sent_reply_id: replyId }) satisfies InboxQuestionRecord,
     );
@@ -7996,15 +7999,17 @@ export class InboxStore {
    * window sent it (the phone app, an older window, a tab that never drew them). Malformed entries name none; the
    * Send's own checks refuse them.
    */
-  replyAnswerUploads(messageId: string, entries: unknown): string[] {
+  replyAnswerUploads(messageId: string, entries: unknown): { upload_id: string; file: string }[] {
     if (!Array.isArray(entries)) return [];
-    return [...new Set(entries.flatMap((entry) => {
+    const out = new Map<string, string>();
+    for (const entry of entries) {
       const { key, message_id, answer } = (entry && typeof entry === "object" ? entry : {}) as Partial<InboxAnswerEntry>;
       const record = this.questionRecords(typeof message_id === "string" ? message_id : messageId).find((r) => r.key === key);
-      if (!record) return [];
+      if (!record) continue;
       const given = answer && typeof answer === "object" ? parseQuestionAnswer(answer) : null;
-      return answerFileUploads(given ? withAnswerFiles(given, record.answer, (images) => images) : record.answer);
-    }))];
+      for (const file of answerFilesPending(given ? withAnswerFiles(given, record.answer, (images) => images) : record.answer)) out.set(file.upload_id, file.file);
+    }
+    return [...out].map(([upload_id, file]) => ({ upload_id, file }));
   }
 
   /**

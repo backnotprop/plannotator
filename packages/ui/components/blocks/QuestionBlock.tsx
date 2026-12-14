@@ -1152,7 +1152,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       // Files pasted or dropped into the card's fields go with this answer, not to any box around the card.
       onPaste={takesFiles ? (event) => { if (isTypingField(event.target) && filesTake.current?.paste(event)) event.stopPropagation(); } : undefined}
       // A drop on one of those fields too; anywhere else on the card stays the host's (the Inbox: its pane-wide drop to the reply).
-      onDragOver={takesFiles ? (event) => { if (isTypingField(event.target) && event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); } } : undefined}
+      onDragOver={takesFiles ? (event) => { if (filesTake.current && isTypingField(event.target) && event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.stopPropagation(); } } : undefined}
       onDrop={takesFiles ? (event) => { if (!isTypingField(event.target) || event.dataTransfer.files.length === 0 || !filesTake.current) return; event.preventDefault(); event.stopPropagation(); filesTake.current.drop(event.dataTransfer.files); } : undefined}
       aria-labelledby={promptId}
       aria-describedby={describedBy}

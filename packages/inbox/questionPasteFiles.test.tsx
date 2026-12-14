@@ -17,6 +17,7 @@ import { QuestionFilesContext } from '@plannotator/ui/components/blocks/question
 import { CommentFilesContext, type CommentFilesHost } from './commentFiles';
 import { QuestionAnswerFiles } from './questionFiles';
 import { QuestionMessageContext, questionUploading } from './questionUploads';
+import { inboxApi } from './api';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -28,8 +29,8 @@ let gate: Promise<void> | null = null;
 const host_: CommentFilesHost = {
   machine: null,
   uploader: {
-    upload: async (file) => {
-      if (gate) await gate;
+    upload: async (file, { signal }) => {
+      if (gate) await Promise.race([gate, new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError'))))]);
       const upload: InboxUpload = { upload_id: `upl_01JD2Q9V8Y6K3M4N5P7R8S9T0${uploaded.length}`, name: file.name, size: file.size, kind: 'image', sha256: 'a'.repeat(64), created_at: '2026-12-14T10:00:00.000Z' };
       uploaded.push(upload);
       return upload;
@@ -56,13 +57,34 @@ let root: Root | null = null;
 let host: HTMLDivElement | null = null;
 
 const THREAD = 'thr_01JD2Q9V8Y6K3M4N5P7R8S9T0A';
+const MESSAGE = 'msg_01JD2Q9V8Y6K3M4N5P7R8S9T0B';
+const PLACE = { id: MESSAGE, thread_id: THREAD };
 
-function tree(seam: boolean, shown: boolean, initial?: QuestionAnswer) {
+/** The Inbox's copy of the answer, read and saved through the window's API as a pick save is (no card shown). */
+function serverAnswers() {
+  const { question } = indexQuestionBlocks(parseMarkdownToBlocks(DOC))[0]!;
+  let stored: QuestionAnswer | null = null;
+  let revision = 0;
+  const wire = () => ({ message_id: MESSAGE, key: question.key, kind: question.kind, prompt: question.prompt, revision, answer: stored });
+  const real = { thread: inboxApi.thread, pick: inboxApi.pick };
+  Object.assign(inboxApi, {
+    thread: async () => ({ thread: { messages: [{ id: MESSAGE, questions: [wire()] }] } }),
+    pick: async (_message: string, _key: string, at: number, answer: QuestionAnswer | null) => {
+      if (at !== revision) throw new Error('stale');
+      stored = answer;
+      revision += 1;
+      return { questions: [wire()] };
+    },
+  });
+  return { answer: () => stored, restore: () => Object.assign(inboxApi, real) };
+}
+
+function tree(seam: boolean, shown: boolean, initial?: QuestionAnswer, inMessage = true) {
   const card = shown ? <Card initial={initial} /> : null;
   return seam ? (
     <CommentFilesContext.Provider value={host_}>
       <QuestionFilesContext.Provider value={QuestionAnswerFiles}>
-        <QuestionMessageContext.Provider value={{ id: 'msg_01JD2Q9V8Y6K3M4N5P7R8S9T0B', thread_id: THREAD }}>{card}</QuestionMessageContext.Provider>
+        <QuestionMessageContext.Provider value={inMessage ? PLACE : null}>{card}</QuestionMessageContext.Provider>
       </QuestionFilesContext.Provider>
     </CommentFilesContext.Provider>
   ) : card;
@@ -192,15 +214,44 @@ describe.skipIf(!hasDom)('a picture pasted into a question card', () => {
     expect(tiles()[0]).toBe(tile!);
   });
 
-  test('a card that closes mid-upload (the next card, another thread): the picture still lands in its answer', async () => {
-    await mount();
-    const open = holdUploads();
-    await paste(other(), { files: [png()] });
-    await act(async () => root!.render(tree(true, false)));
-    expect(questionUploading(THREAD)).toBe(true);
-    await open();
-    expect(questionUploading(THREAD)).toBe(false);
-    expect(answer?.images).toEqual([{ path: `${uploaded[0]!.upload_id}/hero.png`, name: 'hero' }]);
+  test('a card that closes mid-upload: the picture still lands in the answer the Inbox holds, and the card shows it when it opens again', async () => {
+    const saved = serverAnswers();
+    try {
+      await mount();
+      const open = holdUploads();
+      await paste(other(), { files: [png()] });
+      await act(async () => root!.render(tree(true, false)));
+      expect(questionUploading(THREAD)).toBe(true);
+      await open();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(questionUploading(THREAD)).toBe(false);
+      expect(saved.answer()?.images).toEqual([{ path: `${uploaded[0]!.upload_id}/hero.png`, name: 'hero' }]);
+      await act(async () => root!.render(tree(true, true, saved.answer()!)));
+      expect(tiles()).toHaveLength(1);
+    } finally {
+      saved.restore();
+    }
+  });
+
+  test('opened again while it still uploads, the card shows that upload with ×, and × stops it', async () => {
+    const saved = serverAnswers();
+    try {
+      await mount();
+      const open = holdUploads();
+      await paste(other(), { files: [png()] });
+      await act(async () => root!.render(tree(true, false)));
+      await act(async () => root!.render(tree(true, true)));
+      expect(tiles()).toHaveLength(1);
+      expect(tiles()[0]!.getAttribute('data-compose-file')).toBe('uploading');
+      await act(async () => host!.querySelector<HTMLButtonElement>('[data-question-files] .ib-cp-fx')!.click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(questionUploading(THREAD)).toBe(false);
+      expect(tiles()).toHaveLength(0);
+      await open();
+      expect(saved.answer()).toBeNull();
+    } finally {
+      saved.restore();
+    }
   });
 
   test('text alone pastes as today: nothing uploaded, the paste goes on as it always did', async () => {
@@ -209,6 +260,14 @@ describe.skipIf(!hasDom)('a picture pasted into a question card', () => {
     expect(prevented).toBe(false);
     expect(uploaded).toHaveLength(0);
     expect(replyPastes).toBe(1);
+  });
+
+  test('a card outside a message (a question in a file): no Send waits for its files, so it takes none', async () => {
+    await mount();
+    await act(async () => root!.render(tree(true, true, undefined, false)));
+    await paste(other(), { files: [png()] });
+    expect(replyPastes).toBe(1);
+    expect(uploaded).toHaveLength(0);
   });
 
   test('a host without the seam: the card leaves every paste alone', async () => {

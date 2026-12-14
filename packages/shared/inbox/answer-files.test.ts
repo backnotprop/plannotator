@@ -70,7 +70,7 @@ describe("files in a question's answer", () => {
   test("a Send's answer uploads are what the listed answers hold, so a Send that lists no uploads still carries them", async () => {
     const { store, message, upload, question, answer } = await world();
     store.savePicks(message.id, [{ key: question.key, revision: question.revision, answer: answer([{ path: `${upload.upload_id}/hero.png`, name: "hero" }]) }]);
-    expect(store.replyAnswerUploads(message.id, [{ key: question.key, revision: question.revision + 1 }])).toEqual([upload.upload_id]);
+    expect(store.replyAnswerUploads(message.id, [{ key: question.key, revision: question.revision + 1 }])).toEqual([{ upload_id: upload.upload_id, file: "hero.png" }]);
     expect(store.replyAnswerUploads(message.id, [])).toEqual([]);
   });
 

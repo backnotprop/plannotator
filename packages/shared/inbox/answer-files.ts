@@ -27,10 +27,16 @@ export function withAnswerFiles(
   return kept.length > 0 ? { ...rest, images: kept } : rest;
 }
 
+/** The answer's files still pending uploads, each with its file name. */
+export function answerFilesPending(answer: QuestionAnswer | null): { upload_id: string; file: string }[] {
+  return (answer?.images ?? []).flatMap((file) => inboxCommentPicture(file.path) ?? []);
+}
+
 /** The uploads the answer's files still name (the sweep keeps them while the pick waits). */
 export function answerFileUploads(answer: QuestionAnswer | null): string[] {
-  return (answer?.images ?? []).flatMap((file) => inboxCommentPicture(file.path)?.upload_id ?? []);
+  return answerFilesPending(answer).map((file) => file.upload_id);
 }
+
 
 /** At a Send: each pending file names the reply's attachment made from its upload, so the sent answer still shows it. */
 export function sentAnswerFiles(answer: QuestionAnswer | null, attachments: readonly InboxAttachment[], dir: string): QuestionAnswer | null {

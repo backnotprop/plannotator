@@ -7,52 +7,57 @@
  * The pick keeps it across reloads; the server's Send makes it one of the reply's attachments. A Send waits for an
  * upload still running, and a card that closes mid-upload hands it on (questionUploads.ts).
  */
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { QuestionAnswerFile } from '@plannotator/core/question-block';
 import type { QuestionFilesProps, QuestionFilesTake } from '@plannotator/ui/components/blocks/questionAnswerFiles';
-import { CommentFilesContext } from './commentFiles';
+import { CommentFilesContext, type CommentFilesHost } from './commentFiles';
 import { ComposeFileTiles, attachedAnnouncement, useComposeFiles, type ComposeFile } from './compose/ComposeFiles';
 import { announce } from './panes/paneDrag';
 import { answerPictureUrl, commentImageOf } from './commentPictureFiles';
-import { holdQuestionSend, landQuestionUploads, QuestionMessageContext, showQuestionCard } from './questionUploads';
+import { landed, letGo, QuestionMessageContext, showQuestionCard, stopHandedOn, trackedUploader, useHandedOn, type HandedOn, type QuestionPlace } from './questionUploads';
 
 export function QuestionAnswerFiles(props: QuestionFilesProps) {
   const [on, setOn] = useState(false);
   const card = useContext(QuestionMessageContext);
-  const question = card ? `${card.id}/${props.questionKey}` : null;
+  const host = useContext(CommentFilesContext);
+  const place = useMemo<QuestionPlace | null>(() => (card ? { message: card.id, key: props.questionKey, thread: card.thread_id } : null), [card, props.questionKey]);
   const addRef = useRef(props.add);
   addRef.current = props.add;
-  // This card takes the files of its question that land after an earlier card of it closed.
-  useEffect(() => (question ? showQuestionCard(question, (file) => addRef.current?.(file)) : undefined), [question]);
-  if (on) return <Uploading {...props} thread={card?.thread_id ?? null} question={question} addRef={addRef} />;
+  // This card takes the files of its question that land after an earlier card of it closed, and shows those still on their way.
+  useEffect(() => (place ? showQuestionCard(place, (file) => addRef.current?.(file)) : undefined), [place]);
+  const handed = useHandedOn(place).map(handedTile);
+  // Only a message's card takes files: one in a file or elsewhere has no Send that waits for them.
+  if (!place || !host || !props.add) {
+    props.take.current = null;
+    return <Tiles files={props.files} uploads={handed} remove={props.remove} drop={stopHandedOn} />;
+  }
+  if (on) return <Uploading {...props} place={place} host={host} handed={handed} />;
   // At rest no uploader: the first paste or drop starts it, and it takes that paste or drop.
   const start = <T,>(then: (take: QuestionFilesTake) => T, none: T): T => {
     const rest = props.take.current;
     flushSync(() => setOn(true));
     return props.take.current && props.take.current !== rest ? then(props.take.current) : none;
   };
-  props.take.current = props.add ? { paste: (event) => start((take) => take.paste(event), false), drop: (list) => start((take) => take.drop(list), undefined) } : null;
-  return <Tiles files={props.files} uploads={[]} remove={props.remove} />;
+  props.take.current = { paste: (event) => start((take) => take.paste(event), false), drop: (list) => start((take) => take.drop(list), undefined) };
+  return <Tiles files={props.files} uploads={handed} remove={props.remove} drop={stopHandedOn} />;
 }
 
-function Uploading({ files, add, remove, take, thread, question, addRef }: QuestionFilesProps & { thread: string | null; question: string | null; addRef: { current: QuestionFilesProps['add'] } }) {
-  const host = useContext(CommentFilesContext);
+const handedTile = (file: HandedOn): ComposeFile => ({ key: file.id, name: file.name, size: file.size, state: 'uploading', progress: file.progress, upload: null, error: null, preview: file.preview });
+
+function Uploading({ files, add, remove, take, place, host, handed }: QuestionFilesProps & { place: QuestionPlace; host: CommentFilesHost; handed: ComposeFile[] }) {
+  const [owner] = useState(() => Symbol('question card'));
+  const uploader = useMemo(() => trackedUploader(host.uploader, place, owner), [host.uploader, place, owner]);
   const uploads = useComposeFiles([], {
-    machine: host?.machine ?? null,
-    ...(host ? { uploader: host.uploader } : {}),
+    machine: host.machine,
+    uploader,
     onPasted: (names) => announce(attachedAnnouncement(names)),
-    // The card closed mid-upload (the next card, another thread): the upload goes on and lands in this answer.
-    ...(thread && question ? { onUnmountUploads: (list: Parameters<typeof landQuestionUploads>[2]) => landQuestionUploads(question, thread, list, (file) => addRef.current?.(file)) } : {}),
+    // The card closed mid-upload (the next card, another thread): its uploads go on and land in this answer.
+    onUnmountUploads: () => letGo(owner),
   });
-  take.current = add && host ? { paste: uploads.paste, drop: (list) => void uploads.add(list) } : null;
-  // The thread's Send waits while one uploads.
-  useEffect(() => {
-    if (!uploads.uploading || !thread) return;
-    let done = () => {};
-    holdQuestionSend(thread, new Promise<void>((resolve) => (done = resolve)));
-    return () => done();
-  }, [uploads.uploading, thread]);
+  // One that finished but is not in the answer yet goes on without the card too.
+  useEffect(() => () => letGo(owner), [owner]);
+  take.current = { paste: uploads.paste, drop: (list) => void uploads.add(list) };
   // A finished upload goes into the answer; its tile is forgotten only once the answer draws it, so it never goes and comes back.
   const added = useRef(new Map<string, string>());
   useEffect(() => {
@@ -65,11 +70,12 @@ function Uploading({ files, add, remove, take, thread, question, addRef }: Quest
       else if (add && ![...added.current.values()].includes(file.key)) {
         added.current.set(image.path, file.key);
         add(image);
+        landed(file.upload.upload_id);
       }
     }
     if (forget.size > 0) uploads.forget(forget);
   }, [uploads.files, files, add, uploads.forget]);
-  return <Tiles files={files} uploads={uploads.files} remove={remove} drop={uploads.remove} keyOf={added.current} />;
+  return <Tiles files={files} uploads={[...uploads.files, ...handed]} remove={remove} drop={(key) => (key.startsWith('qup-') ? stopHandedOn(key) : uploads.remove(key))} keyOf={added.current} />;
 }
 
 /**
