@@ -201,8 +201,8 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  // Drafts has the Inbox list's head: at the card's top, 60 px, as `.ib-lhead` below.
-  expect((await boxOf(page, '.ib-dh')).top).toBe(4);
+  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 60 px, as `.ib-lhead` below.
+  expect((await boxOf(page, '.ib-dh')).top).toBe(0);
   expect((await boxOf(page, '.ib-dh')).height).toBe(60);
   await openRoute(page, world, '#whats-new=');
   expect((await boxOf(page, '.ib-wn-bar')).height).toBe(52);
@@ -377,7 +377,7 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
   for (const sidebar of ['collapsed', 'open'] as const) {
     await openRoute(page, world, `#thread=${world.thread}`, sidebar);
     await setControls(page);
-    expect(await centerY(page), sidebar).toBe('27px');
+    expect(await centerY(page), sidebar).toBe('23px');
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
     expect((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre, sidebar).toBe(line);
@@ -478,8 +478,8 @@ test('a phone-width window: the header holds the edge and the layer clears the h
 });
 
 /**
- * A float the shared parts render into body, outside the page, moved over the band: its buttons' middle at y 4, above
- * the panes' gutter, where nothing of the page lies over the band. Its entrance (a rise) settles first.
+ * A float the shared parts render into body, outside the page, moved over the band: its buttons' middle at y 4, over
+ * the top of a pane's head, blank header space that drags as the band does. Its entrance (a rise) settles first.
  */
 async function floatOverBand(float: ReturnType<Page['locator']>): Promise<void> {
   await float.waitFor();

@@ -3,7 +3,7 @@
    with one thread, so the engine's host draws nothing of its own: no border, no background, no ring, no header. The
    gutter between the cards is the engine's gap, and a divider sits in it. */
 .ib-layout.pierre-layout { flex: 1; width: auto; min-width: 0; min-height: 0; overflow: visible; isolation: auto; --layout-duration: 200ms; }
-.ib-layout > .pierre-layout-pane { transform: none; overflow: visible; border: 0; background: transparent; contain: none; }
+.ib-layout > .pierre-layout-pane { transform: none; overflow: visible; border: 0; border-radius: 0; background: transparent; contain: none; }
 .ib-layout > .pierre-layout-pane:focus-visible { outline: none; }
 .ib-layout .pierre-layout-pane-inner { transform: none; }
 .ib-layout .pierre-layout-content { display: flex; gap: var(--ib-pane-gap); overflow: visible; }

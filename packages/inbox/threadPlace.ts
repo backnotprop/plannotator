@@ -51,19 +51,20 @@ export const placeShown = (layout: PlaceLayout): boolean => layout.file !== 'cov
  * the view (`landingTop`). The top as before when every message is new (never looked at: no line above the first)
  * and in a thread of one message (its top is the latest message's top).
  */
-export function latestInViewTop(body: HTMLElement): number {
+export function latestInViewTop(body: HTMLElement, phone = false): number {
   const end = body.scrollHeight - body.clientHeight;
   const articles = body.querySelectorAll<HTMLElement>('[data-message-article]');
   const latest = articles[articles.length - 1];
   if (end <= 0 || !latest || latest === articles[0] || body.querySelector('[data-message-article][data-new]')) return 0;
-  return Math.max(0, Math.min(end, landingTop(latest)));
+  return Math.max(0, Math.min(end, landingTop(latest, phone)));
 }
 
 /**
  * Where a thread lands on a message: just past its top line. The line parts it from the message above, which is
- * scrolled away, so at the view's top it would only read as a rule under the bar (the bar has none).
+ * scrolled away, so at the view's top it would only read as a rule under the bar (the bar has none). A phone's bar
+ * keeps its line, and the thread lands 6 px above the message there.
  */
-export const landingTop = (message: HTMLElement): number => message.offsetTop + message.clientTop;
+export const landingTop = (message: HTMLElement, phone = false): number => (phone ? message.offsetTop - 6 : message.offsetTop + message.clientTop);
 
 /** What may hold a place: message parts in reading order (a message's own box is a last resort, it is long). */
 const PLACE_CANDIDATES = [

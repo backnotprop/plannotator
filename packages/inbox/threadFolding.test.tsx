@@ -509,7 +509,8 @@ test.skipIf(!hasDom)("on a phone the thread opens at its latest message too; a l
   const tall = await render(longRead(), undefined, true);
   const tallBody = tall.querySelector<HTMLElement>('.ib-pbody')!;
   const latest = article(tall, 'msg_12')!;
-  expect(tallBody.scrollTop).toBe(latest.offsetTop);
+  // As before the computer's flush bar: a phone's bar keeps its line, and the thread lands 6 px above the message.
+  expect(tallBody.scrollTop).toBe(latest.offsetTop - 6);
   expect(tallBody.scrollTop).toBeLessThan(tallBody.scrollHeight - tallBody.clientHeight);
 });
 

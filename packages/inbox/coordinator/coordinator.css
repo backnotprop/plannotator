@@ -116,13 +116,14 @@
 .ib-co-pres-lines { margin-top: 7px; }
 
 /* In the header once the presence has gone up: face, name, a rule, the state, in the title's place. */
-/* Centred in the bar, as the title is, the name in the title's type (`.ib-phead h2.ib-phsubj`); the name and the state on
-   one baseline, the face centred. A phone keeps its smaller name (below). */
-.ib-co-head { order: -1; flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; padding: 0 8px; }
-.ib-co-head > .ib-co-face { align-self: center; }
-.ib-co-head-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-20, 20px); line-height: 26px; font-weight: 650; letter-spacing: -0.01em; }
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); line-height: 20px; font-weight: 600; letter-spacing: -0.006em; }
+/* Centred in the bar, as the title is; the name and the state in equal 20 px line boxes, so their baselines sit level. */
+.ib-co-head { order: -1; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; }
+.ib-co-head-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-14-5, 14.5px); line-height: 20px; font-weight: 600; letter-spacing: -0.006em; }
+/* Off a phone the name is in the title's type (`.ib-phead h2.ib-phsubj`): the name and the state on one baseline, the face centred. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-co-head { align-items: baseline; }
+  .ib-co-head > .ib-co-face { align-self: center; }
+  .ib-co-head-name { font-size: var(--ib-fs-20, 20px); line-height: 26px; font-weight: 650; letter-spacing: -0.01em; }
 }
 .ib-co-head .ib-co-state { align-items: center; padding-left: 12px; border-left: 1px solid var(--ib-hair); height: 20px; line-height: 20px; }
 /* The title stays in the page, hidden to the eye only (the .ib-sr technique): it is the pane's h2 and the focus target
