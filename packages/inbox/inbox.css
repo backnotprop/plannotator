@@ -1156,7 +1156,8 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-listcol:not(.ib-noproj) .ib-row > .ib-subj { margin-inline: 10px; gap: 0; }
 .ib-listcol:not(.ib-noproj) .ib-row .ib-pv::before { content: ""; display: inline-block; width: 12px; }
 .ib-listcol:not(.ib-noproj) .ib-row .ib-att { margin-left: 12px; }
-.ib-listcol:not(.ib-noproj) .ib-row > :is(.ib-cw, .ib-bcol):not(:empty) + * { margin-left: 10px; }
+.ib-listcol:not(.ib-noproj) .ib-cw:not(:empty) + .ib-bcol,
+.ib-listcol:not(.ib-noproj) .ib-bcol:not(:empty) + :is(.ib-cpin, .ib-cq) { margin-left: 10px; }
 /* Only rows carrying a pin need the shared counts width. All visible counts end at the same edge. */
 .ib-listcol:not(.ib-noproj) .ib-cpin:not(:empty) + .ib-cq { margin-left: 8px; min-width: var(--ib-cq-w, 84px); }
 .ib-listcol:not(.ib-noproj) :is(.ib-cpin, .ib-cq):not(:empty) ~ .ib-t { margin-left: 10px; width: 76px; }
