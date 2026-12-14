@@ -1,12 +1,42 @@
-import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef } from "react";
-import { type SpaceLabelsInput, spaceLabels } from "./labels";
-import { useSpacePopups } from "./lazyPopups";
-import { type Group, initials, peopleOrder } from "./people";
+import { Popover } from "@base-ui/react/popover";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
+import { agentLine, type Group, initials, peopleOrder } from "./people";
 import type { SpacePerson } from "./types";
 
 export { agentLine, initials, peopleOrder } from "./people";
 
 const hoverDelay = 200;
+
+type Handle = ReturnType<typeof Popover.createHandle<readonly string[]>>;
+
+const Card = ({ group, now, labels }: { group: Group; now: number; labels: SpaceLabels }) => (
+  <>
+    <div className="pn-space-card-person">
+      <span>{group.person.name}</span>
+      {group.online && <span className="pn-space-faint">{labels.online}</span>}
+    </div>
+    {group.agents.length > 0 && <div className="pn-space-card-rule" />}
+    {group.agents.map((agent) => (
+      <div key={agent.id} className="pn-space-card-agent">
+        <span className="pn-space-card-mark" data-away={agent.presence.kind === "online" ? undefined : ""}>
+          {agent.mark}
+        </span>
+        <span className="pn-space-card-text">
+          <span className="pn-space-card-name">
+            {agent.name}
+            {agent.computer !== undefined && agent.computer !== "" && (
+              <span className="pn-space-faint"> · {agent.computer}</span>
+            )}
+          </span>
+          <span dir="auto" className="pn-space-card-line">
+            {agentLine(agent, now, labels)}
+          </span>
+        </span>
+      </div>
+    ))}
+  </>
+);
 
 const Face = ({ group }: { group: Group }) => (
   <span aria-hidden className="pn-space-face" data-me={group.person.me ? "" : undefined}>
@@ -14,6 +44,22 @@ const Face = ({ group }: { group: Group }) => (
     {group.online && <span className="pn-space-dot" />}
   </span>
 );
+
+const whenIdle = (run: () => void) => {
+  if (typeof requestIdleCallback === "function") {
+    const id = requestIdleCallback(run, { timeout: 2000 });
+
+    return () => {
+      cancelIdleCallback(id);
+    };
+  }
+
+  const id = setTimeout(run, 1);
+
+  return () => {
+    clearTimeout(id);
+  };
+};
 
 interface Intent {
   readonly id: string;
@@ -23,7 +69,9 @@ interface Intent {
 
 /**
  * The people in a space, people first: hover or press a face to see that
- * person's agents and what each is doing.
+ * person's agents and what each is doing. The popover mounts once the row has
+ * drawn and the page is idle (or at the first hover, focus or press), so a
+ * space's first draw doesn't pay for it; what happened before then carries over.
  */
 export const SpacePeople = ({
   people,
@@ -47,24 +95,38 @@ export const SpacePeople = ({
   const labels = spaceLabels(given);
   const groups = peopleOrder(people);
   const prefix = useId();
-  const { popups, ask } = useSpacePopups();
-  const handle = useMemo(() => popups?.createPeopleHandle(), [popups]);
+  const [handle, setHandle] = useState<Handle>();
+  const row = useRef<HTMLDivElement>(null);
   const intent = useRef<Intent | undefined>(undefined);
   const focused = useRef<string | undefined>(undefined);
 
-  useLayoutEffect(() => {
-    if (handle === undefined || focused.current === undefined) return;
+  const ready = () => {
+    const active = document.activeElement;
 
-    document.getElementById(focused.current)?.focus();
+    focused.current = active instanceof HTMLElement && active.id !== "" && row.current?.contains(active) === true ? active.id : undefined;
+    setHandle((was) => was ?? Popover.createHandle<readonly string[]>());
+  };
+
+  useEffect(() => (handle === undefined ? whenIdle(ready) : undefined), [handle]);
+
+  useLayoutEffect(() => {
+    const id = focused.current;
+
     focused.current = undefined;
+
+    if (handle === undefined || id === undefined) return;
+
+    const lost = document.activeElement === null || document.activeElement === document.body;
+
+    if (lost) document.getElementById(id)?.focus();
   }, [handle]);
 
   useEffect(() => {
     const wanted = intent.current;
 
-    if (handle === undefined || wanted === undefined) return undefined;
-
     intent.current = undefined;
+
+    if (handle === undefined || wanted === undefined) return undefined;
 
     if (wanted.press) {
       handle.open(wanted.id);
@@ -89,12 +151,23 @@ export const SpacePeople = ({
   const room = Math.max(1, Math.floor(max));
   const fits = groups.length <= room ? groups.length : Math.max(1, room - 1);
   const rest = groups.slice(fits);
+  const byId = new Map(groups.map((group) => [group.person.id, group]));
 
   const trigger = (id: string, label: string, shown: readonly Group[], face: ReactNode) =>
-    popups !== undefined && handle !== undefined ? (
-      <popups.PeopleTrigger key={id} id={id} label={label} groups={shown} handle={handle}>
+    handle !== undefined ? (
+      <Popover.Trigger
+        key={id}
+        id={id}
+        handle={handle}
+        payload={shown.map((group) => group.person.id)}
+        openOnHover
+        delay={hoverDelay}
+        closeDelay={120}
+        aria-label={label}
+        className="pn-space-face-button"
+      >
         {face}
-      </popups.PeopleTrigger>
+      </Popover.Trigger>
     ) : (
       <button
         key={id}
@@ -105,19 +178,13 @@ export const SpacePeople = ({
         aria-expanded={false}
         className="pn-space-face-button"
         onPointerEnter={() => {
-          intent.current ??= { id, press: false, at: performance.now() };
-          ask();
+          if (intent.current?.press !== true) intent.current = { id, press: false, at: performance.now() };
+          ready();
         }}
-        onFocus={() => {
-          focused.current = id;
-          ask();
-        }}
-        onBlur={(event) => {
-          if (focused.current === id && event.relatedTarget !== null) focused.current = undefined;
-        }}
+        onFocus={ready}
         onClick={() => {
           intent.current = { id, press: true, at: performance.now() };
-          ask();
+          ready();
         }}
       >
         {face}
@@ -126,12 +193,15 @@ export const SpacePeople = ({
 
   return (
     <div
+      ref={row}
       role="group"
       aria-label={labels.people}
       className={`pn-space-people${className === undefined ? "" : ` ${className}`}`}
       data-size={size}
     >
-      {groups.slice(0, fits).map((group) => trigger(`${prefix}-${group.person.id}`, group.person.name, [group], <Face group={group} />))}
+      {groups
+        .slice(0, fits)
+        .map((group) => trigger(`${prefix}-${group.person.id}`, group.person.name, [group], <Face group={group} />))}
       {rest.length > 0 &&
         trigger(
           `${prefix}-more`,
@@ -141,8 +211,32 @@ export const SpacePeople = ({
             +{rest.length}
           </span>,
         )}
-      {popups !== undefined && handle !== undefined && (
-        <popups.PeopleCards handle={handle} now={now} labels={labels} container={portalContainer} />
+      {handle !== undefined && (
+        <Popover.Root handle={handle}>
+          {({ payload }) => {
+            const shown = (payload ?? []).flatMap((id) => byId.get(id) ?? []);
+
+            return shown.length === 0 ? null : (
+              <Popover.Portal container={portalContainer}>
+                <Popover.Positioner
+                  side="bottom"
+                  align="start"
+                  sideOffset={6}
+                  collisionPadding={8}
+                  className="pn-space-positioner"
+                >
+                  <Popover.Popup aria-label={labels.people} className="pn-space-popup">
+                    {shown.map((group, index) => (
+                      <div key={group.person.id} className="pn-space-card" data-after={index > 0 ? "" : undefined}>
+                        <Card group={group} now={now} labels={labels} />
+                      </div>
+                    ))}
+                  </Popover.Popup>
+                </Popover.Positioner>
+              </Popover.Portal>
+            );
+          }}
+        </Popover.Root>
       )}
     </div>
   );

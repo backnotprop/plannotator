@@ -1,9 +1,9 @@
+import { Menu } from "@base-ui/react/menu";
 import { type MouseEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { HostTitle } from "../HostTitle";
 import { useSpaceLiveEffects } from "./live";
 import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
 import { SpaceFileIcon } from "./fileMarks";
-import { useSpacePopups } from "./lazyPopups";
 import type { SpaceFileKind } from "./marks";
 import { Pierre, type PierreIcon } from "./pierre";
 import {
@@ -389,51 +389,37 @@ const RowMenu = ({
   container: HTMLElement | null | undefined;
   onCopy: (() => void) | undefined;
   onRemove: (() => void) | undefined;
-}) => {
-  const { popups, ask } = useSpacePopups();
-  const pressed = useRef(false);
-  const icon = (
-    <span className="pn-space-mark" data-tone="icon">
-      <Pierre icon={EllipsisSolid16} />
-    </span>
-  );
-
-  return (
-    <span className="pn-space-link-more">
-      {popups === undefined ? (
-        <button
-          type="button"
-          aria-label={labels.linkMenu(link.key)}
-          aria-haspopup="menu"
-          aria-expanded={false}
-          className="pn-space-link-more-button"
-          onPointerEnter={ask}
-          onFocus={ask}
-          onClick={() => {
-            pressed.current = true;
-            ask();
-          }}
-        >
-          {icon}
-        </button>
-      ) : (
-        <popups.LinkMenu
-          label={labels.linkMenu(link.key)}
-          icon={icon}
-          container={container}
-          copyLabel={labels.copyLink}
-          removeLabel={labels.removeLink}
-          open={pressed.current}
-          onCopy={() => {
-            if (onCopy === undefined) copy(link.url);
-            else onCopy();
-          }}
-          onRemove={onRemove}
-        />
-      )}
-    </span>
-  );
-};
+}) => (
+  <span className="pn-space-link-more">
+    <Menu.Root modal={false}>
+      <Menu.Trigger aria-label={labels.linkMenu(link.key)} className="pn-space-link-more-button">
+        <span className="pn-space-mark" data-tone="icon">
+          <Pierre icon={EllipsisSolid16} />
+        </span>
+      </Menu.Trigger>
+      <Menu.Portal container={container}>
+        <Menu.Positioner side="bottom" align="end" sideOffset={4} className="pn-space-positioner">
+          <Menu.Popup className="pn-space-link-menu">
+            <Menu.Item
+              className="pn-space-link-menu-item"
+              onClick={() => {
+                if (onCopy === undefined) copy(link.url);
+                else onCopy();
+              }}
+            >
+              {labels.copyLink}
+            </Menu.Item>
+            {onRemove !== undefined && (
+              <Menu.Item className="pn-space-link-menu-item" onClick={onRemove}>
+                {labels.removeLink}
+              </Menu.Item>
+            )}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  </span>
+);
 
 const Links = ({
   links,
