@@ -561,13 +561,14 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 }
 /* Reserve the button’s space while the decision queue catches up with the thread. */
 .ib-co-decide:disabled { visibility: hidden; }
-.ib-co-decide:hover { background: color-mix(in srgb, var(--co-outline) 16%, transparent); }
+.ib-co-peek .ib-co-decide:hover { background: color-mix(in srgb, var(--co-outline) 16%, transparent); color: var(--foreground); }
 :is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-decide { --co-outline: #8f80ff; color: #b2a8ff; }
 :is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-open-thread { color: #b8b8b8; }
 :is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-decide { --co-outline: #5c49ee; color: #4725ce; }
 :is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-open-thread { color: #505050; }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-decide, .ib-co-open-thread { position: relative; }
+  .ib-co-question:has(+ .ib-co-actions .ib-co-decide) { align-content: center; margin-bottom: 0; padding-block: 7px; }
   .ib-co-actions { margin-top: 7px; }
   .ib-co-decide::after, .ib-co-open-thread::after { content: ''; position: absolute; inset: -7px 0; }
   .ib-co-decide::after { inset: -8px -1px; }
