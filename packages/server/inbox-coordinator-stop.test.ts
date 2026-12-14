@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessage, InboxRun } from "@plannotator/core/inbox-types";
-import { COORDINATOR_AGENT_RATES, createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { createInboxCoordinators } from "./inbox-coordinators";
@@ -80,6 +80,7 @@ function setup() {
     threadOfMessage: () => null,
     list: () => ({ rows: [], agents: [] }),
     steps: () => null,
+    projects: () => [],
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     run,
     now: () => state.now,
@@ -144,16 +145,13 @@ test("restart of a stopped agent goes on in the same thread and session, by its 
   // a start, and never to the thread's owner now.
   expect(w.told).toEqual([{ thread: "msg_ledger", input: { body: RESTART_WORDS, to: { host: "codex", session: "ses_root_msg_ledger" }, coordinator_note: { coordinator: w.id, name: "Release week", host: "claude-code", kind: "tell" } } }]);
   expect(w.asked.retry).toEqual([]);
-  // The restart's note is a tell: logged as told, and the next note to that thread waits out the minute.
+  // The restart's note is a tell: logged as told.
   expect(w.activity().filter((a) => a[0] === "told")).toEqual([["told", "msg_ledger", RESTART_WORDS]]);
   w.runs.msg_ledger = { run: runOf("stopped") };
-  expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 429, json: { code: "rate_limited" } });
-  expect(await w.call({ verb: "tell", thread: "msg_ledger", text: "Go on." })).toMatchObject({ status: 429, json: { code: "rate_limited" } });
-  expect(w.told.length).toBe(1);
-  w.state.now += 61_000;
-  // Its own words, cleaned.
-  await w.call({ verb: "restart", thread: "msg_ledger", text: "  Fix only the rounding.‮ " });
+  // Its own words, cleaned, in the same instant (once one note a minute, 429 rate_limited).
+  expect((await w.call({ verb: "restart", thread: "msg_ledger", text: "  Fix only the rounding.‮ " })).status).toBe(200);
   expect(w.told[1]!.input.body).toBe("Fix only the rounding.");
+  expect(w.activity().filter((a) => a[0] === "told")).toHaveLength(2);
   expect(w.activity().filter((a) => a[0] === "restarted")).toEqual([["restarted", "msg_ledger", "Started Ledger rounding bug again"], ["restarted", "msg_ledger", "Started Ledger rounding bug again"]]);
 });
 
@@ -218,7 +216,7 @@ test("an agent the person stopped stays stopped: no restart, no tell; after thei
   expect((await w.call({ verb: "tell", thread: "msg_ledger", text: "Go on." })).status).toBe(200);
 });
 
-test("only the chat's agent, only while on and while it lives; the cap", async () => {
+test("only the chat's agent, only while on and while it lives; no cap", async () => {
   const w = setup();
   expect((await w.call({ verb: "stop", thread: "msg_ledger" }, "ses_msg_ledger")).status).toBe(403);
   // Another coordinator's agent cannot stop this one's thread either.
@@ -227,10 +225,9 @@ test("only the chat's agent, only while on and while it lives; the cap", async (
   expect((await w.call({ verb: "stop", thread: "msg_ledger" })).status).toBe(404);
   w.state.on = true;
   expect(w.asked.stop).toEqual([]);
-  for (let i = 0; i < COORDINATOR_AGENT_RATES.stop; i++) expect((await w.call({ verb: "stop", thread: "msg_ledger" })).status).toBe(200);
-  expect(await w.call({ verb: "stop", thread: "msg_ledger" })).toMatchObject({ status: 429, json: { code: "rate_limited" } });
+  // Once 10 a minute (429 rate_limited): 15 in the same instant all go through.
+  for (let i = 0; i < 15; i++) expect((await w.call({ verb: "stop", thread: "msg_ledger" })).status).toBe(200);
   w.coordinators.end(w.id);
-  w.state.now += 61_000;
   expect(await w.call({ verb: "restart", thread: "msg_ledger" })).toMatchObject({ status: 403, json: { code: "not_a_coordinator" } });
   expect(w.told).toEqual([]);
 });
