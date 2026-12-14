@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
@@ -434,20 +434,74 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(command).not.toContain(record.password);
     expect(host.attach({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)).toBe(command);
 
-    const terminal = Bun.spawn(["/bin/sh", "-c", command], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
-    cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
-    const screen = await until("OpenCode's screen on the server", () => fake.calls().find((c) => c.event === "cli" && c.argv.includes("--server")) as { password?: string | null } | undefined);
-    expect(screen.password).toBe(record.password);
+    expect(statSync(`${list}.env`).mode & 0o777).toBe(0o600);
+
+    const screens = () => fake.calls().filter((c) => c.event === "cli" && c.argv.includes("--server")) as { password?: string | null }[];
+    const open = async () => {
+      const terminal = Bun.spawn(["/bin/sh", "-c", command], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+      cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
+      const before = screens().length;
+      await until("OpenCode's screen on the server", () => screens().length > before);
+      return terminal;
+    };
+    // Two Terminals on the session (Open in Terminal twice).
+    const first = await open();
+    const second = await open();
+    expect(screens().map((screen) => screen.password)).toEqual([record.password, record.password]);
     await Bun.sleep(400);
     expect(parseOpenCodeWatchList(readFileSync(list, "utf8"))).toEqual([made.session]);
     expect(((await host.sessions())(made.session) as { state?: string }).state).toBe("running");
 
-    // Stopped in the Inbox while the Terminal is open: the server stays for it, and stops once it is closed.
+    // Stopped in the Inbox while they are open: the server stays while either is, and stops once both closed.
     await host.stop(made.session);
+    second.kill("SIGTERM");
     await Bun.sleep(900);
     expect(fake.alive(pid)).toBe(true);
+    first.kill("SIGTERM");
+    await until("the server stopped once the Terminals closed", () => !fake.alive(pid));
+  }, 30_000);
+
+  test("the Inbox closing leaves a server a Terminal is on, and the next Inbox adopts it: its Terminals work and it stops once they closed", async () => {
+    const { host, folder, fake, home, dataDir, again } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    mkdirSync(join(dataDir, "launch", "l1"), { recursive: true });
+    const launch = { id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord;
+    const made = await host.start(launch, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const pid = fake.starts()[0]!.pid;
+    const terminal = Bun.spawn(["/bin/sh", "-c", host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
+    await until("the Terminal", () => fake.calls().some((c) => c.event === "cli" && c.argv.includes("--server")));
+    await host.stop(made.session);
+    host.close();
+    await Bun.sleep(500);
+    expect(fake.alive(pid)).toBe(true);
+
+    const next = again({ idleMs: 300 });
+    // Its password file kept: a Terminal opened from the next Inbox reaches the server too.
+    await next.resume({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord);
+    const later = Bun.spawn(["/bin/sh", "-c", next.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord)], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    cleanup.push(() => void (fake.alive(later.pid) && process.kill(later.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
+    await until("the second Terminal", () => fake.calls().filter((c) => c.event === "cli" && c.argv.includes("--server") && (c as { password?: string }).password).length === 2);
+    expect(fake.starts()).toHaveLength(1);
+    await next.stop(made.session);
     terminal.kill("SIGTERM");
-    await until("the server stopped once the Terminal closed", () => !fake.alive(pid));
+    await Bun.sleep(900);
+    expect(fake.alive(pid)).toBe(true);
+    later.kill("SIGTERM");
+    await until("stopped once both Terminals closed", () => !fake.alive(pid));
+  }, 30_000);
+
+  test("a watcher file whose pid another program now has does not keep the idle server", async () => {
+    const { host, folder, fake, home } = bareHost("opencode2", { idleMs: 300 });
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    const made = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const list = fake.starts()[0]!.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH!;
+    // A Terminal closed long ago; its pid is now this test's own process.
+    writeFileSync(`${list}.watch.${made.session}.${process.pid}`, String(process.pid));
+    await host.stop(made.session);
+    await until("the idle server stopped", () => !fake.alive(fake.starts()[0]!.pid));
   }, 30_000);
 
   test("the shared server outlives the Inbox: the next one adopts it with its sessions, and it stops a while after its last session left", async () => {
