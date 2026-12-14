@@ -7161,7 +7161,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):focus-visible) + .ib-sr + :is(.ib-oq-btn, .ib-footended, .ib-st-edge)::before,
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge):has(> .ib-btn:first-child:focus-visible)::before,
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-footended:has(> .ib-btn:last-child:focus-visible) + .ib-st-edge::before,
-.pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-btn:last-child:focus-visible, > :is(.ib-footended, .ib-st-edge):last-child > .ib-btn:last-child:focus-visible) + .ib-footstatus::before { opacity: 0; }
+.pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-btn:last-child:focus-visible, > .ib-footended:last-child > .ib-btn:last-child:focus-visible, > .ib-st-edge:last-child > .ib-btn:focus-visible, > .ib-react:nth-last-child(2) > .ib-ack:not([aria-pressed="true"]):focus-visible) + .ib-footstatus::before { opacity: 0; }
 /* A pressed 👍 is a pill for as long as it is on: the line after it steps aside too. */
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack[aria-pressed="true"]) + .ib-sr + :is(.ib-oq-btn, .ib-footended, .ib-st-edge)::before,
 .pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-react:nth-last-child(2) > .ib-ack[aria-pressed="true"]) + .ib-footstatus::before { opacity: 0; }
@@ -7175,7 +7175,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):hover) + .ib-sr + :is(.ib-oq-btn, .ib-footended, .ib-st-edge)::before,
   .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge):has(> .ib-btn:first-child:not(:disabled):hover)::before,
   .pn-inbox .ib-pfoot .ib-footbtns > .ib-footended:has(> .ib-btn:last-child:not(:disabled):hover) + .ib-st-edge::before,
-  .pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-btn:last-child:not(:disabled):hover, > :is(.ib-footended, .ib-st-edge):last-child > .ib-btn:last-child:not(:disabled):hover) + .ib-footstatus::before { opacity: 0; }
+  .pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-btn:last-child:not(:disabled):hover, > .ib-footended:last-child > .ib-btn:last-child:not(:disabled):hover, > .ib-st-edge:last-child > .ib-btn:not(:disabled):hover, > .ib-react:nth-last-child(2) > .ib-ack:not([aria-pressed="true"]):hover) + .ib-footstatus::before { opacity: 0; }
 }
 /* A group the row wrapped onto a line of its own (footFit.ts `markFootWraps`) starts at the line's start: moved over
    its gap, not rid of it, so the row breaks where it did. */
