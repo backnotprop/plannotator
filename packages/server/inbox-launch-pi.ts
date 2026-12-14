@@ -721,6 +721,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       }
       return;
     }
+    ctx.steps?.pi(p.launchId, event);
     if (event.type !== "agent_start") p.outputAt = Date.now();
     if (typeof event.toolCallId === "string" && event.type === "tool_execution_start") p.openTools.add(event.toolCallId);
     else if (typeof event.toolCallId === "string" && event.type === "tool_execution_end") p.openTools.delete(event.toolCallId);
@@ -825,6 +826,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       p.exited = true;
       p.exitCode = code;
       p.busy = false;
+      ctx.steps?.turnEnd(p.launchId);
       p.pollsAtExit = ctx.bridge.runStateOf(p.session)?.polls ?? 0;
       noteWritten(launch.id);
       cards?.processEnded(p);

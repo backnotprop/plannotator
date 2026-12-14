@@ -432,6 +432,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const onEvent = (s: OpenCodeServer, event: { type?: unknown; data?: Record<string, any> }) => {
     const data = event.data ?? {};
     if (!s.session || data.sessionID !== s.session) return;
+    ctx.steps?.opencode(s.launchId, event);
     if (event.type !== "session.execution.started") s.outputAt = Date.now();
     // A tool runs from its call to its end (a task tool's sub-agent too: its own session's events are not read here).
     if (typeof data.id === "string" && event.type === "session.tool.called") s.openTools.add(data.id);
@@ -532,6 +533,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       s.exited = true;
       s.exitCode = code;
       s.busySince = null;
+      ctx.steps?.turnEnd(s.launchId);
       s.events.abort();
       permissions?.processEnded(s);
       if (existsSync(ctx.launchDir(launch.id))) ctx.startLog(launch.id, `opencode serve ${s.session ?? ""}: exited ${code}${s.ending ? ` (${s.ending})` : ""}${s.stderr.trim() ? `\n[stderr]\n${s.stderr.trim().slice(-2000)}` : ""}`);
