@@ -17,7 +17,7 @@ const NO_CLEARED: readonly InboxCoordinatorCleared[] = [];
 
 /** The tooltip: project, computer, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
-  return [line.row.project?.name, line.machine, line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
+  return [line.row.snoozed && 'Snoozed in Inbox', line.row.project?.name, line.machine, line.place.pr, shortTime(rowTimeIso(line.row))].filter(Boolean).join(' · ');
 }
 
 interface PeekProps {
@@ -76,6 +76,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
               {status}
             </span>
           )}
+          {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
           <span className="ib-co-agent">{agent?.host && <HostMark host={agent.host} />}</span>
           {/* With a peek, the count is drawn by its own button over this column; the row keeps it for a screen reader. */}
@@ -131,6 +132,35 @@ export function usePointed(coordinator: InboxCoordinator | null, root: React.Ref
   }, [at, thread, root]);
 }
 
+type PanelGroup = CoordinatorLines['groups'][number];
+
+/** Keep long histories out of the DOM while folded. A fresh point opens just the group it is in. */
+export function WorkerGroup({ group, lines, children, point, compact }: PanelGroup & {
+  children: React.ReactNode;
+  point?: InboxCoordinator['pointed'];
+  compact?: boolean;
+}) {
+  const folds = group === 'done' || group === 'quiet';
+  const [expanded, setExpanded] = useState(false);
+  const [seen, setSeen] = useState<string | null>(null);
+  if (folds && point && point.at !== seen && lines.some((l) => l.id === point.thread_id)) {
+    setSeen(point.at);
+    if (Math.abs(Date.now() - Date.parse(point.at)) <= POINT_FRESH_MS) setExpanded(true);
+  }
+  const label = GROUP_WORDS[group];
+  const title = <>{label} <span className="ib-co-n">{lines.length}</span></>;
+  return (
+    <section className="ib-co-group" aria-label={label} data-co-group-of={group} data-co-fold={folds || undefined}>
+      {folds ? (
+        <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <Icon name={expanded ? 'chevD' : 'chevR'} size={13} />{title}
+        </button></h3>
+      ) : !compact && <h3 className="ib-co-gh">{title}</h3>}
+      {(!folds || expanded) && <ul>{children}</ul>}
+    </section>
+  );
+}
+
 export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, history, face = null }: { coordinator: InboxCoordinator; lines: CoordinatorLines; onOpen: (thread: string) => void; onJumpToAsk?: (message: string) => void; history?: PeekProps['history']; face?: CoordinatorFace | null }) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
@@ -152,16 +182,11 @@ export function CoordinatorList({ coordinator, lines, onOpen, onJumpToAsk, histo
           </p>
         )}
         {lines.groups.map(({ group, lines: inGroup }) => (
-          <section key={group} className="ib-co-group" aria-label={GROUP_WORDS[group]} data-co-group-of={group}>
-            <h3 className="ib-co-gh">
-              {GROUP_WORDS[group]} <span className="ib-co-n">{inGroup.length}</span>
-            </h3>
-            <ul>
-              {inGroup.map((line) => (
-                <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} activity={activity} cleared={cleared} face={face} />
-              ))}
-            </ul>
-          </section>
+          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed}>
+            {inGroup.map((line) => (
+              <Row key={line.id} line={line} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={setPeek} activity={activity} cleared={cleared} face={face} />
+            ))}
+          </WorkerGroup>
         ))}
         {onJumpToAsk && !!coordinator.asks?.length && <CoordinatorAsks asks={coordinator.asks} onJump={onJumpToAsk} />}
       </div>

@@ -2475,7 +2475,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   // `grid`: the read asked for Grid's fields (`grid=1`, sent only while Grid is on there); without it, the list as before Grid.
   // `clock`: a linked machine's read, which carries `now` Grid on or off (that machine's `clock_ms`).
-  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false) => {
+  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false, coordinatorRows = false) => {
     // One pass over the store feeds both the folders' counts and the sections.
     // `pinned_at`, `snoozed` and `priority` (additive) on the window's and the phone's rows only: never on anything an agent reads.
     const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
@@ -2576,6 +2576,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const byId = new Map(rows.map((row) => [row.thread_id, row]));
     const unarchived = archived === "exclude" ? scoped.filter((row) => !inboxRowArchived(row)) : scoped;
     const listed = snoozedMode === "exclude" ? inboxSplitSnoozed(unarchived, now) : null;
+    // Reuse the decorated local rows. A coordinator can still open archived work and work hidden by a PR
+    // filter without reading the whole archive or fetching each worker separately. Snoozes already travel below.
+    let outside: InboxListRow[] | undefined;
+    if (coordinatorRows) {
+      const held = new Set<string>();
+      for (const c of coordinators.list()) {
+        if (!c.ended_at) for (const m of c.managed) if (!m.released_at) held.add(m.thread_id);
+      }
+      outside = [];
+      for (const row of allOwn) {
+        if (!held.has(row.thread_id) || (shownProject && row.project.id !== shownProject)) continue;
+        const local = byId.get(row.thread_id);
+        if (!local || inboxRowArchived(row)) outside.push(local ?? { ...row, machine: machines.selfId });
+      }
+    }
     // The sidebar's Agents (inbox-agents-list.ts): this machine's from its own rows, every linked machine's from its list.
     // Its rows before the Hide's filter (the archived set), but a thread left out for its hidden PRs is no wait: a
     // running agent stays listed in its own state, and its waiting count, "Waiting on you" and rank come from the
@@ -2612,6 +2627,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Without it they stay in their sections, each with its `snoozed` field, as an older window and the phone expect.
       sections: inboxListSections(listed ? listed.rows : unarchived),
       ...(listed ? { snoozed: listed.snoozed } : {}),
+      ...(outside ? { coordinator_rows: outside } : {}),
       /** This Inbox keeps snoozes: a linked machine offers Snooze on this machine's rows only when its list says so. Additive. */
       snoozes: true,
       /**
@@ -7828,7 +7844,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // and this computer's own window while the `coordinator` switch is on (its list reads threads as Grid does).
         const gridRead = url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn() || (coordinatorOn() && !fromDeviceDoor.get(req)));
         const machineRead = fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
-        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead));
+        const coordinatorRows = gridRead && merged && archivedMode === "exclude" && !fromDeviceDoor.has(req) && req.headers.get("sec-fetch-site") === "same-origin" && coordinatorOn();
+        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead, coordinatorRows));
         const liveNow = new Set(live.allLive().map((s) => s.session));
         const { labels, titles } = inboxListSessionNames(sessionLabelStore, live, liveNow, merged ? machines.sessionNames() : null);
         // A linked machine's read carries this Inbox's agent faces and given names in its group: they live here

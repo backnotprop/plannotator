@@ -148,6 +148,38 @@ describe("make, add, release, done, end", () => {
     ]);
   });
 
+  test("a long-running coordinator keeps finished work through churn and reload, without reviving a re-released thread", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const { id } = store.make({ thread_id: "msg_chat", name: null });
+    const add = (thread_id: string) => store.add(id, { thread_id, how: "adopted", from_message_id: null });
+    for (let i = 0; i < 102; i++) {
+      add("msg_" + i);
+      store.done(id, "msg_" + i);
+    }
+    add("msg_1");
+    store.release(id, "msg_1");
+    const rows = createInboxCoordinators(dir).get(id)!.managed.filter((row) => !row.released_at);
+    expect(rows).toHaveLength(101);
+    expect(rows[0]?.thread_id).toBe("msg_0");
+    expect(rows.some((row) => row.thread_id === "msg_1")).toBe(false);
+  });
+
+  test("quiet is a reversible coordinator choice, including after completion and restart", () => {
+    const dir = dataDir();
+    const store = createInboxCoordinators(dir);
+    const { id } = store.make({ thread_id: "msg_chat", name: null });
+    store.add(id, { thread_id: "msg_worker", how: "started", from_message_id: null });
+    const first = store.setQuiet(id, "msg_worker", true)!.quiet_at;
+    expect(first).toBeTruthy();
+    expect(store.setQuiet(id, "msg_worker", true, new Date(0))!.quiet_at).toBe(first);
+    store.done(id, "msg_worker");
+    const next = createInboxCoordinators(dir);
+    expect(next.get(id)!.managed[0]?.quiet_at).toBe(first);
+    expect(next.setQuiet(id, "msg_worker", false)!.done_at).toBeTruthy();
+    expect(createInboxCoordinators(dir).get(id)!.managed[0]?.quiet_at).toBeUndefined();
+  });
+
   test("listeners hear each change and nothing else; a copy handed out changes nothing kept", () => {
     const store = createInboxCoordinators(dataDir());
     let heard = 0;

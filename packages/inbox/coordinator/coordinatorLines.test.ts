@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { machinesModel } from '../machines';
-import { coordinatorLinesOf } from './useCoordinatorLines';
+import { coordinatorLinesOf, panelGroups } from './useCoordinatorLines';
 
 const NOW = Date.parse('2026-12-14T10:30:00.000Z');
 const at = (minute: number) => new Date(Date.parse('2026-12-14T10:00:00.000Z') + minute * 60_000).toISOString();
@@ -37,4 +37,23 @@ test('its agent is used again for another thread: it stays Done, though its sess
 
 test('its agent is being started again for it: Working at once', () => {
   expect(groupOfA(row('msg_a', { run: 'starting', last_at: at(20), sent: { at: at(20), checked_at: null } }))).toBe('working');
+});
+
+test('snooze keeps a worker, merged, finished and archived rows share one newest-first group and a question overrides Quiet', () => {
+  const c: InboxCoordinator = { ...coordinator, managed: ['first', 'wait', 'merged', 'archived', 'snoozed', 'needs'].map((id) => ({
+    thread_id: id, how: 'adopted', added_at: at(0), from_message_id: null,
+    ...(id === 'first' ? { done_at: at(14) } : {}),
+    ...(id === 'needs' || id === 'wait' ? { quiet_at: at(10) } : {}),
+  })) };
+  const sections = [{ id: 'quiet', threads: [row('first', {}), row('wait', {}),
+    row('merged', { pulls: { headline: { key: 'gh:o/r#3', state: 'merged' }, items: [{ key: 'gh:o/r#3', state: 'merged', added_at: at(1), read_at: at(21) }] } })] }] as InboxListSection[];
+  const lines = coordinatorLinesOf(c, {
+    sections, groups: null, machines: machinesModel(undefined), labels: {},
+    snoozed: [row('snoozed', {}), row('needs', { questions: { open: 1, prompt: 'Ready?' } })],
+    coordinator_rows: [row('archived', { resolved_at: at(18) }), row('first', { resolved_at: at(24) }), row('unrelated', {})],
+  }, NOW);
+  expect(panelGroups(lines).map(({ group, lines }) => [group, ...lines.map((l) => l.id)])).toEqual([
+    ['needs_you', 'needs'], ['working', 'snoozed'], ['quiet', 'wait'], ['done', 'merged', 'archived', 'first'],
+  ]);
+  expect(lines.find((l) => l.id === 'archived')!.place.mark).toBe('archived');
 });

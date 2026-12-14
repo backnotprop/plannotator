@@ -231,6 +231,21 @@ describe("keep what the person sees true", () => {
     expect(coordinators.get(id)!.managed[0]!.flagged).toBeUndefined();
   });
 
+  test("quiet and unquiet change the group without removing work or changing the work state", async () => {
+    const { call, coordinators, id } = setup();
+    const thread = "msg_fern";
+    const show = async () => (await call({ verb: "show", thread }))!.json.json;
+    const state = (await show()).state;
+    expect((await call({ verb: "quiet", thread: "msg_other" }))?.json.code).toBe("thread_not_managed");
+    expect((await call({ verb: "quiet", thread }))?.status).toBe(200);
+    expect(await show()).toMatchObject({ state, quiet: true });
+    expect((await call({ verb: "list" }))!.json.json.threads).toContainEqual(expect.objectContaining({ id: thread, state, quiet: true }));
+    expect((await call({ verb: "unquiet", thread }))?.status).toBe(200);
+    expect((await show()).quiet).toBeUndefined();
+    coordinators.release(id, thread);
+    expect((await call({ verb: "quiet", thread }))?.json.code).toBe("thread_not_managed");
+  });
+
   test("point: a thread on its own live list; ten a minute", async () => {
     const { call, coordinators, id } = setup();
     expect((await call({ verb: "point", thread: "msg_fern" }))?.json.json).toMatchObject({ thread: "msg_fern", pointed: true });

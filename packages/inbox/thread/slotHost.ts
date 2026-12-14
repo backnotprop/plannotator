@@ -90,6 +90,7 @@ export interface ThreadSlotHost {
   onPickSaves: (ids: ReadonlySet<string>, paneClosed: boolean | undefined, threadId: string | null) => void;
   afterWrite: () => Promise<void>;
   rowPatches: ReadonlyMap<string, { read_at?: unknown }>;
+  decideQuestion?: (threadId: string, question: string, opener: HTMLElement) => void;
   decideInThread: (threadId: string) => ThreadPaneProps['decide'];
   searchLanding: RefObject<SearchLanding | null>;
   decideLanding: RefObject<{ messageId: string; questionKey: string } | null>;

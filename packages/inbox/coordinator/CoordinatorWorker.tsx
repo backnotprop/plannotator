@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { inboxQuestionWaitsOnPerson } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { createLookPoster } from '../data/actions/seen';
 import { SEEN_RETRIES, SEEN_RETRY_MS } from '../app/constants';
@@ -48,7 +49,7 @@ function useWorker(line: CoordinatorLine, visible: boolean) {
   return { client, held, notice, retry };
 }
 
-const pending = (q: InboxQuestion) => q.state === 'open' || q.state === 'picked';
+const pending = inboxQuestionWaitsOnPerson;
 function answerOf(q: InboxQuestion) {
   if (q.state === 'closed') return 'Closed';
   if (q.state === 'superseded') return 'Replaced';
@@ -60,7 +61,7 @@ function answerOf(q: InboxQuestion) {
   return text ? `${label} · ${text}` : label;
 }
 
-export function WorkerHistory({ line, open, visible }: { line: CoordinatorLine; visible: boolean; open: (target: WorkerTarget) => void }) {
+export function WorkerHistory({ line, open, visible, decide }: { line: CoordinatorLine; visible: boolean; open: (target: WorkerTarget) => void; decide?: ThreadSlotHost['decideQuestion'] }) {
   const { held, notice } = useWorker(line, visible);
   const questions = held?.thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind !== 'action') ?? [];
   questions.sort((a, b) => Number(pending(b)) - Number(pending(a)));
@@ -68,13 +69,21 @@ export function WorkerHistory({ line, open, visible }: { line: CoordinatorLine; 
     <>
       {notice}
       {!notice && !questions.length && <div className="ib-co-retry ib-co-empty-history">No questions yet</div>}
-      {questions.map((q) => (
-        <button type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined} key={q.message_id + ':' + q.key}
-          onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
-          <span dir="auto">{q.prompt}</span>
-          <span data-pending={pending(q) || undefined} dir="auto">{answerOf(q)}</span>
-        </button>
-      ))}
+      {questions.map((q) => {
+        const id = q.message_id + '/' + q.key;
+        const canDecide = pending(q) && line.place.group === 'needs_you' && decide;
+        return (
+          <div key={id} className="ib-co-answer">
+            <button type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined}
+              onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
+              <span dir="auto">{q.prompt}</span>
+              {(!canDecide || q.state === 'picked') && <span data-pending={pending(q) || undefined} dir="auto">{answerOf(q)}</span>}
+            </button>
+            {canDecide && <button type="button" className="ib-co-decide" data-co-decide={id}
+              onClick={(event) => canDecide(line.id, id, event.currentTarget)}>Open Decision mode</button>}
+          </div>
+        );
+      })}
     </>
   );
 }

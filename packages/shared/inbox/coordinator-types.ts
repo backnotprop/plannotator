@@ -47,6 +47,8 @@ export interface InboxCoordinatorThread {
   from_message_id: string | null;
   added_at: string;
   done_at?: string | null;
+  /** Folded by the coordinator, independently of an Inbox snooze. */
+  quiet_at?: string;
   released_at?: string | null;
   /**
    * What the Inbox's watch last told the coordinator of this thread (inbox-coordinator-watch.ts), and when: its state

@@ -35,7 +35,7 @@ import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemi
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "quiet", "unquiet", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /**
@@ -43,7 +43,7 @@ export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
  * coordinator; starts (with sends), adopts, releases, dones, stops and restarts per coordinator (a tell has its own one per thread a
  * minute).
  */
-export const COORDINATOR_AGENT_RATES = { read: 60, ask: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
+export const COORDINATOR_AGENT_RATES = { read: 60, ask: 60, quiet: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
 const WINDOW_MS = 60_000;
 
 export interface CoordinatorAgentDeps {
@@ -194,7 +194,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (!isAskState(ask.state)) throw bad("state", ASK_USAGE);
   } else if (ask.state !== undefined && !(COORDINATOR_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_STATES.join(", ")}.`);
-  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], flag: ["question", "why"], unflag: ["question"], point: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], restart: ["thread"] };
+  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], flag: ["question", "why"], unflag: ["question"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], restart: ["thread"] };
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
   if (ask.verb === "summary" && (ask.text === undefined) === !ask.clear) throw bad("text", "the summary's lines, or clear.");
   if (ask.verb === "forget" && (ask.reminder === undefined) === !ask.all) throw bad("reminder", "a reminder's id, or all.");
@@ -286,7 +286,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const lines = live.map((entry) => listLineOf(inOf(entry, list, ids), t)).filter((line) => !ask.state || line.state === ask.state);
       const json = { open: live.length, person_last_here: chatPersonOf(chat).last_here, threads: lines };
       const text = lines.length
-        ? lines.map((l) => [l.id, l.state, l.name, l.agent, l.steps && `steps ${l.steps}`, l.pr, l.question && `asks: ${l.question} (${l.question_age})`, l.line && `line: ${l.line}`].filter(Boolean).join(" · ")).join("\n")
+        ? lines.map((l) => [l.id, l.state, l.quiet && "[quiet]", l.name, l.agent, l.steps && `steps ${l.steps}`, l.pr, l.question && `asks: ${l.question} (${l.question_age})`, l.line && `line: ${l.line}`].filter(Boolean).join(" · ")).join("\n")
         : ask.state ? `No thread you coordinate is ${ask.state}.` : "You coordinate no open threads.";
       return { text, json };
     }
@@ -359,6 +359,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const saved = deps.coordinators.setPass(c.id, false, new Date(t));
       return { text: 'Pass done. The person sees "up to date" and how long ago.', json: { pass: saved.pass ?? null } };
     }
+    if (ask.verb === "quiet" || ask.verb === "unquiet") {
+      const thread = ask.thread!;
+      const quiet = ask.verb === "quiet";
+      take(`quiet:${c.id}`, COORDINATOR_AGENT_RATES.quiet);
+      // A completed worker may still be folded here. A release ends this coordinator's control of it.
+      if (!deps.coordinators.setQuiet(c.id, thread, quiet)) managedEntry(thread);
+      return { text: quiet ? `Moved ${thread} to Quiet.` : `Removed ${thread} from Quiet.`, json: { thread, quiet } };
+    }
     if (ask.verb === "point") {
       managedEntry(ask.thread!);
       take(`point:${c.id}`, COORDINATOR_AGENT_RATES.point);
@@ -429,7 +437,7 @@ function personText(p: ReturnType<typeof personOf>): string {
 
 function showText(s: ReturnType<typeof showOf>): string {
   return [
-    `${s.id} · ${s.name} · ${s.state} · ${s.how}`,
+    `${s.id} · ${s.name} · ${s.state}${s.quiet ? " [quiet]" : ""} · ${s.how}`,
     `agent: ${s.agent.host ?? "not known"}, session ${s.agent.session ?? "not known"}, ${s.agent.doing ?? "not known"}${s.agent.blocked_on ? ` on ${s.agent.blocked_on}` : ""}`,
     s.runs.project ? `project: ${s.runs.project}` : null,
     s.steps ? `steps ${s.steps.done}/${s.steps.total}: ${s.steps.list.map((x) => `[${x.state}] ${x.text}`).join("; ")}` : "steps: none",

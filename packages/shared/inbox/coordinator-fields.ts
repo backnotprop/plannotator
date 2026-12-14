@@ -36,7 +36,7 @@ export const COORDINATOR_CAPS = {
   /** Characters in `starts_with`. */
   agent: 40,
   /**
-   * Threads it let go of (released or done) kept per coordinator: past it the ones let go longest ago fall off, so
+   * Explicitly released entries kept per coordinator. Done stays reachable. Superseded entries age out so
    * starting, adopting and letting go over and over never grows the file.
    */
   released: 100,

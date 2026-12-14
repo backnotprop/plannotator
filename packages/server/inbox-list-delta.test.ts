@@ -17,7 +17,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
-import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { createInboxCoordinators } from "./inbox-coordinators";
+import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createListReader, type ListReadAnswer } from "../inbox/listRead";
 import { startInboxServer, type InboxServer } from "./inbox";
 
@@ -93,6 +94,43 @@ function seed(store: InboxStore) {
 }
 
 describe("the window's list read, only what changed", () => {
+  test("a coordinator's window keeps its own archived rows across list changes without adding them to the main sections", async () => {
+    const dir = scratch();
+    mkdirSync(dir, { recursive: true });
+    const previous = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+    try {
+      const { ids } = seed(InboxStore.open(dir));
+      const records = createInboxCoordinators(dir);
+      const c = records.make({ thread_id: ids.asks, name: "Release" });
+      records.add(c.id, { thread_id: ids.news, how: "adopted", from_message_id: null });
+      const inbox = await start(dir);
+      const path = WINDOW_LIST + "&grid=1";
+      const reader = createListReader<Model>(async (since) => {
+        const response = await fetch(`http://127.0.0.1:${inbox.port}${path}&same=1&since=${encodeURIComponent(since)}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+        return await response.json() as ListReadAnswer<Model>;
+      });
+      const rows = (list: Model) => list.sections.flatMap((s) => s.threads.map((row: Json) => row.thread_id));
+      expect(rows(await reader.read())).toContain(ids.news);
+      inbox.store.resolveThread(ids.news, true);
+      inbox.store.resolveThread(ids.quiet, true);
+      const archived = await reader.read();
+      expect(rows(archived)).not.toContain(ids.news);
+      expect(archived.coordinator_rows.map((r: Json) => r.thread_id)).toEqual([ids.news]);
+      expect((await getJson(inbox, path)).coordinator_rows).toBeUndefined();
+      inbox.store.resolveThread(ids.news, false);
+      inbox.store.setSnooze(ids.news, new Date(Date.now() + 3600000).toISOString());
+      const snoozed = await reader.read();
+      expect(snoozed.coordinator_rows).toEqual([]);
+      expect(snoozed.snoozed?.map((r) => r.thread_id)).toContain(ids.news);
+      inbox.store.clearSnooze(ids.news);
+      expect(rows(await reader.read())).toContain(ids.news);
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = previous;
+    }
+  });
+
   test("after every step of a mix of events, the list put together from changes is the full list, for a window that reads each time and one that falls behind", async () => {
     const inbox = await start(scratch());
     const store = inbox.store;
