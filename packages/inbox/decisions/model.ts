@@ -67,14 +67,16 @@ export function newDecisionWatch(): DecisionWatch {
  * store: thousands, megabytes); held whole, it was memory every window paid all day, decision mode opened or not.
  */
 export function keepWatched(all: readonly InboxDecision[], watch: DecisionWatch, snoozed?: readonly string[]): InboxDecision[] {
+  // The ordinary pane cache can rotate. Keep every visible Coordinator disclosure and sitting independently.
+  const readFor = new Set([...watch.threads, ...watch.workers.keys()]);
   const kept: InboxDecision[] = [];
   const counts = new Map<string, number>();
   for (const decision of all) {
     if (!snoozed?.includes(decision.thread.id)) counts.set(decision.thread.id, (counts.get(decision.thread.id) ?? 0) + 1);
-    if (watch.threads.has(decision.thread.id)) kept.push(decision);
+    if (readFor.has(decision.thread.id)) kept.push(decision);
   }
   watch.counts = counts;
-  watch.readFor = new Set(watch.threads);
+  watch.readFor = readFor;
   return kept;
 }
 
@@ -299,7 +301,7 @@ export type GroupSend =
  * Whether a batch of records can have changed the decisions a window draws: it touched a thread whose decisions are
  * drawn (`watched`), or a record named no thread. Any other batch leaves `GET /api/inbox/decisions` unread.
  */
-export function batchTouches(records: { any: boolean; threads: ReadonlySet<string>; applied: ReadonlySet<string>; own: ReadonlySet<string> }, watched: ReadonlySet<string>): boolean {
+export function batchTouches(records: { any: boolean; threads: ReadonlySet<string>; applied: ReadonlySet<string>; own: ReadonlySet<string> }, watched: Pick<ReadonlySet<string>, 'has'>): boolean {
   if (records.any) return true;
   return [records.threads, records.applied, records.own].some((ids) => [...ids].some((id) => watched.has(id)));
 }

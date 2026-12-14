@@ -35,11 +35,6 @@ export const COORDINATOR_CAPS = {
   project: 200,
   /** Characters in `starts_with`. */
   agent: 40,
-  /**
-   * Explicitly released entries kept per coordinator. Done stays reachable. Superseded entries age out so
-   * starting, adopting and letting go over and over never grows the file.
-   */
-  released: 100,
 } as const;
 
 export const COORDINATOR_DEFAULT_SETTINGS: InboxCoordinatorSettings = Object.freeze({

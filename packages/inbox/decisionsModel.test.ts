@@ -137,7 +137,7 @@ describe('the queue', () => {
 
   test('a snoozed worker chosen by a coordinator keeps its cards without populating ordinary thread counts', () => {
     const watch = newDecisionWatch();
-    watch.threads.add('msg_t1');
+    watch.workers.set('msg_t1', 1);
     expect(keepWatched([A1, A2, B1], watch, ['msg_t1'])).toEqual([A1, A2]);
     expect(watch.counts.has('msg_t1')).toBe(false);
     expect(watch.counts.get('msg_t2')).toBe(1);

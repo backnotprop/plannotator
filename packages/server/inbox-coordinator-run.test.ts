@@ -15,7 +15,6 @@ import type { InboxComposeProject, InboxLaunchRecord, InboxMessage, InboxStartIn
 import { isInboxNote } from "@plannotator/core/inbox-types";
 import { startInTakes } from "./inbox-launch-start-in";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
-import { COORDINATOR_CAPS } from "@plannotator/shared/inbox/coordinator-fields";
 import { inboxWakeText } from "@plannotator/shared/inbox/connection";
 import * as modContract from "../../apps/hook/hooks/mod/inbox-contract";
 import { codexWakeText } from "./inbox-codex-wake";
@@ -630,17 +629,19 @@ describe("caps and races", () => {
     expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
   });
 
-  test("the record does not grow without bound through adopt and release; the ones let go longest ago go first", async () => {
+  test("a long history of releases keeps earlier records and leaves the workers free to be adopted", async () => {
     const w = setup();
     const id = w.me().id;
-    for (let i = 0; i < COORDINATOR_CAPS.released + 50; i++) {
+    for (let i = 0; i < 150; i++) {
       const at = new Date(T0 + i * 1000);
       w.coordinators.add(id, { thread_id: `msg_${i}`, how: i % 2 ? "started" : "adopted", from_message_id: null }, at);
       w.coordinators.release(id, `msg_${i}`, at);
     }
     const managed = w.me().managed;
-    expect(managed).toHaveLength(COORDINATOR_CAPS.released);
-    expect(managed[0]!.thread_id).toBe("msg_50");
+    expect(managed).toHaveLength(150);
+    expect(managed[0]).toMatchObject({ thread_id: "msg_0", released_at: new Date(T0).toISOString() });
+    w.coordinators.add(id, { thread_id: "msg_0", how: "adopted", from_message_id: null });
+    expect(w.me().managed.filter((entry) => !entry.released_at).map((entry) => entry.thread_id)).toEqual(["msg_0"]);
   });
 });
 

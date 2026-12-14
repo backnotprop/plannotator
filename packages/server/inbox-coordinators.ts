@@ -350,22 +350,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   const heldEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null =>
     c.managed.filter((m) => m.thread_id === threadId && !m.released_at).at(-1) ?? null;
 
-  /** Only explicit releases may expire. The panel still needs every distinct finished thread. */
-  const pruneReleased = (c: InboxCoordinator) => {
-    const goneAt = (m: InboxCoordinatorThread) => Date.parse(m.released_at!) || 0;
-    const released = c.managed.filter((m) => m.released_at);
-    const over = released.length - COORDINATOR_CAPS.released;
-    if (over <= 0) return;
-    const drop = new Set(released.sort((a, b) => goneAt(a) - goneAt(b)).slice(0, over));
-    c.managed = c.managed.filter((m) => !drop.has(m));
-  };
-
   const letGo = (id: string, threadId: string, field: "done_at" | "released_at", now: Date): InboxCoordinatorThread | null => {
     const coordinator = find(id);
     const entry = coordinator?.managed.find((m) => m.thread_id === threadId && isLiveEntry(m));
     if (!coordinator || !entry) return null;
     entry[field] = now.toISOString();
-    pruneReleased(coordinator);
     save();
     return { ...entry };
   };
@@ -394,7 +383,6 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       // Re-adoption supersedes that thread's old Done entry. A later release must not resurrect it.
       coordinator.managed = coordinator.managed.filter((m) => m.thread_id !== input.thread_id || !m.done_at);
       coordinator.managed.push(entry);
-      pruneReleased(coordinator);
       save();
       return { ...entry };
     },

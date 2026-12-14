@@ -231,6 +231,15 @@ describe("keep what the person sees true", () => {
     expect(coordinators.get(id)!.managed[0]!.flagged).toBeUndefined();
   });
 
+  test("quieting and restoring workers in a burst leaves the last choice in effect", async () => {
+    const { call } = setup();
+    const thread = "msg_fern";
+    for (let i = 0; i < 80; i++) {
+      expect((await call({ verb: i % 2 ? "unquiet" : "quiet", thread }))?.status).toBe(200);
+    }
+    expect((await call({ verb: "show", thread }))?.json.json.quiet).toBeUndefined();
+  });
+
   test("quiet and unquiet change the group without removing work or changing the work state", async () => {
     const { call, coordinators, id } = setup();
     const thread = "msg_fern";

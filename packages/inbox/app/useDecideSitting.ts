@@ -88,18 +88,16 @@ export function useDecideSitting({
   const watch = (threadId: string) => {
     if (watched.has(threadId)) return;
     // Bounded: past 64 the set starts over, and the threads still on screen join again (one read each).
-    if (watched.size >= 64) {
-      watched.clear();
-      for (const id of decisionWatch.current.workers.keys()) watched.add(id);
-    }
+    if (watched.size >= 64) watched.clear();
     watched.add(threadId);
     queueMicrotask(() => void refreshDecisions());
   };
   const decisionsTouched = useCallback((records: { any: boolean; threads: ReadonlySet<string>; applied: ReadonlySet<string>; own: ReadonlySet<string> }) => {
-    return decisionWatch.current.on && batchTouches(records, decisionWatch.current.threads);
+    const { on, threads, workers } = decisionWatch.current;
+    return on && (batchTouches(records, threads) || (workers.size > 0 && batchTouches(records, workers)));
   }, [decisionWatch]);
   // The sitting's thread is always one of them.
-  if (decisionModeOn && decide) watch(decide.thread);
+  if (decisionModeOn && decide && !decide.question) watch(decide.thread);
   /** A thread's "Decide these N": decision mode on, no sitting going, and one or more of its decisions waiting. */
   const decideInThread = (threadId: string) => {
     if (decisionModeOn) watch(threadId);
@@ -169,11 +167,7 @@ export function useDecideSitting({
     const current = decisionWatch.current;
     const count = current.workers.get(threadId) ?? 0;
     current.workers.set(threadId, count + 1);
-    if (!count) {
-      if (current.threads.size >= 64) current.threads = new Set(current.workers.keys());
-      current.threads.add(threadId);
-      void refreshDecisions();
-    }
+    if (!count) void refreshDecisions();
     return () => {
       const left = (current.workers.get(threadId) ?? 1) - 1;
       if (left) current.workers.set(threadId, left);

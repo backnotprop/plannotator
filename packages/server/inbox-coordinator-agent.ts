@@ -43,7 +43,7 @@ export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
  * coordinator; starts (with sends), adopts, releases, dones, stops and restarts per coordinator (a tell has its own one per thread a
  * minute).
  */
-export const COORDINATOR_AGENT_RATES = { read: 60, ask: 60, quiet: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
+export const COORDINATOR_AGENT_RATES = { read: 60, ask: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
 const WINDOW_MS = 60_000;
 
 export interface CoordinatorAgentDeps {
@@ -362,7 +362,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     if (ask.verb === "quiet" || ask.verb === "unquiet") {
       const thread = ask.thread!;
       const quiet = ask.verb === "quiet";
-      take(`quiet:${c.id}`, COORDINATOR_AGENT_RATES.quiet);
       // A completed worker may still be folded here. A release ends this coordinator's control of it.
       if (!deps.coordinators.setQuiet(c.id, thread, quiet)) managedEntry(thread);
       return { text: quiet ? `Moved ${thread} to Quiet.` : `Removed ${thread} from Quiet.`, json: { thread, quiet } };
