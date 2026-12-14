@@ -242,6 +242,14 @@ test.skipIf(!hasDom)('the page: Edit opens the instructions in place with focus 
   expectFocusOn(edit(), 'Edit, after Save');
 });
 
+test.skipIf(!hasDom)('the page: How it runs picks only the agent, the agent new threads start with, and the projects; no limit on open threads', async () => {
+  const { CoordinatorPage } = await import('./CoordinatorPage');
+  await render(<CoordinatorPage coordinator={coordinator({ settings: { starts_with: 'codex', looks_after: 'all' } })} name="Coordinator" agent="claude-code" lines={linesOf(LINES)} onOpen={() => {}} />);
+  const runs = document.querySelector('[aria-labelledby="ib-co-runs-h"]')!;
+  const picks = [...runs.querySelectorAll('.ib-co-pick')].map((p) => p.getAttribute('aria-label')!.split(':')[0]);
+  expect(picks).toEqual(['Agent', 'Starts new threads with', 'Looks after']);
+});
+
 test.skipIf(!hasDom)('the coordinator points at a thread: a fresh point scrolls its row into view and fills it briefly; a stale one does nothing', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const scrolled: string[] = [];
