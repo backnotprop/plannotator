@@ -1,6 +1,5 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
- * have their own focus and reading positions. The window route stays on the coordinator.
- * A file the chat opens (the route's `file=`) is shown as a tab beside Threads, drawn by the chat's own viewer. */
+ * have their own focus and reading positions. The window route stays on the coordinator. */
 import { cloneElement, createContext, type ReactNode, useCallback, useRef, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { PaneScopeContext, usePaneScope } from '../panes/scope';
@@ -30,17 +29,15 @@ interface ScreenProps {
 
 type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile'>;
 
-/** A worker's tab; with `file`, that worker's file tab (its viewer, named `fileName`). */
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
 
-/** The chat's file tab, for the dock: the file last opened (kept while another tab is in front) and whether it is open now. */
+/** The chat's file tab: none; open (the route's `file`, in front); behind (closed by another tab coming to the front, its tab kept). */
+type ChatFileState = { state: 'none' } | ({ state: 'open' | 'behind' } & CoordinatorFileTab);
+
 export interface ChatFileTabs {
   tab: CoordinatorFileTab | null;
   open: boolean;
   show: () => void;
-  /** Close the chat's file; `keep` leaves its tab, as when another tab comes to the front. */
-  close: (keep: boolean) => void;
-  /** Its tab's ×: the file closes if it is open, and the tab goes. */
   remove: () => void;
 }
 
@@ -55,32 +52,28 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const [workerFocus, setWorkerFocus] = useState(false);
   const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
   const [onTop, setOnTop] = useState<ReadonlySet<string> | null>(null);
-  /** The tabs in full screen (the Spaces way): over the chat, the sidebar kept. A file in front is full screen with its viewer's. */
   const [wideTabs, setWideTabs] = useState(false);
   const tagSeam = useCoordinatorTags(coordinator !== null);
-  // The chat's file, as a tab: opened by the route, closed with its tab kept when another tab comes to the front.
   const fileNow = pane.props.file ?? null;
   const fileKey = fileNow ? JSON.stringify(fileNow) : '';
   const [seenFile, setSeenFile] = useState('');
-  const [chatTab, setChatTab] = useState<CoordinatorFileTab | null>(null);
-  const keepTab = useRef(false);
+  const [chatFileTab, setChatFileTab] = useState<ChatFileState>({ state: 'none' });
   const latest = useRef({ file: fileNow, onOpenFile: pane.props.onOpenFile });
   latest.current = { file: fileNow, onOpenFile: pane.props.onOpenFile };
-  const closeChatFile = useCallback((keep: boolean) => {
+  const closeChatFile = useCallback((next: 'behind' | 'none') => {
     if (!latest.current.file) return;
-    keepTab.current = keep;
+    setChatFileTab((tab) => (next === 'behind' && tab.state === 'open' ? { ...tab, state: 'behind' } : { state: 'none' }));
     latest.current.onOpenFile?.(null);
   }, []);
   if (fileKey !== seenFile) {
     setSeenFile(fileKey);
     if (fileNow) {
-      setChatTab({ file: fileNow, name: fileNameIn(thread, fileNow.id) });
+      setChatFileTab({ state: 'open', file: fileNow, name: fileNameIn(thread, fileNow.id) });
       setShowSide(true);
-    } else if (!keepTab.current) setChatTab(null);
-    keepTab.current = false;
+    } else if (chatFileTab.state === 'open') setChatFileTab({ state: 'none' });
   }
   const show = useCallback((next: WorkerTarget | null) => {
-    closeChatFile(true);
+    closeChatFile('behind');
     setTarget(next);
     setShowSide(true);
     setWorkerFocus(next !== null);
@@ -97,7 +90,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   if (!coordinator) return <StatusOnTop.Provider value={null}><CoordinatorRecap><PaneScopeContext.Provider value={scope}>{pane}</PaneScopeContext.Provider></CoordinatorRecap>{null}</StatusOnTop.Provider>;
   const narrow = phone || compact;
   const frontFile = fileNow ?? (target?.file && !fileNow ? target.file : null);
-  // A file in front is full screen exactly when its viewer is; the button and the viewer's own switch are one.
   const wide = !narrow && (frontFile ? frontFile.view === 'full' : wideTabs);
   const toggleWide = () => {
     if (frontFile) {
@@ -117,20 +109,19 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setAskMessage(messageId);
   };
   const back = () => {
-    closeChatFile(true);
+    closeChatFile('behind');
     setShowSide(false);
     setWorkerFocus(false);
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-thread-id="${CSS.escape(thread.thread_id)}"] [data-co-phone-toggle]`)?.focus());
   };
   const props = { coordinator, thread, phone, open: (id: string) => show({ id }) };
   const chatFile: ChatFileTabs = {
-    tab: chatTab,
-    open: !!fileNow,
+    tab: chatFileTab.state === 'none' ? null : chatFileTab,
+    open: chatFileTab.state === 'open',
     show: () => {
-      if (chatTab && !fileNow) pane.props.onOpenFile?.({ ...chatTab.file, view: 'side' });
+      if (chatFileTab.state === 'behind') pane.props.onOpenFile?.({ ...chatFileTab.file, view: 'side' });
     },
-    close: closeChatFile,
-    remove: () => (fileNow ? closeChatFile(false) : setChatTab(null)),
+    remove: () => (fileNow ? closeChatFile('none') : setChatFileTab({ state: 'none' })),
   };
   const notice = (
     <>

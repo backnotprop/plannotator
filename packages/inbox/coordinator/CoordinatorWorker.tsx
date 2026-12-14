@@ -119,14 +119,11 @@ interface WorkerProps {
   visible: boolean;
   onFocus: () => void;
   close: () => void;
-  /** The file its tab shows (CoordinatorTabs.tsx), or none. */
   file: CoordinatorFile | null;
-  /** A file opened (with its tab's name), or closed with null. */
   openFile: (file: CoordinatorFile | null, name?: string) => void;
 }
 
-/** A worker owns its draft, attachments, answers and keys. Its files open as a tab beside it (`file`, `openFile`); a
- * file a message names by path and a guide still open in the full Inbox. */
+/** A worker owns its draft, attachments, answers and keys. Named files and guides open in the full Inbox. */
 export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, openFile }: WorkerProps) {
   const { client, held, retry, notice } = useWorker(line, visible);
   const [landed, setLanded] = useState<WorkerTarget | null>(null);

@@ -14,7 +14,6 @@ import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, type CoordinatorFileTab } from './coordinatorFiles';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 
-/** The strip's keys: Threads, a file's (`file:` and the worker's thread id, or `chat`), else a worker's thread id. */
 const THREADS = 'threads';
 const FILE = 'file:';
 
@@ -31,9 +30,7 @@ export interface TabsProps {
   workerFocus: boolean;
   onWorkerFocus: (active: boolean) => void;
   openOutside: (id: string) => void;
-  /** The chat's file tab (CoordinatorScreen.tsx). Absent: none. */
   chatFile?: ChatFileTabs;
-  /** The tabs in full screen, over the chat; and its button at the strip's end. Absent: no button. */
   wide?: boolean;
   onWide?: () => void;
 }
@@ -46,9 +43,7 @@ interface DockProps extends TabsProps {
 }
 
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
- * The width that matters is what's left beside the sidebar, even when the dock itself is hidden.
- * A file is a tab too: the chat's (its viewer, a sibling of the chat, drawn over the panels) and one per worker (that
- * worker's viewer, in its panel). Its tab closes with the file; another tab in front keeps it. */
+ * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
 export function CoordinatorTabs({ coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
@@ -56,7 +51,6 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   const [tabs, setTabs] = useState<string[]>([]);
   const [workerFiles, setWorkerFiles] = useState<ReadonlyMap<string, CoordinatorFileTab>>(new Map());
   const chatOpen = !!chatFile?.open;
-  // The chat's file in front hides the tab under it; that tab is still the target, back in front once the file closes.
   const id = chatOpen ? undefined : target?.id;
   const fileOf = chatOpen ? undefined : target?.file;
   if (target?.id && target.file && workerFiles.get(target.id)?.file !== target.file) {
@@ -73,7 +67,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
     return () => observer.disconnect();
   }, [onCompact]);
 
-  // The chat's viewer is drawn over the panels, under the tab strip: their box in the window's main area, for coordinator.css.
+  // The chat's viewer is a sibling of the chat, placed over the panels by these.
   useLayoutEffect(() => {
     const strip = nav.current;
     const box = dock.current;
@@ -128,7 +122,6 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
     });
   };
 
-  /** A worker's file tab closed (its tab's ×, or its viewer's): its thread's tab comes to the front. */
   const closeFile = (owner: string) => {
     const next = new Map(workerFiles);
     next.delete(owner);
@@ -137,7 +130,6 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   };
   const chatTab = chatFile?.tab ?? null;
 
-  // The strip is Spaces' (SpaceTabs): Threads, each worker's thread with its file after it, then the chat's file.
   const prefix = `co-${coordinator.id}`;
   const fileTab = (key: string, file: CoordinatorFileTab): SpaceTab => ({ key, label: file.name, mono: true, closable: true, icon: <SpaceFileIcon path={file.name} kind={fileKindOf(file.name)} size={12} /> });
   const strip: SpaceTab[] = [
