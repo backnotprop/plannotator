@@ -149,6 +149,29 @@ for (const size of [14, 15]) {
   }
 }
 
+test('320 px: New card priority sits beside Backlog and opens by touch', async ({ browser }) => {
+  const context = await phone(browser, 320, 'light');
+  try {
+    const page = await context.newPage();
+    await openNewCard(page);
+    const dialog = page.locator('dialog[data-dialog="new-card"]');
+    const backlog = await dialog.locator('[data-new-card-mode="backlog"]').boundingBox();
+    const agent = await dialog.locator('[data-new-card-mode="send"]').boundingBox();
+    const priority = dialog.locator('[data-new-card-priority]');
+    const trigger = await priority.boundingBox();
+    expect(trigger!.height).toBeGreaterThanOrEqual(44);
+    expect(trigger!.x).toBeGreaterThanOrEqual(backlog!.x + backlog!.width);
+    expect(trigger!.x + trigger!.width).toBeLessThanOrEqual(agent!.x);
+    await priority.tap();
+    const menu = dialog.locator('[data-new-card-priority-menu]');
+    await expect(menu).toBeVisible();
+    await menu.locator('[data-card-priority-option="high"]').tap();
+    await expect(priority).toHaveAccessibleName('Priority: High. Change');
+  } finally {
+    await context.close();
+  }
+});
+
 test('with a keyboard up the window ends at its top, the title and notes above it', async ({ browser }) => {
   await post('settings', { text_size: 14 });
   for (const width of [320, 390]) {

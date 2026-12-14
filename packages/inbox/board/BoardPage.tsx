@@ -22,7 +22,6 @@ import { inboxBoardShortcuts } from '../shortcuts/grid.shortcuts';
 import { isComposingKey, keyTarget, modalOpen } from '../shortcuts/guards';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { OnceButton } from './OnceButton';
-import { runCardTry } from './cardTry';
 import { useCardMarks } from './useCardMarks';
 import { BoardCard, type CardCommon } from './BoardCard';
 import { BoardList, LayoutSwitch } from './BoardList';
@@ -64,6 +63,7 @@ import {
   type BoardView,
 } from './model';
 import { priorityControl } from './cardPriority';
+import { NewCardAttempt } from './newCardAttempt';
 import { newUuid } from '../uuid';
 import { noteOneTimeDialogShown } from '../snoozeIntro';
 
@@ -166,7 +166,6 @@ export function BoardPage(props: BoardPageProps) {
   const initiativeName = initiativeLabel(initiatives, initiative);
   const counts = boardCounts(cards);
   const drops = unseenDrops(cards);
-  const [creating, setCreating] = useState<null | 'backlog' | 'send'>(null);
   // The person's columns (boardColumns.tsx): the five until they change them in Edit columns.
   const columns = useBoardColumns(model?.board_columns);
   const [editingColumns, setEditingColumns] = useState(false);
@@ -341,37 +340,44 @@ export function BoardPage(props: BoardPageProps) {
   const [dropAsk, setDropAsk] = useState<{ id: string; n: number } | null>(null);
   const menuKeys = shortcutAria({ scope: inboxListShortcuts, action: 'rowMenu' });
 
-  // A New card dialog makes one card, whatever its retries. Each try that makes it has its own key and
-  // its own content; when a try's answer is lost, the next try first replays that try exactly (its key,
-  // its words), which answers the card it made (or makes it now), and then brings the card to what the
-  // dialog says now (title, notes, added links, Backlog). So editing the title after a lost
-  // answer never reuses a key with other words (`idempotency_key_reused`) and never makes a second card.
-  const dialogKey = useRef('');
-  /** The card a New card dialog already made (a retry reconciles and sends that one, never a second). */
-  const dialogCard = useRef<InboxCardWire | null>(null);
-  /** The try that makes the card, while its answer is not known: replayed as it was. */
-  const madeTry = useRef<{ input: NewCardInput; target: string; key: string; run: () => Promise<InboxCardWire> } | null>(null);
-  /** The inputs the card was last brought to (what the made card already holds). */
-  const madeFrom = useRef<{ input: NewCardInput; target: string } | null>(null);
-  /** The message that sends the dialog's card, as first tried: a retry sends the same words, so never twice. */
+  // A New card dialog makes one card, whatever its retries (newCardAttempt.ts): the attempt is kept
+  // while a write may still land, so a dialog reopened after Escape or Cancel finishes that write
+  // instead of making a second card, starting a second thread, or sending twice.
+  /** The attempt of the open New card dialog; a late answer compares itself to it before closing anything. */
+  const [creating, setCreating] = useState<{ mode: 'backlog' | 'send'; attempt: NewCardAttempt } | null>(null);
+  /** The attempt a dismissed dialog left behind, while its write may still land: reopening finishes it. */
+  const pendingAttempt = useRef<NewCardAttempt | null>(null);
+  /** A save of the open dialog is running: its Add waits, even after Escape and reopening (one write at a time). */
+  const [dialogBusy, setDialogBusy] = useState(false);
+  const busyRuns = useRef(0);
+  /** The submits each attempt started, and how many still run: only the last one's success closes its dialog. */
+  const submitRuns = useRef(new Map<NewCardAttempt, { running: number; last: number }>());
+  /** The agent a card is already on its way to (or sent to): its form changes the destination no more, so it says so. */
+  const [lockedTo, setLockedTo] = useState<string | null>(null);
+  /** The existing card's Send, as first tried: a retry sends the same words to the same session, so never twice. */
   const sendTry = useRef<{ session: string; body: string } | null>(null);
-  const resetDialog = () => {
-    dialogKey.current = newUuid();
-    dialogCard.current = null;
-    madeTry.current = null;
-    madeFrom.current = null;
-    sendTry.current = null;
-  };
+  /** The key of the open Send dialog's message: a late answer does not close a newer one. */
+  const sendKey = useRef('');
   const openCreate = (mode: 'backlog' | 'send') => {
-    resetDialog();
-    setCreating(mode);
+    const attempt = pendingAttempt.current?.pending ? pendingAttempt.current : new NewCardAttempt();
+    pendingAttempt.current = attempt;
+    // Reopened while its save is held: the destination it already has is the one that counts.
+    setLockedTo(attempt.decided ? attempt.destination : null);
+    setDialogBusy(busyRuns.current > 0);
+    setCreating({ mode, attempt });
+  };
+  /** Close the dialog; a save it still holds keeps the attempt, so reopening finishes that one card. */
+  const closeCreate = () => {
+    setCreating(null);
+    setLockedTo(null);
   };
   const openSend = (card: InboxCardWire) => {
-    resetDialog();
+    sendKey.current = newUuid();
+    sendTry.current = null;
     setSendingCard(card);
   };
 
-  /** Give a card to an agent: a new thread to it (the notes the message, naming the card), then the card is sent. */
+  /** Give an existing card to an agent: a new thread to it (the notes the message, naming the card), then the card is sent. */
   const sendCardTo = async (card: InboxCardWire, to: NonNullable<NewCardInput["to"]>, key: string): Promise<InboxCardWire> => {
     if (!sendTry.current || sendTry.current.session !== to.session) sendTry.current = { session: to.session, body: cardMessageBody(card.title, card.notes, card.id) };
     const body = sendTry.current.body;
@@ -380,127 +386,61 @@ export function BoardPage(props: BoardPageProps) {
     return (await inboxApi.editCard(card.id, { op: 'send', thread_id: started.thread_id })).card;
   };
 
-  /** Where a dialog's card lives: its project, or (a folder with no project yet) the session the thread makes it in. */
-  const targetOf = (input: NewCardInput): string =>
-    input.mode === 'send' && input.to ? (input.to.project.id ? `project:${input.to.project.id}` : `session:${input.to.session}`) : `project:${input.project ?? ''}`;
-
-  /** One try at making the dialog's card, with its own key and these words; replayable as it is. */
-  const makeTry = (input: NewCardInput): { key: string; run: () => Promise<InboxCardWire> } => {
-    const key = newUuid();
-    const column = 'backlog' as const;
-    if (input.mode === 'send' && input.to && !input.to.project.id) {
-      // A folder the Inbox has not seen has no project yet: the thread makes it, and the card is
-      // made and sent in one step with it (checked by the server before anything is written).
-      const to = input.to;
-      const body = cardMessageBody(input.title, input.notes, null);
-      return {
-        key,
-        run: async () => {
-          const started = await inboxApi.startThread({ to: { host: to.host, session: to.session }, body, idempotency_key: messageKey(key, to.session, body) });
-          return (
-            await inboxApi.createCard({ title: input.title, notes: input.notes, refs: input.refs, thread_id: started.thread_id, idempotency_key: key, initiative: input.initiative })
-          ).card;
-        },
-      };
-    }
-    const project = input.mode === 'send' && input.to ? input.to.project.id : input.project;
-    return {
-      key,
-      run: async () => (await inboxApi.createCard({ project, title: input.title, notes: input.notes, refs: input.refs, column, idempotency_key: key, initiative: input.initiative })).card,
-    };
-  };
-
-  /** The dialog's card, made once and brought to what the dialog says now. */
-  const dialogCardFor = async (input: NewCardInput): Promise<InboxCardWire> => {
-    const target = targetOf(input);
-    let card = dialogCard.current;
-    if (!card && madeTry.current) {
-      const before = madeTry.current;
-      if (before.target !== target && before.target.startsWith('project:') && target.startsWith('project:')) {
-        // The answer was lost and the person chose another project: look for the card that try made
-        // (by its key) instead of replaying it, so a try that never reached the server is not made in
-        // the old project only to be dropped there.
-        const { cards: all } = await inboxApi.cards();
-        card = all.find((c) => c.idempotency_key === before.key) ?? null;
-      } else {
-        // The last try's answer was lost: replay it as it was (refused, it is forgotten: cardTry.ts).
-        card = await runCardTry(madeTry, before.run);
-      }
-      dialogCard.current = card;
-      madeFrom.current = card ? { input: before.input, target: before.target } : null;
-      madeTry.current = null;
-    }
-    if (card && madeFrom.current && madeFrom.current.target !== target) {
-      // Made in another project (or for another session's new folder): the person moved it, so that
-      // card goes (their own drop, kept in Dropped) and this try makes it where they chose now. The
-      // card is read first: a drop whose answer was lost has landed, and dropping it again is refused.
-      // A drop that fails stops here (the retry drops it), so two live cards never stand.
-      const now = (await inboxApi.card(card.id)).card;
-      if (now.column !== 'dropped') await inboxApi.moveCard(card.id, { op: 'drop', reason: 'Made again in another project' });
-      card = null;
-      dialogCard.current = null;
-      madeFrom.current = null;
-    }
-    if (!card) {
-      madeTry.current = { input, target, ...makeTry(input) };
-      card = await runCardTry(madeTry, madeTry.current.run);
-      dialogCard.current = card;
-      madeFrom.current = { input, target };
-      madeTry.current = null;
-      return card;
-    }
-    const was = madeFrom.current?.input;
-    if (card.title !== input.title || (card.notes ?? null) !== (input.notes ?? null)) {
-      card = (await inboxApi.editCard(card.id, { op: 'edit', title: input.title, notes: input.notes })).card;
-    }
-    for (const ref of input.refs) if (!was || !was.refs.includes(ref)) card = (await inboxApi.editCard(card.id, { op: 'link', ref })).card;
-    if ((card.initiative ?? null) !== input.initiative) card = (await inboxApi.setCardInitiative(card.id, input.initiative)).card;
-    // A card the dialog made but has not sent yet stays in Backlog (a send moves it to Todo).
-    if (!card.sent && card.column !== 'backlog') card = (await inboxApi.moveCard(card.id, { op: 'move', column: 'backlog' })).card;
-    dialogCard.current = card;
-    madeFrom.current = { input, target };
-    return card;
-  };
-
   /**
    * Make a card from New card: Backlog in a project, or sent to an agent
-   * (Todo). Sending makes the card first (Backlog, in the session's project)
-   * and names it in the message, so the agent never gets "it is yours now"
-   * for a card that does not exist; a retry reuses the card and the key.
+   * (Todo). Sending makes the card first (in the session's project) and names
+   * it in the message, so the agent never gets "it is yours now" for a card
+   * that does not exist; a retry reuses the card and the key. The attempt
+   * reports the card and the agent it was actually sent to, not what the form
+   * says after the fact.
    */
-  const create = async (input: NewCardInput): Promise<string | null> => {
-    const key = dialogKey.current || newUuid();
-    dialogKey.current = key;
+  const createFor = (attempt: NewCardAttempt) => async (input: NewCardInput): Promise<string | null> => {
+    const runs = submitRuns.current.get(attempt) ?? { running: 0, last: 0 };
+    submitRuns.current.set(attempt, runs);
+    const submit = ++runs.last;
+    runs.running += 1;
+    busyRuns.current += 1;
+    setDialogBusy(true);
     try {
-      const card = await dialogCardFor(across ? { ...input, initiative: await across.here(input.initiative) } : input);
+      const card = await attempt.finish(across ? { ...input, initiative: await across.here(input.initiative) } : input);
       // Made in another project than the Board shows: the card is not on screen, so the words say where it went.
       const elsewhere = project && card.project_id !== project ? ` in ${names.get(card.project_id) ?? 'another project'}` : '';
-      if (input.mode === 'send' && input.to) {
-        const sent = card.sent ? card : await sendCardTo(card, input.to, key);
-        props.onChanged(sent);
-        setSaid(`Sent “${input.title}” to ${hostLabel(input.to.host, input.to.runtime)}${elsewhere}.`);
+      props.onChanged(card);
+      if (card.sent) {
+        setSaid(`Sent “${card.title}” to ${attempt.destination ?? hostLabel(input.to?.host ?? '', input.to?.runtime)}${elsewhere}.`);
       } else {
-        props.onChanged(card);
-        setSaid(`Added “${input.title}” to Backlog${elsewhere}.`);
+        setSaid(`Added “${card.title}” to Backlog${elsewhere}.`);
       }
-      setCreating(null);
-      resetDialog();
+      // The last submit of this attempt closes its dialog, once no other submit of it is still running; a dismissed
+      // dialog's late answer never closes a newer one.
+      if (submit === runs.last && runs.running === 1 && pendingAttempt.current === attempt) {
+        pendingAttempt.current = null;
+        setCreating((now) => (now?.attempt === attempt ? null : now));
+        setLockedTo(null);
+      }
       return null;
     } catch (cause) {
-      if (dialogCard.current) props.onChanged(dialogCard.current);
+      if (attempt.card) props.onChanged(attempt.card);
+      // A card already on its way to an agent keeps that destination: say so, so a changed project or agent does not lie.
+      if (pendingAttempt.current === attempt && attempt.decided) setLockedTo(attempt.destination);
       return cause instanceof Error ? cause.message : 'The card was not made. Try again.';
+    } finally {
+      runs.running -= 1;
+      if (runs.running === 0) submitRuns.current.delete(attempt);
+      busyRuns.current -= 1;
+      if (busyRuns.current === 0) setDialogBusy(false);
     }
   };
 
   /** Send a card nobody was asked about: a new thread to the agent (its notes the message), then the card is sent. */
   const sendExisting = async (card: InboxCardWire, input: NewCardInput): Promise<string | null> => {
     if (!input.to) return 'Choose an agent to send it to.';
-    const key = dialogKey.current || newUuid();
-    dialogKey.current = key;
+    const key = sendKey.current;
     try {
       const next = await sendCardTo(card, input.to, key);
       props.onChanged(next);
-      setSendingCard(null);
+      // A dismissed dialog's late answer must not close the one opened since.
+      if (sendKey.current === key) setSendingCard(null);
       setSaid(`Sent “${card.title}” to ${hostLabel(input.to.host, input.to.runtime)}.`);
       return null;
     } catch (cause) {
@@ -823,11 +763,13 @@ export function BoardPage(props: BoardPageProps) {
           sessions={sessions}
           home={props.home}
           phone={phone}
-          initialMode={creating}
+          initialMode={creating.mode}
           initiatives={initiatives}
           defaultInitiative={newCardInitiative(initiative)}
-          onClose={() => setCreating(null)}
-          onCreate={create}
+          held={dialogBusy}
+          onItsWay={lockedTo !== null ? { to: lockedTo, card: creating.attempt.lockedCard } : null}
+          onClose={closeCreate}
+          onCreate={createFor(creating.attempt)}
         />
       )}
       {managing && (

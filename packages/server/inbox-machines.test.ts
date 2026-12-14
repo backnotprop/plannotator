@@ -2350,6 +2350,9 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       // A's own card, from A's window.
       const ownProject = a.store.ensureProject({ name: "app", root: scratch("plannotator-board-linked-own-") });
       const mine = ((await (await post(a.port, "/api/inbox/cards", { project: ownProject.id, title: "Release notes", column: "todo", idempotency_key: "own-1" })).json()) as Json).card.id as string;
+      // New card applies the person's priority on the creating machine.
+      expect((await post(a.port, `/api/inbox/cards/${mine}`, { op: "priority", priority: "high" })).status).toBe(200);
+      expect(a.store.card(mine)!.priority).toBe("high");
       expect(a.store.card(far)).toBeNull();
       expect(b.store.card(mine)).toBeNull();
 
@@ -2360,6 +2363,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       expect(onA.find((card) => card.id === mine)!.machine).toBeUndefined();
       expect(onA.find((card) => card.id === far)!.column).toBe("in_progress");
       await waitFor("A's card on B's Board", async () => (await cardOn(b.port, mine))?.machine === aId, 15_000);
+      expect((await cardOn(b.port, mine))!.priority).toBe("high");
       expect(((await board(b.port)).cards as Json[]).map((card) => card.id).sort()).toEqual([far, mine].sort());
 
       // A's window opens B's card through the forward: B's history.
