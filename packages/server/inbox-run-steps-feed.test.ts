@@ -104,3 +104,31 @@ test("the detail helpers: a command's last line that says something; an edit's l
   expect(textChangeDetail("", "a\nb")).toBe("+2 −0");
   expect(textChangeDetail("same", "same")).toBeUndefined();
 });
+
+test("Claude Code: the plugin's events, a tool named as its request streams and described as its call starts", () => {
+  const { steps, feeds, shown } = setup();
+  feeds.claude(L, [
+    { kind: "turn_start" },
+    { kind: "words", as: "thinking", text: "Check the lock first." },
+    { kind: "tool", id: "toolu_1", name: "Bash" },
+    { kind: "tool", id: "toolu_1", name: "Bash", input: { command: "bun test lock", description: "Run tests" } },
+  ]);
+  expect(shown().at(-1)).toEqual(["Ran bun test lock", null, "open"]);
+  feeds.claude(L, [
+    { kind: "tool_end", id: "toolu_1", failed: true, detail: "2 fail" },
+    { kind: "tool", id: "toolu_2", name: "mcp__plannotator__plannotator_inbox", input: { action: "send_message" } },
+    { kind: "words", as: "writing", text: "Fixed." },
+    { kind: "nonsense" },
+    "not an event",
+  ]);
+  // A call heard only as it starts (its name missed while the request streamed) is a step all the same.
+  expect(shown()).toEqual([
+    ["Thinking", "Check the lock first.", "done"],
+    ["Ran bun test lock", "2 fail", "failed"],
+    ["Used plannotator_inbox", null, "open"],
+    ["Writing", "Fixed.", "open"],
+  ]);
+  feeds.claude(L, [{ kind: "turn_end" }]);
+  expect(steps.read(L)!.ended_at).toBeDefined();
+  feeds.claude(L, "not a list");
+});

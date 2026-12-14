@@ -3,6 +3,10 @@ import { join } from "node:path";
 
 export interface FakeOpenCodeLaunchState {
   version?: string;
+  /** A shared server whose plugin never says which sessions it watches (an older or stuck one): the Inbox waits LET_GO_MS. */
+  noSeen?: boolean;
+  /** How often a shared server's plugin rereads the watch list (default 100 ms). */
+  listEveryMs?: number;
   plugin?: { version: string; status?: "active" | "failed"; error?: string } | null;
   models?: { providerID: string; id: string; variants: string[] }[];
   /** The model OpenCode starts on (`GET /api/model/default`); absent, the first model. */
@@ -33,7 +37,8 @@ export type FakeOpenCodeLaunchCall =
   | { event: "http"; pid: number; method: string; path: string; body: any; query?: Record<string, string> }
   | { event: "turn"; pid: number; session: string; text: string }
   | { event: "stop"; pid: number; why: string }
-  | { event: "cli"; pid: number; argv: string[] };
+  | { event: "cli"; pid: number; argv: string[] }
+  | { event: "listed" | "unlisted"; pid: number; session: string };
 
 export interface FakeOpenCodeLaunch {
   bin: string;
@@ -70,7 +75,7 @@ if (args[0] !== "serve") { log({ event: "cli", argv: args }); process.exit(0); }
 
 const port = Number(args[args.indexOf("--port") + 1]);
 const env = {};
-for (const name of ["HOME", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_TOOL", "PLANNOTATOR_INBOX_LAUNCHED", "PLANNOTATOR_INBOX_LAUNCHED_SESSION", "LOGIN_ONLY", "OPENCODE"]) if (process.env[name] !== undefined) env[name] = process.env[name];
+for (const name of ["HOME", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX_TOOL", "PLANNOTATOR_INBOX_LAUNCHED", "PLANNOTATOR_INBOX_LAUNCHED_SESSION", "PLANNOTATOR_INBOX_LAUNCHED_WATCH", "LOGIN_ONLY", "OPENCODE", "ANTHROPIC_API_KEY"]) if (process.env[name] !== undefined) env[name] = process.env[name];
 // A server the Inbox starts only to read OpenCode's lists (no PLANNOTATOR_* name): "list", never a session's "start".
 log({ event: process.env.PLANNOTATOR_INBOX_LAUNCHED === undefined ? "list" : "start", argv: args, cwd: process.cwd(), env });
 // As a real OpenCode serve: no model, no agent and no plugin listed until its plugins have loaded (loadMs after start).
@@ -91,23 +96,33 @@ const on = (v) => ["1", "true", "on"].includes(String(v || "").toLowerCase());
 const launched = on(process.env.PLANNOTATOR_INBOX_LAUNCHED);
 const registryOf = () => { try { return JSON.parse(fs.readFileSync(path.join(process.env.PLANNOTATOR_DATA_DIR, "inbox", "inbox.json"), "utf8")); } catch { return null; } };
 const watched = new Set();
+const generations = new Map();
+const aborts = new Map();
 async function watch(session) {
   if (!on(process.env.PLANNOTATOR_INBOX_TOOL) || !process.env.PLANNOTATOR_DATA_DIR || watched.has(session)) return;
   watched.add(session);
+  // This watch's own generation: one taken off the list and listed again starts afresh, as the plugin's new wake.
+  const generation = (generations.get(session) || 0) + 1;
+  generations.set(session, generation);
+  // Let go (taken off the list): its poll is cut off, as a disposed wake's.
+  const letGo = new AbortController();
+  aborts.set(session, letGo);
   let registry = registryOf();
-  const post = (p, body) => fetch("http://127.0.0.1:" + registry.port + p, { method: "POST", headers: { authorization: "Bearer " + registry.token, "content-type": "application/json" }, body: JSON.stringify({ session, host: "opencode", ...body }) });
+  const post = (p, body) => fetch("http://127.0.0.1:" + registry.port + p, { method: "POST", headers: { authorization: "Bearer " + registry.token, "content-type": "application/json" }, body: JSON.stringify({ session, host: "opencode", ...body }), signal: letGo.signal });
   const taken = new Set();
   let queue = Promise.resolve();
   const startedAt = Date.now();
-  while (!stopped) {
+  while (!stopped && watched.has(session) && generations.get(session) === generation) {
     registry = registryOf() || registry;
     if (!registry) { await sleep(200); continue; }
     const busy = !!sessions.get(session)?.busy;
-    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: process.cwd(), started_at: startedAt, busy, idle_since: busy ? null : new Date().toISOString() }).catch(() => null);
+    // Where the session works (its own folder on a shared server), as the plugin says it.
+    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: sessions.get(session)?.dir || process.cwd(), started_at: startedAt, busy, idle_since: busy ? null : new Date().toISOString() }).catch(() => null);
     if (!response) { await sleep(200); continue; }
     let commands = [];
     try { const parsed = await response.json(); commands = Array.isArray(parsed.commands) ? parsed.commands : []; } catch {}
     for (const command of commands) {
+      if (generations.get(session) !== generation) break;
       if (!command || typeof command.id !== "string" || taken.has(command.id)) continue;
       taken.add(command.id);
       // deliveredLate with failTurn: the turn fails before the plugin says delivered (400 ms after it ended).
@@ -202,7 +217,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(raw.split("{HOME}").join(process.env.HOME || "").split("{PASSWORD}").join(process.env.OPENCODE_SERVER_PASSWORD || ""));
     }
     const id = "ses_" + Math.random().toString(36).slice(2, 14);
-    sessions.set(id, { busy: false, model: body && body.model });
+    sessions.set(id, { busy: false, model: body && body.model, dir: body && body.location && body.location.directory });
     emit("session.created", { sessionID: id, location: body && body.location });
     if (launched) void watch(id);
     return send(200, { data: { id, model: body && body.model, title: body && body.title, location: body && body.location } });
@@ -224,6 +239,20 @@ const server = http.createServer(async (req, res) => {
 server.listen(port, "127.0.0.1");
 const resumed = process.env.PLANNOTATOR_INBOX_LAUNCHED_SESSION;
 if (resumed) { sessions.set(resumed, { busy: false }); void watch(resumed); }
+// The Inbox's shared server: watch every session its list names, let go of one taken off it (as the plugin does).
+const watchFile = process.env.PLANNOTATOR_INBOX_LAUNCHED_WATCH;
+if (watchFile) {
+  const listed = new Set();
+  const follow = () => {
+    let ids = [];
+    try { ids = JSON.parse(fs.readFileSync(watchFile, "utf8")).sessions || []; } catch {}
+    for (const id of ids) if (!listed.has(id)) { listed.add(id); if (!sessions.has(id)) sessions.set(id, { busy: false }); log({ event: "listed", session: id }); void watch(id); }
+    for (const id of [...listed]) if (!ids.includes(id)) { listed.delete(id); watched.delete(id); aborts.get(id)?.abort(); log({ event: "unlisted", session: id }); }
+    if (!state().noSeen) fs.writeFileSync(watchFile + ".seen", JSON.stringify({ sessions: [...listed] }));
+  };
+  const tick = () => { follow(); setTimeout(tick, state().listEveryMs || 100); };
+  tick();
+}
 `;
 
 export function installFakeOpenCodeLaunch(root: string, state: FakeOpenCodeLaunchState = {}): FakeOpenCodeLaunch {
