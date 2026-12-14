@@ -10,6 +10,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 import type { SpacePerson, SpaceStateView } from './types';
 
 const hasDom = typeof document !== 'undefined';
@@ -166,7 +167,7 @@ test.skipIf(!hasDom)('tabs follow the tabs pattern: one Tab stop, arrows and Hom
   selected().focus();
   key(selected(), 'ArrowRight');
   expect(selected().textContent).toBe('plan');
-  expect(document.activeElement).toBe(selected());
+  expectFocusOn(selected(), 'the chosen tab');
   key(selected(), 'End');
   expect(selected().textContent).toBe('a.md');
   key(selected(), 'Home');
@@ -175,7 +176,7 @@ test.skipIf(!hasDom)('tabs follow the tabs pattern: one Tab stop, arrows and Hom
   expect(selected().textContent).toBe('a.md');
   key(selected(), 'Delete');
   expect(tabs().map((t) => t.textContent)).toEqual(['overview', 'thread3 new', 'plan']);
-  expect(document.activeElement).toBe(selected());
+  expectFocusOn(selected(), 'the chosen tab');
   expect(selected().textContent).toBe('overview');
   key(selected(), 'Delete');
   expect(tabs().length).toBe(3);
