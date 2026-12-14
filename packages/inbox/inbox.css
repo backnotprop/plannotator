@@ -923,6 +923,14 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-wn-div { width: 1px; height: 16px; background: var(--ib-wn-hair); flex: none; }
 .ib-wn-title { font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-wn-acts { margin-left: auto; display: flex; align-items: center; gap: 4px; flex: none; }
+/* Off a phone, What's new's bar is the other pages' head: 60 px with no line under it (the desktop host's own height
+   is set in its block). Settings with its sidebar shut (as it opens) has no sidebar for the gutter to sit beside, so
+   it runs flush to the window's left edge, square. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-wn { --ib-wn-bar-h: 60px; }
+  .ib-wn-bar { border-bottom: 0; }
+  .ib-sb[data-state="collapsed"] ~ .ib-main > .ib-spage.ib-sframe:first-child { margin-left: calc(-1 * var(--ib-gutter)); border-radius: 0; }
+}
 .pn-inbox .ib-wn-gh { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; color: var(--ib-wn-t3); text-decoration: none; transition: background-color 150ms var(--ib-wn-ease), color 150ms var(--ib-wn-ease); }
 .pn-inbox .ib-wn-gh:hover { color: var(--ib-wn-t1); background: var(--ib-wn-step); }
 .pn-inbox .ib-wn-acts .ib-btn { height: 28px; gap: 4px; }

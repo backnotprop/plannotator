@@ -205,7 +205,7 @@ test('unset: nothing moves and nothing drags', async () => {
   expect((await boxOf(page, '.ib-dh')).top).toBe(0);
   expect((await boxOf(page, '.ib-dh')).height).toBe(60);
   await openRoute(page, world, '#whats-new=');
-  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(52);
+  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(60);
   await openRoute(page, world, '');
   expect(await top(page, '.ib-brand')).toBe(14);
   expect((await boxOf(page, '.ib-lhead')).height).toBe(60);
