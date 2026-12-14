@@ -372,6 +372,12 @@ export function createInboxLaunch(options: {
   /** The windows should read the list and open thread again (a start settled, a stop). */
   onChange: () => void;
   /**
+   * The wakes that deliver through `deliver` should look again now: a session starts again here (a respawn), or what an
+   * Open in Terminal held goes on here after Terminal did not open. A delivery cut off by Stop or Open answered `hold`,
+   * which drops the wake's claim with no retry of its own, and a respawn the engine began itself writes no line.
+   */
+  lookAgain?: () => void;
+  /**
    * A thread's agent begins starting, by any path: a first start, Try again, Trust folder, a clone, a reply's (or a
    * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes, and
    * the ACP agents' wakes look again, since what waits for a start is not retried by itself).
@@ -964,6 +970,17 @@ export function createInboxLaunch(options: {
       memos.set(launch.id, memo);
     }
     return memo;
+  };
+
+  /**
+   * A reply Stop (or Open in Terminal) held: the newest that waited then, or one written before it (an earlier time: a reply in the same millisecond reads as newer). The person may take
+   * the newest back; an older one that waited with it is still held (a taken-back message keeps its time in the store).
+   */
+  const heldBy = (memo: Memo, reply: InboxMessage): boolean => {
+    if (!memo.heldReply) return false;
+    if (reply.id === memo.heldReply) return true;
+    const held = store.message(memo.heldReply);
+    return !!held && reply.created_at < held.created_at;
   };
 
   /** The session starts again: the kept Stop, and the reply it held, are no longer so. */
@@ -1899,6 +1916,9 @@ ${result.text}`);
     const attempt = memo.respawn;
     startsNow(root);
     options.onChange();
+    // What waits for it goes in now, in order: a start no new line asked for (the engine's own sweep, after Terminal
+    // did not open) would otherwise wait for the next line, as a cut-off delivery answered `hold`.
+    setTimeout(() => options.lookAgain?.(), 0);
     // One that runs in Rex starts again in a new Rex tab, as the same session. A resumed session of the person's
     // (`adopted_session`) in the background: never while a process still runs it elsewhere, as at its first start
     // (`adoptHeld`). Not in Rex: its own tab's process can't be told from another (the launch keeps only its pane),
@@ -2124,7 +2144,7 @@ ${result.text}`);
       // A live one that reports another pane, or none, runs there: its own pane closing ends nothing.
       const own = inboxLaunchInRex(launch) ? ownPaneOf(launch) : null;
       const check = memo.paneCheck;
-      if (own && (live ? placedIn(host, root.to.session, own) : !runsElsewhere(root.to.session, own)) && options.rex && newest && memo.respawn?.for !== newest.id && memo.heldReply !== newest.id && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
+      if (own && (live ? placedIn(host, root.to.session, own) : !runsElsewhere(root.to.session, own)) && options.rex && newest && memo.respawn?.for !== newest.id && !heldBy(memo, newest) && !check?.pending && (!check || now() - check.at >= REX_HELD_RECHECK_MS)) {
         const polls = live?.polls ?? null;
         memo.paneCheck = { at: now(), pending: true };
         void options.rex
@@ -2144,7 +2164,7 @@ ${result.text}`);
       return live ? waiting() : undefined;
     }
     // Once per reply: one that did not take waits for Try again or the person's next reply.
-    if (!newest || memo.respawn?.for === newest.id || memo.heldReply === newest.id) return waiting();
+    if (!newest || memo.respawn?.for === newest.id || heldBy(memo, newest)) return waiting();
     // Never a second process on the session. In Rex, not before its connection could have come back since this Inbox
     // started, and never while a process still runs it (its tab's). In the background, the same wait after a boot, as
     // a hand-resumed `claude --resume` has no id in `ps`. The reply waits, looked at every few seconds without
@@ -2605,8 +2625,10 @@ ${result.text}`);
         if (result.exitCode !== 0) {
           host.terminalFailed?.(launch, command);
           // Nothing runs it there: what waited goes on here, unless the person pressed Stop meanwhile (it clears `openReply`).
-          if (memo.openReply) memo.heldReply = held;
+          const back = !!memo.openReply;
+          if (back) memo.heldReply = held;
           memo.openReply = null;
+          if (back) options.lookAgain?.();
         }
         if (result.exitCode !== 0) throw new InboxError("open_unavailable", `Terminal did not open: ${(result.stderr || result.stdout).trim().slice(0, 200)}`);
         return json({ ok: true, command });
@@ -3482,12 +3504,13 @@ ${result.text}`);
       if (result === "handoff") {
         const memo = memoOf(launch);
         if (memo.openReply) memo.heldReply = memo.openReply;
-        // An ACP agent's waits for the next start (`onStart` has its wake look again): a retry's wait would keep the
-        // person's next reply behind it. Codex's is tried again later: a held one waits then too. So is one Send now
-        // was putting into the turn, so that its mark goes.
-        result = agent === "codex" || how?.now ? { failed: "opened in Terminal" } : "hold";
       }
       options.onChange();
+      // One Send now was putting into the turn stays a failure, so that its mark goes.
+      if (result === "handoff" && how?.now) return { failed: "opened in Terminal" };
+      // Otherwise cut off by Open in Terminal or a Stop: held, never a failure tried again on its own clock. It goes with
+      // what waits, in order, once the session starts again (`lookAgain`, `onStart`): a retry's wait would put it last.
+      if (result === "handoff" || (!how?.now && controller.signal.aborted && typeof result === "object" && "failed" in result)) return "hold";
       return result;
     },
 
