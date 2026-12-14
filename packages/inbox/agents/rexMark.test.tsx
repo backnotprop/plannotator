@@ -183,13 +183,14 @@ test.skipIf(!hasDom)("the sidebar's mark: pointing at it shows its words and no 
   await wait(50);
   expectFocusOn(own, "the sidebar's mark");
   expect(openTooltips()).toEqual(['Asking for permission']);
-  let reached: boolean | null = null;
+  let reached = null as boolean | null;
   const onKey = (event: KeyboardEvent) => void (reached = !event.defaultPrevented);
   window.addEventListener('keydown', onKey);
   await act(async () => own.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   window.removeEventListener('keydown', onKey);
   await wait(300);
-  expect([reached, openTooltips()]).toEqual([true, []]);
+  expect(reached).toBe(true);
+  expect(openTooltips()).toEqual([]);
   expectFocusOn(own, 'Escape keeps focus');
 });
 

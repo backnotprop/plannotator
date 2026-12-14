@@ -276,13 +276,14 @@ test.skipIf(!hasDom)("keyboard focus on a row with two marked agents shows one t
   await settle();
   expectFocusOn(row(), 'the row');
   expect(openTooltips()).toEqual(['Claude Code, Working and Codex, Asking for permission']);
-  let reached: boolean | null = null;
+  let reached = null as boolean | null;
   const onKey = (event: KeyboardEvent) => void (reached = !event.defaultPrevented);
   window.addEventListener('keydown', onKey);
   act(() => void row().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
   window.removeEventListener('keydown', onKey);
   await settle();
-  expect([reached, openTooltips()]).toEqual([true, []]);
+  expect(reached).toBe(true);
+  expect(openTooltips()).toEqual([]);
   // The holding row's agent is marked too: its card alone opens.
   const held = rowEls(el).find((r) => r.dataset.threadId === 'thr_1')!;
   expect(rexOf(held)).toBe('working');
