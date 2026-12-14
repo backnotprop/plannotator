@@ -437,7 +437,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-act li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ib-co-act time { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 /* A phone (phone.ts's query): one column under a thread's own phone header (inbox.css `.ib-phead`, its height and safe
-   area), and every control takes a 44 px touch: the boxed buttons are drawn 36 px, the rest of it around them. */
+   area), and every control takes a 44 px touch: the boxed buttons are drawn 36 px, the rest of it around them (from inside their 1 px border). */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   /* The list under it is hidden, so the page is the column at the window's own buttons (inbox.css "Window controls"). */
   .ib-main > .ib-co-page { --ib-controls-left: inherit; }
@@ -449,7 +449,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-pagemain { padding: 16px 16px 0; overflow: visible; }
   .ib-co-act { width: auto; border-left: 0; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); overflow: visible; }
   .pn-inbox .ib-co-page .ib-co-btn { position: relative; height: 36px; padding-inline: 14px; }
-  .pn-inbox .ib-co-page .ib-co-btn::after { content: ''; position: absolute; inset: -4px 0; }
+  .pn-inbox .ib-co-page .ib-co-btn::after { content: ''; position: absolute; inset: -5px -1px; }
   .ib-co-page .ib-co-editbar { margin-block: 12px; }
   .ib-co-set { min-height: 48px; }
   .pn-inbox .ib-co-page .ib-co-pick { height: 44px; }
