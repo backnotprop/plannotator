@@ -2215,7 +2215,7 @@ function Inbox() {
       setShown((current) => (current === null ? groups : addOwnThreads(current, groups, [sent.threadId])));
     });
     if (sent.draftId) void refreshDrafts();
-    showToast(
+    if (!sent.coordinator) showToast(
       {
         icon: 'check',
         // A launch (New <agent> session) starts the agent; its thread's run line says the rest.
