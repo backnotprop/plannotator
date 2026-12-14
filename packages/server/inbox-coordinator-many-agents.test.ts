@@ -10,10 +10,12 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_AGENTS_LISTED_MAX, type InboxAgentsGroup } from "@plannotator/core/inbox-types";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_PLACE_POLL_FIELD } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { startFakeRex } from "../../tests/helpers/fake-rex";
 import { startInboxServer } from "./inbox";
 import { COORDINATOR_WATCH_SETTLE_MS } from "./inbox-coordinator-watch";
+import { createInboxRex } from "./inbox-rex";
 
 const restore: (() => void)[] = [];
 afterEach(() => {
@@ -40,7 +42,7 @@ async function world(others: number) {
   const dataDir = join(root, "data");
   const folder = join(root, "ledger");
   for (const dir of [dataDir, folder]) mkdirSync(dir);
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, startIn: "rex" } }));
   setEnv("PLANNOTATOR_DATA_DIR", dataDir);
   setEnv("PLANNOTATOR_TEST_SANDBOX", dataDir);
   setEnv("PLANNOTATOR_EXPERIMENTAL", "coordinator");
@@ -51,7 +53,11 @@ async function world(others: number) {
   globalThis.setTimeout = ((fn: () => void, ms?: number, ...args: []) => realTimeout(fn, ms === COORDINATOR_WATCH_SETTLE_MS ? 20 : ms, ...args)) as typeof setTimeout;
   restore.push(() => void (globalThis.setTimeout = realTimeout));
   const clock = { ahead: 0 };
-  const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale, readProjectRepo: async () => null, sessionsNow: () => Date.now() + clock.ahead, launchHosts: () => [] });
+  // The worker runs in a Rex pane.
+  const rex = startFakeRex({ remote: false });
+  restore.push(() => rex.stop());
+  const pane = rex.addSession("ledger", "Claude Code");
+  const server = await startInboxServer({ rex: createInboxRex({ socketPath: rex.socketPath, readTimeoutMs: 1_000 }), dataDir, binaryPath: null, phones: false, tailscale, readProjectRepo: async () => null, sessionsNow: () => Date.now() + clock.ahead, launchHosts: () => [] });
   restore.push(() => server.stop());
   const { store } = server;
   const project = store.ensureProject({ name: "ledger", root: folder });
@@ -63,7 +69,7 @@ async function world(others: number) {
     return (await res.json()) as Record<string, unknown>;
   };
   const bridge = { Authorization: `Bearer ${server.token}` };
-  const poll = async (session: string) => (await post(INBOX_BRIDGE_POLL_PATH, bridge, { session, host: "claude-code", project_path: folder, waitMs: 0, tags: true })).commands as Command[];
+  const poll = async (session: string) => (await post(INBOX_BRIDGE_POLL_PATH, bridge, { session, host: "claude-code", project_path: folder, waitMs: 0, tags: true, ...(session === WORKER ? { [INBOX_PLACE_POLL_FIELD]: { kind: "rex", ...pane } } : {}) })).commands as Command[];
   /** What waits for `session`, taken as its connection takes it. */
   const take = async (session: string) => {
     const commands = await poll(session);
@@ -95,8 +101,8 @@ async function world(others: number) {
   expect(looked()).toBe(true);
   // What it is told at the make, so what waits afterwards is the watch's.
   await take(COORDINATOR);
-  const listed = async (query = "") => ((await (await fetch(`${base}/api/inbox/threads${query}`, { headers: own })).json()) as { agents: InboxAgentsGroup[] }).agents[0]!;
-  return { worker, take, say, command, listed };
+  const listed = async () => ((await (await fetch(`${base}/api/inbox/threads`, { headers: own })).json()) as { agents: InboxAgentsGroup[] }).agents[0]!;
+  return { worker, take, say, command, listed, rex, pane };
 }
 
 test("past the list's cap, a coordinator is still woken when its worker asks the person something", async () => {
@@ -128,10 +134,15 @@ test("past the list's cap, a running worker reads as it does below it", async ()
 
 test("past the list's cap, the window's read for the coordinator's screen has the coordinator and its worker apart; the list keeps its cap", async () => {
   const w = await world(INBOX_AGENTS_LISTED_MAX + 5);
-  // The read this computer's window makes while the switch is on (`grid=1`).
-  const group = await w.listed("?grid=1");
+  const group = await w.listed();
   expect(group.agents).toHaveLength(INBOX_AGENTS_LISTED_MAX);
   expect(group.past_cap?.map((agent) => [agent.session, agent.state]).sort()).toEqual([[COORDINATOR, "idle"], [WORKER, "idle"]]);
-  // A read that does not ask (an older window, a script) is as before.
+  // Its worker's pane waits on a prompt: it reads so past the cap too.
+  w.rex.setStatus(w.pane.block, [{ state: "blocked", kind: "permission", app: "claude" }]);
+  const worker = async () => (await w.listed()).past_cap?.find((agent) => agent.session === WORKER);
+  for (let i = 0; i < 250 && !(await worker())?.rex_mark; i++) await Bun.sleep(20);
+  expect(await worker()).toMatchObject({ state: "waiting", rex_mark: { state: "blocked", kind: "permission" } });
+  // The switch off: as before.
+  process.env.PLANNOTATOR_EXPERIMENTAL = "";
   expect((await w.listed()).past_cap).toBeUndefined();
 });

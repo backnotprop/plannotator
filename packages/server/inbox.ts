@@ -2476,7 +2476,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   // `grid`: the read asked for Grid's fields (`grid=1`, sent only while Grid is on there); without it, the list as before Grid.
   // `clock`: a linked machine's read, which carries `now` Grid on or off (that machine's `clock_ms`).
-  // `agentsRead`: the list's 40 (`listed`); with a coordinator's own past it apart (`held`, this computer's window); or
+  // `agentsRead`: the list's 40 (`listed`); with a coordinator's own past it apart (`held`, this Inbox's own window); or
   // all of them (`every`: what decides a coordinator's wake), never a window's read.
   const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false, agentsRead: "listed" | "held" | "every" = "listed") => {
     // One pass over the store feeds both the folders' counts and the sections.
@@ -6301,7 +6301,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const at = groups.findIndex((group) => !group.machine || group.machine === machines.selfId);
     const own = at >= 0 ? groups[at]! : null;
     if (!own) return groups;
-    const hints = rexHints(own.agents.filter((agent) => agent.live).map((agent) => agent.session));
+    const hints = rexHints([...own.agents, ...(own.past_cap ?? [])].filter((agent) => agent.live).map((agent) => agent.session));
     if (hints.size === 0) return groups;
     const shown = rex.places(hints);
     if (shown.size === 0) return groups;
@@ -6309,14 +6309,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const show = reach !== null && rex.offersShow(reach);
     // The icons' status marks, from a fresh read.
     const fresh = rex.freshStatuses(hints);
-    const agents = own.agents.map((agent) => {
+    const placedIn = (agent: InboxAgent): InboxAgent => {
       const line = shown.get(agent.session);
       if (!line) return agent;
       const placed = withRexStatus({ ...agent, place: { kind: "rex" as const, line, ...(show ? { show: true as const } : {}) } }, statuses.get(agent.session));
       return withRexMark(placed, fresh.get(agent.session));
-    });
+    };
     const out = [...groups];
-    out[at] = { ...own, agents };
+    out[at] = { ...own, agents: own.agents.map(placedIn), ...(own.past_cap ? { past_cap: own.past_cap.map(placedIn) } : {}) };
     return out;
   };
   /**
@@ -7835,7 +7835,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // and this computer's own window while the `coordinator` switch is on (its list reads threads as Grid does).
         const gridRead = url.searchParams.get("grid") === "1" && (fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM || gridOn() || (coordinatorOn() && !fromDeviceDoor.get(req)));
         const machineRead = fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
-        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead, gridRead && coordinatorOn() && !fromDeviceDoor.get(req) ? "held" : "listed"));
+        const rows = perfPhase("rows", () => listModel(projectFilter, archivedMode, merged, snoozedMode, !machineRead, gridRead, machineRead, coordinatorOn() && !fromDeviceDoor.get(req) ? "held" : "listed"));
         const liveNow = new Set(live.allLive().map((s) => s.session));
         const { labels, titles } = inboxListSessionNames(sessionLabelStore, live, liveNow, merged ? machines.sessionNames() : null);
         // A linked machine's read carries this Inbox's agent faces and given names in its group: they live here

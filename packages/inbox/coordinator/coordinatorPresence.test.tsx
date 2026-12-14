@@ -119,7 +119,7 @@ test.skipIf(!hasDom)("agents past the list's cap: its face and its worker's stat
   const entry = { thread_id: 'msg_w', how: 'adopted' as const, from_message_id: null, added_at: iso(60 * MIN) };
   const c = coordinator('B7', 'Harbor desk', { chat_agent: { session: 'ses_chat', host: 'codex' }, managed: [entry] });
   const agent = (session: string, state: string) => ({ id: session, session, host: 'codex', state, live: true }) as unknown as InboxAgent;
-  setInboxAgents([{ agents: [agent('ses_new', 'idle')], past_cap: [agent('ses_chat', 'idle'), agent('ses_w', 'working')], total: 3, ended_today: 0 }]);
+  setInboxAgents([{ agents: [agent('ses_new', 'idle')], past_cap: [{ ...agent('ses_chat', 'idle'), continues: ['ses_chat_old'] }, agent('ses_w', 'working')], total: 3, ended_today: 0 }]);
   store.setCoordinatorsForTest(true, [c]);
   const codex = { kind: 'agent', host: 'codex', session: 'ses_w', name: 'Codex' };
   const row = {
@@ -138,6 +138,9 @@ test.skipIf(!hasDom)("agents past the list's cap: its face and its worker's stat
   expect(host.querySelector('.ib-co-face')?.getAttribute('data-co-face')).toBe('ses_chat');
   expect(host.querySelector('[data-worker]')?.getAttribute('data-worker')).toBe('working');
   expect(host.querySelector('[data-sidebar]')?.getAttribute('data-sidebar')).toBe('ses_new');
+  // Its face picked while it ran as an earlier session.
+  await act(async () => faces.hearAgentFacesEvent({ faces: { ses_chat_old: { face: 'glass-teal', sessions: ['ses_chat_old'] } }, rev: 100 }));
+  expect(host.querySelector('.ib-co-face [data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
 test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while a pass runs, its messages under its name', async () => {
