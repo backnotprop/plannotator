@@ -7133,10 +7133,17 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { position: relative; margin-inline-start: var(--ib-foot-group); }
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)::before,
 .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus::before { content: ""; position: absolute; inset-inline-start: calc(-1 * (var(--ib-foot-group) + 8px) / 2 - 0.5px); top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: var(--ib-foot-hair); pointer-events: none; }
+/* The same room on both sides of every hairline: the control beside it pads 10 px inside its 1 px edge, as the 👍 and
+   the step line do (the draft note has no edge: 11 px), so the words sit 23 px from it (19 on a phone). */
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:has(+ :is(.ib-footended, .ib-st-edge)),
+.pn-inbox .ib-pfoot .ib-footbtns:has(+ .ib-footstatus) > .ib-btn:last-child,
+.pn-inbox .ib-pfoot .ib-footended > .ib-btn:last-child { padding-inline-end: 10px; }
+.pn-inbox .ib-pfoot .ib-footended > .ib-btn:first-child { padding-inline-start: 10px; }
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { padding-inline-start: 11px; }
 /* A group the row wrapped onto a line of its own (footFit.ts `markFootWraps`) starts at the line's start: moved over
    its gap, not rid of it, so the row breaks where it did. */
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped],
-.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped] { inset-inline-start: calc(-1 * var(--ib-foot-group)); }
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped] { inset-inline-start: calc(-1 * var(--ib-foot-group)); }
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped] { inset-inline-start: calc(-1 * var(--ib-foot-group) - 11px); }
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped]::before,
 .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped]::before { content: none; }
 /* Needs the person: a question that holds up work or stopped the agent turns the item amber, its keycap with it. */
@@ -7146,7 +7153,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] .ib-kbd { color: inherit; border-color: color-mix(in oklch, var(--ib-st-amber) 45%, transparent); }
 .pn-inbox .ib-oq-btn[data-label-form="count"] .ib-oq-why { display: none; }
 /* Say it once: beside the open questions (or Plan), a step that waits on the person drops "· Waiting on you". */
-.pn-inbox .ib-footbtns:has(> .ib-oq-btn) .ib-st-line[data-steps-state="waiting"] :is(.ib-st-tail, .ib-st-dot:has(+ .ib-st-tail)) { display: none; }
+.pn-inbox .ib-footbtns:has(> .ib-oq-btn) .ib-st-line[data-steps-state="waiting"] .ib-st-trail { display: none; }
 /* Settled (quiet, ended, done): muted words. */
 .pn-inbox .ib-st-line:is([data-steps-state="idle"], [data-steps-state="ended"], [data-steps-state="done"]) .ib-st-name { color: var(--muted-foreground); }
 /* The draft note: words on the row's baseline, in the row's type; "Draft" in the ink of the words beside it. */

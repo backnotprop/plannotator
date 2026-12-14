@@ -99,6 +99,24 @@ describe('the uniform foot', () => {
     expect(end).toBeLessThan(start!);
   });
 
+  test('every group hairline has the same room on both sides: the control beside it pads 10 px inside its 1 px edge, like the 👍 and the step line', () => {
+    const pads = (side: 'start' | 'end', last: RegExp, also = '') =>
+      rules.filter((r) => r.selectors.some((s) => foot(s) && s.includes(also) && last.test(compounds(s).at(-1)!))).flatMap((r) => decl(r, `padding-inline-${side}`) ?? []);
+    // Today's buttons pad 13 px: before the step line or an ended session's actions, at both ends of those actions,
+    // and before the draft note, each would sit 3 px farther from its hairline than the 👍 does.
+    expect(pads('end', /^\.ib-btn:has\(\+ :is\(\.ib-footended, \.ib-st-edge\)\)$/)).toEqual(['padding-inline-end: 10px']);
+    expect(pads('end', /^\.ib-btn:last-child$/, '.ib-footended')).toEqual(['padding-inline-end: 10px']);
+    expect(pads('start', /^\.ib-btn:first-child$/, '.ib-footended')).toEqual(['padding-inline-start: 10px']);
+    expect(pads('end', /^\.ib-btn:last-child$/, ':has(+ .ib-footstatus)')).toEqual(['padding-inline-end: 10px']);
+    expect(pads('start', /^\.ib-footstatus$/)).toEqual(['padding-inline-start: 11px']);
+    expect(rules.find((r) => r.selector === '.pn-inbox .ib-btn.ib-st-line')?.toString()).toContain('padding: 0 8px 0 10px');
+  });
+
+  test('beside the open questions, a waiting step drops its whole tail, so no gap is left before its chevron', () => {
+    const once = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-footbtns:has(> .ib-oq-btn)') && s.includes('[data-steps-state="waiting"]')));
+    expect(once.map((r) => [compounds(r.selector).at(-1), decl(r, 'display')])).toEqual([['.ib-st-trail', 'display: none']]);
+  });
+
   test('a pressed 👍 is its own pill: the seam on it, and its reach hiding the seams beside it, hold only while it is unpressed', () => {
     const thumbReached = (s: string) => compounds(s).some((c) => /\.ib-(ack|react)\b/.test(c) && /:hover|:focus-visible/.test(c));
     const joins = rules.flatMap((r) => r.selectors.filter((s) => s.endsWith('::before') && ((thumb(s) && decl(r, 'content')) || thumbReached(s))));
