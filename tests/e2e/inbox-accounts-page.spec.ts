@@ -167,6 +167,9 @@ test('desktop: the row sits above Settings with claude-swap or without, plain un
   await expect(page).toHaveURL(/#accounts$/);
   await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(2);
   await expect(overview(page)).not.toContainText('@');
+  // The page fills its pane to the window's edge, as Artifacts does: no grey band on the right.
+  const pane = await overview(page).boundingBox();
+  expect(Math.round(pane!.x + pane!.width)).toBe(1440);
   await shot(page, 'desktop-page');
 
   await open(page, HIGH);

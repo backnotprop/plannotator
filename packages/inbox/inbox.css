@@ -2236,7 +2236,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-usage-fig { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; color: color-mix(in oklab, var(--warning) 70%, var(--foreground)); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib-usage-fig .ib-mk path { fill: currentColor; }
 /* Accounts page (AccountsPage.tsx). */
-.ib-ov { --ib-ov-cols: minmax(150px, 1.15fr) repeat(3, minmax(120px, 1fr)); max-width: 1080px; }
+.ib-ov { --ib-ov-cols: minmax(150px, 1.15fr) repeat(3, minmax(120px, 1fr)); }
 .ib-ov-bar { display: flex; align-items: center; gap: 14px; margin: 10px 0 22px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-ov-refresh { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 4px 2px; color: var(--muted-foreground); font: inherit; cursor: pointer; }
 .pn-inbox .ib-ov-refresh:hover:not(:disabled) { color: var(--foreground); }
