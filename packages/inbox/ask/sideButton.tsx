@@ -12,6 +12,8 @@ export interface SideButton {
   off?: string;
   /** With `off`: Debug in Side's hover card (sideDebug.ts), when this computer can start that agent in the thread's folder. */
   offAction?: { label: string; onPress: () => void };
+  /** With `off`: called when the selection bar shows the dimmed Side (Debug's one read of what can start here). */
+  offShown?: () => void;
 }
 
 /** Side with no agent mark to draw: the two bubbles, "Side chat". */
