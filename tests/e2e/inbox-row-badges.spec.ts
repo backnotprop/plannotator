@@ -717,12 +717,12 @@ test('a small phone (320, 360): the preview gives way first; ?N stays whole; the
 });
 
 // Last, so its threads change no test above.
-test('desktop, rows whose count has words (a draft, Undelivered) or open action items (the box pill): the full words, every column lined up at 1440 and 900, the subject the widest; beside a thread the short forms and the pill', async () => {
+test('desktop, rows whose count has words (a draft, Undelivered) or open action items (the box pill): the full words, aligned counts and extra subject room without words; beside a thread the short forms and the pill', async () => {
   const { page } = world;
   const deploy = scratchProject(world.src, 'deploy-app');
   const claude = world.agents[0]!;
   const action = [':::action', 'Approve the production deploy on Vercel', 'The build passed every check.', '', 'Stopped: the release cannot go out until it is approved', ':::'].join('\n');
-  const one = await claude.send({ project_path: deploy, subject: 'Approve the deploy', thread: 'prod-deploy', body: action });
+  const one = await claude.send({ project_path: deploy, subject: 'Approve the production deploy for the preview channel before the release freeze', body: action });
   const both = await claude.send({ project_path: deploy, subject: 'Deploy and a name', thread: 'release-name', body: [action, '', ':::question', 'Call it 4.2 or 5.0?', '', '- [ ] 4.2', '- [ ] 5.0', ':::'].join('\n') });
   // A draft and replies waiting on a busy agent (14 minutes, and 1,500: stuck overnight, review D1), put on rows the
   // server sent: each needs a live session or the window's own reply box to arise for real
@@ -757,9 +757,9 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
   try {
     // A list of 1150 px or more (1440, a 1192 px list; the owner, 2026-10-29): the full words and a blocked row's
     // words (`WIDE_ROW_WAIT_WORDS`), drawn and read as they are. A wide list under that (1000 and 900 px) keeps
-    // option A: the short forms in their 124 px column, the marks alone, the full words in the row's name. Every column lines up at each width, and
-    // the subject has the widest column.
-    for (const viewport of [1440, 1248, 1148]) {
+    // option A: the short forms in up to 124 px, the marks alone, the full words in the row's name.
+    // The subject grows into unused room without moving the columns that follow the words.
+    for (const viewport of [1440, 1248, 1148, 1136]) {
       const full = viewport === 1440;
       await page.setViewportSize({ width: viewport, height: 900 });
       await page.goto(world.url);
@@ -780,6 +780,19 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
         await expect(row.locator('.ib-cq > .ib-qn')).toHaveCount(questions);
         await expect(row).toHaveAccessibleName(name);
       }
+      if (viewport === 1136) {
+        const subject = page.locator(`.ib-row[data-thread-id="${one.thread_id}"] .ib-title`);
+        const fit = await subject.evaluate((el) => {
+          const row = el.closest('.ib-row')!.getBoundingClientRect();
+          const title = el.getBoundingClientRect();
+          return {
+            wraps: title.height > parseFloat(getComputedStyle(el).lineHeight),
+            whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+            inside: title.top >= row.top && title.bottom <= row.bottom,
+          };
+        });
+        expect(fit).toEqual({ wraps: true, whole: true, inside: true });
+      }
       if (full) await expect(page.locator('.ib-row .ib-bwords').first()).toBeVisible();
       else await expect(page.locator('.ib-row .ib-bwords')).toHaveCount(0);
       const layout = await page.evaluate(() => ({
@@ -789,9 +802,11 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
           const pill = r.querySelector('.ib-cw [data-undelivered]')?.getBoundingClientRect();
           return {
             id: r.dataset.threadId,
-            rights: ['.ib-subj', '.ib-cw', '.ib-bcol', '.ib-cq', '.ib-t'].map((sel) => Math.round(box(sel).right)),
+            rights: ['.ib-cw', '.ib-bcol', '.ib-cq', '.ib-t'].map((sel) => Math.round(box(sel).right)),
             subj: Math.round(box('.ib-subj').left),
             subjWidth: box('.ib-subj').width,
+            room: box('.ib-cw').right - box('.ib-subj').right,
+            words: box('.ib-cw').width,
             others: Math.max(...['.ib-from', '.ib-cw', '.ib-bcol', '.ib-cq', '.ib-t'].map((sel) => box(sel).width)),
             // The Undelivered pill itself, not just its slot (review D1): inside its column, clear of the badge column.
             pill: pill ? pill.left >= box('.ib-cw').left - 0.5 && pill.right <= box('.ib-cw').right + 0.5 && pill.right <= box('.ib-bcol').left : null,
@@ -802,9 +817,11 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
       expect(layout.list, where).toBeGreaterThanOrEqual(full ? 1150 : 900);
       if (!full) expect(layout.list, where).toBeLessThan(1150);
       expect(layout.rows.length).toBeGreaterThanOrEqual(9);
-      for (let i = 0; i < 5; i++) expect(new Set(layout.rows.map((g) => g.rights[i])).size, `column ${i} ${where}: ${JSON.stringify(layout.rows)}`).toBe(1);
+      for (let i = 0; i < 4; i++) expect(new Set(layout.rows.map((g) => g.rights[i])).size, `column ${i} ${where}: ${JSON.stringify(layout.rows)}`).toBe(1);
       expect(new Set(layout.rows.map((g) => g.subj)).size).toBe(1);
       for (const g of layout.rows) {
+        expect(g.room, `the subject clears the words ${where}`).toBeGreaterThanOrEqual(g.words);
+        if (counted.some(([id]) => id === g.id)) expect(g.room, `only the gap remains without words ${where}`).toBeLessThanOrEqual(11);
         expect(g.subjWidth, `the subject is the widest column ${where}`).toBeGreaterThan(g.others);
         if (g.pill !== null) expect(g.pill, `${g.id}: the pill stays in its column ${where}`).toBe(true);
       }

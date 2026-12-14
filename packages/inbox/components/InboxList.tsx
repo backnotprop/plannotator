@@ -323,7 +323,7 @@ function TitleCell({ row, pill = false, noPreview = false }: { row: InboxListRow
 /**
  * Below this list width the wide row of every project leaves its title cell
  * too little room (the project and agents, words, badge, open counts and time
- * columns are fixed at 220px, 124px, 52px, 84px and 76px), so the list draws
+ * columns can take 220px, 124px, 52px, 84px and 76px), so the list draws
  * the three-line rows instead.
  */
 export const WIDE_ROWS_MIN_LIST_WIDTH = 900;
