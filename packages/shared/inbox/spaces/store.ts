@@ -82,6 +82,27 @@ export function spacesDir(dataDir: string): string {
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
+/** A read of a space's events (read_space, the window's GET) returns at most this many: the default and the most. */
+export const READ_SPACE_EVENTS = 200;
+
+/**
+ * One bounded page of a space's events (oldest first). Without `since`: the most recent `limit`, and `earlier_events`,
+ * how many before them it left out. With `since` (0 is the start): the first `limit` after it, and `later_events`, how
+ * many after them are left: read on with `since` the last one's seq until there are none.
+ */
+export function eventsPage(events: Recorded[], since: number | null, limit: number = READ_SPACE_EVENTS): { events: Recorded[]; earlier_events?: number; later_events?: number } {
+  const most = Math.min(Math.max(1, Math.floor(Number.isFinite(limit) ? limit : READ_SPACE_EVENTS)), READ_SPACE_EVENTS);
+  if (since === null) {
+    const recent = events.slice(-most);
+    const earlier = events.length - recent.length;
+    return { events: recent, ...(earlier > 0 ? { earlier_events: earlier } : {}) };
+  }
+  const after = events.filter((r) => r.seq > since);
+  const page = after.slice(0, most);
+  const later = after.length - page.length;
+  return { events: page, ...(later > 0 ? { later_events: later } : {}) };
+}
+
 /** The hash a request is compared by: its JSON with keys in order. */
 export function spaceRequestHash(value: unknown): string {
   const sorted = (v: unknown): unknown =>
@@ -248,12 +269,12 @@ export class SpaceStore {
   append(id: string, write: { by: Actor; event: Event; idempotency?: SpaceIdempotency; extra?: Record<string, unknown>; link?: string }): Promise<{ result: Record<string, unknown>; state: PlanState; replayed: boolean; recorded: Recorded | null }> {
     const dir = this.dir(id);
     if (write.event.type !== "plan.created" && !existsSync(join(dir, "events.jsonl"))) throw new InboxError("not_found", "No such space.");
-    return withFolderLock(dir, () => {
+    return withFolderLock(dir, (held) => {
       if (write.idempotency) {
         const first = this.keyed(id, write.idempotency.key);
         if (first) {
           if (first.request !== write.idempotency.request) throw new InboxError("idempotency_conflict", SPACE_IDEMPOTENCY_CONFLICT);
-          if (write.link) this.linkHeld(id, write.link);
+          if (write.link) this.linkHeld(id, write.link, held);
           return { result: first.result, state: this.state(id), replayed: true, recorded: null };
         }
       }
@@ -269,10 +290,21 @@ export class SpaceStore {
       const line = JSON.stringify(parsed.data);
       const result = { seq: parsed.data.seq, stage: applied.state.stage, ...write.extra };
       // The key first: a crash before the event leaves a key whose line is not in the log, which counts as no key.
-      if (write.idempotency) appendLine(join(dir, "keys.jsonl"), JSON.stringify({ ...write.idempotency, seq: parsed.data.seq, line: sha256(line), result } satisfies KeyLine));
+      held();
+      if (write.idempotency) {
+        appendLine(join(dir, "keys.jsonl"), JSON.stringify({ ...write.idempotency, seq: parsed.data.seq, line: sha256(line), result } satisfies KeyLine));
+        held();
+      }
+      // A sessionless agent's `agt_` goes on record with the write that lands (`actor`), before its event: a crash in
+      // between leaves an actor with no write, never a write by an actor the person cannot start.
+      const owed = this.owed.get(write.by);
+      if (owed) {
+        appendLine(join(this.root, "actors.jsonl"), owed);
+        this.owed.delete(write.by);
+      }
       appendLine(join(dir, "events.jsonl"), line);
       // The thread link is part of this write: a crash before it is mended by the keyed retry (above).
-      if (write.link) this.linkHeld(id, write.link);
+      if (write.link) this.linkHeld(id, write.link, held);
       const mark = this.mark(join(dir, "events.jsonl"));
       if (mark) this.cache(dir, { ...mark, stateVersion, state: applied.state, damaged: null });
       // The line is on disk: a listener's failure must not turn the write into a refusal.
@@ -287,7 +319,7 @@ export class SpaceStore {
 
   /** A new space: one `plan.created` at seq 1. A create_space key is kept per Inbox (hosted: per team). */
   create(input: { by: Actor; title: string; summary: string; repo?: string; kind?: SpaceKind; idempotency?: SpaceIdempotency; threadId?: string }): Promise<{ id: string; state: PlanState; replayed: boolean }> {
-    return withFolderLock(this.root, async () => {
+    return withFolderLock(this.root, async (held) => {
       const created = join(this.root, "created.jsonl");
       const first = input.idempotency ? readJsonLines<CreatedLine>(created).reverse().find((line) => line.key === input.idempotency!.key) : undefined;
       if (first && first.request !== input.idempotency!.request) throw new InboxError("idempotency_conflict", SPACE_IDEMPOTENCY_CONFLICT);
@@ -299,29 +331,42 @@ export class SpaceStore {
       }
       // A key whose space a crash never wrote keeps its id.
       const id = first?.id ?? newSpaceId("pln");
-      if (input.idempotency && !first) appendLine(created, JSON.stringify({ ...input.idempotency, id } satisfies CreatedLine));
+      if (input.idempotency && !first) {
+        held();
+        appendLine(created, JSON.stringify({ ...input.idempotency, id } satisfies CreatedLine));
+      }
       const event: Event = { type: "plan.created", title: input.title, summary: input.summary, ...(input.repo === undefined ? {} : { repo: input.repo }), ...(input.kind === undefined ? {} : { kind: input.kind }) };
       const { state } = await this.append(id, { by: input.by, event, ...(input.threadId ? { link: input.threadId } : {}) });
       return { id, state, replayed: false };
     });
   }
 
+  /** A sessionless agent's actor line, owed until its write lands (`append`). */
+  private readonly owed = new WeakMap<Actor, string>();
+
   /**
    * Who an actor is here, minted once and kept: the person (`usr_`), or one agent session (`agt_`). An agent call with
-   * no session is its own agent, as another tool's message without a session is no session's: a new `agt_` each call
-   * (on record, so the person can start it), never one shared by every sessionless agent of a host.
+   * no session is its own agent, as another tool's message without a session is no session's: a new `agt_` each call,
+   * never one shared by every sessionless agent of a host. Its id goes on record (so the person can start it) only
+   * when `append` lands a write by this very Actor; a refusal, a replay or an unknown space records nothing.
    */
   async actor(who: ActorWho): Promise<Actor> {
     const name = who.name.trim().slice(0, 120) || (who.kind === "person" ? "You" : "Agent");
-    const file = join(this.root, "actors.jsonl");
     const key = actorKey(who);
+    if (!key) {
+      const minted = newSpaceId("agt");
+      const actor: Actor = { kind: who.kind, id: minted, name };
+      this.owed.set(actor, JSON.stringify({ key: `agent:${who.kind === "agent" ? (who.host ?? "") : ""}:once:${minted}`, id: minted }));
+      return actor;
+    }
     const id =
-      (key && this.findActor(who)) ??
-      (await withFolderLock(this.root, () => {
-        const again = key && this.findActor(who);
+      this.findActor(who) ??
+      (await withFolderLock(this.root, (held) => {
+        const again = this.findActor(who);
         if (again) return again;
         const minted = newSpaceId(who.kind === "person" ? "usr" : "agt");
-        appendLine(file, JSON.stringify({ key: key ?? `agent:${who.kind === "agent" ? (who.host ?? "") : ""}:once:${minted}`, id: minted }));
+        held();
+        appendLine(join(this.root, "actors.jsonl"), JSON.stringify({ key, id: minted }));
         return minted;
       }));
     return { kind: who.kind, id, name };
@@ -341,12 +386,13 @@ export class SpaceStore {
   /** Link an Inbox thread to a space (local only: never an event). The first link is the space's origin. */
   async link(spaceId: string, threadId: string): Promise<void> {
     this.state(spaceId);
-    await withFolderLock(this.dir(spaceId), () => this.linkHeld(spaceId, threadId));
+    await withFolderLock(this.dir(spaceId), (held) => this.linkHeld(spaceId, threadId, held));
   }
 
-  /** The link, once, in the space's own `links.jsonl` (its lock held). */
-  private linkHeld(spaceId: string, threadId: string): void {
+  /** The link, once, in the space's own `links.jsonl` (its lock held: `held` throws once it is not). */
+  private linkHeld(spaceId: string, threadId: string, held: () => void): void {
     if (this.links(spaceId).some((l) => l.thread_id === threadId)) return;
+    held();
     appendLine(join(this.dir(spaceId), "links.jsonl"), JSON.stringify({ space_id: spaceId, thread_id: threadId, at: this.now().toISOString() } satisfies SpaceLink));
   }
 

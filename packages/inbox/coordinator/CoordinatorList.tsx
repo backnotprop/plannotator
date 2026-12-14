@@ -8,7 +8,7 @@ import { CoordinatorAsks } from './CoordinatorAsks';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, linkHandlers, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { heldEntries, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
-import { CoordinatorPeek, type CoordinatorFace } from './CoordinatorPeek';
+import { CoordinatorPeek, OpenThread, type CoordinatorFace } from './CoordinatorPeek';
 import { peekEvents } from './coordinatorPeekModel';
 
 const NO_ACTIVITY: readonly InboxCoordinatorActivity[] = [];
@@ -98,7 +98,7 @@ function Row({ line, onOpen, history, peekOpen, onPeek, activity, cleared, face 
           events={peekEvents(line.thread, line.entry, activity, [status, second], cleared)}
           face={face}
         >
-          <button type="button" className="ib-co-btn ib-co-open-thread" onClick={() => onOpen(line.id)}>Open thread</button>
+          {!history && <OpenThread onOpen={() => onOpen(line.id)} />}
           {reason && <div className="ib-co-reason" dir="auto">{reason}</div>}
           {suggestion && <div className="ib-co-suggestion" dir="auto"><strong>Proposed next step</strong> {suggestion}</div>}
           {history?.(line)}
