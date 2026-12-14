@@ -8,6 +8,7 @@
 import type { ReactNode } from 'react';
 import { HostMark, Icon } from '../icons';
 import { CloudAccountMark } from '../cloud/accountMarks';
+export { CloudMoveLive } from '../cloud/CloudMoveLive';
 import type { ThreadMove } from '../thread/threadMoves';
 
 export function ThreadMoveLine({

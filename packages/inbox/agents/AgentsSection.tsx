@@ -349,10 +349,11 @@ const AgentRow = memo(
               , {agentHostName(entry.agent.host, entry.agent.runtime)}
               {entry.agent.place ? `, in ${entry.agent.place.line.replace(' · ', ', ').replace(' / ', ', ')}` : ''}
               {mark ? `, ${rexMarkWords(mark)}` : ''}
+              {entry.agent.moved?.state === 'there' ? ', on boat' : ''}
             </span>
           </button>
         </Tip>
-        <AgentMark id={entry.agent.id} host={entry.agent.host} name={entry.name} agent={entry.agent} picks={props.picks} statusMarks />
+        <AgentMark id={entry.agent.id} host={entry.agent.host} name={entry.name} agent={entry.agent} picks={props.picks} statusMarks onBoat={entry.agent.moved?.state === 'there' || entry.agent.moved?.state === 'back'} />
         {hasMenu && (
           <Menu.Root
             open={menuOpen}

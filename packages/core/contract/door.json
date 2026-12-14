@@ -1414,6 +1414,60 @@
       "relay": true
     },
     {
+      "name": "POST agents/:id/move",
+      "method": "POST",
+      "path": "agents/{session}/move",
+      "params": [
+        "session"
+      ],
+      "call": "postAgentMove",
+      "window": "/api/inbox/agents/{session}/move",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST agents/:id/move-cancel",
+      "method": "POST",
+      "path": "agents/{session}/move-cancel",
+      "params": [
+        "session"
+      ],
+      "call": "postAgentMoveCancel",
+      "window": "/api/inbox/agents/{session}/move-cancel",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST agents/:id/bring-back",
+      "method": "POST",
+      "path": "agents/{session}/bring-back",
+      "params": [
+        "session"
+      ],
+      "call": "postAgentBringBack",
+      "window": "/api/inbox/agents/{session}/bring-back",
+      "grant": "phone",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST threads/:id/remove-agent",
       "method": "POST",
       "path": "threads/{thread}/remove-agent",
