@@ -130,7 +130,7 @@ describe("the Archived group across linked machines", () => {
       // Sent now or not at all, from a press in A's window (its Origin and page session), as the run routes are.
       const serverSession = (await get(a.port, "/api/inbox/health")).serverSession;
       const press = (route: string, body: Json) =>
-        fetch(`${at(a.port)}/api/inbox/m/${bId}/${route}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(a.port) }, body: JSON.stringify({ serverSession, ...body }) });
+        fetch(`${at(a.port)}/api/inbox/m/${bId}/${route}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(a.port) }, body: JSON.stringify({ serverSession, idempotency_key: `window-rules-${++keys}`, ...body }) });
       expect((await press(`messages/${asked}/questions/${key}/dont-ask`, { rule: "Merge when checks pass." })).status).toBe(200);
       expect(b.store.questionsOf(asked)[0]!.dont_ask?.rule).toMatchObject({ text: "Merge when checks pass.", by: "person" });
       await client.callTool({ name: "add_rule", arguments: { rule: "Bring pictures before UI decisions.", agent_session: "ses_b" } });
