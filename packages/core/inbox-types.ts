@@ -3750,6 +3750,8 @@ export interface InboxAccount {
   usageAgeSeconds: number | null;
   /** The plan Claude Code reports (`max`, `pro`, …), from the folder-per-account read; absent from `cswap`'s. */
   plan?: string | null;
+  /** An account added here (folder-per-account read): its folder's id, which Remove takes. Absent on Main. */
+  id?: string;
 }
 
 /** Why a read of the accounts failed: a fixed code, never `cswap`'s own words. */
