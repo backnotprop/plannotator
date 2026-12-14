@@ -3,14 +3,14 @@
  * Off: every one answers `404 spaces_off`. They speak the stored names (`plan.*`, `step.updated`): the contract's types.
  *
  * - `GET /api/inbox/spaces` (`?thread_id=` the spaces an Inbox thread links to): `{ spaces: [{ id, title, kind, stage, seq, updated_at, origin_thread_id }] }`.
- * - `GET /api/inbox/spaces/:id` (`?since=<seq>`): `{ id, seq, state, events, origin_thread_id, damaged? }`, events after `since` (default all); `damaged: { seq, reason }` when the log is damaged there (it then takes no writes: `space_damaged`).
+ * - `GET /api/inbox/spaces/:id` (`?since=<seq>`): `{ id, seq, state, events, earlier_events?, origin_thread_id, damaged? }`, every event after `since`; without it (or 0) the most recent `READ_SPACE_EVENTS` and how many earlier ones it left out; `damaged: { seq, reason }` when the log is damaged there (it then takes no writes: `space_damaged`).
  * - `POST /api/inbox/spaces` `{ title, summary, kind?, repo?, thread_id?, idempotency_key? }`: a space made by the person.
  * - `POST /api/inbox/spaces/:id/events` `{ event, idempotency_key? }`: one event by the person, of the types in
  *   inbox-spaces-person.ts (else `event_not_allowed`); answers `{ seq, stage, replayed }`.
  */
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { Event, SpaceKind } from "@plannotator/shared/inbox/spaces/contract";
-import { spaceRequestHash, type SpaceStore } from "@plannotator/shared/inbox/spaces/store";
+import { recentEvents, spaceRequestHash, type SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
@@ -34,7 +34,8 @@ export async function spacesRoute(
     serverSession: string;
     json: Json;
     readBody: (req: Request) => Promise<Record<string, unknown>>;
-    farWindow?: (req: Request) => boolean;
+    /** Through the device door, the person's own: a paired phone's, or a press in a linked computer's window. */
+    personAtDoor?: (req: Request) => boolean;
   },
 ): Promise<Response | null> {
   const { json, spaces } = deps;
@@ -59,18 +60,21 @@ export async function spacesRoute(
         const id = one[1]!;
         const since = Number(url.searchParams.get("since") ?? 0);
         const { state, damaged } = spaces.read(id);
-        return json({ id, seq: state.seq, state, events: spaces.events(id, Number.isFinite(since) ? since : 0), origin_thread_id: spaces.originOf(id), ...(damaged ? { damaged } : {}) });
+        // Without since (or 0): the most recent events, and how many earlier ones are left to read with since.
+        const { recent, earlier } = Number.isFinite(since) && since > 0 ? { recent: spaces.events(id, since), earlier: 0 } : recentEvents(spaces.events(id));
+        return json({ id, seq: state.seq, state, events: recent, ...(earlier > 0 ? { earlier_events: earlier } : {}), origin_thread_id: spaces.originOf(id), ...(damaged ? { damaged } : {}) });
       }
       return json({ error: "Not found.", code: "not_found" }, 404);
     }
     if (req.method !== "POST") return json({ error: "Use GET or POST.", code: "method_not_allowed" }, 405);
     const body = await deps.readBody(req);
     if (checkServerSession(body, deps.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-    if (!isWindowRequest(req, body, deps.serverSession) && deps.farWindow?.(req) !== true) {
+    if (!isWindowRequest(req, body, deps.serverSession) && deps.personAtDoor?.(req) !== true) {
       return json({ ...INBOX_WINDOW_ONLY_BODY, error: "A person's space writes come from the Inbox window." }, 403);
     }
-    const by = await spaces.actor({ kind: "person", name: deps.personName() });
     const key = typeof body.idempotency_key === "string" && body.idempotency_key ? body.idempotency_key : null;
+    if (key && key.length > 100) throw new InboxError("invalid_request", "idempotency_key: at most 100 characters.");
+    const by = await spaces.actor({ kind: "person", name: deps.personName() });
     if (path === "/api/inbox/spaces") {
       const kind = body.kind === undefined ? undefined : SpaceKind.safeParse(body.kind);
       if (typeof body.title !== "string" || typeof body.summary !== "string" || (kind && !kind.success)) throw new InboxError("invalid_request", "title, summary: strings; kind: a space kind.");

@@ -145,7 +145,10 @@ export function lockDead(lock: LockSeen, now = Date.now()): boolean {
   }
 }
 
-/** Put `content` at `path` only if nothing is there: written whole to a temp name, then hard-linked (atomic, fails on EEXIST). */
+/**
+ * Put `content` at `path` only if nothing is there: written whole to a temp name, then hard-linked (atomic, fails on
+ * EEXIST). A disk with no hard links: an exclusive create, which a reader may see empty for a moment (live, as such).
+ */
 function createWhole(path: string, content: string): boolean {
   const temp = `${path}.${randomUUID()}.tmp`;
   writeFileSync(temp, content, { mode: 0o600, flag: "wx" });
@@ -154,7 +157,13 @@ function createWhole(path: string, content: string): boolean {
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-    throw error;
+    try {
+      writeFileSync(path, content, { mode: 0o600, flag: "wx" });
+      return true;
+    } catch (again) {
+      if ((again as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw again;
+    }
   } finally {
     unlinkSync(temp);
   }
@@ -215,22 +224,26 @@ interface LockHolder {
 /**
  * Run `work` holding the folder's lock (`.lock`): `{ pid, started, host, token }` in place at once (`createWhole`).
  * A busy lock is waited for in short sleeps (the Inbox's one thread stays free), up to `LOCK_WAIT_MS`, then
- * `space_busy`. Released only while it is still this holder's (its token).
+ * `space_busy`. Released only while it is still this holder's (its token). `work` calls `held()` right before each
+ * line it appends: a holder stalled past `LOCK_STALE_MS` may have lost the lock to a takeover, and then appends nothing.
  */
-export async function withFolderLock<T>(dir: string, work: () => T | Promise<T>, waitMs = LOCK_WAIT_MS): Promise<T> {
+export async function withFolderLock<T>(dir: string, work: (held: () => void) => T | Promise<T>, waitMs = LOCK_WAIT_MS): Promise<T> {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, ".lock");
   const body = JSON.stringify({ pid: process.pid, started: STARTED, host: HOST, token: randomUUID() } satisfies LockHolder);
+  const busy = () => new InboxError("space_busy", "Another write to this space is still running. Try again.");
   const deadline = Date.now() + waitMs;
   for (;;) {
     if (createWhole(path, body) && seeLock(path)?.content === body) break;
     const held = seeLock(path);
     if (held && lockDead(held) && takeOver(path, held, body)) continue;
-    if (Date.now() >= deadline) throw new InboxError("space_busy", "Another write to this space is still running. Try again.");
+    if (Date.now() >= deadline) throw busy();
     await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
   }
   try {
-    return await work();
+    return await work(() => {
+      if (seeLock(path)?.content !== body) throw busy();
+    });
   } finally {
     const mine = seeLock(path);
     if (mine?.content === body) removeJudged(path, mine);

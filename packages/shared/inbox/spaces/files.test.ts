@@ -4,7 +4,8 @@
  * over one dead lock, another computer's lock judged by a pid of this one, and a holder deleting a lock it no longer
  * held.
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
+import * as realFs from "node:fs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,6 +88,20 @@ test("release never deletes another holder's lock", async () => {
     writeFileSync(lock, theirs);
   });
   expect(readFileSync(lock, "utf8")).toBe(theirs);
+});
+
+test("a disk with no hard links still takes the lock, one holder at a time", async () => {
+  const { dir, lock } = folder();
+  const fs = { ...realFs };
+  // What some network and FAT disks answer to a hard link.
+  mock.module("node:fs", () => ({ ...fs, linkSync: () => { throw Object.assign(new Error("no hard links here"), { code: "EPERM" }); } }));
+  try {
+    expect(await withFolderLock(dir, () => JSON.parse(readFileSync(lock, "utf8")).pid)).toBe(process.pid);
+    writeFileSync(lock, JSON.stringify({ pid: 1, started: 1, host: `${hostname()}-elsewhere`, token: "live" }));
+    expect(await busy(dir)).toBe("space_busy");
+  } finally {
+    mock.module("node:fs", () => fs);
+  }
 });
 
 test("two processes waiting on a dead holder's lock: one takes it over, then the other; they never overlap", async () => {

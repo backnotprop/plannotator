@@ -221,6 +221,8 @@ interface DoorRoute {
   machineOnly?: true;
   /** The only body fields it takes (with `idempotency_key`); any other is refused (`422`) before the window route runs. */
   only?: readonly string[];
+  /** As `only` for the body; the window route's answer goes back whole. */
+  takes?: readonly string[];
   /** A field the door takes besides `only` and never hands to the window route: the caller's note, told after it applies. */
   note?: string;
   /**
@@ -492,6 +494,13 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^capabilities$/, window: () => "/api/inbox/capabilities", machineOnly: true },
   // `capability_note`: which agent there turned it, so this computer posts its own line (inbox-capability-note.ts).
   { method: "POST", route: /^capabilities$/, window: () => "/api/inbox/settings", machineOnly: true, only: INBOX_CAPABILITY_SWITCH_KEYS, note: CAPABILITY_NOTE_FIELD },
+  // Local spaces (experimental switch `spaces`, inbox-spaces.md) live on the computer that made them: a phone and a linked
+  // computer's window read and write them there. The window's own routes, so the same switch (`404 spaces_off`), the
+  // person's bar and refusals; a write takes only the fields the person's own write sends.
+  { method: "GET", route: /^spaces$/, window: () => "/api/inbox/spaces" },
+  { method: "GET", route: /^spaces\/([^/]+)$/, window: (m) => `/api/inbox/spaces/${m[1]}` },
+  { method: "POST", route: /^spaces$/, window: () => "/api/inbox/spaces", takes: ["title", "summary", "kind", "repo", "thread_id"] },
+  { method: "POST", route: /^spaces\/([^/]+)\/events$/, window: (m) => `/api/inbox/spaces/${m[1]}/events`, takes: ["event"] },
 ];
 
 /**
@@ -1363,8 +1372,9 @@ export function createInboxDevices(context: InboxDevicesContext) {
     for (const refused of entry.refuse ?? []) {
       if (fields[refused.field] !== undefined) throw new InboxError("validation_error", refused.message, { field: refused.field });
     }
-    const outside = entry.only ? Object.keys(fields).find((field) => field !== "idempotency_key" && field !== entry.note && !entry.only!.includes(field)) : undefined;
-    if (outside !== undefined) throw new InboxError("validation_error", `${outside}: not taken here; only ${entry.only!.join(", ")}.`, { field: outside });
+    const taken = entry.only ?? entry.takes;
+    const outside = taken ? Object.keys(fields).find((field) => field !== "idempotency_key" && field !== entry.note && !taken.includes(field)) : undefined;
+    if (outside !== undefined) throw new InboxError("validation_error", `${outside}: not taken here; only ${taken!.join(", ")}.`, { field: outside });
     const missing = entry.requires?.find((field) => !(field in fields));
     if (missing !== undefined) throw new InboxError("validation_error", `${missing}: required here.`, { field: missing });
     // The caller's note goes no further than here: the window route gets the write alone.
