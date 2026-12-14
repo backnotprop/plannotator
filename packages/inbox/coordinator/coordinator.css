@@ -499,3 +499,83 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-switching > .ib-co-hint { margin-top: 4px; padding-left: 21px; }
 .ib-pm-pos[data-phone] .ib-co-agm { width: auto; max-width: none; }
 .ib-co-switching .ib-run-spin { margin: 3px 1.5px 0; }
+
+/* The coordinator's chat as a message feed (approval "coordinator-chat-feed", 2026-12-14: the owner's "the feed needs to
+   be more of a message feed versus looking like an email, where your messages look like your messages, mine look like
+   mine"). The coordinator chat only; every other thread keeps its letters. Thread.tsx folds no message here and draws
+   the run line at the feed's foot (`.ib-co-runfoot`).
+   - One readable column, the composer under it.
+   - The person: a bubble on the right, no header; its time, Reply and More beside it on hover (always on touch).
+   - The coordinator: open text on the left under its face, name and time, once per run of its messages; a run's later
+     messages keep Reply and More in a strip that shows on hover.
+   - No rule between messages: space, tight within one speaker's run, wider where the speaker changes. */
+.pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
+.pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in oklch, var(--foreground) 11%, var(--card)); }
+.pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
+.pn-inbox [data-co-chat] > .ib-pfoot { border-top: 0; background: transparent; }
+.pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
+
+.pn-inbox [data-co-chat] .ib-message + .ib-message { border-top: 0; padding-top: 0; margin-top: 8px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="agent"],
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="person"] { margin-top: 18px; }
+
+/* The person's message. */
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] { display: flex; align-items: flex-start; justify-content: flex-end; gap: 6px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline {
+  display: flex; width: auto; height: auto; min-height: 40px; margin: 0; padding: 0; flex: none; opacity: 0; transition: opacity 120ms;
+}
+.pn-inbox [data-co-chat] .ib-message[data-author="person"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline > :not(.ib-fl-tm) { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-msg {
+  flex: 0 1 auto; min-width: 0; max-width: min(78%, 560px); padding-left: 0; display: flex; flex-direction: column; align-items: flex-end;
+}
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-body { background: var(--co-bubble); border-radius: 20px; padding: 9px 16px; min-width: 0; max-width: 100%; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="person"] .ib-body { border-top-right-radius: 8px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"]:has(+ .ib-message[data-author="person"]) .ib-body { border-bottom-right-radius: 8px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-body [data-print-region="article"] > :last-child { margin-bottom: 0; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { margin: 4px 6px 0; text-align: right; }
+/* Its wait, under the bubble: one quiet line, its buttons as words ("Undelivered · it gets this when its turn ends · Take back"). */
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: block; margin: 5px 6px 0; text-align: right; line-height: 1.5; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-dl-main, .ib-dl-text, .ib-dl-acts, .ib-tipwrap) { display: inline; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-dl-acts::before { content: " · "; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered svg { display: inline-block; vertical-align: -2px; margin: 0 4px 0 0; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-sendnow, .ib-takeback) {
+  display: inline; min-width: 0; min-height: 0; height: auto; padding: 0; border: 0; background: none; font: inherit; font-weight: 550; color: var(--foreground);
+  text-decoration: underline; text-decoration-color: color-mix(in oklch, var(--foreground) 30%, transparent); text-underline-offset: 3px; cursor: pointer;
+}
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-m-why { display: none; }
+
+/* The coordinator's message: face, name and time on one line, the time beside the name. */
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline { display: flex; align-items: center; gap: 10px; height: 30px; margin-bottom: 4px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > :is(.ib-fl-meta, .ib-fl-chips) { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > .ib-fl-nm { flex: 0 1 auto; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > .ib-fl-tm { flex: 1; justify-content: flex-start; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 0; transition: opacity 120ms; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:is(:hover, :focus-within) > .ib-fline > .ib-fl-tm > * { opacity: 1; }
+@media (hover: hover) {
+  /* A run's later messages: no header, its buttons in a strip at the top right on hover. */
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] { position: relative; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] > .ib-fline {
+    position: absolute; top: -8px; right: 0; z-index: 1; width: auto; height: 30px; margin: 0; padding: 0 4px; border-radius: 8px;
+    background: var(--card); opacity: 0; transition: opacity 120ms;
+  }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] > .ib-fline > :not(.ib-fl-tm) { display: none; }
+}
+@media (hover: none) {
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline { opacity: 1; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline .ib-fl-tm > :not([data-full-when], .ib-mmore) { display: none; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-fline > .ib-fl-tm > * { opacity: 1; }
+}
+@media (max-width: 767px) {
+  .pn-inbox [data-co-chat] > .ib-pbody { padding-inline: 14px; }
+  .pn-inbox [data-co-chat] > .ib-pfoot { padding-inline: 12px; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-msg { max-width: 86%; }
+}
+
+/* The feed's foot: the coordinator at work (RunLine), after every message and the person's waiting replies. */
+.ib-co-runfoot { margin-top: 22px; }
+.ib-co-runfoot > .ib-run { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > * { transition: none; }
+}
