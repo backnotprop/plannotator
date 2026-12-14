@@ -66,8 +66,9 @@ test('repro: the coordinator chat follows the person\'s send (QA flow)', async (
   await expect(pane.locator('[data-co-run-foot]')).toHaveCount(0, { timeout: 60_000 });
   const chat = (await pane.getAttribute('data-thread-id'))!;
   const firstAgent = (await pane.locator('article[data-author="agent"]').first().getAttribute('data-message-article'))!;
-  const wire = await (await fetch(`http://127.0.0.1:${port}/api/inbox/coordinators`)).json() as { coordinators: { thread_id: string; chat_agent?: { session: string } }[] };
-  const session = wire.coordinators.find((c) => c.thread_id === chat)?.chat_agent?.session ?? '';
+  const wire = await page.evaluate(() => fetch('/api/inbox/coordinators').then((r) => r.json())) as { coordinators?: { thread_id: string; chat_agent?: { session: string } }[] };
+  const session = wire.coordinators?.find((c) => c.thread_id === chat)?.chat_agent?.session ?? '';
+  expect(session, JSON.stringify(wire).slice(0, 400)).not.toBe('');
   const log: unknown[] = [{ chat, firstAgent, session }];
   for (const name of ['Changelog for 2.4', 'Signing fix']) {
     const r = spawnSync(binary, ['inbox', 'coordinator', 'start', '--session', session, '--agent', 'pi', '--project', 'harbor', '--name', name, '--body', `${name}: get it ready for 2.4.`], { env, encoding: 'utf8', timeout: 60_000 });
