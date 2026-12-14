@@ -69,7 +69,7 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
 /** The recap is an explicit read. Opening the chat leaves its unread or linked message in place. */
 /** Its face at the chat's foot while it works; the header's gives way meanwhile (coordinator.css). */
 export function CoordinatorRunFace({ coordinator, thread }: { coordinator: InboxCoordinator; thread: InboxThread }) {
-  return <CoordinatorFace chat={coordinator.thread_id} host={chatAgentHost(coordinator, thread.messages[0])} name={coordinatorName(coordinator, thread)} size={20} checking />;
+  return <CoordinatorFace chat={coordinator.thread_id} host={chatAgentHost(coordinator, thread.messages[0])} name={coordinatorName(coordinator, thread)} size={20} moving />;
 }
 
 export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, showList }: HeaderProps) {
