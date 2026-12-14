@@ -91,6 +91,10 @@ function setup(start: { on?: boolean } = {}) {
     },
     onProjects: (c) => void projects.push(c.settings),
     ticked: async () => ["prj_a", "prj_b"],
+    projectOfFolder: async (folder) => {
+      if (folder !== "~/code/notes") throw new InboxError("folder_missing", `${folder} isn't there. Pick another folder.`);
+      return "prj_b";
+    },
     notRunning: () => state.notRunning,
     restart: async (c) => {
       if (state.restartFails) throw new InboxError("not_restarted", "It could not be started again.");
@@ -377,6 +381,16 @@ describe("the person's parts", () => {
     await save({ looks_after: ["prj_a"] });
     await save({ looks_after: "all", opens: ["prj_a"] });
     expect(projects).toHaveLength(2);
+  });
+
+  test("a folder added joins what is ticked, with every project or a list; one that isn't there changes nothing", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    const add = (folder: string) => call(at(id, "settings"), { body: { settings: {}, add_folder: folder } });
+    expect((await add("~/code/notes"))?.json.coordinator.settings).toMatchObject({ looks_after: "all", opens: ["prj_b"] });
+    await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a"] } } });
+    expect((await add("~/code/gone"))?.json.error).toContain("isn't there");
+    expect((await add("~/code/notes"))?.json.coordinator.settings.looks_after).toEqual(["prj_a", "prj_b"]);
   });
 
   test("settings: each field checked, the rest kept, defaults until changed", async () => {
