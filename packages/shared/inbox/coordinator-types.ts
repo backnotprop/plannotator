@@ -176,6 +176,8 @@ export interface InboxCoordinator {
   chat_agent?: { session: string; host: string | null };
   /** On the same answer only: the project its chat is in. */
   sits_in?: string;
+  /** On the window's read only (`machines=1`, never stored): the linked computer it lives on; its writes go there. Absent: this computer's. */
+  machine?: string;
   /** On `GET /api/inbox/coordinators` only (never stored): a switch its new agent has not taken yet. Absent: none, or an older Inbox. */
   switching?: InboxCoordinatorSwitching;
   /** The folders its ticked projects open by (a project's root, or the worktree or subfolder picked of it), whoever is its agent. Absent: never settled yet. */
