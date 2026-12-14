@@ -1321,7 +1321,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
   // The view rides the address (`view=full|side`; fileView.ts): a link without it opens by the remembered choice, else by kind.
   const fileAttachment = file ? (allFiles.find((a) => a.id === file.id) ?? null) : null;
   const viewOf = (narrow: boolean) =>
-    file ? fileViewFor(fileAttachment ?? carriedFile(thread.messages, file.id) ?? { kind: 'file' }, { address: parseFileView(file.view), choice: readFileViewChoice(), narrow }) : 'side';
+    file ? fileViewFor(fileAttachment ?? carriedFile(thread.messages, file.id) ?? { kind: 'file' }, { address: parseFileView(file.view) ?? (coordinatorChat || coordinatorWorker ? 'side' : null), choice: readFileViewChoice(), narrow }) : 'side';
   /** The view the file is in, as the address carries it (a phone's or a stacked window's room left out). */
   const full = viewOf(false) === 'full';
   /** What the window shows: full screen also wherever there is no room for the file beside the thread. */
@@ -1359,7 +1359,7 @@ export function ThreadPane({ coordinatorChat = false, runLead, coordinatorWorker
     // Side by side picked in a full screen opened from the thread swaps it in place: so does its Undo, and × then closes the file again.
     const undoInPlace = viewBefore === 'full' && !fullFromSide;
     setFull(next === 'full');
-    if (phone || fileStacked) return;
+    if (phone || fileStacked || coordinatorChat || coordinatorWorker) return;
     const before = readFileViewChoice();
     writeFileViewChoice(next);
     if (before === next) return;

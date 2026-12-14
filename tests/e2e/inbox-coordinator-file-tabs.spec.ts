@@ -269,6 +269,28 @@ test('the chat\'s file over a worker\'s file: each tab closes and stays closed, 
   }
 });
 
+test('an HTML page from the chat opens in its tab, and Full screen and back leave no toast over the box', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await chatPane(page).locator('[data-attachment-name="landing.html"]').first().click();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await expect(viewer(page)).toBeVisible();
+    await expect(viewer(page)).not.toHaveClass(/ib-full/);
+    const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
+    expect(Math.round((await viewer(page).boundingBox())!.y)).toBe(Math.round(strip.y + strip.height));
+    await viewer(page).getByRole('button', { name: 'Full screen' }).first().click();
+    await expect(viewer(page)).toHaveClass(/ib-full/);
+    await viewer(page).getByRole('button', { name: 'Side by side' }).first().click();
+    await expect(viewer(page)).not.toHaveClass(/ib-full/);
+    await expect(page.locator('.ib-toast')).toHaveCount(0);
+    await shots2(page, '6-chat-html-tab');
+  } finally {
+    await context.close();
+  }
+});
+
 test('with Open to the side on, the chat\'s file is still drawn in its tab', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
