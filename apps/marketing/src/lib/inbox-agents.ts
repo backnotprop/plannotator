@@ -151,7 +151,7 @@ export const TIERS: TierInfo[] = [
     short: 'Paired in Settings → Cloud agents and reached through the relay',
     has: ['tool'],
     baseline: 'Inbox through the relay, paired in Settings',
-    note: 'Only a webhook wakes one. Without it the agent checks for your messages itself',
+    note: 'Your reply wakes one through its webhook or API trigger. Without one it checks for your messages itself',
   },
 ];
 
@@ -1598,10 +1598,10 @@ export const AGENTS: Agent[] = [
     slug: 'other-mcp-agents',
     name: 'Any MCP agent',
     tier: 'mcp',
-    lede: 'VS Code and Devin Desktop and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
+    lede: 'VS Code and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
     diff: 'Inbox only · you add it in most apps',
     inbox: {
-      tool: mcpTool('Add `plannotator inbox mcp` as a stdio MCP server named `plannotator-inbox`. The Inbox’s first screen and Settings give the exact step for each app.', 'IB:323-336; AG (windsurf, claude-app)'),
+      tool: mcpTool('Add `plannotator inbox mcp` as a stdio MCP server named `plannotator-inbox`. The Inbox’s first screen and Settings give the exact step for each app.', 'IB:323-336; AG (claude-app)'),
       reply: notWoken('IB:353'),
       start: noStart,
       permissions: noPermissions,
@@ -1614,12 +1614,11 @@ export const AGENTS: Agent[] = [
     },
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
-      openInbox('Devin Desktop and the Claude app are connected if it finds them. Editors are never changed for you.'),
+      openInbox('The Claude app is connected if it finds it. Editors are never changed for you.'),
       { do: 'Add the Inbox to your agent as a stdio MCP server named `plannotator-inbox`. Settings → Agents has the exact step for your app.', code: 'plannotator inbox mcp', prompt: 'after' },
     ],
     other: [
       { title: 'VS Code', steps: [{ do: 'Use Install in VS Code in Settings → Agents, or run this.', code: 'code --add-mcp \'{"name":"plannotator-inbox","type":"stdio","command":"plannotator","args":["inbox","mcp"]}\'' }] },
-      { title: 'Devin Desktop', steps: [{ do: 'Adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
       { title: 'Zed', steps: [{ do: 'Merge it into Zed’s settings.', file: '~/.config/zed/settings.json', code: '{ "context_servers": { "plannotator-inbox": { "command": "plannotator", "args": ["inbox", "mcp"], "env": {} } } }' }] },
       { title: 'The Claude app', steps: [{ do: 'Merge it into `mcpServers` in Claude → Settings → Developer → Edit Config. Then quit and reopen Claude.', code: MCP_JSON }] },
       { title: 'JetBrains', steps: [{ do: 'Paste it in Settings → Tools → AI Assistant → Model Context Protocol (MCP) → Add.', code: MCP_JSON }] },

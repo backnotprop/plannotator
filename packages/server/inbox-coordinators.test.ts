@@ -93,14 +93,14 @@ describe("the file", () => {
     writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [c] }));
     const store = createInboxCoordinators(dir);
     const read = store.list()[0]!;
-    expect(read.settings).toEqual({ extra: true, starts_with: null, looks_after: "all" } as never);
+    expect(read.settings).toEqual({ extra: true, starts_with: null, looks_after: "all", opens: [] } as never);
     expect([read.summary, read.pointed, read.managed[0]!.status_line]).toEqual([undefined, undefined, undefined]);
     expect(read.activity?.map((a) => a.kind)).toEqual(["woke"]);
     expect(read.managed[0]!.flagged).toEqual([{ question_id: "q2", why: "Moved.", question: null, from_message_id: null, at, decision: null, decided_at: null }]);
     store.setSummary("coo_1", "Shipped the guide links.");
     const written = JSON.parse(readFileSync(fileOf(dir), "utf8")).coordinators[0];
     expect(written.newer).toBe("kept");
-    expect(written.settings).toEqual({ extra: true, starts_with: null, looks_after: "all" });
+    expect(written.settings).toEqual({ extra: true, starts_with: null, looks_after: "all", opens: [] });
     expect(written.managed[0].later_field).toEqual({ x: 1 });
     expect(written.summary.text).toBe("Shipped the guide links.");
   });

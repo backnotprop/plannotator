@@ -38,6 +38,12 @@ test("the person's settings go under the Inbox's: env merged name by name, both 
   for (const [name, person, merged] of cases) expect(mergeClaudeLaunchSettings(person, OURS), name).toEqual(merged);
 });
 
+test("a coordinator's other projects join the folders the person already opened to Claude, never replace them", () => {
+  const ours = { ...OURS, permissions: { ...OURS.permissions, additionalDirectories: ["/code/ledger", "/code/website"] } };
+  const merged = mergeClaudeLaunchSettings({ permissions: { additionalDirectories: ["~/notes", "/code/ledger"] } }, ours);
+  expect(merged.permissions).toMatchObject({ additionalDirectories: ["~/notes", "/code/ledger", "/code/website"], allow: OURS.permissions.allow });
+});
+
 test("the file at start: a ~ or relative path is home's; missing, not JSON or not an object says so with the path only", () => {
   const home = mkdtempSync(join(tmpdir(), "plannotator-claude-settings-file-"));
   dirs.push(home);
