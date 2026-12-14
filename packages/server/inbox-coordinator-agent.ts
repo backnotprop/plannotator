@@ -20,14 +20,14 @@
  * (inbox-coordinator-run.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
  */
-import { isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import { inboxHostName, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
+import type { InboxCoordinator, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
-import type { InboxCoordinatorStore } from "./inbox-coordinators";
+import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
 import { COORDINATOR_RUN_VERBS, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 
@@ -58,6 +58,8 @@ export interface CoordinatorAgentDeps {
   list: () => { rows: InboxListRow[]; agents: InboxAgent[] };
   /** A thread's latest checklist. */
   steps: (threadId: string) => InboxSteps | null;
+  /** This computer's projects: `person` names the ones the person's "Looks after" holds. */
+  projects: () => { id: string; name: string }[];
   /**
    * The thread's agent is stopped now: its newest launch's run line, a session the person started there too (whose
    * thread `stop` and `restart` refuse, `person_took_over`). Absent: never read as stopped.
@@ -259,10 +261,17 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const threads = live.map((entry) => personOf(inOf(entry, list, ids), chat, t));
         // The summary lines the person cleared, newest first: the window draws none of them, nor the same words written again.
         const cleared = [...(c.cleared ?? [])].reverse();
-        const json = { ...chatPersonOf(chat), cleared, threads };
+        // What the person wrote for it and chose on its page: only this chat's own agent reads them (`coordinatorOfSession`).
+        const instructions = c.instructions ?? null;
+        const { starts_with, max_open, looks_after } = coordinatorSettings(c);
+        const settings = { starts_with, max_open, looks_after };
+        const json = { ...chatPersonOf(chat), instructions, settings, cleared, threads };
         const head = `In your chat: last here ${json.last_here ? `${ageWords(t - Date.parse(json.last_here))} ago` : "never"}.`;
+        const wrote = instructions
+          ? [`Their instructions for you (saved ${ageWords(t - Date.parse(instructions.at))} ago):`, ...instructions.text.split("\n").map((l) => (l ? `  ${l}` : ""))]
+          : ["They gave you no instructions."];
         const clears = cleared.map((x) => `  summary line they cleared (${x.at}): ${x.text}`);
-        return { text: [head, ...clears, ...threads.map(personText)].join("\n"), json };
+        return { text: [head, ...wrote, settingsText(settings, deps.projects), ...clears, ...threads.map(personText)].join("\n"), json };
       }
       let entry = liveEntry(c, ask.thread!);
       if (!entry) {
@@ -378,6 +387,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       return Response.json({ code: error.code, error: error.message, ...error.details }, { status: STATUS[error.code] ?? 422 });
     }
   };
+}
+
+/** The person's settings in the words of their page; a project not on this computer reads as its id. */
+function settingsText(s: InboxCoordinatorSettings, projects: CoordinatorAgentDeps["projects"]): string {
+  const starts = s.starts_with ? inboxHostName(s.starts_with) : "the Inbox's choice";
+  const known = s.looks_after === "all" ? [] : projects();
+  const looks = s.looks_after === "all" ? "every project" : s.looks_after.map((id) => known.find((p) => p.id === id)?.name ?? id).join(", ");
+  return `Their settings: new threads start with ${starts} · at most ${s.max_open} of yours open · looking after ${looks}`;
 }
 
 function personText(p: ReturnType<typeof personOf>): string {

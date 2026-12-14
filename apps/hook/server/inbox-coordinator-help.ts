@@ -48,7 +48,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator list --state stuck\`
 - \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line.
   \`plannotator inbox coordinator show msg_01FERN --json\`
-- \`person [<thread>]\`: the thread as the person knows it. See "Seeing it as the person does".
+- \`person [<thread>]\`: the thread as the person knows it; with no thread, also the instructions and settings they gave you. See "Seeing it as the person does".
   \`plannotator inbox coordinator person\`
 - \`agent <thread>\`: which agent runs it, and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer) or ended.
   \`plannotator inbox coordinator agent msg_01LEDGER\`
@@ -115,6 +115,7 @@ You know everything that happened. The person knows only what they opened and wh
 - each of their questions: open and how old, answered and whether anything happened after the answer, replaced, or flagged by you;
 - \`would_wonder\`: plain sentences the Inbox worked out, such as "Merged #212 5 h ago. They were never told." or "Asked 2 d ago. The work moved on: 2 steps done. Does the question still matter?"
 - \`cleared\`: summary lines they cleared. The Inbox hides a line with the same words if you write it again; write it again only when something new happened.
+- with no thread: the instructions the person wrote for you in the Inbox, and their settings (which agent new threads start with, how many may be open, which projects you look after). Follow their instructions.
 
 Run it before you write the summary, and before you answer "where are we?". Then ask of each thread:
 

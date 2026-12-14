@@ -54,6 +54,7 @@ function setup(start: { on?: boolean } = {}) {
     threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
     list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting" }), row("msg_fern"), row("msg_done")], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null } as unknown as InboxAgent] }),
     steps: () => null,
+    projects: () => [{ id: "prj_h", name: "harbor" }, { id: "prj_l", name: "ledger" }],
     stopped: (id) => state.stopped.has(id),
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     now: () => state.now,
@@ -176,6 +177,40 @@ describe("see", () => {
     const after = await call({ verb: "person" });
     expect(after?.json.json.cleared).toEqual([{ text: "Stuck: ledger rounding, tests red", at: "2026-12-03T09:00:00.000Z" }]);
     expect(after?.json.text).not.toContain("Merged: harbor docs links, #212");
+  });
+
+  test("person with no thread: the person's instructions and settings, to this chat's own agent only", async () => {
+    const { call, coordinators, id } = setup();
+    const none = await call({ verb: "person" });
+    expect(none?.json.json).toMatchObject({ instructions: null, settings: { starts_with: null, max_open: 4, looks_after: "all" } });
+    expect(none?.json.text).toContain("They gave you no instructions.");
+    expect(none?.json.text).toContain("new threads start with the Inbox's choice · at most 4 of yours open · looking after every project");
+
+    coordinators.setInstructions(id, "Never merge without my yes.\nKeep at most two threads open on harbor.", new Date(T0 - 3 * H));
+    coordinators.setSettings(id, { starts_with: "codex", max_open: 2, looks_after: ["prj_h", "prj_gone"] });
+    const seen = await call({ verb: "person" });
+    expect(seen?.json.json).toMatchObject({
+      instructions: { text: "Never merge without my yes.\nKeep at most two threads open on harbor.", at: at(3) },
+      settings: { starts_with: "codex", max_open: 2, looks_after: ["prj_h", "prj_gone"] },
+    });
+    const lines = seen?.json.text.split("\n");
+    expect(lines.slice(1, 5)).toEqual([
+      "Their instructions for you (saved 3 h ago):",
+      "  Never merge without my yes.",
+      "  Keep at most two threads open on harbor.",
+      // A project not on this computer: its id.
+      "Their settings: new threads start with Codex · at most 2 of yours open · looking after harbor, prj_gone",
+    ]);
+    // A thread's own person view, and any other session, never carry them.
+    expect((await call({ verb: "person", thread: "msg_led" }))?.json.text).not.toContain("Never merge");
+    const other = await call({ verb: "person" }, { session: "ses_worker" });
+    expect(other).toMatchObject({ status: 403, json: { code: "not_a_coordinator" } });
+    expect(JSON.stringify(other)).not.toContain("Never merge");
+    // That session made a coordinator of its own chat: it reads its own, never the first one's.
+    coordinators.make({ thread_id: "msg_other", name: null });
+    const own = await call({ verb: "person" }, { session: "ses_worker" });
+    expect(own?.json.json.instructions).toBeNull();
+    expect(own?.json.text).not.toContain("Never merge");
   });
 });
 

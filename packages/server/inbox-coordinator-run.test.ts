@@ -104,6 +104,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     threadOfMessage: () => null,
     list: () => ({ rows: [], agents: [] }),
     steps: () => null,
+    projects: () => [],
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     run,
     now: () => state.now,
