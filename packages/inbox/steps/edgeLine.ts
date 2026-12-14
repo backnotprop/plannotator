@@ -33,6 +33,9 @@ export interface EdgeLine {
   live?: boolean;
 }
 
+/** The shimmer band's half-width, after Motion Primitives' TextShimmer: 2 px for each character of the name. */
+export const shimmerSpread = (words: string): string => `${words.length * 2}px`;
+
 
 /**
  * The line for one list. The current step: the waiting one while the list waits on the person, else the one in

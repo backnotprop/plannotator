@@ -11,7 +11,7 @@
  * A polite live region says the new step.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import type { InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { agentName } from '../format';
@@ -20,7 +20,7 @@ import { pollWhileShown } from '../data/shownPoll';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { presenceClass, stepsButtonList, stepsName, type StepsAnsweredSince } from './model';
-import { stepsEdgeLine, type EdgeMark } from './edgeLine';
+import { shimmerSpread, stepsEdgeLine, type EdgeMark } from './edgeLine';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsLists, type StepsFolds } from './StepsList';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
@@ -139,7 +139,12 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
                 <span className="ib-st-dot ib-st-at">·</span>
               </>
             )}
-            <span className="ib-st-name" dir="auto" data-steps-live={line.live ? '' : undefined}>
+            <span
+              className="ib-st-name"
+              dir="auto"
+              data-steps-live={line.live ? '' : undefined}
+              style={line.live ? ({ '--ib-st-spread': shimmerSpread(line.words) } as CSSProperties) : undefined}
+            >
               {line.words}
             </span>
             {line.tail && (

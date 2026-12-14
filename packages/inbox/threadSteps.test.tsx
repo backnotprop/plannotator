@@ -462,6 +462,27 @@ test.skipIf(!hasDom)('the name shimmers only while the session works on that ste
   expect(live(withStatuses(['done', 'done', 'done']))).toEqual([]);
 });
 
+test.skipIf(!hasDom)("the shimmer band's half-width follows the name's length, 2 px a character; no band off the working step", () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => void (root = createRoot(host!)));
+  const spread = (list: InboxStepsWire) => {
+    act(() => root!.render(<StepsButton lists={[list]} phone={false} onWaiting={() => null} />));
+    return (button()!.querySelector('.ib-st-name') as HTMLElement).style.getPropertyValue('--ib-st-spread');
+  };
+  const named = (step: string) => {
+    const l = withStatuses(['done', 'doing', 'todo']);
+    l.steps[1] = { ...l.steps[1]!, step };
+    return l;
+  };
+  expect(spread(named('Retry worker on pg-boss'))).toBe('46px');
+  expect(spread(named('Ship it'))).toBe('14px');
+  expect(spread(named('Reconcile the acme supplier invoices against the bank export'))).toBe('120px');
+  expect(spread(withStatuses(['done', 'doing', 'todo'], 'idle'))).toBe('');
+  expect(spread(list('working'))).toBe('');
+});
+
 test.skipIf(!hasDom)('the time on the step follows the clock once a minute with no new read; never while the tab is hidden; none without a time; gone on unmount', () => {
   const T0 = new Date(2026, 10, 3, 15, 0).getTime();
   const fresh = withStatuses(['done', 'doing', 'todo']);
