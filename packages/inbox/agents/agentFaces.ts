@@ -30,7 +30,7 @@ import { isInboxAgentTile, readInboxAgentFaces, type InboxAgentFaceChange, type 
 import type { InboxAgent, InboxAgentsGroup } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { selfMachineId } from '../inboxUrl';
-import { inboxAgentsFlat, inboxAgentsNow, onInboxAgentsSet } from '../agentsList';
+import { inboxAgentsFlat, inboxAgentsNow, onInboxAgentsSet, withPastCap } from '../agentsList';
 import { AGENT_FACES, type AgentFace, type OurFace } from './faceChoices';
 import { loadAgentFaceArt } from './faceArtLoad';
 import { hearOwnIcons, ownFaceShows, ownIconsNow } from './ownIcons';
@@ -189,7 +189,7 @@ function rebuild(): void {
   // A listed agent is every id of its chain: a launch's session, the session a conversation went on as.
   const direct = new Map(next);
   const directNames = new Map(names);
-  for (const agent of inboxAgentsFlat(inboxAgentsNow())) {
+  for (const agent of inboxAgentsFlat(withPastCap(inboxAgentsNow()))) {
     const chain = chainOf(agent);
     const face = chain.map((id) => direct.get(id)).find((found) => found !== undefined);
     if (face) for (const id of chain) if (!direct.has(id)) next.set(id, face);

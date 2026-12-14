@@ -1,7 +1,7 @@
 /**
  * The rolling lines under "<agent> is working" (parts/RunSteps.tsx, data/runSteps.ts): what the frames from the
  * Inbox's event stream put on screen. The step before and the step now, the detail under it, the count on the line;
- * a quiet turn says so and its spinner stops, unless a tool is running; the open list; the line left once it is over;
+ * a turn the Inbox calls silent says so beside them; the open list; the line left once it is over;
  * and frames merging (a burst, a late frame of an older turn, a new turn).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -64,16 +64,13 @@ test.skipIf(!hasDom)('working: the step before, the step now and its detail; the
   expect(el.querySelector('.ib-rs-row[data-s="0"]')).toBe(thinking);
 });
 
-test.skipIf(!hasDom)('gone quiet: the detail says for how long and the spinner stops; a tool still running is never quiet', () => {
-  const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
-  frame(turn([step(1, 'Thinking', { detail: 'Hm.' })]));
-  expect(el.querySelector('.ib-run')!.hasAttribute('data-quiet')).toBe(false);
-  act(() => setSystemTime(new Date(T0 + 1000 + 4 * 60_000)));
-  frame(turn([step(1, 'Thinking', { detail: 'Hm.' })]));
-  expect(el.querySelector('.ib-run')!.hasAttribute('data-quiet')).toBe(true);
-  expect(rows(el).at(-1)).toBe('2 No activity for 4 min');
-  frame(turn([step(1, 'Thinking', { end: T0 + 2000 }), step(2, 'Ran bun test')], { heard_at: T0 + 2000 }));
-  expect(el.querySelector('.ib-run')!.hasAttribute('data-quiet')).toBe(false);
+test.skipIf(!hasDom)('a silent turn (the Inbox’s rule, inbox-run-line.ts): the line says so beside its steps, and the reel keeps its last step', () => {
+  setSystemTime(new Date(T0 + 12 * 60_000));
+  const silent = { ...run, silent: true, silent_since: new Date(T0 + 1000).toISOString() } as InboxRun;
+  const el = render(<RunLine run={silent} canOpen={false} onChanged={() => {}} />);
+  act(() => takeRunStepsFrame(JSON.stringify(turn([step(1, 'Thinking', { detail: 'Hm.' })])), T0 + 1200));
+  expect(el.querySelector('.ib-run-text')!.textContent).toBe('Claude Code is working · 12 min · 1 step · no output for 11 min');
+  expect(rows(el)).toEqual(['1 Thinking', '2 Hm.']);
 });
 
 test.skipIf(!hasDom)('pressing the lines opens every step held, with how many came before; Close steps rolls them back', () => {
@@ -118,14 +115,13 @@ test.skipIf(!hasDom)('frames merge: a burst adds up, a late frame of an older tu
   expect(mergeRunSteps(merged, next).steps.map((s) => s.label)).toEqual(['D']);
 });
 
-test.skipIf(!hasDom)('a window whose clock runs ahead of the Inbox’s (a phone’s): never quiet from that alone, and quiet after real silence', () => {
+test.skipIf(!hasDom)('a window whose clock runs ahead of the Inbox’s (a phone’s): a step’s clock counts from the Inbox’s time, not the window’s', () => {
   setSystemTime(new Date(T0 + 5 * 60_000));
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
-  // Heard at the Inbox's T0+1 s, arriving at this window's T0+5 min 0.2 s.
-  act(() => takeRunStepsFrame(JSON.stringify(turn([step(1, 'Thinking', { detail: 'Hm.' })])), T0 + 5 * 60_000 + 200));
-  expect(el.querySelector('.ib-run')!.hasAttribute('data-quiet')).toBe(false);
-  expect(rows(el).at(-1)).toBe('2 Hm.');
+  // Heard at the Inbox's T0+1 s (the step's start), arriving at this window's T0+5 min 0.2 s.
+  act(() => takeRunStepsFrame(JSON.stringify(turn([step(1, 'Ran bun test')])), T0 + 5 * 60_000 + 200));
+  expect(el.querySelector('.ib-rs-row[data-s="1"] i')!.textContent).toBe('1 s');
   act(() => setSystemTime(new Date(T0 + 8 * 60_000)));
-  frame(turn([step(1, 'Thinking', { detail: 'Hm.' })]));
-  expect(rows(el).at(-1)).toBe('2 No activity for 3 min');
+  frame(turn([step(1, 'Ran bun test')]));
+  expect(el.querySelector('.ib-rs-row[data-s="1"] i')!.textContent).toBe('3 min');
 });

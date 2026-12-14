@@ -2,15 +2,14 @@
  * The rolling lines under "<agent> is working" (owner, 2026-12-14, the prototype in the "Coordinator live streaming"
  * thread): the step the agent just finished, faded; the step it is on now, with its own clock; and a detail under
  * it (its thinking's words, a result, the lines changed). A new step rolls the lines up. They move only when the
- * agent does something, so lines that stand still are themselves the news; past INBOX_RUN_QUIET_MS with no sign of
- * the agent the detail says so. Pressing them opens every step the Inbox holds; the same list opens from the line
+ * agent does something; a turn the Inbox calls silent says so on the line above (inbox-run-line.ts). Pressing them opens every step the Inbox holds; the same list opens from the line
  * left when the turn is over ("Claude Code worked for 24 min · 47 steps").
  *
  * It only draws: RunLine.tsx reads the steps (data/runSteps.ts) and passes them in.
  */
 import { useEffect, useId, useState } from 'react';
 import { inboxNow } from '../data/runSteps';
-import { inboxRunQuiet, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import type { InboxRunStep, InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 
 /** "12 s", "4 min", "1 h 5 min". */
 export function stepTime(ms: number): string {
@@ -63,13 +62,12 @@ export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
   // The clock only redraws once a second; the time itself is read now, so a frame that lands between ticks is current.
   useSecondClock(steps.ended_at === undefined);
   const now = inboxNow();
-  const quiet = inboxRunQuiet(steps, now);
   const shown = steps.steps.slice(-3);
   const current: InboxRunStep | undefined = steps.steps[steps.steps.length - 1];
-  const detail = quiet ? `No activity for ${stepTime(now - steps.heard_at)}` : current?.detail;
+  const detail = current?.detail;
   if (!current) return null;
   return (
-    <div className="ib-rs" data-run-steps="" data-quiet={quiet ? '' : undefined}>
+    <div className="ib-rs" data-run-steps="">
       {!open && (
         <button type="button" className="ib-rs-reel" aria-expanded={false} aria-controls={listId} aria-label={`${current.label}. Show every step`} onClick={() => setOpen(true)} data-run-steps-reel="">
           {shown.map((step, i) => {
@@ -83,7 +81,7 @@ export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
             );
           })}
           {detail && (
-            <span key={`d${current.n}${quiet ? 'q' : ''}`} className="ib-rs-row ib-rs-dt" data-s={2}>
+            <span key={`d${current.n}`} className="ib-rs-row ib-rs-dt" data-s={2}>
               <span className="ib-rs-label">{detail}</span>
             </span>
           )}

@@ -601,6 +601,19 @@ export const INBOX_MCP_WAKING_HOSTS: readonly string[] = ["codex", "qwen", "t3",
 /** The first version of each agent MCP alone wakes that can be woken. */
 export const INBOX_MCP_WAKE_MIN_VERSIONS: Readonly<Record<string, string>> = { codex: INBOX_CODEX_QUEUE_MIN_VERSION, qwen: INBOX_QWEN_WAKE_MIN_VERSION };
 
+/**
+ * Why an open thread's owner can't take an Ask AI question now (`ask_reason` on `GET …/ask`, beside `can_ask` false):
+ * the Inbox has no live connection to its session, the session has ended, or it can't be asked from here (an agent
+ * that never answers live, or a connected session that can't: no `ask` in its polls, or live on a linked computer).
+ * Absent from an older Inbox.
+ */
+export type InboxAskReason = "not_connected" | "session_ended" | "agent_cannot_answer";
+export interface InboxAskReasonField {
+  ask_reason?: InboxAskReason;
+  /** Whether the owner's kind of agent can answer Ask at all (the server's `hostAnswers`); absent from an older Inbox. */
+  ask_possible?: boolean;
+}
+
 /** How the person sees an agent: the name it gave, else its host's name, else "An agent". */
 export function inboxAgentName(author: { kind: string; host?: string | null; name?: string | null } | null | undefined): string {
   if (!author || author.kind !== "agent") return "An agent";
@@ -1564,6 +1577,13 @@ export interface InboxLaunchRecord {
   session?: string;
   /** The folder it runs in: the project root, or the scratch folder the Inbox made (its real path). */
   folder: string;
+  /**
+   * More project folders the session may read and write besides `folder` (a coordinator's ticked projects), as real
+   * paths. File access only: it still runs in `folder`, and nothing of theirs (hooks, settings, instructions) loads.
+   * Read again at every start and restart: one added opens at the next. One taken out closes in Claude Code only; a
+   * Codex or Antigravity session keeps a folder it started with.
+   */
+  also_folders?: string[];
   /** A new scratch folder (`<scratch root>/<slug>`): Delete purges and removes it. Never a project folder. */
   scratch: boolean;
   /**
@@ -1802,6 +1822,12 @@ export interface InboxRun {
   trust?: { warning: string | null };
   /** `claude attach <ref>` from the folder, for Copy; null before the session exists. */
   attach_command: string | null;
+  /** `working`: when the agent last wrote anything (null: nothing since its process started). Absent: its host can't tell. Additive. */
+  last_output_at?: string | null;
+  /** `working`: known silent: the host tells its output, no call is open, and nothing came for `INBOX_RUN_SILENT_AFTER_MS` or more. Additive. */
+  silent?: true;
+  /** With `silent`: the moment the quiet began (the later of `last_output_at` and the turn's start), which the line counts N from. Additive. */
+  silent_since?: string;
   /** `failed`, in a folder the Send made (Create a folder): that folder as the person knows it (`~/…`); the line says it was made and stays (E8). */
   made_folder?: string;
   /** A launch that clones first (E1-E11): the repo, the percent once git says one (after a few seconds), why it failed, and what it brings. */
@@ -4690,6 +4716,12 @@ export interface InboxAgentsGroup {
    * agent's `status_mark`. On this Inbox's own group only; absent when off, and from an older Inbox. Additive.
    */
   status_marks?: true;
+  /**
+   * The agents past the cap that a coordinator works with: its chat's and its threads'. Only in the list this
+   * Inbox's own windows read while the `coordinator` switch is on (never a phone's or a linked computer's), for what
+   * draws a coordinator (agentsList.ts `withPastCap`); never among the sidebar's 40. Absent when none. Additive.
+   */
+  past_cap?: InboxAgent[];
 }
 
 /** A press of Trust and start, on `POST /api/inbox/messages`'s `to.launch.trust`: what the person was offered. The press is the consent. */

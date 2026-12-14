@@ -5,9 +5,10 @@
  * `codex app-server` in the project's folder with the person's env, starts a thread there and puts the root in as its
  * first turn (never through `codex queue`); a reply is a new turn; Stop interrupts the running turn and ends the
  * process, and the next reply resumes the thread; no login is a clear line; a failed turn is a note; an approval is
- * the permission card; the person's `config.toml` is never written. No Inbox server is started.
+ * the permission card; the person's `config.toml` is never written; a turn is silent only with nothing written, by it
+ * or its sub-agents, and no command open for 10 min. No Inbox server is started.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/h
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
-import { CODEX_SIGNED_OUT, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
+import { CODEX_SIGNED_OUT, codexAlsoFolders, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { launchNoteText } from "./inbox-launch-host";
 
@@ -247,6 +248,48 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.fake.rpc("thread/start")).toHaveLength(1);
   }, 30_000);
 
+  test("liveness: its own items move last_output_at, the person's echoed words do not; a turn that says nothing keeps it old while its start moves", async () => {
+    const t = setup({ state: { turnMs: 1500 } });
+    const root = await t.send("First job.");
+    const run = await until("its output", async () => {
+      const line = await t.launch.runOf(root.id);
+      return line?.state === "working" && line.last_output_at ? line : null;
+    });
+    const said = run.last_output_at!;
+    expect(Date.parse(said)).toBeGreaterThanOrEqual(Date.parse(run.since!));
+    await until("the turn ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+
+    t.store.sendReply(root.id, { words: "A QUIET SLOW job.", idempotency_key: "reply-quiet" });
+    const quiet = await until("the quiet turn", async () => {
+      const line = await t.launch.runOf(root.id);
+      return line?.state === "working" && Date.parse(line.since!) > Date.parse(said) ? line : null;
+    });
+    await Bun.sleep(300);
+    expect(quiet.last_output_at).toBe(said);
+    expect((await t.launch.runOf(root.id))!.last_output_at).toBe(said);
+  }, 30_000);
+
+  test("silent: 12 quiet min with nothing open is; a sub-agent's activity ends it; an open command (a Plannotator review waiting on the person) never is", async () => {
+    const t = setup();
+    cleanup.push(() => setSystemTime());
+    const root = await t.send("A QUIET SUBAGENT SLOW job.");
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    expect((await t.launch.runOf(root.id))?.silent).toBe(true);
+    t.fake.set({ speak: true });
+    await until("the sub-agent's output", async () => (await t.launch.runOf(root.id))?.silent === undefined);
+    expect((await t.launch.runOf(root.id))?.state).toBe("working");
+    setSystemTime();
+
+    const open = setup();
+    const reviewing = await open.send("A QUIET OPENCALL SLOW job.");
+    await until("its open command", async () => (await open.launch.runOf(reviewing.id))?.last_output_at);
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    const run = await open.launch.runOf(reviewing.id);
+    expect(run?.state).toBe("working");
+    expect(run?.silent).toBeUndefined();
+  }, 30_000);
+
   test("model and effort: Codex's own list with each model's levels; a pick goes on thread/start and again on thread/resume; a level the model lacks is refused", async () => {
     const t = setup();
     const choices = await until("the lists", async () => (await t.launch.composeBlock())!.agents.find((a) => a.agent === "codex")?.choices);
@@ -274,6 +317,43 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(resumed.params.model).toBe("gpt-5.5");
     expect(resumed.params.config.model_reasoning_effort).toBe("high");
   }, 30_000);
+
+  test("a coordinator's other projects are writable beside the person's own, on the start and again on a resume; one that is gone refuses the Send", async () => {
+    const t = setup({ config: `${CONFIG}\n[sandbox_workspace_write]\nwritable_roots = ["/opt/shared"]\n` });
+    const ledger = join(t.folder, "..", "ledger");
+    const website = join(t.codexHome, "..", "website"); // "Add a folder…" takes a folder in home
+    for (const dir of [ledger, website]) mkdirSync(dir);
+    const ledgerProject = t.store.ensureProject({ name: "ledger", root: ledger });
+    const gone = t.store.ensureProject({ name: "gone", root: join(t.folder, "..", "gone") });
+    const prepare = (also: unknown[]) =>
+      t.launch.prepare(t.launch.target({ launch: { agent: "codex", project_id: t.project.id, also } })!, { name: "Desk", body: "A SLOW job.", resolveProject: async (root) => t.store.ensureProject({ name: "website", root }) });
+
+    await expect(prepare([{ project_id: gone.id }])).rejects.toMatchObject({ code: "folder_missing" });
+    await expect(prepare([{ project_id: "prj_none" }])).rejects.toMatchObject({ code: "project_not_found" });
+    expect(() => t.launch.target({ launch: { agent: "codex", project_id: t.project.id, also: ["ledger"] } })).toThrow("to.launch.also");
+
+    // The project it sits in, ticked again, is not a second folder; a folder added becomes a project.
+    const prepared = await prepare([{ project_id: t.project.id }, { project_id: ledgerProject.id }, { folder: website }]);
+    expect(prepared.launch).toMatchObject({ folder: t.folder, also_folders: [ledger, website] });
+    expect(t.store.listProjects().some((p) => p.root === website)).toBe(true);
+
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "A SLOW job.", to: prepared.to, idempotency_key: "send-also", thread_name: "Desk", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    const roots = { "sandbox_workspace_write.writable_roots": ["/opt/shared", ledger, website] };
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.fake.rpc("thread/start")[0]!.params).toMatchObject({ cwd: t.folder, config: roots });
+
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    t.store.sendReply(root.id, { words: "Go on.", idempotency_key: "reply-also" });
+    const resumed = await until("resumed", () => t.fake.rpc("thread/resume").find((call) => call.params.threadId === thread));
+    expect(resumed.params.config).toMatchObject(roots);
+  }, 30_000);
+
+  test("a Codex permissions profile of the person's is left alone", () => {
+    expect(codexAlsoFolders('default_permissions = "mine"\n', ["/code/ledger"])).toEqual({});
+    expect(codexAlsoFolders(null, undefined)).toEqual({});
+  });
 
   test("Codex that refuses a second turn gets the reply steered into the running one", async () => {
     const t = setup({ state: { refuseSecondTurn: true } });

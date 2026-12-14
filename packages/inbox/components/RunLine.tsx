@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { inboxRunInRex, inboxRunInT3, type InboxLaunchAgent, type InboxRun } from '@plannotator/core/inbox-types';
 import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
-import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
+import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxRunSilenceWords, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
@@ -12,9 +12,8 @@ import { Tip } from './Tip';
 import { OwnRunLine } from './OwnRunLine';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
-import { inboxNow, useRunSteps } from '../data/runSteps';
+import { useRunSteps } from '../data/runSteps';
 import { RunStepsDone, RunStepsReel, stepCount } from '../parts/RunSteps';
-import { inboxRunQuiet } from '@plannotator/core/inbox-run-steps';
 
 /** "4 min" since `since`; nothing under a minute (never "1 min" a few seconds in). */
 function minutesSince(since: string | null, now: number): string | null {
@@ -312,14 +311,18 @@ function AgentRunLine({
         </button>
       );
       break;
-    case 'working':
+    case 'working': {
+      // A turn known to have gone quiet says so (core inbox-run-line.ts has the words).
+      const silence = inboxRunSilenceWords(run, now);
       text = (
         <>
           {name} is working{minutes ? ` · ${minutes}` : ''}{turnSteps ? ` · ${stepCount(turnSteps.count)}` : ''}
+          {silence ? <span data-run-silent=""> · {silence}</span> : null}
         </>
       );
       actions = stopHere;
       break;
+    }
     case 'waiting_answer':
       // A permission prompt asked above, as a question card (screen 09): answering it is the action.
       text = (
@@ -487,7 +490,7 @@ function AgentRunLine({
   }
 
   return (
-    <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} data-quiet={turnSteps && inboxRunQuiet(turnSteps, inboxNow()) ? '' : undefined} tabIndex={-1}>
+    <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
       <span className="ib-run-main">
         {icon === 'spin' ? <span className="ib-run-spin" aria-hidden="true" /> : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
