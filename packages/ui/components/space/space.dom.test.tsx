@@ -11,6 +11,7 @@ import { afterEach, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { expectFocusOn } from '../../../../tests/helpers/focus';
+import type { SpaceLinkAdd, SpaceOverviewView } from './SpaceOverview';
 import type { SpacePerson, SpaceStateView } from './types';
 
 const hasDom = typeof document !== 'undefined';
@@ -119,7 +120,7 @@ test.skipIf(!hasDom)("an agent's line says what it does, in minutes then hours, 
   expect(space.agentLine({ id: 'x', name: 'Codex', presence: { kind: 'offline' }, step: 'Build' }, 0)).toBe('Offline · Build');
 });
 
-const overviewView = (over: Partial<import('./SpaceOverview').SpaceOverviewView> = {}): import('./SpaceOverview').SpaceOverviewView => ({
+const overviewView = (over: Partial<SpaceOverviewView> = {}): SpaceOverviewView => ({
   thread: { questions: 0, forYou: false },
   decisions: { count: 0, today: 0 },
   files: [],
@@ -214,7 +215,7 @@ test.skipIf(!hasDom)('past 60 artifacts the first 48 show until "Show all"; a ho
 });
 
 test.skipIf(!hasDom)('adding a link shows its error and keeps the words; a failed send puts them back', async () => {
-  const results: import('./SpaceOverview').SpaceLinkAdd[] = [{ error: 'Already linked' }, { sent: Promise.resolve('Sign in first.') }, { sent: Promise.resolve(undefined) }];
+  const results: SpaceLinkAdd[] = [{ error: 'Already linked' }, { sent: Promise.resolve('Sign in first.') }, { sent: Promise.resolve(undefined) }];
   const host = draw(
     <space.SpaceOverview
       overview={overviewView()}
