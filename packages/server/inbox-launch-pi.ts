@@ -717,6 +717,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       }
       return;
     }
+    ctx.steps?.pi(p.launchId, event);
     if (event.type === "agent_start") {
       p.busy = true;
       // A retry or continuation: its own end decides.
@@ -817,6 +818,7 @@ export function createPiLaunchHost(ctx: LaunchHostContext, options: { handoffMs?
       p.exited = true;
       p.exitCode = code;
       p.busy = false;
+      ctx.steps?.turnEnd(p.launchId);
       p.pollsAtExit = ctx.bridge.runStateOf(p.session)?.polls ?? 0;
       noteWritten(launch.id);
       cards?.processEnded(p);

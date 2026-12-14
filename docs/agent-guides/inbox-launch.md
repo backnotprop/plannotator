@@ -108,6 +108,15 @@ After Stop or a respawn, the session's earlier polls would keep it "live"; it co
 
 **Delete and Try again during a start.** Try again is refused while a start or respawn runs. Delete during a start marks the launch deleted; when `--bg` answers, the session it made is stopped and removed and the thread is left as it is. A session `--bg` started but the supervisor never listed is stopped and removed before the start is marked failed.
 
+### The rolling lines
+
+Under "<Agent> is working" (the owner, 2026-12-14, "for every agent the Inbox runs"): the step the agent just finished, faded; the step it is on, with its own clock; and that step's detail under it, faded (its thinking's last whole sentence, a command's last line of output, the lines an edit changed). A new step rolls them up (.34 s; under reduced motion they only fade). The line adds " · N steps". After two minutes with no sign of the agent (`INBOX_RUN_QUIET_MS`), the detail says "No activity for N min" and the spinner stops, never while a tool it started still runs. Pressing the lines opens every step the Inbox holds (the last 40, how many came before, each with how long it took, "now" on the current one). Once the turn is over, the agent's last message keeps "<Agent> worked for N min · N steps", which opens the same list.
+
+- **Steps.** `packages/core/inbox-run-steps.ts` (the wire: `InboxRunSteps`, quiet, bounds), `packages/core/inbox-run-step-words.ts` (one set of words for every agent's tools: "Read a.ts", "Edited a.ts", "Ran bun test", "Searched for “x”", "Used <MCP tool>"). The server keeps one turn per launch, in memory only (`packages/server/inbox-run-steps.ts`): a step ends when the next begins unless it is a call still running (keyed by the agent's call id), a stretch of thinking or writing is one step, 40 kept, at most four frames a second per launch, the turn's start and end sent at once.
+- **Where they come from.** Each launcher passes its raw events to `inbox-run-steps-feed.ts` and nothing else changes in it: Codex's app-server items, deltas and turns; Pi's and Oh My Pi's `tool_execution_*`, `message_update` and `agent_*`; OpenCode 2's `session.tool.*`, `session.reasoning.*`, `session.text.*` and `session.execution.*`; ACP's `session/update` (Antigravity, Mistral Vibe, Muse Code), whose turn is the `session/prompt` request, and only while a turn runs (`session/load` replays history as updates). A process that exits ends its turn.
+- **To the window.** `event: run-steps` on this computer's windows' stream (never a device door), the newest 8 steps of the turn; the window merges them by step number (`packages/inbox/data/runSteps.ts`) and reads `GET /api/inbox/launch/:id/steps` once when a line first shows. A linked computer's launch shows no lines. Drawn by `packages/inbox/parts/RunSteps.tsx` under `RunLine`.
+- Tests: `packages/server/inbox-run-steps.test.ts`, `packages/server/inbox-run-steps-feed.test.ts`, `packages/core/inbox-run-step-words.test.ts`, `packages/inbox/runLineSteps.test.tsx` (DOM).
+
 ### Permission prompts
 
 A launched session asks its permission prompts in the thread, not only in Terminal. The code:
@@ -360,6 +369,7 @@ A linked machine starts, stops and trusts agents here as this computer's window 
 
 Same origin and `serverSession`, like every window write (`serverSession` required for Trust folder and a Send with `to.launch.trust`, `403 window_only`). Open is refused over the tailnet. The settings routes (the full-permissions switch, the scratch folder, and how a launch would start), Trust folder, starting an agent, Stop and Delete answer the owner over the tailnet as on the computer (owner ruling 2026-11-11: Tailscale is the owner's remote door, not a sharing feature). The person's reply, re-ask, tag or new message starts a stopped session again.
 
+- `GET /api/inbox/launch/:id/steps`: its agent's steps in this turn or the last ("The rolling lines"), `{ steps }`, null when none; in memory only.
 - `POST /api/inbox/launch/:id/stop`: `claude stop`.
 - `POST /api/inbox/launch/:id/open`: macOS Terminal through `osascript`, running `claude attach <short>` in the folder (plain `claude` in an untrusted folder, so its trust prompt shows).
 - `POST /api/inbox/launch/:id/delete`: stop, `claude rm`, and remove `launch/<id>/`. The thread stays. Never `claude purge` on a project folder; a scratch folder is purged and removed ("Scratch folders"). Not offered on a phone. The confirm names the scratch folder for a scratch launch.

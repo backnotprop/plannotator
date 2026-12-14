@@ -48,6 +48,7 @@
  *
  * Window routes (same origin and `serverSession`; never over the tailnet for
  * Open and the settings):
+ *   GET  /api/inbox/launch/:id/steps     its agent's steps in this turn or the last (the rolling lines), in memory only
  *   POST /api/inbox/launch/:id/stop      the host's stop (`claude stop`)
  *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS
  *   POST /api/inbox/launch/:id/delete    stop, remove, and the launch folder; the thread stays
@@ -122,6 +123,8 @@ import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
+import { createRunSteps, type RunSteps } from "./inbox-run-steps";
+import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { checkStartInPair, composeStartIn, startInTakes } from "./inbox-launch-start-in";
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
@@ -329,6 +332,8 @@ export function createInboxLaunch(options: {
   store: InboxStore;
   /** The mod's bridge poll: Claude Code's sessions say through it whether they are live and busy. */
   live: { runStateOf(session: string): LaunchLive | null; lastHeardOf?(session: string): number | null };
+  /** Each launched agent's steps (inbox-run-steps.ts): the hosts feed them, the windows read them. Tests may leave it out. */
+  runSteps?: RunSteps;
   /** A started Antigravity session named itself (ACP's title update): the session's name, as the agentapi path names one. */
   sessionTitle?: (session: string, title: string) => void;
   dataDir: string;
@@ -405,6 +410,7 @@ export function createInboxLaunch(options: {
   log?: (line: string) => void;
 }) {
   const { store, json } = options;
+  const runSteps = options.runSteps ?? createRunSteps();
   const now = options.now ?? Date.now;
   /**
    * When this Inbox started: a launch from before it may have been waiting already (`waitedFromBefore`), and a wait
@@ -652,6 +658,7 @@ export function createInboxLaunch(options: {
     startLog,
     displayFolder: options.displayFolder,
     bridge: options.live,
+    steps: createRunStepFeeds(runSteps),
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),
     branchThere: (folder, branch) => gitBranchThere(gitRuntime, folder, branch, START_PLACES_WAIT_MS),
@@ -2448,6 +2455,12 @@ ${result.text}`);
     if (path === "/api/inbox/launch/clone" || path === "/api/inbox/launch/clone-check") {
       if (!enabled()) return json({ error: "Launch is off.", code: "launch_off" }, 404);
       return path.endsWith("check") ? await cloneCheck(req, via, door) : await cloneTargetRoute(req, via, door);
+    }
+    // A launch's steps, for its rolling lines (inbox-run-steps.ts): what this Inbox holds in memory, null when none.
+    const stepsOf = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/steps$/.exec(path);
+    if (stepsOf && req.method === "GET") {
+      if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+      return json({ steps: runSteps.read(stepsOf[1]!) });
     }
     const match = /^\/api\/inbox\/launch\/(settings|lch_[0-9A-HJKMNP-TV-Z]{26})(?:\/(stop|open|delete|retry|trust))?$/.exec(path);
     if (!match) return null;

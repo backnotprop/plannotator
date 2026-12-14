@@ -663,6 +663,7 @@ export function createCodexLaunchHost(
     }
     // Notifications of another thread (a subagent's) only count as life.
     if (params.threadId !== undefined && params.threadId !== p.thread) return;
+    ctx.steps?.codex(p.launchId, message.method, params);
     switch (message.method) {
       case "turn/started": {
         const id = params.turn?.id;
@@ -753,6 +754,7 @@ export function createCodexLaunchHost(
       p.exited = true;
       p.exitCode = code;
       p.turn = null;
+      ctx.steps?.turnEnd(p.launchId);
       p.ready = false;
       for (const waiter of p.waiters.values()) waiter.reject(new RpcError("Codex is not running"));
       p.waiters.clear();
