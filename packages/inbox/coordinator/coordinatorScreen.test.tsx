@@ -434,8 +434,9 @@ for (const phone of [false, true]) {
       expect(tab()?.getAttribute('aria-selected')).toBe('true');
       expect(host!.querySelector('.ib-co-dock')!.getAttribute('data-co-file')).toBe('chat');
       expect(host!.querySelector('.ib-refview')).not.toBeNull();
-      // The same `at` again (a re-read of the record): nothing opens twice.
-      await act(async () => setCoordinatorsForTest(true, [{ ...c }]));
+      // Leaving the chat and coming back with the same `at` still on the record: nothing opens twice.
+      await rerender(<div className="pn-inbox" />);
+      await rerender(<div className="pn-inbox"><Chat /></div>);
       expect(asked.length).toBe(1);
     } finally {
       await act(async () => resetCoordinatorsForTest());

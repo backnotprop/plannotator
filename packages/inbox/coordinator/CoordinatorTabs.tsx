@@ -104,7 +104,9 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   useLayoutEffect(() => {
     if (!viewing) return;
     const tab = dock.current?.querySelector<HTMLButtonElement>('.ib-co-tabs [role="tab"][aria-selected="true"]');
-    if (id || compact || chatOpen) tab?.focus({ preventScroll: true });
+    // Only from the person's own place in the dock (or nowhere): an agent's open must not take their focus.
+    const from = document.activeElement;
+    if ((id || compact || chatOpen) && (!from || from === document.body || dock.current?.contains(from))) tab?.focus({ preventScroll: true });
   }, [id, !!fileOf, chatOpen, viewing, compact, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = (key: string) => {

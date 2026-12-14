@@ -79,7 +79,11 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   if (fileKey !== seenFile) {
     setSeenFile(fileKey);
     if (fileNow || refNow) {
-      setChatFileTab(fileNow ? { state: 'open', file: fileNow, name: fileNameIn(thread, fileNow.id) } : { state: 'open', ref: refNow!, name: refNow!.path.split('/').pop() || refNow!.path });
+      const said = coordinator?.opened?.name;
+      const named = fileNow ? fileNameIn(thread, fileNow.id) : refNow!.path.split(/[\\/]/).pop() || refNow!.path;
+      const fromOpen = fileNow ? coordinator?.opened?.what.kind === 'file' && coordinator.opened.what.attachment_id === fileNow.id : coordinator?.opened?.what.kind === 'path' && coordinator.opened.what.path === refNow!.path;
+      const name = fromOpen && said && named === 'File' ? said : named;
+      setChatFileTab(fileNow ? { state: 'open', file: fileNow, name } : { state: 'open', ref: refNow!, name });
       setShowSide(true);
       setTarget(null);
       setWorkerFocus(false);
@@ -93,23 +97,30 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setShowSide(true);
     setWorkerFocus(next !== null);
   }, [closeChatFile]);
+  // An agent's open: never the person's focus or keys.
+  const showQuiet = (next: WorkerTarget) => {
+    closeChatFile('behind');
+    setPhoneOpened(null);
+    setTarget(next);
+    setShowSide(true);
+  };
   const reveal = ({ what, name }: InboxCoordinatorOpened) => {
-    if (what.kind === 'thread') return show({ id: what.thread_id });
+    if (what.kind === 'thread') return showQuiet({ id: what.thread_id });
     if (what.kind === 'path') return pane.props.onOpenNamedFile?.({ path: what.path, messageId: what.message_id });
     const file = { id: what.attachment_id, version: 'current' as const, focus: null };
     if (what.thread_id === thread.thread_id) pane.props.onOpenFile?.({ ...file, view: 'side' });
-    else show({ id: what.thread_id, file, fileName: name });
+    else showQuiet({ id: what.thread_id, file, fileName: name });
   };
   const revealLatest = useRef(reveal);
   revealLatest.current = reveal;
   const opened = coordinator?.opened ?? null;
   useEffect(() => {
-    if (!coordinator || !opened || openedHandled.get(coordinator.id) === opened.at) return;
+    if (!coordinator || !opened || !scope.active || openedHandled.get(coordinator.id) === opened.at) return;
     openedHandled.set(coordinator.id, opened.at);
     if (!(Date.now() - Date.parse(opened.at) <= OPENED_FRESH_MS)) return;
     if (phone) setPhoneOpened(opened);
     else revealLatest.current(opened);
-  }, [coordinator?.id, opened?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [coordinator?.id, opened?.at, scope.active]); // eslint-disable-line react-hooks/exhaustive-deps
   if (owner !== coordinator?.id) {
     setOwner(coordinator?.id);
     setShowSide(false);

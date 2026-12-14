@@ -333,7 +333,7 @@ describe("keep what the person sees true", () => {
       const { call, coordinators, id, dir } = setup({ chat });
       const opened = () => coordinators.get(id)!.opened;
 
-      expect((await call({ verb: "open", thread: "msg_fern" }))?.json).toMatchObject({ text: "Opened Retry policy in the tabs beside your chat.", json: { what: { kind: "thread", thread_id: "msg_fern" }, name: "Retry policy" } });
+      expect((await call({ verb: "open", thread: "msg_fern" }))?.json).toMatchObject({ text: expect.stringMatching(/^Opened Retry policy in the tabs beside your chat\. It opens/), json: { what: { kind: "thread", thread_id: "msg_fern" }, name: "Retry policy" } });
       expect(opened()).toMatchObject({ what: { kind: "thread", thread_id: "msg_fern" }, at: new Date(T0).toISOString() });
       expect((await call({ verb: "open", thread: "msg_pic" }))?.json.json.what).toEqual({ kind: "file", thread_id: "msg_chat", attachment_id: "att_landing" });
       expect((await call({ verb: "open", thread: "msg_fq" }))?.json.json).toMatchObject({ what: { kind: "file", thread_id: "msg_fern", attachment_id: "att_retry" }, name: "retry.png" });
@@ -343,7 +343,7 @@ describe("keep what the person sees true", () => {
       const picture = join(files, "landing.png");
       writeFileSync(picture, "png");
       writeFileSync(join(files, ".env"), "TOKEN=1");
-      expect((await call({ verb: "open", path: picture }))?.json).toMatchObject({ text: "Opened landing.png in the tabs beside your chat.", json: { what: { kind: "path", path: picture, message_id: "msg_pic" } } });
+      expect((await call({ verb: "open", path: picture }))?.json).toMatchObject({ text: expect.stringMatching(/^Opened landing.png in the tabs beside your chat\. It opens/), json: { what: { kind: "path", path: picture, message_id: "msg_pic" } } });
       expect(opened()?.what).toEqual({ kind: "path", path: picture, message_id: "msg_pic" });
 
       expect(await call({ verb: "open", path: join(files, "gone.png") })).toMatchObject({ status: 404, json: { code: "file_not_found" } });

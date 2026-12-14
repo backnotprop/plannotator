@@ -421,7 +421,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       }
     }
     const opened = deps.coordinators.open(c.id, what, name, new Date(now()));
-    return { text: `Opened ${opened.name} in the tabs beside your chat.`, json: opened };
+    return { text: `Opened ${opened.name} in the tabs beside your chat. It opens on the person's screen while your chat is in front of them, or when they come back to it within 2 minutes.`, json: opened };
   };
 
   return async (req: Request, url: URL, fromDeviceDoor: boolean): Promise<Response | null> => {
