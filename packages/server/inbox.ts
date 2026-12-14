@@ -5888,7 +5888,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const antigravityStartedWake = createInboxVibeWake({
     store: farHosts.store,
     commandOf: wakeCommandOf,
-    deliver: (session, text, item) => (launchReady ? launch.deliver(INBOX_ANTIGRAVITY_HOST, session, text, item) : Promise.resolve("hold" as const)),
+    deliver: (session, text, item, how) => (launchReady ? launch.deliver(INBOX_ANTIGRAVITY_HOST, session, text, item, how) : Promise.resolve("hold" as const)),
+    // agy takes a prompt into its running turn: Send now, and the 5 minutes (`autoSendSweep`), work there.
+    steerable: (session) => launchReady && launch.steerable(INBOX_ANTIGRAVITY_HOST, session),
     launched: launchedAntigravity,
     skip: (item) => withdrawnTidy(item),
     agent: { host: INBOX_ANTIGRAVITY_HOST, name: INBOX_ANTIGRAVITY_NAME, claimDir: "antigravity-deliver" },
@@ -6099,6 +6101,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     syncSection("timer:auto-send", () => {
       live.trackWaits();
       for (const { session, tags } of live.steerableSessions()) autoSendFor(session, tags);
+      for (const session of antigravityStartedWake.tick()) autoSendFor(session, true);
     });
   // A person's item written while its session is already busy starts its clock at once, not at the next sweep.
   let waitsQueued = false;

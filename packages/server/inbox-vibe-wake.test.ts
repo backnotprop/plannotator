@@ -111,7 +111,7 @@ describe("the Mistral Vibe wake", () => {
     const names = more("Name files by month.");
     await t.wake.sweep();
     // Until its turn begins each is still the Inbox's: the window counts them, and the person can take one back.
-    expect(Object.keys(t.wake.waits(A) ?? {})).toEqual([root.id, csv.id, gone.id, names.id]);
+    expect(Object.keys(t.wake.waits(A)?.items ?? {})).toEqual([root.id, csv.id, gone.id, names.id]);
     t.store.takeBack(gone.id);
     free();
     await until("all delivered", () => [root, csv, names].every((m) => t.store.message(m.id)!.delivery));
