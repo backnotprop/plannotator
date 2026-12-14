@@ -560,7 +560,8 @@ test('/side in the reply asks in the side chat: the answer stays picked, nothing
   await yes.click();
   await expect(yes).toBeChecked();
   const reply = page.locator('section.ib-pane .ib-rbox:not(.ib-askbox) textarea');
-  if (!(await reply.isVisible())) await page.locator('section.ib-pane .ib-pfoot button', { hasText: 'Reply' }).click();
+  // With a pick in the draft the foot's button is Edit draft: the same button.
+  await page.locator('section.ib-pane [data-reply-button]').click();
   await reply.fill('/side why?');
   await page.locator('section.ib-pane [data-reply-send]').click();
   await expect(frame()).toContainText('why?');
