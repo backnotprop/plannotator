@@ -493,8 +493,11 @@ export interface LaunchHost {
    * a person's item for a launched session goes in as that session's turn. Without it, the wake's own way. `signal`:
    * the person pressed Stop or Delete meanwhile (the engine waits for this call before it stops the session): start
    * no turn after it. `item`: the id of the item the text is for, kept with the turn (`LaunchTurnError.item`).
+   * `how.now` (Send now, only where `steerable`): into the turn that runs; `hold` when it can't go in now.
    */
-  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string): Promise<LaunchDelivery>;
+  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean }): Promise<LaunchDelivery>;
+  /** Whether `deliver` with `how.now` can put an item into the session's running turn now. Absent: never. */
+  steerable?(session: string): boolean;
   /**
    * The error the session's last turn ended in, or null (it ended well, a new turn began, nothing could be read):
    * Claude Code's transcript, or what a host that runs the session itself saw end its last turn (`noted`: it wrote the

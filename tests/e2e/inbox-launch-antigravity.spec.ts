@@ -110,6 +110,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     PLANNOTATOR_INBOX_PHONES: '0',
     PLANNOTATOR_INBOX_NOTES: '0',
     PLANNOTATOR_UPDATE_CHECK: '0',
+    // A waiting reply goes in by itself after this long instead of 5 minutes.
+    PLANNOTATOR_INBOX_AUTO_SEND_MS: '25000',
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_TEST_SANDBOX: root,
     // A sandboxed Inbox finds agents only on this PATH (packages/server/inbox.ts, launchOwnEnv), never on PATH above:
@@ -189,6 +191,54 @@ test('Antigravity: offered only with agy there; a Send starts agy acp with the I
     agy.set({ signedOut: true });
     await send('Hello again.');
     await expect(pane(page).locator('[data-run="failed"]')).toContainText("Antigravity isn't signed in. Run agy in Terminal, then try again.", { timeout: 30_000 });
+  } finally {
+    for (const start of agy.starts()) if (agy.alive(start.pid)) process.kill(start.pid, 'SIGKILL'); // inbox-guard: own child (the fake agy)
+  }
+});
+
+test('Send now and Send all reach an Antigravity that is working, and a reply left waiting goes in by itself', async () => {
+  const agy = installFakeAgyLaunch(join(root, 'agy'));
+  const proof = join(process.cwd(), 'test-results', 'send-now-antigravity');
+  mkdirSync(proof, { recursive: true });
+  const reply = async (words: string) => {
+    const p = pane(page);
+    const box = p.getByRole('textbox', { name: /^Reply to Antigravity/ });
+    if (!(await box.isVisible())) await p.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+    await box.fill(words);
+    await p.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(p.locator('article.ib-message[data-author="person"]').last()).toContainText(words);
+  };
+  const went = (words: string) => agy.promptTexts().some((text) => text.includes(words));
+  try {
+    await send('A SLOW job: go through every page.');
+    await waitFor('the first prompt', () => went('go through every page'));
+    const band = pane(page).locator('.ib-delivered[data-undelivered]');
+
+    await reply('Skip the changelog.');
+    await expect(band).toContainText('Antigravity is working');
+    await expect(band.getByRole('button', { name: 'Send now' })).toBeVisible();
+    expect(went('Skip the changelog.')).toBe(false);
+    await page.screenshot({ path: join(proof, '1-send-now.png') });
+    await band.getByRole('button', { name: 'Send now' }).click();
+    await waitFor('it went in', () => went('Skip the changelog.'));
+    await expect(pane(page).locator('[data-delivery="delivered"]').last()).toContainText('Delivered to Antigravity');
+    await page.screenshot({ path: join(proof, '2-delivered.png') });
+
+    // Still the same work: the next two wait, and go in together.
+    await reply('Check the links.');
+    await reply('And the images.');
+    await expect(band).toContainText('2 undelivered');
+    await page.screenshot({ path: join(proof, '3-send-all.png') });
+    await band.getByRole('button', { name: 'Send all' }).click();
+    await waitFor('both went in as one', () => agy.promptTexts().some((text) => text.includes('Check the links.') && text.includes('And the images.')));
+    await expect(pane(page).locator('[data-delivery="delivered"]').last()).toContainText('2 messages together');
+
+    await reply('No hurry on this one.');
+    await expect(band).toContainText('goes in by itself');
+    await waitFor('it went in by itself', () => went('No hurry on this one.'), 60_000);
+    await expect(pane(page).locator('[data-delivery="delivered"]').last()).toContainText('went into its turn by itself');
+    expect(agy.rpc('session/new')).toHaveLength(1);
+    expect(agy.rpc('session/cancel')).toHaveLength(0);
   } finally {
     for (const start of agy.starts()) if (agy.alive(start.pid)) process.kill(start.pid, 'SIGKILL'); // inbox-guard: own child (the fake agy)
   }

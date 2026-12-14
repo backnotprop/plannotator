@@ -3275,7 +3275,7 @@ ${result.text}`);
      * reply starts it again (`maybeRespawn`, so a Stop holds across an Inbox restart too), and a deleted launch's
      * session never gets it.
      */
-    async deliver(agent: string, session: string, text: string | LaunchTurnText, item?: string): Promise<LaunchDelivery> {
+    async deliver(agent: string, session: string, text: string | LaunchTurnText, item?: string, how?: { now?: boolean }): Promise<LaunchDelivery> {
       if (!Object.hasOwn(hosts, agent)) return "queue";
       const host = hosts[agent]!;
       if (!host.deliver) return "queue";
@@ -3287,7 +3287,7 @@ ${result.text}`);
       if (launch.deleted_at || stopping.has(launch.id) || deleting.has(launch.id)) return "hold";
       if (!liveOf(host, root, memoOf(launch)) && !respawning.has(launch.id)) return "hold";
       const controller = new AbortController();
-      const call = host.deliver(launch, text, controller.signal, item).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
+      const call = host.deliver(launch, text, controller.signal, item, how).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
       const one = { controller, done: call };
       const under = delivering.get(launch.id) ?? delivering.set(launch.id, new Set()).get(launch.id)!;
       under.add(one);
@@ -3301,6 +3301,11 @@ ${result.text}`);
       if (typeof result === "object") startLog(launch.id, "failed" in result ? `deliver: ${result.failed}` : `deliver: may have gone, not sent again: ${result.uncertain}`);
       options.onChange();
       return result;
+    },
+
+    /** Whether Send now can put an item into the running turn of `agent`'s launched `session` (its host's `steerable`). */
+    steerable(agent: string, session: string): boolean {
+      return (Object.hasOwn(hosts, agent) && hosts[agent]!.steerable?.(session)) || false;
     },
 
     /** Whether `agent` can start here now (its host's own check, the 30 s answer New message uses); null for no such host, or one not offered. */

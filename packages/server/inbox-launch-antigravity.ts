@@ -21,7 +21,7 @@
  *
  * What is not known without a real install is kept in one small function each, below: (a) the conversation id a
  * session's id names, (b) a refused `mcpServers`, (e) the signed-out error, (f) the oldest agy, and the title update.
- * (c), a prompt during a turn, is not sent: as for Vibe, it waits for the turn to end. (d) is in
+ * (c), a prompt during a turn, goes into that turn (agy 1.5.30, seen: inbox-launch-acp.ts, Send now). (d) is in
  * inbox-launch-antigravity-permission.ts.
  */
 
@@ -198,6 +198,7 @@ export function createAntigravityLaunchHost(ctx: LaunchHostContext & { sessionTi
     mcpServer: antigravityInboxMcpServer,
     initialized: (result) => (antigravityTooOld(result) ? ANTIGRAVITY_TOO_OLD : null),
     startFailure: (code, message) => (antigravitySignedOut(code, message) ? ANTIGRAVITY_SIGNED_OUT : antigravityRefusedStart(code, message) ? ANTIGRAVITY_TOO_OLD : null),
+    steers: true,
     closeSession: false,
     stopNote: antigravityStopNote,
     onUpdate: (p, update) => {

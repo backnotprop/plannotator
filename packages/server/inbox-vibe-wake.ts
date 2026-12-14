@@ -12,6 +12,9 @@
  * (`LaunchTurnText`): a thread's messages that wait by then go in as one turn (approval "inbox-send-all"), and until
  * then each is still the Inbox's, so the person can take it back:
  *
+ *  - Send now, where the host can put an item into the running turn (`steerable`: Antigravity): an item marked
+ *    `deliver_now_at` (the person's press, or the Inbox's after 5 minutes) goes into it beside the hand-off that waits
+ *    for the turn's end, with its thread's older ones; one the host does not take loses the mark and waits as before;
  *  - every item is claimed on disk as its turn begins (`inbox/vibe-deliver/<item id>.<session>/`, made with mkdir), so it is
  *    never handed twice, across restarts too; `delivered` is recorded at once and the claim goes;
  *  - `hold` (the session is stopped or deleted): the claim goes, and the item waits for the session to come back;
@@ -41,10 +44,21 @@ export interface InboxVibeWake {
   status(session: string): "alive" | null;
   uncertain(session: string, itemId: string): boolean;
   uncertainItems(session: string): string[];
-  /** The items that wait for the session's running turn to end, by id, and since when (ISO); null when none does. */
-  waits(session: string): Record<string, string> | null;
+  /**
+   * The items that wait for the session's running turn to end, by id: since when, and since when Send now could take it
+   * (`autoSince`, the clock it goes in by itself on; null while it can't), in ms. `steerable`: Send now works now. Null
+   * when none waits.
+   */
+  waits(session: string): InboxTurnWaits | null;
+  /** Every few seconds: start the clocks of what waits (`waits`) and send what is marked to go now. The sessions Send now works on. */
+  tick(): string[];
   sweep(): Promise<void>;
   stop(): void;
+}
+
+export interface InboxTurnWaits {
+  steerable: boolean;
+  items: Record<string, { since: number; autoSince: number | null }>;
 }
 
 export function createInboxVibeWake(options: {
@@ -52,7 +66,9 @@ export function createInboxVibeWake(options: {
   /** The wake command for an item and the session it goes to (the bridge's `replyCommand`). */
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand;
   /** The launch engine's `deliver` for a Vibe session. */
-  deliver: (session: string, text: LaunchTurnText, item: string) => Promise<LaunchDelivery>;
+  deliver: (session: string, text: LaunchTurnText, item: string, how?: { now?: boolean }) => Promise<LaunchDelivery>;
+  /** Whether Send now can put an item into the session's running turn now (the launch engine's). Absent: never. */
+  steerable?: (session: string) => boolean;
   /** The Inbox ids of every launched Vibe session that is not deleted. */
   launched: () => ReadonlySet<string>;
   /** An item not to hand at all (a steps-only Tidy wake once steps are off). */
@@ -102,6 +118,10 @@ export function createInboxVibeWake(options: {
 
   /** Since when an item waits here (`<item id>.<session>`), for the window's "3 undelivered, 2 min". */
   const since = new Map<string, number>();
+  /** Since when Send now could take an item that waits: it goes in by itself 5 minutes from then (`autoSendDue`). */
+  const autoSince = new Map<string, number>();
+  /** Sessions with an item on its way into their running turn. */
+  const steering = new Set<string>();
   /** Sessions whose chain is handing items now. */
   const chains = new Set<string>();
   const retryAt = new Map<string, { at: number; wait: number }>();
@@ -136,6 +156,72 @@ export function createInboxVibeWake(options: {
     }
   };
 
+  /** Claim these for one turn, oldest first, as far as none was taken back; their words, and their delivery ids in `went`. */
+  const take = (group: readonly InboxReplyCommand[], items: ReadonlyMap<InboxReplyCommand, InboxMessage>, session: string, went: string[]): { text: string; item: string } | null => {
+    const taken: InboxReplyCommand[] = [];
+    for (const command of group) {
+      const item = items.get(command)!;
+      if (!claim(item, session)) break;
+      went.push(store.deliveryIdOf(item, session));
+      taken.push(command);
+    }
+    return taken.length > 0 ? { text: codexWakeTogetherText(taken), item: went.at(-1)! } : null;
+  };
+
+  /** These went in as one turn, or into the one that ran (`intoTurn`). */
+  const record = (went: readonly string[], session: string, intoTurn: boolean) => {
+    for (const id of went) {
+      retryAt.delete(`${id}.${session}`);
+      try {
+        store.recordDelivery(id, { host: INBOX_VIBE_HOST, session, together: went.length, intoTurn });
+      } catch {
+        // Gone, or no longer this session's.
+      }
+      dropClaim(id, session);
+    }
+  };
+
+  /** Whether the item is marked to go now: the person pressed Send now, or it waited 5 minutes. */
+  const sentNow = (item: InboxMessage, session: string): boolean =>
+    !!(store.isOwner(item, session) ? item.deliver_now_at : item.tags?.find((tag) => tag.session === session)?.deliver_now_at);
+
+  /**
+   * Put what is marked to go now into the session's running turn, with the older ones of its thread, beside the hand-off
+   * that waits for the turn to end (that one then takes what is left). What the agent does not take loses its mark.
+   */
+  const steer = async (session: string): Promise<void> => {
+    if (steering.has(session)) return;
+    steering.add(session);
+    try {
+      while (!stopped && options.steerable?.(session)) {
+        const marked = waitingFor(session).find((item) => sentNow(item, session));
+        if (!marked) return;
+        const went: string[] = [];
+        const compose: LaunchTurnText = () => {
+          const waiting = waitingFor(session).filter((item) => item.thread_id === marked.thread_id);
+          if (!waiting.some((item) => sentNow(item, session))) return null;
+          const items = new Map(waiting.map((item) => [{ ...options.commandOf(item, session), ...(sentNow(item, session) ? { now: true as const } : {}) }, item] as const));
+          const commands = [...items.keys()];
+          return take(inboxTogether(commands, commands[0]!, true), items, session, went);
+        };
+        const result = await options.deliver(session, compose, store.deliveryIdOf(marked, session), { now: true }).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
+        if (result === "delivered") {
+          record(went, session, true);
+          if (went.length === 0) return;
+          continue;
+        }
+        for (const id of went) dropClaim(id, session);
+        if (typeof result === "object") {
+          log(`Send now did not reach ${NAME} in ${session} (${"failed" in result ? result.failed : result.uncertain}); it goes in when the turn ends.`);
+          for (const item of waitingFor(session)) if (sentNow(item, session)) store.clearDeliverNow(item.id, session);
+        }
+        return;
+      }
+    } finally {
+      steering.delete(session);
+    }
+  };
+
   /** Hand the session's oldest item, with its thread's others that wait when the turn begins. Whether it went (the next may follow). */
   const handNext = async (session: string): Promise<boolean> => {
     const first = waitingFor(session)[0];
@@ -153,26 +239,11 @@ export function createInboxVibeWake(options: {
       if (!head || !due(head)) return null;
       const items = new Map(waiting.map((item) => [options.commandOf(item, session), item] as const));
       const commands = [...items.keys()];
-      const taken: InboxReplyCommand[] = [];
-      for (const command of inboxTogether(commands, commands[0]!)) {
-        const item = items.get(command)!;
-        if (!claim(item, session)) break;
-        went.push(store.deliveryIdOf(item, session));
-        taken.push(command);
-      }
-      return taken.length > 0 ? { text: codexWakeTogetherText(taken), item: went.at(-1)! } : null;
+      return take(inboxTogether(commands, commands[0]!), items, session, went);
     };
     const result = await options.deliver(session, compose, store.deliveryIdOf(first, session)).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
     if (result === "delivered") {
-      for (const id of went) {
-        retryAt.delete(`${id}.${session}`);
-        try {
-          store.recordDelivery(id, { host: INBOX_VIBE_HOST, session, together: went.length });
-        } catch {
-          // Gone, or no longer this session's.
-        }
-        dropClaim(id, session);
-      }
+      record(went, session, false);
       return went.length > 0;
     }
     if (result === "hold" || result === "queue") {
@@ -220,9 +291,13 @@ export function createInboxVibeWake(options: {
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
     for (const key of [...since.keys()]) if (!pendingKeys.has(key)) since.delete(key);
+    for (const key of [...autoSince.keys()]) if (!pendingKeys.has(key)) autoSince.delete(key);
     // In order within a session: once an item does not go, that session's later ones wait for it.
     for (const session of work) {
-      if (chains.has(session)) continue;
+      if (chains.has(session)) {
+        void steer(session);
+        continue;
+      }
       chains.add(session);
       void (async () => {
         let went = false;
@@ -275,16 +350,30 @@ export function createInboxVibeWake(options: {
   // The first look: items left from before a restart.
   void sweep();
 
+  const waits = (session: string): InboxTurnWaits | null => {
+    // A hand-off under way whose turn has not begun: the host holds it until the running turn ends.
+    if (!chains.has(session)) return null;
+    const steerable = options.steerable?.(session) ?? false;
+    const items: InboxTurnWaits["items"] = {};
+    for (const item of waitingFor(session)) {
+      const key = `${store.deliveryIdOf(item, session)}.${session}`;
+      if (steerable && !autoSince.has(key)) autoSince.set(key, now());
+      items[item.id] = { since: since.get(key) ?? now(), autoSince: autoSince.get(key) ?? null };
+    }
+    return Object.keys(items).length > 0 ? { steerable, items } : null;
+  };
+
   return {
     wakes: (host, session) => host === INBOX_VIBE_HOST && typeof session === "string" && options.launched().has(session),
     status: (session) => (options.launched().has(session) ? "alive" : null),
     uncertain: (session, itemId) => uncertain.has(`${itemId}.${session}`),
     uncertainItems: (session) => [...uncertain].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
-    waits: (session) => {
-      // A hand-off under way whose turn has not begun: the host holds it until the running turn ends.
-      if (!chains.has(session)) return null;
-      const items = waitingFor(session).map((item) => [item.id, new Date(since.get(`${store.deliveryIdOf(item, session)}.${session}`) ?? now()).toISOString()] as const);
-      return items.length > 0 ? Object.fromEntries(items) : null;
+    waits,
+    tick: () => {
+      if (!options.steerable) return [];
+      const ready = [...chains].filter((session) => waits(session)?.steerable === true);
+      for (const session of ready) void steer(session);
+      return ready;
     },
     sweep,
     stop: () => {

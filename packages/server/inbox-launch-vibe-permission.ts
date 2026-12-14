@@ -191,6 +191,8 @@ export function createVibePermissions(
   asked(target: VibeTarget, id: number | string, params: Record<string, any>, cached: VibeToolCall | undefined, cwd: string): void;
   turnEnded(ref: string): void;
   processEnded(target: VibeTarget): void;
+  /** Whether an approval of the session waits for the person. */
+  waiting(ref: string): boolean;
 } {
   const { store } = options;
   const log = options.log ?? (() => {});
@@ -252,6 +254,8 @@ export function createVibePermissions(
     processEnded(target) {
       withdrawWhere((p) => p.target === target);
     },
+
+    waiting: (ref) => [...pending.values()].some((p) => p.target.ref === ref),
 
     /** Every second: answer each request the person decided; withdraw an open question no request is behind any more. */
     sweep(): void {

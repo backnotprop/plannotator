@@ -49,6 +49,7 @@ import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { createInboxContinuations, parseInboxContinues, parseInboxHandedOver } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
 import { inboxClaimAbandoned } from "./inbox-stuck-delivery";
+import type { InboxTurnWaits } from "./inbox-vibe-wake";
 import { parseEngine, parseLoadedPlugin, parseSessionFolder, runtimeOf, tagUpdateFix, type LoadedPlugin } from "./inbox-restart";
 
 /** `{ runtime }` for a session that runs in another app than its host's own (Oh My Pi), else nothing. */
@@ -474,8 +475,8 @@ export function createInboxLiveSessions(options: {
    * `INBOX_WAKE_ONLY_LIVE_MS`. Called per entry on each list read: in memory, no file read.
    */
   wakeOnlyHeld?: (session: string) => boolean;
-  /** The items that wait for the running turn of a session the Inbox runs itself (Vibe, Antigravity, Muse), by id, since when; null when none does. */
-  turnWaitsOf?: (session: string) => Record<string, string> | null;
+  /** The items that wait for the running turn of a session the Inbox runs itself (Vibe, Antigravity, Muse), and whether Send now can put one into it; null when none waits. */
+  turnWaitsOf?: (session: string) => InboxTurnWaits | null;
   /** A session on another linked computer, live there as that computer last said (inbox-far-tags.ts). */
   farLive?: (session: string) => boolean;
   /** A session on another linked computer, as its computer last said (inbox-far-tags.ts): Send now reaches it there. */
@@ -656,7 +657,12 @@ export function createInboxLiveSessions(options: {
     for (const [session, entry] of sessions) trackWaitsOf(session, entry, t);
   };
   /** The clock of an item waiting on `session` (ms), or null. */
-  const waitClockOf = (session: string, itemId: string): WaitClock | null => waits.get(standInOf(session)?.session ?? session)?.get(itemId) ?? null;
+  const waitClockOf = (session: string, itemId: string): WaitClock | null => {
+    const clock = waits.get(standInOf(session)?.session ?? session)?.get(itemId);
+    if (clock) return clock;
+    const turn = standInOf(session) ? undefined : options.turnWaitsOf?.(session)?.items[itemId];
+    return turn ? { ...turn, sendingSince: null } : null;
+  };
   /** The same, as the rows read it (ISO). */
   const waitOf = (session: string, itemId: string): { since: string; autoSince: string | null; sendingSince: string | null } | null => {
     const clock = waitClockOf(session, itemId);
@@ -991,10 +997,15 @@ export function createInboxLiveSessions(options: {
     auto_send_after_ms: autoSendAfterMs,
     waits: {},
   });
-  /** Items that wait for a turn the Inbox itself runs: that session is busy, and nothing goes into its running turn. */
+  /** Items that wait for a turn the Inbox itself runs: that session is busy, and takes one into that turn only where the agent can (Antigravity). */
   const turnWaits = (session: string): Partial<InboxRecipientConnection> => {
     const waiting = options.turnWaitsOf?.(session) ?? null;
-    return waiting ? { busy: true, waits: Object.fromEntries(Object.entries(waiting).map(([id, since]) => [id, { since, auto_since: null, sending_since: null }])) } : {};
+    if (!waiting) return {};
+    return {
+      busy: true,
+      send_now: waiting.steerable,
+      waits: Object.fromEntries(Object.entries(waiting.items).map(([id, at]) => [id, { since: iso(at.since), auto_since: at.autoSince === null ? null : iso(at.autoSince), sending_since: null }])),
+    };
   };
   /** `uncertain` on a connection: the items that may not have reached the session (absent when none). */
   const uncertainOf = (session: string): { uncertain?: string[]; handed?: string[] } => {
@@ -1401,7 +1412,11 @@ export function createInboxLiveSessions(options: {
     const entry = standInOf(session)?.entry;
     const polls = options.pollsItself?.(session) ? { polls: true as const } : {};
     if (!entry) {
-      if (options.wakeOnlyStatus?.(session) === "alive") return { busy: null, send_now: false, ...wakeOnlyOff(session), ...polls };
+      if (options.wakeOnlyStatus?.(session) === "alive") {
+        // As `connectionOf`: a row's line says what the thread's does.
+        const turn = options.turnWaitsOf?.(session) ?? null;
+        return { busy: turn ? true : null, send_now: turn?.steerable ?? false, ...wakeOnlyOff(session), ...polls };
+      }
       // As `connectionOf`: the row's tooltip is then the thread's link line word for word.
       const link = options.linkCommandOf?.(session) ?? null;
       if (link) return { busy: null, send_now: false, link_command: link };
