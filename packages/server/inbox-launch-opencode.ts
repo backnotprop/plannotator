@@ -379,6 +379,9 @@ interface OpenCodeServer {
   hidden: string[];
 }
 
+/** A turn's start and its ends: no tool of the turn before is still open. */
+const TURN_EDGES = new Set<unknown>(["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
+
 interface Spawning {
   cancel: "stop" | "handoff" | null;
   done: Promise<void>;
@@ -432,7 +435,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     // A tool runs from its call to its end (a task tool's sub-agent too: its own session's events are not read here).
     if (typeof data.id === "string" && event.type === "session.tool.called") s.openTools.add(data.id);
     else if (typeof data.id === "string" && (event.type === "session.tool.success" || event.type === "session.tool.failed")) s.openTools.delete(data.id);
-    else if (typeof event.type === "string" && event.type.startsWith("session.execution.")) s.openTools.clear();
+    else if (TURN_EDGES.has(event.type)) s.openTools.clear();
     switch (event.type) {
       case "session.execution.started":
         s.busySince ??= Date.now();
