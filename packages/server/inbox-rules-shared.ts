@@ -252,7 +252,9 @@ export function createRulesShared(host: RulesSharedHost) {
     /** Any change of the prompts here (Settings, an agent's `add_rule`, an Undo): linked machines merge it in. */
     save(change: InboxPromptsChange): void {
       host.savePrompts(withRuleRemoved(change, rulesOfConfig(host.loadConfig())));
-      changed();
+      // A reminder, guide or writing-style save is no change of the rules: no stamp, nothing for linked machines.
+      const inbox = change.inbox;
+      if (inbox && ("rules" in inbox || "remove_rule" in inbox || Object.values(inbox.runtimes ?? {}).some((slot) => slot && "rules" in slot))) changed();
     },
     /** A linked machine's rules, read in its list: merged three ways against what the two last agreed on. */
     adopt(peer: string, far: SharedRules): boolean {
