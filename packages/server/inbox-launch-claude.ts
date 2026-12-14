@@ -22,7 +22,7 @@
  *
  * Every run goes through `AgentEnvironment` (packages/server/inbox-agents.ts):
  * its own process group, no stdin, a time limit. On the limit only the CLI
- * itself is killed, never its group: any of these calls may be the one that
+ * itself is killed, never its group: a start or a respawn may be the call that
  * starts the person's shared supervisor (`claude daemon run`), and killing
  * that would end every background session they have. Tests put a fake
  * `claude` first on PATH (tests/helpers/fake-claude/).
@@ -84,8 +84,8 @@ export const CLAUDE_AGENTS_OUTPUT_CAP = 32 * 1024 * 1024;
  * 5 minutes, or lapsed), that command starts the renewal, which uses up the single-use refresh token, and exits before
  * it saves the new login: the next session is signed out (every try on Linux, 2.1.301 to 2.1.346; on a Mac it began
  * one but exited before sending it). A token in the env stands in for the saved login, so nothing is renewed; the list
- * is read from files and stays the same. Never for a call that may start the supervisor or a session (`--bg`,
- * `respawn`): those would try to sign in with it.
+ * is read from files and stays the same. Safe here because the list does not start the supervisor (run on 2.1.346);
+ * never for a call that may start it or a session (`--bg`, `respawn`): those would try to sign in with it.
  */
 export const CLAUDE_LIST_ENV = { CLAUDE_CODE_OAUTH_TOKEN: "plannotator-placeholder-not-a-login" } as const;
 /** How long a signed-in (or unreadable) `claude auth status` answer is kept. */
