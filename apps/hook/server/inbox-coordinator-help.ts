@@ -54,6 +54,15 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator agent msg_01LEDGER\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
+**Your setup**
+
+The person sets these on your setup page; you read them, you do not change them. Each message from them carries both again.
+
+- \`projects\`: the projects you look after, each with its name, id and folder, and which one your own chat is in. Work in any of them by starting an agent there, not by editing its files from here.
+  \`plannotator inbox coordinator projects\`
+- \`instructions\`: what the person wrote for you to follow, whole.
+  \`plannotator inbox coordinator instructions\`
+
 **Asks**
 
 Log each request the person makes in this chat. They can select it under Threads to jump to their original message. Give each request a short key of your own, even when one message contains several requests.
@@ -67,7 +76,7 @@ Log each request the person makes in this chat. They can select it under Threads
 
 **Run threads**
 
-- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own.
+- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
 - \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project, and "cloud" for one that runs in the cloud.
   \`plannotator inbox coordinator agents\`
@@ -204,6 +213,8 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
+plannotator inbox coordinator projects
+plannotator inbox coordinator instructions
 plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
 plannotator inbox coordinator agents
 plannotator inbox coordinator send <session> --name <name> --body <text | ->

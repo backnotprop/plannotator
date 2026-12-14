@@ -105,6 +105,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   wakePending?: (c: InboxCoordinator, session: string) => boolean;
   /** What a coordinator's `notRunning` says changed: the windows read the record again. */
   onNotRunning?: () => void;
+  /** Its setup page in words (coordinator-setup-words.ts), under the recap. Absent: the recap alone. */
+  setup?: (c: InboxCoordinator) => string;
   log: (line: string) => void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -807,7 +809,9 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
       if (newest && newest.id !== message.id) return null;
       const at = now();
-      return coordinatorRecap({ states: deps.threads(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0 });
+      const recap = coordinatorRecap({ states: deps.threads(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0 });
+      const setup = deps.setup?.(c);
+      return setup ? `${recap}\n\n${setup}` : recap;
     },
     wait(coordinatorId, filter, timeoutMs, signal) {
       return new Promise((resolve) => {

@@ -4238,6 +4238,12 @@
         "folder": {
           "type": "string"
         },
+        "also_folders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "scratch": {
           "type": "boolean"
         },

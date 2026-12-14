@@ -20,7 +20,7 @@ import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/h
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
-import { CODEX_SIGNED_OUT, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
+import { CODEX_SIGNED_OUT, codexAlsoFolders, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { launchNoteText } from "./inbox-launch-host";
 
@@ -317,6 +317,43 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(resumed.params.model).toBe("gpt-5.5");
     expect(resumed.params.config.model_reasoning_effort).toBe("high");
   }, 30_000);
+
+  test("a coordinator's other projects are writable beside the person's own, on the start and again on a resume; one that is gone refuses the Send", async () => {
+    const t = setup({ config: `${CONFIG}\n[sandbox_workspace_write]\nwritable_roots = ["/opt/shared"]\n` });
+    const ledger = join(t.folder, "..", "ledger");
+    const website = join(t.codexHome, "..", "website"); // "Add a folder…" takes a folder in home
+    for (const dir of [ledger, website]) mkdirSync(dir);
+    const ledgerProject = t.store.ensureProject({ name: "ledger", root: ledger });
+    const gone = t.store.ensureProject({ name: "gone", root: join(t.folder, "..", "gone") });
+    const prepare = (also: unknown[]) =>
+      t.launch.prepare(t.launch.target({ launch: { agent: "codex", project_id: t.project.id, also } })!, { name: "Desk", body: "A SLOW job.", resolveProject: async (root) => t.store.ensureProject({ name: "website", root }) });
+
+    await expect(prepare([{ project_id: gone.id }])).rejects.toMatchObject({ code: "folder_missing" });
+    await expect(prepare([{ project_id: "prj_none" }])).rejects.toMatchObject({ code: "project_not_found" });
+    expect(() => t.launch.target({ launch: { agent: "codex", project_id: t.project.id, also: ["ledger"] } })).toThrow("to.launch.also");
+
+    // The project it sits in, ticked again, is not a second folder; a folder added becomes a project.
+    const prepared = await prepare([{ project_id: t.project.id }, { project_id: ledgerProject.id }, { folder: website }]);
+    expect(prepared.launch).toMatchObject({ folder: t.folder, also_folders: [ledger, website] });
+    expect(t.store.listProjects().some((p) => p.root === website)).toBe(true);
+
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "A SLOW job.", to: prepared.to, idempotency_key: "send-also", thread_name: "Desk", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    const roots = { "sandbox_workspace_write.writable_roots": ["/opt/shared", ledger, website] };
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    expect(t.fake.rpc("thread/start")[0]!.params).toMatchObject({ cwd: t.folder, config: roots });
+
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    await t.stopRoute(t.store.message(root.id)!.launch!.id);
+    t.store.sendReply(root.id, { words: "Go on.", idempotency_key: "reply-also" });
+    const resumed = await until("resumed", () => t.fake.rpc("thread/resume").find((call) => call.params.threadId === thread));
+    expect(resumed.params.config).toMatchObject(roots);
+  }, 30_000);
+
+  test("a Codex permissions profile of the person's is left alone", () => {
+    expect(codexAlsoFolders('default_permissions = "mine"\n', ["/code/ledger"])).toEqual({});
+    expect(codexAlsoFolders(null, undefined)).toEqual({});
+  });
 
   test("Codex that refuses a second turn gets the reply steered into the running one", async () => {
     const t = setup({ state: { refuseSecondTurn: true } });

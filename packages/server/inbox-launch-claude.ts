@@ -29,7 +29,7 @@
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
 import { CLAUDE_CODE_MOD_MIN_VERSION, claudeCodeTooOldForMod, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
@@ -726,7 +726,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       }),
       enableAllProjectMcpServers: true,
       // A Super Thread reader is an ordinary launch whose two verdict commands are also allowed, so its answer never waits on a prompt.
-      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : typeof superReader === "object" ? claudeWatchAllow(superReader.watch) : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}) },
+      permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : typeof superReader === "object" ? claudeWatchAllow(superReader.watch) : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}), ...(launch.also_folders?.length ? { additionalDirectories: launch.also_folders } : {}) },
       // Permission prompts come to the launch thread as questions (inbox-launch-claude-permission.ts).
       hooks: launchPermissionHooks(ctx.selfCommand),
     };
@@ -735,6 +735,28 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     chmodSync(path, 0o600);
     return path;
+  };
+
+  /**
+   * A restart reads the settings file its start wrote (Claude Code 2.1.346 reads it again), so only its folders are
+   * brought up to date: the person's own, and the coordinator's ticked projects as they are now. A launch that never
+   * had any is left as it is. The person's file unreadable now: nothing the session had is taken away.
+   */
+  const refreshAlsoFolders = (launch: InboxLaunchRecord): void => {
+    if (!launch.also_folders) return;
+    const path = join(ctx.launchDir(launch.id), "settings.json");
+    try {
+      const settings = JSON.parse(readFileSync(path, "utf8")) as { permissions?: Record<string, unknown> };
+      const foldersOf = (from: unknown) => {
+        const list = (from as { permissions?: { additionalDirectories?: unknown } } | null | undefined)?.permissions?.additionalDirectories;
+        return Array.isArray(list) ? list.filter((one): one is string => typeof one === "string") : [];
+      };
+      const person = personSettings();
+      const additionalDirectories = [...new Set([...foldersOf(person && !person.ok ? settings : person?.settings), ...launch.also_folders])];
+      writeFileSync(path, `${JSON.stringify({ ...settings, permissions: { ...settings.permissions, additionalDirectories } }, null, 2)}\n`, { mode: 0o600 });
+    } catch (error) {
+      ctx.log(`Inbox launch ${launch.id}: its folders were not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   let version: string | null = null;
@@ -979,6 +1001,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
 
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
     async resume(launch: InboxLaunchRecord) {
+      refreshAlsoFolders(launch);
       const result = await cli.respawn(launch.session_ref!, loginEnvironment(await ctx.loginEnv()));
       return { ...resultOf(result), failure: result.exitCode === 0 ? null : startFailureOf(result, ctx.displayFolder(trustFolderOf(launch))) };
     },
