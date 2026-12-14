@@ -2,7 +2,8 @@
  * Linked computers' coordinators (inbox-coordinators-far.ts), on stand-in lines: no Inbox starts
  * (inbox-coordinators-linked.test.ts runs two real ones). What this catches: an older computer (no `coordinators` mark)
  * asked; a computer away dropping its coordinators (they must stand as it last gave them, so its workers stay folded);
- * one whose switch is off (404) still folding rows here; a change read there not telling the windows, or a read that
+ * one whose switch is off (404) still folding rows here, or every read here waiting on it; a far coordinator naming one
+ * of this Inbox's threads (folded away here); a change read there not telling the windows, or a read that
  * brings nothing new telling them (a loop of rereads); an ended or malformed far entry passed to the window; a far
  * coordinator whose chat this Inbox holds, or one listed twice.
  */
@@ -66,7 +67,7 @@ describe("linked computers' coordinators", () => {
     await far.reread(studio);
     expect(told).toBe(2);
     expect((await far.read())[0]![0]!.managed.map((m) => m.thread_id)).toEqual([msgId(2), msgId(3), msgId(4)]);
-    // Its switch turned off: none, nothing kept for when it sleeps, and the windows are told.
+    // Its switch turned off: none, kept as none while it sleeps, and the windows are told.
     off = true;
     await far.reread(studio);
     expect(told).toBe(3);
@@ -87,10 +88,24 @@ describe("linked computers' coordinators", () => {
 
   test("the merge keeps this Inbox's first, and passes over a far one already listed or whose chat this Inbox holds", () => {
     const own = [coordinator(1)];
-    const far = [[{ ...coordinator(1), machine: STUDIO }, { ...coordinator(8), machine: STUDIO }, { ...coordinator(9), machine: STUDIO }]];
-    expect(mergeCoordinators(own, far, (thread) => thread === msgId(9)).map((c) => [c.id, c.machine ?? null])).toEqual([
-      [cooId(1), null],
-      [cooId(8), STUDIO],
+    const far = [[{ ...coordinator(1), machine: STUDIO }, { ...coordinator(8, [10, 11]), machine: STUDIO }, { ...coordinator(9), machine: STUDIO }]];
+    // This Inbox holds msg 9 (a far chat) and msg 11 (named as a far worker): neither is folded away for that computer.
+    const holds = (thread: string) => thread === msgId(9) || thread === msgId(11);
+    expect(mergeCoordinators(own, far, holds).map((c) => [c.id, c.machine ?? null, c.managed.map((m) => m.thread_id)])).toEqual([
+      [cooId(1), null, []],
+      [cooId(8), STUDIO, [msgId(10)]],
     ]);
+  });
+
+  test("a computer whose switch is off is known to have none: later reads answer at once, and it is asked again behind", async () => {
+    let hang = false;
+    const studio = peer(STUDIO, [COORDINATORS_MARK], () => (hang ? new Promise<Response>(() => {}) : Response.json({ error: "Not found", code: "not_found" }, { status: 404 })));
+    const far = createFarCoordinators(() => [studio], () => {}, 1_000);
+    expect(await far.read()).toEqual([[]]);
+    hang = true;
+    const started = Date.now();
+    expect(await far.read()).toEqual([[]]);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(studio.asked).toBe(2);
   });
 });

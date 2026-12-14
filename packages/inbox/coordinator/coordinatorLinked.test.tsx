@@ -81,3 +81,46 @@ test.skipIf(!hasDom)("a linked computer's coordinator folds its workers here, it
   expect(sent.filter((s) => s.method === 'POST').map((s) => s.path)).toEqual([`/api/inbox/m/${STUDIO}/coordinators/${ID}/instructions`, `/api/inbox/m/${STUDIO}/coordinators/${ID}/end`]);
   expect(live.find((c) => c.id === ID)?.machine).toBe(STUDIO);
 });
+
+test.skipIf(!hasDom)("a linked computer's coordinator's Looks after reads that computer's projects and folders, and its ticks go there", async () => {
+  const reads: string[] = [];
+  const posts: string[] = [];
+  const projects = (list: [string, string][]) => list.map(([id, name]) => ({ id, name, root: `/Users/sam/src/${name}`, exists: true }));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if ((init?.method ?? 'GET') !== 'GET') {
+      posts.push(path);
+      return Response.json({ serverSession: 's', ok: true, coordinator: { ...far, machine: undefined, settings: { looks_after: ['prj_harbor', 'prj_docs'] } } });
+    }
+    reads.push(path);
+    if (path.includes('/launch/folders')) return Response.json({ path: '~/', exists: true, folders: ['notes'] });
+    // Studio's own sessions read would list this computer's projects instead.
+    const mine = path.startsWith(`/api/inbox/m/${STUDIO}/`);
+    return Response.json({ serverSession: 's', home: '/Users/sam', projects: [], launch: { agents: [], projects: projects(mine ? [['prj_harbor', 'harbor'], ['prj_docs', 'docs-site']] : [['prj_fern', 'fern-api']]) } });
+  }) as typeof fetch;
+  const store = await import('./coordinatorStore');
+  const coordinator: InboxCoordinator = { ...far, settings: { looks_after: ['prj_harbor'] } as InboxCoordinator['settings'] };
+  store.setCoordinatorsForTest(true, [coordinator]);
+  const { CoordinatorProjects } = await import('./CoordinatorProjects');
+  const host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<CoordinatorProjects coordinator={coordinator} names={new Map()} />));
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-co-projects]')!.click());
+  await act(async () => new Promise((done) => setTimeout(done, 20)));
+  expect(reads[0]).toStartWith(`/api/inbox/m/${STUDIO}/sessions`);
+  const options = () => [...host.querySelectorAll<HTMLElement>('[data-compose-folder-option]')].map((o) => [o.dataset.composeFolderOption, o.getAttribute('aria-selected')]);
+  expect(options()).toEqual([
+    ['prj_harbor', 'true'],
+    ['prj_docs', 'false'],
+  ]);
+  await act(async () => host.querySelector<HTMLElement>('[data-compose-folder-option="prj_docs"]')!.click());
+  await act(async () => new Promise((done) => setTimeout(done, 20)));
+  expect(posts).toEqual([`/api/inbox/m/${STUDIO}/coordinators/${ID}/settings`]);
+  // "Add a folder…" browses that computer's folders.
+  await act(async () => host.querySelector<HTMLElement>('[data-compose-folder-other]')!.click());
+  await act(async () => new Promise((done) => setTimeout(done, 400)));
+  expect(reads.filter((p) => p.includes('/launch/folders')).every((p) => p.startsWith(`/api/inbox/m/${STUDIO}/launch/folders`))).toBe(true);
+  expect(reads.some((p) => p.includes('/launch/folders'))).toBe(true);
+});

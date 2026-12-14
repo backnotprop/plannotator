@@ -5,8 +5,8 @@
  * then each linked computer's live ones read through its door (`GET coordinators`, a machine's token only), each with
  * `machine`. A computer read before answers from what it last gave at once and is read again behind it; a read that
  * brings something new calls `changed` (the windows hear `event: coordinators`). Asleep or failing, what it last gave
- * stands; a door 404 (its switch off) gives none and keeps none. One without the mark (an older Plannotator) is never
- * asked, so its coordinator's rows stay ordinary rows here.
+ * stands; a door 404 (its switch off) is kept as none. One without the mark (an older Plannotator) is never asked, so
+ * its coordinator's rows stay ordinary rows here. A far coordinator never holds a thread this computer holds.
  */
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
@@ -47,7 +47,11 @@ export function farCoordinatorsOf(machine: string, body: unknown): InboxCoordina
   });
 }
 
-/** This Inbox's coordinators, then each linked computer's in link order; one whose chat this store holds, or an id already listed, is passed over. */
+/**
+ * This Inbox's coordinators, then each linked computer's in link order; one whose chat this store holds, or an id
+ * already listed, is passed over, and a far one's entries for threads this store holds are dropped (it holds its own
+ * computer's threads only, so this window never folds away a thread of this computer's for it).
+ */
 export function mergeCoordinators(own: readonly InboxCoordinator[], far: readonly (readonly InboxCoordinator[])[], holds: (threadId: string) => boolean): InboxCoordinator[] {
   const out = [...own];
   const seen = new Set(own.map((c) => c.id));
@@ -55,7 +59,8 @@ export function mergeCoordinators(own: readonly InboxCoordinator[], far: readonl
     for (const c of list) {
       if (seen.has(c.id) || holds(c.thread_id)) continue;
       seen.add(c.id);
-      out.push(c);
+      const managed = c.managed.filter((m) => !holds(m.thread_id));
+      out.push(managed.length === c.managed.length ? c : { ...c, managed });
     }
   }
   return out;
@@ -79,7 +84,8 @@ export function createFarCoordinators(peers: () => Iterable<CoordinatorsPeer>, c
     const read = (async () => {
       try {
         const response = await peer.request("coordinators", "", { method: "GET", headers: {}, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
-        if (response.status === 404) return keep(peer.id, null);
+        // Its switch off there (the route is gone): known to have none, so a read answers at once and asks again behind.
+        if (response.status === 404) return keep(peer.id, []);
         if (!response.ok) return;
         const text = await readCapped(response, FAR_READ_MAX_BYTES);
         if (text === null) return;

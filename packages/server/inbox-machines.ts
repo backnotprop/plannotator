@@ -1174,6 +1174,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
     if (route === "events" || route === "pair" || route === "link-back" || route === "unlink" || route === "revoke" || safeDecode(segments[0]!) === "accounts" || safeDecode(route) === "update" || FAR_TAG_OWN_ROUTES.has(safeDecode(route)) || LINK_THROUGH_ROUTES.has(safeDecode(route))) {
       return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     }
+    // A linked computer's coordinators are read only by this Inbox itself (inbox-coordinators-far.ts), for the window's
+    // own read: through the forward an agent here would get what this Inbox's own route refuses it. Presses still go.
+    if (req.method !== "POST" && safeDecode(segments[0]!) === "coordinators") return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
     // This machine's own thread, message, file or project never goes to a peer, whatever the window learned: a
     // linked machine that lists or names one of this Inbox's ids cannot take its reads or writes.
     const ownId = HELD_KINDS.has(segments[0]!) && segments[1] ? safeDecode(segments[1]) : null;

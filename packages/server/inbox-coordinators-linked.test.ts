@@ -6,8 +6,10 @@
  *
  * What this catches: a linked computer's coordinator missing from the window read, either way, or not named by its
  * computer (its presses would go to the wrong Inbox), or echoed back to the computer it came from; a change there not
- * reaching this window's stream; a press not landing there, landing here, or taken from an agent's bare call; the
- * other computer's switch off still folding its rows here.
+ * reaching this window's stream; a press not landing there, landing here, or taken from an agent's bare call; an
+ * agent's bare read of the other's coordinators through the forward; the other computer's switch turned off (its own
+ * Settings save) still listing its coordinator here, or turned on again not bringing it back. The switch is
+ * config.json's, one file for this process, so Studio's is decided by its `coordinator` option and Laptop's by its save.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -64,18 +66,20 @@ function frameNames(response: Response) {
 
 describe("coordinators on a linked computer", () => {
   const dirs: string[] = [];
-  const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME, experimental: process.env.PLANNOTATOR_EXPERIMENTAL };
+  const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME, experimental: process.env.PLANNOTATOR_EXPERIMENTAL, data: process.env.PLANNOTATOR_DATA_DIR };
   let root = "";
   beforeAll(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-coordinators-linked-")));
     dirs.push(root);
     process.env.PLANNOTATOR_TEST_SANDBOX = root;
     process.env.HOME = join(root, "home");
-    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+    process.env.PLANNOTATOR_DATA_DIR = join(root, "config");
+    delete process.env.PLANNOTATOR_EXPERIMENTAL;
     mkdirSync(process.env.HOME, { recursive: true });
+    mkdirSync(process.env.PLANNOTATOR_DATA_DIR, { recursive: true });
   });
   afterAll(() => {
-    for (const [name, was] of [["PLANNOTATOR_TEST_SANDBOX", envWas.sandbox], ["HOME", envWas.home], ["PLANNOTATOR_EXPERIMENTAL", envWas.experimental]] as const) {
+    for (const [name, was] of [["PLANNOTATOR_TEST_SANDBOX", envWas.sandbox], ["HOME", envWas.home], ["PLANNOTATOR_EXPERIMENTAL", envWas.experimental], ["PLANNOTATOR_DATA_DIR", envWas.data]] as const) {
       if (was === undefined) delete process.env[name];
       else process.env[name] = was;
     }
@@ -87,7 +91,7 @@ describe("coordinators on a linked computer", () => {
     writeFileSync(join(dir, "config.json"), "{}");
     return dir;
   };
-  const start = (dir: string) => startInboxServer({ dataDir: dir, binaryPath: null, phones: false, tailscale: scriptedTailscale() });
+  const start = (dir: string, coordinator?: boolean) => startInboxServer({ dataDir: dir, binaryPath: null, phones: false, tailscale: scriptedTailscale(), ...(coordinator === undefined ? {} : { coordinator }) });
   const at = (port: number) => `http://127.0.0.1:${port}`;
   const own = (port: number) => ({ Origin: at(port), "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" });
   /** The window's coordinators read, with each linked computer's. */
@@ -124,8 +128,10 @@ describe("coordinators on a linked computer", () => {
   test("each window lists the other's coordinator with its computer, hears its changes, and its presses land there; off there, it is gone", async () => {
     const dataStudio = dataDir("studio");
     const dataLaptop = dataDir("laptop");
-    const studio = await start(dataStudio);
+    const studio = await start(dataStudio, true);
     const laptop = await start(dataLaptop);
+    /** Laptop's Settings row for the switch: its window's save. */
+    const turnLaptop = async (on: boolean) => expect((await press(laptop, "/api/inbox/settings", { experimental: { coordinator: on } })).status).toBe(200);
     let stream: ReturnType<typeof frameNames> | null = null;
     try {
       const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
@@ -138,6 +144,7 @@ describe("coordinators on a linked computer", () => {
       await waitFor("Studio's list on Laptop", () => takes(laptop.port, studioId), 15_000);
       stream = frameNames(await fetch(`${at(studio.port)}/api/inbox/events?window=w-coordinators-linked&machines=1`, { headers: { "Sec-Fetch-Site": "same-origin" } }));
       await waitFor("Studio's window stream", () => stream!.names.includes("hello"));
+      await turnLaptop(true);
 
       // A coordinator on each computer: each window lists its own, then the other's, named by computer, each once.
       const onLaptop = await coordinatorOn(laptop, "laptop");
@@ -169,17 +176,24 @@ describe("coordinators on a linked computer", () => {
       const bare = await fetch(`${at(studio.port)}/api/inbox/m/${laptopId}/coordinators/${onLaptop.id}/end`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idempotency_key: "bare-end" }) });
       expect(bare.status).toBe(403);
       expect((await listed(laptop.port))!.find((c) => c.id === onLaptop.id)?.ended_at ?? null).toBeNull();
+      // An agent's bare read of Laptop's coordinators through Studio's forward is refused, as Studio's own route refuses it.
+      const read = await fetch(`${at(studio.port)}/api/inbox/m/${laptopId}/coordinators`);
+      expect([read.status, ((await read.json()) as Json).coordinators]).toEqual([404, undefined]);
+
+      // Laptop's switch turned off in its Settings: Studio's window is told and no longer lists its coordinator; on
+      // again, it comes back. Studio's own switch never moved.
+      const before = stream.names.filter((name) => name === "coordinators").length;
+      await turnLaptop(false);
+      await waitFor("Studio's window told of Laptop's switch", () => stream!.names.filter((name) => name === "coordinators").length > before, 15_000);
+      await waitFor("Laptop's coordinator gone from Studio", async () => shape(await listed(studio.port)).length === 1, 15_000);
+      expect(shape(await listed(studio.port))).toEqual([[onStudio.id, null, onStudio.chat, [onStudio.worker]]]);
+      await turnLaptop(true);
+      await waitFor("Laptop's coordinator back on Studio", async () => (await listed(studio.port))?.some((c) => c.id === onLaptop.id && c.machine === laptopId), 15_000);
+
       // Ended from Studio's window: gone from both windows' lists of live ones there.
       expect((await press(studio, `/api/inbox/m/${laptopId}/coordinators/${onLaptop.id}/end`)).status).toBe(200);
       await waitFor("ended on Studio", async () => !(await listed(studio.port))?.some((c) => c.id === onLaptop.id), 15_000);
-
-      // The switch off: no window read here, and Laptop's door answers its coordinators the plain 404.
-      delete process.env.PLANNOTATOR_EXPERIMENTAL;
-      expect(await listed(studio.port)).toBeNull();
-      expect((await fetch(`${at(studio.port)}/api/inbox/m/${laptopId}/coordinators`, { headers: own(studio.port) })).status).toBe(404);
-      process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
     } finally {
-      process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
       await stream?.stop();
       studio.stop();
       laptop.stop();
