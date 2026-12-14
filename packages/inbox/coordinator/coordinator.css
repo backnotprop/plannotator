@@ -654,7 +654,9 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-face[data-moving] > .am { --am: var(--f); cursor: default; }
 .ib-co-face[data-moving] .am-plain > .ib-co-totman { width: var(--f); height: var(--f); }
 .ib-co-runfoot .ib-run-main:has(> .ib-co-face) { align-items: center; }
-.pn-inbox [data-co-chat]:has([data-co-run-foot] .ib-co-face) .ib-co-head > .ib-co-face { display: none; }
+.pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: opacity 160ms ease-out; }
+/* It keeps its place, so the title never moves when the face goes to the foot and back. */
+.pn-inbox [data-co-chat]:has([data-co-run-foot] .ib-co-face) .ib-co-head > .ib-co-face { visibility: hidden; opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > * { transition: none; }
+  .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > *, .pn-inbox [data-co-chat] .ib-co-head > .ib-co-face { transition: none; }
 }
