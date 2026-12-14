@@ -51,6 +51,12 @@ export interface InlineScan {
   mathClose(at: number): number;
   /** `/^_([^_\s](?:[\s\S]*?[^_\s])?)_(?!\w)/` at `at`. */
   underscoreEmphasis(at: number): RegExpMatchArray | null;
+  /**
+   * Asterisk emphasis at `at` with `size` (1 to 3) asterisks on each side, as the anchored pattern
+   * `^\*{size}(?!\s)([\s\S]*?\S)\*{size}` (for one asterisk, the opener is not followed by another `*` either). As on
+   * GitHub, the opener is not followed by white space and the closer does not follow white space.
+   */
+  asteriskEmphasis(at: number, size: 1 | 2 | 3): RegExpMatchArray | null;
   /** The first hard line break at or after `from` (`/ {2,}\n|\\\n/`): where it starts and its length, or null. */
   hardBreak(from: number): { index: number; length: number } | null;
   /**
@@ -89,6 +95,17 @@ export function inlineScan(text: string): InlineScan {
     }
     return -1;
   });
+  // A run of `size` asterisks that can close emphasis: right after a character that is not white space.
+  const asteriskCloser = (size: number) => {
+    const run = "*".repeat(size);
+    return forwardFinder((from) => {
+      for (let at = text.indexOf(run, from); at >= 0; at = text.indexOf(run, at + 1)) {
+        if (!/\s/.test(text[at - 1]!)) return at;
+      }
+      return -1;
+    });
+  };
+  const asteriskClosers = [asteriskCloser(1), asteriskCloser(2), asteriskCloser(3)] as const;
   const hardBreakAt = forwardFinder((from) => {
     for (let nl = text.indexOf("\n", from); nl >= 0; nl = text.indexOf("\n", nl + 1)) {
       let start = nl;
@@ -241,6 +258,14 @@ export function inlineScan(text: string): InlineScan {
       if (close >= 0) return asMatch([text.slice(at, close + 1), text.slice(at + 1, close)]);
       if (text[at + 2] === "_" && !/[\p{L}\p{M}\p{N}_]/u.test(text[at + 3] ?? "")) return asMatch([text.slice(at, at + 3), text[at + 1]]);
       return null;
+    },
+    asteriskEmphasis(at, size) {
+      if (!text.startsWith("*".repeat(size), at)) return null;
+      const first = text[at + size];
+      if (first === undefined || /\s/.test(first) || (size === 1 && first === "*")) return null;
+      const close = asteriskClosers[size - 1](at + size + 1);
+      if (close < 0) return null;
+      return asMatch([text.slice(at, close + size), text.slice(at + size, close)]);
     },
     mathClose(at) {
       return mathCloser(at + 2);
