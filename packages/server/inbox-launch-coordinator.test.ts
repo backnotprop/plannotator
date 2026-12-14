@@ -403,7 +403,7 @@ function watchOver(w: Awaited<ReturnType<typeof started>>) {
     clearTimer: () => {},
   });
   restore.push(() => watch.close());
-  w.hooks.onStart = (threadId) => watch.chatStarted(threadId);
+  w.hooks.onStart = (threadId) => watch.agentStarted(threadId);
   return { watch, c, coordinators };
 }
 

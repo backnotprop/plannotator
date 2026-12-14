@@ -62,6 +62,8 @@ export type LaunchTurnText = () => { text: string; item: string } | null;
  * item waits in the Inbox (a deleted launch's session, a reply the person's Stop held).
  */
 export type LaunchDelivery = "delivered" | "queue" | "hold" | { failed: string } | { uncertain: string };
+/** A host's answer: also `handoff`, when the person opened the session in Terminal meanwhile. The engine then holds what waited at that press for their next reply. */
+export type LaunchHostDelivery = LaunchDelivery | "handoff";
 
 /**
  * The folder the person's files sent to an agent sit in (a message's `attachments`). A launched session reads them
@@ -495,7 +497,7 @@ export interface LaunchHost {
    * no turn after it. `item`: the id of the item the text is for, kept with the turn (`LaunchTurnError.item`).
    * `how.now` (Send now, only where `steerable`): into the turn that runs; `hold` when it can't go in now.
    */
-  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean }): Promise<LaunchDelivery>;
+  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean }): Promise<LaunchHostDelivery>;
   /** Whether `deliver` with `how.now` can put an item into the session's running turn now. Absent: never. */
   steerable?(session: string): boolean;
   /**

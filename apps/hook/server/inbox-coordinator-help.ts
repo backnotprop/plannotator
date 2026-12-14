@@ -50,13 +50,24 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator show msg_01FERN --json\`
 - \`person [<thread>]\`: the thread as the person knows it. See "Seeing it as the person does".
   \`plannotator inbox coordinator person\`
-- \`agent <thread>\`: which agent runs it, and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer) or ended.
+- \`agent <thread>\`: which agent runs it, and whether its session is working, idle, blocked (on a prompt in its terminal, or on the person's answer), stopped, failed or ended.
   \`plannotator inbox coordinator agent msg_01LEDGER\`
 - To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
+**Asks**
+
+Log each request the person makes in this chat. They can select it under Threads to jump to their original message. Give each request a short key of your own, even when one message contains several requests.
+
+- \`ask <key> --from <message> --name "<request>" --state <open|in-progress|complete>\` adds a request. Use the ID of the person's message in this chat.
+- \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the request is fulfilled.
+- \`asks\` lists the keys, states, message IDs and requests. Check it after a restart and reuse the same key for updates.
+
+\`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test a clean Mac install" --state in-progress\`
+\`plannotator inbox coordinator ask mac-install --state complete\`
+
 **Run threads**
 
-- \`start\`: a new agent session in its own thread. Give the agent, the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting.
+- \`start\`: a new agent session in its own thread. Give the agent, the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
 - \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project, and "cloud" for one that runs in the cloud.
   \`plannotator inbox coordinator agents\`
@@ -79,7 +90,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 When you pass on what the person wants, quote their words. Do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 
-Limits: as many threads you started or sent open at a time as the person allows (4 unless they change it), 30 starts and sends a day, 20 reminders. A refusal says when it will work. \`done\` or \`release\` frees a place.
+Limits: 20 reminders. There is no limit on threads. A refusal says when it will work.
 
 **Keep what the person sees true**
 
@@ -127,7 +138,7 @@ Write for what they last saw. If they last saw "PR open", do not say "the follow
 
 ## Waking yourself
 
-The Inbox already wakes you when a thread asks the person something, fails, stops, finishes or goes quiet for 3 hours, and with a check of all threads about every 15 minutes while something changed. For most work that is enough.
+The Inbox already wakes you. Within about a minute when a thread asks the person something or its agent fails. Within about 5 minutes when an agent stops, finishes, writes to its thread and goes idle, or works for 30 minutes with nothing new. Within about 15 minutes when anything else changed, or a thread went quiet for 3 hours. For most work that is enough.
 
 When you are waiting on one thing that is due soon, watch for it yourself. You are encouraged to: it is cheaper than being woken to look, and you hear at once.
 
@@ -194,7 +205,7 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
-plannotator inbox coordinator start --agent <${COORDINATOR_START_AGENTS.join("|")}> (--project <name> | --folder <path>) --name <name> --body <text | ->
+plannotator inbox coordinator start --agent <${COORDINATOR_START_AGENTS.join("|")}> [--model <model>] [--effort <effort>] (--project <name> | --folder <path>) --name <name> --body <text | ->
 plannotator inbox coordinator agents
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> <text | ->

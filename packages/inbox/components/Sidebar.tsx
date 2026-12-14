@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { inboxSidebarShown, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import { useSidebarLayout } from '../sidebarLayout';
 import { drawnSidebarItems } from '../sidebarItems';
@@ -9,7 +9,8 @@ import { restartAgentsDescription, restartAgentsLabel, restartAgentsOf } from '.
 import type { ProjectFolder } from '../api';
 import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { formatCount } from '../format';
-import { CoordinatorNav, useCoordinatorChatOpen } from '../coordinator/CoordinatorNav';
+import { CoordinatorNav } from '../coordinator/CoordinatorNav';
+import { coordinatorOfChat, useCoordinators } from '../coordinator/coordinatorStore';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
 import { useStarPop } from '../starPop';
@@ -76,7 +77,7 @@ export interface SidebarProps {
   /** The agent the list shows (an agent's filter, its row in Agents, `#agent=<id>`) and its row's name, or null. */
   agentFilter?: { id: string; name: string } | null;
   /**
-   * Linked machines (machines.ts): in the Agents section above Tags and Projects, each machine's agents under its name, this
+   * Linked machines (machines.ts): in the Agents section, each machine's agents under its name, this
    * machine first; a machine's name is a filter of the list as a project is.
    */
   machines?: MachinesModel;
@@ -347,7 +348,11 @@ export function Sidebar(props: SidebarProps) {
   });
   const inboxRef = useRef<HTMLButtonElement>(null);
   // A coordinator's chat open: its own entry is the current one, as another destination would be.
-  const coordinatorChatOpen = useCoordinatorChatOpen(props.openThreadId);
+  const coordinators = useCoordinators();
+  const coordinatorChatOpen = coordinatorOfChat(coordinators, props.openThreadId) !== null;
+  const coordinatorsClosed = sections.closed('coordinators');
+  const coordinatorsLabelId = useId();
+  const coordinatorsBodyId = useId();
   const inboxOn = props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId && !coordinatorChatOpen;
   const inboxRefreshes = props.refreshes === true && props.page === 'inbox' && props.projectId === null && !props.machineId && !props.agentFilter && !props.tags?.tagId;
   const spinOf = (scope: string | null) => (props.refreshSpin && props.refreshSpin.scope === scope ? props.refreshSpin.key : null);
@@ -394,7 +399,7 @@ export function Sidebar(props: SidebarProps) {
   useEffect(() => {
     const track = (event: FocusEvent) => {
       const target = event.target instanceof Element && asideRef.current?.contains(event.target) ? event.target : null;
-      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('.ib-projs') ? 'projects' : null;
+      focusedIn.current = target?.closest('[data-pinned-section]') ? 'pinned' : target?.closest('[data-coordinator-group]') ? 'coordinators' : target?.closest('[data-agents-section]') ? 'agents' : target?.closest('[data-tags-section]') ? 'tags' : target?.closest('.ib-projs') ? 'projects' : null;
     };
     document.addEventListener('focusin', track);
     return () => document.removeEventListener('focusin', track);
@@ -547,8 +552,6 @@ export function Sidebar(props: SidebarProps) {
       <span id={refreshHintId} hidden>
         Refresh the list
       </span>
-      {/* The `coordinator` switch's chats (coordinator/CoordinatorNav.tsx): nothing while it is off. */}
-      <CoordinatorNav wrap={pick} />
           </>
         );
       case 'board':
@@ -685,6 +688,55 @@ export function Sidebar(props: SidebarProps) {
   );
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */
   const sheetHeading = (heading: ReactNode): ReactNode => <div className="ib-secrow">{heading}</div>;
+  // With coordinators enabled the two lists share a divider below the places. Otherwise keep Agents above Tags.
+  // A keyed sibling keeps an in-progress rename mounted when the switch changes in another window.
+  const agents = (
+    <Fragment key="agents">
+      {agentsShown && (
+        <AgentsSection
+          machines={props.machines ?? NO_MACHINES}
+          rows={props.agentRows ?? NO_ROWS}
+          machineId={props.machineId ?? null}
+          agentId={props.agentFilter?.id ?? null}
+          page={props.page}
+          closed={agentsClosed}
+          onToggle={() => fold('agents')}
+          labelId={agentsLabelId}
+          bodyId={agentsBodyId}
+          header={(icon, waitingCount) => (
+            <SectionHeader
+              section="agents"
+              id={agentsLabelId}
+              controls={agentsBodyId}
+              label="Agents"
+              iconNode={coordinators.on ? null : icon}
+              open={!agentsClosed}
+              count={waitingCount}
+              onToggle={() => fold('agents')}
+            />
+          )}
+          onMachine={props.onMachine}
+          onMachineUpdate={props.onMachineUpdate}
+          onAgentFilter={(agentId) => props.onAgentFilter?.(agentId)}
+          onMessageAgent={(session, opener) => props.onMessageAgent?.(session, opener)}
+          newMessage={props.onMessageAgent ? props.agentNewMessage : undefined}
+          onAddAgent={(opener) => (props.onAddAgent ?? props.onCompose)?.(opener)}
+          onAddMachine={props.onAddMachine}
+          pick={pick}
+          phone={phone}
+          // The sheet stays open on a phone: the field is in it.
+          onRename={props.onAgentRename}
+          onStop={props.onAgentStop}
+          // Delete asks in a dialog over the list: on a phone the sheet closes for it.
+          onDelete={props.onAgentDelete && ((agent, machine) => pick(() => props.onAgentDelete?.(agent, machine))())}
+          announce={props.announce}
+          rememberFolds={props.rememberSections !== false}
+        />
+      )}
+      {/* Super threads (super/SuperSection.tsx), folded under Agents: nothing while its switch is off. */}
+      <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />
+    </Fragment>
+  );
   // The notices (Update, What's new, Can't check, Reload agents) are not items: they head the bottom area, under the
   // Connect agent pill when it leads it, as before.
   const noticesAfter = bottom[0] === 'copy-prompt' ? 1 : 0;
@@ -721,8 +773,6 @@ export function Sidebar(props: SidebarProps) {
         <div className="ib-sidescroll-top" data-scroll-top="" aria-hidden="true" />
         {/* A phone's sheet has one scroll: the places scroll with the sections. */}
         {phone && stack(layout.top)}
-        {/* Two or more coordinators (the `coordinator` switch): their group, first under the places. Nothing while it is off. */}
-        <CoordinatorNav wrap={pick} place="group" />
         {starredShown && pins.length > 0 && !starredAbove && sheetSection('pinned',
           <>
             {sheetHeading(
@@ -765,50 +815,7 @@ export function Sidebar(props: SidebarProps) {
             </section>
           </>,
         )}
-        {/* Agents above Tags (the owner, 2026-12-01): Starred, Agents, Tags, Projects, on a computer and a phone alike. */}
-        {agentsShown && (
-          <AgentsSection
-            machines={props.machines ?? NO_MACHINES}
-            rows={props.agentRows ?? NO_ROWS}
-            machineId={props.machineId ?? null}
-            agentId={props.agentFilter?.id ?? null}
-            page={props.page}
-            closed={agentsClosed}
-            onToggle={() => fold('agents')}
-            labelId={agentsLabelId}
-            bodyId={agentsBodyId}
-            header={(icon, waitingCount) => (
-              <SectionHeader
-                section="agents"
-                id={agentsLabelId}
-                controls={agentsBodyId}
-                label="Agents"
-                iconNode={icon}
-                open={!agentsClosed}
-                count={waitingCount}
-                onToggle={() => fold('agents')}
-              />
-            )}
-            onMachine={props.onMachine}
-            onMachineUpdate={props.onMachineUpdate}
-            onAgentFilter={(agentId) => props.onAgentFilter?.(agentId)}
-            onMessageAgent={(session, opener) => props.onMessageAgent?.(session, opener)}
-            newMessage={props.onMessageAgent ? props.agentNewMessage : undefined}
-            onAddAgent={(opener) => (props.onAddAgent ?? props.onCompose)?.(opener)}
-            onAddMachine={props.onAddMachine}
-            pick={pick}
-            phone={phone}
-            // The sheet stays open on a phone: the field is in it.
-            onRename={props.onAgentRename}
-            onStop={props.onAgentStop}
-            // Delete asks in a dialog over the list: on a phone the sheet closes for it.
-            onDelete={props.onAgentDelete && ((agent, machine) => pick(() => props.onAgentDelete?.(agent, machine))())}
-            announce={props.announce}
-            rememberFolds={props.rememberSections !== false}
-          />
-        )}
-        {/* Super threads (super/SuperSection.tsx), folded under Agents: nothing while its switch is off. */}
-        <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />
+        {!coordinators.on && agents}
         {tagsShown && props.tags && sheetSection('tags',
           <TagsSection
             tags={props.tags.tags}
@@ -957,6 +964,26 @@ export function Sidebar(props: SidebarProps) {
         </div>
         </>,
         )}
+        {coordinators.on && (
+          <CoordinatorNav
+            wrap={pick}
+            closed={coordinatorsClosed}
+            labelId={coordinatorsLabelId}
+            bodyId={coordinatorsBodyId}
+            header={
+              <SectionHeader
+                section="coordinators"
+                id={coordinatorsLabelId}
+                controls={coordinatorsBodyId}
+                label="Coordinators"
+                open={!coordinatorsClosed}
+                count={0}
+                onToggle={() => fold('coordinators')}
+              />
+            }
+          />
+        )}
+        {coordinators.on && agents}
       </div>
       <div className="ib-side-foot" data-held={props.footHeld ? '' : undefined}>
         {stack(bottom.slice(0, noticesAfter))}

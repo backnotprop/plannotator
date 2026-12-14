@@ -1539,14 +1539,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
             No skills are installed
           </span>
         )}
-        {/* On a desktop the To line already says "Draft · saved". A phone's row drops the time, then the word; the check stays. */}
-        {draft && !dirty && phone && (
-          <span className="ib-cp-savedline" role="img" aria-label={`Saved as a draft ${whenTime(draft.updated_at)}`} data-compose-saved="">
-            <Icon name="check" size={14} />
-            <span>Saved</span>
-            <span>{whenTime(draft.updated_at)}</span>
-          </span>
-        )}
         {/* A phone deletes a draft from its row on the Drafts page. */}
         {draft && !phone && (
           <button type="button" className="ib-cp-del" onClick={() => void deleteDraft()} disabled={busy !== null} data-compose-delete="">
@@ -1660,11 +1652,17 @@ export function ComposeDialog(props: ComposeDialogProps) {
             </button>
             <h2 id={titleId}>{title}</h2>
             {/* Only when nothing can be sent; a saved draft that has not changed has nothing to save, unless dictated words are on their way. */}
-            {saveOffered && (!draft || dirty || voice.busy) && (
+            {saveOffered && (!draft || dirty || voice.busy) ? (
               <button type="button" className="ib-cp-barb ib-strong" onClick={() => void keepDraft()} disabled={busy !== null || voice.busy} data-compose-save="">
                 Save draft
               </button>
-            )}
+            ) : draft && !dirty ? (
+              <span className="ib-cp-savedline" role="img" aria-label={`Saved as a draft ${whenTime(draft.updated_at)}`} data-compose-saved="">
+                <Icon name="check" size={14} />
+                <span>Saved</span>
+                <span>{whenTime(draft.updated_at)}</span>
+              </span>
+            ) : null}
           </div>
           {reviewRows}
           {toRowOf()}

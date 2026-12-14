@@ -42,6 +42,10 @@ export interface FakeCodexLaunchState {
   /** `thread/start` and `thread/resume` whose config sets the Inbox MCP server's tools approval are refused (an older Codex). */
   refuseToolsApproval?: boolean;
   models?: { id: string; efforts: string[]; hidden?: boolean }[] | "fail";
+  /** `codex --version` answers after this long (its call is logged). */
+  versionMs?: number;
+  /** An app-server exits this long after its stdin closed (logged as `closing` when it closes). */
+  exitMs?: number;
   /** No `codex` at all: the script exits 127. */
   gone?: boolean;
 }
@@ -51,6 +55,7 @@ export type FakeCodexLaunchCall =
   | { event: "call"; pid: number; method: string; params: Record<string, any> }
   | { event: "answer"; pid: number; method: string; result: unknown }
   | { event: "stop"; pid: number; why: string }
+  | { event: "closing"; pid: number }
   | { event: "cli"; pid: number; argv: string[] };
 
 export interface FakeCodexLaunch {
@@ -77,6 +82,7 @@ const args = all.filter((arg, i) => arg !== "-c" && all[i - 1] !== "-c");
 const overrides = all.filter((arg, i) => all[i - 1] === "-c");
 const s = state();
 if (s.gone) process.exit(127);
+if (args[0] === "--version" && s.versionMs) { log({ event: "cli", argv: args }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s.versionMs); }
 if (args[0] === "--version") { process.stdout.write((s.version || "codex-cli 0.165.0") + "\n"); process.exit(0); }
 if (args[0] === "login" && args[1] === "status") {
   log({ event: "cli", argv: args });
@@ -94,7 +100,7 @@ const logStart = () => { if (!started) { started = true; log({ event: "start", a
 let stopped = false;
 const stop = (why) => { if (stopped) return; stopped = true; if (started) log({ event: "stop", why }); process.exit(0); };
 process.on("SIGTERM", () => stop("SIGTERM"));
-process.stdin.on("end", () => stop("stdin"));
+process.stdin.on("end", () => { let ms = 0; try { ms = state().exitMs; } catch { process.exit(0); } if (!ms) return stop("stdin"); log({ event: "closing" }); setTimeout(() => stop("stdin"), ms); });
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
 let seq = 0;
 const uuid7 = () => { const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join(""); return "0199" + hex(4) + "-" + hex(4) + "-7" + hex(3) + "-8" + hex(3) + "-" + hex(12); };

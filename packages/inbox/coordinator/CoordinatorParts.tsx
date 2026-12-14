@@ -6,9 +6,9 @@
  * - `CoordinatorNotice`: restart notices, flags and related workers attached to chat messages.
  * - `CoordinatorHead`: persistent identity, Recap and the narrow layout's Threads button.
  * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
- * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat (a group of them for two or more).
+ * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat.
  */
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -30,7 +30,6 @@ import { CoordinatorSwitching } from './CoordinatorAgent';
 import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
-import { NEW_COORDINATOR, openNewCoordinator } from './coordinatorCompose';
 import { CoordinatorNavMore } from './CoordinatorNavMore';
 import type { CoordinatorToast } from './PresenceLines';
 import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageOpen';
@@ -154,11 +153,7 @@ export function CoordinatorSide({ coordinator, thread, phone, open, ...tabs }: C
   return <CoordinatorTabs {...tabs} coordinator={coordinator} thread={thread} phone={phone} lines={lines} />;
 }
 
-/**
- * Its entry and, beside it, its "…" (CoordinatorNavMore.tsx). `plus`: the one coordinator there is, its entry carrying
- * New coordinator's "+" too, before the "…", as a project row's "+" sits before its ⋯.
- */
-function NavEntry({ coordinator, current, wrap, plus = false }: { coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void; plus?: boolean }) {
+function NavEntry({ coordinator, current, wrap }: { coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void }) {
   const [menu, setMenu] = useState(false);
   const lines = useCoordinatorLines(coordinator);
   const list = useListModel(useQueryClient());
@@ -190,56 +185,13 @@ function NavEntry({ coordinator, current, wrap, plus = false }: { coordinator: I
     </button>
   );
   return (
-    <div className="ib-co-plusrow ib-co-navrow" data-plus={plus ? '' : undefined} data-menu={menu ? '' : undefined}>
+    <div className="ib-co-navrow" data-menu={menu ? '' : undefined}>
       {entry}
-      {plus && <NewCoordinatorPlusButton wrap={wrap} place="entry" />}
       <CoordinatorNavMore coordinator={coordinator} name={label} open={menu} onOpenChange={setMenu} />
     </div>
   );
 }
 
-/**
- * One coordinator: its entry under Inbox, as a destination of its own. Two or more (`group`): the "Coordinators" group
- * above Agents, a quiet heading and an entry each; the heading's "+" is New coordinator (coordinatorCompose.tsx). One:
- * the same "+" on its entry. None yet: New coordinator under Inbox (CoordinatorNav.tsx).
- */
-export function CoordinatorNavEntries({ live, current, wrap, group = false }: { live: readonly InboxCoordinator[]; current: string | null; wrap: (fn: () => void) => () => void; group?: boolean }) {
-  const headingId = useId();
-  const entries = live.map((c) => <NavEntry key={c.id} coordinator={c} current={current} wrap={wrap} />);
-  if (!group) return live.length === 1 ? <NavEntry coordinator={live[0]!} current={current} wrap={wrap} plus /> : <>{entries}</>;
-  return (
-    <section className="ib-co-group" aria-labelledby={headingId} data-coordinator-group="">
-      <NewCoordinatorPlus wrap={wrap} place="group">
-        <h3 className="ib-side-sec ib-co-sec" id={headingId}>
-          <Icon name="layers" />
-          <span className="ib-side-sec-l">Coordinators</span>
-        </h3>
-      </NewCoordinatorPlus>
-      {entries}
-    </section>
-  );
-}
-
-/**
- * New coordinator's "+" at the end of the row it wraps (the "Coordinators" heading), as a project row's "+": shown
- * while the row is pointed at or focused, always on a screen that cannot hover. The row itself is drawn as it is
- * without it. The one coordinator's entry draws the same "+" before its "…" (NavEntry).
- */
-function NewCoordinatorPlus({ wrap, place, children }: { wrap: (fn: () => void) => () => void; place: 'group' | 'entry'; children: ReactNode }) {
-  return (
-    <div className="ib-co-plusrow">
-      {children}
-      <NewCoordinatorPlusButton wrap={wrap} place={place} />
-    </div>
-  );
-}
-
-function NewCoordinatorPlusButton({ wrap, place }: { wrap: (fn: () => void) => () => void; place: 'group' | 'entry' }) {
-  return (
-    <Tip content={NEW_COORDINATOR}>
-      <button type="button" className="ib-pplus ib-co-plus" aria-label={NEW_COORDINATOR} aria-haspopup="dialog" data-coordinator-new={place} onClick={wrap(openNewCoordinator)}>
-        <Icon name="plus" size={16} />
-      </button>
-    </Tip>
-  );
+export function CoordinatorNavEntries({ live, current, wrap }: { live: readonly InboxCoordinator[]; current: string | null; wrap: (fn: () => void) => () => void }) {
+  return <>{live.map((c) => <NavEntry key={c.id} coordinator={c} current={current} wrap={wrap} />)}</>;
 }

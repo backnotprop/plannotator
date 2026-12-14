@@ -198,15 +198,13 @@ test.skipIf(!hasDom)('switch off: no New coordinator anywhere in the sidebar', a
   expect(side.textContent).not.toContain('New coordinator');
 });
 
-test.skipIf(!hasDom)('switch on, no coordinator: New coordinator under Inbox opens New message set up to start one', async () => {
+test.skipIf(!hasDom)('switch on, no coordinator: New coordinator in its section opens New message set up to start one', async () => {
   setCoordinatorsForTest(true, []);
   const side = await sidebar();
   const entry = side.querySelector<HTMLButtonElement>('[data-coordinator-new]');
   expect(entry?.textContent).toBe('New coordinator');
-  // In a coordinator's own place: right under Inbox, and no group.
-  const navs = [...side.querySelectorAll('.ib-nav')];
-  expect(navs.indexOf(entry!)).toBe(navs.indexOf(side.querySelector('[data-inbox-nav]')!) + 1);
-  expect(side.querySelector('[data-coordinator-group]')).toBeNull();
+  expect(entry?.closest('[data-coordinator-group]')).not.toBeNull();
+  expect(side.querySelectorAll('[data-coordinator-new]')).toHaveLength(1);
   const asked: ComposerPrefill[] = [];
   const listen = (event: Event) => void asked.push((event as CustomEvent<ComposerPrefill>).detail);
   window.addEventListener(OPEN_COMPOSER_EVENT, listen);
@@ -229,30 +227,24 @@ function opensNewCoordinator(plus: HTMLButtonElement) {
   expect(asked).toEqual([NEW_COORDINATOR_PREFILL]);
 }
 
-test.skipIf(!hasDom)('switch on with one coordinator: its entry, with a "+" to start another; two: the group heading carries it', async () => {
+test.skipIf(!hasDom)('one or more coordinators: the same heading starts another even when folded', async () => {
   setCoordinatorsForTest(true, [coordinator(1)]);
-  let side = await sidebar();
+  const side = await sidebar();
   await until(() => side.querySelector('[data-coordinator-nav]') !== null, 'its entry');
-  // No heading with one, and no "New coordinator" row: the "+" on its entry is the way to a second.
-  expect(side.querySelector('[data-coordinator-group]')).toBeNull();
-  expect(side.textContent).not.toContain('New coordinator');
-  const onEntry = side.querySelector<HTMLButtonElement>('[data-coordinator-new="entry"]');
-  expect(onEntry?.getAttribute('aria-label')).toBe('New coordinator');
-  expect(onEntry?.hasAttribute('title')).toBe(false);
-  opensNewCoordinator(onEntry!);
-  act(() => root?.unmount());
-  host?.remove();
-  setCoordinatorsForTest(true, [coordinator(1), coordinator(2)]);
-  side = await sidebar();
-  await until(() => side.querySelector('[data-coordinator-group]') !== null, 'the group');
-  const plus = side.querySelector<HTMLButtonElement>('[data-coordinator-group] [data-coordinator-new="group"]');
-  expect(plus?.getAttribute('aria-label')).toBe('New coordinator');
-  opensNewCoordinator(plus!);
-  expect(side.querySelectorAll('[data-coordinator-nav]').length).toBe(2);
-  expect(side.querySelector('[data-coordinator-new="entry"]')).toBeNull();
-  // The heading stays the quiet one it was: never a section's sticky heading row (`.ib-secrow`, inbox.css), which
-  // sticks it to the scroll's top and, in the phone's sheet, draws it as the sheet's 44 px headings.
-  expect(side.querySelector('[data-coordinator-group] h3')?.closest('.ib-secrow')).toBeNull();
+  const heading = side.querySelector<HTMLButtonElement>('[data-sidebar-section="coordinators"]')!;
+  const plus = side.querySelector<HTMLButtonElement>('[data-coordinator-new="group"]')!;
+  expect(plus.getAttribute('aria-label')).toBe('New coordinator');
+  opensNewCoordinator(plus);
+  act(() => heading.click());
+  expect(heading.getAttribute('aria-expanded')).toBe('false');
+  expect(side.querySelector('[data-coordinator-nav]')).toBeNull();
+  opensNewCoordinator(plus);
+  act(() => setCoordinatorsForTest(true, [coordinator(1), coordinator(2)]));
+  act(() => heading.click());
+  await until(() => side.querySelectorAll('[data-coordinator-nav]').length === 2, 'both entries');
+  expect(heading.getAttribute('aria-expanded')).toBe('true');
+  expect(side.querySelectorAll('[data-coordinator-new]')).toHaveLength(1);
+  expect(side.querySelector('[data-coordinator-new]')).toBe(plus);
 });
 
 test.skipIf(!hasDom)('the composer in coordinator mode: the Coordinator chip pressed in the Board chip\'s place, To a new session', async () => {
