@@ -16,7 +16,7 @@ export function waitingWith(messages: readonly InboxMessageWire[], last: InboxMe
   const alone = (message: InboxMessageWire) => isInboxNote(message) || !!message.reask?.length || (!!message.handoff && !message.handoff.undone_at);
   const at = waiting.findIndex((message) => message.id === last.id);
   if (at < 0 || alone(last)) return [];
-  return waiting.slice(waiting.slice(0, at).findLastIndex(alone) + 1, at);
+  return waiting.slice(waiting.slice(0, at).map(alone).lastIndexOf(true) + 1, at);
 }
 
 /** `line` speaking for `also` too: how many wait, since the oldest, and when they go in by themselves (the oldest's clock). */
