@@ -1,7 +1,7 @@
 /** The coordinator chat as a message feed (approval "coordinator-chat-feed"). FEED_SHOTS=<dir> also writes pictures. */
 import { expect, test, devices, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { refuseRealClaudeConfig } from '../helpers/real-data-dir';
@@ -64,7 +64,10 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   mkdirSync(harbor, { recursive: true });
   spawnSync('/usr/bin/git', ['init', '-q'], { cwd: harbor, env: { PATH: '/usr/bin:/bin', HOME: home } });
   const picture = join(harbor, 'download-page.png');
-  copyFileSync(join(repo, '.github/assets/sharing.png'), picture);
+  const art = await browser.newPage({ viewport: { width: 390, height: 640 } });
+  await art.setContent('<body style="margin:0;display:grid;place-items:center;height:100vh;background:#f4f4f5;font:600 28px system-ui">Download Harbor 2.4</body>');
+  await art.screenshot({ path: picture });
+  await art.close();
   const mcp = async (args: Record<string, unknown>) => {
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
       method: 'POST',
