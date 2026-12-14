@@ -3,7 +3,7 @@
  * Off: every one answers `404 spaces_off`. They speak the stored names (`plan.*`, `step.updated`): the contract's types.
  *
  * - `GET /api/inbox/spaces` (`?thread_id=` the spaces an Inbox thread links to): `{ spaces: [{ id, title, kind, stage, seq, updated_at, origin_thread_id }] }`.
- * - `GET /api/inbox/spaces/:id` (`?since=<seq>`): `{ id, seq, state, events, origin_thread_id }`, events after `since` (default all).
+ * - `GET /api/inbox/spaces/:id` (`?since=<seq>`): `{ id, seq, state, events, origin_thread_id, damaged? }`, events after `since` (default all); `damaged: { seq, reason }` when the log is damaged there (it then takes no writes: `space_damaged`).
  * - `POST /api/inbox/spaces` `{ title, summary, kind?, repo?, thread_id?, idempotency_key? }`: a space made by the person.
  * - `POST /api/inbox/spaces/:id/events` `{ event, idempotency_key? }`: one event by the person; answers `{ seq, stage, replayed }`.
  */
@@ -18,7 +18,7 @@ type Json = (body: unknown, status?: number) => Response;
 
 export const SPACES_OFF_BODY = { error: "Spaces are off on this computer.", code: "spaces_off" } as const;
 
-const STATUS: Record<string, number> = { not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_busy: 503 };
+const STATUS: Record<string, number> = { not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_damaged: 409, space_busy: 503 };
 
 export async function spacesRoute(
   req: Request,
@@ -54,8 +54,8 @@ export async function spacesRoute(
       if (one) {
         const id = one[1]!;
         const since = Number(url.searchParams.get("since") ?? 0);
-        const state = spaces.state(id);
-        return json({ id, seq: state.seq, state, events: spaces.events(id, Number.isFinite(since) ? since : 0), origin_thread_id: spaces.originOf(id) });
+        const { state, damaged } = spaces.read(id);
+        return json({ id, seq: state.seq, state, events: spaces.events(id, Number.isFinite(since) ? since : 0), origin_thread_id: spaces.originOf(id), ...(damaged ? { damaged } : {}) });
       }
       return json({ error: "Not found.", code: "not_found" }, 404);
     }

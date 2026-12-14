@@ -13,7 +13,7 @@
  *   links.jsonl            Inbox thread ↔ space: { space_id, thread_id, at }, local only, never in a log
  */
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Recorded } from "@plannotator/contract/events";
 import type { Event } from "@plannotator/contract/events";
@@ -22,7 +22,7 @@ import type { SpaceKind } from "@plannotator/contract/kinds";
 import { apply, type PlanState } from "@plannotator/contract/state";
 import { stateVersion } from "@plannotator/contract/state-parts";
 import { InboxError, inboxDir } from "../schema";
-import { appendLine, readJsonLines, readLines, withFolderLock, writeWhole } from "./files";
+import { appendLine, readJsonLines, readLines, tailOf, withFolderLock, writeWhole } from "./files";
 import { newSpaceId, SPACE_ID_PATTERN } from "./ids";
 
 export type { Actor, Event, PlanState, Recorded };
@@ -50,7 +50,17 @@ interface CreatedLine {
 interface StateCache {
   stateVersion: number;
   size: number;
+  mtimeMs: number;
+  /** sha256 of the log's last whole line. */
+  last: string;
   state: PlanState;
+  damaged: SpaceDamage | null;
+}
+
+/** Where a log is damaged: the seq of the first line the fold refused, and why (`apply`'s reason, or `invalid_event`). */
+export interface SpaceDamage {
+  seq: number;
+  reason: string;
 }
 
 export interface SpaceLink {
@@ -100,69 +110,84 @@ export class SpaceStore {
     const out: { id: string; state: PlanState }[] = [];
     for (const id of names) {
       if (!SPACE_ID_PATTERN.test(id)) continue;
-      const state = this.fold(id);
-      if (state) out.push({ id, state });
+      const folded = this.fold(id);
+      if (folded) out.push({ id, state: folded.state });
     }
     return out.sort((a, b) => b.state.updatedAt.localeCompare(a.state.updatedAt));
   }
 
   /** The space's state: the cache while it matches the log and this `stateVersion`, else the log folded again. */
   state(id: string): PlanState {
-    const state = this.fold(id);
-    if (!state) throw new InboxError("not_found", "No such space.");
-    return state;
+    return this.read(id).state;
   }
 
-  /** The recorded events after `since` (0: all), in order. */
+  /** The state, and where the log is damaged (`null`: it is not): the state is then the fold up to the last good line. */
+  read(id: string): { state: PlanState; damaged: SpaceDamage | null } {
+    const folded = this.fold(id);
+    if (!folded) throw new InboxError("not_found", "No such space.");
+    return folded;
+  }
+
+  /** The recorded events after `since` (0: all), in order, up to a damaged line. */
   events(id: string, since = 0): Recorded[] {
     if (!existsSync(join(this.dir(id), "events.jsonl"))) throw new InboxError("not_found", "No such space.");
-    return this.recorded(id).events.filter((r) => r.seq > since);
+    return this.recorded(readLines(join(this.dir(id), "events.jsonl")).lines).events.filter((r) => r.seq > since);
   }
 
-  /** The log's events the fold accepts, in order: a damaged line, or one the reducer refuses (a seq taken twice), is left out. */
-  private recorded(id: string, lines = readLines(join(this.dir(id), "events.jsonl")).lines): { events: Recorded[]; state: PlanState | undefined } {
+  /**
+   * The log folded line by line. A line that is not JSON is a crash's cut line that a later write ended (never folded,
+   * as the cut last line is never read). A whole line that is not a `Recorded`, or that `apply` refuses, damages the
+   * log there: the fold stops at the line before, and the space takes no more writes (`space_damaged`).
+   */
+  private recorded(lines: string[]): { events: Recorded[]; state: PlanState | undefined; damaged: SpaceDamage | null } {
     const events: Recorded[] = [];
     let state: PlanState | undefined;
     for (const line of lines) {
+      let raw: unknown;
       try {
-        const parsed = Recorded.safeParse(JSON.parse(line));
-        if (!parsed.success) continue;
-        const applied = apply(state, parsed.data);
-        if (!applied.ok) continue;
-        state = applied.state;
-        events.push(parsed.data);
+        raw = JSON.parse(line);
       } catch {
-        // A damaged line: never folded.
+        continue;
       }
+      const rawSeq = (raw as { seq?: unknown } | null)?.seq;
+      const seq = typeof rawSeq === "number" ? rawSeq : (state?.seq ?? 0) + 1;
+      const parsed = Recorded.safeParse(raw);
+      if (!parsed.success) return { events, state, damaged: { seq, reason: "invalid_event" } };
+      const applied = apply(state, parsed.data);
+      if (!applied.ok) return { events, state, damaged: { seq, reason: applied.reason } };
+      state = applied.state;
+      events.push(parsed.data);
     }
-    return { events, state };
+    return { events, state, damaged: null };
   }
 
-  private fold(id: string): PlanState | null {
+  /** What the cache is checked against: the log's size, mtime and a hash of its last whole line (read from its end). */
+  private mark(file: string): Omit<StateCache, "stateVersion" | "state" | "damaged"> | null {
+    const tail = tailOf(file);
+    return tail && { size: tail.size, mtimeMs: tail.mtimeMs, last: sha256(tail.last ?? "") };
+  }
+
+  private fold(id: string): { state: PlanState; damaged: SpaceDamage | null } | null {
     const dir = this.dir(id);
     const events = join(dir, "events.jsonl");
-    let size: number;
-    try {
-      size = statSync(events).size;
-    } catch {
-      return null;
-    }
+    const mark = this.mark(events);
+    if (!mark) return null;
     try {
       const cache = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as StateCache;
-      if (cache.stateVersion === stateVersion && cache.size === size) return cache.state;
+      if (cache.stateVersion === stateVersion && cache.size === mark.size && cache.mtimeMs === mark.mtimeMs && cache.last === mark.last) return { state: cache.state, damaged: cache.damaged ?? null };
     } catch {
       // No cache, or a damaged one: folded below.
     }
-    const read = readLines(events);
-    const { state } = this.recorded(id, read.lines);
+    // Read after the mark: a line appended in between leaves a cache under the older mark, which no later read matches.
+    const { state, damaged } = this.recorded(readLines(events).lines);
     if (!state) return null;
-    this.cache(dir, read.size, state);
-    return state;
+    this.cache(dir, { ...mark, stateVersion, state, damaged });
+    return { state, damaged };
   }
 
-  private cache(dir: string, size: number, state: PlanState): void {
+  private cache(dir: string, cache: StateCache): void {
     try {
-      writeWhole(join(dir, "state.json"), `${JSON.stringify({ stateVersion, size, state } satisfies StateCache)}\n`);
+      writeWhole(join(dir, "state.json"), `${JSON.stringify(cache)}\n`);
     } catch {
       // The cache is never needed: the next read folds the log.
     }
@@ -203,18 +228,22 @@ export class SpaceStore {
           return { result: first.result, state: this.state(id), replayed: true, recorded: null };
         }
       }
-      const before = this.fold(id);
-      if (!before && write.event.type !== "plan.created") throw new InboxError("not_found", "No such space.");
+      const folded = this.fold(id);
+      if (!folded && write.event.type !== "plan.created") throw new InboxError("not_found", "No such space.");
+      // Never past a damaged line: the next seq would fork the log there (every seq after it is on disk, unfolded).
+      if (folded?.damaged) throw new InboxError("space_damaged", `This space's log is damaged at seq ${folded.damaged.seq} (${folded.damaged.reason}): it takes no more writes.`);
+      const before = folded?.state;
       const parsed = Recorded.safeParse({ seq: (before?.seq ?? 0) + 1, at: this.now().toISOString(), by: write.by, event: write.event });
       if (!parsed.success) throw new InboxError("invalid_request", parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "));
-      const applied = apply(before ?? undefined, parsed.data);
+      const applied = apply(before, parsed.data);
       if (!applied.ok) throw new InboxError("invalid_transition", applied.reason);
       const line = JSON.stringify(parsed.data);
       const result = { seq: parsed.data.seq, stage: applied.state.stage, ...write.extra };
       // The key first: a crash before the event leaves a key whose line is not in the log, which counts as no key.
       if (write.idempotency) appendLine(join(dir, "keys.jsonl"), JSON.stringify({ ...write.idempotency, seq: parsed.data.seq, line: sha256(line), result } satisfies KeyLine));
       appendLine(join(dir, "events.jsonl"), line);
-      this.cache(dir, statSync(join(dir, "events.jsonl")).size, applied.state);
+      const mark = this.mark(join(dir, "events.jsonl"));
+      if (mark) this.cache(dir, { ...mark, stateVersion, state: applied.state, damaged: null });
       return { result, state: applied.state, replayed: false, recorded: parsed.data };
     });
   }
@@ -226,7 +255,7 @@ export class SpaceStore {
       const first = input.idempotency ? readJsonLines<CreatedLine>(created).reverse().find((line) => line.key === input.idempotency!.key) : undefined;
       if (first && first.request !== input.idempotency!.request) throw new InboxError("idempotency_conflict", SPACE_IDEMPOTENCY_CONFLICT);
       const made = first ? this.fold(first.id) : null;
-      if (first && made) return { id: first.id, state: made, replayed: true };
+      if (first && made) return { id: first.id, state: made.state, replayed: true };
       // A key whose space a crash never wrote keeps its id.
       const id = first?.id ?? newSpaceId("pln");
       if (input.idempotency && !first) appendLine(created, JSON.stringify({ ...input.idempotency, id } satisfies CreatedLine));

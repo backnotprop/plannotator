@@ -5,7 +5,7 @@
  * turns (`withFolderLock`). A dead lock is taken over.
  */
 import { randomUUID } from "node:crypto";
-import { appendFileSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { InboxError } from "../schema";
@@ -33,6 +33,32 @@ export function readLines(path: string): { lines: string[]; torn: boolean; size:
   // The last part is "" after a final newline, or the cut line.
   parts.pop();
   return { lines: parts.filter((line) => line.trim() !== ""), torn, size: bytes.length };
+}
+
+/** A file's size, mtime and last whole line, read from its end (not the whole file); null when there is no file. */
+export function tailOf(path: string): { size: number; mtimeMs: number; last: string | null } | null {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const { size, mtimeMs } = fstatSync(fd);
+    for (let span = 4096; ; span *= 4) {
+      const from = Math.max(0, size - span);
+      const bytes = Buffer.alloc(size - from);
+      readSync(fd, bytes, 0, bytes.length, from);
+      // A cut first character decodes as U+FFFD; only text after a newline in this piece (or from the start) is used.
+      const text = bytes.toString("utf8");
+      const end = text.endsWith("\n") ? text.length - 1 : text.lastIndexOf("\n");
+      if (end < 0 && from === 0) return { size, mtimeMs, last: null };
+      const start = end < 0 ? -1 : text.lastIndexOf("\n", end - 1);
+      if (end >= 0 && (start >= 0 || from === 0)) return { size, mtimeMs, last: text.slice(start + 1, end) };
+    }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Each line that parses as a JSON object. */

@@ -78,18 +78,42 @@ describe("a local space", () => {
     expect(Object.keys(folded!.people).sort()).toEqual([agent.id, person.id].sort());
   });
 
-  test("the reducer's refusals reach the caller and write nothing: wrong_version, and out_of_order in a log", async () => {
+  test("the reducer's refusals reach the caller and write nothing: wrong_version, wrong_stage", async () => {
     const { store, agent } = await world();
     const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
     expect(await refusal(() => store.append(id, { by: agent, event: version(2) }))).toBe("invalid_transition: wrong_version");
     expect(await refusal(() => store.append(id, { by: agent, event: { type: "plan.done" } }))).toBe("invalid_transition: wrong_stage");
     expect(store.events(id).length).toBe(1);
-    // A second writer's line with a seq already taken is out_of_order: never folded, and the next write follows the fold.
+  });
+
+  test("a whole line the reducer refuses mid-log damages the space: reads stop before it, writes are refused, nothing is appended", async () => {
+    const { store, agent } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
+    await store.append(id, { by: agent, event: version(1) });
     const file = join(store.root, id, "events.jsonl");
-    appendFileSync(file, `${JSON.stringify({ seq: 1, at: "2026-12-14T11:00:00.000Z", by: agent, event: { type: "message.posted", text: "stray" } })}\n`);
-    expect(store.state(id).seq).toBe(1);
-    expect((await store.append(id, { by: agent, event: version(1) })).result).toEqual({ seq: 2, stage: "waiting" });
-    expect(store.events(id).map((r) => r.event.type)).toEqual(["plan.created", "version.sent"]);
+    // A seq taken twice, then a line that would have been fine after it.
+    appendFileSync(file, `${JSON.stringify({ seq: 2, at: "2026-12-14T11:00:00.000Z", by: agent, event: { type: "message.posted", text: "stray" } })}\n`);
+    appendFileSync(file, `${JSON.stringify({ seq: 3, at: "2026-12-14T11:00:01.000Z", by: agent, event: { type: "message.posted", text: "after" } })}\n`);
+    const before = readFileSync(file, "utf8");
+    expect(store.read(id)).toMatchObject({ state: { seq: 2 }, damaged: { seq: 2, reason: "out_of_order" } });
+    expect(store.events(id).map((r) => r.seq)).toEqual([1, 2]);
+    expect(await refusal(() => store.append(id, { by: agent, event: { type: "message.posted", text: "next" } }))).toStartWith("space_damaged: ");
+    expect(readFileSync(file, "utf8")).toBe(before);
+    // A whole line that is not an event at all damages it the same way.
+    const other = await store.create({ by: agent, title: "Other", summary: "" });
+    appendFileSync(join(store.root, other.id, "events.jsonl"), `${JSON.stringify({ seq: 2, event: { type: "nope" } })}\n`);
+    expect(new SpaceStore(store.root).read(other.id).damaged).toEqual({ seq: 2, reason: "invalid_event" });
+  });
+
+  test("the cache follows the log's content, not only its size", async () => {
+    const { store, agent } = await world();
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
+    await store.append(id, { by: agent, event: version(1) });
+    expect(store.state(id).title).toBe("Passkeys for sign-in");
+    // The log rewritten to the same size (a restored copy): the cache must not answer for it.
+    const file = join(store.root, id, "events.jsonl");
+    writeFileSync(file, readFileSync(file, "utf8").replace("Passkeys for sign-in", "Passkeys for sign-up"));
+    expect(store.state(id).title).toBe("Passkeys for sign-up");
   });
 
   test("the same key and request replay the first result; the same key with another request is refused", async () => {

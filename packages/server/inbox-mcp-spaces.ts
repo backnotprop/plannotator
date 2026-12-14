@@ -244,12 +244,13 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
     },
     async (input) =>
       spaceGuarded(async () => {
-        const state = spaces.state(input.spaceId);
+        const { state, damaged } = spaces.read(input.spaceId);
         const events = spaces.events(input.spaceId);
         const keep = spaceKinds[state.kind ?? "plan"].keep;
-        if (input.since === undefined) return result({ id: input.spaceId, seq: state.seq, keep, state, thread: events.map(outwardEvent) });
+        const damage = damaged ? { damaged } : {};
+        if (input.since === undefined) return result({ id: input.spaceId, seq: state.seq, keep, state, thread: events.map(outwardEvent), ...damage });
         const by = await actorOf(spaces, input);
-        return result({ id: input.spaceId, seq: state.seq, events: events.filter((r) => r.seq > input.since!).map(outwardEvent) }, spaceDigest(state, events, by.id, state.seq + 1));
+        return result({ id: input.spaceId, seq: state.seq, events: events.filter((r) => r.seq > input.since!).map(outwardEvent), ...damage }, spaceDigest(state, events, by.id, state.seq + 1));
       }),
   );
 }
