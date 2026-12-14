@@ -78,6 +78,7 @@
   "inbox-contents.spec.ts": 41,
   "inbox-context-note-width.spec.ts": 1,
   "inbox-coordinator-page-phone-webkit.spec.ts": 20,
+  "inbox-coordinator-projects.spec.ts": 12,
   "inbox-coordinator-switch.spec.ts": 16,
   "inbox-copy-file.spec.ts": 28,
   "inbox-copy-highlight.spec.ts": 4,
