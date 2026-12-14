@@ -202,15 +202,20 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
   mkdirSync(proof, { recursive: true });
   const reply = async (words: string) => {
     const p = pane(page);
-    const box = p.getByRole('textbox', { name: /^Reply to Antigravity/ });
-    if (!(await box.isVisible())) await p.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
-    await box.fill(words);
-    await p.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(p.locator('article.ib-message[data-author="person"]').last()).toContainText(words);
+    await p.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+    await p.getByRole('textbox', { name: /^Reply to Antigravity/ }).fill(words);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    // The server has it, and the box is closed: the next reply opens a new one.
+    await expect(p.locator('article.ib-message[data-author="person"]:not([data-sending])').last()).toContainText(words);
+    await expect(p.getByRole('textbox', { name: /^Reply to Antigravity/ })).toHaveCount(0);
   };
   const went = (words: string) => agy.promptTexts().some((text) => text.includes(words));
+  // Read from the thread: while the agent works, the line under the last message says that, not "Delivered".
+  let threadId = '';
+  const deliveryOf = async (words: string) =>
+    ((await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${threadId}`)).json()) as { thread: { messages: { body: string; delivery?: Record<string, unknown> | null }[] } }).thread.messages.find((m) => m.body.includes(words))?.delivery ?? null;
   try {
-    await send('A SLOW job: go through every page.');
+    threadId = await send('A SLOW job: go through every page.');
     await waitFor('the first prompt', () => went('go through every page'));
     const band = pane(page).locator('.ib-delivered[data-undelivered]');
 
@@ -222,8 +227,10 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     await page.screenshot({ path: join(proof, '1-send-now.png') });
     await band.getByRole('button', { name: 'Send now' }).click();
     await waitFor('it went in', () => went('Skip the changelog.'));
-    await expect(pane(page).locator('[data-delivery="delivered"]').last()).toContainText('Delivered to Antigravity');
-    await page.screenshot({ path: join(proof, '2-delivered.png') });
+    await expect.poll(() => deliveryOf('Skip the changelog.')).toMatchObject({ state: 'delivered', host: 'antigravity' });
+    await expect(band).toHaveCount(0);
+    await expect(pane(page)).toContainText('Antigravity is working');
+    await page.screenshot({ path: join(proof, '2-went-in.png') });
 
     // Still the same work: the next two wait, and go in together.
     await reply('Check the links.');
@@ -232,12 +239,12 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     await page.screenshot({ path: join(proof, '3-send-all.png') });
     await band.getByRole('button', { name: 'Send all' }).click();
     await waitFor('both went in as one', () => agy.promptTexts().some((text) => text.includes('Check the links.') && text.includes('And the images.')));
-    await expect(pane(page).locator('[data-delivery="delivered"]').last()).toContainText('2 messages together');
+    for (const words of ['Check the links.', 'And the images.']) await expect.poll(() => deliveryOf(words)).toMatchObject({ state: 'delivered', together: 2 });
 
     await reply('No hurry on this one.');
     await expect(band).toContainText('goes in by itself');
     await waitFor('it went in by itself', () => went('No hurry on this one.'), 60_000);
-    await expect(pane(page).locator('[data-delivery="delivered"]').last()).toContainText('went into its turn by itself');
+    await expect.poll(() => deliveryOf('No hurry on this one.')).toMatchObject({ state: 'delivered', into_turn: true });
     expect(agy.rpc('session/new')).toHaveLength(1);
     expect(agy.rpc('session/cancel')).toHaveLength(0);
   } finally {
