@@ -4500,8 +4500,8 @@ function Inbox() {
   // The tip claimed or up: the load arms nothing else meanwhile and reads the line again (`lineBusy`), as a dialog's claim does.
   const sidebarTipBusy = sidebarTip.stage === 'claimed' || sidebarTip.stage === 'open';
   useEffect(() => setLineTipBusy(sidebarTipBusy), [sidebarTipBusy]);
-  // The thread's message rail: shown or not (every window), and its one-time tip (thread/tickRailPref.ts): not on a stale page.
-  useTickRailHost(settings, settings?.reveal?.ticks_tip === true && !tourOn && !firstRun && !blockedButGap && !lineBusy && !sidebarTipBusy && !stalePage.inbox, showToast, say);
+  // The thread's message rail: shown or not (every window), and its one-time pointer (thread/tickRailPref.ts): not on a stale page.
+  useTickRailHost(settings, settings?.reveal?.rail_tip === true && !tourOn && !firstRun && !blockedButGap && !lineBusy && !sidebarTipBusy && !stalePage.inbox, showToast, say);
   threadFullRef.current = full;
   // Every way out of full screen (‹ Inbox, Escape, ⌘B): the sidebar and the list come back as the window has room.
   const leaveFull = () => {

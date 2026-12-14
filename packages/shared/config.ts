@@ -694,9 +694,9 @@ export interface PlannotatorConfig {
    */
   inboxMarkReadWarning?: boolean;
   /**
-   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): shown unless false. False once the person
-   * hid it (its right-click menu, the thread's ⋯ menu, or the rail's one-time tip). Written by those
-   * (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
+   * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): off unless true. True once the person showed
+   * it from the thread's ⋯ menu (or Undo on a hide); false once they hid it (its right-click menu, the ⋯ menu). Written
+   * by those (`POST /api/inbox/settings` `{ thread_ticks: { on } }`), read on every request.
    */
   inboxThreadTicks?: boolean;
   /**
@@ -910,10 +910,10 @@ export interface PlannotatorConfig {
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
     /**
-     * The message rail tip (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside the line.
-     * `hiddenAt`: the person hid the rail before it ever showed, so it never will.
+     * The message rail pointer at the thread's ⋯ (packages/shared/inbox/ticks-tip.ts): stamped once when shown, outside
+     * the line. (An earlier tip beside the rail kept `ticks_tip`, read by nothing now.)
      */
-    ticks_tip?: { shownAt?: string; key?: string; hiddenAt?: string; heldKey?: string; heldAt?: string; holds?: number };
+    rail_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The "Update Claude Code" dialog (packages/shared/inbox/old-claude-code.ts): stamped once when shown, outside the line. */
     old_claude_code?: { shownAt?: string; key?: string; version?: string };
   };
