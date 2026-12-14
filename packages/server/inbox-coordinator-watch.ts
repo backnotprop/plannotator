@@ -51,6 +51,11 @@ export const COORDINATOR_WATCH_GAP_MS = 15 * 60_000;
 export const COORDINATOR_CHECK_GAP_MS = 5 * 60_000;
 /** Urgent news (it needs the person, it failed), reminders and waits: one wake a minute at most. */
 export const COORDINATOR_SELF_GAP_MS = 60_000;
+/**
+ * How long after the Inbox started an agent's session may take to poll it again (its retries back off to a minute):
+ * until then its run line reads stopped though it only rests, so no stop is told.
+ */
+export const COORDINATOR_RECONNECT_MS = 2 * 60_000;
 /** At most this many `wait`s open per coordinator; one more ends the oldest. */
 export const COORDINATOR_WAITS_MAX = 4;
 /** A wait filter's read position is forgotten once none of its waits has been open for this long. */
@@ -214,6 +219,7 @@ const eventId = (thread: string, hit: CoordinatorEventHit) => `${thread} ${hit.e
 
 export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): CoordinatorWatch {
   const now = deps.now ?? Date.now;
+  const startedAt = now();
   const clock = deps.clock ?? coordinatorSinceWords;
   const setTimer =
     deps.setTimer ??
@@ -501,7 +507,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
 
   /** One coordinator's look; answers whether it wrote a note. */
   const lookAt = (c: InboxCoordinator, at: number, look: L, force = false): number => {
-    const threads = deps.threads(c, look);
+    const all = deps.threads(c, look);
     const memo = <T>(fn: (id: string) => T) => {
       const seen = new Map<string, T>();
       return (id: string) => (seen.has(id) ? seen.get(id)! : (seen.set(id, fn(id)), seen.get(id)!));
@@ -519,6 +525,11 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (!reads.has(id)) reads.set(id, coordinatorWatchRead(t, runOf(id), at, ownStop(id), from));
       return reads.get(id)!;
     };
+    // Just after the Inbox started, a thread that reads stopped (not by the person) is left for a later look.
+    const reconnect = startedAt + COORDINATOR_RECONNECT_MS - at;
+    const threads = reconnect > 0 ? all.filter((t) => readOf(t).state !== "stopped" || runOf(t.entry.thread_id)?.stopped_by_person) : all;
+    const held = all.length - threads.length;
+    if (held > 0) lookIn(reconnect);
     // A stop or finish is dated by when the watch first saw it (kept with `told`), so `--on stopped|finished` fire
     // after it and the same one is one event.
     const ended: { thread_id: string; ended: { key: string; at: string } }[] = [];
@@ -616,7 +627,9 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     setNotRunning(c.id, null);
     // Running again: its last wake is done with.
     if (wokeOf(c)) setWatched(c, { woke: null });
-    // It kept running past the pace of its wakes: it does not keep ending, so the next end starts a new count.
+    // It kept running past the pace of its wakes: it does not keep ending, so the next end starts a new count. Not
+    // while a worker crashes each time it is started again: that round goes on.
+    if (news.some((n) => n.repeat)) runningSince.set(c.id, at);
     const since = runningSince.get(c.id) ?? at;
     runningSince.set(c.id, since);
     if (c.watched?.streak && at - since >= COORDINATOR_WATCH_GAP_MS) setWatched(c, { streak: null });
@@ -637,6 +650,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (news.length === 0 && changes.size === 0) return written;
     const last = kept(c, lastWake.get(c.id), "wake_at");
     const gap = Math.min(COORDINATOR_WATCH_GAP_MS, ...news.map((n) => n.gap));
+    // A digest shows every thread, so it waits for those not back yet.
+    if (held > 0 && !news.some((n) => n.urgent)) return written;
     if (last !== undefined && at - last < gap) {
       lookIn(gap - (at - last));
       return written;

@@ -21,7 +21,7 @@ import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_WAKE_CAP } from "@plannotator/shared/inbox/coordinator-wake";
 import { createInboxCoordinators } from "./inbox-coordinators";
-import { COORDINATOR_CHECK_GAP_MS, COORDINATOR_SELF_GAP_MS, COORDINATOR_WATCH_GAP_MS, COORDINATOR_WATCH_MS, coordinatorSinceWords, createCoordinatorWatch } from "./inbox-coordinator-watch";
+import { COORDINATOR_CHECK_GAP_MS, COORDINATOR_RECONNECT_MS, COORDINATOR_SELF_GAP_MS, COORDINATOR_WATCH_GAP_MS, COORDINATOR_WATCH_MS, coordinatorSinceWords, createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 
 const dirs: string[] = [];
@@ -1209,6 +1209,8 @@ describe("no crashed or finished worker is lost (2026-12-14: three Codex workers
   test("`wait --on failed|stopped` returns a second crash, and one whose run line has no time", async () => {
     for (const [event, run] of [["failed", { state: "missing" }], ["stopped", { state: "stopped" }]] as ["failed" | "stopped", NonNullable<Shape["run"]>][]) {
       const w = setup();
+      // Past the Inbox's first minutes, when a stop may be a session that has not reconnected.
+      later(w, COORDINATOR_RECONNECT_MS);
       for (let i = 0; i < 2; i++) {
         const waiting = w.watch.wait(w.id, { thread: "msg_fern", on: [event] }, 30 * MIN);
         later(w, MIN);
@@ -1493,6 +1495,63 @@ describe("no crashed or finished worker is lost (2026-12-14: three Codex workers
     later(w, COORDINATOR_WATCH_GAP_MS);
     expect(w.watch.check()).toBe(1);
     expect(w.notes.at(-1)).toContain('Failed: "Thread msg_quill"');
+  });
+
+  test("a crash loop does not escape the cap when the coordinator runs past 15 minutes on each wake", () => {
+    const w = setup();
+    w.state.chatLive = false;
+    w.state.chatRun = { state: "stopped" };
+    shape(w, "msg_fern", crash(w.state.now));
+    let endsAt = 0;
+    for (let i = 0; i < 8 * 60; i++) {
+      later(w, MIN);
+      if (w.state.chatLive && w.state.now >= endsAt) {
+        w.state.chatLive = false;
+        w.state.chatRun = { state: "stopped" };
+      }
+      const wasLive = w.state.chatLive;
+      if (!w.watch.check()) continue;
+      if (!wasLive) {
+        w.state.chatLive = true;
+        w.state.chatRun = null;
+        endsAt = w.state.now + 20 * MIN;
+      }
+      w.coordinators.log(w.id, { kind: "restarted", thread_id: "msg_fern", text: "Started it again" }, new Date(w.state.now + 1000));
+      w.watch.agentStarted("msg_fern");
+      shape(w, "msg_fern", crash(w.state.now));
+    }
+    expect(w.watch.notRunning(w.id)?.why).toBe("keeps_ending");
+  });
+
+  test("after an Inbox start, a resting worker whose session has not reconnected yet is not told as stopped, each time; one still gone after that is", () => {
+    let w = setup();
+    shape(w, "msg_fern", { agent: "idle", agentAt: T0 + MIN });
+    later(w, 5 * MIN);
+    expect(w.watch.check()).toBe(1);
+    const notes: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      later(w, 30 * MIN);
+      w = rebooted(w);
+      // Its run line reads stopped until its session polls again. Another thread's change meanwhile names no stop.
+      shape(w, "msg_fern", { run: { state: "stopped" } });
+      shape(w, "msg_quill", { steps: { done: i + 1, total: 9 } });
+      later(w, 15_000);
+      w.watch.check();
+      shape(w, "msg_fern", { run: undefined });
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      w.watch.check();
+      notes.push(...w.notes);
+    }
+    expect(notes.length).toBeGreaterThan(0);
+    expect(notes.filter((n) => /stopped/i.test(n))).toEqual([]);
+    later(w, 30 * MIN);
+    w = rebooted(w);
+    shape(w, "msg_fern", { run: { state: "stopped" } });
+    later(w, 15_000);
+    expect(w.watch.check()).toBe(0);
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes.at(-1)).toMatch(/stopped/i);
   });
 
   test("an ended coordinator is woken for what looks off 5 minutes after its last wake, not after one", () => {

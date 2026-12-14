@@ -2,7 +2,7 @@
  * The coordinator's verbs that run threads (inbox-coordinator-run.ts), through its commands' route as the Inbox calls
  * it, over a real file store in a temp data dir; New message's start and the store's note are stand-ins that record
  * what they were handed. What regresses if one fails: a start that sets where it runs or its permission mode, starts
- * in a folder its agent does not trust, or passes the person's open-threads cap or the day's; an adopted thread counted
+ * in a folder its agent does not trust; an adopted thread counted
  * as a start; a tell that reads as the person's, goes to another session or comes faster than one a minute; an adopt
  * of a ghost, another computer's thread, a coordinator's chat or another coordinator's thread; a write to a thread
  * not on its own live list; any of it answering while off, through a device door or to a session not the chat's owner.
