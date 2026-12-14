@@ -291,13 +291,13 @@
 
 /* A narrow dock replaces only its own chat. Keep the chat mounted with its draft and reading position. */
 .ib-co-dock {
-  flex: none; display: flex; flex-direction: column; width: clamp(360px, 37%, 452px);
+  flex: none; display: flex; flex-direction: column; width: var(--co-dock-w, clamp(360px, 37%, 452px));
   min-width: 0; min-height: 0; overflow: hidden; background: var(--card);
   border-inline-start: 1px solid var(--ib-hair); font-size: var(--ib-fs-13, 13px);
 }
 .ib-co-dock[data-compact] { flex: 1; width: auto; border: 0; }
 .ib-co-dock[hidden], .ib-co-panel[hidden] { display: none; }
-.pn-inbox [data-co-chat]:has(+ .ib-co-dock[data-compact]:not([hidden])) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.pn-inbox [data-co-chat]:has(~ .ib-co-dock:is([data-compact], [data-co-wide]):not([hidden])) { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .ib-co-panel { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .ib-co-panel > .ib-co-side { flex: 1; width: auto; }
 .ib-co-panel .ib-co-sidehead { display: none; }
@@ -329,6 +329,30 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-tab > button:last-child { display: flex; align-items: center; justify-content: center; width: 26px; padding: 0; }
 .ib-co-tabs .ib-co-tab:is([aria-pressed=true], :has([aria-pressed=true])) { background: var(--ib-sel); color: var(--foreground); }
 .ib-co-tabs button:hover { background: var(--muted); color: var(--foreground); }
+/* A file's tab: its name after a file mark. */
+.ib-co-filetab > button:first-child { display: inline-flex; align-items: center; gap: 5px; }
+.ib-co-filetab > button:first-child > .ib-ic { flex: none; }
+/* Full screen, at the strip's end: the tabs over the chat (Spaces' full screen), the sidebar kept. */
+.pn-inbox .ib-co-tabs .ib-co-wide { flex: none; margin-left: auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; padding: 0; color: var(--muted-foreground); }
+.ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
+
+/* Files in tabs (CoordinatorTabs.tsx). While a file's tab is in front the dock takes more room, and the file's own
+   viewer is drawn where a tab's panel is: the chat's (a sibling of the chat in .ib-main) over the panels under the tab
+   strip (their box, measured: --co-file-*), a worker's over its thread in its panel. Full screen chosen on a wide window stays full
+   screen; a phone's viewer, always full, is the tab's. */
+.pn-inbox .ib-main:has(> .ib-co-dock) { --co-dock-w: clamp(360px, 37%, 452px); }
+.pn-inbox .ib-main:has(> .ib-co-dock[data-co-file]:not([data-compact])) { --co-dock-w: clamp(420px, 56%, 980px); }
+.pn-inbox .ib-main:has(> .ib-co-dock[data-co-wide]) { --co-dock-w: 100%; }
+.pn-inbox .ib-main:has(> .ib-co-dock[data-co-file="chat"]:not([hidden]):not([data-compact])) > .ib-view:not(.ib-full),
+.pn-inbox .ib-main:has(> .ib-co-dock[data-co-file="chat"]:is([data-compact], [data-co-wide]):not([hidden])) > .ib-view {
+  position: absolute; top: var(--co-file-top, 53px); left: var(--co-file-left, auto); width: var(--co-file-w, var(--co-dock-w)); height: var(--co-file-h, auto);
+  right: auto; bottom: auto; z-index: 2; border-radius: 0; box-shadow: none; border: 0;
+}
+.pn-inbox .ib-main:has(> .ib-co-dock[data-co-file="chat"]:not([hidden])) > .ib-pane.ib-withfile { flex: 1 1 auto; width: auto; border-right: 0; }
+.ib-co-worker[data-co-file] { position: relative; }
+.pn-inbox .ib-co-worker[data-co-file] section.ib-pane { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.pn-inbox .ib-co-worker[data-co-file] .ib-view:not(.ib-full),
+.pn-inbox .ib-co-dock:is([data-compact], [data-co-wide]) .ib-co-worker[data-co-file] .ib-view { position: absolute; inset: 0; z-index: 2; border-radius: 0; box-shadow: none; }
 .ib-co-panel .ib-co-row { padding-inline-start: 30px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
 .ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 96px)); }

@@ -14,6 +14,7 @@ import type { ThreadSlotHost } from '../thread/slotHost';
 import { StatusOnTop } from './statusOnTop';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
+import { fileNameIn, type CoordinatorFile } from './coordinatorFiles';
 
 /** Both views observe the Inbox's copy. Reading history alone never marks a worker seen. */
 function useWorker(line: CoordinatorLine, visible: boolean) {
@@ -118,10 +119,15 @@ interface WorkerProps {
   visible: boolean;
   onFocus: () => void;
   close: () => void;
+  /** The file its tab shows (CoordinatorTabs.tsx), or none. */
+  file: CoordinatorFile | null;
+  /** A file opened (with its tab's name), or closed with null. */
+  openFile: (file: CoordinatorFile | null, name?: string) => void;
 }
 
-/** A worker owns its draft, attachments, answers and keys. File and guide routes still belong to the full Inbox. */
-export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close }: WorkerProps) {
+/** A worker owns its draft, attachments, answers and keys. Its files open as a tab beside it (`file`, `openFile`); a
+ * file a message names by path and a guide still open in the full Inbox. */
+export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, openFile }: WorkerProps) {
   const { client, held, retry, notice } = useWorker(line, visible);
   const [landed, setLanded] = useState<WorkerTarget | null>(null);
   const landing = useMemo(() => target?.messageId && target !== landed
@@ -162,7 +168,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           outbox={threadOutbox(host.outbox, thread)} outboxAll={host.outbox} onDismissOutbox={host.dismissOutbox}
           draftSignal={host.draftSignals.of(id)} filesSignal={host.filesSignals.of(id)}
           landing={landing} onLanded={() => setLanded(target)}
-          file={null} onOpenFile={(file) => { if (file) host.go({ ...route, file }); }}
+          file={file} onOpenFile={(next) => openFile(next, next ? fileNameIn(thread, next.id) : undefined)}
           onOpenNamedFile={(ref) => { if (ref) host.go({ ...route, ref }); }}
           onOpenGuide={(guide, guideAt) => host.go({ ...route, guide, guideAt })}
           remote={host.settings ? host.settings.via === 'tailnet' : null}
