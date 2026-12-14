@@ -16,7 +16,7 @@
 import type { InboxListRow, InboxListSection } from "./inbox-types";
 
 /** The model's lists of rows besides the sections: kept in order by id in a delta. */
-export const INBOX_LIST_DELTA_LISTS = ["snoozed", "pins"] as const;
+export const INBOX_LIST_DELTA_LISTS = ["snoozed", "pins", "coordinator_rows"] as const;
 export type InboxListDeltaList = (typeof INBOX_LIST_DELTA_LISTS)[number];
 
 /** A section in a delta: its id and label, and its rows by thread id, in order. */
@@ -43,6 +43,7 @@ export interface InboxListDeltaModel {
   sections: InboxListSection[];
   snoozed?: InboxListRow[];
   pins?: InboxListRow[];
+  coordinator_rows?: InboxListRow[];
 }
 
 /** Every row of a model by thread id; null when one id stands for two different rows (never sent as a delta). */
