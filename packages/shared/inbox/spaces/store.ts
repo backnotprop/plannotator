@@ -7,10 +7,10 @@
  * <dataDir>/inbox/spaces/
  *   <pln_id>/events.jsonl  the truth: one `Recorded` per line, seq 1, 2, 3…
  *   <pln_id>/keys.jsonl    idempotency keys: { key, request, seq, line, result } (`line`: sha256 of the event line)
- *   <pln_id>/state.json    the cache: { stateVersion, size, state }
+ *   <pln_id>/state.json    the cache: { stateVersion, size, mtimeMs, last, state, damaged }
+ *   <pln_id>/links.jsonl   Inbox thread ↔ this space: { space_id, thread_id, at }, local only, never in the log
  *   created.jsonl          create_space's keys: { key, request, id }
  *   actors.jsonl           who an Actor is here: { key, id } ("person", or "agent:<host>:<session>")
- *   links.jsonl            Inbox thread ↔ space: { space_id, thread_id, at }, local only, never in a log
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -217,7 +217,7 @@ export class SpaceStore {
    * when it is not a valid event, `not_found`, or `idempotency_conflict`. The same key and request again: the first
    * result, `replayed`.
    */
-  append(id: string, write: { by: Actor; event: Event; idempotency?: SpaceIdempotency; extra?: Record<string, unknown> }): Promise<{ result: Record<string, unknown>; state: PlanState; replayed: boolean; recorded: Recorded | null }> {
+  append(id: string, write: { by: Actor; event: Event; idempotency?: SpaceIdempotency; extra?: Record<string, unknown>; link?: string }): Promise<{ result: Record<string, unknown>; state: PlanState; replayed: boolean; recorded: Recorded | null }> {
     const dir = this.dir(id);
     if (write.event.type !== "plan.created" && !existsSync(join(dir, "events.jsonl"))) throw new InboxError("not_found", "No such space.");
     return withFolderLock(dir, () => {
@@ -225,6 +225,7 @@ export class SpaceStore {
         const first = this.keyed(id, write.idempotency.key);
         if (first) {
           if (first.request !== write.idempotency.request) throw new InboxError("idempotency_conflict", SPACE_IDEMPOTENCY_CONFLICT);
+          if (write.link) this.linkHeld(id, write.link);
           return { result: first.result, state: this.state(id), replayed: true, recorded: null };
         }
       }
@@ -242,6 +243,8 @@ export class SpaceStore {
       // The key first: a crash before the event leaves a key whose line is not in the log, which counts as no key.
       if (write.idempotency) appendLine(join(dir, "keys.jsonl"), JSON.stringify({ ...write.idempotency, seq: parsed.data.seq, line: sha256(line), result } satisfies KeyLine));
       appendLine(join(dir, "events.jsonl"), line);
+      // The thread link is part of this write: a crash before it is mended by the keyed retry (above).
+      if (write.link) this.linkHeld(id, write.link);
       const mark = this.mark(join(dir, "events.jsonl"));
       if (mark) this.cache(dir, { ...mark, stateVersion, state: applied.state, damaged: null });
       return { result, state: applied.state, replayed: false, recorded: parsed.data };
@@ -255,13 +258,16 @@ export class SpaceStore {
       const first = input.idempotency ? readJsonLines<CreatedLine>(created).reverse().find((line) => line.key === input.idempotency!.key) : undefined;
       if (first && first.request !== input.idempotency!.request) throw new InboxError("idempotency_conflict", SPACE_IDEMPOTENCY_CONFLICT);
       const made = first ? this.fold(first.id) : null;
-      if (first && made) return { id: first.id, state: made.state, replayed: true };
+      if (first && made) {
+        // The replay links as the first call meant to (a crash may have cut it off after the event).
+        if (input.threadId) await this.link(first.id, input.threadId);
+        return { id: first.id, state: made.state, replayed: true };
+      }
       // A key whose space a crash never wrote keeps its id.
       const id = first?.id ?? newSpaceId("pln");
       if (input.idempotency && !first) appendLine(created, JSON.stringify({ ...input.idempotency, id } satisfies CreatedLine));
       const event: Event = { type: "plan.created", title: input.title, summary: input.summary, ...(input.repo === undefined ? {} : { repo: input.repo }), ...(input.kind === undefined ? {} : { kind: input.kind }) };
-      const { state } = await this.append(id, { by: input.by, event });
-      if (input.threadId) this.linkUnlocked(id, input.threadId);
+      const { state } = await this.append(id, { by: input.by, event, ...(input.threadId ? { link: input.threadId } : {}) });
       return { id, state, replayed: false };
     });
   }
@@ -291,25 +297,33 @@ export class SpaceStore {
   /** Link an Inbox thread to a space (local only: never an event). The first link is the space's origin. */
   async link(spaceId: string, threadId: string): Promise<void> {
     this.state(spaceId);
-    await withFolderLock(this.root, () => this.linkUnlocked(spaceId, threadId));
+    await withFolderLock(this.dir(spaceId), () => this.linkHeld(spaceId, threadId));
   }
 
-  private linkUnlocked(spaceId: string, threadId: string): void {
-    if (this.links().some((l) => l.space_id === spaceId && l.thread_id === threadId)) return;
-    appendLine(join(this.root, "links.jsonl"), JSON.stringify({ space_id: spaceId, thread_id: threadId, at: this.now().toISOString() } satisfies SpaceLink));
+  /** The link, once, in the space's own `links.jsonl` (its lock held). */
+  private linkHeld(spaceId: string, threadId: string): void {
+    if (this.links(spaceId).some((l) => l.thread_id === threadId)) return;
+    appendLine(join(this.dir(spaceId), "links.jsonl"), JSON.stringify({ space_id: spaceId, thread_id: threadId, at: this.now().toISOString() } satisfies SpaceLink));
   }
 
-  private links(): SpaceLink[] {
-    return readJsonLines<SpaceLink>(join(this.root, "links.jsonl"));
+  private links(spaceId: string): SpaceLink[] {
+    return readJsonLines<SpaceLink>(join(this.dir(spaceId), "links.jsonl"));
   }
 
   /** The Inbox thread that created or first opened the space, or null. */
   originOf(spaceId: string): string | null {
-    return this.links().find((l) => l.space_id === spaceId)?.thread_id ?? null;
+    return this.links(spaceId)[0]?.thread_id ?? null;
   }
 
   /** The spaces an Inbox thread links to, oldest link first. */
   spacesOfThread(threadId: string): string[] {
-    return [...new Set(this.links().filter((l) => l.thread_id === threadId).map((l) => l.space_id))];
+    let names: string[];
+    try {
+      names = readdirSync(this.root);
+    } catch {
+      return [];
+    }
+    const linked = names.flatMap((id) => (SPACE_ID_PATTERN.test(id) ? this.links(id).filter((l) => l.thread_id === threadId) : []));
+    return linked.sort((a, b) => a.at.localeCompare(b.at)).map((l) => l.space_id);
   }
 }

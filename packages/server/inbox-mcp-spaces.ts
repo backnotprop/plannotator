@@ -99,7 +99,8 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
       spaceGuarded(async () => {
         const threadId = input.threadId?.trim();
         const thread = threadId ? context.store.message(threadId) : null;
-        if (threadId && !thread) throw new InboxError("not_found", `No thread ${threadId}.`);
+        // Existence only, as read_thread answers it (every agent here can read every thread; the door serves no space tool).
+        if (threadId && !thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
         const made = await spaces.create({
           by: await actorOf(spaces, input),
           title: input.title,

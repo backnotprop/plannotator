@@ -146,6 +146,28 @@ describe("a local space", () => {
     expect((await store.append(id, { by: agent, event: v1, idempotency: idem })).replayed).toBe(true);
   });
 
+  test("a thread link is part of the keyed write: a crash after the event and before the link is mended by the retry", async () => {
+    const { store, agent } = await world();
+    const create = { title: "Passkeys", summary: "" };
+    const idem = { key: "mcp-1", request: spaceRequestHash(create) };
+    const { id } = await store.create({ by: agent, ...create, idempotency: idem, threadId: "msg_thread1" });
+    const links = join(store.root, id, "links.jsonl");
+    // The crash: the event is on disk, the link is not.
+    writeFileSync(links, "");
+    expect(store.originOf(id)).toBeNull();
+    expect((await store.create({ by: agent, ...create, idempotency: idem, threadId: "msg_thread1" })).replayed).toBe(true);
+    expect(store.originOf(id)).toBe("msg_thread1");
+
+    const message: Event = { type: "message.posted", text: "Linked from another thread." };
+    const keyed = { key: "m1", request: spaceRequestHash(message) };
+    await store.append(id, { by: agent, event: message, idempotency: keyed, link: "msg_thread2" });
+    writeFileSync(links, readFileSync(links, "utf8").split("\n")[0] + "\n");
+    expect(store.spacesOfThread("msg_thread2")).toEqual([]);
+    expect((await store.append(id, { by: agent, event: message, idempotency: keyed, link: "msg_thread2" })).replayed).toBe(true);
+    expect(store.spacesOfThread("msg_thread2")).toEqual([id]);
+    expect(store.events(id).length).toBe(2);
+  });
+
   test("a last line cut short by a crash is not read, and the next write starts on a new line", async () => {
     const { store, agent } = await world();
     const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });

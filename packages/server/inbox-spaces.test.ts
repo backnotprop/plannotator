@@ -149,6 +149,20 @@ describe("local spaces (experimental switch `spaces`)", () => {
     expect((await post({ type: "message.posted", text: "Thanks", tags: [author] })).status).toBe(200);
   });
 
+  test("the window's thread link: in the request a key is compared by, found by a message id, refused alike when unknown", async () => {
+    const { call, route, harbor } = world(true);
+    const sent = await call("send_message", { project_path: harbor, subject: "Passkeys", body: "Starting." });
+    const threadId = String(sent.structuredContent!.thread_id);
+    const reply = await call("send_message", { reply_to: threadId, body: "More." });
+    const replyId = String(reply.structuredContent!.message_id ?? reply.structuredContent!.id);
+    const made = await route("POST", "/api/inbox/spaces", { title: "Passkeys", summary: "", thread_id: threadId, idempotency_key: "w1" });
+    expect(made.status).toBe(200);
+    expect((await route("POST", "/api/inbox/spaces", { title: "Passkeys", summary: "", idempotency_key: "w1" })).body.code).toBe("idempotency_conflict");
+    expect((await route("GET", `/api/inbox/spaces?thread_id=${replyId}`)).body.spaces.map((s: { id: string }) => s.id)).toEqual([made.body.id]);
+    const unknown = await route("POST", "/api/inbox/spaces", { title: "x", summary: "", thread_id: "msg_nope" });
+    expect([unknown.status, unknown.body]).toEqual([404, { error: "No thread msg_nope.", code: "thread_not_found" }]);
+  });
+
   test("the person's writes come from the window only", async () => {
     const { route } = world(true);
     const url = new URL("http://127.0.0.1:1/api/inbox/spaces");

@@ -20,7 +20,7 @@ type Json = (body: unknown, status?: number) => Response;
 
 export const SPACES_OFF_BODY = { error: "Spaces are off on this computer.", code: "spaces_off" } as const;
 
-const STATUS: Record<string, number> = { not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_damaged: 409, space_busy: 503, event_not_allowed: 400 };
+const STATUS: Record<string, number> = { not_found: 404, thread_not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_damaged: 409, space_busy: 503, event_not_allowed: 400 };
 
 export async function spacesRoute(
   req: Request,
@@ -45,7 +45,9 @@ export async function spacesRoute(
   try {
     if (req.method === "GET") {
       if (path === "/api/inbox/spaces") {
-        const threadId = url.searchParams.get("thread_id");
+        // A message id names its thread, as other Inbox routes take it.
+        const named = url.searchParams.get("thread_id");
+        const threadId = named ? (deps.store.message(named)?.thread_id ?? named) : null;
         const linked = threadId ? new Set(spaces.spacesOfThread(threadId)) : null;
         const rows = spaces
           .list()
@@ -74,9 +76,10 @@ export async function spacesRoute(
       if (typeof body.title !== "string" || typeof body.summary !== "string" || (kind && !kind.success)) throw new InboxError("invalid_request", "title, summary: strings; kind: a space kind.");
       const threadId = typeof body.thread_id === "string" && body.thread_id ? body.thread_id : null;
       const thread = threadId ? deps.store.message(threadId) : null;
-      if (threadId && !thread) throw new InboxError("not_found", `No thread ${threadId}.`);
+      if (threadId && !thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       const input = { title: body.title, summary: body.summary, ...(typeof body.repo === "string" ? { repo: body.repo } : {}), ...(kind?.success ? { kind: kind.data } : {}) };
-      const made = await spaces.create({ by, ...input, ...(thread ? { threadId: thread.thread_id } : {}), ...(key ? { idempotency: { key, request: spaceRequestHash(input) } } : {}) });
+      const link = thread ? { threadId: thread.thread_id } : {};
+      const made = await spaces.create({ by, ...input, ...link, ...(key ? { idempotency: { key, request: spaceRequestHash({ ...input, ...link }) } } : {}) });
       return json({ id: made.id, seq: made.state.seq, replayed: made.replayed });
     }
     if (events) {
