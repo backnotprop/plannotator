@@ -278,6 +278,17 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect((await later(12))?.silent).toBe(true);
   }, 30_000);
 
+  test("silent: never once its event stream ends while the server and the turn keep running (it can't tell)", async () => {
+    const t = setup({ state: { turnMs: 60_000 } });
+    cleanup.push(() => setSystemTime());
+    const root = await t.send("A CLOSESTREAM job.");
+    await until("working", async () => (await t.launch.runOf(root.id))?.state === "working");
+    await Bun.sleep(500);
+    setSystemTime(new Date(Date.now() + 12 * 60_000));
+    const run = await until("working by the next poll", async () => ((await t.launch.runOf(root.id))?.state === "working" ? t.launch.runOf(root.id) : null));
+    expect(run?.silent).toBeUndefined();
+  }, 30_000);
+
   test("Stop ends the server; the next reply starts one that watches the session from the start, and the reply goes in there", async () => {
     const t = setup({ state: { turnMs: 60_000 } });
     const root = await t.send("A long job.");

@@ -363,6 +363,8 @@ interface OpenCodeServer {
   outputAt?: number;
   /** This turn's tools called and not yet ended: `LaunchLive.callOpen`. */
   openTools: Set<string>;
+  /** Its event stream is open: when it ends or fails with the server still up, its output can't be told. */
+  hearing?: boolean;
   /** The last turn's failure (its note is in the thread): null once a turn starts or one ends otherwise. */
   failed?: LaunchTurnError | null;
   /**
@@ -480,10 +482,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       try {
         const response = await fetch(`${s.url}/api/event`, { headers: { authorization: s.auth }, signal: s.events.signal });
         const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+        s.hearing = true;
         let buffer = "";
         for (;;) {
           const { value, done } = await reader.read();
-          if (done) return;
+          if (done) break;
           buffer += value;
           for (let cut = buffer.indexOf("\n\n"); cut >= 0; cut = buffer.indexOf("\n\n")) {
             const block = buffer.slice(0, cut);
@@ -499,8 +502,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
             } catch {}
           }
         }
-      } catch {
-      }
+      } catch {}
+      s.hearing = false;
     })();
   };
 
@@ -909,7 +912,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const polled = ctx.bridge.runStateOf(session);
       const s = running(session);
       if (!polled || !s) return polled;
-      return { ...polled, busy: s.busySince !== null, busySince: s.busySince, lastOutputAt: s.outputAt ?? null, callOpen: s.openTools.size > 0 };
+      return { ...polled, busy: s.busySince !== null, busySince: s.busySince, ...(s.hearing ? { lastOutputAt: s.outputAt ?? null, callOpen: s.openTools.size > 0 } : {}) };
     },
 
     /** The failure its last turn's `session.execution.failed` said (its note is already in the thread). */

@@ -134,6 +134,12 @@ async function turn(session, text, command) {
     const decision = await decided;
     if (decision === "reject") { s.busy = false; emit("session.execution.interrupted", { sessionID: session }); return; }
   }
+  // "CLOSESTREAM": a word, then every event stream ends while the server and its turn keep running.
+  if (text.includes("CLOSESTREAM")) {
+    emit("session.text.delta", { sessionID: session, delta: "Reading" });
+    await sleep(100);
+    for (const res of streams) res.end();
+  }
   if (text.includes("ASK")) emit("form.created", { id: "frm_" + Math.random().toString(36).slice(2, 10), sessionID: session, title: "Which colour?" });
   // "OPENCALL": a tool call that waits (a Plannotator review on the person) until the test sets "speak".
   if (text.includes("OPENCALL")) {
