@@ -262,10 +262,16 @@ export function perfListBack(): void {
 }
 
 let firstListDone = false;
+let listDrawn = () => {};
+/** The window's first list is in hand and drawing: what waits for it (useOverview.tsx's first usage read, which then waits for idle time) starts after it. */
+export const firstListDrawn = new Promise<void>((done) => {
+  listDrawn = done;
+});
 /** The first list drawn after the page started (time 0 is the navigation's start). */
 export function perfFirstList(sections: readonly { threads: readonly unknown[] }[]): void {
   if (firstListDone) return;
   firstListDone = true;
+  listDrawn();
   const start = perfStart(0);
   if (start) perfUntilNextFrame('first-list', start, { rows: sections.reduce((n, section) => n + section.threads.length, 0) });
 }
