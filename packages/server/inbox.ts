@@ -6353,8 +6353,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       coordinatorWatch?.changed();
       coordinatorMadeNotes?.changed();
     },
-    // Any start of a coordinator chat's agent (the run line's Try again, a reply's respawn): its "not running" goes at once.
-    onStart: (threadId) => coordinatorWatch?.chatStarted(threadId),
+    // Any start of a thread's agent (the run line's Try again, a reply's respawn): a coordinator's "not running" goes at once, and a worker's next crash is news again.
+    onStart: (threadId) => coordinatorWatch?.agentStarted(threadId),
     log: (line) => process.stderr.write(`${line}\n`),
     // The permission hook runs this Plannotator.
     selfCommand,

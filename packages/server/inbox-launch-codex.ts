@@ -45,7 +45,7 @@ import { codexFullParams, codexFullRefusedNote, codexInboxToolElicitation, codex
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
-import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
+import { LAUNCH_TURN_ERROR_MAX, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError } from "./inbox-launch-host";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -893,10 +893,11 @@ export function createCodexLaunchHost(
     const { path } = await codexOf(await ctx.loginEnv().catch((): LaunchEnv => ({})));
     if (!path || !p.ran) return false;
     const file = codexFileOf(path);
-    if (file && p.ran.file && file !== p.ran.file) return true;
-    if (!p.ran.version) return false;
-    const version = parseCodexCliVersion((await agentVersionRun(await ctx.environment(), path, { timeoutMs: 10_000 })).stdout)?.join(".") ?? null;
-    if (version === null || version === p.ran.version) return false;
+    const replaced = !!file && !!p.ran.file && file !== p.ran.file;
+    if (!replaced && !p.ran.version) return false;
+    // Asked now, never the answer kept for a minute: behind a shim, only the version says it was upgraded.
+    const version = parseCodexCliVersion((await (await ctx.environment()).run([path, "--version"], { timeoutMs: 10_000 })).stdout)?.join(".") ?? null;
+    if (!replaced && (version === null || version === p.ran.version)) return false;
     // What the new process records as its own.
     checked = { path, version };
     return true;
@@ -943,7 +944,7 @@ export function createCodexLaunchHost(
   });
 
   /** `notFull`: Codex refused full permissions on this resume and runs without them; the record says so from now on. */
-  type ResumeResult = LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null; notFull?: true };
+  type ResumeResult = LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null; notFull?: true; /** Open in Terminal called it off. */ handoff?: true };
   const nothing = (text: string): ResumeResult => ({ exitCode: 0, text, failure: null });
 
   /**
@@ -962,12 +963,13 @@ export function createCodexLaunchHost(
     try {
       if (old) await end(old, "restart");
       const login = await ctx.loginEnv().catch((): LaunchEnv => ({}));
-      if (mark.cancel) return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: nothing started`);
+      const calledOff = (text: string): ResumeResult => ({ ...nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: ${text}`), ...(mark.cancel === "handoff" ? { handoff: true as const } : {}) });
+      if (mark.cancel) return calledOff("nothing started");
       const result = await spawnCodex(launch, thread, nameOf(launch), login, () => mark.cancel !== null);
       if (mark.cancel) {
         const p = running(thread);
         if (p) await end(p, mark.cancel);
-        return nothing(`${mark.cancel === "stop" ? "stopped" : "opened in Terminal"} during the restart: ${p ? "ended as it came up" : "nothing started"}`);
+        return calledOff(p ? "ended as it came up" : "nothing started");
       }
       if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: "failed", text: result.text } };
       return { ...nothing(`codex app-server, thread/resume ${thread}: ready`), ...(result.refusedFull !== undefined ? { notFull: true as const } : {}) };
@@ -1071,22 +1073,28 @@ export function createCodexLaunchHost(
      * have gone, and is never sent again (`uncertain`). After a failed turn, an upgraded `codex` takes it: the thread
      * moves to a new app-server first (a model the old one was too old for failed every retry on 2026-12-14).
      */
-    async deliver(launch: InboxLaunchRecord, text: string, signal: AbortSignal, item?: string): Promise<LaunchDelivery> {
+    async deliver(launch: InboxLaunchRecord, text: string, signal: AbortSignal, item?: string): Promise<LaunchHostDelivery> {
       const thread = launch.session_ref;
       if (!thread) return { failed: "the thread has not started" };
       const under = spawning.get(thread);
       if (under) await under.done;
       const before = running(thread);
-      if (before?.ready && before.failed && !before.turn && (await upgraded(before)) && running(thread) === before && !before.turn && !spawning.has(thread) && !signal.aborted) {
+      let opened = false;
+      if (before?.ready && before.failed && !before.turn && (await upgraded(before)) && running(thread) === before && !before.ending && !before.turn && !spawning.has(thread) && !signal.aborted) {
         upgrading.add(thread);
         try {
           const moved = await resumeOn(launch, true);
           ctx.startLog(launch.id, `Codex was upgraded: ${moved.failure?.text ?? moved.text}`);
+          opened = moved.handoff === true;
+          // As after a start: the record stops saying Full permissions.
+          const root = moved.notFull ? threads?.rootOf(launch.id) : null;
+          if (root?.launch?.full_permissions && root.to && root.launch.session_ref) threads!.store.settleLaunch(root.id, { to: root.to, session_ref: root.launch.session_ref, not_full: true });
         } finally {
           upgrading.delete(thread);
         }
       }
       const p = running(thread);
+      if (opened || (p ?? before)?.ending === "handoff") return "handoff";
       if (!p?.ready) return { failed: "Codex is not running" };
       if (signal.aborted) return { failed: "stopped" };
       const input = [{ type: "text", text, text_elements: [] }];
@@ -1108,6 +1116,7 @@ export function createCodexLaunchHost(
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (error instanceof RpcError && error.timedOut) return { uncertain: message };
+        if (p.ending === "handoff") return "handoff";
         if (p.turn && !p.exited && !signal.aborted) {
           try {
             const steered = p.turn.id;

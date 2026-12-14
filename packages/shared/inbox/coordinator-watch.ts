@@ -17,7 +17,10 @@
  *   part of the key). `stale`: nothing moved for 3 hours (Grid's `GRID_STALE_MS`).
  * - `reported`: its agent is idle with the last word in the thread, for `COORDINATOR_REPORT_MS`: a report nobody took
  *   up; key: that message. `silent`: its agent reads as working and nothing moved for `COORDINATOR_SILENT_MS`; key:
- *   when it last moved. Working, reported and silent follow each other in ordinary work: only what is news is told.
+ *   when it last moved. Working, reported and silent follow each other in ordinary work: each report and each silence
+ *   is told once (`told.reported`, `told.silent`), however often they alternate.
+ * - A stop or a failure whose run line has no time has the same key each time: what was told of it is forgotten when the
+ *   agent starts again (`coordinatorToldStarted`), so the next one is news.
  * - `running` and `unknown` are never news. A coordinator's own words in a thread (an Inbox note) are not movement.
  * - The record keeps a short hash of each key and digest field (`coordinatorWatchHash`), never the text, so a long key
  *   compares the same after it is written.
@@ -93,6 +96,8 @@ export interface CoordinatorWatchRead {
   change: CoordinatorWatchChange | null;
   /** The person's newest words there (a message id), or null. */
   person: string | null;
+  /** The coordinator stopped its agent itself: reads `running`, and is never called working again. */
+  own_stop?: true;
   /** What a digest shows of it, as words: state, key, steps ("3/5"), PRs ("#318 open, checks passing"), the person's newest message. */
   fields: readonly string[];
   /** What the record keeps of `fields` (state, then each other field hashed), to tell whether it changed since the last digest. */
@@ -129,14 +134,18 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
   if (run && coordinatorRunFailed(run)) return result("failed", `${run.launch_id}@${run.since ?? ""}`, { kind: "failed", why: run.cause });
   const finishedBy = () => [steps && steps.total > 0 && steps.done >= steps.total ? `all ${steps.total} steps done` : null, ...prs.filter((p) => p.state === "merged").map((p) => `PR ${p.label} merged`)].filter((x): x is string => !!x).join(", ");
   const finished = (said: string) => {
-    const tell = [...messages].reverse().find((m) => m.coordinator_note?.kind === "tell");
-    const answered = !!tell && messages.slice(messages.indexOf(tell) + 1).some((m) => agentWords(m) && ms(m.created_at) > reportsFrom);
-    return result("finished", answered ? `${said} after ${tell.id}` : said, { kind: "finished", said });
+    // The newest tell its agent answered: one sent since and not answered yet changes nothing.
+    let answered = false;
+    const tell = [...messages].reverse().find((m) => {
+      if (agentWords(m) && ms(m.created_at) > reportsFrom) answered = true;
+      return answered && m.coordinator_note?.kind === "tell";
+    });
+    return result("finished", tell ? `${said} after ${tell.id}` : said, { kind: "finished", said });
   };
   if (run?.state === "stopped" || run?.state === "clone_cancelled") {
     // The coordinator's own stop is not news to it. Any other end (the person's Stop, the session exited or crashed,
     // an Inbox restart) is: finished when the work is done, else stopped.
-    if (!run.stopped_by_person && ownStop) return result("running");
+    if (!run.stopped_by_person && ownStop) return { ...result("running"), own_stop: true };
     const said = finishedBy();
     return said ? finished(said) : result("stopped", `stop@${run.since ?? ""}`, { kind: "stopped" });
   }
@@ -169,6 +178,22 @@ type Told = InboxCoordinatorThread["told"];
 /** A finish already told (`told.finished`), and the thread now runs again or ended on that same reason. */
 const sameFinish = (state: string, key: string, told: Told) => !!told?.finished && (state === "running" || (state === "finished" && key === told.finished));
 
+/** This same report or silence was told, whatever was told of the thread since. */
+const sameRest = (state: string, key: string, told: Told) => !!key && ((state === "reported" && told?.reported === key) || (state === "silent" && told?.silent === key));
+
+/**
+ * What the watch told of a thread, once its agent started again: a failure or a stop told before is over, so the next
+ * one is news even when its run line is the same (it has no time). Null: nothing to change.
+ */
+export function coordinatorToldStarted(told: Told): NonNullable<Told> | null {
+  if (!told || (told.state !== "failed" && told.state !== "stopped" && (!told.ended || told.state === "finished"))) return null;
+  const { ended: _over, ...kept } = told;
+  if (told.state !== "failed" && told.state !== "stopped") return kept;
+  const seen = (told.seen ?? "").split(SEP);
+  if (seen.length > 1) seen[1] = "";
+  return { ...kept, state: "running", key: "", seen: seen.join(SEP) };
+}
+
 /**
  * What a thread it started or sent counts as told when the watch first looks at it: at work, nothing else known. So an
  * agent that failed, asked or reported before that look is news, and one at work is not.
@@ -179,18 +204,20 @@ export const COORDINATOR_TOLD_NEW = Object.freeze({ state: "running", key: "", s
 export function coordinatorWatchNews(read: CoordinatorWatchRead, told: Told): boolean {
   if (!told || !NEWS.has(read.state)) return false;
   const key = coordinatorWatchHash(read.key);
-  if (sameFinish(read.state, key, told)) return false;
+  if (sameFinish(read.state, key, told) || sameRest(read.state, key, told)) return false;
   return told.state !== read.state || (told.key ?? "") !== key;
 }
 
 /** The person wrote in the thread since the watch last told of it. */
 export const coordinatorPersonReplied = (read: CoordinatorWatchRead, told: Told) => !!told && !!read.person && (told.person ?? null) !== read.person;
 
-/** What the record keeps once the watch told the coordinator of `read` (and whether a finish was ever told). */
+/** What the record keeps once the watch told the coordinator of `read` (and the last finish, report and silence told). */
 export const coordinatorToldOf = (read: CoordinatorWatchRead, was: Told) => {
   const key = coordinatorWatchHash(read.key);
   const finished = read.state === "finished" ? key : (was?.finished ?? null);
-  return { state: read.state, key, person: read.person, seen: read.fingerprint, ...(finished ? { finished } : {}) };
+  const reported = read.state === "reported" ? key : was?.reported;
+  const silent = read.state === "silent" ? key : was?.silent;
+  return { state: read.state, key, person: read.person, seen: read.fingerprint, ...(finished ? { finished } : {}), ...(reported ? { reported } : {}), ...(silent ? { silent } : {}) };
 };
 
 /** The news a `wait` event is, when the thread is in that state now. */
@@ -219,7 +246,7 @@ export function coordinatorToldAfterWait(read: CoordinatorWatchRead, was: Told, 
     seen[4] = now[4]!;
   } else if (event === "pr_opened" || event === "pr_merged" || event === "checks_done") seen[3] = now[3]!;
   else return null;
-  return { state, key, person, seen: seen.join(SEP), ...(finished ? { finished } : {}) };
+  return { state, key, person, seen: seen.join(SEP), ...(finished ? { finished } : {}), ...(was.reported ? { reported: was.reported } : {}), ...(was.silent ? { silent: was.silent } : {}) };
 }
 
 const STATE_WORDS: Record<string, string> = { needs_person: "needs the person", failed: "failed", stopped: "stopped", finished: "finished", reported: "reported", silent: "silent", stale: "not moving", running: "working", unknown: "state not known" };
@@ -232,8 +259,8 @@ export function coordinatorDigestChange(read: CoordinatorWatchRead, told: Told):
   const words: string[] = [];
   // A turn on a thread whose finish was told, that ran or ended on the same reason (a tell to it), is not a change.
   const settled = sameFinish(now[0]!, now[1]!, told) && sameFinish(was[0] ?? "", was[1] ?? "", told);
-  const working = AT_WORK.has(was[0] ?? "") && now[0] === "running";
-  if (!settled && !working && (was[0] !== now[0] || was[1] !== now[1])) {
+  const working = AT_WORK.has(was[0] ?? "") && (now[0] === "running" || sameRest(now[0]!, now[1]!, told));
+  if (!settled && !working && !read.own_stop && (was[0] !== now[0] || was[1] !== now[1])) {
     const from = was[0] && was[0] !== now[0] ? `${STATE_WORDS[was[0]] ?? was[0]} → ` : "";
     words.push(read.change ? CHANGE_WORDS[read.change.kind] : read.state === "running" ? "working again" : `${from}${STATE_WORDS[read.state] ?? read.state}`);
   }
@@ -254,13 +281,13 @@ export interface CoordinatorEventHit {
   key?: string;
 }
 
-/** What one stop or finish is (`told.ended.key`): its state and what made it that, hashed. Null for any other state. */
-export const coordinatorEndKey = (read: CoordinatorWatchRead) => (read.state === "stopped" || read.state === "finished" ? coordinatorWatchHash(`${read.state} ${read.key}`) : null);
+/** What one stop, finish or failure is (`told.ended.key`): its state and what made it that, hashed. Null for any other state. */
+export const coordinatorEndKey = (read: CoordinatorWatchRead) => (read.state === "stopped" || read.state === "finished" || read.state === "failed" ? coordinatorWatchHash(`${read.state} ${read.key}`) : null);
 
 /**
  * The events in a held thread after `since` (ms), oldest first. `quiet`: nothing moved for `quietMs` after `since`.
- * `released` is never found: the Inbox keeps no release fact. `endAt`: when the watch first saw its current stop or
- * finish (`told.ended`), which dates that event (else `now`): not its last movement, which can be long before (a PR
+ * `released` is never found: the Inbox keeps no release fact. `endAt`: when the watch first saw its current stop,
+ * finish or failure (`told.ended`), which dates that event (else `now`; a failure's own time first, when its run line has one): not its last movement, which can be long before (a PR
  * merged on an idle thread) or come after (the person's "thanks" on a finished thread).
  */
 export function coordinatorEventsSince(t: CoordinatorThreadIn, run: InboxRun | null, since: number, now: number, quietMs = 0, ownStop = false, endAt?: number, reportsFrom = 0): CoordinatorEventHit[] {
@@ -278,10 +305,11 @@ export function coordinatorEventsSince(t: CoordinatorThreadIn, run: InboxRun | n
     if (p.state === "merged" && ms(p.read_at) > since) hits.push({ event: "pr_merged", at: ms(p.read_at), detail: `had ${p.label} merged` });
     if ((p.checks === "passing" || p.checks === "failing") && ms(p.checks_at) > since) hits.push({ event: "checks_done", at: ms(p.checks_at), detail: `has checks ${p.checks} on ${p.label}` });
   }
-  if (run && coordinatorRunFailed(run) && ms(run.since) > since) hits.push({ event: "failed", at: ms(run.since), detail: "failed" });
   const read = coordinatorWatchRead(t, run, now, ownStop, reportsFrom);
   const moved = coordinatorMovedAt(t);
   const ended = endAt ?? now;
+  const failed = read.state === "failed" ? ms(run?.since) || ended : 0;
+  if (failed > since) hits.push({ event: "failed", at: failed, detail: "failed" });
   if (read.state === "stopped" && ended > since) hits.push({ event: "stopped", at: ended, detail: "stopped" });
   if (read.state === "finished" && ended > since) hits.push({ event: "finished", at: ended, detail: `finished: ${read.change?.kind === "finished" ? read.change.said : read.key}` });
   if (quietMs > 0 && now - Math.max(moved, since) >= quietMs) hits.push({ event: "quiet", at: Math.max(moved, since) + quietMs, detail: `has had nothing new for ${ageWords(quietMs)}` });

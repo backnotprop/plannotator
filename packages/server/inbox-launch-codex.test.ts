@@ -8,7 +8,7 @@
  * the permission card; the person's `config.toml` is never written. No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
@@ -382,6 +382,76 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.store.message(root.id)!.to!.session).toBe(session);
     // Never read as stopped or ended on the way.
     expect(states.has("stopped")).toBe(false);
+  });
+
+  describe("while the thread moves to the upgraded Codex", () => {
+    const refusal = "The 'gpt-6.2-astra' model is not supported when using Codex with a ChatGPT account.";
+    /** A failed turn on the old Codex, then `codex` replaced by `version` (its file too, unless it is a shim). */
+    const failed = async (options: { full?: boolean; shim?: boolean; state?: FakeCodexLaunchState } = {}) => {
+      const t = setup({ ...(options.full ? { full: true } : {}), state: { version: "codex-cli 0.165.3", failTurn: refusal } });
+      const osascript = join(t.fake.bin, "osascript");
+      writeFileSync(osascript, "#!/bin/sh\nexit 0\n");
+      chmodSync(osascript, 0o755);
+      const root = await t.send("Plan the move.");
+      await until("the failed line", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id))?.turn_error));
+      t.fake.set({ version: "codex-cli 0.170.0", ...options.state });
+      const wrapper = join(t.fake.bin, "codex");
+      if (!options.shim) writeFileSync(wrapper, `${readFileSync(wrapper, "utf8")}# 0.170.0\n`);
+      const path = `/api/inbox/launch/${root.launch!.id}/open`;
+      const open = () => t.launch.route(new Request(`http://127.0.0.1${path}`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), path, "local");
+      return { ...t, root, open };
+    };
+
+    for (const [when, state, event] of [
+      ["its old process is ending", { exitMs: 700 }, "closing"],
+      ["the new version is read", { versionMs: 500, exitMs: 1000 }, "cli"],
+    ] as const) {
+      test(`Open in Terminal while ${when}: no second Codex starts on the thread; the person's next reply goes on here`, async () => {
+        const t = await failed({ state });
+        const starts = t.fake.starts().length;
+        // Past a start's first minute: from then a waiting reply starts an ended session again.
+        t.clock.ahead = 120_000;
+        t.store.sendReply(t.root.id, { words: "Try it now.", idempotency_key: "before-open" });
+        await until("the move under way", () => t.fake.calls().some((call) => call.event === event && (call.event !== "cli" || call.argv[0] === "--version")));
+        expect((await t.open())!.status).toBe(200);
+        for (let i = 0; i < 25; i++) {
+          t.launch.sweep(true);
+          await Bun.sleep(100);
+        }
+        expect(t.fake.starts()).toHaveLength(starts);
+        expect(t.fake.turnTexts()).toHaveLength(1);
+        const session = t.store.message(t.root.id)!.to!.session;
+        t.store.sendReply(t.root.id, { words: "Go on here.", idempotency_key: "after-open" });
+        await until("the reply on a new process", () => (t.launch.sweep(true), t.fake.turnTexts().some((text) => text.includes("Go on here."))));
+        expect(t.fake.rpc("thread/resume").at(-1)!.params.threadId).toBe(session);
+      }, 20_000);
+    }
+
+    test("the model is refused again: the note names the upgraded version, and the next Try again stays on that process", async () => {
+      const t = await failed({ state: { failTurn: refusal } });
+      const notes = () => t.store.threadMessageIds(t.root.id).map((id) => t.store.message(id)!).filter((m) => m.author.kind === "agent").map((m) => m.body);
+      await t.retryRoute(t.root.launch!.id);
+      await until("the second refusal", async () => (t.launch.sweep(true), notes().length === 2 && (await t.launch.runOf(t.root.id))?.turn_error));
+      expect(notes()[1]).toContain("The Inbox ran Codex 0.170.0 from ");
+      await t.retryRoute(t.root.launch!.id);
+      await until("the third turn", () => (t.launch.sweep(true), t.fake.turnTexts().length === 3));
+      expect(t.fake.rpc("thread/resume")).toHaveLength(1);
+    });
+
+    test("an upgrade behind a shim (its file unchanged) is seen at once", async () => {
+      const t = await failed({ shim: true });
+      await t.retryRoute(t.root.launch!.id);
+      await until("the second turn", () => (t.launch.sweep(true), t.fake.turnTexts().length === 2));
+      expect(t.fake.rpc("thread/resume")).toHaveLength(1);
+    });
+
+    test("the upgraded Codex refuses full permissions: the record stops saying Full permissions", async () => {
+      const t = await failed({ full: true, state: { refuseNever: true } });
+      expect(t.store.message(t.root.id)!.launch!.full_permissions).toBe(true);
+      await t.retryRoute(t.root.launch!.id);
+      await until("the second turn", () => (t.launch.sweep(true), t.fake.turnTexts().length === 2));
+      expect(t.store.message(t.root.id)!.launch!.full_permissions).toBeUndefined();
+    });
   });
 
   test("a coordinator's stop of an agent whose last turn failed ends its process; the list reads it failed, then stopped", async () => {

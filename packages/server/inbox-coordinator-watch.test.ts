@@ -50,9 +50,12 @@ interface Shape {
   mergedMany?: string[];
   pull?: { state: "open" | "merged"; checks?: "passing" | "failing" | null };
   /** `byCoordinator`: the launch record keeps the coordinator's own stop (`stopped_by_coordinator_at`). */
-  run?: { state: InboxRun["state"]; byPerson?: boolean; byCoordinator?: boolean; since?: number; cause?: string; noRetry?: boolean; turnError?: boolean };
+  run?: { state: InboxRun["state"]; byPerson?: boolean; byCoordinator?: boolean; since?: number; cause?: string; noRetry?: boolean; turnError?: boolean; /** Its restart failed. */ again?: boolean };
   takenOver?: boolean;
 }
+
+/** The run lines that carry no time (`inboxRunLine`): a stop that is not the person's, a clone that failed, a CLI gone, a restart that failed. */
+const timeless = (r: NonNullable<Shape["run"]>) => (r.state === "stopped" && !r.byPerson) || r.state === "clone_failed" || r.state === "missing" || !!r.again;
 
 function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"))) {
   if (!dirs.includes(dir)) dirs.push(dir);
@@ -65,7 +68,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
   const coordinators = createInboxCoordinators(dir);
   const runOf = (id: string): InboxRun | null => {
     const r = id === "msg_chat" ? state.chatRun : state.shapes.get(id)?.run;
-    return r ? ({ state: r.state, launch_id: `lch_${id}`, agent: "codex", project: "ledger", folder: "/x", since: iso(r.since ?? T0), again: false, stopped_by_person: !!r.byPerson, cause: r.cause ?? null, untrusted: false, attach_command: null, ...(r.noRetry ? { no_retry: true } : {}), ...(r.turnError ? { turn_error: true } : {}) } as InboxRun) : null;
+    return r ? ({ state: r.state, launch_id: `lch_${id}`, agent: "codex", project: "ledger", folder: "/x", since: timeless(r) ? null : iso(r.since ?? T0), again: false, stopped_by_person: !!r.byPerson, cause: r.cause ?? null, untrusted: false, attach_command: null, ...(r.noRetry ? { no_retry: true } : {}), ...(r.turnError ? { turn_error: true } : {}) } as InboxRun) : null;
   };
   const threadIn = (entry: CoordinatorThreadIn["entry"]): CoordinatorThreadIn => {
     const id = entry.thread_id;
@@ -1014,10 +1017,10 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     w.state.chatRun = { state: "failed", since: w.state.now, cause: "Claude Code isn't signed in." };
     w.watch.check();
     expect(w.watch.notRunning(w.id)?.why).toBe("failed");
-    w.watch.chatStarted("msg_other");
+    w.watch.agentStarted("msg_other");
     expect(w.watch.notRunning(w.id)?.why).toBe("failed");
     const moved = w.state.notRunningMoved;
-    w.watch.chatStarted("msg_chat");
+    w.watch.agentStarted("msg_chat");
     expect(w.watch.notRunning(w.id)).toBeNull();
     expect(w.state.notRunningMoved).toBe(moved + 1);
     // The watch's own wakes start it this way too: never a new count of them (`COORDINATOR_WAKE_CAP` stands).
@@ -1177,6 +1180,121 @@ describe("no crashed or finished worker is lost (2026-12-14: three Codex workers
     shape(w, "msg_fern", { agent: "idle", agentAt: w.state.now });
     later(w, 3 * MIN);
     expect(w.watch.check()).toBe(1);
+  });
+
+  test("a worker that crashes again after a restart is told again, though its run line has no time; the same crash is not, over an Inbox restart too", () => {
+    for (const [run, gap] of [[{ state: "stopped" }, COORDINATOR_CHECK_GAP_MS], [{ state: "failed", again: true, cause: "It did not start again." }, COORDINATOR_SELF_GAP_MS]] as [NonNullable<Shape["run"]>, number][]) {
+      const w = setup();
+      shape(w, "msg_fern", { agent: "idle", run });
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(1);
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(0);
+      w.watch.close();
+      const watch = w.make();
+      expect(watch.check()).toBe(0);
+      // Started again (its `tell`, a `restart`, the person's reply), and gone again before any look saw it run.
+      watch.agentStarted("msg_fern");
+      later(w, gap);
+      expect(watch.check()).toBe(1);
+      expect(w.notes[1]).toContain("msg_fern");
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(watch.check()).toBe(0);
+    }
+  });
+
+  test("`wait --on failed|stopped` returns a second crash, and one whose run line has no time", async () => {
+    for (const [event, run] of [["failed", { state: "missing" }], ["stopped", { state: "stopped" }]] as ["failed" | "stopped", NonNullable<Shape["run"]>][]) {
+      const w = setup();
+      for (let i = 0; i < 2; i++) {
+        const waiting = w.watch.wait(w.id, { thread: "msg_fern", on: [event] }, 30 * MIN);
+        later(w, MIN);
+        shape(w, "msg_fern", { agent: "idle", run });
+        w.watch.check();
+        expect(await settled(waiting)).toMatchObject({ event, thread: "msg_fern" });
+        later(w, MIN);
+        w.watch.agentStarted("msg_fern");
+        shape(w, "msg_fern", { agent: "working", run: undefined });
+        w.watch.check();
+      }
+    }
+  });
+
+  test("a worker that checks on something every few minutes without writing: its report and its silence are told once each, not each time they alternate", () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "idle", agentAt: T0 + MIN, silent: true });
+    let wakes = 0;
+    for (let i = 0; i < 34; i++) {
+      later(w, 5 * MIN);
+      shape(w, "msg_fern", { agent: i % 2 ? "working" : "idle" });
+      wakes += w.watch.check();
+    }
+    expect(wakes).toBe(2);
+  });
+
+  test("a report told, then a digest about another thread while it works: idle again with nothing new, it is not told again", () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "idle", agentAt: T0 + MIN });
+    later(w, 5 * MIN);
+    expect(w.watch.check()).toBe(1);
+    shape(w, "msg_fern", { agent: "working", silent: true });
+    shape(w, "msg_quill", { steps: { done: 1, total: 4 } });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    shape(w, "msg_fern", { agent: "idle" });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+  });
+
+  test("the coordinator's own stop of a worker it heard had failed is no news, and is never called working again", () => {
+    const w = setup();
+    shape(w, "msg_fern", crash(T0 + MIN));
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+    shape(w, "msg_fern", { run: { state: "stopped", byCoordinator: true } });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+    // Started again and crashed again: news.
+    w.watch.agentStarted("msg_fern");
+    shape(w, "msg_fern", crash(w.state.now));
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+  });
+
+  test("a finished worker told twice: the second tell alone wakes nothing, its answer is told", () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "idle", steps: { done: 5, total: 5 }, agentAt: T0 + MIN });
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(1);
+    const tells = [{ id: "msg_tell1", at: w.state.now }];
+    later(w, MIN);
+    shape(w, "msg_fern", { tells, agentAt: w.state.now });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    tells.push({ id: "msg_tell2", at: w.state.now });
+    shape(w, "msg_fern", { tells });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+    shape(w, "msg_fern", { agentAt: w.state.now });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+  });
+
+  test("an ended coordinator that does its work on each wake is woken past the cap, so a crash after a night of reports is heard", () => {
+    const w = setup();
+    w.state.chatLive = false;
+    w.state.chatRun = { state: "stopped" };
+    for (let i = 0; i < COORDINATOR_WAKE_CAP + 2; i++) {
+      later(w, 30 * MIN);
+      shape(w, "msg_fern", { agent: "idle", agentAt: w.state.now - 3 * MIN });
+      expect(w.watch.check()).toBe(1);
+      // It wakes, says something in its chat, and ends.
+      w.state.chat.push({ id: `msg_a${i}`, by: "agent", at: w.state.now + MIN });
+    }
+    later(w, 2 * MIN);
+    shape(w, "msg_quill", crash(w.state.now));
+    expect(w.watch.check()).toBe(1);
+    expect(w.notes.at(-1)).toContain('Failed: "Thread msg_quill"');
   });
 
   test("a finished worker told something more: its new finish is told again, once", () => {

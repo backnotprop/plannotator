@@ -18,11 +18,14 @@ export interface CoordinatorWoke {
 
 /**
  * The Inbox's wakes of a coordinator in a row that each ended again with no word from the person in its chat
- * (coordinator-wake.ts, `COORDINATOR_WAKE_CAP`): how many, and when the first went. Gone once they Restart it or write there.
+ * (coordinator-wake.ts, `COORDINATOR_WAKE_CAP`): how many, and when the first went. Gone once they Restart it or write there, or once its
+ * session did its work after a wake (wrote in its chat, ran a command).
  */
 export interface CoordinatorWakeStreak {
   count: number;
   since: string;
+  /** When the last of them went: once its session did something after it, the count starts again. */
+  last?: string;
 }
 
 /** One thread a coordinator holds. Live while it has neither `done_at` nor `released_at` and its coordinator has not ended. */
@@ -41,10 +44,10 @@ export interface InboxCoordinatorThread {
    * finished, the failure; kept as a short hash, `coordinatorWatchHash`), so the same state is told once and a new one
    * is told again; `person`: the person's newest message there it was told of; `seen`: what the last note showed of it
    * (coordinator-watch.ts `fingerprint`: the state, then each field hashed); `finished`: the hash of the last finish told,
-   * so a later turn that ends on the same reason is not told again; `ended`: when the watch first saw the thread's
-   * current stop or finish (`key`: `coordinatorEndKey`), which dates its `stopped` or `finished` event.
+   * so a later turn that ends on the same reason is not told again; `reported`, `silent`: the hash of the last report and
+   * the last silence told, the same way; `ended`: when the watch first saw the thread's current stop, finish or failure (`key`: `coordinatorEndKey`), which dates its `stopped` or `finished` event.
    */
-  told?: { state: string; at: string; key?: string; person?: string; seen?: string; finished?: string; ended?: { key: string; at: string } } | null;
+  told?: { state: string; at: string; key?: string; person?: string; seen?: string; finished?: string; reported?: string; silent?: string; ended?: { key: string; at: string } } | null;
   /** The coordinator's short line on where the thread is (`COORDINATOR_CAPS.status_line`), and when it wrote it. */
   status_line?: { text: string; at: string } | null;
   /** Questions in the thread the coordinator thinks may no longer matter. The person dismisses or keeps each. */
