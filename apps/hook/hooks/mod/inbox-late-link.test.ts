@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { inboxRegistryPathOf } from './inbox'
-import { INBOX_ASK_POLL_FIELD } from './inbox-contract'
+import { INBOX_ASK_POLL_FIELD, INBOX_OFF_POLL_FIELD } from './inbox-contract'
 
 const DATA = '/data'
 const MARK = `${DATA}/inbox/turned-on`
@@ -24,7 +24,18 @@ async function freshHooks(name: string) {
   return (event: string) => held.get(event)!
 }
 
-function engineOver(env: Record<string, string>) {
+const REPLY = {
+  type: 'reply',
+  id: 'msg_reply1',
+  thread_id: 'msg_thread1',
+  reply_to: 'msg_ask1',
+  subject: 'fern-api rollout',
+  body: 'Hold the fern-api rollout until Bob Tully is back.',
+  url: 'http://127.0.0.1:4100/#thread=msg_thread1',
+}
+
+function engineOver(env: Record<string, string>, options: { reply?: boolean } = {}) {
+  let waiting = options.reply === true
   const files = new Map<string, string>([
     ['/bin/sh', ''],
     [inboxRegistryPathOf(DATA), REGISTRY],
@@ -37,6 +48,7 @@ function engineOver(env: Record<string, string>) {
     files,
     tools: [] as string[],
     polls: [] as Record<string, unknown>[],
+    submits: [] as string[],
     markReads: 0,
     tick: async (n: number) => {
       for (let i = 0; i < n; i += 1) {
@@ -51,6 +63,7 @@ function engineOver(env: Record<string, string>) {
       }
     },
     turnStart: (hook: (event: string) => Hook) => hook('turn.start')(world.$, { turnId: `turn-${(turn += 1)}`, text: 'Go on.' }, async (e) => e),
+    turnComplete: (hook: (event: string) => Hook) => hook('turn.complete')(world.$, { turnId: `turn-${turn}`, answer: 'Done.' }, async (e) => e),
     $: {
       env: {
         get: async (name: string) => (name in env ? env[name] : name === 'HOME' ? '/home/me' : name === 'PLANNOTATOR_DATA_DIR' ? DATA : undefined),
@@ -94,8 +107,10 @@ function engineOver(env: Record<string, string>) {
       process: { run: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
       http: {
         fetch: async (url: string, init: { body?: string }) => {
-          if (url.endsWith('/api/inbox/bridge/poll')) world.polls.push(JSON.parse(init.body ?? '{}') as Record<string, unknown>)
-          return { status: 200, ok: true, text: JSON.stringify({ commands: [] }) }
+          const body = JSON.parse(init.body ?? '{}') as Record<string, unknown>
+          if (url.endsWith('/api/inbox/bridge/poll')) world.polls.push(body)
+          if (body.type === 'delivered') waiting = false
+          return { status: 200, ok: true, text: JSON.stringify({ commands: waiting ? [REPLY] : [] }) }
         },
       },
       tool: {
@@ -107,7 +122,7 @@ function engineOver(env: Record<string, string>) {
       command: { list: async () => [], register: async () => undefined, run: async () => ({}) },
       agent: { list: async () => [] },
       ui: { log: () => undefined, status: () => undefined, toast: () => undefined },
-      prompt: { submit: async () => undefined, suggest: async () => undefined, read: async () => ({ text: '', cursor: 0 }) },
+      prompt: { submit: async (input: { text: string }) => void world.submits.push(input.text), suggest: async () => undefined, read: async () => ({ text: '', cursor: 0 }) },
       turn: { abort: async () => undefined },
     },
   }
@@ -163,5 +178,22 @@ test('the Inbox tool switched off: turning the Inbox on later links nothing, and
   expect(world.markReads).toBe(reads)
   expect(world.tools).not.toContain(INBOX_TOOL)
   expect(world.polls).toEqual([])
+  await hook('session.end')(world.$, {}, async (e) => e)
+})
+
+test('started with PLANNOTATOR_INBOX=off, the Inbox turned on later: the late link polls as off and delivers nothing', async () => {
+  const hook = await freshHooks('late-link-start-off')
+  const world = engineOver({ PLANNOTATOR_INBOX: 'off' }, { reply: true })
+  await hook('session.start')(world.$, { isInteractive: true }, async () => ({ cwd: '/home/me/src/app' }))
+  await world.turnStart(hook)
+  await world.turnComplete(hook)
+
+  world.files.set(MARK, '{"on":true,"by":"command"}')
+  await world.turnStart(hook)
+  await world.turnComplete(hook)
+  await world.tick(6)
+  expect(world.polls.length).toBeGreaterThan(0)
+  for (const poll of world.polls) expect(poll[INBOX_OFF_POLL_FIELD]).toBe(true)
+  expect(world.submits.filter((text) => text.includes(REPLY.body))).toEqual([])
   await hook('session.end')(world.$, {}, async (e) => e)
 })
