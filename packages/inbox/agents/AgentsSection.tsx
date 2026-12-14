@@ -21,6 +21,7 @@ import { useMachineFolds } from './machineFolds';
 import { MachineFold } from './MachineFold';
 import { postCloudMove, type CloudMoveAction } from '../data/actions/cloudMove';
 import { CloudAccountMark } from '../cloud/accountMarks';
+import { chatAgentIs, useCoordinators } from '../coordinator/coordinatorStore';
 
 /**
  * The sidebar's Agents section (approval "inbox-agents-section", and the owner's rulings of 2026-11-09), in place
@@ -428,7 +429,13 @@ function RexShowNote({ session }: { session: string }) {
 }
 
 export function AgentsSection(props: AgentsSectionProps) {
-  const groupsRead = useInboxAgents();
+  const read = useInboxAgents();
+  // A coordinator's agent has its row under Coordinators.
+  const { live } = useCoordinators();
+  const groupsRead = useMemo(
+    () => (read && live.length ? read.map((group) => ({ ...group, agents: group.agents.filter((agent) => !live.some((c) => chatAgentIs(c, agent))) })) : read),
+    [read, live],
+  );
   const statusOn = useAgentStatusOn();
   // The pointer on the list holds its order (heldOrder.ts): no row moves under a click.
   const { hold, ...holdHandlers } = useAgentOrderHold();

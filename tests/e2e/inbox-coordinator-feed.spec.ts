@@ -38,6 +38,20 @@ async function feedShape(pane: Locator) {
 
 test.afterAll(async () => removeInboxScratch());
 
+async function replyIn(pane: Locator, words: string) {
+  const write = pane.locator('[data-reply-button]');
+  if (await write.isVisible()) await write.click();
+  await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
+  await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+}
+
+const footInView = (pane: Locator) =>
+  pane.evaluate((section) => {
+    const body = section.querySelector('.ib-pbody')!.getBoundingClientRect();
+    const run = section.querySelector('[data-co-run-foot] .ib-run')?.getBoundingClientRect();
+    return !!run && run.bottom <= body.bottom + 1 && run.top >= body.top;
+  });
+
 test('the coordinator chat is a message feed: the person on the right, the coordinator on the left, nothing folded, and its work at the foot', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -96,6 +110,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   const session = first.sessionId;
   const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
   await expect(chatPane.locator('article[data-author="agent"]').first()).toBeVisible({ timeout: 30_000 });
+  // Its chat opens in place and says itself that the agent starts: no "Starting …" toast over its reply box.
+  await expect(page.getByText(/^Starting Claude Code/)).toHaveCount(0);
   const chat = (await chatPane.getAttribute('data-thread-id'))!;
   const as = (args: Record<string, unknown>) => mcp({ reply_to: first.id, agent_session: session, agent_host: 'claude-code', ...args });
   const settle = async (n: number) => expect(chatPane.locator('article.ib-message')).toHaveCount(n, { timeout: 30_000 });
@@ -111,17 +127,11 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   });
   await settle(3);
 
-  const reply = async (words: string) => {
-    const write = chatPane.locator('[data-reply-button]');
-    if (await write.isVisible()) await write.click();
-    const box = chatPane.getByRole('textbox', { name: /^(Reply|Message)/ });
-    await box.fill(words);
-    await chatPane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
-  };
+  const reply = (words: string) => replyIn(chatPane, words);
   fake.configure({ body: "The signing fix is waiting on Apple's notary service. I'll check it again within the hour." });
   await reply('How is the signing fix going?');
   await settle(5);
-  await as({ body: `The download page is done. This is how it looks on a phone:\n\n![The new download page](${picture})` });
+  await as({ body: `The download page is done. This is how it looks on a phone:\n\n![The new download page](${picture})`, attachments: [picture] });
   await as({
     body: [
       'Two of the three are ready. One thing needs you.',
@@ -165,6 +175,10 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await page.waitForTimeout(1500);
 
   const pane = chatPane;
+  // Its agent is listed once, under Coordinators, not again under Agents.
+  await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
+  // Its own open question counts on its sidebar row, as a thread's does in the list.
+  await expect(page.locator('[data-coordinator-nav] .ib-co-navn')).toBeVisible();
   // The header offers nothing to fold.
   await expect(pane.locator('[data-expand-all]')).toHaveCount(0);
   const shape = await feedShape(pane);
@@ -223,6 +237,14 @@ test('the coordinator chat is a message feed: the person on the right, the coord
     await p.setViewportSize(was);
   };
   await shoot(page, 'desktop');
+
+  // A click on a file in a message that follows another of its messages leaves the time strip hidden: shown, it would cover the first line.
+  const shotMessage = pane.locator('article.ib-message').filter({ has: page.getByAltText('The new download page') });
+  await shotMessage.locator('button[data-attachment-id]').first().click();
+  await page.keyboard.press('Escape');
+  await page.mouse.move(2, 2);
+  await expect(shotMessage.locator(':scope > .ib-fline')).toHaveCSS('opacity', '0');
+
   await tall(page, 'desktop-whole', { width: 1440, height: 3000 });
 
   const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
@@ -249,9 +271,13 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
   // Its turn ends: the foot empties and the face is back in the header.
+  const title = page.locator('[data-co-chat] .ib-co-head-name').first();
+  const titleAt = (await title.boundingBox())!.x;
   fake.configure({ hold: false });
   await expect(pane.locator('[data-co-run-foot]')).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
+  // The title stays where it was when the face comes back.
+  expect(Math.abs((await title.boundingBox())!.x - titleAt)).toBeLessThanOrEqual(1);
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
@@ -324,7 +350,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
 
   const pane = page.locator('section.ib-pane[data-co-chat]').first();
   const foot = pane.locator('[data-co-run-foot]');
-  await expect(foot.locator('[data-run-steps-reel] .ib-rs-row').filter({ hasText: 'CHANGELOG.md' }).first()).toBeAttached({ timeout: 30_000 });
+  await expect(foot.locator('[data-run-steps-reel] .ib-rsl-row').filter({ hasText: 'CHANGELOG.md' }).first()).toBeAttached({ timeout: 30_000 });
   await expect(foot.locator('.ib-co-face[data-moving] .am')).toBeVisible();
   await expect(foot.locator('.ib-co-arc')).toHaveCount(0);
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeHidden();
@@ -332,6 +358,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   const faceBox = await foot.locator('.ib-co-face').boundingBox();
   expect(Math.abs(faceBox!.y - (await lineTop())) < 16).toBe(true);
   await expect(foot.locator('.ib-run-text')).toContainText('4 steps', { timeout: 30_000 });
+  await expect(page.locator('[data-agents-section]').getByText('Release desk')).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, 'lines-desktop-light.png') });
 
   const phoneCtx = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'light' });
@@ -353,6 +380,48 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   await expect(foot).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
   await page.waitForTimeout(shots ? 1500 : 0);
+
+  // The chat just fits, and the person's send is what first makes it overflow: the view follows it to the
+  // foot's "Pi is working", and the answer lands in view, with no "1 new".
+  const room = await pane.locator('.ib-pbody').evaluate((b) => b.clientHeight - b.scrollHeight);
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: wide.width, height: wide.height - room + 20 });
+  await expect.poll(() => pane.locator('.ib-pbody').evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
+  fake.configure({ hold: true, answer: 'Signing still waits on Apple.' });
+  await replyIn(pane, 'How is the signing fix going?');
+  await expect(foot.locator('.ib-run')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => footInView(pane), { timeout: 10_000 }).toBe(true);
+  fake.configure({ hold: false, answer: 'Signing still waits on Apple.' });
+  await expect(pane.getByText('Signing still waits on Apple.', { exact: false })).toBeInViewport({ timeout: 60_000 });
+  await expect(pane.locator('.ib-npill-wrap').getByText(/1 new/)).toBeHidden();
+  await page.setViewportSize(wide);
+  await expect(foot).toHaveCount(0, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+
+  // A reload whose coordinators arrive after the chat has drawn: nothing folds, and no message is an empty row.
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  const coordinators = /\/api\/inbox\/coordinators(\?|$)/;
+  await page.route(coordinators, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  const chat = page.locator('section.ib-pane').first();
+  await expect(chat.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
+  release();
+  await expect(pane).toBeVisible({ timeout: 30_000 });
+  await page.unroute(coordinators);
+  const step = pane.locator('[data-fold-step]');
+  while (await step.count()) await step.first().click();
+  const foldedOrEmpty = () => pane.locator('article.ib-message').evaluateAll((all) => all.filter((a) => a.hasAttribute('data-folded') || a.getBoundingClientRect().height < 30 || !a.textContent?.trim()).length);
+  expect(await foldedOrEmpty(), 'no folded or empty message after a reload').toBe(0);
+  await expect(pane.getByText('How is the signing fix going?', { exact: true })).toBeVisible();
+  // A click on a message's header folds an ordinary thread's message; in the feed it stays as it is.
+  await pane.locator('article[data-author="agent"] [data-fold-head]').first().dispatchEvent('click');
+  await page.waitForTimeout(300);
+  expect(await foldedOrEmpty(), 'a header click folds nothing').toBe(0);
+
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();

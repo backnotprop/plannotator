@@ -49,7 +49,8 @@ export function CoordinatorAgentRow({ coordinator, host, lines }: { coordinator:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { live } = useCoordinators();
-  const { model } = useComposeSessions(open || fresh !== null);
+  // A linked computer's coordinator: the agents running and startable there.
+  const { model } = useComposeSessions(open || fresh !== null, undefined, null, coordinator.machine ?? null);
   const nameOf = useSessionNames();
   const now = useChatAgent(coordinator.thread_id);
   const shown = now?.host ?? coordinator.chat_agent?.host ?? host;

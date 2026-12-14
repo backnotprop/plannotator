@@ -1,10 +1,12 @@
 /**
  * The `coordinator` experimental switch's routes (docs/agent-guides/inbox-coordinator.md), Bun only (the Inbox). The
- * person's window on this computer only: while the switch is off, and to a device door's request (a phone, a linked
- * computer), every one answers the plain 404 a route that does not exist answers.
+ * person's window: while the switch is off, and to a phone, every one answers the plain 404 a route that does not
+ * exist answers. A linked computer's window reaches them through its door (mark `coordinators`, `machineDoor`): the
+ * live list, and its presses on one (not a make).
  *
  * - `GET /api/inbox/coordinators`: every coordinator, ended ones too (`InboxCoordinatorsWire`); `name` is the person's,
- *   else the chat's thread name. The window's own read (`Sec-Fetch-Site: same-origin`).
+ *   else the chat's thread name. The window's own read (`Sec-Fetch-Site: same-origin`); `?machines=1` adds each linked
+ *   computer's live ones, each with `machine` (inbox-coordinators-far.ts). Through a machine's door: the live ones.
  * - `POST /api/inbox/coordinators` `{ thread_id, name?, serverSession }`: make one. The thread must be on this computer,
  *   started by the person with an agent the Inbox launched; one coordinator per thread (packages/shared/inbox/coordinator.ts).
  *   Once made, `onMade` tells the chat's agent (inbox-coordinator-made.ts).
@@ -21,7 +23,8 @@
  *   running or a new one; the list's `switching` says one is under way.
  * The coordinator's own writes are its commands' route (inbox-coordinator-agent.ts). Each answers `{ ok, coordinator }`. Writes to an ended coordinator are refused `409 coordinator_ended`.
  *
- * A write is the window's press (`isWindowRequest`): an agent's call is refused `403 window_only`.
+ * A write is the window's press (`isWindowRequest`, or through the door a machine's write with its window's mark): an
+ * agent's call is refused `403 window_only`.
  */
 import type { InboxCoordinator, InboxCoordinatorsWire, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
 import type { CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
@@ -31,6 +34,7 @@ import { clearedText } from "@plannotator/shared/inbox/coordinator-cleared";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isWindowRequest } from "./inbox-cross-site";
 import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
+import { mergeCoordinators } from "./inbox-coordinators-far";
 
 export const INBOX_COORDINATORS_ROUTE = "/api/inbox/coordinators";
 
@@ -58,6 +62,12 @@ export interface InboxCoordinatorRoutesOptions {
   restart?: (coordinator: InboxCoordinator) => Promise<void>;
   /** Whether the request came through a device door (a phone, a linked computer). */
   fromDeviceDoor: (req: Request) => boolean;
+  /** A linked computer's request through the door: `window`, its press in a window there. Null: a phone's. Absent: none. */
+  machineDoor?: (req: Request) => { window: boolean } | null;
+  /** Each linked computer's live coordinators, for the window's `machines=1` read (inbox-coordinators-far.ts). */
+  far?: () => Promise<InboxCoordinator[][]>;
+  /** Whether this computer holds a thread: a far coordinator whose chat is one is passed over. */
+  holds?: (threadId: string) => boolean;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   /** The Inbox's JSON answer (its headers: no-store, nosniff). */
   json: (body: unknown, status?: number) => Response;
@@ -158,15 +168,20 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
   const answer = async (req: Request, path: string): Promise<Response | null> => {
     const one = ONE_RE.exec(path);
     if (path !== INBOX_COORDINATORS_ROUTE && !one) return null;
-    if (!options.on() || options.fromDeviceDoor(req)) return notFound();
+    if (!options.on()) return notFound();
+    const machine = options.fromDeviceDoor(req) ? (options.machineDoor?.(req) ?? null) : undefined;
+    if (machine === null || (machine && !one && req.method !== "GET")) return notFound();
     if (path === INBOX_COORDINATORS_ROUTE && req.method === "GET") {
+      if (machine) return json({ serverSession: options.serverSession, coordinators: options.coordinators.list().filter((c) => !c.ended_at).map(listed) } satisfies InboxCoordinatorsWire);
       if (req.headers.get("sec-fetch-site") !== "same-origin") return windowOnly();
-      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: options.coordinators.list().map(listed) };
+      const own = options.coordinators.list().map(listed);
+      const far = options.far && new URL(req.url).searchParams.get("machines") === "1" ? await options.far() : [];
+      const wire: InboxCoordinatorsWire = { serverSession: options.serverSession, coordinators: mergeCoordinators(own, far, options.holds ?? (() => false)) };
       return json(wire);
     }
     if (req.method !== "POST") return json({ error: one ? "Use POST." : "Use GET or POST." }, 405);
     const body = await options.readBody(req);
-    if (!isWindowRequest(req, body, options.serverSession)) return windowOnly();
+    if (machine ? !machine.window : !isWindowRequest(req, body, options.serverSession)) return windowOnly();
     if (one) {
       const [, id, action] = one as unknown as [string, string, (typeof ACTIONS)[number]];
       // Every answer is the list's own read of it, so what the window shows (a stopped thread, `not_running`) holds across a press.

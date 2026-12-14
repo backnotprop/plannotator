@@ -70,6 +70,8 @@ export function createOpenCodePermissions(
   options: LaunchPermissionContext & {
     respond: (target: OpenCodeTarget, requestID: string, decision: "once" | "reject") => Promise<boolean>;
     tell: (target: OpenCodeTarget, text: string) => void;
+    /** True while asks made before this Inbox started may still come in (servers being adopted): no card is withdrawn yet. */
+    settling?: () => boolean;
   },
 ): LaunchHostPermissions & {
   asked(target: OpenCodeTarget, asked: OpenCodePermissionAsked): void;
@@ -134,6 +136,7 @@ export function createOpenCodePermissions(
           options.onChange();
         });
       }
+      if (options.settling?.()) return;
       const held = new Set([...pending.values()].map((p) => p.messageId));
       for (const root of options.roots()) {
         if (root.launch!.agent !== OPENCODE) continue;

@@ -112,6 +112,18 @@ export interface InboxCoordinatorAsk {
   state: "in-progress" | "open" | "complete";
 }
 
+/** `file`: a message's first attachment in the chat or a held thread; `path`: a file on this computer, shown as one the chat's newest message names. */
+export type InboxCoordinatorOpenedWhat =
+  | { kind: "thread"; thread_id: string }
+  | { kind: "file"; thread_id: string; attachment_id: string }
+  | { kind: "path"; path: string; message_id: string };
+
+export interface InboxCoordinatorOpened {
+  what: InboxCoordinatorOpenedWhat;
+  name: string;
+  at: string;
+}
+
 export interface InboxCoordinator {
   /** `coo_<ulid>`. */
   id: string;
@@ -136,6 +148,8 @@ export interface InboxCoordinator {
   activity?: InboxCoordinatorActivity[];
   /** The thread the coordinator last pointed the person at, and when: an open screen shows it while it is fresh. */
   pointed?: { thread_id: string; at: string } | null;
+  /** What the coordinator last opened in a tab beside its chat (`open`), and when: an open screen opens it once per `at`. */
+  opened?: InboxCoordinatorOpened | null;
   /**
    * Its last pass over the threads it holds: when it began, how many threads it looks at, and when it ended (null while
    * it runs). The screen says "checking N threads" only while a pass runs (begun in the last `COORDINATOR_PASS_STALE_MS`
@@ -162,6 +176,8 @@ export interface InboxCoordinator {
   chat_agent?: { session: string; host: string | null };
   /** On the same answer only: the project its chat is in. */
   sits_in?: string;
+  /** On the window's read only (`machines=1`, never stored): the linked computer it lives on; its writes go there. Absent: this computer's. */
+  machine?: string;
   /** On `GET /api/inbox/coordinators` only (never stored): a switch its new agent has not taken yet. Absent: none, or an older Inbox. */
   switching?: InboxCoordinatorSwitching;
   /** The folders its ticked projects open by (a project's root, or the worktree or subfolder picked of it), whoever is its agent. Absent: never settled yet. */

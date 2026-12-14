@@ -155,7 +155,7 @@ for (const { name, width, height } of SIZES)
         await page.screenshot({ path: join(shots, `${name}-${colorScheme}-${what}.png`) });
       };
       // An activity line with one long word, as a coordinator's own "told" words can have.
-      await page.route('**/api/inbox/coordinators', async (route) => {
+      await page.route(/\/api\/inbox\/coordinators(\?|$)/, async (route) => {
         if (route.request().method() !== 'GET') return route.continue();
         const response = await route.fetch();
         const wire = (await response.json()) as { coordinators: { activity?: object[] }[] };
