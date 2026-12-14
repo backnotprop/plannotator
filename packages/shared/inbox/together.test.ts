@@ -25,6 +25,13 @@ describe("which waiting messages share a turn", () => {
     expect(ids(inboxTogether(waiting, waiting[0]!, true))).toEqual(["msg_A", "msg_B"]);
   });
 
+  test("Send now past a note that goes in alone: the ones before the note still share one turn", () => {
+    const waiting = [reply("A"), reply("B"), reply("N", { moved: true }), reply("C"), reply("D", { now: true }), reply("E")];
+    expect(ids(inboxTogether(waiting, waiting[0]!, true))).toEqual(["msg_A", "msg_B"]);
+    expect(ids(inboxTogether(waiting.slice(2), waiting[2]!, true))).toEqual(["msg_N"]);
+    expect(ids(inboxTogether(waiting.slice(3), waiting[3]!, true))).toEqual(["msg_C", "msg_D"]);
+  });
+
   test("a turn has a bound, so a flood or huge pastes go in over several", () => {
     const many = Array.from({ length: INBOX_TOGETHER_MAX + 5 }, (_, n) => reply(String(n)));
     expect(inboxTogether(many, many[0]!)).toHaveLength(INBOX_TOGETHER_MAX);

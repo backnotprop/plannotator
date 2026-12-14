@@ -2309,8 +2309,9 @@ export function inboxTogether(waiting: readonly InboxReplyCommand[], first: Inbo
     group.push(command)
   }
   if (!urgent) return group
-  const newest = group.map((command) => command.now === true).lastIndexOf(true)
-  return group.slice(0, Math.max(newest, 0) + 1)
+  // The press may be on one past a note that goes in alone: the ones before the note still share their turn.
+  const pressed = waiting.map((command) => command.now === true).lastIndexOf(true)
+  return group.filter((command) => command === first || waiting.indexOf(command) <= pressed)
 }
 
 /**
