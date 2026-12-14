@@ -1,6 +1,7 @@
 import { describe, test, expect } from "bun:test";
 import { parseMarkdownToBlocks, computeListIndices, extractFrontmatter, exportAnnotations, exportAnnotationEntry, elementContextExportBlock, resolveReferenceLinks, additionalTargetsExportBlock } from "./parser";
 import { shouldStripFrontmatter } from "@plannotator/core/annotatable";
+import { parseTableContent } from "@plannotator/core/markdown-blocks";
 import { parseHtmlElementContext as coreParseHtmlElementContext } from "@plannotator/core/html-anchor";
 import { parseHtmlElementContext as uiParseHtmlElementContext } from "../components/html-viewer/useHtmlAnnotation";
 import type { Block } from "../types";
@@ -615,6 +616,57 @@ describe("parseMarkdownToBlocks — tables", () => {
     const blocks = parseMarkdownToBlocks(md);
     expect(blocks).toHaveLength(1);
     expect(blocks[0].type).toBe("paragraph");
+  });
+
+  test("a table whose rows don't start with `|` is still a table", () => {
+    const md = "a | b\n--- | ---\n1 | 2\n3 | 4\n\nafter";
+    const blocks = parseMarkdownToBlocks(md);
+    expect(blocks.map((b) => b.type)).toEqual(["table", "paragraph"]);
+    expect(blocks[0].content).toBe("a | b\n--- | ---\n1 | 2\n3 | 4");
+    expect(parseTableContent(blocks[0].content)).toEqual({ headers: ["a", "b"], rows: [["1", "2"], ["3", "4"]] });
+  });
+
+  test("leading and trailing pipes can be mixed from row to row", () => {
+    const md = "| a | b |\n--- | ---\n1 | 2 |\n| 3 | 4";
+    const blocks = parseMarkdownToBlocks(md);
+    expect(blocks.map((b) => b.type)).toEqual(["table"]);
+    expect(parseTableContent(blocks[0].content).rows).toEqual([["1", "2"], ["3", "4"]]);
+  });
+
+  test("a table right under a paragraph line starts a new block", () => {
+    const blocks = parseMarkdownToBlocks("Results:\nname | count\n:--- | ---:\nx | 1");
+    expect(blocks.map((b) => [b.type, b.content])).toEqual([
+      ["paragraph", "Results:"],
+      ["table", "name | count\n:--- | ---:\nx | 1"],
+    ]);
+  });
+
+  test("a one-column table keeps its `---` delimiter row", () => {
+    const blocks = parseMarkdownToBlocks("| a |\n---\n| 1 |");
+    expect(blocks.map((b) => b.type)).toEqual(["table"]);
+    expect(parseTableContent(blocks[0].content)).toEqual({ headers: ["a"], rows: [["1"]] });
+  });
+
+  test("a line with pipes is not a table without a matching delimiter row", () => {
+    expect(parseMarkdownToBlocks("a | b\n--- | --- | ---\n1 | 2").map((b) => b.type)).toEqual(["paragraph"]);
+    expect(parseMarkdownToBlocks("a | b\nplain text").map((b) => b.type)).toEqual(["paragraph"]);
+    expect(parseMarkdownToBlocks("a \\| b\n--- | ---").map((b) => b.type)).toEqual(["paragraph"]);
+  });
+
+  test("a heading, quote or list item with a pipe ends a table without outer pipes", () => {
+    for (const next of ["- x | y", "1. x | y", "# h | i", "> q | r"]) {
+      const blocks = parseMarkdownToBlocks(`a | b\n--- | ---\n1 | 2\n${next}`);
+      expect(blocks[0]).toMatchObject({ type: "table", content: "a | b\n--- | ---\n1 | 2" });
+      expect(blocks).toHaveLength(2);
+    }
+  });
+
+  test("a table without a delimiter row still ends at the first line without a leading `|`", () => {
+    const blocks = parseMarkdownToBlocks("| a | b |\n| 1 | 2 |\nx | y");
+    expect(blocks.map((b) => [b.type, b.content])).toEqual([
+      ["table", "| a | b |\n| 1 | 2 |"],
+      ["paragraph", "x | y"],
+    ]);
   });
 
   test("real-world plan: prose with union types is not a table", () => {
