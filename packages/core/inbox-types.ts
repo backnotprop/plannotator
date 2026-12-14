@@ -1855,6 +1855,8 @@ export interface InboxDelivery {
    * held the turn, so it went in when the turn ended). Absent otherwise.
    */
   into_turn?: boolean;
+  /** How many messages went in as that one turn, this one among them (approval "inbox-send-all"). Absent: it went in alone. */
+  together?: number;
 }
 
 // ─────────────────────────────── Guided reviews (step 5) ───────────────────────────────

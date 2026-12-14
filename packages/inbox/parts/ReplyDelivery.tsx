@@ -13,10 +13,12 @@ interface DeliveryProps {
   sendNow: () => void;
   restart: RestartNote | null;
   restartName: string;
+  /** The run line above says the agent is working. */
+  underRun?: boolean;
 }
 
 /** The current delivery and its recovery actions stay together, including when the chat folds older receipts. */
-export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendingNow, sendNow, restart, restartName }: DeliveryProps) {
+export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendingNow, sendNow, restart, restartName, underRun }: DeliveryProps) {
   if (delivered.wait) {
     return (
       <UndeliveredBand
@@ -28,6 +30,7 @@ export function ReplyDelivery({ name, delivered, takeBackLast, takingBack, sendi
         takingBack={takingBack}
         restart={restart}
         restartName={restartName}
+        underRun={underRun}
       />
     );
   }
