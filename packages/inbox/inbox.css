@@ -7064,8 +7064,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    baseline, packed at the start: no fill, no edge (a pressed 👍 keeps its tint for its undo seconds). Reached (the
    pointer, or keyboard focus: a mouse click's lingering focus is not a reach) a quiet pill paints behind words that do
    not move: only colours change. Amber needs the person, the shimmer works, a muted check is done. The answers (Send,
-   Reply or Edit draft, 👍, the open questions, Plan) are one group of segments with a seam between; reaching one fills
-   the group, the segment under the pointer a step lighter. A hairline starts each further group (an ended session's
+   Reply or Edit draft, 👍, the open questions, Plan) are one group of segments with a seam between; reaching one gives
+   it its own pill and hides the seams that touch it. A hairline starts each further group (an ended session's
    actions, the step line, the draft note). An open list or checklist shows only its turned chevron. */
 .pn-inbox .ib-pfoot {
   --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
@@ -7093,7 +7093,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 .pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { padding-inline: 10px; justify-content: center; }
 /* The answers' segments. One after another takes the row's gap back (8 px, 6 px tight: `.ib-footbtns`'s literal gaps,
-   change them together) and draws the seam; inner corners are square. Padding never depends on the 👍's press. */
+   change them together) and draws the seam. Padding never depends on the 👍's press. */
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn),
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { position: relative; margin-inline-start: -8px; }
 .pn-inbox .ib-footrow[data-fit~="tight"] .ib-footbtns > :is(.ib-react, .ib-oq-btn),
@@ -7106,25 +7106,25 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(+ .ib-react),
 .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(~ .ib-oq-btn),
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn:not(.ib-pc-chip):has(~ .ib-pc-chip) { padding-inline-end: 10px; }
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button],
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-ack:not([aria-pressed="true"]) { border-start-start-radius: 0; border-end-start-radius: 0; }
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri,
-.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(+ .ib-react > .ib-ack:not([aria-pressed="true"])),
-.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(~ .ib-oq-btn),
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn:not(.ib-pc-chip):has(~ .ib-pc-chip) { border-start-end-radius: 0; border-end-end-radius: 0; }
-/* A pressed 👍 is its own green pill: no seam, and Reply keeps its round end. */
+/* A pressed 👍 is its own green pill: no seam. */
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn::before,
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button]::before,
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]))::before { content: ""; position: absolute; z-index: 1; inset-inline-start: -0.5px; top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: var(--ib-foot-hair); pointer-events: none; }
-/* Reaching one segment fills the group (`:where`, so the segment under the pointer, below, stays a step lighter). */
-.pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):focus-visible, > .ib-react > .ib-ack:not([aria-pressed="true"]):focus-visible)) > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled),
-.pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):focus-visible, > .ib-react > .ib-ack:not([aria-pressed="true"]):focus-visible)) > .ib-react > .ib-ack:not([aria-pressed="true"]) { background: var(--ib-foot-reach); }
+/* The segment you reach is its own pill; its neighbours stay words, and the seams that touch it step aside until you
+   leave (a hairline against the pill's round end reads as a bracket). */
+.pn-inbox .ib-pfoot .ib-footbtns > :is([data-reply-button], .ib-oq-btn):focus-visible::before,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:is(.ib-pri, [data-reply-button], .ib-oq-btn):focus-visible + :is(.ib-react, .ib-oq-btn)::before,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri:focus-visible ~ [data-reply-button]::before,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):focus-visible)::before,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):focus-visible) + .ib-oq-btn::before { opacity: 0; }
 @media (hover: hover) {
-  .pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover, > .ib-react > .ib-ack:not([aria-pressed="true"]):hover)) > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled),
-  .pn-inbox .ib-pfoot .ib-footbtns:where(:has(> :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover, > .ib-react > .ib-ack:not([aria-pressed="true"]):hover)) > .ib-react > .ib-ack:not([aria-pressed="true"]) { background: var(--ib-foot-reach); }
   .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover,
   .pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-ack:not([aria-pressed="true"]):hover { background: var(--ib-foot-reach-on); }
+  .pn-inbox .ib-pfoot .ib-footbtns > :is([data-reply-button], .ib-oq-btn):not(:disabled):hover::before,
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover + :is(.ib-react, .ib-oq-btn)::before,
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri:not(:disabled):hover ~ [data-reply-button]::before,
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):hover)::before,
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):hover) + .ib-oq-btn::before { opacity: 0; }
 }
 /* The groups after the answers: a 1 × 14 hairline in the middle of the group gap. */
 .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge),
