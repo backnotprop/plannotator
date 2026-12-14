@@ -456,8 +456,9 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-stop { flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 6px 0 10px; }
   .pn-inbox .ib-co-stopbtn { min-height: 44px; }
   .ib-co-act li { min-height: 44px; }
-  .pn-inbox .ib-co-switching .ib-co-link { position: relative; }
+  .pn-inbox .ib-co-switching :is(.ib-co-link, .ib-run-btn) { position: relative; }
   .pn-inbox .ib-co-switching .ib-co-link::after { content: ''; position: absolute; inset: -14px -10px; }
+  .pn-inbox .ib-co-switching .ib-run-btn::after { content: ''; position: absolute; inset: -11px -2px; }
 }
 
 /* A Threads row's peek (CoordinatorPeek.tsx; the owner's pick "One quiet fill": "fill is fine only when open"). Only
@@ -501,7 +502,7 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-agnewl { display: inline-flex; align-items: center; gap: 6px; }
 .ib-co-agnewl > .ib-mk { transform: scale(0.82); }
 .ib-co-agnewb { display: inline-flex; gap: 6px; margin-left: auto; }
-.ib-co-agnew > .ib-cp-picker.ib-cp-lch:not([data-phone]) { top: 34px; right: 0; width: min(400px, 100%); }
+.ib-co-agnew > .ib-cp-picker.ib-cp-lch:where(:not([data-phone])) { top: 34px; right: 0; width: min(400px, 100%); }
 .ib-co-agerr { margin: 0 0 10px; }
 .ib-co-switching { margin: 2px 0 14px; }
 .ib-co-set ~ .ib-co-switching { margin: 0 0 12px; }

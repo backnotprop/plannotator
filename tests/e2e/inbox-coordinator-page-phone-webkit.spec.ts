@@ -116,6 +116,22 @@ const keyboardUp = (page: Page) =>
     return top;
   });
 
+/** The chat a coordinator (made once), with the person's instructions and its settings as they start. */
+async function makeCoordinator(page: Page): Promise<void> {
+  await page.evaluate(
+    async ([thread, instructions]) => {
+      const post = (path: string, body: object) => fetch(`/api/inbox/coordinators${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const read = async () => (await (await fetch('/api/inbox/coordinators')).json()) as { serverSession: string; coordinators: { id: string }[] };
+      const { serverSession, coordinators } = await read();
+      if (coordinators.length === 0) await post('', { thread_id: thread, serverSession });
+      const id = (await read()).coordinators[0]!.id;
+      await post(`/${id}/instructions`, { instructions, serverSession });
+      await post(`/${id}/settings`, { settings: { starts_with: null, looks_after: 'all' }, serverSession });
+    },
+    [chat, INSTRUCTIONS] as const,
+  );
+}
+
 async function openPage(page: Page): Promise<void> {
   await pane(page).locator('[data-thread-more]').tap();
   await page.getByRole('menuitem', { name: 'Instructions and setup' }).tap();
@@ -148,18 +164,7 @@ for (const { name, width, height } of SIZES)
       try {
         await page.goto(`${url}#thread=${chat}`);
         await expect(pane(page)).toBeVisible({ timeout: 30_000 });
-        await page.evaluate(
-          async ([thread, instructions]) => {
-            const post = (path: string, body: object) => fetch(`/api/inbox/coordinators${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-            const read = async () => (await (await fetch('/api/inbox/coordinators')).json()) as { serverSession: string; coordinators: { id: string }[] };
-            const { serverSession, coordinators } = await read();
-            if (coordinators.length === 0) await post('', { thread_id: thread, serverSession });
-            const id = (await read()).coordinators[0]!.id;
-            await post(`/${id}/instructions`, { instructions, serverSession });
-            await post(`/${id}/settings`, { settings: { starts_with: null, looks_after: 'all' }, serverSession });
-          },
-          [chat, INSTRUCTIONS] as const,
-        );
+        await makeCoordinator(page);
         await page.reload();
         await expect(pane(page)).toBeVisible({ timeout: 30_000 });
         await openPage(page);
@@ -178,6 +183,7 @@ for (const { name, width, height } of SIZES)
         // The end of the page can be read: Recent activity, under Stop coordinator.
         await setup(page).getByRole('heading', { name: 'Recent activity' }).scrollIntoViewIfNeeded();
         await expect(setup(page).getByRole('heading', { name: 'Recent activity' })).toBeInViewport();
+        await expect(setup(page).getByText('harbor_release_notes_')).toBeVisible();
         expect(await faults(page, '[data-coordinator-page]')).toEqual([]);
 
         // Each menu a sheet, its choice kept: the last kind of agent offered, and the longest project name.
@@ -222,6 +228,9 @@ test('a window that crosses between the phone and the desktop layout keeps focus
   const page = await context.newPage();
   try {
     await page.goto(`${url}#thread=${chat}`);
+    await expect(pane(page)).toBeVisible({ timeout: 30_000 });
+    await makeCoordinator(page);
+    await page.reload();
     await expect(pane(page)).toBeVisible({ timeout: 30_000 });
     await pane(page).locator('[data-thread-more]').click();
     await page.getByRole('menuitem', { name: 'Instructions and setup' }).click();
