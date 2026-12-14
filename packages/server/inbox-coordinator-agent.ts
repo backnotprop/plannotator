@@ -52,6 +52,10 @@ export interface CoordinatorAgentDeps {
   threadOwner: (threadId: string) => { host: string | null; session: string } | null;
   /** A thread on this computer with its messages' seq (`store.windowThread`), or null. */
   thread: (threadId: string) => InboxThread | null;
+  /** The sessions that ran a chat before its agent now, after a switch (`store.coordinatorFormerAgents`). Absent: none. */
+  formerAgents?: (threadId: string) => readonly { session: string }[];
+  /** A command from this session, before its chat is looked up (inbox-coordinator-switch.ts `arrived`). */
+  arrived?: (session: string) => void;
   /** The thread a message is in on this computer (`store.message(id)?.thread_id`), or null. */
   threadOfMessage: (messageId: string) => string | null;
   /** The list as the window reads it with Grid's fields, and the Agents list (one read per request). */
@@ -238,7 +242,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const t = now();
     const live = c.managed.filter(isLiveEntry);
     const ids = live.map((m) => m.thread_id);
-    const chat = { thread: deps.thread(c.thread_id), session: deps.threadOwner(c.thread_id)?.session ?? ask.session, summary: c.summary ?? null, activity: c.activity ?? [] };
+    const chat = { thread: deps.thread(c.thread_id), session: deps.threadOwner(c.thread_id)?.session ?? ask.session, former: (deps.formerAgents?.(c.thread_id) ?? []).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] };
     const managedEntry = (threadId: string) => {
       const entry = liveEntry(c, threadId);
       if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
@@ -374,6 +378,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     if (req.method !== "POST") return Response.json({ error: "Use POST." }, { status: 405 });
     try {
       const ask = coordinatorAskOf(await deps.readBody(req));
+      deps.arrived?.(ask.session);
       const c = coordinatorOfSession(deps, ask.session);
       if ((isCoordinatorRunVerb(ask.verb) && !deps.run) || (isCoordinatorRemindVerb(ask.verb) && !deps.remind)) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
       if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done" || ask.verb === "stop" || ask.verb === "restart" || ask.verb === "remind" || ask.verb === "forget") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);

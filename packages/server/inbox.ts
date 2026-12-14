@@ -76,6 +76,7 @@ import {
   type InboxTourState,
   INBOX_CODEX_HOST,
   inboxLaunchInOrca,
+  inboxLaunchInT3,
   INBOX_VIBE_HOST,
   INBOX_QWEN_HOST,
   isQwenSessionId,
@@ -290,7 +291,7 @@ import { INBOX_DECISION_EXPORT_ROUTE, inboxAgentReads, inboxDecisionExportRoute 
 import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision-post";
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
 import { createInboxAccountsFor, switchTarget } from "./inbox-accounts";
-import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
+import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
@@ -455,6 +456,7 @@ import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
+import { createCoordinatorSwitch, type CoordinatorSwitch } from "./inbox-coordinator-switch";
 import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-run";
@@ -1780,6 +1782,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let coordinatorWatch: CoordinatorWatch | null = null;
   /** The made note held while a new coordinator's agent starts (inbox-coordinator-made.ts), made below. */
   let coordinatorMadeNotes: CoordinatorMadeNotes | null = null;
+  /** The person giving a coordinator's chat to another agent (inbox-coordinator-switch.ts). */
+  let coordinatorSwitch: CoordinatorSwitch | null = null;
   /** Super Threads engine (inbox-super.ts), made below beside Routines. */
   let superThreads: InboxSuperThreads | null = null;
   // PRs the person hid from Reviews, the PR board and the Inbox list (inbox-pull-hidden.ts): nothing is done on the forge.
@@ -5410,7 +5414,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     const alsoTagged = (reply.tags ?? []).filter((t) => !t.handed_away).map((t) => hostAgentName(t.host));
     // Handed this thread ("Hand off instead"): the wake says it is this session's now.
-    const handedFrom = reply.handoff && !reply.handoff.undone_at && reply.to ? { handoff: { from: hostAgentName(reply.handoff.from?.host) } } : {};
+    // A coordinator's chat given to it says so in its own words (coordinator-switch-words.ts).
+    const handedFrom = reply.coordinator_note?.kind !== "switch" && reply.handoff && !reply.handoff.undone_at && reply.to ? { handoff: { from: hostAgentName(reply.handoff.from?.host) } } : {};
     return { ...ownerCommand(reply, sendNow, subject), ...handedFrom, ...(alsoTagged.length > 0 ? { also_tagged: alsoTagged } : {}) };
   };
   const ownerCommand = (reply: InboxMessage, sendNow: boolean, subject: string | null): InboxReplyCommand => {
@@ -6630,7 +6635,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const held = coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
       // And which coordinators say they are not running (the watch's `notRunning`, coordinator-wake.ts).
       const notRunning = coordinators.list().flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));
-      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}`;
+      // And the agent a coordinator is being given to, while it starts (inbox-coordinator-switch.ts `switching`).
+      const switching = coordinators.list().flatMap((c) => (c.ended_at ? [] : [JSON.stringify(coordinatorSwitch?.switching(c) ?? null)]));
+      const key = `${held.filter((id) => agentStopped(launch.threadRun(id))).sort().join(",")}|${notRunning.join(",")}|${switching.join(",")}`;
       if (key === heldStoppedKey) return;
       heldStoppedKey = key;
       for (const listener of heldStoppedListeners) listener();
@@ -6650,7 +6657,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     restart: async (c) => {
       const run = launch.threadRun(c.thread_id)?.run ?? null;
       if (run?.state === "failed" && !run.again && !run.turn_error) {
-        await launch.retryThread(c.thread_id);
+        await launch.retryLatest(c.thread_id);
         // Started: the warning goes at once (the route's answer reads it), not at the watch's next look.
         return void coordinatorWatch?.started(c.id);
       }
@@ -6663,6 +6670,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The chat's agent is told at once that it is a coordinator now (inbox-coordinator-made.ts).
     // Its agent still starting (New coordinator's Send): the same note once it is live, unless the recap told it first.
     onMade: (c) => coordinatorMadeNotes!.made(c),
+    // The other windows hear a press too (the start under way is no part of the record's own events).
+    switching: { press: (id, body) => coordinatorSwitch!.switchAgent(id, body).finally(() => heldStoppedSoon()), of: (c) => coordinatorSwitch?.switching(c) ?? null },
   });
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {
@@ -6688,6 +6697,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: coordinatorOn,
     coordinators,
     ...coordinatorReads,
+    formerAgents: (threadId) => store.coordinatorFormerAgents(threadId),
+    arrived: (session) => coordinatorSwitch?.arrived(session),
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     projects: () => store.listProjects(),
     readBody: (req) => readBody(req),
@@ -6710,6 +6721,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       pairedCloud: (session) => cloudAgents.agent(session) !== null,
       tell: (threadId, input) => store.tellAsCoordinator(threadId, input),
       newestChatMessage: (chatId, session) => (store.windowThread(chatId)?.messages ?? []).filter((m) => m.author.kind === "agent" && m.author.session === session).at(-1)?.id ?? null,
+      chatLaunch: (chatId) => launch.launchOfThread(chatId),
       // stop, restart (inbox-coordinator-stop.ts): the run line's own Stop and Try again.
       launches: { run: (threadId) => launch.threadRun(threadId), root: (threadId) => launch.rootRun(threadId), stop: (threadId) => launch.stopThread(threadId), retry: (threadId) => launch.retryThread(threadId) },
       now: () => Date.now(),
@@ -6738,12 +6750,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const agent = owner ? list.agents.find((a) => a.session === owner.session || a.continues?.includes(owner.session)) : null;
       return launch.threadRun(c.thread_id)?.run?.state === "stopped" || agent?.state === "ended";
     },
-    chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", summary: c.summary ?? null, activity: c.activity ?? [] }),
+    chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", former: store.coordinatorFormerAgents(c.thread_id).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] }),
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
     // Its session ended: urgent news starts it again through the launch engine's respawn (coordinator-wake.ts).
     chatRun: (c) => launch.threadRun(c.thread_id)?.run ?? null,
     // A chat whose agent the Inbox did not launch (a running session, an agent's own thread): never started by a note.
-    launched: (c) => !!store.message(c.thread_id)?.launch,
+    launched: (c) => launch.launchOfThread(c.thread_id) !== null,
     wakePending: (c, session) => store.pendingReplies(session).some((m) => m.thread_id === c.thread_id && m.coordinator_note?.kind === "watch"),
     onNotRunning: () => heldStoppedSoon(),
     log: (line) => process.stderr.write(`${line}\n`),
@@ -6765,10 +6777,62 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     personWaits: (threadId, session) => store.pendingReplies(session).some((m) => m.thread_id === threadId && m.author.kind === "person" && !m.coordinator_note),
     log: (line) => process.stderr.write(`${line}\n`),
   });
+  // The person gives the chat to another agent (inbox-coordinator-switch.ts): one running, or a new one.
+  coordinatorSwitch = createCoordinatorSwitch({
+    on: coordinatorOn,
+    coordinators,
+    store,
+    sessions: () => compose.sessionsModel(),
+    launch,
+    resolveProject,
+    running: (session) => live.isSessionLive(session),
+    continues: (session) => live.continuesOf(session),
+    onSwitched: (id, from, to) => {
+      coordinatorWatch?.switched(id);
+      heldStoppedSoon();
+      // An agent the Inbox launched has its face under its launch's id (the window's `InboxAgent.id`).
+      const launched = (session: string) => launch.agents().find((agent) => agent.session === session)?.launch_id;
+      try {
+        if (from && to) agentFacesFile.carry([from.session, launched(from.session) ?? ""], { agent: launched(to) ?? to, sessions: [to] });
+      } catch {
+        // Not saved (a newer file, a full disk): the new agent shows its own mark.
+      }
+    },
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
+  // Another agent's words in a coordinator's chat never take it while its agent is there (`coordinator_guest`): only the
+  // person's switch does. Not a session that goes on from its agent's (a new id for the same conversation), nor one a
+  // switch is waiting on.
+  store.setCoordinatorGuest((threadId, { host, session, reply_to }) => {
+    if (!inCoordinatorChat(threadId)) return false;
+    const owner = store.threadOwner(threadId);
+    if (!owner || owner.session === session || isInboxPermissionSession(session)) return false;
+    if (live.continuesOf(session).includes(owner.session)) return false;
+    const inApp = (l: InboxLaunchRecord | null | undefined): l is InboxLaunchRecord => !!l && (inboxLaunchInT3(l) || inboxLaunchInOrca(l));
+    const own = launch.launchOfThread(threadId);
+    // Never given to another agent, and its own has not written here yet: T3 Code or Orca runs it, so it may have written elsewhere first.
+    // Not Claude Code: T3 Code's writes as its T3 thread, the owner already.
+    if (inApp(own) && own.agent !== "claude-code" && own.agent === host && owner.host !== host && !store.hasCoordinatorSwitch(threadId)) return false;
+    const first = store.firstThreadsBySession().get(session);
+    const onlyHere = !first || first.id === threadId;
+    // The person cancelled it before it took the chat: what it still writes (T3 Code and Orca run on) never takes it.
+    // There it writes under a session of its own: known by the note it answers, else as a newcomer no other start explains.
+    const cancelled = store.coordinatorCancelled(threadId);
+    if (cancelled.some((m) => m.id === reply_to || m.to?.session === session || launch.appWriterOf(m.id) === session || (inApp(m.launch) && m.launch?.agent === host && onlyHere && !inApp(own) && !inApp(store.coordinatorSwitchWaiting(threadId)?.launch)))) return true;
+    if (store.coordinatorSwitchWaiting(threadId)?.to?.session === session) return false;
+    // In T3 Code and Orca the chat's own agent writes under a session of its own: there only one that works elsewhere is another.
+    if (inApp(own) && onlyHere) return false;
+    return thereInThread(live, launch, threadId).askerLive(owner.session);
+  });
+  // Stop coordinator while a new agent starts: that start is cancelled (inbox-coordinator-switch.ts `settle`).
+  const unsubscribeCoordinatorSwitch = coordinators.subscribe(() => coordinatorSwitch?.changed());
   const unsubscribeCoordinatorWatch = store.subscribe(() => {
     coordinatorWatch?.changed();
     coordinatorMadeNotes?.changed();
+    coordinatorSwitch?.changed();
   });
+  // A switch an Inbox restart cut off between the chat's move and its settling.
+  coordinatorSwitch.changed();
   const shipRoutes = createInboxShipRoutes({
     ships,
     watch: shipWatch,
@@ -10784,8 +10848,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     pullRiskAuto?.stop();
     shipWatch.close();
     unsubscribeCoordinatorWatch();
+    unsubscribeCoordinatorSwitch();
     coordinatorWatch?.close();
     coordinatorMadeNotes?.close();
+    coordinatorSwitch?.close();
     void mcp.close().catch(() => {});
     server.stop(true);
     // The tailnet mapping and the door listener, the Wi-Fi listener and its
