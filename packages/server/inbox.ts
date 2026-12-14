@@ -2475,7 +2475,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   // `grid`: the read asked for Grid's fields (`grid=1`, sent only while Grid is on there); without it, the list as before Grid.
   // `clock`: a linked machine's read, which carries `now` Grid on or off (that machine's `clock_ms`).
-  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false) => {
+  // `everyAgent`: this Inbox's agents past the list's cap too (what decides a coordinator's wake), never a window's read.
+  const listModel = (projectFilter: string | null, archived: "include" | "exclude", merged = false, snoozedMode: "include" | "exclude" = "include", hidePulls = false, grid = false, clock = false, everyAgent = false) => {
     // One pass over the store feeds both the folders' counts and the sections.
     // `pinned_at`, `snoozed` and `priority` (additive) on the window's and the phone's rows only: never on anything an agent reads.
     const pinnedAt = new Map(store.pins().map((pin) => [pin.thread_id, pin.pinned_at]));
@@ -2580,7 +2581,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Its rows before the Hide's filter (the archived set), but a thread left out for its hidden PRs is no wait: a
     // running agent stays listed in its own state, and its waiting count, "Waiting on you" and rank come from the
     // threads still listed.
-    const ownAgents = agentsOf(allOwn, now, own.length === allOwn.length ? undefined : new Set(own.map((row) => row.thread_id)));
+    const ownAgents = agentsOf(allOwn, now, own.length === allOwn.length ? undefined : new Set(own.map((row) => row.thread_id)), everyAgent ? Number.POSITIVE_INFINITY : undefined);
     const projects = merged ? [...projectFolders(own).map((project) => ({ ...project, machine: machines.selfId })), ...machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id)).map((project) => farProjectTags(project, tagsTaken, machineTags!.idOn))] : projectFolders(own);
     const listTags = machineTags ? machineTags.tags : ownTags;
     return {
@@ -2666,7 +2667,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   /** This Inbox's agents for the list model (inbox-agents-list.ts), from its own rows (decorated) and the live sessions. */
-  const agentsOf = (own: InboxListRow[], now: Date, listed?: ReadonlySet<string>): InboxAgentsGroup => {
+  const agentsOf = (own: InboxListRow[], now: Date, listed?: ReadonlySet<string>, cap?: number): InboxAgentsGroup => {
     const projectById = (id: string) => {
       const project = store.project(store.canonicalProjectId(id));
       return project ? { id: project.id, name: project.name } : null;
@@ -2722,7 +2723,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launchTitleOf: (l) => (l.host === INBOX_ANTIGRAVITY_HOST ? ((keptTitles ??= sessionLabelStore.titles())[l.session] ?? null) : null),
       kept: agentFirstSeen,
       labels: true,
-    });
+    }, cap);
     // The person's "Agent status" setting, for every window that reads this list (inbox-agent-status-setting.ts).
     return agentStatus.on() ? { ...group, status_marks: true } : group;
   };
@@ -6688,7 +6689,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     threadOwner: (threadId: string) => store.threadOwner(threadId),
     thread: (threadId: string) => store.windowThread(threadId),
     list: () => {
-      const model = listModel(null, "include", false, "include", false, true);
+      // Every agent: the window's list leaves out the oldest past its cap, often a coordinator, which would read as not running.
+      const model = listModel(null, "include", false, "include", false, true, false, true);
       return { rows: model.sections.flatMap((section) => section.threads), agents: model.agents.flatMap((group) => group.agents) };
     },
     steps: (threadId: string) => store.threadSteps(threadId)[0] ?? null,
