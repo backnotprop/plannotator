@@ -602,7 +602,9 @@ export const INBOX_MCP_WAKE_MIN_VERSIONS: Readonly<Record<string, string>> = { c
 
 /**
  * Why an open thread's owner can't take an Ask AI question now (`ask_reason` on `GET …/ask`, beside `can_ask` false):
- * its session is not connected to answer, it has ended, or its agent never answers live. Absent from an older Inbox.
+ * the Inbox has no live connection to its session, the session has ended, or it can't be asked from here (an agent
+ * that never answers live, or a connected session that can't: no `ask` in its polls, or live on a linked computer).
+ * Absent from an older Inbox.
  */
 export type InboxAskReason = "not_connected" | "session_ended" | "agent_cannot_answer";
 export interface InboxAskReasonField {

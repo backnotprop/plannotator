@@ -29,11 +29,19 @@ afterEach(() => {
 const BASE = "http://127.0.0.1:1";
 const TOKEN = "test-token";
 
-function world(host = "claude-code", times: InboxAskTimes = { connectWaitMs: 2_000 }) {
+function world(host = "claude-code", times: InboxAskTimes = { connectWaitMs: 2_000 }, far: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-ask-continued-"));
   const store = InboxStore.open(dir);
   let now = Date.now();
-  const live = createInboxLiveSessions({ store, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+  // `far`: sessions a linked computer lists as live (inbox-far-tags.ts), as the Inbox wires them.
+  const live = createInboxLiveSessions({
+    store,
+    serverSession: "s",
+    resolveRoot: async (path) => path,
+    now: () => now,
+    farLive: (session) => far.includes(session),
+    farConnection: (session) => (far.includes(session) ? { busy: false, send_now: true } : null),
+  });
   const ask = createInboxAsk({
     store,
     serverSession: "s",
@@ -44,6 +52,7 @@ function world(host = "claude-code", times: InboxAskTimes = { connectWaitMs: 2_0
     askerOf: (session, host) => live.askerOf(session, host),
     // As the Inbox wires it (inbox.ts).
     ended: (session) => store.hasWakingMessage(session) && !live.askerLive(session),
+    connected: (session) => live.connectionOf(session) !== null,
     times,
   });
   cleanups.push(() => {
@@ -163,17 +172,28 @@ test("a question in a thread whose session went on under a new id reaches that s
 });
 
 test("no continuing session, one that did not say it can answer, or one of another agent: the thread cannot be asked, and the read says why", async () => {
+  // No connection at all: not connected, and once the session is known gone, ended.
   const alone = world();
+  expect(await alone.read()).toMatchObject({ can_ask: false, ask_reason: "not_connected" });
   alone.pass(60 * 60_000);
   expect(await alone.read()).toMatchObject({ can_ask: false, ask_reason: "session_ended" });
 
+  // Connected, but it can't take a question: never "not connected".
   const silent = world();
   await silent.poll("ses-new", "claude-code", CONTINUES);
-  expect(await silent.read()).toMatchObject({ can_ask: false, ask_reason: "not_connected" });
+  expect(await silent.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer" });
+
+  const olderMod = world();
+  await olderMod.poll("ses-old", "claude-code", {});
+  expect(await olderMod.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer" });
+
+  const linked = world("claude-code", undefined, ["ses-old"]);
+  linked.pass(60 * 60_000);
+  expect(await linked.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer" });
 
   const other = world();
   await other.poll("ses-new", "opencode", { ...CONTINUES, [INBOX_ASK_POLL_FIELD]: true });
-  expect(await other.read()).toMatchObject({ can_ask: false, ask_reason: "not_connected" });
+  expect(await other.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer" });
 
   // An agent that never answers live: whatever its connection says.
   const codex = world("codex");

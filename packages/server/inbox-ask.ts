@@ -79,6 +79,8 @@ export function createInboxAsk(options: {
   askerOf: (session: string, host: string | null) => { session: string; host: string } | null;
   /** A session known to have ended (its connection wakes it, and it is not there): `ask_reason` `session_ended`. */
   ended?: (session: string) => boolean;
+  /** A session the Inbox has a live connection to now, here or on a linked computer: `ask_reason` `agent_cannot_answer`. */
+  connected?: (session: string) => boolean;
   times?: InboxAskTimes;
 }) {
   const { store, serverSession, json } = options;
@@ -150,7 +152,8 @@ export function createInboxAsk(options: {
       }
       const canAsk = !!owner && live.canAnswer(owner.session, owner.host);
       // Why an open thread's owner can't take a question now: the selection bar's Side says so, disabled.
-      const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
+      // A connected session that can't take one (a mod whose polls don't say `ask`, a linked computer's) is not "not connected".
+      const reason: InboxAskReason | null = !owner || canAsk ? null : !live.hostAnswers(owner.host) || options.connected?.(owner.session) ? "agent_cannot_answer" : options.ended?.(owner.session) ? "session_ended" : "not_connected";
       return json({
         serverSession,
         subject: thread.subject,
