@@ -105,6 +105,8 @@ import {
   type InboxThreadNaming,
   inboxThreadNameKey,
   isInboxAssistantRelay,
+  isInboxCoordinatorPick,
+  isInboxCoordinatorReply,
   isInboxNote,
   inboxSavedResume,
   inboxPersonAnsweredSince,
@@ -432,6 +434,12 @@ export interface InboxReplyInput {
   sketch?: InboxReplySketch;
   /** The Inbox assistant put it here (server inbox-assistant-router.ts): never from a request's body. */
   routed_by?: InboxMessage["routed_by"];
+  /**
+   * The coordinator's `answer` or `plan`, so the wake and the window say whose answer it is. Never from a request's body.
+   */
+  coordinator_note?: InboxMessage["coordinator_note"];
+  /** Never from a request's body. Absent: the person. */
+  picked_by?: InboxPicker;
   /**
    * The person chose another live session to take this reply, because the
    * session that asked has ended (the window's choice at Send). Absent: the
@@ -2751,7 +2759,7 @@ export class InboxStore {
       // set-aside note, a late Undo's reopened note) are not.
       // An action item's report (written by the Inbox after the Undo window) is not a look either, nor a routine's
       // run divider (written on the routine's clock: an earlier run's result the person has not opened stays new).
-      if (message.author.kind === "person" && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message)) lastPersonSeq = seqOf(message);
+      if (message.author.kind === "person" && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message)) lastPersonSeq = seqOf(message);
       if (message.author.kind === "agent") lastAgentAt = message.created_at;
       if (waitingSince === null || (askingStates && message.author.kind === "agent")) {
         const questions = this.questionsOf(message.id);
@@ -2912,10 +2920,12 @@ export class InboxStore {
     };
     // An action item's report that lands after agent news the person has not looked at: the row shows the news
     // (New), not Sent; `sent` stays on the row for its delivery tick. So does a routine's run divider (its run starting,
-    // or one that didn't start) after an earlier run's result the person has not opened.
+    // or one that didn't start) after an earlier run's result the person has not opened. So does the person's
+    // coordinator's answer or plan reply (`isInboxCoordinatorReply`): the person has not seen what it answered.
     // The Inbox assistant could not place it: the person's message alone, to a session that never takes it.
     const unplaced = root.started_by_person === true && root.to?.host === INBOX_ASSISTANT_WAITING_HOST && lastReal.id === root.id;
-    const section = inboxSectionOf({ ...((isInboxActionReport(lastReal) || isInboxRunDivider(lastReal)) && unseen > 0 ? { ...facts, sent: null } : facts), ...(unplaced ? { unplaced } : {}) });
+    const sentNotLook = isInboxActionReport(lastReal) || isInboxRunDivider(lastReal) || isInboxCoordinatorReply(lastReal);
+    const section = inboxSectionOf({ ...(sentNotLook && unseen > 0 ? { ...facts, sent: null } : facts), ...(unplaced ? { unplaced } : {}) });
     // In New only for the person's own unsent words or comments, or a guided review not answered: not bold.
     const shownOnly = inboxRowShownOnly(section, unseen, facts.answered_not_sent, unsent, guideUnanswered);
     return { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
@@ -3653,7 +3663,7 @@ export class InboxStore {
     for (const message of members) {
       const seq = this.messageSeq.get(message.id) ?? 0;
       if (message.author.kind === "agent") latestAgent = Math.max(latestAgent, seq);
-      else if (!isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message)) lastPerson = Math.max(lastPerson, seq);
+      else if (!isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message)) lastPerson = Math.max(lastPerson, seq);
     }
     const wrote = latestAgent > 0 && lastPerson < latestAgent && (root.person_seen_seq ?? 0) >= latestAgent;
     // Every agent message but the latest stays looked at.
@@ -4821,7 +4831,7 @@ export class InboxStore {
       const message = this.messages.get(id);
       if (message?.author.kind === "agent") {
         if (throughSeq === undefined || seq <= throughSeq) latestAgent = Math.max(latestAgent, seq);
-      } else if (message && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message)) seen = Math.max(seen, seq);
+      } else if (message && !isInboxNote(message) && !isInboxActionReport(message) && !isInboxRunDivider(message) && !isInboxCoordinatorReply(message)) seen = Math.max(seen, seq);
     }
     if (latestAgent > seen) {
       const at = this.stamp();
@@ -6390,16 +6400,20 @@ export class InboxStore {
           picked_at: at,
         }) satisfies InboxQuestionRecord,
     );
+    // Whoever sends records the pick as theirs: the person's Send of a pick their coordinator made is the person's
+    // pick from then on (and a coordinator's answer is the coordinator's).
+    const picker = input.picked_by ?? INBOX_PERSON;
     const answered = plan.map(({ record, answer }) => {
       const nextAnswer = answer === undefined ? record.answer : answer;
       const revision = answer === undefined ? record.revision : record.revision + 1;
+      const repicked = answer !== undefined || isInboxCoordinatorPick(record.picked_by);
       return {
         ...record,
         answer: nextAnswer,
         revision,
         sent_revision: revision,
         sent_reply_id: replyId,
-        ...(answer === undefined ? {} : { picked_by: INBOX_PERSON, picked_at: at }),
+        ...(repicked || record.picked_by?.id !== picker.id ? { picked_by: picker, picked_at: repicked ? at : (record.picked_at ?? at) } : {}),
       } satisfies InboxQuestionRecord;
     });
     const actionsSent = stagedActions.map(
@@ -6507,6 +6521,7 @@ export class InboxStore {
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),
       ...(input.routed_by ? { routed_by: input.routed_by } : {}),
+      ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
       ...(reviewCommentsOf.length > 0 ? { review_comments_of: reviewCommentsOf } : {}),
       ...(quoted ? { quote: quoted.quote } : {}),
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
@@ -6520,8 +6535,10 @@ export class InboxStore {
     };
     // A hand-off still inside its Undo window in this thread goes first (approval "inbox-tag-handoff"):
     // a later reply never reaches the new owner before the hand-off does, and Undo can no longer
-    // send the thread back past a reply the new owner already has.
-    this.settleHandoffsIn(message.thread_id);
+    // send the thread back past a reply the new owner already has. A coordinator's answer is not the person acting:
+    // it leaves their hand-off's Undo window, their snooze and their Board tags as they are.
+    const byPerson = !input.coordinator_note;
+    if (byPerson) this.settleHandoffsIn(message.thread_id);
     try {
       for (const record of [...updated, ...actionsSent]) this.appendQuestion(record, at);
       for (const record of carried) this.appendAnnotation({ ...record, sent_reply_id: replyId, updated_at: at }, at);
@@ -6533,11 +6550,11 @@ export class InboxStore {
       for (const record of carried) this.restoreAnnotation(record);
       throw error;
     }
-    this.endSnooze(message.thread_id);
+    if (byPerson) this.endSnooze(message.thread_id);
     // Start: the plan's steps become the checklist of the agent the reply goes to (all todo; it marks them as it works).
     if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: planReply.agent, steps: planReply.checklist });
     // The person's words as typed: never the picks, the action items or the feedback the Send adds.
-    if (input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
+    if (byPerson && input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
     return { reply, questions: this.questionsOf(message.id), replayed: false };
   }
 

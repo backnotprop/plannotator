@@ -2776,6 +2776,7 @@
           "enum": [
             "chatgpt-dot",
             "claude-routine",
+            "devin",
             "grok-bot",
             "hermes",
             "muse",
@@ -2900,6 +2901,10 @@
     "InboxComposeSession": {
       "type": "object",
       "properties": {
+        "coordinator_started": {
+          "type": "boolean",
+          "const": true
+        },
         "session": {
           "type": "string"
         },
@@ -5271,7 +5276,9 @@
             "kind": {
               "type": "string",
               "enum": [
+                "answer",
                 "assistant",
+                "plan",
                 "send",
                 "start",
                 "switch",

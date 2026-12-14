@@ -4,6 +4,7 @@ import { inboxApi } from '../api';
 import { HostMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import { RefMarkIcon } from '../board/RefMark';
+import { Comment16, Pierre } from '@plannotator/ui/components/space/pierre';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { STEP_STATUS_WORDS } from '../steps/model';
 import { peekSteps, type PeekEvent } from './coordinatorPeekModel';
@@ -53,6 +54,10 @@ function Who({ who, face }: { who: PeekEvent['who']; face: CoordinatorFace | nul
   if (who.kind === 'person') return <Icon name="user" size={13} />;
   if (who.kind === 'pr') return <RefMarkIcon kind="pr" state={who.state} size={13} />;
   return face ? <HostMark host={face.host} agent={face.session} /> : <Icon name="layers" size={13} />;
+}
+
+export function OpenThread({ onOpen }: { onOpen: () => void }) {
+  return <button type="button" className="ib-co-open-thread" onClick={onOpen}><Pierre icon={Comment16} />Open thread</button>;
 }
 
 export function CoordinatorPeek({

@@ -458,6 +458,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "set",
   // A capability switch on a linked computer (mark `capabilities`): on or off, a state.
   "POST capabilities": "set",
+  // A local space on a linked computer (inbox-spaces.md): a create and an event are each written once under the body's
+  // key (`created.jsonl`, the space's `keys.jsonl`), so a second copy answers the first.
+  "POST spaces": "append",
+  "POST spaces/:id/events": "append",
   "POST link-back": "set",
   "POST unlink": "set",
   // Link two computers through a third (inbox-link-through.ts), each sent by the Inbox itself, never through the
@@ -492,6 +496,8 @@ export interface DoorWritePolicy {
 export const DOOR_WRITE_POLICY: Readonly<Record<string, DoorWritePolicy>> = {
   "POST threads/:id/canvas": { fold: true, refreshList: false, oversizeDirect: true },
   "POST threads/:id/canvas/undo": { refreshList: false },
+  "POST spaces": { refreshList: false },
+  "POST spaces/:id/events": { refreshList: false },
 };
 
 const DOOR_WRITE_ROUTES = Object.entries(DOOR_WRITES).flatMap(([name, kind]) =>
