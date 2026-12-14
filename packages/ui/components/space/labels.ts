@@ -56,6 +56,12 @@ export interface SpaceLabels {
   readonly threadFilter: string;
   /** A send that failed without saying why. */
   readonly notSent: string;
+  readonly earlierFailed: string;
+  readonly tryAgain: string;
+  /** After the asker's pick among a question's choices. */
+  readonly recommended: string;
+  /** A video attachment's name, read out. */
+  readonly videoAttachment: (name: string) => string;
 }
 
 const count = new Intl.NumberFormat();
@@ -118,6 +124,10 @@ export const defaultSpaceLabels: SpaceLabels = {
   questionForYou: "Question for you",
   threadFilter: "Show",
   notSent: "Not sent. Try again.",
+  earlierFailed: "Couldn't load earlier messages.",
+  tryAgain: "Try again",
+  recommended: "(recommended)",
+  videoAttachment: (name) => `${name}, video`,
 };
 
 export type SpaceLabelsInput = Partial<Omit<SpaceLabels, "stepStatus" | "fileKinds">> & {

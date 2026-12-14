@@ -1,4 +1,17 @@
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  memo,
+  type MouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { HostTitle } from "../HostTitle";
 import { type SpaceLabels, type SpaceLabelsInput, spaceLabels } from "./labels";
 import { type SpaceFileKind, SpaceFileIcon } from "./marks";
@@ -20,17 +33,26 @@ export interface SpaceAttachment {
   readonly picture?: { readonly src?: string | undefined; readonly video: boolean } | undefined;
 }
 
+export interface SpaceThreadChoice {
+  readonly label: string;
+  /** The asker's pick. */
+  readonly recommended?: boolean | undefined;
+}
+
 export interface SpaceThreadQuestion {
   /** answered; asked (the viewer may not answer); open (the viewer may: the host's card). */
   readonly state: "answered" | "asked" | "open";
   readonly prompt: string;
   /** The host's rendering of the prompt (markdown); default the prompt as text. */
   readonly promptBody?: ReactNode | undefined;
-  readonly choices: readonly string[];
+  readonly choices: readonly (string | SpaceThreadChoice)[];
+  /** The asker's note, shown under the choices while the viewer may not answer. */
+  readonly note?: string | undefined;
   /** "You answered: Token. Keep it short". */
   readonly answer?: string | undefined;
-  /** The host's answering card; until it loads, a placeholder. */
+  /** The host's answering card, drawn while `open`; until it loads, a placeholder. The host sends the answer. */
   readonly card?: ReactNode | undefined;
+  /** Why the last answer did not send, under the card. */
   readonly error?: string | undefined;
 }
 
@@ -68,8 +90,12 @@ export interface SpaceThreadGroup {
   readonly key: string;
   readonly avatar: ReactNode;
   readonly name: string;
-  /** "10:40 AM · step 5". */
-  readonly meta: string;
+  /** "10:40 AM". */
+  readonly time: string;
+  /** The first item's moment (ISO), for the time's datetime. */
+  readonly at?: string | undefined;
+  /** After the time: "step 5". */
+  readonly extra?: string | undefined;
   /** A day label drawn above the group: "Today". */
   readonly day?: string | undefined;
   /** The "New" line sits above this group. */
@@ -92,15 +118,32 @@ export interface SpaceThreadDecision {
   readonly turnedDown?: string | undefined;
 }
 
+/** Where the composer's words live: the host's store, so they survive the tab closing, a reload, a failed send. */
+export interface SpaceDraftStore {
+  readonly get: () => string | undefined;
+  readonly set: (text: string | undefined) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
 export interface SpaceComposer {
-  /** The words being written, when the host keeps them (to survive a reload); default the composer's own state. */
-  readonly draft?: string | undefined;
-  readonly onDraft?: ((text: string | undefined) => void) | undefined;
-  /** Resolves to an error to show; the words come back into the field. */
+  readonly draft: SpaceDraftStore;
+  /** Resolves to an error to show; the words come back into the field, ahead of anything typed since. */
   readonly onSend: (text: string) => Promise<string | undefined>;
+  /** Default 20,000. */
+  readonly maxLength?: number | undefined;
+}
+
+interface Opens {
+  readonly onOpenFile: (path: string) => void;
+  readonly onOpenAttachment: (key: string, from: HTMLElement) => void;
+  readonly onOpenLink: ((url: string, event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
 }
 
 const bottomSlackPx = 40;
+
+const safeUrl = (url: string) => (/^https?:\/\//iu.test(url) ? url : undefined);
+
+const touch = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 const CheckMark = () => (
   <svg width="12" height="12" viewBox="0 0 12 12" className="pn-space-check" aria-hidden>
@@ -155,48 +198,53 @@ const Thumb = ({
   attachment,
   src,
   video,
+  labels,
   onOpen,
 }: {
   attachment: SpaceAttachment;
   src: string;
   video: boolean;
+  labels: SpaceLabels;
   onOpen: (from: HTMLElement) => void;
 }) => {
   const [failed, setFailed] = useState(false);
 
   return (
     <HostTitle title={attachment.name}>
-    <button
-      type="button"
-      className="pn-space-th-thumb"
-      onClick={(event) => {
-        onOpen(event.currentTarget);
-      }}
-    >
-      {!failed && (
-        <img
-          src={src}
-          alt={attachment.name}
-          loading="lazy"
-          decoding="async"
-          width={64}
-          height={64}
-          onError={() => {
-            setFailed(true);
-          }}
-        />
-      )}
-      {video && <PlayMark />}
-    </button>
+      <button
+        type="button"
+        aria-label={video ? labels.videoAttachment(attachment.name) : attachment.name}
+        className="pn-space-th-thumb"
+        onClick={(event) => {
+          onOpen(event.currentTarget);
+        }}
+      >
+        {!failed && (
+          <img
+            src={src}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            width={64}
+            height={64}
+            onError={() => {
+              setFailed(true);
+            }}
+          />
+        )}
+        {video && <PlayMark />}
+      </button>
     </HostTitle>
   );
 };
 
 const Attachments = ({
   attachments,
+  labels,
   onOpen,
 }: {
   attachments: readonly SpaceAttachment[] | undefined;
+  labels: SpaceLabels;
   onOpen: (key: string, from: HTMLElement) => void;
 }) =>
   attachments === undefined || attachments.length === 0 ? null : (
@@ -208,13 +256,19 @@ const Attachments = ({
 
         if (attachment.picture !== undefined)
           return attachment.picture.src === undefined ? (
-            <span key={attachment.key} className="pn-space-th-thumb-wait" />
+            <span
+              key={attachment.key}
+              role="img"
+              aria-label={attachment.picture.video ? labels.videoAttachment(attachment.name) : attachment.name}
+              className="pn-space-th-thumb-wait"
+            />
           ) : (
             <Thumb
               key={attachment.key}
               attachment={attachment}
               src={attachment.picture.src}
               video={attachment.picture.video}
+              labels={labels}
               onOpen={open}
             />
           );
@@ -241,24 +295,12 @@ const RefCard = ({
   onOpenLink,
 }: {
   part: Extract<SpaceThreadPart, { kind: "ref" }>;
-  onOpenLink: ((url: string, event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
-}) => (
-  <HostTitle title={part.link.url}>
-    <a
-      href={part.link.url}
-      target="_blank"
-      rel="noreferrer"
-      className="pn-space-th-ref"
-      onClick={
-        onOpenLink === undefined
-          ? undefined
-          : (event) => {
-              event.preventDefault();
+  onOpenLink: Opens["onOpenLink"];
+}) => {
+  const href = safeUrl(part.link.url);
 
-              onOpenLink(part.link.url, event);
-            }
-      }
-    >
+  const inside = (
+    <>
       <span className="pn-space-file-box">
         <RefIcon provider={part.link.provider} />
       </span>
@@ -274,26 +316,68 @@ const RefCard = ({
         </span>
         <span className="pn-space-file-sub">{part.subtitle}</span>
       </span>
-    </a>
-  </HostTitle>
-);
+    </>
+  );
+
+  if (href === undefined) return <span className="pn-space-th-ref">{inside}</span>;
+
+  return (
+    <HostTitle title={href}>
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        className="pn-space-th-ref"
+        onClick={
+          onOpenLink === undefined
+            ? undefined
+            : (event) => {
+                event.preventDefault();
+
+                onOpenLink(href, event);
+              }
+        }
+      >
+        {inside}
+      </a>
+    </HostTitle>
+  );
+};
+
+const choiceOf = (choice: string | SpaceThreadChoice): SpaceThreadChoice =>
+  typeof choice === "string" ? { label: choice } : choice;
 
 const Question = ({
   part,
   labels,
-  onOpenAttachment,
+  opens,
 }: {
   part: Extract<SpaceThreadPart, { kind: "question" }>;
   labels: SpaceLabels;
-  onOpenAttachment: (key: string, from: HTMLElement) => void;
+  opens: Opens;
 }) => {
   const { question } = part;
   const prompt = question.promptBody ?? question.prompt;
-  const attachments = <Attachments attachments={part.attachments} onOpen={onOpenAttachment} />;
+  const box = useRef<HTMLDivElement>(null);
+  const was = useRef(question.state);
+
+  useLayoutEffect(() => {
+    const before = was.current;
+
+    was.current = question.state;
+
+    if (before !== "open" || question.state === "open") return;
+
+    const lost = document.activeElement === null || document.activeElement === document.body;
+
+    if (lost) box.current?.focus({ preventScroll: true });
+  }, [question.state]);
+
+  const attachments = <Attachments attachments={part.attachments} labels={labels} onOpen={opens.onOpenAttachment} />;
 
   if (question.state === "open" && question.card === undefined)
     return (
-      <div className="pn-space-th-question" data-loading="">
+      <div className="pn-space-th-question" data-loading="" aria-busy="true">
         <span className="pn-space-th-eyebrow">{labels.questionForYou}</span>
         <div className="pn-space-th-loading-prompt">{prompt}</div>
       </div>
@@ -312,9 +396,11 @@ const Question = ({
       </div>
     );
 
+  const choices = question.choices.map(choiceOf);
+
   return (
     <>
-      <div className="pn-space-th-question">
+      <div ref={box} tabIndex={-1} className="pn-space-th-question">
         <span className="pn-space-th-eyebrow">{labels.question}</span>
         <div className="pn-space-th-prompt">{prompt}</div>
         {question.state === "answered" ? (
@@ -325,27 +411,31 @@ const Question = ({
             <span>{question.answer}</span>
           </p>
         ) : (
-          question.choices.length > 0 && (
-            <ul className="pn-space-th-choices">
-              {question.choices.map((choice, index) => (
-                <li key={`${String(index)}-${choice}`}>
-                  <SpaceText text={choice} />
-                </li>
-              ))}
-            </ul>
-          )
+          <>
+            {choices.length > 0 && (
+              <ul className="pn-space-th-choices">
+                {choices.map((choice, index) => (
+                  <li key={`${String(index)}-${choice.label}`}>
+                    <SpaceText text={choice.label} />
+                    {choice.recommended === true && (
+                      <span className="pn-space-th-pick"> {labels.recommended}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {question.note !== undefined && (
+              <p className="pn-space-th-note pn-space-small">
+                <SpaceText text={question.note} />
+              </p>
+            )}
+          </>
         )}
       </div>
       {attachments}
     </>
   );
 };
-
-interface Opens {
-  readonly onOpenFile: (path: string) => void;
-  readonly onOpenAttachment: (key: string, from: HTMLElement) => void;
-  readonly onOpenLink: ((url: string, event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
-}
 
 const Part = ({ part, labels, opens }: { part: SpaceThreadPart; labels: SpaceLabels; opens: Opens }) => {
   const { onOpenFile, onOpenAttachment } = opens;
@@ -371,7 +461,7 @@ const Part = ({ part, labels, opens }: { part: SpaceThreadPart; labels: SpaceLab
               <SpaceText text={part.text} />
             </span>
           )}
-          <Attachments attachments={part.attachments} onOpen={onOpenAttachment} />
+          <Attachments attachments={part.attachments} labels={labels} onOpen={onOpenAttachment} />
         </div>
       );
     case "files":
@@ -409,7 +499,7 @@ const Part = ({ part, labels, opens }: { part: SpaceThreadPart; labels: SpaceLab
     case "ref":
       return <RefCard part={part} onOpenLink={opens.onOpenLink} />;
     case "question":
-      return <Question part={part} labels={labels} onOpenAttachment={onOpenAttachment} />;
+      return <Question part={part} labels={labels} opens={opens} />;
   }
 };
 
@@ -420,62 +510,106 @@ const densityOf = (group: SpaceThreadGroup) =>
       ? "rich"
       : "plain";
 
-const Item = ({ group, labels, opens }: { group: SpaceThreadGroup; labels: SpaceLabels; opens: Opens }) => (
-  <div
-    data-seqs={group.seqs}
-    className="pn-space-th-item"
-    data-eager={group.eager === true ? "" : undefined}
-    data-pending={group.pending === true ? "" : undefined}
-  >
-    {group.avatar}
-    <div className="pn-space-th-body" data-density={group.density ?? densityOf(group)}>
-      <div className="pn-space-th-head">
-        <span className="pn-space-th-name">{group.name}</span>
-        <span className="pn-space-th-meta">{group.meta}</span>
-      </div>
-      {group.parts.map((part) => (
-        <Part key={part.key} part={part} labels={labels} opens={opens} />
-      ))}
-    </div>
-  </div>
-);
-
-const Earlier = ({ onLoad, labels }: { onLoad: () => Promise<void>; labels: SpaceLabels }) => {
-  const [loading, setLoading] = useState(false);
-
-  const watch = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (node === null) return undefined;
-
-      const observer = new IntersectionObserver(
-        (entries) => {
-          if (!entries.some((entry) => entry.isIntersecting)) return;
-
-          observer.disconnect();
-
-          setLoading(true);
-
-          onLoad()
-            .catch(() => undefined)
-            .finally(() => {
-              setLoading(false);
-            });
-        },
-        { rootMargin: "400px 0px 0px 0px" },
-      );
-
-      observer.observe(node);
-
-      return () => {
-        observer.disconnect();
-      };
-    },
-    [onLoad],
-  );
+const Item = memo(function Item({
+  group,
+  labels,
+  opens,
+  level,
+}: {
+  group: SpaceThreadGroup;
+  labels: SpaceLabels;
+  opens: Opens;
+  level: number;
+}) {
+  const Name = `h${String(Math.min(level, 6))}` as "h3";
+  const nameId = useId();
 
   return (
-    <div ref={watch} className="pn-space-th-earlier">
-      {loading ? labels.loadingEarlier : ""}
+    <article
+      aria-labelledby={nameId}
+      data-seqs={group.seqs}
+      className="pn-space-th-item"
+      data-eager={group.eager === true ? "" : undefined}
+      data-pending={group.pending === true ? "" : undefined}
+    >
+      {group.avatar}
+      <div className="pn-space-th-body" data-density={group.density ?? densityOf(group)}>
+        <div className="pn-space-th-head">
+          <Name id={nameId} className="pn-space-th-name">
+            {group.name}
+          </Name>
+          <span className="pn-space-th-meta">
+            <time dateTime={group.at}>{group.time}</time>
+            {group.extra !== undefined && ` ${labels.separator}${group.extra}`}
+          </span>
+        </div>
+        {group.parts.map((part) => (
+          <Part key={part.key} part={part} labels={labels} opens={opens} />
+        ))}
+      </div>
+    </article>
+  );
+});
+
+const Earlier = ({
+  onLoad,
+  labels,
+  scroller,
+}: {
+  onLoad: () => Promise<void>;
+  labels: SpaceLabels;
+  scroller: { readonly current: HTMLDivElement | null };
+}) => {
+  const [state, setState] = useState<"waiting" | "loading" | "failed">("waiting");
+  const line = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(() => {
+    setState("loading");
+
+    onLoad().then(
+      () => {
+        setState("waiting");
+      },
+      () => {
+        setState("failed");
+      },
+    );
+  }, [onLoad]);
+
+  useEffect(() => {
+    const node = line.current;
+
+    if (node === null || state !== "waiting" || typeof IntersectionObserver !== "function") return undefined;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+
+        observer.disconnect();
+
+        load();
+      },
+      { root: scroller.current, rootMargin: "400px 0px 0px 0px" },
+    );
+
+    observer.observe(node);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [load, scroller, state]);
+
+  return (
+    <div ref={line} role="status" className="pn-space-th-earlier" data-failed={state === "failed" ? "" : undefined}>
+      {state === "loading" && labels.loadingEarlier}
+      {state === "failed" && (
+        <>
+          {labels.earlierFailed}{" "}
+          <button type="button" className="pn-space-th-retry" onClick={load}>
+            {labels.tryAgain}
+          </button>
+        </>
+      )}
     </div>
   );
 };
@@ -487,6 +621,7 @@ const History = ({
   onSeen,
   labels,
   opens,
+  level,
 }: {
   filter: Exclude<SpaceThreadFilter, "decisions">;
   groups: readonly SpaceThreadGroup[];
@@ -494,6 +629,7 @@ const History = ({
   onSeen: (() => void) | undefined;
   labels: SpaceLabels;
   opens: Opens;
+  level: number;
 }) => {
   const scroller = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLDivElement>(null);
@@ -519,8 +655,6 @@ const History = ({
   useEffect(() => {
     const node = scroller.current;
 
-    check();
-
     node?.addEventListener("scroll", check, { passive: true });
 
     document.addEventListener("visibilitychange", check);
@@ -532,10 +666,12 @@ const History = ({
     };
   }, [check]);
 
+  useEffect(check, [check, groups]);
+
   return (
     <div ref={scroller} className="pn-space-th-scroller">
-      <div className="pn-space-th-list">
-        {earlier !== undefined && <Earlier key={earlier.key} onLoad={earlier.onLoad} labels={labels} />}
+      <div role="log" aria-label={labels.thread} className="pn-space-th-list">
+        {earlier !== undefined && <Earlier key={earlier.key} onLoad={earlier.onLoad} labels={labels} scroller={scroller} />}
         {groups.length === 0 && (
           <p className="pn-space-th-empty">{filter === "questions" ? labels.noQuestions : labels.nothingYet}</p>
         )}
@@ -548,7 +684,7 @@ const History = ({
                 <span>{labels.newMarker}</span>
               </div>
             )}
-            <Item group={group} labels={labels} opens={opens} />
+            <Item group={group} labels={labels} opens={opens} level={level} />
           </div>
         ))}
       </div>
@@ -560,44 +696,49 @@ const Decisions = ({ decisions, labels }: { decisions: readonly SpaceThreadDecis
   <div className="pn-space-th-decisions">
     <div className="pn-space-th-decision-list">
       {decisions.length === 0 && <p className="pn-space-th-empty">{labels.noDecisions}</p>}
-      {decisions.map((decision) => (
-        <div key={decision.id} data-decision={decision.id} className="pn-space-th-decision">
-          <span className="pn-space-th-decision-title">{decision.title}</span>
-          <span className="pn-space-th-decision-chosen">
-            <SpaceText text={decision.chosen} />
-          </span>
-          {decision.why !== undefined && (
-            <span className="pn-space-th-decision-why pn-space-small">
-              <SpaceText text={decision.why} />
-            </span>
-          )}
-          {decision.turnedDown !== undefined && (
-            <span className="pn-space-th-decision-down">
-              {labels.turnedDown(decision.turnedDown)}
-            </span>
-          )}
-        </div>
-      ))}
+      {decisions.length > 0 && (
+        <ul className="pn-space-th-decision-items" aria-label={labels.decisions}>
+          {decisions.map((decision) => (
+            <li key={decision.id} data-decision={decision.id} className="pn-space-th-decision">
+              <span className="pn-space-th-decision-title">{decision.title}</span>
+              <span className="pn-space-th-decision-chosen">
+                <SpaceText text={decision.chosen} />
+              </span>
+              {decision.why !== undefined && (
+                <span className="pn-space-th-decision-why pn-space-small">
+                  <SpaceText text={decision.why} />
+                </span>
+              )}
+              {decision.turnedDown !== undefined && (
+                <span className="pn-space-th-decision-down">{labels.turnedDown(decision.turnedDown)}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   </div>
 );
 
+const fieldSizing =
+  typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+
 const Composer = ({ composer, labels }: { composer: SpaceComposer; labels: SpaceLabels }) => {
-  const [own, setOwn] = useState<string>();
-  const controlled = composer.onDraft !== undefined;
-  const draft = (controlled ? composer.draft : own) ?? "";
-  const latest = useRef(draft);
+  const { draft: store } = composer;
+  const draft = useSyncExternalStore(store.subscribe, store.get, store.get) ?? "";
   const sending = useRef(false);
+  const field = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState<string>();
 
-  latest.current = draft;
+  useLayoutEffect(() => {
+    const node = field.current;
 
-  const setDraft = (text: string | undefined) => {
-    latest.current = text ?? "";
+    if (fieldSizing || node === null) return;
 
-    if (controlled) composer.onDraft?.(text);
-    else setOwn(text);
-  };
+    node.style.height = "auto";
+
+    node.style.height = `${String(Math.min(node.scrollHeight, 200))}px`;
+  }, [draft]);
 
   const post = async () => {
     const text = draft.trim();
@@ -606,7 +747,9 @@ const Composer = ({ composer, labels }: { composer: SpaceComposer; labels: Space
 
     sending.current = true;
 
-    setDraft(undefined);
+    if (document.activeElement !== field.current) field.current?.focus({ preventScroll: true });
+
+    store.set(undefined);
 
     setError(undefined);
 
@@ -616,9 +759,9 @@ const Composer = ({ composer, labels }: { composer: SpaceComposer; labels: Space
 
     if (failed === undefined) return;
 
-    const typed = latest.current;
+    const typed = store.get() ?? "";
 
-    setDraft(typed.trim() === "" ? text : `${text}\n\n${typed}`);
+    store.set(typed.trim() === "" ? text : `${text}\n\n${typed}`);
 
     setError(failed);
   };
@@ -634,20 +777,29 @@ const Composer = ({ composer, labels }: { composer: SpaceComposer; labels: Space
         }}
       >
         <textarea
+          ref={field}
           value={draft}
           rows={1}
-          maxLength={20_000}
+          maxLength={composer.maxLength ?? 20_000}
           placeholder={labels.writeToEveryone}
           aria-label={labels.writeToEveryone}
+          aria-invalid={error !== undefined}
           onChange={(event) => {
-            setDraft(event.target.value === "" ? undefined : event.target.value);
+            store.set(event.target.value === "" ? undefined : event.target.value);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
+            if (
+              event.key !== "Enter" ||
+              event.shiftKey ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              touch()
+            )
+              return;
 
-              void post();
-            }
+            event.preventDefault();
+
+            void post();
           }}
           className="pn-space-th-field"
         />
@@ -731,6 +883,7 @@ const Filters = ({
       }}
     >
       {label}
+      {badge !== undefined && <span className="pn-space-sr"> </span>}
       {badge}
     </button>
   );
@@ -759,7 +912,9 @@ const Filters = ({
 /**
  * A space's thread: the All / Questions / Decisions filter, the history (or
  * the key decisions) and the composer. Draws what the host gives it; the host
- * groups the items, renders markdown and answering cards, and sends.
+ * groups the items, renders markdown and answering cards, keeps the draft and
+ * sends. Put it in a parent of bounded height that lays it out as a flex item:
+ * the history scrolls inside it.
  */
 export const SpaceThread = ({
   filter,
@@ -774,6 +929,7 @@ export const SpaceThread = ({
   onOpenAttachment,
   onOpenLink,
   labels: given,
+  headingLevel = 3,
 }: {
   filter: SpaceThreadFilter;
   onFilter: (filter: SpaceThreadFilter) => void;
@@ -781,20 +937,47 @@ export const SpaceThread = ({
   /** The items for the filter shown (all or questions), oldest first. */
   groups: readonly SpaceThreadGroup[];
   decisions: readonly SpaceThreadDecision[];
-  /** Older items to load as the reader nears the top; `key` changes when more arrive. */
+  /** Older items to load as the reader nears the top; `key` changes when more arrive. A rejected load offers a retry. */
   earlier?: { readonly key: string | number; readonly onLoad: () => Promise<void> } | undefined;
-  /** The reader is at the newest item of All, with the page in view. Keep it stable (useCallback). */
+  /**
+   * The reader is at the newest item of All with the page in view: on scroll, on the page coming back into view, and
+   * whenever `groups` changes. Called again each time, so mark seen up to the newest item the host has.
+   */
   onSeen?: (() => void) | undefined;
   /** None: the thread is closed to this viewer. */
   composer?: SpaceComposer | undefined;
   onOpenFile: (path: string) => void;
   onOpenAttachment: (key: string, from: HTMLElement) => void;
-  /** A link card was pressed; without it the link opens in a new tab. */
+  /** A link card was pressed; without it the link opens in a new tab. Only http(s) links are links. */
   onOpenLink?: ((url: string, event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
+  /** Stable (or undefined) so items do not redraw on every render. */
   labels?: SpaceLabelsInput | undefined;
+  /** The level of each author's name. Default 3. */
+  headingLevel?: 2 | 3 | 4 | 5 | 6 | undefined;
 }) => {
-  const labels = spaceLabels(given);
-  const opens: Opens = { onOpenFile, onOpenAttachment, onOpenLink };
+  const labels = useMemo(() => spaceLabels(given), [given]);
+  const latest = useRef({ onOpenFile, onOpenAttachment, onOpenLink });
+
+  latest.current = { onOpenFile, onOpenAttachment, onOpenLink };
+
+  const linkSeam = onOpenLink !== undefined;
+
+  const opens = useMemo<Opens>(
+    () => ({
+      onOpenFile: (path) => {
+        latest.current.onOpenFile(path);
+      },
+      onOpenAttachment: (key, from) => {
+        latest.current.onOpenAttachment(key, from);
+      },
+      onOpenLink: linkSeam
+        ? (url, event) => {
+            latest.current.onOpenLink?.(url, event);
+          }
+        : undefined,
+    }),
+    [linkSeam],
+  );
 
   return (
     <div className="pn-space-thread">
@@ -810,6 +993,7 @@ export const SpaceThread = ({
           onSeen={onSeen}
           labels={labels}
           opens={opens}
+          level={headingLevel}
         />
       )}
       {composer !== undefined && <Composer composer={composer} labels={labels} />}

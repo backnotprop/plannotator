@@ -264,9 +264,25 @@ const group = (key: string, parts: import('./SpaceThread').SpaceThreadPart[]) =>
   key,
   avatar: <span />,
   name: 'Claude Code',
-  meta: '10:40 AM',
+  time: '10:40 AM',
   parts,
 });
+
+const store = (initial?: string) => {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set: (text: string | undefined) => {
+      value = text;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+};
 
 const thread = (over: Partial<Parameters<typeof space.SpaceThread>[0]> = {}) => (
   <space.SpaceThread
@@ -281,7 +297,16 @@ const thread = (over: Partial<Parameters<typeof space.SpaceThread>[0]> = {}) => 
   />
 );
 
-test.skipIf(!hasDom)('the thread filter is one radio group: arrows, Home and End move the choice and the focus', () => {
+const typeInto = (field: HTMLTextAreaElement, text: string) =>
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+const key = (field: HTMLElement, init: KeyboardEventInit) =>
+  act(() => field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })));
+
+test.skipIf(!hasDom)('the thread filter is one radio group: arrows, Home and End move the choice and the focus; counts are read apart', () => {
   const picked: string[] = [];
   let filter: 'all' | 'questions' | 'decisions' = 'all';
   const host = draw(thread());
@@ -301,13 +326,14 @@ test.skipIf(!hasDom)('the thread filter is one radio group: arrows, Home and End
   const radios = () => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
   expect(host.querySelector('[role="radiogroup"]')?.getAttribute('aria-label')).toBe('Show');
   expect(radios().map((r) => r.tabIndex)).toEqual([0, -1, -1]);
+  expect(radios()[1]!.textContent).toBe('Questions 1');
   radios()[0]!.focus();
-  const press = (key: string) => {
-    act(() => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+  const press = (k: string) => {
+    key(document.activeElement as HTMLElement, { key: k });
     redraw();
   };
   press('ArrowRight');
-  expect(document.activeElement?.textContent).toBe('Questions1');
+  expect(document.activeElement?.textContent).toBe('Questions 1');
   press('End');
   press('ArrowRight');
   press('Home');
@@ -315,29 +341,132 @@ test.skipIf(!hasDom)('the thread filter is one radio group: arrows, Home and End
   expect(radios().map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
 });
 
-test.skipIf(!hasDom)('an empty thread says so, decisions list their choice, and an open question shows the host card once it loads', () => {
+test.skipIf(!hasDom)('the history is a log of articles named by their author, with the time as a time', () => {
+  const host = draw(thread({ groups: [{ ...group('g', [{ key: 't', kind: 'text', text: 'Started step 2' }]), at: '2026-12-14T10:40:00Z', extra: 'step 2' }] }));
+  expect(host.querySelector('[role="log"]')).not.toBeNull();
+  const article = host.querySelector('article')!;
+  expect(host.querySelector(`#${CSS.escape(article.getAttribute('aria-labelledby')!)}`)?.textContent).toBe('Claude Code');
+  expect(article.querySelector('h3')?.textContent).toBe('Claude Code');
+  expect(article.querySelector('time')?.getAttribute('datetime')).toBe('2026-12-14T10:40:00Z');
+  expect(article.querySelector('.pn-space-th-meta')?.textContent).toBe('10:40 AM · step 2');
+});
+
+test.skipIf(!hasDom)('an empty thread says so, decisions are a list, and questions draw asked, open and answered', () => {
   const host = draw(thread());
   expect(host.querySelector('.pn-space-th-empty')?.textContent).toBe('Nothing here yet.');
   act(() => root!.render(thread({ filter: 'questions' })));
   expect(host.querySelector('.pn-space-th-empty')?.textContent).toBe('No questions yet.');
   act(() =>
-    root!.render(
-      thread({ filter: 'decisions', decisions: [{ id: 'd', title: 'Fallback', chosen: 'Keep codes', turnedDown: 'Passkeys only' }] }),
-    ),
+    root!.render(thread({ filter: 'decisions', decisions: [{ id: 'd', title: 'Fallback', chosen: 'Keep codes', turnedDown: 'Passkeys only' }] })),
   );
-  expect(host.querySelector('[data-decision="d"]')?.textContent).toBe('FallbackKeep codesTurned down: Passkeys only');
+  expect(host.querySelector('li[data-decision="d"]')?.textContent).toBe('FallbackKeep codesTurned down: Passkeys only');
 
-  const question = (card?: React.ReactNode) =>
+  const asked = (state: 'asked' | 'open' | 'answered', card?: React.ReactNode) =>
     group('q', [
-      { key: 'q', kind: 'question', question: { state: 'open', prompt: 'Cookie or token?', choices: ['Cookie', 'Token'], card } },
+      {
+        key: 'q',
+        kind: 'question',
+        question: {
+          state,
+          prompt: 'Cookie or token?',
+          choices: [{ label: 'Cookie', recommended: true }, 'Token'],
+          note: 'Cookies are simpler.',
+          answer: 'You answered: Cookie',
+          card,
+        },
+      },
     ]);
-  act(() => root!.render(thread({ groups: [question()] })));
+  act(() => root!.render(thread({ groups: [asked('asked')] })));
+  expect([...host.querySelectorAll('.pn-space-th-choices li')].map((li) => li.textContent)).toEqual(['Cookie (recommended)', 'Token']);
+  expect(host.querySelector('.pn-space-th-note')?.textContent).toBe('Cookies are simpler.');
+  act(() => root!.render(thread({ groups: [asked('open')] })));
   expect(host.querySelector('.pn-space-th-question[data-loading]')?.textContent).toBe('Question for youCookie or token?');
-  act(() => root!.render(thread({ groups: [question(<button type="button">Cookie</button>)] })));
-  expect(host.querySelector('.pn-space-th-open button')?.textContent).toBe('Cookie');
+  act(() => root!.render(thread({ groups: [asked('open', <button type="button">Cookie</button>)] })));
+  const card = host.querySelector<HTMLButtonElement>('.pn-space-th-open button')!;
+  card.focus();
+  act(() => root!.render(thread({ groups: [asked('answered')] })));
+  expect(host.querySelector('.pn-space-th-answered')?.textContent).toBe('You answered: Cookie');
+  expect(document.activeElement).toBe(host.querySelector('.pn-space-th-question'));
 });
 
-test.skipIf(!hasDom)('a failed send puts the words back without losing newer typing, a rejected send says so, and Enter sends once', async () => {
+test.skipIf(!hasDom)('attachments, files and links call the host; a link that is not http(s) is no link', () => {
+  const calls: string[] = [];
+  const host = draw(
+    thread({
+      onOpenFile: (path) => calls.push(`file ${path}`),
+      onOpenAttachment: (k) => calls.push(`attachment ${k}`),
+      onOpenLink: (url) => calls.push(`link ${url}`),
+      groups: [
+        group('g', [
+          {
+            key: 'm',
+            kind: 'message',
+            text: 'See these',
+            attachments: [
+              { key: '1:0', name: 'shot.png', path: 'shot.png', kind: 'image', picture: { src: 'blob:x', video: false } },
+              { key: '1:1', name: 'demo.mp4', path: 'demo.mp4', kind: 'video', picture: { video: true } },
+              { key: '1:2', name: 'notes.md', path: 'notes.md', kind: 'markdown' },
+            ],
+          },
+          { key: 'f', kind: 'files', heading: 'Added a file', files: [{ path: 'plan.md', subtitle: 'Notes', kind: 'markdown' }] },
+          { key: 'r', kind: 'ref', link: { url: 'https://github.com/a/b/pull/1', provider: 'github', key: 'a/b#1' }, subtitle: 'Pull request' },
+          { key: 'x', kind: 'ref', link: { url: 'javascript:alert(1)', provider: 'other', key: 'bad' }, subtitle: 'Link' },
+        ]),
+      ],
+    }),
+  );
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="shot.png"]')!.click());
+  expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('demo.mp4, video');
+  act(() => host.querySelector<HTMLButtonElement>('.pn-space-th-chip')!.click());
+  act(() => host.querySelector<HTMLButtonElement>('.pn-space-file-card')!.click());
+  act(() => host.querySelector<HTMLAnchorElement>('a.pn-space-th-ref')!.click());
+  expect(calls).toEqual(['attachment 1:0', 'attachment 1:2', 'file plan.md', 'link https://github.com/a/b/pull/1']);
+  expect(host.querySelectorAll('a.pn-space-th-ref').length).toBe(1);
+  expect(host.querySelector('span.pn-space-th-ref')?.textContent).toContain('bad');
+});
+
+test.skipIf(!hasDom)('onSeen fires on mount and again when items arrive while the reader is at the bottom', () => {
+  let seen = 0;
+  const onSeen = () => {
+    seen += 1;
+  };
+  draw(thread({ onSeen, groups: [group('a', [{ key: 'a', kind: 'text', text: 'one' }])] }));
+  expect(seen).toBe(1);
+  act(() => root!.render(thread({ onSeen, groups: [group('a', [{ key: 'a', kind: 'text', text: 'one' }]), group('b', [{ key: 'b', kind: 'text', text: 'two' }])] })));
+  expect(seen).toBe(2);
+  act(() => root!.render(thread({ onSeen, filter: 'questions', groups: [] })));
+  expect(seen).toBe(2);
+});
+
+test.skipIf(!hasDom)('earlier items load near the top; a failed load offers a retry that loads again', async () => {
+  const observers: { fire: () => void; root: unknown }[] = [];
+  const saved = globalThis.IntersectionObserver;
+  globalThis.IntersectionObserver = class {
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      observers.push({ fire: () => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as never), root: options?.root });
+    }
+    observe() {}
+    disconnect() {}
+  } as never;
+  try {
+    let attempts = 0;
+    const onLoad = () => {
+      attempts += 1;
+      return attempts === 1 ? Promise.reject(new Error('offline')) : Promise.resolve();
+    };
+    const host = draw(thread({ earlier: { key: 1, onLoad }, groups: [group('a', [{ key: 'a', kind: 'text', text: 'one' }])] }));
+    expect(observers.at(-1)!.root).toBe(host.querySelector('.pn-space-th-scroller'));
+    await act(async () => observers.at(-1)!.fire());
+    expect(host.querySelector('.pn-space-th-earlier')?.textContent).toBe("Couldn't load earlier messages. Try again");
+    await act(async () => host.querySelector<HTMLButtonElement>('.pn-space-th-retry')!.click());
+    expect(attempts).toBe(2);
+    expect(host.querySelector('.pn-space-th-earlier')?.textContent).toBe('');
+  } finally {
+    globalThis.IntersectionObserver = saved;
+  }
+});
+
+test.skipIf(!hasDom)('the composer: a failed send puts the words back ahead of newer typing, a rejected send says so, Enter sends once', async () => {
   const sent: string[] = [];
   let settle: (error: string | undefined) => void = () => {};
   const onSend = (text: string) => {
@@ -346,34 +475,51 @@ test.skipIf(!hasDom)('a failed send puts the words back without losing newer typ
       settle = resolve;
     });
   };
-  const host = draw(thread({ composer: { onSend } }));
+  const draft = store();
+  const host = draw(thread({ composer: { draft, onSend } }));
   const field = () => host.querySelector('textarea')!;
-  const type = (text: string) =>
-    act(() => {
-      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-      set.call(field(), text);
-      field().dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  const enter = () => act(() => field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
 
-  type('Ship it');
-  enter();
-  enter();
+  typeInto(field(), 'Ship it');
+  key(field(), { key: 'Enter' });
+  key(field(), { key: 'Enter' });
   expect(sent).toEqual(['Ship it']);
   expect(field().value).toBe('');
-  type('and the docs');
+  typeInto(field(), 'and the docs');
   await act(async () => settle('Offline'));
   expect(field().value).toBe('Ship it\n\nand the docs');
+  expect(draft.get()).toBe('Ship it\n\nand the docs');
   expect(host.querySelector('[role="alert"]')?.textContent).toBe('Offline');
 
-  act(() => root!.render(thread({ composer: { onSend: () => Promise.reject(new Error('down')) } })));
-  type('Again');
+  act(() => root!.render(thread({ composer: { draft, onSend: () => Promise.reject(new Error('down')) } })));
+  typeInto(field(), 'Again');
   await act(async () => {
-    enter();
+    key(field(), { key: 'Enter' });
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(field().value).toBe('Again');
   expect(host.querySelector('[role="alert"]')?.textContent).toBe('Not sent. Try again.');
+});
+
+test.skipIf(!hasDom)('Shift+Enter, an IME commit and a touch screen keep Enter for a new line; the draft lives in the host store', () => {
+  const sent: string[] = [];
+  const draft = store('Hello');
+  const host = draw(thread({ composer: { draft, onSend: async (text) => (sent.push(text), undefined), maxLength: 50 } }));
+  const field = host.querySelector('textarea')!;
+  expect(field.value).toBe('Hello');
+  expect(field.maxLength).toBe(50);
+  key(field, { key: 'Enter', shiftKey: true });
+  key(field, { key: 'Enter', isComposing: true });
+  key(field, { key: 'Enter', keyCode: 229 });
+  const saved = globalThis.matchMedia;
+  globalThis.matchMedia = ((query: string) => ({ matches: query === '(pointer: coarse)' })) as never;
+  try {
+    key(field, { key: 'Enter' });
+  } finally {
+    globalThis.matchMedia = saved;
+  }
+  expect(sent).toEqual([]);
+  act(() => draft.set('From another tab'));
+  expect(field.value).toBe('From another tab');
 });
 
 test.skipIf(!hasDom)('the Overview hands every open back to the host, and a new space shows only Thread, Decisions and Links', () => {

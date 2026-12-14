@@ -33,7 +33,8 @@
   --pn-space-blocked-text: color-mix(in oklab, var(--destructive, #dc2626) 45%, var(--foreground, CanvasText));
   /* The amber count on the thread's grey filter, and accent words (the thread's "New"): checked the same way, on the fills they sit on. */
   --pn-space-risk-text-on-control: color-mix(in oklab, var(--warning, #d97706) 85%, var(--foreground, CanvasText));
-  --pn-space-accent-text: color-mix(in oklab, var(--primary, AccentColor) 55%, var(--foreground, CanvasText));
+  --pn-space-accent-text: color-mix(in oklab, var(--primary, AccentColor) 35%, var(--foreground, CanvasText));
+  --pn-space-text-3-on-control: color-mix(in oklab, var(--muted-foreground, GrayText) 15%, var(--foreground, CanvasText));
   --pn-space-accent: var(--primary, AccentColor);
   --pn-space-accent-ink: color-mix(in oklab, var(--primary, AccentColor) 82%, var(--foreground, CanvasText));
   --pn-space-on-accent: var(--primary-foreground, AccentColorText);
@@ -48,6 +49,7 @@
   --pn-space-blocked-text: color-mix(in oklab, var(--destructive, #dc2626) 30%, var(--foreground, CanvasText));
   --pn-space-risk-text-on-control: color-mix(in oklab, var(--warning, #d97706) 15%, var(--foreground, CanvasText));
   --pn-space-accent-text: color-mix(in oklab, var(--primary, AccentColor) 25%, var(--foreground, CanvasText));
+  --pn-space-text-3-on-control: color-mix(in oklab, var(--muted-foreground, GrayText) 25%, var(--foreground, CanvasText));
   --pn-space-shadow-near: color-mix(in oklab, var(--foreground, CanvasText) 8%, transparent);
   --pn-space-shadow-far: color-mix(in oklab, var(--foreground, CanvasText) 12%, transparent);
 }
@@ -69,7 +71,10 @@
 .pn-space-th-done,
 .pn-space-th-answered,
 .pn-space-th-empty,
-.pn-space-th-choices {
+.pn-space-th-choices,
+.pn-space-th-name,
+.pn-space-th-note,
+.pn-space-th-decision-items {
   margin: 0;
   padding: 0;
 }
@@ -90,7 +95,8 @@
 .pn-space-th-segment,
 .pn-space-th-thumb,
 .pn-space-th-chip,
-.pn-space-th-send {
+.pn-space-th-send,
+.pn-space-th-retry {
   margin: 0;
   padding: 0;
   border: 0;
@@ -407,11 +413,13 @@ button.pn-space-file:hover { color: var(--pn-space-text-2); }
 .pn-space-th-segment:hover { color: var(--pn-space-text); }
 .pn-space-th-segment[aria-checked="true"] { background: var(--pn-space-bg); font-weight: 500; color: var(--pn-space-text); box-shadow: 0 0 0 1px var(--pn-space-shadow-ring), 0 1px 2px var(--pn-space-shadow-near); }
 .pn-space-th-segment:focus-visible { outline: 2px solid var(--pn-space-accent); outline-offset: -2px; }
-.pn-space-th-badge { font-weight: 400; color: var(--pn-space-text-3); }
+.pn-space-th-badge { font-weight: 400; color: var(--pn-space-text-3-on-control); }
 .pn-space-th-badge[data-tone="risk"] { color: var(--pn-space-risk-text-on-control); }
 .pn-space-th-scroller { display: flex; flex: 1; flex-direction: column-reverse; min-height: 0; overflow-y: auto; }
 .pn-space-th-list { container-type: inline-size; display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: 600px; margin: 0 auto; padding: 20px; box-sizing: border-box; }
 .pn-space-th-earlier { height: 16px; text-align: center; font-size: 12px; line-height: 16px; color: var(--pn-space-text-3); }
+.pn-space-th-retry { font-weight: 500; color: var(--pn-space-text); text-decoration: underline; text-underline-offset: 2px; }
+.pn-space-th-retry:focus-visible { outline: 2px solid var(--pn-space-accent); outline-offset: 2px; }
 .pn-space-th-empty { font-size: 13px; line-height: 20px; color: var(--pn-space-text-3); }
 .pn-space-th-row { display: contents; }
 .pn-space-th-day { font-size: 12px; line-height: 16px; color: var(--pn-space-text-3); }
@@ -466,9 +474,13 @@ button.pn-space-file:hover { color: var(--pn-space-text-2); }
 .pn-space-th-answered > span:last-child { min-width: 0; }
 .pn-space-th-choices { display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 16px; color: var(--pn-space-text-2); list-style: none; }
 .pn-space-th-choices .pn-space-code { font-size: 11px; }
+.pn-space-th-pick { color: var(--pn-space-text-3); }
+.pn-space-th-question:focus { outline: none; }
+.pn-space-th-question:focus-visible { outline: 2px solid var(--pn-space-accent); outline-offset: 2px; }
 .pn-space-th-open { display: flex; flex-direction: column; gap: 6px; }
 .pn-space-th-error { font-size: 12px; line-height: 16px; color: var(--pn-space-blocked-text); }
 .pn-space-th-decisions { flex: 1; min-height: 0; overflow-y: auto; }
+.pn-space-th-decision-items { display: flex; flex-direction: column; gap: 8px; list-style: none; }
 .pn-space-th-decision-list { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 600px; margin: 0 auto; padding: 20px; box-sizing: border-box; }
 .pn-space-th-decision { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px; box-shadow: 0 0 0 1px var(--pn-space-shadow-ring), 0 1px 2px var(--pn-space-shadow-near); }
 .pn-space-th-decision-title { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--pn-space-text-3); }
@@ -510,4 +522,5 @@ button.pn-space-file:hover { color: var(--pn-space-text-2); }
   .pn-space-th-send { outline: 1px solid CanvasText; outline-offset: -1px; }
   .pn-space-th-form:focus-within { outline-color: Highlight; }
   .pn-space-th-new > div { forced-color-adjust: none; background: Highlight; }
+  .pn-space-th-segment[aria-checked="true"] .pn-space-th-badge { color: inherit; }
 }
