@@ -223,7 +223,9 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
     hadFocus.current = false;
   }, [folded]);
   const onSent = (read: ThreadModel | null) => {
-    hadFocus.current = !!boxRef.current?.contains(document.activeElement);
+    // In the card, or dropped to the page while its pressed button was disabled for the send.
+    const at = document.activeElement;
+    hadFocus.current = !at || at === document.body || !!boxRef.current?.contains(at);
     if (read) putThread(client, item.thread_id, read);
     else void readThread(item.thread_id, READ_MS).then((model) => putThread(client, item.thread_id, model), () => {});
   };
