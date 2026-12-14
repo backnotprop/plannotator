@@ -82,6 +82,7 @@ describe("a launch's steps", () => {
 
   test("the whole text so far replaces the words instead of adding to them", () => {
     const steps = createRunSteps({ frameMs: 0 });
+    steps.turnStart("L");
     steps.words("L", "Thinking", "One.", true);
     steps.words("L", "Thinking", "One. Two.", true);
     expect(steps.read("L")!.steps[0]!.detail).toBe("Two.");
@@ -115,6 +116,7 @@ describe("a launch's steps", () => {
 
   test("labels and details are one line and bounded; an empty label adds no step", () => {
     const steps = createRunSteps({ frameMs: 0 });
+    steps.turnStart("L");
     steps.begin("L", { label: "Ran\n  echo hi\u0007", detail: "x".repeat(500) });
     steps.begin("L", { label: "   " });
     const read = steps.read("L")!;
@@ -146,10 +148,43 @@ describe("a launch's steps", () => {
 
   test("a launch's steps are kept until it is forgotten (its launch deleted), and only its own go", () => {
     const steps = createRunSteps({ frameMs: 0 });
-    for (const id of ["A", "B"]) steps.begin(id, { label: "Read a.ts" });
+    for (const id of ["A", "B"]) {
+      steps.turnStart(id);
+      steps.begin(id, { label: "Read a.ts" });
+    }
     steps.forget("A");
     expect(steps.read("A")).toBeNull();
     expect(steps.read("B")).not.toBeNull();
+  });
+
+  test("a step after the turn ended (output buffered past the process's exit) starts no turn", () => {
+    const steps = createRunSteps({ frameMs: 0 });
+    steps.turnStart("L");
+    steps.begin("L", { label: "Read a.ts" });
+    steps.turnEnd("L");
+    steps.words("L", "Writing", "Done.");
+    steps.begin("L", { label: "Read b.ts" });
+    expect(steps.read("L")!.ended_at).toBeDefined();
+    expect(labels(steps.read("L"))).toEqual(["Read a.ts"]);
+    steps.begin("gone", { label: "Read c.ts" });
+    expect(steps.read("gone")).toBeNull();
+  });
+
+  test("a frame carries every step changed since the last, however many: a burst of parallel calls and a long call's failure all arrive", async () => {
+    const steps = createRunSteps({ frameMs: 100 });
+    const seen = new Map<number, InboxRunSteps["steps"][number]>();
+    steps.subscribe((frame) => {
+      for (const step of frame.steps) seen.set(step.n, step);
+    });
+    steps.turnStart("L");
+    steps.begin("L", { key: "test", label: "Ran bun test" });
+    await Bun.sleep(150);
+    for (let i = 0; i < 10; i++) steps.begin("L", { key: `r${i}`, label: `Read f${i}.ts` });
+    steps.finish("L", "test", { failed: true, detail: "1 fail" });
+    await Bun.sleep(150);
+    expect([...seen.keys()].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(seen.get(1)).toMatchObject({ label: "Ran bun test", failed: true, detail: "1 fail" });
+    expect(seen.get(1)!.end).toBeDefined();
   });
 });
 

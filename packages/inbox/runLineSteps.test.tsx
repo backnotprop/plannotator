@@ -111,6 +111,9 @@ test.skipIf(!hasDom)('frames merge: a burst adds up, a late frame of an older tu
   expect(merged.steps.map((s) => s.label)).toEqual(['A', 'B', 'C']);
   expect(merged.steps[1]!.end).toBe(T0 + 2500);
   expect(mergeRunSteps(merged, { ...a, turn_at: T0 - 1 })).toBe(merged);
+  // An answer older than a frame already taken does not reopen a step or clear its failure.
+  const ended = mergeRunSteps(merged, turn([step(2, 'B', { end: T0 + 2500, failed: true })]));
+  expect(mergeRunSteps(ended, turn([step(2, 'B')])).steps[1]).toMatchObject({ end: T0 + 2500, failed: true });
   const next = turn([step(1, 'D')], { turn_at: T0 + 60_000 });
   expect(mergeRunSteps(merged, next).steps.map((s) => s.label)).toEqual(['D']);
 });

@@ -1,11 +1,3 @@
-/**
- * The steps of each launched agent's turn, for the rolling lines under "<agent> is working" (RunSteps.tsx).
- *
- * What it costs: a line on screen reads its launch's steps once (GET /api/inbox/launch/<id>/steps). After that the
- * Inbox's event stream sends `event: run-steps` while the agent works, at most four a second per launch, each with
- * the newest few steps; they are merged here, so nothing polls. Steps are never stored: an Inbox restart forgets them,
- * and a launch on a linked computer shows its line without steps.
- */
 import { useEffect, useSyncExternalStore } from 'react';
 import { INBOX_RUN_STEPS_KEPT, readInboxRunSteps, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { apiGet } from '../api';
@@ -18,12 +10,15 @@ const tell = () => {
   for (const listener of listeners) listener();
 };
 
-/** The newer of what the window holds and what just came: a later turn replaces it, the same turn adds to it. */
 export function mergeRunSteps(held: InboxRunSteps | undefined, next: InboxRunSteps): InboxRunSteps {
   if (!held || next.turn_at > held.turn_at) return next;
   if (next.turn_at < held.turn_at) return held;
   const byN = new Map(held.steps.map((step) => [step.n, step]));
-  for (const step of next.steps) byN.set(step.n, step);
+  // An answer older than a frame already taken must not reopen a step or clear its failure.
+  for (const step of next.steps) {
+    const was = byN.get(step.n);
+    byN.set(step.n, was ? { ...was, ...step, end: step.end ?? was.end, failed: step.failed || was.failed || undefined } : step);
+  }
   const steps = [...byN.values()].sort((a, b) => a.n - b.n).slice(-INBOX_RUN_STEPS_KEPT);
   const ended = next.ended_at ?? held.ended_at;
   return {
@@ -49,7 +44,6 @@ export const runSteps = {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
-  /** Tests: forget everything. */
   clear(): void {
     turns.clear();
     read.clear();
@@ -58,17 +52,12 @@ export const runSteps = {
   },
 };
 
-/**
- * How far this window's clock runs ahead of the Inbox's (ms): the steps' times are the Inbox's, and a phone's clock may
- * be off. A frame leaves the Inbox within a quarter second of its `heard_at`, so the least gap seen between a frame's
- * arrival and its `heard_at` is the clocks' difference (and a little travel). Zero before the first frame.
- */
+// The steps' times are the Inbox's and a phone's clock may be off: the least gap seen between a frame's
+// arrival and its `heard_at` is the clocks' difference.
 let ahead: number | null = null;
 
-/** Now on the Inbox's clock: what the steps' times are measured against. */
 export const inboxNow = (): number => Date.now() - (ahead ?? 0);
 
-/** `event: run-steps`: the frame's data into the store; a frame that is not usable is skipped. */
 export function takeRunStepsFrame(data: string, arrived = Date.now()): void {
   try {
     const steps = readInboxRunSteps(JSON.parse(data));
@@ -79,7 +68,6 @@ export function takeRunStepsFrame(data: string, arrived = Date.now()): void {
   }
 }
 
-/** Reads a launch's steps from the Inbox (`GET /api/inbox/launch/:id/steps`) into the store. */
 function readSteps(launchId: string): void {
   read.add(launchId);
   void apiGet<{ steps: InboxRunSteps | null }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/steps`))
@@ -90,16 +78,14 @@ function readSteps(launchId: string): void {
     .catch(() => read.delete(launchId));
 }
 
-/** The event stream connected again: frames sent while it was away are lost, so each launch read before is read again. */
+// Frames sent while the stream was away are lost: read again.
 export function runStepsReconnected(): void {
   for (const launchId of [...read]) readSteps(launchId);
 }
 
-/** A launch's steps as the window holds them; reads them once when a line first shows them. Null: none yet. */
 export function useRunSteps(launchId: string | null, machine: string | null): InboxRunSteps | null {
   const value = useSyncExternalStore(runSteps.subscribe, () => (launchId ? runSteps.get(launchId) : null), () => null);
   useEffect(() => {
-    // A linked computer's launch: its frames don't reach this window, so it shows the line without steps.
     if (!launchId || machine || read.has(launchId)) return;
     readSteps(launchId);
   }, [launchId, machine]);

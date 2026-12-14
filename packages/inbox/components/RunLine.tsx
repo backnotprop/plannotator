@@ -53,7 +53,6 @@ const STOP_TIP = 'Stops the session. Commands it started in the background keep 
  * network) and keeps the message, with Try again (and Copy clone command, or Change the URL); a cancelled one says
  * nothing was kept; a repo that brings hooks, MCP servers or settings waits for Trust and start.
  */
-/** Once the turn is over, under the agent's reply: "Claude Code worked for 24 min · 47 steps" (parts/RunSteps.tsx). */
 export function RunLineAfter({ launchId, agent }: { launchId: string; agent: InboxLaunchAgent }) {
   const steps = useRunSteps(launchId, null);
   return steps && steps.ended_at !== undefined ? <RunStepsDone steps={steps} name={hostLabel(agent)} /> : null;
@@ -102,7 +101,6 @@ function AgentRunLine({
   const now = useMinuteClock(ticking);
   const name = hostLabel(run.agent);
   const minutes = ticking ? minutesSince(run.since, now) : null;
-  // The rolling lines (parts/RunSteps.tsx): only while it works, and only for a launch on this computer.
   const steps = useRunSteps(run.state === 'working' ? run.launch_id : null, machine);
   const turnSteps = steps && steps.ended_at === undefined && steps.count > 0 ? steps : null;
 

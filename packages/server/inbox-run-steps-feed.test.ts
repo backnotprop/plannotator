@@ -36,7 +36,7 @@ test("Codex: a command and a file change are steps with their outcome; its think
   expect(steps.read(L)!.ended_at).toBeDefined();
 });
 
-test("Pi: a tool runs from its start to its end, an error ends it failed; a retried end is not the turn's end", () => {
+test("Pi: a tool runs from its start to its end, an error ends it failed; a retry continues the same turn", () => {
   const { steps, feeds, shown } = setup();
   feeds.pi(L, { type: "agent_start" });
   feeds.pi(L, { type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "Read it first." } });
@@ -52,6 +52,11 @@ test("Pi: a tool runs from its start to its end, an error ends it failed; a retr
     ["Read projectTicks.ts", null, "done"],
     ["Edited menu.tsx", "+1 −1", "failed"],
   ]);
+  // The retry's own start continues the same turn: its steps add to these.
+  feeds.pi(L, { type: "auto_retry_start" });
+  feeds.pi(L, { type: "agent_start" });
+  feeds.pi(L, { type: "tool_execution_start", toolCallId: "c", toolName: "read", args: { path: "src/menu.tsx" } });
+  expect(steps.read(L)!.count).toBe(4);
   feeds.pi(L, { type: "agent_settled" });
   expect(steps.read(L)!.ended_at).toBeDefined();
 });
@@ -64,11 +69,12 @@ test("OpenCode: the tool is named when its input starts and described once its i
   expect(shown()).toEqual([["Ran git status", null, "open"]]);
   feeds.opencode(L, { type: "session.tool.failed", data: { sessionID: "s", id: "p1", error: "x" } });
   feeds.opencode(L, { type: "session.text.delta", data: { sessionID: "s", delta: "Nothing to commit." } });
-  // A call heard only by its input, with no start: never a step of its own.
-  feeds.opencode(L, { type: "session.tool.called", data: { sessionID: "s", id: "p9", input: { command: "ls" } } });
+  // A call with no input.started before it is a step all the same.
+  feeds.opencode(L, { type: "session.tool.called", data: { sessionID: "s", id: "p9", name: "bash", input: { command: "ls" } } });
   expect(shown()).toEqual([
     ["Ran git status", null, "failed"],
-    ["Writing", "Nothing to commit.", "open"],
+    ["Writing", "Nothing to commit.", "done"],
+    ["Ran ls", null, "open"],
   ]);
   feeds.opencode(L, { type: "session.execution.succeeded", data: { sessionID: "s" } });
   expect(steps.read(L)!.ended_at).toBeDefined();
