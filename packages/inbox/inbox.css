@@ -1660,6 +1660,9 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
    the box: at least 200 px wide in a row, the whole box when that is narrower (a 320 px phone). */
 .ib-rfiles { padding: 0 8px 4px; }
 .ib-rfiles .ib-cp-files { margin-top: 2px; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
+/* A question card's answer files (questionFiles.tsx): the reply box's tiles, last in the card; a sent answer's have no ×. */
+.ib-qfiles { padding: 6px 0 0; }
+.ib-qfiles[data-question-files-locked] .ib-cp-fx { display: none; }
 /* The answers this reply carries (picks on the cards), listed live inside the box under the words: one
    row per answer, the prompt cut with an ellipsis so the answer stays on the line; a row takes the person
    to its card. Never written into the words (ReplyAnswers). */
