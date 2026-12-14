@@ -3748,6 +3748,8 @@ export interface InboxAccount {
   usage: InboxAccountUsage | null;
   /** How old `cswap` says the reading is. It serves the last good one when a fetch fails. */
   usageAgeSeconds: number | null;
+  /** The plan Claude Code reports (`max`, `pro`, …), from the folder-per-account read; absent from `cswap`'s. */
+  plan?: string | null;
 }
 
 /** Why a read of the accounts failed: a fixed code, never `cswap`'s own words. */
