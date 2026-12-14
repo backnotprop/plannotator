@@ -198,6 +198,8 @@ import { messageReaskInput, reaskAllReachable, reaskThreadAll } from "@plannotat
 import {
   INBOX_ASK_BRIDGE_PREFIX,
   INBOX_ASK_WAITS_FIELD,
+  INBOX_BRIDGE_STEPS_EVENT,
+  INBOX_STEPS_WANTED_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_POLL_MAX_MS,
   INBOX_BRIDGE_POLL_PATH,
@@ -344,6 +346,7 @@ import { createInboxLiveReview } from "./inbox-live-review";
 import { powerUpRoute } from "./inbox-power-up";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
+import { createRunSteps } from "./inbox-run-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
 import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
 import { inboxRexHeadless, inboxRexSockets } from "./inbox-rex-where";
@@ -1582,6 +1585,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const shipListeners = new Set<() => void>();
   // A `:::run` card's state changed (a run started, ended or was stopped; a secret saved or removed: null, every card).
   const runStateListeners = new Set<(messageIds: readonly string[] | null) => void>();
+  const runSteps = createRunSteps();
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
   const rowsListeners = new Set<(rows: readonly InboxRowsOption[], rev: number, last: { prev: readonly InboxRowsOption[] | null; by: InboxRowsBy | null }) => void>();
   /** The sound's settings were saved (config.json `inboxSound`): the windows' streams say `event: sound`, so a window in the background rings by the new choice at once. */
@@ -5170,6 +5174,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // again, so a window polls only while a command it shows is running. Windows only (additive).
         const onRunState = (messageIds: readonly string[] | null) => send(`event: runs\ndata: ${JSON.stringify(messageIds ? { message_ids: messageIds } : { all: true })}\n\n`);
         if (windowId) runStateListeners.add(onRunState);
+        // Rolling lines: this computer's windows only, never through a device door.
+        const stopRunSteps = windowId && !fromDeviceDoor.has(req) ? runSteps.subscribe((frame) => send(`event: run-steps\ndata: ${JSON.stringify(frame)}\n\n`)) : () => {};
         // A thread's canvas changed, or the server asks a window to draw (inbox-canvas.ts). Windows, and a linked machine
         // that asks (`canvas=1`, mark `canvas`): its windows show this computer's threads' canvases and draw for its agents.
         const stopCanvas = windowId || url.searchParams.get("canvas") === "1" ? canvas.listen((event, data) => canvasCap.on() && send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) : null;
@@ -5258,6 +5264,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           stopCoordinators();
           stopSuperCounts();
           runStateListeners.delete(onRunState);
+          stopRunSteps();
           stopCanvas?.();
           rowsListeners.delete(onRows);
           soundListeners.delete(onSound);
@@ -5584,12 +5591,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told,
       // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
       const reloadOffer = () => live.reloadAnswerFor(session, body);
+      const stepsWanted = bridgeHost(body) === "claude-code" && launch.claudeLaunchOf(session) !== null ? { [INBOX_STEPS_WANTED_FIELD]: true } : {};
       const items = handedOut();
       const now = commands(items);
       if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
       if (now.length > 0 || waitMs === 0 || ask.waits(session)) {
         answered();
-        return json({ commands: now, ...askWaits(), ...reloadOffer() });
+        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted });
       }
       return new Promise<Response>((resolve) => {
         let done = false;
@@ -5606,7 +5614,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           } finally {
             answered();
           }
-          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer() }));
+          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted }));
         };
         const timer = setTimeout(finish, waitMs);
         const unsubscribe = store.subscribe((line) => {
@@ -5644,6 +5652,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const host = bridgeHost(body);
     if (body.type === "state") {
       live.stateChanged(session, host, body);
+      return json({ ok: true });
+    }
+    if (body.type === INBOX_BRIDGE_STEPS_EVENT) {
+      const launchId = host === "claude-code" ? launch.claudeLaunchOf(session) : null;
+      if (launchId) launch.claudeSteps(launchId, body.events);
       return json({ ok: true });
     }
     // An item this session took for a session its conversation continues is recorded for that one, the session
@@ -6368,6 +6381,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Ship's watch, made below: a launch that moved binds a new session's ship, or says Stuck when it failed.
   let shipLaunchMoved: (() => void) | null = null;
   const launch = createInboxLaunch({
+    runSteps,
     rex,
     rexStatus: (session) => rexStatusOf(session),
     placeOf: (session) => live.placeOf(session),

@@ -1958,7 +1958,7 @@ export function inboxHandedAwayLine(to: string): string {
  * Every name in core's INBOX_HOST_NAMES must be here (this contract may not
  * import it); `connection-tags.test.ts` fails when one is missing.
  */
-export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'Vibe', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server', 'ChatGPT dot']
+export const INBOX_WAKE_AGENT_NAMES: readonly string[] = ['Claude Code', 'Pi', 'Oh My Pi', 'OpenCode', 'Codex', 'Cursor', 'Grok Build', 'Qwen Code', 'DeepSeek Harness', 'T3 Code', 'Antigravity', 'Cline', 'Muse Code', 'Vibe', 'OpenClaw', 'Hermes Agent', 'Orca', 'Cloud agent', 'Claude Code routine', 'Grok Bot', 'Muse by Meta', 'Hermes Agent server', 'OpenClaw server', 'ChatGPT dot', 'Devin']
 
 /** An agent name a wake line carries: one of INBOX_WAKE_AGENT_NAMES (spacing folded), else '' (the caller says "another agent"). */
 function wakeName(value: unknown): string {
@@ -2254,6 +2254,26 @@ export function inboxAskBridgeBase(session: string): string {
 export function parseInboxAskWaits(text: string): boolean {
   try {
     return (JSON.parse(text) as Record<string, unknown>)[INBOX_ASK_WAITS_FIELD] === true
+  } catch {
+    return false
+  }
+}
+
+/** On every poll answer to a Claude Code session the Inbox started: send `steps` events. Older peers never meet it. */
+export const INBOX_STEPS_WANTED_FIELD = 'steps_wanted'
+
+export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
+
+export type InboxBridgeStep =
+  | { kind: 'turn_start' }
+  | { kind: 'turn_end' }
+  | { kind: 'words'; as: 'thinking' | 'writing'; text: string }
+  | { kind: 'tool'; id: string; name: string; input?: unknown }
+  | { kind: 'tool_end'; id: string; failed?: boolean; detail?: string }
+
+export function parseInboxStepsWanted(text: string): boolean {
+  try {
+    return (JSON.parse(text) as Record<string, unknown>)[INBOX_STEPS_WANTED_FIELD] === true
   } catch {
     return false
   }
