@@ -116,6 +116,14 @@ export class SpaceStore {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  private readonly written = new Set<(id: string, seq: number) => void>();
+
+  /** Each event this store appends, as it lands (the windows' `event: spaces`). Returns the unsubscribe. */
+  listen(listener: (id: string, seq: number) => void): () => void {
+    this.written.add(listener);
+    return () => void this.written.delete(listener);
+  }
+
   static open(dataDir: string, options: { now?: () => Date } = {}): SpaceStore {
     return new SpaceStore(spacesDir(dataDir), options.now);
   }
@@ -299,6 +307,12 @@ export class SpaceStore {
       if (write.link) this.linkHeld(id, write.link, held);
       const mark = this.mark(join(dir, "events.jsonl"));
       if (mark) this.cache(dir, { ...mark, stateVersion, state: applied.state, damaged: null });
+      // The line is on disk: a listener's failure must not turn the write into a refusal.
+      for (const listener of this.written) {
+        try {
+          listener(id, parsed.data.seq);
+        } catch {}
+      }
       return { result, state: applied.state, replayed: false, recorded: parsed.data };
     });
   }

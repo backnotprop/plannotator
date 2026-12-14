@@ -365,9 +365,9 @@ export function isInboxCoordinatorReply(message: { author: { kind: string }; coo
   return message.author.kind === "person" && (message.coordinator_note?.kind === "answer" || message.coordinator_note?.kind === "plan");
 }
 
-/** A coordinator's id starts `coo_`. */
-export function isInboxCoordinatorPick(picker: { id: string } | null | undefined): boolean {
-  return !!picker && picker.id.startsWith("coo_");
+/** A coordinator's id starts `coo_`. Picks stored before pickers had an id have none. */
+export function isInboxCoordinatorPick(picker: { id?: unknown } | null | undefined): boolean {
+  return typeof picker?.id === "string" && picker.id.startsWith("coo_");
 }
 
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
@@ -3748,6 +3748,8 @@ export interface InboxAccount {
   usage: InboxAccountUsage | null;
   /** How old `cswap` says the reading is. It serves the last good one when a fetch fails. */
   usageAgeSeconds: number | null;
+  /** The plan Claude Code reports (`max`, `pro`, …), from the folder-per-account read; absent from `cswap`'s. */
+  plan?: string | null;
 }
 
 /** Why a read of the accounts failed: a fixed code, never `cswap`'s own words. */

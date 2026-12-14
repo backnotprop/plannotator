@@ -302,14 +302,14 @@ test.skipIf(!hasDom)('a completed worker keeps its answer and reuses one tab for
   expect(reads.some((r) => r.includes('/seen') || r.includes(PAGE.id))).toBe(false);
   await act(async () => answer.click());
   expect(selected.at(-1)).toEqual({ id: done.id, messageId: 'msg_q', questionKey: 'q-one' });
-  const list = document.querySelector<HTMLButtonElement>('.ib-co-tabs > .ib-co-tab')!;
+  const list = document.querySelector<HTMLButtonElement>('.ib-co-tabs [role="tab"][data-key="threads"]')!;
   await act(async () => list.click());
   expect(rowButton(done.id)?.getAttribute('aria-expanded')).toBe('true');
   await act(async () => openThread(done.id).click());
-  expect(document.querySelectorAll('.ib-co-tabstrip .ib-co-tab')).toHaveLength(1);
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(1);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Completed worker"]')!.click());
-  expect(list.getAttribute('aria-pressed')).toBe('true');
-  expect(document.querySelectorAll('.ib-co-tabstrip .ib-co-tab')).toHaveLength(0);
+  expect(list.getAttribute('aria-selected')).toBe('true');
+  expect(document.querySelectorAll('.ib-co-tabs [role="tab"]:not([data-key="threads"])')).toHaveLength(0);
 });
 
 test.skipIf(!hasDom)('the first agent reply is tracked on sight, and uncovering a tab does not read new arrivals', async () => {

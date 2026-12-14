@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { RowAvatar, RowProjectMark, useAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
-import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
@@ -31,6 +30,8 @@ import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty, leadParts } from './rowLead';
 import { TidyMenu, type TidyController } from './Tidy';
+import { useDesktopHeadFold } from '../shell/DesktopRail';
+import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
 import { ListFilterButton, ViewSwitchBar, ListViewSaid, useTitleFilterList, type ListFilterSource } from './ListFilter';
 import { machineTakes, type MachinesModel } from '../machines';
 import { listLookClasses, useListLook } from '../listLook';
@@ -772,7 +773,7 @@ export function InboxList(props: InboxListProps) {
   // New message in the header: a phone always has it (its CSS draws it); a wider window only while the
   // main sidebar, which holds its own New message, is closed (the peek does not count as open).
   const headerCompose = isMobile || !sidebarDocked;
-  const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
+  const [headEl, folded] = useDesktopHeadFold(headerCompose && !isMobile);
   const generatedColumnId = useId();
   const columnId = props.columnId ?? generatedColumnId;
   const refreshHintId = useId();
@@ -975,7 +976,7 @@ export function InboxList(props: InboxListProps) {
       onClickCapture={pick.onClickCapture}
     >
       {pick.bar}
-      <div className="ib-lhead" hidden={pick.on}>
+      <div ref={headEl} className="ib-lhead" hidden={pick.on}>
         <SidebarTrigger />
         {props.onRefresh ? (
           <h1 dir="auto" className="ib-lhead-h">
@@ -1027,40 +1028,7 @@ export function InboxList(props: InboxListProps) {
         {props.onRefresh && <span id={refreshHintId} hidden>Refresh the list</span>}
         {/* The filter: the funnel alone, at every width (listFilter.ts). */}
         {props.listFilter && <ListFilterButton source={props.listFilter} phone={isMobile} />}
-        {/* Search shows where New message does: a phone always, a wider window only while the main sidebar (which holds its own Search) is closed. */}
-        {props.onSearch && headerCompose && (
-          <Tip content={withShortcut('Search', { scope: inboxSearchShortcuts, action: 'openSearch' })}>
-            <button
-              type="button"
-              className="ib-lhead-search"
-              data-open-search=""
-              data-sidebar-closed={isMobile ? undefined : ''}
-              aria-label="Search"
-              aria-haspopup="dialog"
-              aria-keyshortcuts={searchKeys}
-              onClick={(event) => props.onSearch?.(event.currentTarget)}
-            >
-              <Icon name="search" size={isMobile ? 20 : 16} />
-            </button>
-          </Tip>
-        )}
-        {props.onCompose && headerCompose && (
-          <Tip content={withShortcut('New message', { scope: inboxAppShortcuts, action: 'compose' })}>
-            <button
-              type="button"
-              className="ib-lhead-compose"
-              data-open-compose=""
-              // A wider window with the sidebar closed: the list header's own New message, at its far right.
-              data-sidebar-closed={isMobile ? undefined : ''}
-              aria-label="New message"
-              aria-keyshortcuts={shortcutAria({ scope: inboxAppShortcuts, action: 'compose' })}
-              aria-haspopup="dialog"
-              onClick={(event) => props.onCompose?.(event.currentTarget)}
-            >
-              <Icon name="compose" size={isMobile ? 20 : 16} />
-            </button>
-          </Tip>
-        )}
+        {headerCompose && !folded && <ListHeadSearchCompose phone={isMobile} onSearch={props.onSearch} onCompose={props.onCompose} />}
         {/* Tidy's ⋮: the header's far right, after Search and New message (the approved frames). */}
         {props.tidy && (
           <TidyMenu
@@ -1079,6 +1047,7 @@ export function InboxList(props: InboxListProps) {
             markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined}
             showArchived={props.archived && props.rememberLook !== false ? { on: showArchived, onChange: props.archived.setOn } : undefined}
             tagColours={props.tagColours?.setShow ? { on: props.tagColours.show, onChange: props.tagColours.setShow } : undefined}
+            folded={folded ? { onSearch: props.onSearch, onCompose: props.onCompose } : undefined}
           />
         )}
       </div>
