@@ -365,3 +365,22 @@
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 }
+
+/* Which agent runs it (CoordinatorAgent.tsx): the menu's rows name the agent, then its project muted; the new agent's
+   choice and the start under way sit under the row, inside "How it runs". */
+.ib-co-agm { width: 320px; max-width: calc(100vw - 16px); max-height: min(440px, var(--available-height, 62vh)); overflow-y: auto; overscroll-behavior: contain; }
+.ib-co-agm .ib-co-agn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-agm .ib-co-aga { flex: 1 1000 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); text-align: right; }
+.ib-co-agnone { margin: 0; padding: 8px 10px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-co-agnew { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 2px 0 12px; font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-co-agnewl { display: inline-flex; align-items: center; gap: 6px; }
+.ib-co-agnewl > .ib-mk { transform: scale(0.82); }
+.ib-co-agnewb { display: inline-flex; gap: 6px; margin-left: auto; }
+.ib-co-agnew > .ib-cp-picker.ib-cp-lch { top: 34px; right: 0; width: min(400px, 100%); }
+.ib-co-agerr { margin: 0 0 10px; }
+.ib-co-switching { margin: 2px 0 14px; }
+.ib-co-set ~ .ib-co-switching { margin: 0 0 12px; }
+.ib-co-switching > .ib-run { margin-top: 0; }
+.ib-co-switching > .ib-co-hint { margin-top: 4px; padding-left: 21px; }
+.ib-pm-pos[data-phone] .ib-co-agm { width: auto; max-width: none; }
+.ib-co-switching .ib-run-spin { margin: 3px 1.5px 0; }

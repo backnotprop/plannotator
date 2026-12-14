@@ -110,6 +110,9 @@ async function write(path: string, body: Record<string, unknown>): Promise<Inbox
   return answer.coordinator;
 }
 
+/** Who a coordinator goes to: an agent running now, or a new one; `cancel`: the start under way. */
+export type CoordinatorSwitchTo = { session: string } | { launch: { agent: string; model?: string; effort?: string; primary_agent?: string } } | { cancel: true };
+
 /** The person's writes. Each throws the route's `InboxApiError` on a refusal. */
 export const coordinatorWrites = {
   make: (threadId: string) => write('/coordinators', { thread_id: threadId }),
@@ -120,6 +123,8 @@ export const coordinatorWrites = {
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
   /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
   restart: (id: string) => write(`/coordinators/${id}/restart`, {}),
+  /** Another agent runs it from here on (a running one at once; a new one once it took the chat, `switching` until then). */
+  switchAgent: (id: string, to: CoordinatorSwitchTo) => write(`/coordinators/${id}/switch`, { ...to }),
 };
 
 /**

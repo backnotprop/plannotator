@@ -49,7 +49,7 @@ export function inboxTookOverReply<M extends WordsTargetMessage>(messages: reado
   if (inboxActiveHandoff(messages)) return null;
   for (let index = messages.length - 1; index >= 0; index--) {
     const m = messages[index]!;
-    if (m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change) return null;
+    if (m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change && !m.coordinator_guest) return null;
     if (!m.took_over || !m.to) continue;
     // A session the person removed from the thread since holds it no more.
     if (inboxRemovedFrom(messages, m.to.session)) return null;

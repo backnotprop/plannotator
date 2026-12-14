@@ -735,8 +735,31 @@ export function createInboxLaunch(options: {
     const own = launch.session_ref && root.to && !root.to.session.startsWith("launch:") ? root.to.session : null;
     return t3LaunchWriterOf(messages, { threadId: root.thread_id, agent: launch.agent, since: Date.parse(launch.started_at), own }, (session) => firsts.get(session)?.id ?? null, (session) => sessionElsewhere(session, launch.id));
   };
-  /** The launch a thread's run line, row and reply follow: a routine's newest run, else its latest launched message, else the thread's root. */
-  const threadLaunch = (threadId: string): InboxMessage | undefined => store.scheduledRunOf(threadId) ?? launchesOf(threadId).at(-1) ?? store.message(threadId) ?? undefined;
+  /**
+   * The launch a thread's run line, row and reply follow: a routine's newest run, else its latest launched message, else the thread's root.
+   * A coordinator's chat given to another agent (store `switchCoordinatorAgent`): never the launch of an agent that has
+   * not taken it yet, and once one did, that agent's own or a later one; its note itself when nothing launched that agent.
+   */
+  const threadLaunch = (threadId: string): InboxMessage | undefined => {
+    const run = store.scheduledRunOf(threadId);
+    if (run) return run;
+    const launches = launchesOf(threadId).filter((m) => m.coordinator_note?.kind !== "switch" || (m.handoff && !m.handoff.undone_at));
+    const switched = store.coordinatorSwitchOf(threadId);
+    if (!switched) return launches.at(-1) ?? store.message(threadId) ?? undefined;
+    const after = store.messageCursor(switched.id) ?? 0;
+    return launches.filter((m) => (store.messageCursor(m.id) ?? 0) >= after).at(-1) ?? switched;
+  };
+  /** Each thread's launch (`threadLaunch`), in one pass over the launches for a whole list read. */
+  const latestLaunches = (): Map<string, InboxMessage> => {
+    const latest = new Map(roots().map((m) => [m.thread_id, m]));
+    for (const threadId of latest.keys()) {
+      if (!store.hasCoordinatorSwitch(threadId)) continue;
+      const own = threadLaunch(threadId);
+      if (own?.launch) latest.set(threadId, own);
+      else latest.delete(threadId);
+    }
+    return latest;
+  };
   /** The thread's root, when it was launched (not deleted) by a host of this Inbox. */
   const rootLaunchOf = (threadId: string): InboxMessage | undefined => {
     const root = store.message(threadId);
@@ -958,9 +981,10 @@ export function createInboxLaunch(options: {
   /**
    * What waits for `session` from the person, oldest first: never the note that its questions moved (resolve_message's
    * `moved_to`), nor Ship's stop or closed line (`ship_note` `stop`). Those go to a session that comes on its own; they
-   * never start or respawn one. Ship's watch notes do: the agent's job is not done until the PR is merged.
+   * never start or respawn one. Ship's watch notes do: the agent's job is not done until the PR is merged. Nor the
+   * notice to an agent a coordinator's chat was taken from.
    */
-  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && m.ship_note?.kind !== "stop");
+  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && m.ship_note?.kind !== "stop" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session));
 
   /**
    * A turn waits for the session: the root or a reply is not taken yet, or it
@@ -3370,6 +3394,17 @@ ${result.text}`);
       if (!root.launch!.session_ref && !root.launch!.clone && starting.has(root.launch!.id)) throw new InboxError("still_starting", "It is still starting; try again in a moment.");
       return stopLaunch(root, host, "coordinator");
     },
+    /** The thread's launch as its run line follows it (`threadLaunch`), deleted or not; null when its agent was not launched here. */
+    launchOfThread(threadId: string): InboxLaunchRecord | null {
+      return threadLaunch(threadId)?.launch ?? null;
+    },
+    /** Try again for the launch the thread's run line follows (a coordinator's chat after a switch: its agent now), not its root's. */
+    async retryLatest(threadId: string): Promise<InboxRun | null> {
+      const message = threadLaunch(threadId);
+      const host = message?.launch && !message.launch.deleted_at ? hostOf(message.launch) : null;
+      if (!message || !host) throw new InboxError("launch_not_found", "The Inbox did not start this thread's agent, so it cannot start it again.");
+      return retryLaunch(message, host);
+    },
     async retryThread(threadId: string): Promise<InboxRun | null> {
       const root = rootLaunchOf(threadId);
       const host = root ? hostOf(root.launch!) : null;
@@ -3402,7 +3437,7 @@ ${result.text}`);
     /** The list's row decorator (a launched row gets its run word, the switch off too: it governs new starts only). */
     rowDecorator(): <T extends InboxListRow>(row: T) => T {
       // One pass over the launches per list read, not one per row.
-      const latest = new Map(roots().map((m) => [m.thread_id, m]));
+      const latest = latestLaunches();
       const pending = pendingOnePass();
       return (row) => inOnePass(() => decorate(row, latest.get(row.thread_id) ?? null), pending);
     },
@@ -3419,7 +3454,7 @@ ${result.text}`);
      * a hidden thread back). One pass over the launches per list read.
      */
     attentionSince(): (threadId: string) => string | null {
-      const latest = new Map(roots().map((m) => [m.thread_id, m]));
+      const latest = latestLaunches();
       return (threadId) => {
         const root = latest.get(threadId);
         const run = root ? runOfRoot(root) : null;

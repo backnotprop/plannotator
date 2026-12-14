@@ -1,0 +1,334 @@
+/**
+ * Giving a coordinator to another agent (inbox-coordinator-switch.ts) on a running Inbox over a temp data dir, with the
+ * launch engine's fake host and sessions that poll the bridge as a connection does. What each test guards:
+ * - a running agent takes the chat at the press: the commands, the person's unread words and answers to the former
+ *   agent's questions go to it, the former agent is told once, its open `wait` ends, and its late post never takes the
+ *   chat back;
+ * - a new agent takes it only as it takes the note: while it starts, or when it can't, everything stays with the agent
+ *   that has it; the run line, Stop's state and the watch then follow the new one, and nothing starts the old one again;
+ * - cancelling, picking again and a press sent twice; an Inbox restart in the middle;
+ * - another agent's words in the chat never make it the coordinator;
+ * - who is refused, and that nothing is written then.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxMessageWire, InboxRun } from "@plannotator/core/inbox-types";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, inboxWakeText } from "@plannotator/shared/inbox/connection";
+import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
+import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
+import { startInboxServer, type InboxServer } from "./inbox";
+import { agentAuthor } from "./inbox-mcp-read";
+
+const restore: (() => void)[] = [];
+afterEach(() => {
+  for (const undo of restore.splice(0).reverse()) undo();
+});
+function setEnv(name: string, value: string) {
+  const before = process.env[name];
+  process.env[name] = value;
+  restore.push(() => {
+    if (before === undefined) delete process.env[name];
+    else process.env[name] = before;
+  });
+}
+const tailscale: TailscaleRunner = (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });
+async function until(check: () => boolean | Promise<boolean>, what = "") {
+  for (let i = 0; i < 600; i++) {
+    if (await check()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error(`timed out: ${what}`);
+}
+
+const OLD = "ses-old-coordinator";
+const NEW = "ses-new-agent";
+type Command = { id: string; thread_id: string; body: string; notice?: string; handed_away?: unknown };
+
+async function world() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-coordinator-switch-")));
+  restore.push(() => rmSync(root, { recursive: true, force: true }));
+  const dataDir = join(root, "data");
+  const folder = join(root, "ledger");
+  for (const dir of [dataDir, folder]) mkdirSync(dir);
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+  setEnv("PLANNOTATOR_DATA_DIR", dataDir);
+  setEnv("PLANNOTATOR_TEST_SANDBOX", dataDir);
+  setEnv("PLANNOTATOR_EXPERIMENTAL", "coordinator");
+  setEnv("HOME", join(root, "home"));
+  setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
+  const fake = fakeLaunchHost();
+  // A fresh Inbox counts every session as there for its first minute; `ahead` moves past it when a test needs one gone.
+  const clock = { ahead: 0 };
+  const boot = () => startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale, readProjectRepo: async () => null, sessionsNow: () => Date.now() + clock.ahead, launchHosts: () => [fake.host] });
+  let server: InboxServer = await boot();
+  restore.push(() => server.stop());
+  const project = server.store.ensureProject({ name: "ledger", root: folder });
+
+  const base = () => `http://127.0.0.1:${server.port}`;
+  const window = (path: string, body: Record<string, unknown>) =>
+    fetch(`${base()}${path}`, { method: "POST", headers: { Origin: base(), "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+  const bridge = async (path: string, body: Record<string, unknown>) =>
+    (await fetch(`${base()}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify(body) })).json();
+  const poll = async (session: string, host = "claude-code") => ((await bridge(INBOX_BRIDGE_POLL_PATH, { session, host, project_path: folder, waitMs: 0, tags: true })) as { commands: Command[] }).commands;
+  const took = (session: string, id: string, host = "claude-code") => bridge(INBOX_BRIDGE_EVENT_PATH, { session, host, type: "delivered", id });
+  const say = (session: string, body: string, replyTo: string, host = "claude-code") =>
+    server.store.sendMessage({ project_id: project.id, author: { kind: "agent", host, session, name: "Claude Code" }, body, reply_to: replyTo, wakes: true }).message;
+  const command = async (session: string, body: Record<string, unknown>, signal?: AbortSignal) => {
+    const res = await fetch(`${base()}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session }, ...body }), ...(signal ? { signal } : {}) });
+    return { status: res.status, ...((await res.json()) as { code?: string; text?: string }) };
+  };
+  const record = async () => {
+    const res = await fetch(`${base()}/api/inbox/coordinators`, { headers: { Origin: base(), "Sec-Fetch-Site": "same-origin" } });
+    return ((await res.json()) as { coordinators: InboxCoordinator[] }).coordinators[0]!;
+  };
+  const switchTo = async (body: Record<string, unknown>) => {
+    const res = await window(`/api/inbox/coordinators/${(await record()).id}/switch`, body);
+    return { status: res.status, ...((await res.json()) as { code?: string; coordinator?: InboxCoordinator }) };
+  };
+  /** The person's words in the chat, answering `to`, as the window sends them. */
+  const reply = async (to: string, words: string, extra: Record<string, unknown> = {}) => {
+    const res = await window(`/api/inbox/messages/${to}/reply`, { idempotency_key: `${words}-${Math.random()}`, words, questions: [], ...extra });
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { reply: InboxMessageWire }).reply;
+  };
+  const runOf = async (thread: string) => ((await (await fetch(`${base()}/api/inbox/threads/${thread}`)).json()) as { run?: InboxRun | null }).run ?? null;
+  return {
+    port: () => server.port,
+    fake,
+    clock,
+    folder,
+    project,
+    window,
+    poll,
+    took,
+    say,
+    command,
+    record,
+    switchTo,
+    reply,
+    runOf,
+    get store() {
+      return server.store;
+    },
+    async restart() {
+      server.stop();
+      server = await boot();
+    },
+  };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+/** A coordinator whose chat is with a running session (OLD), holding one worker thread. */
+async function withRunningCoordinator(w: World) {
+  await w.poll(OLD);
+  const chat = w.store.startPersonThread({ project_id: w.project.id, body: "Keep the release moving.", to: { host: "claude-code", session: OLD }, idempotency_key: "chat" }).message;
+  for (const command of await w.poll(OLD)) await w.took(OLD, command.id);
+  const first = w.say(OLD, "On it.\n\n:::question\nShip on Friday?\n\n- [ ] Yes\n- [ ] No\n:::", chat.id);
+  expect((await w.window("/api/inbox/coordinators", { thread_id: chat.id, name: "Release week" })).status).toBe(200);
+  const worker = w.store.startPersonThread({ project_id: w.project.id, body: "Fix the rounding.", to: { host: "claude-code", session: "ses-worker" }, idempotency_key: "worker", thread_name: "Rounding" }).message;
+  await w.poll("ses-worker");
+  for (const command of await w.poll("ses-worker")) await w.took("ses-worker", command.id);
+  const c = await w.record();
+  expect((await w.command(OLD, { verb: "adopt", thread: worker.id })).status).toBe(200);
+  // The made note, so what waits afterwards is the test's own.
+  for (const command of await w.poll(OLD)) await w.took(OLD, command.id);
+  return { chat, first, worker, c };
+}
+
+/** A coordinator whose chat the Inbox launched, its first agent (`session-f1`) connected and resting. */
+async function withLaunchedCoordinator(w: World) {
+  const sent = await w.window("/api/inbox/messages", { idempotency_key: "chat", body: "Keep the release moving.", to: { launch: { agent: FAKE, project_id: w.project.id } } });
+  expect(sent.status).toBe(200);
+  const chat = ((await sent.json()) as { thread_id: string }).thread_id;
+  await connect(w, chat, "f1");
+  w.say("session-f1", "On it.", chat, FAKE);
+  expect((await w.window("/api/inbox/coordinators", { thread_id: chat })).status).toBe(200);
+  for (const command of await w.poll("session-f1", FAKE)) await w.took("session-f1", command.id, FAKE);
+  return { chat };
+}
+/** The fake start of message `id` (as ref `ref`) came up, polled, and took what waited for it. */
+async function connect(w: World, id: string, ref: string) {
+  await until(() => w.store.message(id)!.launch!.session_ref === ref, `${ref} to start`);
+  w.fake.poll(`session-${ref}`, true, Date.now());
+  const commands = await w.poll(`session-${ref}`, FAKE);
+  for (const command of commands) await w.took(`session-${ref}`, command.id, FAKE);
+  w.fake.poll(`session-${ref}`, false, Date.now());
+  return commands;
+}
+
+describe("to an agent already running", () => {
+  test("the chat, its commands and the person's words go to it at once; the former agent is told, its wait ends, and it cannot take the chat back", async () => {
+    const w = await world();
+    const { chat, first } = await withRunningCoordinator(w);
+    await w.poll(NEW);
+    // The face the person picked for the coordinator.
+    expect((await w.window("/api/inbox/agent-faces", { agent: OLD, sessions: [], face: "totman" })).status).toBe(200);
+    const unread = await w.reply(first.id, "What is left?");
+    // The watch's word to the former agent, not taken yet: the new one reads the threads itself.
+    w.store.tellAsCoordinator(chat.id, { body: "Rounding needs the person.", to: { host: "claude-code", session: OLD }, coordinator_note: { coordinator: (await w.record()).id, name: "Release week", host: "claude-code", kind: "watch" } });
+    const waiting = w.command(OLD, { verb: "wait", any: true, timeout: "10m" });
+    await Bun.sleep(30);
+
+    const answer = await w.switchTo({ session: NEW, idempotency_key: "press-1" });
+    expect([answer.status, answer.coordinator?.chat_agent?.session, answer.coordinator?.switching]).toEqual([200, NEW, undefined]);
+    expect((await waiting).code).toBe("coordinator_ended");
+
+    // The new agent: the person's unread words and the note to catch up. The former one: the notice alone, once.
+    const got = await w.poll(NEW);
+    expect(got.map((c) => c.id)).toContain(unread.id);
+    const note = got.find((c) => c.notice)!;
+    expect(inboxWakeText(note as never)).toContain("coordinator --help");
+    for (const command of got) await w.took(NEW, command.id);
+    const told = await w.poll(OLD);
+    expect(told.map((c) => !!c.handed_away)).toEqual([true]);
+    await w.took(OLD, told[0]!.id);
+    expect(await w.poll(OLD)).toEqual([]);
+
+    expect((await w.command(NEW, { verb: "list" })).status).toBe(200);
+    expect((await w.command(OLD, { verb: "list" })).code).toBe("not_a_coordinator");
+    // It finishes a turn it was in: the chat stays where the person put it.
+    w.say(OLD, "One more thing.", first.id);
+    expect(w.store.threadOwner(chat.id)?.session).toBe(NEW);
+    // Words on the former agent's open question (a window that read the chat before the switch) reach the agent there now.
+    const late = await w.reply(first.id, "Use the old checklist.");
+    expect(late.to?.session).toBe(NEW);
+    expect((await w.record()).activity?.at(-1)?.kind).toBe("switched");
+    const faces = (await (await fetch(`http://127.0.0.1:${w.port()}/api/inbox/agent-faces`)).json()) as { faces: Record<string, { face: string }> };
+    expect(faces.faces[NEW]?.face).toBe("totman");
+    // An agent that reads the chat does not take the note for the person's words.
+    const readAs = (id: string) => agentAuthor(w.store.message(id)!.author, null, w.store.message(id)!.coordinator_note).kind;
+    expect([readAs(note.id), readAs(unread.id)]).toEqual(["agent", "person"]);
+  });
+
+  test("a press sent twice is one switch, and switching back works", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    await w.poll(NEW);
+    await w.switchTo({ session: NEW, idempotency_key: "press-1" });
+    const after = w.store.threadMessageIds(chat.id).length;
+    expect((await w.switchTo({ session: NEW, idempotency_key: "press-1" })).status).toBe(200);
+    expect(w.store.threadMessageIds(chat.id)).toHaveLength(after);
+    expect((await w.switchTo({ session: OLD, idempotency_key: "press-2" })).coordinator?.chat_agent?.session).toBe(OLD);
+    expect((await w.command(OLD, { verb: "list" })).status).toBe(200);
+  });
+
+  test("refused, with nothing written: its own agent, one of its workers, another coordinator's agent, one that is not running", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    await w.poll("ses-other");
+    const other = w.store.startPersonThread({ project_id: w.project.id, body: "Docs.", to: { host: "claude-code", session: "ses-other" }, idempotency_key: "other" }).message;
+    expect((await w.window("/api/inbox/coordinators", { thread_id: other.id })).status).toBe(200);
+    const before = w.store.threadMessageIds(chat.id).length;
+    const codes = [];
+    for (const session of [OLD, "ses-worker", "ses-other", "ses-nobody"]) codes.push((await w.switchTo({ session })).code);
+    expect(codes).toEqual(["already_its_agent", "agent_at_work", "already_coordinator", "session_not_live"]);
+    expect(w.store.threadMessageIds(chat.id)).toHaveLength(before);
+    expect(w.store.threadOwner(chat.id)?.session).toBe(OLD);
+  });
+});
+
+describe("to a new agent", () => {
+  const start = { launch: { agent: FAKE } };
+
+  test("it takes the chat as it takes the note, not before; the run line and Restart then follow it, and nothing starts the former agent again", async () => {
+    const w = await world();
+    const { chat } = await withLaunchedCoordinator(w);
+    const answer = await w.switchTo({ ...start, idempotency_key: "press-1" });
+    expect(answer.coordinator?.switching?.agent).toBe(FAKE);
+    const note = answer.coordinator!.switching!.message_id;
+    await until(() => w.store.message(note)!.launch!.session_ref === "f2", "f2 to start");
+    // Starting: the chat's line is still its agent's (resting: none), and the person's words still go to that agent.
+    expect(await w.runOf(chat)).toBeNull();
+    const during = await w.reply(w.store.threadMessageIds(chat).at(-2)!, "Any news?");
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f1");
+    expect((await w.poll("session-f1", FAKE)).map((c) => c.id)).toEqual([during.id]);
+
+    // The former agent has not taken those words when the new one arrives: they go with the chat.
+    const commands = await connect(w, note, "f2");
+    expect(commands.map((c) => c.id)).toEqual([note]);
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f2");
+    expect(w.store.message(during.id)?.to?.session).toBe("session-f2");
+    expect((await w.record()).switching).toBeUndefined();
+
+    // The former session ends: neither the notice to it, nor the person's words, nor a change in a thread resumes it.
+    await w.window(`/api/inbox/launch/${w.store.message(chat)!.launch!.id}/stop`, {});
+    w.clock.ahead = 10 * 60_000;
+    await w.reply(note, "Carry on.");
+    await Bun.sleep(40);
+    expect(w.fake.calls.filter((call) => call === "resume f1")).toEqual([]);
+    expect((await w.runOf(chat))?.state).not.toBe("stopped");
+  });
+
+  test("a start that fails leaves the chat with its agent; Cancel takes the line away, and another pick works", async () => {
+    const w = await world();
+    const { chat } = await withLaunchedCoordinator(w);
+    w.fake.faults.untrusted = true;
+    const note = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    await until(async () => (await w.record()).switching?.over === true, "the start to fail");
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f1");
+    expect((await w.runOf(chat))?.state).not.toBe("failed");
+    expect((await w.command("session-f1", { verb: "list" })).status).toBe(200);
+    expect((await w.switchTo({ cancel: true })).coordinator?.switching).toBeUndefined();
+
+    w.fake.faults.untrusted = false;
+    const again = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    expect(again).not.toBe(note);
+    await connect(w, again, "f2");
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f2");
+  });
+
+  test("cancelled while it starts, or another agent picked meanwhile: the first never takes the chat, and its session is stopped", async () => {
+    const w = await world();
+    const { chat } = await withLaunchedCoordinator(w);
+    const first = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    await w.switchTo({ cancel: true });
+    await until(() => w.fake.calls.includes("stop f2"), "the cancelled agent to stop");
+    expect(await w.poll("session-f2", FAKE)).toEqual([]);
+
+    await w.poll(NEW);
+    const second = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    await until(() => w.store.message(second)!.launch!.session_ref === "f3", "f3 to start");
+    expect((await w.switchTo({ session: NEW })).code).toBeUndefined();
+    await until(() => w.fake.calls.includes("stop f3"), "the replaced agent to stop");
+    expect(await w.poll("session-f3", FAKE)).toEqual([]);
+    expect(w.store.threadOwner(chat)?.session).toBe(NEW);
+    expect(w.store.message(first)?.delivery ?? null).toBeNull();
+  });
+
+  test("an Inbox restart in the middle: the switch is still there, and it goes through", async () => {
+    const w = await world();
+    const { chat } = await withLaunchedCoordinator(w);
+    const note = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    await until(() => w.store.message(note)!.launch!.session_ref === "f2", "f2 to start");
+    await w.restart();
+    expect((await w.record()).switching?.message_id).toBe(note);
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f1");
+    await connect(w, note, "f2");
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f2");
+    await until(async () => (await w.record()).activity?.at(-1)?.kind === "switched", "the record to say so");
+  });
+
+  test("a coordinator whose agent is gone can be given to a new one", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    w.clock.ahead = 10 * 60_000;
+    const note = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    await connect(w, note, "f1");
+    expect(w.store.threadOwner(chat.id)?.session).toBe("session-f1");
+    // Nobody is there to read a notice, so none is written.
+    await Bun.sleep(20);
+    expect(w.store.message(note)?.tags ?? []).toEqual([]);
+  });
+});
+
+test("another agent's words in the chat do not make it the coordinator, and the person's next words go to the coordinator", async () => {
+  const w = await world();
+  const { chat, first } = await withRunningCoordinator(w);
+  w.say("ses-worker", "The rounding is fixed.", first.id);
+  expect(w.store.threadOwner(chat.id)?.session).toBe(OLD);
+  expect((await w.command(OLD, { verb: "list" })).status).toBe(200);
+  expect((await w.command("ses-worker", { verb: "list" })).code).toBe("not_a_coordinator");
+});

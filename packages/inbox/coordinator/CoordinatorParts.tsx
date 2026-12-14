@@ -25,6 +25,8 @@ import { CoordinatorFace, CoordinatorHead, CoordinatorPresence, coordinatorName,
 import { chatAgentHost } from './CoordinatorStillFace';
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
+import { CoordinatorSwitching } from './CoordinatorAgent';
+import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
 import { NEW_COORDINATOR, openNewCoordinator } from './coordinatorCompose';
@@ -60,13 +62,14 @@ export { CoordinatorHead };
 
 /**
  * The coordinator's own messages carry its name: its agent's sessions (the one it runs as now and those before) map to
- * it. Those sessions, named or not, are also the ones whose status mark is on its top face (statusOnTop.ts). Set before
+ * it, and so do those of the agents that ran it before a switch. Those sessions, named or not, are also the ones whose status mark is on its top face (statusOnTop.ts). Set before
  * the first paint, so the mark is never drawn on both.
  */
 function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeakers: CoordinatorPartProps['onSpeakers'], onStatusOnTop: CoordinatorPartProps['onStatusOnTop']) {
   const agent = useChatAgent(coordinator.thread_id);
   const name = coordinatorName(coordinator, thread);
-  const sessions = agent ? [agent.session, ...(agent.continues ?? [])].join('\n') : '';
+  const former = [...formerAgents(thread.messages)];
+  const sessions = agent || former.length > 0 ? [...(agent ? [agent.session, ...(agent.continues ?? [])] : []), ...former].join('\n') : '';
   useLayoutEffect(() => {
     onSpeakers?.(name && sessions ? new Map(sessions.split('\n').map((s) => [s, name])) : null);
   }, [name, sessions, onSpeakers]);
@@ -97,6 +100,7 @@ export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers
   return (
     <>
       <CoordinatorNotRunning coordinator={coordinator} />
+      <CoordinatorSwitching coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} />
       <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
       {phone && lines.lines.length > 0 && (
         <div className="ib-co-phone">
