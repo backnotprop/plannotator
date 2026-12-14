@@ -521,11 +521,10 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     if (!made.ok) throw new Error(made.text);
     const pid = fake.starts()[0]!.pid;
     host.close();
-    fake.set({ infoHangs: true });
+    fake.set({ infoHangs: pid });
     const next = again({ adoptMs: 500 });
     // A start waiting on the adoption gets a server that answers, never the one being stopped.
     mkdirSync(join(dataDir, "launch", "l2"), { recursive: true });
-    fake.set({});
     const fresh = await next.start({ id: "l2", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Lint", login: {} });
     if (!fresh.ok) throw new Error(fresh.text);
     await until("the hung server stopped", () => !fake.alive(pid));
