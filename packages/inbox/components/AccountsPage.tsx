@@ -82,12 +82,13 @@ function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: O
 }
 
 export function AccountsPage({ phone, adding = false }: { phone: boolean; adding?: boolean }) {
-  const { groups, busy, newest, now, refresh } = useOverview();
+  const { groups, busy, newest, now, refresh, readIfNone } = useOverview();
   const { machines } = useAccounts();
   const [addOpen, setAddOpen] = useState(false);
   const readAgain = () => refresh(true);
   const add = adding && addOpen ? <AccountAdd key="add" rows={groups.find((group) => group.tool === 'claude-code')?.rows ?? []} machines={machines.map(({ id, name }) => ({ id, name }))} onAdded={readAgain} onClose={() => setAddOpen(false)} /> : null;
-  useEffect(() => refresh(), [refresh]);
+  // Opening the page reads nothing more: the reads keep their timing, and Refresh is here.
+  useEffect(() => readIfNone(), [readIfNone]);
   const clock = new Date(now);
 
   return (

@@ -57,6 +57,7 @@ let switchRoute: (() => Promise<Response>) | null = null;
 let switches: Record<string, unknown>[] = [];
 /** Every accounts read the window asked for, by URL. */
 let accountReads: string[] = [];
+let usageAsked: string[] = [];
 let readsAnswered = 0;
 /** Set by a test: the machines linked here, and what each one's read answers. The link itself is packages/server/inbox-accounts.test.ts's. */
 let linked: { id: string; name: string; answer: () => unknown }[] = [];
@@ -117,6 +118,7 @@ beforeEach(async () => {
   switches = [];
   settingsRoute = null;
   accountReads = [];
+  usageAsked = [];
   linked = [];
   machineReads = [];
   listNamesNoMachine = false;
@@ -138,6 +140,8 @@ beforeEach(async () => {
     if (String(input) === '/api/inbox/accounts/switch') {
       switches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       if (switchRoute) return switchRoute();
+    } else if (/^\/api\/inbox\/(codex\/account|opencode\/usage)/.test(String(input))) {
+      usageAsked.push(String(input));
     } else if (String(input).startsWith('/api/inbox/accounts')) {
       accountReads.push(String(input));
       if (accountsRoute) return accountsRoute();
@@ -202,6 +206,8 @@ function answer(fake: FakeCswapAnswer) {
 }
 
 /** The window has the first read's answer on screen: the row alone no longer says so, since it comes from settings. */
+const pause = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+
 async function firstReadShown() {
   await until(() => readsAnswered > 0, 'the first read');
   await act(async () => {
@@ -627,25 +633,16 @@ test.skipIf(!hasDom)('Refresh sits beside the page title, not in a list', async 
   expect(refresh(el).closest('[data-machine-key]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('a read happens when the window opens and when this page opens: other sections run nothing, and nothing runs by itself', async () => {
+test.skipIf(!hasDom)('Settings → Accounts reads when it opens; other sections run nothing beyond the window\'s own read', async () => {
   answer({ stdout: LIST });
   window.location.hash = '#settings/general';
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  act(() => {
-    root = createRoot(host!);
-    root.render(<InboxApp />);
-  });
+  await openInbox();
   await firstReadShown();
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 300));
-  });
+  await pause(300);
   expect(fakeCswapCalls(bin)).toEqual(['list --json']);
   act(() => (host!.querySelector('[data-settings-link="accounts"]') as HTMLAnchorElement).click());
   await until(() => fakeCswapCalls(bin).length === 2 && !refresh(host!)?.disabled, 'the page read');
-  await act(async () => {
-    await new Promise((r) => setTimeout(r, 300));
-  });
+  await pause(300);
   expect(fakeCswapCalls(bin)).toEqual(['list --json', 'list --json']);
 });
 
@@ -731,7 +728,8 @@ test.skipIf(!hasDom)('the foot stays hidden until settings answer, then draws wi
   await act(async () => answerSettings());
   await until(() => !footer.hasAttribute('data-held'), 'the foot');
   expect(foot(el).filter(Boolean).slice(-2)).toEqual(['Accounts', 'Settings']);
-  expect(accountReads).toHaveLength(1);
+  // Nothing is read as the window opens.
+  expect(accountReads).toEqual([]);
 });
 
 test.skipIf(!hasDom)('settings that fail never leave the foot hidden', async () => {
@@ -766,20 +764,20 @@ test.skipIf(!hasDom)('the row is plain until any account nears a limit, then sho
   }
 });
 
-test.skipIf(!hasDom)('the window reads once as it opens; the page reads again when it opens; only its Refresh asks for a fresh read', async () => {
+test.skipIf(!hasDom)('nothing is read as the window opens, then every tool once when it is idle; opening the page reads nothing more; only Refresh asks for a fresh read', async () => {
   answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(41) } }) });
   const el = await openInbox();
-  await firstReadShown();
-  expect(accountReads).toEqual(['/api/inbox/accounts']);
+  expect([...accountReads, ...usageAsked]).toEqual([]);
+  await until(() => readsAnswered === 1 && usageAsked.length === 2, 'the first read');
   answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(96) } }) });
   await act(async () => accountsRow(el)!.click());
-  await until(() => figure(el) === '96%', 'the page to read');
+  await pause(300);
+  expect([accountReads, usageAsked.length, figure(el)]).toEqual([['/api/inbox/accounts'], 2, null]);
   const refreshButton = () => overview(el)!.querySelector('[data-ov-refresh]') as HTMLButtonElement;
   await until(() => !refreshButton().disabled, 'the read to end');
-  answer({ stdout: listOf({ alias: 'work', active: true, usage: { fiveHour: limit(12) } }) });
   await act(async () => refreshButton().click());
-  await until(() => figure(el) === null, 'Refresh to reach the row');
-  expect(accountReads).toEqual(['/api/inbox/accounts', '/api/inbox/accounts', '/api/inbox/accounts?fresh=1']);
+  await until(() => figure(el) === '96%', 'Refresh to reach the row');
+  expect([accountReads, usageAsked.length]).toEqual([['/api/inbox/accounts', '/api/inbox/accounts?fresh=1'], 4]);
 });
 
 /** Linked machines: a `GET accounts/<machine>` answer holding these rows. */

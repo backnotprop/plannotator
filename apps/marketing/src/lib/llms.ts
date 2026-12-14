@@ -250,7 +250,7 @@ export function buildLlmsInbox(): string {
     '',
     '- The send result says whether the person\'s reply arrives in this session by itself.',
     '- If it does, end your turn, or go on with other work. Do not wait in a loop and do not poll. The reply arrives as a new message that starts with `Plannotator Inbox: <title> (<reply id>)`. Answer with `send_message` and `reply_to` set to that id.',
-    '- If it does not, go on with your work and call `read_thread` with the `thread_id` later. `read_thread` with no id lists your threads; a thread the person wrote in for you reads `unread`.',
+    '- If it does not and the person is in your chat, tell them in your reply now: that you put it in their Plannotator Inbox, the link, what you are waiting for, and to tell you there when they have answered. When they next write, call `read_thread` with the `thread_id` before you answer. When the result says no Inbox window is open, also ask them to open the link. With no one in the chat, go on with your work and call `read_thread` with the `thread_id` later. `read_thread` with no id lists your threads; a thread the person wrote in for you reads `unread`.',
     '- The reply holds the person\'s words, then "Answers to your questions", then their comments on your text and their annotations on attached files.',
     `- ${INBOX_ANSWERS_WAKE_LINE}`,
     '- Questions they did not answer stay open, and the reply says how many. Do not ask them again.',
