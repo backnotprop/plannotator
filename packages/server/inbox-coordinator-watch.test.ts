@@ -42,6 +42,8 @@ interface Shape {
   silent?: boolean;
   questions?: { id: string; prompt: string; at: number; permission?: boolean }[];
   person?: { id: string; at: number }[];
+  /** When its failed turns' notes were written there (the Inbox's, in the agent's name). */
+  failNotes?: number[];
   /** The coordinator's own words into the thread (`tell`). */
   tells?: { id: string; at: number }[];
   steps?: { done: number; total: number };
@@ -59,7 +61,7 @@ const timeless = (r: NonNullable<Shape["run"]>) => (r.state === "stopped" && !r.
 
 function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"))) {
   if (!dirs.includes(dir)) dirs.push(dir);
-  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true };
+  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number; note?: boolean }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true };
   const notes: string[] = [];
   const logs: string[] = [];
   /** The times a digest's "since" named. */
@@ -80,9 +82,10 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       ...(s.agentAt ? [{ id: `${id}_said_${s.agentAt}`, thread_id: id, seq: 2, author: agentAuthor(), body: "Progress.", created_at: iso(s.agentAt) }] : []),
       ...(s.questions ?? []).map((q) => ({ id: q.id, thread_id: id, seq: 3, author: agentAuthor(q.permission ? "perm:ses_x" : `ses_${id}`), body: q.prompt, created_at: iso(q.at), questions: [{ message_id: q.id, key: "q1", kind: "single", prompt: q.prompt, state: "open", answer: null, revision: 0, sent_revision: 0, picked_at: null, sent_reply_id: null, superseded_by: null }] })),
       ...(s.person ?? []).map((p) => ({ id: p.id, thread_id: id, seq: 4, author: { kind: "person" }, body: "My words.", created_at: iso(p.at) })),
+      ...(s.failNotes ?? []).map((at) => ({ id: `${id}_note_${at}`, thread_id: id, seq: 6, author: agentAuthor(), body: "Codex's turn ended with an error.", created_at: iso(at), launch_note: true, turn_error: true })),
       ...(s.tells ?? []).map((t) => ({ id: t.id, thread_id: id, seq: 5, author: { kind: "person" }, body: "One more thing.", created_at: iso(t.at), coordinator_note: { coordinator: "coo_x", name: "Desk", host: "claude-code", kind: "tell" } })),
     ].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-    const last = Math.max(T0 - H, s.agentAt ?? 0, ...(s.questions ?? []).map((q) => q.at));
+    const last = Math.max(T0 - H, s.agentAt ?? 0, ...(s.failNotes ?? []), ...(s.questions ?? []).map((q) => q.at));
     const thread = { thread_id: id, project: { name: "ledger" }, subject: null, thread_name: s.name ?? `Thread ${id}`, messages } as unknown as InboxThread;
     const pulls = [
       ...(s.merged ? [{ key: "o/r#212", state: "merged", added_at: iso(T0 - H), read_at: iso(s.merged), checks: null, review: null }] : []),
@@ -122,7 +125,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       owner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : null),
       chatLive: () => state.chatLive,
       chatEnded: () => state.chatEnded,
-      chat: () => ({ thread: { thread_id: "msg_chat", messages: state.chat.map((m, i) => ({ id: m.id, thread_id: "msg_chat", seq: i + 1, author: m.by === "person" ? { kind: "person" } : { kind: "agent", session: "ses_coord" }, body: "…", created_at: iso(m.at ?? T0), ...(m.ack ? { ack_of: "msg_x" } : {}) })) } as unknown as InboxThread, session: "ses_coord", summary: null, activity: [] }),
+      chat: () => ({ thread: { thread_id: "msg_chat", messages: state.chat.map((m, i) => ({ id: m.id, thread_id: "msg_chat", seq: i + 1, author: m.by === "person" ? { kind: "person" } : { kind: "agent", session: "ses_coord" }, body: "…", created_at: iso(m.at ?? T0), ...(m.ack ? { ack_of: "msg_x" } : {}), ...(m.note ? { launch_note: true } : {}) })) } as unknown as InboxThread, session: "ses_coord", summary: null, activity: [] }),
       note: (_c, _to, body) => {
         if (state.noteFails === "throw") throw new Error("project_not_found");
         if (state.noteFails) return false;
@@ -1295,6 +1298,146 @@ describe("no crashed or finished worker is lost (2026-12-14: three Codex workers
     shape(w, "msg_quill", crash(w.state.now));
     expect(w.watch.check()).toBe(1);
     expect(w.notes.at(-1)).toContain('Failed: "Thread msg_quill"');
+  });
+
+  /** The Inbox started again: a new watch over the record as it was saved. */
+  const rebooted = (w: ReturnType<typeof setup>) => {
+    w.watch.close();
+    const next = world(w.dir);
+    Object.assign(next.state, w.state);
+    return { ...next, id: w.id, watch: next.make() } as ReturnType<typeof setup>;
+  };
+
+  test("what was told once (a report, a silence, an open question) is not told again after a failure and a retry, nor after an Inbox restart", () => {
+    const cases: [Partial<Shape>, number][] = [
+      [{ agent: "idle", agentAt: T0 + MIN }, 5 * MIN],
+      [{ agent: "working", agentAt: T0, silent: true }, 31 * MIN],
+      [{ agent: "idle", agentAt: T0, questions: [{ id: "msg_q", prompt: "Which Node?", at: T0 + MIN }] }, 5 * MIN],
+    ];
+    for (const [told, after] of cases) {
+      let w = setup();
+      shape(w, "msg_fern", told);
+      later(w, after);
+      expect(w.watch.check()).toBe(1);
+      shape(w, "msg_fern", crash(w.state.now));
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(1);
+      w = rebooted(w);
+      shape(w, "msg_fern", { run: undefined, ...told });
+      later(w, COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(0);
+    }
+  });
+
+  test("a `wait` that returned something else in the thread keeps what was told of its report", async () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "idle", agentAt: T0 + MIN });
+    later(w, 5 * MIN);
+    expect(w.watch.check()).toBe(1);
+    const waiting = w.watch.wait(w.id, { thread: "msg_fern", on: ["failed"] }, 30 * MIN);
+    later(w, MIN);
+    shape(w, "msg_fern", crash(w.state.now));
+    w.watch.check();
+    expect(await settled(waiting)).toMatchObject({ event: "failed" });
+    shape(w, "msg_fern", { run: undefined });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(0);
+  });
+
+  test("a worker started again by hand (no start the Inbox made) and gone again is told again, once a look saw it at work", () => {
+    const w = setup();
+    shape(w, "msg_fern", { agent: "idle", run: { state: "stopped" } });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    expect(w.watch.check()).toBe(1);
+    later(w, MIN);
+    shape(w, "msg_fern", { agent: "working", run: undefined });
+    expect(w.watch.check()).toBe(0);
+    later(w, COORDINATOR_WATCH_GAP_MS - 2 * MIN);
+    shape(w, "msg_fern", { agent: "idle", run: { state: "stopped" } });
+    expect(w.watch.check()).toBe(0);
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+  });
+
+  test("a worker that fails each time it is started again, with nothing done between: told at once the first time, then at the 15-minute pace; an ended coordinator's cap holds for it", () => {
+    for (const ended of [false, true]) {
+      const w = setup();
+      if (ended) {
+        w.state.chatLive = false;
+        w.state.chatRun = { state: "stopped" };
+      }
+      const failNotes: number[] = [];
+      let wakes = 0;
+      const failAgain = () => {
+        failNotes.push(w.state.now + 3000);
+        shape(w, "msg_fern", { ...crash(w.state.now), failNotes });
+      };
+      failAgain();
+      for (let i = 0; i < 4 * 60; i++) {
+        later(w, MIN);
+        if (!w.watch.check()) continue;
+        wakes += 1;
+        // Each time, the coordinator starts it again (a command the record keeps), and it fails at once.
+        w.coordinators.log(w.id, { kind: "restarted", thread_id: "msg_fern", text: "Started it again" }, new Date(w.state.now + 1000));
+        w.watch.agentStarted("msg_fern");
+        failAgain();
+      }
+      expect(wakes).toBe(ended ? COORDINATOR_WAKE_CAP : 16);
+      if (ended) expect(w.watch.notRunning(w.id)?.why).toBe("keeps_ending");
+      // It did some work, then failed: told at once again.
+      later(w, MIN);
+      shape(w, "msg_fern", { agentAt: w.state.now });
+      later(w, MIN);
+      failAgain();
+      later(w, MIN);
+      if (ended) w.coordinators.log(w.id, { kind: "note", thread_id: null, text: "…" }, new Date(w.state.now));
+      later(w, ended ? 0 : COORDINATOR_WATCH_GAP_MS);
+      expect(w.watch.check()).toBe(1);
+    }
+  });
+
+  test("the cap counts only wakes its session did nothing after: a command, even one that only reads, starts it again; a failed turn's note does not", () => {
+    const night = (after: (w: ReturnType<typeof setup>, i: number) => void) => {
+      const w = setup();
+      w.state.chatLive = false;
+      w.state.chatRun = { state: "stopped" };
+      let woken = 0;
+      for (let i = 0; i < COORDINATOR_WAKE_CAP + 2; i++) {
+        later(w, 30 * MIN);
+        shape(w, "msg_fern", { agent: "idle", agentAt: w.state.now - 3 * MIN });
+        woken += w.watch.check();
+        later(w, MIN);
+        after(w, i);
+      }
+      return woken;
+    };
+    expect(night((w) => w.watch.acted(w.id))).toBe(COORDINATOR_WAKE_CAP + 2);
+    expect(night((w) => void w.coordinators.log(w.id, { kind: "status", thread_id: "msg_fern", text: "done" }, new Date(w.state.now)))).toBe(COORDINATOR_WAKE_CAP + 2);
+    expect(night((w, i) => void w.state.chat.push({ id: `msg_n${i}`, by: "agent", at: w.state.now, note: true }))).toBe(COORDINATOR_WAKE_CAP);
+  });
+
+  test("an ended coordinator is woken for what looks off 5 minutes after its last wake, not after one", () => {
+    const w = setup();
+    shape(w, "msg_fern", crash(T0 + MIN));
+    later(w, MIN);
+    expect(w.watch.check()).toBe(1);
+    w.state.chatLive = false;
+    w.state.chatRun = { state: "stopped" };
+    shape(w, "msg_quill", { agent: "idle", run: { state: "stopped" } });
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(0);
+    later(w, COORDINATOR_CHECK_GAP_MS - 2 * MIN);
+    expect(w.watch.check()).toBe(1);
+  });
+
+  test("while the switch is off, an agent's start writes nothing", () => {
+    const w = setup();
+    shape(w, "msg_fern", crash(T0 + MIN));
+    later(w, MIN);
+    w.watch.check();
+    w.state.on = false;
+    w.watch.agentStarted("msg_fern");
+    expect(w.coordinators.get(w.id)!.managed.find((m) => m.thread_id === "msg_fern")!.told?.state).toBe("failed");
   });
 
   test("a finished worker told something more: its new finish is told again, once", () => {

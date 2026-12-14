@@ -100,7 +100,7 @@ const logStart = () => { if (!started) { started = true; log({ event: "start", a
 let stopped = false;
 const stop = (why) => { if (stopped) return; stopped = true; if (started) log({ event: "stop", why }); process.exit(0); };
 process.on("SIGTERM", () => stop("SIGTERM"));
-process.stdin.on("end", () => { const ms = state().exitMs; if (!ms) return stop("stdin"); log({ event: "closing" }); setTimeout(() => stop("stdin"), ms); });
+process.stdin.on("end", () => { let ms = 0; try { ms = state().exitMs; } catch { process.exit(0); } if (!ms) return stop("stdin"); log({ event: "closing" }); setTimeout(() => stop("stdin"), ms); });
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
 let seq = 0;
 const uuid7 = () => { const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join(""); return "0199" + hex(4) + "-" + hex(4) + "-7" + hex(3) + "-8" + hex(3) + "-" + hex(12); };

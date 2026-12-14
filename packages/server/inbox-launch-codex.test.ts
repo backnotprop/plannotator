@@ -98,6 +98,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     launched: (session) => launch.launched("codex", session),
     extraClis: [],
     log: () => {},
+    now: () => Date.now() + clock.ahead,
   });
   cleanup.push(() => wake.stop());
   const send = async (body: string) => {
@@ -111,7 +112,17 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/stop`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/stop`, "local");
   const retryRoute = (launchId: string) =>
     launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/retry`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/retry`, "local");
-  return { store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
+  /** Looks again; every second, the wait before a failed delivery is tried again is over. */
+  let retriedAt = 0;
+  const retryNow = () => {
+    if (Date.now() - retriedAt >= 1000) {
+      retriedAt = Date.now();
+      clock.ahead += 31_000;
+    }
+    launch.sweep(true);
+    void wake.sweep();
+  };
+  return { retryNow, store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
 }
 
 describe("Codex through the launch engine, against the fake codex", () => {
@@ -415,7 +426,7 @@ describe("Codex through the launch engine, against the fake codex", () => {
         await until("the move under way", () => t.fake.calls().some((call) => call.event === event && (call.event !== "cli" || call.argv[0] === "--version")));
         expect((await t.open())!.status).toBe(200);
         for (let i = 0; i < 25; i++) {
-          t.launch.sweep(true);
+          t.retryNow();
           await Bun.sleep(100);
         }
         expect(t.fake.starts()).toHaveLength(starts);
@@ -426,6 +437,17 @@ describe("Codex through the launch engine, against the fake codex", () => {
         expect(t.fake.rpc("thread/resume").at(-1)!.params.threadId).toBe(session);
       }, 20_000);
     }
+
+    test("Terminal does not open: the reply that waited goes on here by itself", async () => {
+      const t = await failed({ state: { exitMs: 700 } });
+      writeFileSync(join(t.fake.bin, "osascript"), "#!/bin/sh\nexit 1\n");
+      t.clock.ahead = 120_000;
+      t.store.sendReply(t.root.id, { words: "Try it now.", idempotency_key: "before-open" });
+      await until("the move under way", () => t.fake.calls().some((call) => call.event === "closing"));
+      const refused = await t.open().then((response) => response!.status, (error: { code?: string }) => error.code);
+      expect(refused).not.toBe(200);
+      await until("the reply delivered", () => (t.retryNow(), t.fake.turnTexts().some((text) => text.includes("Try it now."))));
+    }, 20_000);
 
     test("the model is refused again: the note names the upgraded version, and the next Try again stays on that process", async () => {
       const t = await failed({ state: { failTurn: refusal } });
@@ -453,6 +475,22 @@ describe("Codex through the launch engine, against the fake codex", () => {
       expect(t.store.message(t.root.id)!.launch!.full_permissions).toBeUndefined();
     });
   });
+
+  test("a reply written just after Open in Terminal, while Codex still ends, goes on here without another word", async () => {
+    const t = setup({ state: { exitMs: 1500 } });
+    const osascript = join(t.fake.bin, "osascript");
+    writeFileSync(osascript, "#!/bin/sh\nexit 0\n");
+    chmodSync(osascript, 0o755);
+    const root = await t.send("Plan the move.");
+    await until("the first turn over", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+    t.clock.ahead = 120_000;
+    const path = `/api/inbox/launch/${root.launch!.id}/open`;
+    const opened = await t.launch.route(new Request(`http://127.0.0.1${path}`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), path, "local");
+    expect(opened!.status).toBe(200);
+    await Bun.sleep(200);
+    t.store.sendReply(root.id, { words: "And the tests.", idempotency_key: "after-press" });
+    await until("the reply delivered", () => (t.retryNow(), t.fake.turnTexts().some((text) => text.includes("And the tests."))));
+  }, 20_000);
 
   test("a coordinator's stop of an agent whose last turn failed ends its process; the list reads it failed, then stopped", async () => {
     const t = setup({ state: { failTurn: "You've hit your usage limit." } });

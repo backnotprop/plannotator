@@ -260,6 +260,8 @@ interface Memo {
    * would undo the Stop); the person's next reply does, and takes it along.
    */
   heldReply: string | null;
+  /** The newest reply waiting when the person pressed Open in Terminal: held the same way if Codex could not take it before it ended. */
+  openReply?: string | null;
   /**
    * The session's last turn ended in an error it wrote down (`LaunchHost.turnError`), while it is idle: the run line
    * says it couldn't answer, with Try again. `noted`: the entry whose note is in the thread (one per entry).
@@ -1491,6 +1493,7 @@ export function createInboxLaunch(options: {
     memo.respawn = null;
     memo.busySeen = false;
     memo.heldReply = null;
+    memo.openReply = null;
     memo.paneClosed = false;
     memo.paneCheck = undefined;
     memo.seenLive = false;
@@ -1811,6 +1814,7 @@ ${result.text}`);
     memo.respawn = { for: forReply, connected: false, failed: null };
     memo.busySeen = false;
     memo.heldReply = null;
+    memo.openReply = null;
     memo.paneClosed = false;
     memo.paneCheck = undefined;
     memo.seenLive = false;
@@ -2511,11 +2515,19 @@ ${result.text}`);
         if (!osascript) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS; copy the command instead.");
         // A start or restart the agent refused for trust: the host's command where trust is accepted.
         const untrusted = !!launch.error || respawnUntrustedOf(memoOf(launch));
+        const memo = memoOf(launch);
+        const held = memo.heldReply;
+        memo.openReply = root.to ? (personPending(root.to.session).at(-1)?.id ?? null) : null;
         const command = host.terminal(launch, untrusted);
         // `on run argv`: the command is an argument, never part of the script's text.
         const script = ["on run argv", 'tell application "Terminal"', "activate", "do script (item 1 of argv)", "end tell", "end run"];
         const result = await e.run([osascript, ...script.flatMap((line) => ["-e", line]), command], { timeoutMs: 15_000 });
-        if (result.exitCode !== 0) host.terminalFailed?.(launch, command);
+        if (result.exitCode !== 0) {
+          host.terminalFailed?.(launch, command);
+          // Nothing runs it there: what waited goes on here.
+          memo.openReply = null;
+          memo.heldReply = held;
+        }
         if (result.exitCode !== 0) throw new InboxError("open_unavailable", `Terminal did not open: ${(result.stderr || result.stdout).trim().slice(0, 200)}`);
         return json({ ok: true, command });
       }
@@ -3290,11 +3302,13 @@ ${result.text}`);
         if (under.size === 0) delivering.delete(launch.id);
       }
       if (typeof result === "object") startLog(launch.id, "failed" in result ? `deliver: ${result.failed}` : `deliver: may have gone, not sent again: ${result.uncertain}`);
-      // Opened in Terminal meanwhile: what waits stays for the person's next reply, as after a Stop. Starting it here
-      // now would run a second agent on the session Terminal has.
+      // Opened in Terminal meanwhile: what waited at that press stays for the person's next reply, as after a Stop.
+      // Starting it here now would run a second agent on the session Terminal has. A reply written after it goes on here.
       if (result === "handoff") {
-        memoOf(launch).heldReply = personPending(session).at(-1)?.id ?? null;
-        result = "hold";
+        const memo = memoOf(launch);
+        if (memo.openReply) memo.heldReply = memo.openReply;
+        // Tried again later: a held one waits then too, as its session is not running.
+        result = { failed: "opened in Terminal" };
       }
       options.onChange();
       return result;

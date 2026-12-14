@@ -38,7 +38,7 @@ import { isInboxActionReport, isInboxNote, type InboxRun } from "@plannotator/co
 import type { CoordinatorEvent, InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { ageWords, chatPersonOf, listLineOf, personOf, showOf, stateOf, type CoordinatorChatIn, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
-import { COORDINATOR_OFF, COORDINATOR_TOLD_NEW, COORDINATOR_URGENT, coordinatorDigestChange, coordinatorEndKey, coordinatorEventsSince, coordinatorMovedAt, coordinatorPersonReplied, coordinatorToldAfterWait, coordinatorToldOf, coordinatorToldStarted, coordinatorWatchNews, coordinatorWatchRead, coordinatorWatchThread, type CoordinatorEventHit } from "@plannotator/shared/inbox/coordinator-watch";
+import { COORDINATOR_OFF, COORDINATOR_TOLD_NEW, COORDINATOR_URGENT, coordinatorCrashed, coordinatorCrashRepeats, coordinatorDigestChange, coordinatorEndKey, coordinatorEventsSince, coordinatorMovedAt, coordinatorPersonReplied, coordinatorToldAfterWait, coordinatorToldOf, coordinatorToldStarted, coordinatorWatchNews, coordinatorWatchRead, coordinatorWatchThread, type CoordinatorEventHit } from "@plannotator/shared/inbox/coordinator-watch";
 import { coordinatorDigest, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorRecap, coordinatorReminderLine, coordinatorWatchLine, coordinatorWatchNote, type CoordinatorDigestThread } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, coordinatorWakeUrgent, type CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
@@ -146,6 +146,8 @@ export interface CoordinatorWatch {
    * When a coordinator holds the thread, a crash told before is over: the next one is news.
    */
   agentStarted(threadId: string): void;
+  /** Its session ran a command now, one that only reads too: it takes its wakes (`COORDINATOR_WAKE_CAP` is for one that does not). */
+  acted(coordinatorId: string): void;
   close(): void;
 }
 
@@ -175,7 +177,7 @@ interface WaitPlace {
 }
 
 /** One line of news in a look. `urgent`: a live coordinator's at-once note; `wake`: starts one whose session ended. */
-type News = { thread_id: string; line: string; urgent: boolean; wake: boolean; /** How long after the last wake it goes. */ gap: number; told: CoordinatorTold; events: CoordinatorEvent[] };
+type News = { thread_id: string; line: string; urgent: boolean; wake: boolean; /** How long after the last wake it goes. */ gap: number; /** A crash with nothing done since the last one told. */ repeat: boolean; told: CoordinatorTold; events: CoordinatorEvent[] };
 /** What one look of a coordinator read, for its note, its digest or its wake. */
 interface LookParts {
   threads: CoordinatorThreadIn[];
@@ -188,6 +190,9 @@ interface LookParts {
 }
 /** The held threads whose news wakes an ended coordinator. */
 const urgentThreads = (news: readonly News[]) => [...new Set(news.filter((n) => n.wake).map((n) => n.thread_id))];
+
+/** All that wakes it is workers that crash each time they are started again. */
+const onlyRepeats = (news: readonly News[], due: number) => due === 0 && news.some((n) => n.wake) && news.every((n) => !n.wake || n.repeat);
 
 /** One watch loop is one filter: its thread and events, or every event. */
 const filterKey = (f: WaitFilter) => (f.thread ? `${f.thread} ${[...(f.on ?? [])].sort().join(",")}` : f.on ? `* ${[...f.on].sort().join(",")}` : "*");
@@ -237,23 +242,27 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   };
   /** The Inbox's last wake of its ended session, from the record. */
   const wokeOf = (c: InboxCoordinator) => c.watched?.woke ?? null;
-  /** When its session last did something itself: a command the record keeps, or its own words in its chat (not a failed turn's note). */
+  /** When its session last ran a command, one that only reads too (`acted`; those the record keeps are read there). */
+  const actedHere = new Map<string, number>();
+  /** When its session last did something itself: a command, or its own words in its chat (not a failed turn's note). */
   const actedAt = (c: InboxCoordinator, chat: CoordinatorChatIn): number =>
     Math.max(
-      0,
+      actedHere.get(c.id) ?? 0,
       ...[c.activity?.at(-1)?.at, c.summary?.at, c.pass?.started_at, c.pass?.ended_at, [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && !m.launch_note)?.created_at].map((at) => Date.parse(at ?? "") || 0),
     );
   /**
    * Its wakes in a row that each ended again (`COORDINATOR_WAKE_CAP`); none once the person wrote in its chat since the
-   * first, or once its session did something after the last: it takes its wakes, and the cap is for one that cannot.
+   * first, or once its session did something since: it takes its wakes, and the cap is for one that cannot.
+   * `repeats`: all it would hear is workers that crash each time they are started again (`coordinatorCrashRepeats`):
+   * starting them again is not work done, so the cap ends that round too.
    */
-  const streakOf = (c: InboxCoordinator): number => {
+  const streakOf = (c: InboxCoordinator, repeats: boolean): number => {
     const streak = c.watched?.streak;
     if (!streak) return 0;
     const chat = deps.chat(c);
     const wrote = chatPersonOf(chat).last_wrote;
     if (wrote && Date.parse(wrote) > Date.parse(streak.since)) return 0;
-    return actedAt(c, chat) > Date.parse(streak.last ?? c.watched?.wake_at ?? streak.since) ? 0 : streak.count;
+    return !repeats && actedAt(c, chat) > Date.parse(streak.since) ? 0 : streak.count;
   };
   let lastForced = Number.NEGATIVE_INFINITY;
   let soon: unknown = null;
@@ -320,6 +329,19 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     }
   };
 
+  /** A held thread's agent started again: what was told of its crash is over, here and in the record. */
+  const startedAgain = (id: string, threadId: string) => {
+    endsHere.get(id)?.delete(threadId);
+    const here = toldHere.get(id)?.get(threadId);
+    const over = coordinatorToldStarted(here?.told);
+    if (here && over) here.told = over;
+    try {
+      deps.coordinators.agentStarted(id, threadId);
+    } catch (error) {
+      deps.log(`[coordinator watch] that ${threadId}'s agent started again could not be saved: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   const live = () => deps.coordinators.list().filter(isLiveCoordinator);
   const watched = (c: InboxCoordinator) => c.managed.some(isLiveEntry) || (c.reminders?.length ?? 0) > 0 || [...waiters].some((w) => w.c === c.id);
   const isActive = () => !closed && deps.on() && live().some(watched);
@@ -364,7 +386,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   };
   const told = (c: InboxCoordinator, t: CoordinatorThreadIn, read: ReturnType<typeof coordinatorWatchRead>, was: CoordinatorThreadIn["entry"]["told"], at: number): CoordinatorTold => {
     const ended = endOf(c, t, read, at);
-    return { thread_id: t.entry.thread_id, ...coordinatorToldOf(read, was), ...(ended ? { ended } : {}) };
+    return { thread_id: t.entry.thread_id, ...coordinatorToldOf(read, was, at), ...(ended ? { ended } : {}) };
   };
 
   const digestThread = (t: CoordinatorThreadIn, chat: CoordinatorChatIn, changed: string | null, at: number): CoordinatorDigestThread => {
@@ -445,7 +467,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     place.returned.set(eventId(thread, first.hit), first.hit.at);
     if (hits.length === 1) raise(place, at);
     // What it now heard from its wait is not told again in a note or a digest (v2 §E): exactly what was returned.
-    const after = coordinatorToldAfterWait(readOf(first.t), wasOf(c, first.t), first.hit.event, first.hit.key);
+    const after = coordinatorToldAfterWait(readOf(first.t), wasOf(c, first.t), first.hit.event, at, first.hit.key);
     if (after) setTold(c, [{ thread_id: thread, ...after }], at);
     finishWait(w, { event: first.hit.event, thread, name: coordinatorWatchThread(first.t).name, detail: first.hit.detail, at: coordinatorIsoSeconds(new Date(first.hit.at).toISOString()), more: hits.length - 1 });
   };
@@ -521,7 +543,12 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     for (const t of threads) {
       const id = t.entry.thread_id;
       const read = readOf(t);
-      const was = wasOf(c, t);
+      let was = wasOf(c, t);
+      // Seen at work after a crash told: that crash is over, whoever started it again (by hand in a terminal too).
+      if (was && read.at_work && coordinatorCrashed(was.state)) {
+        startedAgain(c.id, id);
+        was = coordinatorToldStarted(was);
+      }
       wases.set(id, was);
       // An adopted thread's first read, or a thread the person took over: read silently.
       if (!was || deps.takenOver(id)) {
@@ -533,9 +560,10 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const lines = [...(isNews ? [{ line: coordinatorWatchLine(thread, read.change!), event: NOTE_EVENTS[read.state] }] : []), ...(coordinatorPersonReplied(read, was) ? [{ line: coordinatorWatchLine(thread, "replied"), event: NOTE_EVENTS.replied }] : [])];
       const events = lines.map((l) => l.event).filter((e): e is CoordinatorEvent => !!e);
       const fresh = coordinatorWatchNews(read, was);
-      const gap = !fresh ? COORDINATOR_WATCH_GAP_MS : COORDINATOR_URGENT.has(read.state) ? COORDINATOR_SELF_GAP_MS : COORDINATOR_OFF.has(read.state) ? COORDINATOR_CHECK_GAP_MS : COORDINATOR_WATCH_GAP_MS;
+      const repeat = fresh && coordinatorCrashRepeats(t, read, was);
+      const gap = !fresh || repeat ? COORDINATOR_WATCH_GAP_MS : COORDINATOR_URGENT.has(read.state) ? COORDINATOR_SELF_GAP_MS : COORDINATOR_OFF.has(read.state) ? COORDINATOR_CHECK_GAP_MS : COORDINATOR_WATCH_GAP_MS;
       // `wake`: news that starts a coordinator whose session ended (coordinator-wake.ts), not only `urgent`'s at-once note.
-      if (lines.length) news.push(...lines.map(({ line }) => ({ thread_id: id, line, urgent: fresh && COORDINATOR_URGENT.has(read.state), wake: fresh && coordinatorWakeUrgent(read.state, runOf(id)), gap, told: told(c, t, read, was, at), events })));
+      if (lines.length) news.push(...lines.map(({ line }) => ({ thread_id: id, line, urgent: fresh && COORDINATOR_URGENT.has(read.state), wake: fresh && coordinatorWakeUrgent(read.state, runOf(id)), gap, repeat, told: told(c, t, read, was, at), events })));
       // The first look at a thread it started, nothing wrong there: no change to tell.
       if (was === COORDINATOR_TOLD_NEW && lines.length === 0) {
         seed.push(told(c, t, read, null, at));
@@ -555,7 +583,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const run = deps.chatRun ? deps.chatRun(c) : null;
       const woke = wokeOf(c);
       const last = kept(c, lastWake.get(c.id), "wake_at");
-      const streak = streakOf(c);
+      const streak = streakOf(c, onlyRepeats(news, due.length));
       // The pace of what waits, as while it runs (a due reminder: a minute); 15 minutes once a wake was followed by
       // another end, so one that keeps ending does not spend its wakes (`COORDINATOR_WAKE_CAP`) within minutes.
       const gap = streak > 0 ? COORDINATOR_WATCH_GAP_MS : due.length ? COORDINATOR_SELF_GAP_MS : Math.min(COORDINATOR_WATCH_GAP_MS, ...news.filter((n) => n.wake).map((n) => n.gap));
@@ -673,8 +701,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const urgent = urgentThreads(news);
     if (written > 0) {
       // The person's Restart starts a new count; the Inbox's own wake adds one (a fresh count once they wrote there).
-      const count = forced ? 0 : streakOf(c);
-      const streak = forced ? null : { count: count + 1, since: count > 0 ? c.watched!.streak!.since : new Date(at).toISOString(), last: new Date(at).toISOString() };
+      const count = forced ? 0 : streakOf(c, onlyRepeats(news, due.length));
+      const streak = forced ? null : { count: count + 1, since: count > 0 ? c.watched!.streak!.since : new Date(at).toISOString() };
       setWatched(c, { woke: { at: new Date(at).toISOString(), threads: urgent, reminders: due.length }, streak });
       setNotRunning(c.id, null);
     } else {
@@ -777,23 +805,15 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (c?.watched?.streak) setWatched(c, { streak: null });
       setNotRunning(coordinatorId, null);
     },
+    acted(coordinatorId) {
+      actedHere.set(coordinatorId, now());
+    },
     agentStarted(threadId) {
       if (closed) return;
       const c = coordinatorOfChat(deps.coordinators.list(), threadId);
       if (c) setNotRunning(c.id, null);
       // A worker: a crash told before is over, so the next one is news.
-      for (const one of live()) {
-        if (!one.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))) continue;
-        endsHere.get(one.id)?.delete(threadId);
-        const here = toldHere.get(one.id)?.get(threadId);
-        const over = coordinatorToldStarted(here?.told);
-        if (here && over) here.told = over;
-        try {
-          deps.coordinators.agentStarted(one.id, threadId);
-        } catch (error) {
-          deps.log(`[coordinator watch] that ${threadId}'s agent started again could not be saved: ${error instanceof Error ? error.message : String(error)}`);
-        }
-      }
+      if (deps.on()) for (const one of live()) if (one.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))) startedAgain(one.id, threadId);
     },
     restart(coordinatorId) {
       if (closed || !deps.on()) return false;

@@ -55,7 +55,7 @@ export interface LaunchHostResult {
  * item waits in the Inbox (a deleted launch's session, a reply the person's Stop held).
  */
 export type LaunchDelivery = "delivered" | "queue" | "hold" | { failed: string } | { uncertain: string };
-/** A host's answer: also `handoff`, when the person opened the session in Terminal meanwhile. The engine holds the item for their next reply. */
+/** A host's answer: also `handoff`, when the person opened the session in Terminal meanwhile. The engine then holds what waited at that press for their next reply. */
 export type LaunchHostDelivery = LaunchDelivery | "handoff";
 
 /**

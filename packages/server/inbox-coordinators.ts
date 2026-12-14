@@ -105,6 +105,8 @@ export interface CoordinatorTold {
   finished?: string;
   reported?: string;
   silent?: string;
+  asked?: string;
+  crashed?: string;
   /** Absent: the one kept stays. */
   ended?: { key: string; at: string };
 }
@@ -139,7 +141,7 @@ function wokeOf(value: unknown): CoordinatorWoke | null {
 function streakOf(value: unknown): CoordinatorWakeStreak | null {
   const s = value as Partial<CoordinatorWakeStreak> | null;
   if (!s || typeof s !== "object" || !isText(s.since) || typeof s.count !== "number" || !Number.isInteger(s.count) || s.count < 1) return null;
-  return { count: Math.min(s.count, 999), since: s.since, ...(isText(s.last) ? { last: s.last } : {}) };
+  return { count: Math.min(s.count, 999), since: s.since };
 }
 
 /** A `{ text, at }` field, cleaned and cut as written; null when it is not one. */
@@ -195,6 +197,16 @@ function activityOf(value: unknown): InboxCoordinatorActivity | null {
   return { ...a, kind: a.kind!, thread_id: isText(a.thread_id) ? a.thread_id : null, text, at: a.at };
 }
 
+/** What `told` keeps of the last report, silence, question and crash told: short texts, or nothing. */
+const toldLastsOf = (told: { reported?: unknown; silent?: unknown; asked?: unknown; crashed?: unknown }) => {
+  const kept: { reported?: string; silent?: string; asked?: string; crashed?: string } = {};
+  for (const name of ["reported", "silent", "asked", "crashed"] as const) {
+    const value = told[name];
+    if (isText(value)) kept[name] = value.slice(0, 200);
+  }
+  return kept;
+};
+
 /** `told.ended`: a short key and a time, or nothing. */
 const endedOf = (value: unknown) => {
   const e = value as { key?: unknown; at?: unknown } | null | undefined;
@@ -209,7 +221,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   const { told: rawTold, done_at, released_at, status_line, flagged, ...rest } = e;
   const told =
     rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
-      ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...(isText(rawTold.reported) ? { reported: rawTold.reported.slice(0, 200) } : {}), ...(isText(rawTold.silent) ? { silent: rawTold.silent.slice(0, 200) } : {}), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
+      ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...toldLastsOf(rawTold), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
   const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
@@ -511,7 +523,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         const entry = c.managed.find((m) => m.thread_id === one.thread_id && isLiveEntry(m));
         if (!entry) continue;
         const ended = endedOf(one.ended) ?? entry.told?.ended;
-        entry.told = { state: one.state, at: now.toISOString(), key: one.key.slice(0, 200), ...(one.person ? { person: one.person } : {}), ...(one.seen !== undefined ? { seen: one.seen.slice(0, 600) } : {}), ...(one.finished ? { finished: one.finished.slice(0, 200) } : {}), ...(one.reported ? { reported: one.reported.slice(0, 200) } : {}), ...(one.silent ? { silent: one.silent.slice(0, 200) } : {}), ...(ended ? { ended } : {}) };
+        entry.told = { state: one.state, at: now.toISOString(), key: one.key.slice(0, 200), ...(one.person ? { person: one.person } : {}), ...(one.seen !== undefined ? { seen: one.seen.slice(0, 600) } : {}), ...(one.finished ? { finished: one.finished.slice(0, 200) } : {}), ...toldLastsOf(one), ...(ended ? { ended } : {}) };
         changed = true;
       }
       if (changed) save();

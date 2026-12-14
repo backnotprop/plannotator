@@ -70,6 +70,8 @@ export interface CoordinatorAgentDeps {
   run?: (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** `remind`, `reminders`, `forget`, `wait` (inbox-coordinator-remind.ts `createCoordinatorRemind`). Absent: they are refused. */
   remind?: (ask: CoordinatorRemindAsk, c: InboxCoordinator, signal?: AbortSignal) => Promise<{ text: string; json: unknown }>;
+  /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
+  acted?: (coordinatorId: string) => void;
   now?: () => number;
 }
 
@@ -369,6 +371,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     try {
       const ask = coordinatorAskOf(await deps.readBody(req));
       const c = coordinatorOfSession(deps, ask.session);
+      deps.acted?.(c.id);
       if ((isCoordinatorRunVerb(ask.verb) && !deps.run) || (isCoordinatorRemindVerb(ask.verb) && !deps.remind)) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
       if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done" || ask.verb === "stop" || ask.verb === "restart" || ask.verb === "remind" || ask.verb === "forget") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);
       // A send opens a thread as a start does: the same starts a minute.
