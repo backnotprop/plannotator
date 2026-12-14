@@ -632,7 +632,8 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
     position: absolute; top: -8px; right: 0; z-index: 1; width: auto; height: 30px; margin: 0; padding: 0 4px; border-radius: 8px;
     background: var(--card); opacity: 0; transition: opacity 120ms;
   }
-  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"]:is(:hover, :focus-within) > .ib-fline { opacity: 1; }
+  /* Not on any focus inside: after a click on a picture or file, it would sit over the first line. */
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"]:is(:hover, :has(> .ib-fline :focus-visible)) > .ib-fline { opacity: 1; }
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"] + .ib-message[data-author="agent"] > .ib-fline > :not(.ib-fl-tm) { display: none; }
 }
 @media (hover: none) {
