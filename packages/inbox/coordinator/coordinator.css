@@ -315,7 +315,9 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-co-suggestion strong { font-weight: 550; color: var(--foreground); margin-right: 4px; }
 .ib-co-panel .ib-co-steps { width: auto; min-width: 25px; }
 .pn-inbox .ib-co-panel .ib-co-count { top: 2px; left: 0; right: auto; justify-content: center; height: 30px; }
-.ib-co-panel .ib-co-peek { padding-left: 32px; }
+/* Keep an action or terminal request visible until the disclosure actually contains that prompt. */
+.ib-co-li:has(.ib-co-question[data-repeats-reason]) .ib-co-l2,
+.ib-co-peek:has(ul, .ib-co-suggestion) .ib-co-empty-history { display: none; }
 .ib-co-question { display: grid; width: 100%; gap: 2px; text-align: left; background: none; border: 0; padding: 6px 8px; margin: 0 0 4px; color: inherit; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; border-radius: 5px; }
 .ib-co-question:hover { background: var(--co-step); }
 .ib-co-question > span:last-child { color: var(--muted-foreground); }

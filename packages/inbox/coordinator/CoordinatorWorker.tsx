@@ -67,9 +67,9 @@ export function WorkerHistory({ line, open, visible }: { line: CoordinatorLine; 
   return (
     <>
       {notice}
-      {!notice && !questions.length && <div className="ib-co-retry">No questions yet</div>}
+      {!notice && !questions.length && <div className="ib-co-retry ib-co-empty-history">No questions yet</div>}
       {questions.map((q) => (
-        <button type="button" className="ib-co-question" key={q.message_id + ':' + q.key}
+        <button type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined} key={q.message_id + ':' + q.key}
           onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
           <span dir="auto">{q.prompt}</span>
           <span data-pending={pending(q) || undefined} dir="auto">{answerOf(q)}</span>
