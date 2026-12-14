@@ -18,6 +18,8 @@ export interface SpaceLabels {
   readonly workingOn: (step: string) => string;
   readonly quietFor: (minutes: number) => string;
   readonly closeTab: (tab: string) => string;
+  /** Read after a tab's name while an agent works on its document. */
+  readonly liveTab: string;
   readonly thread: string;
   readonly decisions: string;
   /** "1 question for you": a list draws as separate runs of text. */
@@ -89,6 +91,7 @@ export const defaultSpaceLabels: SpaceLabels = {
   quietFor: (minutes) =>
     minutes < 60 ? `Quiet for ${String(minutes)} min` : `Quiet for ${String(Math.floor(minutes / 60))} h`,
   closeTab: (tab) => `Close ${tab}`,
+  liveTab: "an agent is working on it",
   thread: "Thread",
   decisions: "Decisions",
   questions: (n, forYou) => {
