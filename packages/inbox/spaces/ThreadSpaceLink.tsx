@@ -7,10 +7,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Icon } from '../icons';
 import { onSpacesHeard } from './spaceEvents';
 import { spacesApi } from './spacesApi';
+import { spacesOnOf } from './spacesOn';
 
 const linked = new Map<string, string | null>();
 
-export function useThreadSpace(threadId: string | null, on: boolean, open: (spaceId: string) => void): ReactNode {
+export function useThreadSpace(threadId: string | null, settings: Parameters<typeof spacesOnOf>[0], open: (spaceId: string) => void): ReactNode {
+  const on = spacesOnOf(settings);
   const [, drew] = useState(0);
   useEffect(() => {
     if (!on || !threadId) return;

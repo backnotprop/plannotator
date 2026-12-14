@@ -48,7 +48,7 @@ export function stateView(state: PlanState, now: Date): SpaceStateView {
       status: s.status,
       note: s.status === 'needs_you' ? (s.note ?? s.needs) : s.note,
       detail: s.detail,
-      doneOn: s.status === 'done' && s.at ? day(s.at, now) : undefined,
+      doneOn: s.status === 'done' && s.at ? new Date(s.at).toLocaleDateString([], { month: 'short', day: 'numeric' }) : undefined,
     })),
     noSteps: 'No steps yet',
   };

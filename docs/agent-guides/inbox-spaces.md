@@ -2,7 +2,7 @@
 
 A space on this computer, on the same model as hosted Spaces, so a local space can sync to the cloud later. The model is the public package `@plannotator/contract` (pinned in `packages/shared/package.json`): its events, its reducer `apply`, `PlanState`, kinds and `stateVersion`. The Inbox stores the same events and folds them with the same `apply`; there is no second model. Bun only (the Inbox); no Pi mirror: the Pi server serves no Inbox.
 
-This is the foundation only: a store, the agents' tools and the window's routes. The window draws nothing of it yet.
+A store, the agents' tools, the window's routes, and the window's Spaces page (below, "The window").
 
 ### The switch
 
@@ -64,6 +64,16 @@ Not here yet, against hosted: `put_file`, `upload_link` and attachments (no loca
 In the Inbox API table (`server-and-storage.md`): `GET`/`POST /api/inbox/spaces`, `GET /api/inbox/spaces/:id` (`?since=`), `POST /api/inbox/spaces/:id/events`. Writes are the person's, from this computer's Inbox window only: the device door's route list has no spaces route, so a phone or a linked computer's window does not reach them yet. The person sends only what this Inbox can honour and a later sync can push as it is (`PERSON_EVENT_TYPES`, `packages/server/inbox-spaces-person.ts`): `plan.started` (the agent is the space's author when an agent made it, else an agent already in it, and on record in `actors.jsonl`; recorded as on record, whatever name was sent), `plan.sent_back`, `question.answered`, `message.posted`, `comment.added`, `comment.replied`, `comment.resolved`, `comment.reopened`, `plan.done`. Every tag names someone already in the space; no attachments and no comment anchored on a file (no local file store). Anything else (`plan.created`, which is the POST that makes a space, `file.put`, `file.approved`, `plan.handed`, `comments.sent`, `guest.*`…) is refused `400 event_not_allowed`.
 
 Not through the cloud agent door: a paired cloud agent's context drops the switch and the store (`contextFor` in `inbox-agent-door.ts`), so the door neither lists nor serves a space tool, and its refusals name none. An agent started for one thread reaches only its `STARTED_TOOLS`.
+
+### The window
+
+Only while the switch is on: the Inbox sends `experimental.spaces` in its settings only then, so with it off the window draws no row, has no page and makes no space request (`packages/inbox/spaces/`).
+
+- **Address.** `#spaces` (the list) and `#spaces=<pln_id>` (one space), as every Inbox page is a hash (`app/route.ts`); back, forward and reload keep it. With the switch off the page sends the address to the Inbox, as Grid's does. An id this Inbox does not keep shows the list with "Nothing open".
+- **Ways in.** The sidebar's Spaces row, right under Inbox (`SpacesNav.tsx`; not a Customize item yet), and "Open space" in a thread's top bar while the thread links to a space (`ThreadSpaceLink.tsx`: `GET /api/inbox/spaces?thread_id=`, the newest). The space's own "Open thread" goes back to the thread it came from (`origin_thread_id`); a space with none needs no thread at all.
+- **The page** (`SpacesPage.tsx`, its own chunk, fetched while the window is idle once the row draws and drawn directly, never through Suspense): the shared parts of `@plannotator/ui/components/space`, its state (`SpaceState`) beside its tabs (`SpaceTabs`: Overview, then Thread), fed from `spaceView.ts`, which derives every display shape from the state and the events and stores none. The Thread tab is the space's own events; its composer posts `message.posted` (keyed), its draft kept in this browser. Open tab and filter per space in `sessionStorage`.
+- **One truth, events and catch-up** (`spaceStore.ts`). The window folds the log with the contract's `apply` (`@plannotator/shared/inbox/spaces/fold`): the first read takes every event; each write the store makes sends the windows `event: spaces` `{ id, seq }` (`SpaceStore.listen`, only while the switch is on), and a space whose seq is behind reads `?since=` its own seq, as every open space does when the stream reconnects. One read at a time per space and at most one more, so a burst is one or two reads; a log that no longer folds onto the copy is read whole once. The 8 spaces opened last stay in memory.
+- **Not yet.** Answering a question (open questions show their choices read-only), files and artifacts (no local file store), the people row and liveliness (presence, `/activity-rules`), Recent in the sidebar, the phone page, and a linked computer's spaces: the window reads through `apiGet`/`inboxUrl`, so they follow once the device door serves spaces.
 
 ### What a later sync does
 

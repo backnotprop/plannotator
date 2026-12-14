@@ -31,7 +31,6 @@ import { useFocusSubject } from './focusSubject';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import type { ThreadSlotHost } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { spacesOnOf } from '../spaces/spacesOn';
 import { projectPlusOn } from '../compose/model';
 
 export interface ThreadSlotProps {
@@ -90,12 +89,10 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const stepsRead = thread ? threadStepsRead(thread.thread_id, settings?.steps) : null;
   useFarStepsReread(thread?.thread_id, (id) => host.stepsBus.emit(id));
   const backLabel = fromCard ? 'Board' : route.reviews ? 'Reviews' : listTitle;
-  // The thread's canvas (canvas/useThreadCanvas.tsx): over the whole window while open; its pens only while it is on.
+  // The thread's canvas (canvas/useThreadCanvas.tsx): over the whole window while open; its pens only while it is on. Beside its pen, Open space (spaces/ThreadSpaceLink.tsx).
   const canvas = useThreadCanvas(thread, host);
-  // Open space (spaces/ThreadSpaceLink.tsx): the local space this thread links to, beside the canvas's pen.
-  const spaceLink = useThreadSpace(thread?.thread_id ?? null, spacesOnOf(settings), (space) => leave({ page: 'spaces', project: null, thread: null, space }));
-  // A thread that throws while it draws says so in the pane; the sidebar and the list stay (ui's RegionBoundary). Try
-  // again mounts the pane afresh, which reads its reply draft back from the server (replyDraft.ts flushes on unmount).
+  const spaceLink = useThreadSpace(thread?.thread_id ?? null, settings, (space) => leave({ page: 'spaces', project: null, thread: null, space }));
+  // A thread that throws while it draws says so in the pane; the sidebar and the list stay (ui's RegionBoundary). Try again mounts the pane afresh, which reads its reply draft back from the server (replyDraft.ts flushes on unmount).
   // The notice takes the header's Back too, and the address names the thread (a reload opens it again): its own Back, in the header's words, closes the pane (on a phone, back to the list).
   return (
     <DiagramThreadScope scope={scope} thread={thread} side={side} showToast={host.showToast} afterWrite={host.afterWrite}>
@@ -206,8 +203,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
           })()}
           machine={machines.linked.find((m) => m.id === machineOf(thread.thread_id)) ?? null}
           agentContext={host.threadAgentContext}
-          // A session's name in the thread's header filters the list to that agent, as the sidebar's agent does,
-          // and keeps this thread on screen (the person is reading it); a second click shows everything again.
+          // A session's name in the thread's header filters the list to that agent, as the sidebar's agent does, and keeps this thread on screen (the person is reading it); a second click shows everything again.
           agentFilter={route.page === 'inbox' ? (route.agent ?? null) : null}
           onAgentFilter={(agentId) => leave({ page: 'inbox', project: null, machine: null, agent: agentId, thread: route.page === 'inbox' ? route.thread : null })}
           onMachineUpdate={pageOffersUpdates(settings) ? (id) => host.setMachineUpdateOpen({ id, snooze: false }) : undefined}
