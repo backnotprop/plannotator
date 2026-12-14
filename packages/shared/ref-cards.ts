@@ -613,7 +613,17 @@ export interface RefCardsSizes {
  */
 export type BitbucketRefReader = (ref: { workspace: string; repo: string; number: number }, signal?: AbortSignal) => Promise<ForgeRefCardData>;
 
-/** A Bitbucket reader's failure as a card error. */
+/**
+ * Forgejo and Gitea pull requests (#4700), read over the instance's API with the token the review app holds for it
+ * (`fetchFjPRCard`). `hosts`: the hosts (`host`, or `host:port`) this computer holds a token for, the only ones ever
+ * asked; any other answers `unsupported`, as a GitLab host glab is not signed in to does.
+ */
+export interface ForgejoRefReader {
+  hosts(): ReadonlySet<string>;
+  read(ref: { host: string; owner: string; repo: string; number: number }, signal?: AbortSignal): Promise<ForgeRefCardData>;
+}
+
+/** A Bitbucket (or Forgejo) reader's failure as a card error. */
 export function bitbucketRefErrorOf(error: unknown): ForgeRefCardError {
   const status = typeof (error as { status?: unknown } | null)?.status === "number" ? (error as { status: number }).status : 0;
   if (status === 401) return "signed_out";
@@ -632,6 +642,8 @@ export function createRefCards(options: {
    * slot is given back and the card says it couldn't load. Tests pass a short one.
    */
   bitbucketTimeoutMs?: number;
+  /** Forgejo and Gitea pull requests on a host with a token (absent: they answer `unsupported`); `bitbucketTimeoutMs` limits them too. */
+  forgejo?: ForgejoRefReader;
   now?: () => number;
   /** Avatar URL → data URI (default: `fetchAvatarDataUri`). */
   avatar?: (url: string) => Promise<string | null>;
@@ -725,6 +737,7 @@ export function createRefCards(options: {
    */
   const fetchesFrom = async (ref: ForgeRef): Promise<boolean> => {
     if (ref.platform === "bitbucket") return !!options.bitbucket && ref.host === "bitbucket.org" && ref.kind === "pull";
+    if (ref.platform === "forgejo") return !!options.forgejo && ref.kind === "pull" && forgeHostTrusted(ref, options.forgejo.hosts());
     if (forgeHostTrusted(ref, new Set())) return true;
     return forgeHostTrusted(ref, await signedInHosts(ref.platform === "github" ? "gh" : "glab"));
   };
@@ -753,20 +766,20 @@ export function createRefCards(options: {
   };
 
   const bitbucketTimeoutMs = options.bitbucketTimeoutMs ?? REF_TIMEOUT_MS;
-  const fetchBitbucket = async (ref: ForgeRef, read: BitbucketRefReader): Promise<ForgeRefCardResult> => {
+  const fetchBitbucket = async (ref: ForgeRef, read: (signal: AbortSignal) => Promise<ForgeRefCardData>): Promise<ForgeRefCardResult> => {
     // The same limit as a CLI's: past it the requests are aborted and the slot is free again. The race also covers a
     // wait the signal cannot stop (a token command still running answers its later reads from its own cache).
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        reject(new Error("Bitbucket did not answer in time"));
+        reject(new Error("The forge did not answer in time"));
         controller.abort();
       }, bitbucketTimeoutMs);
     });
     try {
-      const data = await Promise.race([read({ workspace: ref.owner, repo: ref.repo, number: ref.number }, controller.signal), late]).finally(() => clearTimeout(timer));
-      for (const p of [data.author, data.lastComment?.author, ...data.assignees]) if (p?.avatarUrl) p.avatarUrl = bitbucketAvatar(p.avatarUrl);
+      const data = await Promise.race([read(controller.signal), late]).finally(() => clearTimeout(timer));
+      if (ref.platform === "bitbucket") for (const p of [data.author, data.lastComment?.author, ...data.assignees]) if (p?.avatarUrl) p.avatarUrl = bitbucketAvatar(p.avatarUrl);
       await inlineAvatars(data);
       return { ok: true, data, fetchedAt: now() };
     } catch (error) {
@@ -799,9 +812,16 @@ export function createRefCards(options: {
 
   const fetchOnce = async (ref: ForgeRef): Promise<ForgeRefCardResult> => {
     if (now() < (rateLimitedUntil.get(ref.host) ?? 0)) {
-      return ref.platform === "bitbucket" ? fail("rate_limited") : failRun("rate_limited", ref, { stdout: "", stderr: "", exitCode: 1 }, now(), "rate_limited");
+      return ref.platform === "bitbucket" || ref.platform === "forgejo" ? fail("rate_limited") : failRun("rate_limited", ref, { stdout: "", stderr: "", exitCode: 1 }, now(), "rate_limited");
     }
-    if (ref.platform === "bitbucket") return options.bitbucket ? fetchBitbucket(ref, options.bitbucket) : fail("unsupported");
+    if (ref.platform === "bitbucket") {
+      const bitbucket = options.bitbucket;
+      return bitbucket ? fetchBitbucket(ref, (signal) => bitbucket({ workspace: ref.owner, repo: ref.repo, number: ref.number }, signal)) : fail("unsupported");
+    }
+    if (ref.platform === "forgejo") {
+      const forgejo = options.forgejo;
+      return forgejo ? fetchBitbucket(ref, (signal) => forgejo.read({ host: ref.host, owner: ref.owner, repo: ref.repo, number: ref.number }, signal)) : fail("unsupported");
+    }
     if (isProfileRef(ref)) return fetchProfile(ref as unknown as ForgeProfileRef);
     const { cli, args } = queryArgs(ref);
     const startedAt = now();
@@ -892,14 +912,15 @@ export function createRefCards(options: {
       if (!ref) return null;
       // Try again after signing in or installing: what the CLI said about its hosts, and its status check for this
       // host, are read again now, not after their cache period.
-      if (retry && ref.platform !== "bitbucket") {
+      const byCli = ref.platform !== "bitbucket" && ref.platform !== "forgejo";
+      if (retry && byCli) {
         const cli = ref.platform === "github" ? "gh" : "glab";
         authHosts.delete(cli);
         tools.forget(cli, ref.host);
       }
       if (!(await fetchesFrom(ref))) {
         // Not installed says so on any host (its words name no host); otherwise nothing runs for a host the CLI does not read.
-        if (ref.platform !== "bitbucket" && (await cliHosts(ref.platform === "github" ? "gh" : "glab")).missing) {
+        if (byCli && (await cliHosts(ref.platform === "github" ? "gh" : "glab")).missing) {
           const problem = toolProblem("missing", { cli: ref.platform === "github" ? "gh" : "glab", host: ref.host, kind: profile ? undefined : ref.kind }, new Date(now()));
           return { ok: false, error: "cli_missing", problem, fetchedAt: now() };
         }

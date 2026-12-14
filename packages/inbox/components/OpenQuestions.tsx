@@ -23,6 +23,7 @@ import {
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { Tip } from './Tip';
 import { pickWords } from './ReplacedQuestion';
+import { plainLabel } from '../folding';
 import { decideThreadLabel } from '../decisions/entry';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 import { drawOpenQuestionsForm, drawStepsFit, fitFootRow, footFitCandidates, footFitCandidatesWithSteps, laidOutChildren, openQuestionsFormText, type FootFit, type OpenQuestionsLabelForm } from '../footFit';
@@ -528,6 +529,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                 const place = q.question.attachment ? `in ${q.question.attachment.name}` : openQuestionPlaceWords(places.get(q.id) ?? 'below');
                 const when = whenTime(q.at);
                 const skipped = openQuestionSkipped(q);
+                const prompt = plainLabel(q.prompt);
                 const stateWords = skipped
                   ? 'Skipped'
                   : state?.kind === 'draft'
@@ -537,12 +539,12 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                       : state?.kind === 'holds'
                         ? `Holds up ${state.count}`
                         : '';
-                const ariaLabel = [q.prompt, stateWords, `${when}, ${place}`].filter(Boolean).join('. ');
+                const ariaLabel = [prompt, stateWords, `${when}, ${place}`].filter(Boolean).join('. ');
                 const body = (
                   <>
                     <span className="ib-oq-main">
                       <span className="ib-oq-p" dir="auto">
-                        {q.prompt}
+                        {prompt}
                       </span>
                       <span className="ib-oq-meta">
                         {/* Skipped: the row goes quiet ("Skipped · time · place"), never "Draft · Skipped". */}
@@ -571,7 +573,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                     <Menu.CheckboxItem
                       key={q.id}
                       className="ib-oq-row"
-                      label={q.prompt}
+                      label={prompt}
                       data-open-question={q.id}
                       data-select=""
                       data-skipped={skipped ? '' : undefined}
@@ -592,7 +594,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                   <Menu.Item
                     key={q.id}
                     className="ib-oq-row"
-                    label={q.prompt}
+                    label={prompt}
                     data-open-question={q.id}
                     data-skipped={skipped ? '' : undefined}
                     aria-label={ariaLabel}
@@ -620,12 +622,13 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                     const state = openActionState(item);
                     const place = openQuestionPlaceWords(places.get(item.id) ?? 'below');
                     const when = whenTime(item.at);
-                    const ariaLabel = [item.prompt, 'Action item', stateWordsOf(state), `${when}, ${place}`].filter(Boolean).join('. ');
+                    const prompt = plainLabel(item.prompt);
+                    const ariaLabel = [prompt, 'Action item', stateWordsOf(state), `${when}, ${place}`].filter(Boolean).join('. ');
                     return (
                       <Menu.Item
                         key={item.id}
                         className="ib-oq-row"
-                        label={item.prompt}
+                        label={prompt}
                         data-open-action={item.id}
                         aria-label={ariaLabel}
                         onClick={() => {
@@ -642,7 +645,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                         </span>
                         <span className="ib-oq-main">
                           <span className="ib-oq-p" dir="auto">
-                            {item.prompt}
+                            {prompt}
                           </span>
                           <span className="ib-oq-meta">
                             {state?.kind === 'stopped' && <span className="ib-badge ib-b-stop ib-oq-badge">Stopped</span>}

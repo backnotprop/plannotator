@@ -355,7 +355,6 @@ packages/inbox/reactionSkillEnter.test.tsx
 packages/inbox/reactionSkillList.test.tsx
 packages/inbox/replyHoldTray.test.tsx
 packages/inbox/reactEveryMessage.test.tsx
-packages/inbox/reactFaceSelect.test.tsx
 packages/inbox/actionChecklist.test.tsx
 packages/inbox/keyboardKeys.test.tsx
 packages/inbox/keyGuardsPageQueries.test.tsx
@@ -1216,12 +1215,16 @@ packages/inbox/super/superFilterLoad.test.tsx
 packages/inbox/super/agentCurates.test.tsx
 packages/inbox/super/agentCuratesSave.test.tsx
 packages/inbox/super/superWatch.test.tsx
+packages/inbox/super/superSwitch.test.tsx
+packages/inbox/super/composioKey.test.tsx
 packages/inbox/super/quietList.test.tsx
 packages/inbox/super/appLogo.test.tsx
+packages/inbox/super/appStack.test.tsx
 packages/inbox/super/curatedTruth.test.tsx
 packages/inbox/super/superSettingsSave.test.tsx
 packages/inbox/super/superEmptySettings.test.tsx
 packages/inbox/super/superGroupingShown.test.tsx
+packages/inbox/super/focusApps.test.tsx
 packages/inbox/compose/threadNameChipHold.test.tsx
 packages/inbox/skillFileOpen.dom.test.tsx
 packages/inbox/reviewAnalysis.test.tsx
@@ -1285,3 +1288,6 @@ packages/inbox/phoneMenuSheet.test.tsx
 packages/inbox/doneBandList.test.tsx
 packages/ui/components/rtlText.test.tsx
 packages/review-editor/components/FileTree.samePath.test.tsx
+packages/ui/components/Viewer.commentWithin.test.tsx
+packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
+packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx

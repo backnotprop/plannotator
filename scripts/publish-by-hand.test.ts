@@ -218,33 +218,25 @@ function world(registry: Record<string, string[]>, originUrl = CANONICAL) {
 			FAKE_NPM_LOG: npmLog,
 			BUILD_LOG: buildLog,
 			PUBLISH_BY_HAND_VIEWER_BASE: `http://127.0.0.1:${server.port}/v1/`,
-			PUBLISH_BY_HAND_WAIT_SECONDS: "10",
 			...extra,
 		}),
 	};
 }
 
-const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-
 /**
  * Runs the script from the world's (old, dirty) start folder the way the owner does:
  * `bash <(…)` (process substitution, the default) or `bash -c "$(…)" publish-by-hand`.
- * `tty` gives it a terminal through script(1).
+ * Without a terminal, as the script needs none.
  */
 async function run(
 	w: ReturnType<typeof world>,
 	args: string[],
-	opts: { tty?: boolean; env?: Record<string, string>; form?: "procsub" | "bash-c" } = {},
+	opts: { env?: Record<string, string>; form?: "procsub" | "bash-c" } = {},
 ) {
-	const cmd =
+	const argv =
 		opts.form === "bash-c"
 			? ["bash", "-c", readFileSync(SCRIPT, "utf8"), "publish-by-hand", ...args]
 			: ["bash", "-c", 'bash <(cat "$0") "$@"', SCRIPT, ...args];
-	const argv = !opts.tty
-		? cmd
-		: process.platform === "darwin"
-			? ["script", "-q", "/dev/null", ...cmd]
-			: ["script", "-qec", cmd.map(quote).join(" "), "/dev/null"];
 	const proc = Bun.spawn(argv, { cwd: w.start, env: w.env(opts.env), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
 	const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
 	return { code, out: (out + err).replace(/\r/g, "") };
@@ -253,32 +245,14 @@ async function run(
 const T = 60_000;
 
 describe("publish-by-hand.sh", () => {
-	test("without a terminal it prints the plan from the newest release tag and publishes nothing", async () => {
-		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
-		const r = await run(w, []);
-		expect(r.code).toBe(0);
-		const tagged = sh(originDir, "git", "rev-parse", "v1.10.0^{commit}");
-		expect(r.out).toContain(`Publishing from v1.10.0 (the newest release tag on origin) at ${tagged}`);
-		expect(r.out).toContain("1.1.0 -> 1.2.0");
-		expect(r.out).toMatch(/@plannotator\/diagrams\s+0\.1\.0 -> 0\.1\.0\s+already on npm/);
-		expect(r.out).toMatch(/@plannotator\/cline\s+none -> 0\.9\.0\s+publish \(first publish\), from tag v0\.9\.0/);
-		expect(r.out).toContain("Not publishing: there is no terminal");
-		expect(w.published()).toEqual([]);
-		expect(w.builds()).toEqual([]);
-	}, T);
-
-	test("in CI it does not publish even with a terminal", async () => {
-		const w = world({ "@plannotator/core": ["1.1.0"] });
-		const r = await run(w, [], { tty: true, env: { CI: "true" } });
-		expect(r.code).toBe(0);
-		expect(r.out).toContain("Not publishing: this is CI");
-		expect(w.published()).toEqual([]);
-	}, T);
-
-	test("--dry-run builds and checks every package in order, runs prepack once, and publishes nothing", async () => {
+	test("--dry-run plans from the newest release tag, builds and checks every package in order, and publishes nothing", async () => {
 		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
 		const r = await run(w, ["--dry-run"]);
 		expect(r.code).toBe(0);
+		const tagged = sh(originDir, "git", "rev-parse", "v1.10.0^{commit}");
+		expect(r.out).toContain(`Publishing from v1.10.0 (the newest release tag on origin) at ${tagged}`);
+		expect(r.out).toMatch(/@plannotator\/diagrams\s+0\.1\.0 -> 0\.1\.0\s+already on npm/);
+		expect(r.out).toMatch(/@plannotator\/cline\s+none -> 0\.9\.0\s+publish \(first publish\), from tag v0\.9\.0/);
 		const order = [...r.out.matchAll(/^Building (\S+) (\d+\.\d+\.\d+)/gm)].map((m) => `${m[1]}@${m[2]}`);
 		expect(order).toEqual(["@plannotator/core@1.2.0", "@plannotator/ui@2.0.0", "@plannotator/cline@0.9.0"]);
 		expect(w.builds().sort()).toEqual(["prepack core", "prepublishOnly cline"]);
@@ -291,7 +265,7 @@ describe("publish-by-hand.sh", () => {
 
 	test("publishes in order from the newest release tag, never the old folder, skipping what npm has", async () => {
 		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
-		const r = await run(w, [], { tty: true });
+		const r = await run(w, []);
 		expect(r.code).toBe(0);
 		expect(w.published().map((a) => a.at(-1))).toEqual(["@plannotator/core@1.2.0", "@plannotator/ui@2.0.0", "@plannotator/cline@0.9.0"]);
 		expect(w.published().map((a) => a.slice(2, -1))).toEqual([
@@ -314,7 +288,7 @@ describe("publish-by-hand.sh", () => {
 
 	test('also works started as bash -c "$(git show …)" publish-by-hand from an old, dirty folder', async () => {
 		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
-		const r = await run(w, [], { tty: true, form: "bash-c" });
+		const r = await run(w, [], { form: "bash-c" });
 		expect(r.code).toBe(0);
 		expect(w.published().map((a) => a.at(-1))).toEqual(["@plannotator/core@1.2.0", "@plannotator/ui@2.0.0", "@plannotator/cline@0.9.0"]);
 		const help = await run(w, ["--help"], { form: "bash-c" });
@@ -348,11 +322,10 @@ describe("publish-by-hand.sh", () => {
 		// A tag origin has is fine, and so is origin/main (for someone who deployed guides.show).
 		const ok = await run(w, ["--dry-run", "--ref", "v0.9.0"]);
 		expect(ok.out).toContain(`Publishing from v0.9.0 at ${oldSha}`);
-		const main = await run(w, ["--ref", "origin/main"]);
+		const main = await run(w, ["--dry-run", "--ref", "origin/main"]);
 		expect(main.code).toBe(0);
 		expect(main.out).toContain(`Publishing from origin/main at ${sh(originDir, "git", "rev-parse", "main")}`);
 		expect(main.out).toContain("1.1.0 -> 1.3.0");
-		expect(main.out).toContain("--ref origin/main");
 		expect(w.npmCalls().filter((a) => a[0] === "publish")).toEqual([]);
 	}, 2 * T);
 
@@ -365,30 +338,30 @@ describe("publish-by-hand.sh", () => {
 		expect(w.published()).toEqual([]);
 	}, T);
 
-	test("stops at the first failed publish, says what went out, and a second run finishes the rest", async () => {
+	test("a failed publish skips what pins it, still publishes the rest, exits non-zero, and a second run finishes", async () => {
 		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
-		const first = await run(w, [], { tty: true, env: { FAKE_NPM_FAIL: "@plannotator/ui" } });
+		const first = await run(w, [], { env: { FAKE_NPM_FAIL: "@plannotator/core" } });
 		expect(first.code).toBe(1);
-		expect(first.out).toContain("Published in this run: @plannotator/core 1.2.0");
-		expect(first.out).toContain("Not published: @plannotator/ui 2.0.0, @plannotator/cline 0.9.0");
-		expect(w.published().map((a) => a.at(-1))).toEqual(["@plannotator/core@1.2.0", "@plannotator/ui@2.0.0"]);
-		expect(w.registry("@plannotator/cline")).toEqual([]);
+		expect(first.out).toContain("SKIPPED: @plannotator/ui 2.0.0 pins @plannotator/core 1.2.0");
+		expect(first.out).toContain("Published: @plannotator/cline 0.9.0");
+		expect(first.out).toMatch(/Not published: @plannotator\/core 1\.2\.0, @plannotator\/ui 2\.0\.0/);
+		expect(w.registry("@plannotator/ui")).toEqual(["1.9.0"]);
+		expect(w.registry("@plannotator/cline")).toEqual(["0.9.0"]);
 
-		const second = await run(w, [], { tty: true });
+		const second = await run(w, []);
 		expect(second.code).toBe(0);
-		expect(second.out).toMatch(/@plannotator\/core\s+1\.2\.0 -> 1\.2\.0\s+already on npm/);
 		expect(w.published().map((a) => a.at(-1))).toEqual([
 			"@plannotator/core@1.2.0",
-			"@plannotator/ui@2.0.0",
-			"@plannotator/ui@2.0.0",
 			"@plannotator/cline@0.9.0",
+			"@plannotator/core@1.2.0",
+			"@plannotator/ui@2.0.0",
 		]);
 		expect(w.registry("@plannotator/core")).toEqual(["1.1.0", "1.2.0"]);
 	}, 2 * T);
 
 	test("--only ui refuses while the core it pins is not on npm", async () => {
 		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
-		const r = await run(w, ["--only", "ui"], { tty: true });
+		const r = await run(w, ["--only", "ui"]);
 		expect(r.code).toBe(3);
 		expect(r.out).toContain("pins @plannotator/core 1.2.0, which npm does not have");
 		expect(w.published()).toEqual([]);
@@ -396,7 +369,7 @@ describe("publish-by-hand.sh", () => {
 
 	test("stops before core when guides.show does not serve the viewer core pins", async () => {
 		const w = world({ "@plannotator/core": ["1.1.0"], "@plannotator/diagrams": ["0.1.0"], "@plannotator/ui": ["1.9.0"] });
-		const r = await run(w, [], { tty: true, env: { PUBLISH_BY_HAND_VIEWER_BASE: `http://127.0.0.1:${server.port}/missing/` } });
+		const r = await run(w, [], { env: { PUBLISH_BY_HAND_VIEWER_BASE: `http://127.0.0.1:${server.port}/missing/` } });
 		expect(r.code).toBe(1);
 		expect(r.out).toContain("Stopped before core");
 		expect(w.published()).toEqual([]);

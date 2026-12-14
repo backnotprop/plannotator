@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 // Imported statically and BEFORE any PLANNOTATOR_DATA_DIR is set: this module's
 // import-time side effects used to freeze the data directory, so a later env
 // change was silently ignored while every other consumer resolved it live.
-import { getHistoryDir, getVersionCount, listVersions, saveToHistory } from "./storage";
+import { getHistoryDir, getVersionCount, listArchivedPlans, listVersions, saveFinalSnapshot, saveToHistory } from "./storage";
 
 import { createTestEnvironment } from "../../tests/helpers/environment";
 
@@ -35,6 +35,21 @@ describe("storage data directory", () => {
     process.env.PLANNOTATOR_DATA_DIR = second;
     expect(getHistoryDir("proj", "slug")).toBe(`${second}/history/proj/slug`);
   });
+});
+
+test("the archive sorts by the decision date and keeps dates in the plan heading", () => {
+  env.reset();
+  const dir = env.makeTempDir();
+  saveFinalSnapshot("review-2021-01-02-migration-2026-05-06", "approved", "# Review 2021-01-02 migration", "", dir);
+  saveFinalSnapshot("deploy-2026-02-03-fix-2026-02-03", "denied", "# Deploy 2026-02-03 fix", "", dir);
+  // The older filename format puts the decision date first.
+  saveFinalSnapshot("2025-03-04-launch", "denied", "# Launch", "", dir);
+
+  expect(listArchivedPlans(dir).map(({ date, title }) => ({ date, title }))).toEqual([
+    { date: "2026-05-06", title: "review 2021 01 02 migration" },
+    { date: "2026-02-03", title: "deploy 2026 02 03 fix" },
+    { date: "2025-03-04", title: "launch" },
+  ]);
 });
 
 test("a resubmit that only changes line endings keeps the latest version and its bytes (#3800)", () => {
