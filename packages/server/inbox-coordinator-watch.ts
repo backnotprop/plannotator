@@ -46,6 +46,8 @@ export const COORDINATOR_WATCH_SETTLE_MS = 15_000;
 export const COORDINATOR_WATCH_GAP_MS = 15 * 60_000;
 /** A wait filter's read position is forgotten once none of its waits has been open for this long. */
 export const COORDINATOR_WAIT_KEEP_MS = 2 * 60_000;
+/** A look this soon after the last, with nothing changed since, reuses its list model: back-to-back waits build it once. */
+export const COORDINATOR_LOOK_REUSE_MS = 1000;
 
 /** `L`: what one look reads once and shares between a coordinator's threads and its chat (the Inbox's list model). */
 export interface CoordinatorWatchDeps<L = unknown> {
@@ -232,6 +234,13 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (!streak) return 0;
     const wrote = chatPersonOf(deps.chat(c)).last_wrote;
     return wrote && Date.parse(wrote) > Date.parse(streak.since) ? 0 : streak.count;
+  };
+  /** The last list model built and when. A look within `COORDINATOR_LOOK_REUSE_MS` of it with no change since reads it again. */
+  let lastLook: { at: number; look: L } | null = null;
+  const lookNow = (at: number): L => {
+    if (lastLook && at >= lastLook.at && at - lastLook.at < COORDINATOR_LOOK_REUSE_MS) return lastLook.look;
+    lastLook = { at, look: deps.look() };
+    return lastLook.look;
   };
   let soon: unknown = null;
   let soonAt = Number.POSITIVE_INFINITY;
@@ -642,7 +651,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       // Ended, or holding nothing and owed nothing: nothing to wake it for.
       for (const id of [...notRunningOf.keys()]) if (!watching.some((c) => c.id === id)) setNotRunning(id, null);
       // The Inbox's list model, read once for every coordinator of this look.
-      const look = watching.length ? deps.look() : (null as L);
+      const look = watching.length ? lookNow(at) : (null as L);
       for (const c of watching) {
         try {
           written += lookAt(c, at, look);
@@ -664,6 +673,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
 
   return {
     changed() {
+      lastLook = null;
       if (arm()) lookIn(COORDINATOR_WATCH_SETTLE_MS);
       else if (waiters.size > 0) check();
     },

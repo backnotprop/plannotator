@@ -1082,3 +1082,37 @@ describe("an ended coordinator: woken for urgent news, else said not running (co
     expect(w.notes).toHaveLength(0);
   });
 });
+  test("wait: 20 back-to-back waits in the same instant build the list once, and each gets its own event at once", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `msg_t${i}`);
+    const w = setup(ids);
+    w.state.noteFails = true; // no notes here: only what the waits return
+    const fire = () => {
+      for (const t of liveTimers(w).filter((x) => x.ms === 0)) {
+        t.live = false;
+        t.fn();
+      }
+    };
+    const first = w.watch.wait(w.id, any, 30 * MIN);
+    ids.forEach((id, i) => shape(w, id, { agent: "idle", questions: [{ id: `msg_q${i}`, prompt: "Q?", at: w.state.now + 1000 + i }] }));
+    later(w, 3000);
+    const looks = w.state.looks;
+    fire();
+    const got = [await settled(first)];
+    for (let i = 1; i < 20; i++) {
+      const next = w.watch.wait(w.id, any, 30 * MIN);
+      fire();
+      got.push(await settled(next));
+    }
+    expect(got.map((r) => (r as { thread?: string }).thread)).toEqual(ids);
+    expect(w.state.looks - looks).toBe(1);
+    // A second later, or after a change, the list is built again.
+    later(w, 1000);
+    void w.watch.wait(w.id, any, 30 * MIN);
+    fire();
+    expect(w.state.looks - looks).toBe(2);
+    w.watch.changed();
+    void w.watch.wait(w.id, any, 30 * MIN);
+    fire();
+    expect(w.state.looks - looks).toBe(3);
+  });
+
