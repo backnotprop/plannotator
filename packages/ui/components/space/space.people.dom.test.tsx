@@ -144,3 +144,30 @@ test.skipIf(!hasDom)('after a press before the mount opened the card, the next p
   await settle();
   expect(card()).toBeNull();
 });
+
+test.skipIf(!hasDom)('after a press before the mount opened one card, pressing another face then the first switches to it', async () => {
+  const host = draw(<people.SpacePeople people={crew()} now={0} />);
+  act(() => face(host, 'Bo').click());
+  await settle();
+  expect(card()?.querySelector('.pn-space-card-person span')?.textContent).toBe('Bo');
+  act(() => face(host, 'Cy').click());
+  await settle();
+  expect(card()?.querySelector('.pn-space-card-person span')?.textContent).toBe('Cy');
+  act(() => face(host, 'Bo').click());
+  await settle();
+  expect(card()?.querySelector('.pn-space-card-person span')?.textContent).toBe('Bo');
+});
+
+test.skipIf(!hasDom)('the card closes only when the person it shows leaves, after switching faces', async () => {
+  const host = draw(<people.SpacePeople people={crew()} now={0} />);
+  act(() => face(host, 'Bo').click());
+  await settle();
+  act(() => face(host, 'Cy').click());
+  await settle();
+  act(() => root!.render(<people.SpacePeople people={crew().filter((one) => one.id !== 'Bo')} now={0} />));
+  await settle();
+  expect(card()?.querySelector('.pn-space-card-person span')?.textContent).toBe('Cy');
+  act(() => root!.render(<people.SpacePeople people={crew().filter((one) => one.id !== 'Bo' && one.id !== 'Cy')} now={0} />));
+  await settle();
+  expect(card()).toBeNull();
+});
