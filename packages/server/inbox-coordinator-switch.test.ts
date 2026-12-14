@@ -458,6 +458,42 @@ describe("an agent T3 Code or Orca runs, which writes under an id of its own", (
     expect([await status(w, "codex-new"), await status(w, "codex-other"), await status(w, OLD)]).toEqual([200, 403, 403]);
   });
 
+  test("T3 Code: a newcomer taken for it is put right once the agent itself answers the note", async () => {
+    const w = await world();
+    const { chat } = await withRunningCoordinator(w);
+    const note = await startIn(w, chat.id, "t3", "t3-1");
+    codex(w, "codex-other", "Hello?", chat.id);
+    await Bun.sleep(20);
+    codex(w, "codex-new", "Catching up.", note);
+    await until(() => w.store.threadOwner(chat.id)?.session === "codex-new", "the chat to follow it");
+    expect([await status(w, "codex-new"), await status(w, "codex-other")]).toEqual([200, 403]);
+  });
+
+  test("never switched: its own agent has the chat also when it wrote in another thread first", async () => {
+    const w = await world();
+    const launch = { id: "lch_own", agent: "codex", session_ref: null, folder: w.folder, scratch: false, started_at: new Date(Date.now() - 500).toISOString(), t3: {} } as unknown as InboxLaunchRecord;
+    const chat = w.store.startPersonThread({ project_id: w.project.id, body: "Keep the release moving.", to: { host: "codex", session: "launch:lch_own" }, launch, idempotency_key: "chat" }).message.id;
+    w.store.settleLaunch(chat, { to: { host: "t3", session: "t3-own" }, session_ref: "t3-own", delivered: true });
+    expect((await w.window("/api/inbox/coordinators", { thread_id: chat })).status).toBe(200);
+    w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "codex", session: "codex-own", name: "Codex" }, subject: "Rounding", body: "Started." });
+    codex(w, "codex-own", "On it.", chat);
+    expect(w.store.threadOwner(chat)?.session).toBe("codex-own");
+    expect(await status(w, "codex-own")).toBe(200);
+  });
+
+  test("a cancelled start does not shut out the chat's agent when its conversation goes on under a new id", async () => {
+    const w = await world();
+    const { chat, first } = await withRunningCoordinator(w);
+    const c = await w.record();
+    const launch = { id: "lch_c", agent: "claude-code", session_ref: null, folder: w.folder, scratch: false, started_at: new Date().toISOString(), t3: {} } as unknown as InboxLaunchRecord;
+    const note = w.store.switchCoordinatorAgent(chat.id, { body: "Catch up.", to: { host: "claude-code", session: "launch:lch_c" }, launch, coordinator_note: { coordinator: c.id, name: "Release week", host: "claude-code", kind: "switch" } });
+    expect(w.store.cancelCoordinatorSwitch(note.id)).toBe(true);
+    await w.poll("ses-old-2", "claude-code", { continues: [OLD] });
+    w.say("ses-old-2", "Carrying on.", first.id);
+    expect(w.store.threadOwner(chat.id)?.session).toBe("ses-old-2");
+    expect(await status(w, "ses-old-2")).toBe(200);
+  });
+
   test("while it starts, a newcomer's words never take the chat from its running agent", async () => {
     const w = await world();
     const { chat } = await withRunningCoordinator(w);

@@ -31,7 +31,7 @@ type Owner = { host: string | null; session: string };
 export interface CoordinatorSwitchDeps {
   on: () => boolean;
   coordinators: Pick<InboxCoordinatorStore, "list" | "get" | "setSwitched">;
-  store: Pick<InboxStore, "message" | "threadOwner" | "switchCoordinatorAgent" | "coordinatorSwitchOf" | "coordinatorSwitchWaiting" | "cancelCoordinatorSwitch" | "tellSwitchedAway" | "recordDelivery" | "coordinatorSwitchOvertaken" | "rebindCoordinatorSwitch" | "latestWriterSince">;
+  store: Pick<InboxStore, "message" | "threadOwner" | "switchCoordinatorAgent" | "coordinatorSwitchOf" | "coordinatorSwitchWaiting" | "cancelCoordinatorSwitch" | "tellSwitchedAway" | "recordDelivery" | "coordinatorSwitchOvertaken" | "rebindCoordinatorSwitch" | "writersSince">;
   /** The sessions New message's To offers now, by project: the running agents the person can pick. */
   sessions: () => readonly InboxComposeProject[];
   launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "runOfMessage" | "stopMessage" | "appWriterOf">;
@@ -173,9 +173,12 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
   const follow = (note: InboxMessage) => {
     const owner = inboxHandoffOwner(note);
     if (!owner) return;
-    const inApp = note.handoff?.as ? null : deps.launch.appWriterOf(note.id);
-    if (inApp && inApp !== owner.session) return store.rebindCoordinatorSwitch(note.id, { host: note.launch!.agent, session: inApp });
-    const wrote = store.latestWriterSince(note);
+    const writers = store.writersSince(note);
+    const wrote = writers[0];
+    const inApp = deps.launch.appWriterOf(note.id);
+    // Taken for a newcomer that wrote first: put right once the agent itself answers the note.
+    const mistaken = wrote?.session === inApp && writers.some((w) => w.session === owner.session);
+    if (inApp && inApp !== owner.session && (!note.handoff?.as || mistaken)) return store.rebindCoordinatorSwitch(note.id, { host: note.launch!.agent, session: inApp });
     if (wrote && wrote.session !== owner.session && deps.continues(wrote.session).includes(owner.session)) store.rebindCoordinatorSwitch(note.id, wrote);
   };
 

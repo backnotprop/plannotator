@@ -3894,15 +3894,16 @@ export class InboxStore {
     this.appendMessage({ ...note, handoff: { ...note.handoff, as: { host: as.host, session: as.session } } }, this.stamp());
   }
 
-  /** The agent whose own words are the newest in a thread after `note` (another agent's, `coordinator_guest`, never count), or null. */
-  latestWriterSince(note: InboxMessage): { host: string | null; session: string } | null {
+  /** The agents whose own words are in a thread after `note`, the newest first (another agent's, `coordinator_guest`, never count). */
+  writersSince(note: InboxMessage): { host: string | null; session: string }[] {
     const all = this.threadMessages(note.thread_id);
+    const out = new Map<string, { host: string | null; session: string }>();
     for (let i = all.length - 1; i >= 0 && all[i]!.id !== note.id; i--) {
-      const message = all[i]!;
-      const session = message.author.kind === "agent" ? inboxHolderOf(message) : null;
-      if (session && message.author.kind === "agent") return { host: message.author.host ?? null, session };
+      const { author } = all[i]!;
+      const session = author.kind === "agent" ? inboxHolderOf(all[i]!) : null;
+      if (session && author.kind === "agent" && !out.has(session)) out.set(session, { host: author.host ?? null, session });
     }
-    return null;
+    return [...out.values()];
   }
 
   /** The sessions of the switches that moved nothing (cancelled or replaced): never this chat's agent by writing in it. */

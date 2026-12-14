@@ -6811,15 +6811,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!inCoordinatorChat(threadId)) return false;
     const owner = store.threadOwner(threadId);
     if (!owner || owner.session === session || isInboxPermissionSession(session)) return false;
+    if (live.continuesOf(session).includes(owner.session)) return false;
     const inApp = (l: InboxLaunchRecord | null | undefined): l is InboxLaunchRecord => !!l && (inboxLaunchInT3(l) || inboxLaunchInOrca(l));
     const own = launch.launchOfThread(threadId);
+    // Never given to another agent, and its own has not written here yet: T3 Code or Orca runs it, so it may have written elsewhere first.
+    if (inApp(own) && own.agent === host && owner.host !== host && !store.hasCoordinatorSwitch(threadId)) return false;
     const first = store.firstThreadsBySession().get(session);
     const onlyHere = !first || first.id === threadId;
     // The person cancelled it before it took the chat: what it still writes (T3 Code and Orca run on) never takes it.
     // There it writes under a session of its own: known by the note it answers, else as a newcomer no other start explains.
     const cancelled = store.coordinatorCancelled(threadId);
     if (cancelled.some((m) => m.id === reply_to || m.to?.session === session || launch.appWriterOf(m.id) === session || (inApp(m.launch) && m.launch?.agent === host && onlyHere && !inApp(own) && !inApp(store.coordinatorSwitchWaiting(threadId)?.launch)))) return true;
-    if (live.continuesOf(session).includes(owner.session) || store.coordinatorSwitchWaiting(threadId)?.to?.session === session) return false;
+    if (store.coordinatorSwitchWaiting(threadId)?.to?.session === session) return false;
     // In T3 Code and Orca the chat's own agent writes under a session of its own: there only one that works elsewhere is another.
     if (inApp(own) && onlyHere) return false;
     return thereInThread(live, launch, threadId).askerLive(owner.session);
