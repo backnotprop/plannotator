@@ -836,7 +836,9 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const answersAsOurs = async (server: OpenCodeServer, record: SharedRecord): Promise<"ours" | "not ours" | "hung"> => {
     const until = Date.now() + adoptMs;
     while (pidAlive(record.pid)) {
-      const info = await call(server, "GET", "/api/info", undefined, 2_000).catch(() => null);
+      const info = await call(server, "GET", "/api/info", undefined, 2_000).catch((error: unknown) => (error instanceof Error && error.name === "TimeoutError" ? null : "refused"));
+      // Refused: nothing listens there, so waiting longer changes nothing.
+      if (info === "refused") break;
       if (info) return info.ok ? "ours" : "not ours";
       if (Date.now() > until) break;
       await Bun.sleep(500);
@@ -844,9 +846,13 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     if (!pidAlive(record.pid) || process.platform === "win32") return "not ours";
     const port = new URL(record.url).port;
     const env: LaunchEnv = { PATH: "/usr/bin:/bin" };
-    const ps = Bun.spawn(["/bin/ps", "-o", "command=", "-p", String(record.pid)], { env, stdout: "pipe", stderr: "ignore", windowsHide: true });
-    const command = (await new Response(ps.stdout).text()).trim();
-    return /\bserve\b/.test(command) && command.includes(`--port ${port}`) ? "hung" : "not ours";
+    try {
+      const ps = Bun.spawn(["/bin/ps", "-o", "command=", "-p", String(record.pid)], { env, stdout: "pipe", stderr: "ignore", windowsHide: true });
+      const command = (await new Response(ps.stdout).text()).trim();
+      return /\bserve\b/.test(command) && command.includes(`--port ${port}`) ? "hung" : "not ours";
+    } catch {
+      return "not ours";
+    }
   };
   /**
    * An earlier Inbox's shared servers, still running: their sessions go on here. Taken at once, so no start, Stop
@@ -879,7 +885,11 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
           if (answer === "not ours") return watched.forget();
           watched.trust();
           // Ours but not answering (hung): stopped, so a reply continues its sessions on a server that answers.
-          if (answer === "hung") return void end(server, "close");
+          if (answer === "hung") {
+            // No start may take a server that is stopping.
+            if (shared === server) shared = null;
+            return void end(server, "close");
+          }
           listen(server);
           ctx.log(`opencode: adopted the shared opencode serve at ${record.url} (pid ${record.pid}), ${server.members!.size} session(s)`);
           await Promise.all([...server.members!].map(replayPending));

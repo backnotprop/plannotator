@@ -523,15 +523,26 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     host.close();
     fake.set({ infoHangs: true });
     const next = again({ adoptMs: 500 });
+    // A start waiting on the adoption gets a server that answers, never the one being stopped.
+    mkdirSync(join(dataDir, "launch", "l2"), { recursive: true });
+    fake.set({});
+    const fresh = await next.start({ id: "l2", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Lint", login: {} });
+    if (!fresh.ok) throw new Error(fresh.text);
     await until("the hung server stopped", () => !fake.alive(pid));
     await until("its session stopped", async () => (((await next.sessions())(made.session) as { state?: string }).state === "stopped" ? true : null));
+    expect(fake.starts()).toHaveLength(2);
+    await Bun.sleep(1_000);
+    expect(((await next.sessions())(fresh.session) as { state?: string }).state).toBe("running");
+    next.close();
 
     // A record naming a live program that is not a server of ours (this test's own process): let go, never signalled.
     const recordFile = join(dataDir, "inbox", "opencode-server.json");
     writeFileSync(recordFile, JSON.stringify({ servers: [{ pid: process.pid, url: "http://127.0.0.1:9", password: "x", envKey: "k", watchFile: join(dataDir, "inbox", "opencode-sessions-0a.json"), current: true }] }));
-    const third = again({ adoptMs: 300 });
+    // Nothing listens on its port: dropped at once, not after the 30 s a silent server gets.
+    const since = Date.now();
+    again();
     await until("the record dropped", () => (existsSync(recordFile) ? null : true));
-    expect(third).toBeDefined();
+    expect(Date.now() - since).toBeLessThan(5_000);
   }, 30_000);
 
   test("a session that joins while the idle server waits to stop keeps it running", async () => {
