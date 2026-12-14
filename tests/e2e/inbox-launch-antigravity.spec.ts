@@ -215,7 +215,8 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     const band = pane(page).locator('.ib-delivered[data-undelivered]');
 
     await reply('Skip the changelog.');
-    await expect(band).toContainText('Antigravity is working');
+    // The run line above it already says Antigravity is working.
+    await expect(band).toContainText('Undelivered · goes in by itself');
     await expect(band.getByRole('button', { name: 'Send now' })).toBeVisible();
     expect(went('Skip the changelog.')).toBe(false);
     await page.screenshot({ path: join(proof, '1-send-now.png') });
