@@ -45,7 +45,9 @@ async function startWorld(views: boolean) {
   const scratch = inboxScratch('plannotator-inbox-artifact-actions-e2e-');
   const root = realpathSync(scratch);
   const env = {
-    PATH: process.env.PATH ?? '',
+    // A PATH of its own (no agent CLI on it) and the sandbox mark.
+    PATH: '/usr/bin:/bin',
+    PLANNOTATOR_TEST_SANDBOX: root,
     HOME: root,
     PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: join(root, 'data'),
