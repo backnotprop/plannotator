@@ -6998,6 +6998,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onAsked: (threadId) => acted.note(threadId),
     token,
     askerOf: (session, host) => live.askerOf(session, host),
+    ended: (session) => store.hasWakingMessage(session) && !live.askerLive(session),
     ...(options.askTimes ? { times: options.askTimes } : {}),
   });
   // Pins: threads pinned to the window's sidebar (packages/server/inbox-pins.ts). A deletion's prune tells the windows too.

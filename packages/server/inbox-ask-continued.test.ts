@@ -2,7 +2,7 @@
  * Ask AI in a thread whose agent's conversation went on under a new session id (Claude Code's /clear, a fork, a
  * resume: inbox-continuations.ts). The thread's owner is the old id, which no longer polls; the session continuing it
  * polls saying it can answer. The question goes to that session, and its answer comes back to the thread. Never to a
- * continuing session that did not say `ask`, nor to one of another agent.
+ * continuing session that did not say `ask`, nor to one of another agent; then the thread's read says why (`ask_reason`).
  *
  * The live sessions and the ask routes over a real store in a temp folder, called directly: no server, no Inbox process.
  */
@@ -25,10 +25,11 @@ afterEach(() => {
 const BASE = "http://127.0.0.1:1";
 const TOKEN = "test-token";
 
-function world() {
+function world(host = "claude-code") {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-ask-continued-"));
   const store = InboxStore.open(dir);
-  const live = createInboxLiveSessions({ store, serverSession: "s", resolveRoot: async (path) => path });
+  let now = Date.now();
+  const live = createInboxLiveSessions({ store, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
   const ask = createInboxAsk({
     store,
     serverSession: "s",
@@ -37,6 +38,8 @@ function world() {
     onChange: () => {},
     token: TOKEN,
     askerOf: (session, host) => live.askerOf(session, host),
+    // As the Inbox wires it (inbox.ts).
+    ended: (session) => store.hasWakingMessage(session) && !live.askerLive(session),
     times: { connectWaitMs: 2_000 },
   });
   cleanups.push(() => {
@@ -44,14 +47,15 @@ function world() {
     rmSync(dir, { recursive: true, force: true });
   });
   const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
-  const thread = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses-old", name: "Claude Code" }, body: "Which runner should the nightly use?", subject: "Runner", wakes: true }).message;
+  const thread = store.sendMessage({ project_id: project.id, author: { kind: "agent", host, session: "ses-old", name: "Claude Code" }, body: "Which runner should the nightly use?", subject: "Runner", wakes: true }).message;
   /** One poll, as a connection sends it: the session is live for the live window after it. */
   const poll = async (session: string, host: string, body: Record<string, unknown>) => (await live.pollStarted(session, host, body))();
   const window = (path: string, body?: Record<string, unknown>) =>
     new Request(`${BASE}${path}`, { method: body ? "POST" : "GET", headers: { "sec-fetch-site": "same-origin", "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const route = (req: Request) => ask.route(req, new URL(req.url), "local");
-  const canAsk = async () => ((await (await route(window(`/api/inbox/threads/${thread.thread_id}/ask`)))!.json()) as { can_ask: boolean }).can_ask;
-  return { ask, poll, window, route, canAsk, threadId: thread.thread_id };
+  const read = async () => (await (await route(window(`/api/inbox/threads/${thread.thread_id}/ask`)))!.json()) as { can_ask: boolean; ask_reason?: string };
+  const canAsk = async () => (await read()).can_ask;
+  return { ask, poll, window, route, read, canAsk, threadId: thread.thread_id, pass: (ms: number) => void (now += ms) };
 }
 
 const CONTINUES = { [INBOX_CONTINUES_POLL_FIELD]: ["ses-old"] };
@@ -106,15 +110,25 @@ test("a question in a thread whose session went on under a new id reaches that s
   await client.catch(() => {});
 });
 
-test("no continuing session, one that did not say it can answer, or one of another agent: the thread cannot be asked", async () => {
+test("no continuing session, one that did not say it can answer, or one of another agent: the thread cannot be asked, and the read says why", async () => {
   const alone = world();
-  expect(await alone.canAsk()).toBe(false);
+  alone.pass(60 * 60_000);
+  expect(await alone.read()).toMatchObject({ can_ask: false, ask_reason: "session_ended" });
 
   const silent = world();
   await silent.poll("ses-new", "claude-code", CONTINUES);
-  expect(await silent.canAsk()).toBe(false);
+  expect(await silent.read()).toMatchObject({ can_ask: false, ask_reason: "not_connected" });
 
   const other = world();
   await other.poll("ses-new", "opencode", { ...CONTINUES, [INBOX_ASK_POLL_FIELD]: true });
-  expect(await other.canAsk()).toBe(false);
+  expect(await other.read()).toMatchObject({ can_ask: false, ask_reason: "not_connected" });
+
+  // An agent that never answers live: whatever its connection says.
+  const codex = world("codex");
+  await codex.poll("ses-old", "codex", { [INBOX_ASK_POLL_FIELD]: true });
+  expect(await codex.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer" });
+
+  const asks = world();
+  await asks.poll("ses-new", "claude-code", { ...CONTINUES, [INBOX_ASK_POLL_FIELD]: true });
+  expect(await asks.read()).not.toHaveProperty("ask_reason");
 });

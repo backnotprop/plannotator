@@ -410,6 +410,8 @@ export function createInboxAskLive(options: {
     providerOf: ({ bridge, slot }: InboxAskClaim): string => turnProvider(bridge, slot),
     /** Whether this session's connection can answer now: the icons' rule. */
     canAnswer: (session: string, host: string | null): boolean => askerOf(session, host) !== null,
+    /** Whether this agent can ever answer live: a host with the pull bridge's client. */
+    hostAnswers: (host: string | null): boolean => BRIDGE_HOSTS.has(host ?? ""),
     waits,
     onWaits(listener: (session: string) => void): () => void {
       waitListeners.add(listener);
