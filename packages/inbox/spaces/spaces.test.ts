@@ -5,6 +5,10 @@ import { hashOf } from '../app/writeRoute';
 import { pageLinks } from '../app/pageLinks';
 import { createSpaceStore } from './spaceStore';
 import type { SpaceRead } from './spacesApi';
+import { indexQuestionBlocks } from '@plannotator/core/question-block';
+import { parseMarkdownToBlocks } from '@plannotator/core/markdown-blocks';
+import { answeredEvent, questionSource } from './spaceQuestion';
+import { partsOf } from './spaceView';
 
 const agent = { kind: 'agent' as const, id: 'agt_0123456789abcdef0123456789abcdef', name: 'Claude Code' };
 const ID = 'pln_0123456789abcdef0123456789abcdef';
@@ -95,5 +99,38 @@ describe("the window's fold of a space", () => {
     await settle();
     expect(asked).toEqual([0, 3, 0]);
     expect(store.get(ID)?.state?.seq).toBe(6);
+  });
+});
+
+describe('answering a question in the space', () => {
+  const asked = { questionId: 'q-skip', prompt: 'Should the backup skip a night when the batch runs past 05:00?', choices: [{ id: 'skip', label: 'Skip that night' }, { id: 'wait', label: 'Wait for the batch' }], pick: 'wait', why: 'A skipped night leaves a 48 h gap.' };
+  const askedEvent: Recorded = { seq: 2, at: at(2), by: agent, event: { type: 'question.asked', ...asked } } as Recorded;
+
+  test("the card is drawn from the question's own choices and recommendation", () => {
+    const [indexed] = indexQuestionBlocks(parseMarkdownToBlocks(questionSource(asked)));
+    expect(indexed!.question.prompt).toBe(asked.prompt);
+    expect(indexed!.question.choices.map((c) => c.label)).toEqual(['Skip that night', 'Wait for the batch']);
+    expect(indexed!.question.choices.map((c) => c.recommended)).toEqual([false, true]);
+  });
+
+  test("the card's answer is the person's question.answered, and it folds back as the answered line", async () => {
+    const event = answeredEvent(asked, { v: 1, key: 'k', kind: 'choice', prompt: asked.prompt, selected: ['Wait for the batch'], note: 'Bob Tully is on call.' } as never)!;
+    expect(event).toEqual({ type: 'question.answered', questionId: 'q-skip', choiceId: 'wait', text: 'Bob Tully is on call.' });
+    expect(answeredEvent(asked, { v: 1, key: 'k', kind: 'choice', prompt: asked.prompt, selected: [] } as never)).toBeNull();
+    // What the route stores comes back on the read and folds: the question is answered, the card gone.
+    const log = [created, askedEvent, { seq: 3, at: at(3), by: { kind: 'person', id: 'person', name: 'You' }, event } as Recorded];
+    const store = createSpaceStore(async () => ({ id: ID, seq: 3, state: null as never, events: log, origin_thread_id: null }));
+    store.watch(ID, () => {});
+    await settle();
+    const state = store.get(ID)!.state!;
+    expect(state.questions['q-skip']?.answer?.choiceId).toBe('wait');
+    const [part] = partsOf(askedEvent, state, () => 'card');
+    expect(part).toMatchObject({ kind: 'question', question: { state: 'answered', answer: 'Wait for the batch. Bob Tully is on call.' } });
+    // Open (not yet answered), the card is offered; without a card (a damaged space) it is read-only.
+    const open = createSpaceStore(async () => ({ id: ID, seq: 2, state: null as never, events: log.slice(0, 2), origin_thread_id: null }));
+    open.watch(ID, () => {});
+    await settle();
+    expect(partsOf(askedEvent, open.get(ID)!.state!, () => 'card')[0]).toMatchObject({ question: { state: 'open', card: 'card' } });
+    expect(partsOf(askedEvent, open.get(ID)!.state!)[0]).toMatchObject({ question: { state: 'asked' } });
   });
 });

@@ -3,3 +3,4 @@ export { apply, type PlanState } from "@plannotator/contract/state";
 export { spaceKinds, type SpaceKind } from "@plannotator/contract/kinds";
 export type { Recorded, Event } from "@plannotator/contract/events";
 export type { Actor } from "@plannotator/contract/people";
+export { agentLogo } from "@plannotator/contract/logos";

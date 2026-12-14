@@ -4,19 +4,20 @@
  * @plannotator/ui/components/space. A chunk of its own (SpacesRoute.tsx loads it while the window is idle). It needs
  * no Inbox thread: a space made from one links back to it ("Open thread").
  */
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { KindIcon, kindTone, type SpaceKind } from '@plannotator/ui/components/space/marks';
 import { SpaceState } from '@plannotator/ui/components/space/SpaceState';
 import { SpaceTabs, spaceTabPanelProps } from '@plannotator/ui/components/space/SpaceTabs';
 import { SpaceOverview } from '@plannotator/ui/components/space/SpaceOverview';
 import { SpaceThread, type SpaceComposer, type SpaceThreadFilter, type SpaceThreadGroup } from '@plannotator/ui/components/space/SpaceThread';
-import { initials } from '@plannotator/ui/components/space/SpacePeople';
 import { SpaceThreadIcon } from '@plannotator/ui/components/space/fileMarks';
 import type { PlanState, Recorded } from '@plannotator/shared/inbox/spaces/fold';
 import { Icon } from '../icons';
 import { SidebarTrigger } from '../shell/sidebar';
 import { newUuid } from '../uuid';
 import { onSpacesHeard } from './spaceEvents';
+import { ActorFace } from './spaceMarks';
+import { SpaceQuestionCard, type AskedQuestion } from './spaceQuestion';
 import { createSpaceStore, type SpaceEntry } from './spaceStore';
 import { spacesApi, type SpaceRow } from './spacesApi';
 import { clock, nameOf, overviewView, partsOf, stateView, threadDecisions } from './spaceView';
@@ -102,19 +103,14 @@ const draftStore = (id: string): SpaceComposer['draft'] => ({
 });
 
 const PAGE = 150;
-const Face = ({ name, me }: { name: string; me: boolean }) => (
-  <span className="pn-space-face" data-me={me || undefined} aria-hidden="true">
-    {me ? 'Y' : initials(name)}
-  </span>
-);
 
 /** One author's run of events, within 10 minutes; a day label where the day changes. */
-function groupsOf(events: readonly Recorded[], state: PlanState, questionsOnly: boolean): SpaceThreadGroup[] {
+function groupsOf(events: readonly Recorded[], state: PlanState, questionsOnly: boolean, cardOf?: (q: AskedQuestion) => ReactNode): SpaceThreadGroup[] {
   const now = new Date();
   const groups: SpaceThreadGroup[] = [];
   let last: { by: string; at: number; day: string } | null = null;
   for (const recorded of events) {
-    const parts = partsOf(recorded, state).filter((part) => !questionsOnly || part.kind === 'question');
+    const parts = partsOf(recorded, state, cardOf).filter((part) => !questionsOnly || part.kind === 'question');
     if (parts.length === 0) continue;
     const at = new Date(recorded.at);
     const dayWord = at.toDateString() === now.toDateString() ? 'Today' : at.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -123,7 +119,7 @@ function groupsOf(events: readonly Recorded[], state: PlanState, questionsOnly: 
       groups[groups.length - 1] = { ...head, parts: [...head.parts, ...parts], seqs: `${head.seqs} ${recorded.seq}` };
     } else {
       const name = nameOf(recorded.by);
-      groups.push({ key: String(recorded.seq), avatar: <Face name={name} me={recorded.by.kind === 'person'} />, name, time: clock(recorded.at), at: recorded.at, day: last?.day === dayWord ? undefined : dayWord, seqs: String(recorded.seq), parts });
+      groups.push({ key: String(recorded.seq), avatar: <ActorFace actor={recorded.by} name={name} />, name, time: clock(recorded.at), at: recorded.at, day: last?.day === dayWord ? undefined : dayWord, seqs: String(recorded.seq), parts });
     }
     last = { by: recorded.by.id, at: at.getTime(), day: dayWord };
   }
@@ -141,7 +137,15 @@ function Space({ id, entry, onOpenThread }: { id: string; entry: SpaceEntry & { 
   const view = useMemo(() => stateView(state, new Date()), [state]);
   const overview = useMemo(() => overviewView(state, new Date()), [state]);
   const decisions = useMemo(() => threadDecisions(state), [state]);
-  const allGroups = useMemo(() => groupsOf(events, state, tabs.filter === 'questions'), [events, state, tabs.filter]);
+  // An open question is answered in its card (spaceQuestion.tsx), as the person's `question.answered`; not in a damaged space.
+  const cardOf = useMemo(
+    () =>
+      entry.damaged
+        ? undefined
+        : (question: AskedQuestion) => <SpaceQuestionCard key={question.questionId} question={question} onAnswer={(event) => spacesApi.post(id, event, newUuid()).then(() => void store.pull(id))} />,
+    [id, entry.damaged],
+  );
+  const allGroups = useMemo(() => groupsOf(events, state, tabs.filter === 'questions', cardOf), [events, state, tabs.filter, cardOf]);
   const groups = allGroups.length > shown ? allGroups.slice(-shown) : allGroups;
   const questions = Object.keys(state.questions).length;
   const composer = useMemo<SpaceComposer | undefined>(

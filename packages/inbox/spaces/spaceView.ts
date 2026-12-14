@@ -4,6 +4,8 @@
  */
 import { spaceKinds, type Actor, type PlanState, type Recorded } from '@plannotator/shared/inbox/spaces/fold';
 import type { SpaceOverviewView, SpaceStateView, SpaceThreadDecision, SpaceThreadPart } from '@plannotator/ui/components/space';
+import type { ReactNode } from 'react';
+import type { AskedQuestion } from './spaceQuestion';
 
 const STAGE_WORD: Partial<Record<PlanState['stage'], string>> = { writing: 'Writing', waiting: 'Waiting for you to start', sent_back: 'Sent back' };
 
@@ -68,8 +70,11 @@ export function overviewView(state: PlanState, now: Date): SpaceOverviewView {
 
 export const threadDecisions = (state: PlanState): SpaceThreadDecision[] => allDecisions(state).map((d) => ({ id: d.id, title: d.title, chosen: d.chosen, why: d.why, turnedDown: d.turnedDown }));
 
-/** One event's parts in the thread, or none (an event the thread does not show). */
-export function partsOf(recorded: Recorded, state: PlanState): SpaceThreadPart[] {
+/**
+ * One event's parts in the thread, or none (an event the thread does not show). `cardOf`: the answering card for an
+ * open question (spaceQuestion.tsx); without it an open question is read-only (`asked`).
+ */
+export function partsOf(recorded: Recorded, state: PlanState, cardOf?: (q: AskedQuestion) => ReactNode): SpaceThreadPart[] {
   const e = recorded.event;
   const key = String(recorded.seq);
   const text = (words: string): SpaceThreadPart[] => [{ key, kind: 'text', text: words }];
@@ -101,7 +106,9 @@ export function partsOf(recorded: Recorded, state: PlanState): SpaceThreadPart[]
           kind: 'question',
           question: q?.answer
             ? { state: 'answered', prompt: e.prompt, choices: e.choices.map((c) => c.label), answer: [choice, q.answer.text].filter(Boolean).join('. ') }
-            : { state: 'asked', prompt: e.prompt, choices: e.choices.map((c) => ({ label: c.label, recommended: c.id === e.pick })), note: e.why },
+            : cardOf
+              ? { state: 'open', prompt: e.prompt, choices: [], card: cardOf({ questionId: e.questionId, prompt: e.prompt, choices: e.choices, pick: e.pick, why: e.why }) }
+              : { state: 'asked', prompt: e.prompt, choices: e.choices.map((c) => ({ label: c.label, recommended: c.id === e.pick })), note: e.why },
         },
       ];
     }
