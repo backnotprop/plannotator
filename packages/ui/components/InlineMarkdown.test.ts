@@ -116,6 +116,40 @@ describe('InlineMarkdown angle autolinks', () => {
   });
 });
 
+describe('InlineMarkdown link and image titles', () => {
+  test('a link title is not part of the href', () => {
+    const html = renderInline('See [the docs](https://a.com/docs "Read the docs") and [b](https://b.com \'B\').');
+
+    expect(html).toContain('href="https://a.com/docs"');
+    expect(html).toContain('title="Read the docs"');
+    expect(html).toContain('href="https://b.com"');
+    expect(html).not.toContain('&quot;');
+  });
+
+  test('a titled link to a local doc still opens in the viewer', () => {
+    const html = renderToStaticMarkup(createElement(InlineMarkdown, {
+      text: 'Read [the plan](./plan.md "Plan").',
+      onOpenLinkedDoc: () => {},
+    }));
+
+    expect(html).toContain('href="./plan.md"');
+    expect(html).toContain('title="Open: ./plan.md"');
+  });
+
+  test('an angle-bracket destination drops its brackets', () => {
+    const html = renderInline('[notes](<https://a.com/my notes>)');
+
+    expect(html).toContain('href="https://a.com/my notes"');
+  });
+
+  test('an image title is not part of the src', () => {
+    const html = renderInline('![chart](https://a.com/chart.png "Weekly chart")');
+
+    expect(html).toContain('src="https://a.com/chart.png"');
+    expect(html).toContain('title="Weekly chart"');
+  });
+});
+
 // The hrefs of every <a> in the rendered HTML, in order.
 function linkHrefs(html: string): string[] {
   return [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
