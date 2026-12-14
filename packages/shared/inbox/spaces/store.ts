@@ -69,7 +69,12 @@ export interface SpaceLink {
   at: string;
 }
 
-export const SPACE_IDEMPOTENCY_CONFLICT = "That idempotency key was used for a different request.";
+export type ActorWho = { kind: "person"; name: string } | { kind: "agent"; host: string | null; session: string | null; name: string };
+
+/** An actor's key in `actors.jsonl`; null for an agent with no session (never one key for all of them). */
+const actorKey = (who: ActorWho): string | null => (who.kind === "person" ? "person" : who.session ? `agent:${who.host ?? ""}:${who.session}` : null);
+
+export const SPACE_IDEMPOTENCY_CONFLICT ="That idempotency key was used for a different request.";
 
 export function spacesDir(dataDir: string): string {
   return join(inboxDir(dataDir), "spaces");
@@ -272,21 +277,31 @@ export class SpaceStore {
     });
   }
 
-  /** Who an actor is here, minted once and kept: the person (`usr_`), or one agent session (`agt_`). */
-  async actor(who: { kind: "person"; name: string } | { kind: "agent"; host: string | null; session: string | null; name: string }): Promise<Actor> {
-    const key = who.kind === "person" ? "person" : `agent:${who.host ?? ""}:${who.session ?? ""}`;
+  /**
+   * Who an actor is here, minted once and kept: the person (`usr_`), or one agent session (`agt_`). An agent call with
+   * no session is its own agent, as another tool's message without a session is no session's: a new `agt_` each call
+   * (on record, so the person can start it), never one shared by every sessionless agent of a host.
+   */
+  async actor(who: ActorWho): Promise<Actor> {
+    const name = who.name.trim().slice(0, 120) || (who.kind === "person" ? "You" : "Agent");
     const file = join(this.root, "actors.jsonl");
-    const find = () => readJsonLines<{ key: string; id: string }>(file).find((line) => line.key === key)?.id;
+    const key = actorKey(who);
     const id =
-      find() ??
+      (key && this.findActor(who)) ??
       (await withFolderLock(this.root, () => {
-        const again = find();
+        const again = key && this.findActor(who);
         if (again) return again;
         const minted = newSpaceId(who.kind === "person" ? "usr" : "agt");
-        appendLine(file, JSON.stringify({ key, id: minted }));
+        appendLine(file, JSON.stringify({ key: key ?? `agent:${who.kind === "agent" ? (who.host ?? "") : ""}:once:${minted}`, id: minted }));
         return minted;
       }));
-    return { kind: who.kind, id, name: who.name.trim().slice(0, 120) || (who.kind === "person" ? "You" : "Agent") };
+    return { kind: who.kind, id, name };
+  }
+
+  /** The id an actor already has here, or null: reads only (nothing is minted). */
+  findActor(who: ActorWho): string | null {
+    const key = actorKey(who);
+    return key ? (readJsonLines<{ key: string; id: string }>(join(this.root, "actors.jsonl")).find((line) => line.key === key)?.id ?? null) : null;
   }
 
   /** Whether an Actor id was minted here (`actors.jsonl`). */

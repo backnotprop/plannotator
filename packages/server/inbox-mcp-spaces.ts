@@ -12,7 +12,7 @@ import * as z from "zod";
 import { Choice, Key, KeyDecision, Phase, Ref, RefUrl, SpaceKind, spaceKinds, StateUpdate } from "@plannotator/shared/inbox/spaces/contract";
 import { spaceDigest } from "@plannotator/shared/inbox/spaces/digest";
 import { outwardEvent, outwardReason } from "@plannotator/shared/inbox/spaces/outward";
-import { type Actor, type Event, type SpaceStore, spaceRequestHash } from "@plannotator/shared/inbox/spaces/store";
+import { type Actor, type ActorWho, type Event, type SpaceStore, spaceRequestHash } from "@plannotator/shared/inbox/spaces/store";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { guarded, type ToolResult } from "./inbox-mcp-result";
@@ -35,10 +35,12 @@ const ITEM_ID = Key.optional().describe("The item it is about.");
 
 type Identity = { agent_session?: string; agent_name?: string; agent_host?: string };
 
-function actorOf(spaces: SpaceStore, input: Identity): Promise<Actor> {
+function whoOf(input: Identity): ActorWho {
   const host = input.agent_host?.trim() || null;
-  return spaces.actor({ kind: "agent", host, session: input.agent_session?.trim() || null, name: input.agent_name?.trim() || host || "Agent" });
+  return { kind: "agent", host, session: input.agent_session?.trim() || null, name: input.agent_name?.trim() || host || "Agent" };
 }
+
+const actorOf = (spaces: SpaceStore, input: Identity): Promise<Actor> => spaces.actor(whoOf(input));
 
 /** The request a key is compared by: the tool and its arguments, without the key and who is calling. */
 function idempotencyOf(tool: string, input: Record<string, unknown>) {
@@ -66,7 +68,8 @@ async function spaceGuarded(run: () => Promise<ToolResult> | ToolResult): Promis
 export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesMcpContext): void {
   const spaces = context.spaces;
   if (!spaces) return;
-  const annotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  // Not idempotent: each call records another event; only a repeated idempotencyKey (optional) returns the first result.
+  const annotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 
   /** One write: the event recorded by the calling agent, its result and the digest. */
   const write = (tool: string, input: Record<string, unknown> & Identity & { spaceId: string }, event: Event | (() => Event), extra?: Record<string, unknown>) =>
@@ -118,7 +121,7 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
     "send_version",
     {
       title: "Send a version",
-      description: "Send the next version of the space: title, summary, goal, its phases of items and key decisions. Items keep their status across versions by id.",
+      description: "Send the next version of the space: title, summary, goal, its phases (each a name and its steps) and key decisions. Steps keep their status across versions by id.",
       inputSchema: z
         .object({ spaceId: SPACE_ID, version: z.number().int().min(1).optional(), title: z.string().trim().min(1).max(200), summary: z.string().max(1000), goal: z.string().max(500).optional(), phases: z.array(Phase).min(1).max(20), decisions: z.array(KeyDecision).max(50).optional(), ...IDEMPOTENCY, ...IDENTITY })
         .strict(),
@@ -250,7 +253,8 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
         const keep = spaceKinds[state.kind ?? "plan"].keep;
         const damage = damaged ? { damaged } : {};
         if (input.since === undefined) return result({ id: input.spaceId, seq: state.seq, keep, state, thread: events.map(outwardEvent), ...damage });
-        const by = await actorOf(spaces, input);
+        // A read mints no actor: an agent with none here has no previous write, so its digest has no "since" lines.
+        const by = { id: spaces.findActor(whoOf(input)) ?? "" };
         return result({ id: input.spaceId, seq: state.seq, events: events.filter((r) => r.seq > input.since!).map(outwardEvent), ...damage }, spaceDigest(state, events, by.id, state.seq + 1));
       }),
   );

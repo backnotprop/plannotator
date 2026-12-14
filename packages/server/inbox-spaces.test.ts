@@ -4,7 +4,7 @@
  * and events do, and an Inbox thread links to the space it made without its messages entering the space's log.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -161,6 +161,19 @@ describe("local spaces (experimental switch `spaces`)", () => {
     expect((await route("GET", `/api/inbox/spaces?thread_id=${replyId}`)).body.spaces.map((s: { id: string }) => s.id)).toEqual([made.body.id]);
     const unknown = await route("POST", "/api/inbox/spaces", { title: "x", summary: "", thread_id: "msg_nope" });
     expect([unknown.status, unknown.body]).toEqual([404, { error: "No thread msg_nope.", code: "thread_not_found" }]);
+  });
+
+  test("agents with no session never share one actor; a read writes no actor", async () => {
+    const { tools, call, spaces } = world(true);
+    const bare = async (name: string, input: Record<string, unknown>) => tools[name]!.handler({ agent_host: "claude-code", ...input }, {});
+    const one = JSON.parse((await bare("create_space", { title: "One", summary: "" })).content[0]!.text).id;
+    const two = JSON.parse((await bare("create_space", { title: "Two", summary: "" })).content[0]!.text).id;
+    expect(spaces.state(one).author!.id).not.toBe(spaces.state(two).author!.id);
+    const actors = join(spaces.root, "actors.jsonl");
+    const before = readFileSync(actors, "utf8");
+    expect((await call("read_space", { spaceId: one, since: 0, agent_session: "ses-reader" })).isError).toBeUndefined();
+    expect((await bare("read_space", { spaceId: one, since: 0 })).isError).toBeUndefined();
+    expect(readFileSync(actors, "utf8")).toBe(before);
   });
 
   test("the person's writes come from the window only", async () => {
