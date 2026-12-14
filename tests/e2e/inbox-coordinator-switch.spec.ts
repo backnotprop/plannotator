@@ -98,8 +98,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-coordinator-switch-e2e-');
   const [home, bin, dataDir] = [join(root, 'home'), join(root, 'bin'), join(root, 'data')];
-  for (const dir of [join(home, '.claude'), bin, dataDir]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  // A sandboxed Inbox reads its agents' settings here, never in HOME.
+  const claudeHome = join(dataDir, 'agents-home', '.claude');
+  for (const dir of [home, claudeHome, bin]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(claudeHome, 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   markTourDecided(dataDir);
   const file = join(dataDir, 'config.json');
@@ -111,6 +113,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
       SHELL: fake.shell,
       PLANNOTATOR_DATA_DIR: dataDir,
       PLANNOTATOR_TEST_SANDBOX: root,
+      // A sandboxed Inbox finds agents only here: the fake claude.
+      PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
       PLANNOTATOR_EXPERIMENTAL: 'coordinator',
       PLANNOTATOR_BROWSER: NO_BROWSER,
       NO_BROWSER,

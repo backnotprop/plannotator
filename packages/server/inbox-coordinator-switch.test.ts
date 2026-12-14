@@ -473,6 +473,19 @@ describe("an agent T3 Code or Orca runs, which writes under an id of its own", (
     expect(w.store.threadOwner(chat.id)?.session).toBe("codex-new");
   });
 
+  for (const app of ["t3", "orca"] as const) {
+    test(`${app}: a worker of the same kind that answers the note first does not hide the new agent`, async () => {
+      const w = await world();
+      const { chat } = await withRunningCoordinator(w);
+      w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "codex", session: "codex-worker", name: "Codex" }, subject: "Rounding", body: "Started." });
+      const note = await startIn(w, chat.id, app, `${app}-1`);
+      codex(w, "codex-worker", "The rounding is fixed.", note);
+      codex(w, "codex-new", "Catching up.", note);
+      await until(() => w.store.threadOwner(chat.id)?.session === "codex-new", "the new agent to have it");
+      expect([await status(w, "codex-new"), await status(w, "codex-worker")]).toEqual([200, 403]);
+    });
+  }
+
   test("its conversation went on under a new id: a late word from the old id never takes the chat back", async () => {
     const w = await world();
     const { chat } = await withRunningCoordinator(w);
