@@ -2243,6 +2243,9 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-ov-refresh:disabled { opacity: 0.5; cursor: default; }
 .ib-ov-empty, .ib-ov-line { margin: 10px 0 0; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
 .ib-ov-tool { margin-bottom: 28px; }
+/* Add account's row follows Claude Code's group as if inside it: the group's space moves below the row. */
+.ib-ov-tool:has(+ .ib-ov-add) { margin-bottom: 0; }
+.ib-ov-tool + .ib-ov-add { margin-bottom: 28px; }
 .ib-ov-th, .ib-ov-row { display: grid; grid-template-columns: var(--ib-ov-cols); column-gap: 24px; }
 .ib-ov-th { align-items: end; padding-bottom: 8px; border-bottom: 1px solid var(--ib-hair, var(--border)); }
 .ib-ov-tn { display: flex; align-items: center; gap: 9px; font-size: var(--ib-fs-14, 14px); font-weight: 600; color: var(--foreground); }

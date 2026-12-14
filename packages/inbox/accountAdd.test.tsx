@@ -27,7 +27,7 @@ const usage = (pct: number) => ({ fiveHour: { pct, resetsAt: null, countdown: nu
 const account = (number: number, alias: string, id?: string) => ({ number, alias, email: null, organizationName: null, isOrganization: false, active: number === 1, usageStatus: null, usageError: null, usageRetryAt: null, usage: usage(10 * number), usageAgeSeconds: 0, plan: 'max', ...(id ? { id } : {}) });
 
 /** A stand-in Inbox: the accounts read, and Add and Remove's routes as packages/server/inbox-claude-accounts.ts answers them. */
-function inbox(options: { signIn?: Record<string, unknown>; remove?: string; held?: Promise<void> } = {}) {
+function inbox(options: { signIn?: Record<string, unknown>; remove?: string; held?: Promise<void>; code?: boolean } = {}) {
   const asked: string[] = [];
   const world = { accounts: [account(1, 'Main'), account(2, 'work', 'acc-work')], finish: false };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -37,12 +37,12 @@ function inbox(options: { signIn?: Record<string, unknown>; remove?: string; hel
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     if (path.startsWith('/api/inbox/accounts/claude/acc-new')) {
       if (method === 'DELETE') return json({ state: 'removed' });
-      if (!world.finish) return json({ state: 'signing_in', url: 'https://claude.ai/oauth/authorize' });
+      if (!world.finish) return json({ state: 'signing_in', url: 'https://claude.ai/oauth/authorize', ...(options.code === undefined ? {} : { code: options.code }) });
       if (options.signIn) return json(options.signIn);
       world.accounts = [...world.accounts, account(3, 'side', 'acc-side')];
       return json({ state: 'done' });
     }
-    if (path === '/api/inbox/accounts/claude' && method === 'POST') return json({ id: 'acc-new', state: 'signing_in', url: 'https://claude.ai/oauth/authorize' });
+    if (path === '/api/inbox/accounts/claude' && method === 'POST') return json({ id: 'acc-new', state: 'signing_in', url: 'https://claude.ai/oauth/authorize', ...(options.code === undefined ? {} : { code: options.code }) });
     if (path === '/api/inbox/accounts/claude/acc-work' && method === 'DELETE') {
       if (options.remove === 'failed') return json({ state: 'failed' });
       world.accounts = world.accounts.filter((a) => a.id !== 'acc-work');
@@ -169,4 +169,21 @@ test.skipIf(!hasDom)('a name typed before the first read lands is still there on
   land();
   await until(() => el.querySelector('[data-ov-row="claude-code:self:2"]') !== null, 'the rows');
   expect((el.querySelector('[aria-label="Account name"]') as HTMLInputElement).value).toBe('side');
+}, 20_000);
+
+test.skipIf(!hasDom)('a link that hands the sign-in back by itself has no code box, only the link and the private-window tip; one whose page shows a code has the box', async () => {
+  for (const code of [false, true]) {
+    inbox({ code });
+    const el = await page(true);
+    await click(el.querySelector('[data-ov-add-open]'));
+    await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'side');
+    await click(button(el, 'Sign in with Claude'));
+    await until(() => el.querySelector('[data-ov-add="signing"]') !== null, 'the sign-in row');
+    const row = el.querySelector('[data-ov-add="signing"]')!;
+    expect(row.querySelector('[data-ov-copy-link]')).not.toBeNull();
+    expect(row.textContent).toContain('Open it in a private window to sign in with a different account.');
+    expect(row.querySelector('[aria-label="Code from the sign-in page"]') !== null).toBe(code);
+    act(() => root!.unmount());
+    host!.remove();
+  }
 }, 20_000);

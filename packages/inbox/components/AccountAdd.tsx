@@ -7,7 +7,7 @@ const POLL_MS = 1500;
 
 type Step =
   | { kind: 'name' }
-  | { kind: 'signing'; id: string; url: string | null }
+  | { kind: 'signing'; id: string; url: string | null; code: boolean }
   | { kind: 'duplicate'; sameAs: number }
   | { kind: 'failed'; text: string };
 
@@ -21,8 +21,8 @@ function endWords(answer: InboxClaudeSignIn, where: string | null): string {
 /**
  * Add account on the Accounts page (experimental.accounts; Paper "Proposal · Accounts and usage", Add account 1–3):
  * a row in the Claude Code group. Name it, then Claude Code's own sign-in runs in a new folder on the chosen machine
- * (packages/server/inbox-claude-accounts.ts); the row follows it, with Copy link and a code box for a page that shows a
- * code. Done reads the accounts again; the same account again adds nothing and says which row it is.
+ * (packages/server/inbox-claude-accounts.ts); the row follows it, with Copy link (no browser opens by itself: the default one is likely signed in to Main) and,
+ * only for a page that shows a code (`code` true or absent), a box to pass it on. Done reads the accounts again; the same account again adds nothing and says which row it is.
  */
 export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: OverviewRow[]; machines: { id: string; name: string }[]; onAdded: () => void; onClose: () => void }) {
   const [name, setName] = useState('');
@@ -37,7 +37,7 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
 
   const answered = (answer: InboxClaudeSignIn, id: string) => {
     if (!live.current) return;
-    if (answer.state === 'signing_in') setStep({ kind: 'signing', id, url: answer.url });
+    if (answer.state === 'signing_in') setStep({ kind: 'signing', id, url: answer.url, code: answer.code !== false });
     else if (answer.state === 'done') {
       onAdded();
       onClose();
@@ -112,7 +112,7 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
         <button type="button" className="ib-ov-txt" onClick={onClose}>
           Cancel
         </button>
-        <span className="ib-ov-hint">A name only you see. Claude Code’s sign-in page opens next{where ? `, on ${where}` : ''}.</span>
+        <span className="ib-ov-hint">A name only you see. Next comes a link to Claude’s sign-in page{where ? `, from ${where}` : ''}.</span>
       </form>
     );
   }
@@ -123,7 +123,7 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
         <span className="ib-ov-nm">{name.trim()}</span>
         <div className="ib-ov-wait">
           <span className="ib-ov-wait-l" aria-live="polite">
-            <span>Waiting for you to sign in, in the browser that opened{where ? ` on ${where}` : ''}</span>
+            <span>Waiting for you to sign in{where ? ` to ${where}` : ''}</span>
             {step.url && (
               <button
                 type="button"
@@ -138,18 +138,21 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
               Cancel
             </button>
           </span>
-          <form
-            className="ib-ov-code"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void sendCode();
-            }}
-          >
-            <input className="ib-ov-add-in" aria-label="Code from the sign-in page" placeholder="Code from the sign-in page" value={code} onChange={(event) => setCode(event.target.value)} />
-            <button type="submit" className="ib-btn ib-sm" disabled={!code.trim() || busy}>
-              Send code
-            </button>
-          </form>
+          {step.url && <span className="ib-ov-hint">Open it in a private window to sign in with a different account.</span>}
+          {step.code && (
+            <form
+              className="ib-ov-code"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void sendCode();
+              }}
+            >
+              <input className="ib-ov-add-in" aria-label="Code from the sign-in page" placeholder="Code from the sign-in page" value={code} onChange={(event) => setCode(event.target.value)} />
+              <button type="submit" className="ib-btn ib-sm" disabled={!code.trim() || busy}>
+                Send code
+              </button>
+            </form>
+          )}
         </div>
       </div>
     );

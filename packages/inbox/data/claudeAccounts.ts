@@ -4,7 +4,8 @@ import { inboxUrl } from '../inboxUrl';
 
 /** Add account's sign-in, as `POST`/`GET /api/inbox/accounts[/<machine>]/claude[/<id>]` answer it. A linked machine adds its read's words. */
 export type InboxClaudeSignIn =
-  | { id?: string; state: 'signing_in'; url: string | null }
+  /** `code`: the page at `url` shows a code to pass on (absent from an older Inbox: it always did); false, it hands the sign-in back by itself. */
+  | { id?: string; state: 'signing_in'; url: string | null; code?: boolean }
   | { id?: string; state: 'done' }
   | { id?: string; state: 'duplicate'; sameAs: number }
   | { id?: string; state: 'failed' | 'not_found' | 'needs_update' | 'offline' | 'unreachable' };
