@@ -1,19 +1,8 @@
-/**
- * The words of a step (packages/core/inbox-run-steps.ts), the same for every agent: each host names its tools its own
- * way (Claude Code's `Read`, Pi's `read`, Codex's `commandExecution`, ACP's `kind: "read"`), and the rolling lines
- * say "Read projectTicks.ts" for all of them.
- */
-
 export interface InboxToolCall {
-  /** The host's tool name: "Read", "bash", "commandExecution", "mcp__plannotator__plannotator_inbox". */
   name?: string | null;
-  /** Its arguments, as the host gave them. */
   input?: unknown;
-  /** ACP's tool kind: "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other". */
   kind?: string | null;
-  /** ACP's own title for the call ("Read file foo.ts"): used when nothing better is known. */
   title?: string | null;
-  /** ACP's locations: the first path names the file. */
   path?: string | null;
 }
 
@@ -51,19 +40,16 @@ const pick = (input: unknown, keys: readonly string[]): string | null => {
   return null;
 };
 
-/** "projectTicks.ts" from "/work/app/src/projectTicks.ts" (a folder keeps its own name). */
 export function inboxStepFile(path: string): string {
   const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
   return parts[parts.length - 1] || path;
 }
 
-/** A command as one short line: its first line, without a leading `cd <folder> &&`. */
 export function inboxStepCommand(command: string): string {
   const first = command.split("\n").find((line) => line.trim()) ?? command;
   return first.replace(/^\s*cd\s+\S+\s*&&\s*/, "").trim();
 }
 
-/** Lines added and removed in a unified diff, as "+31 −12"; null when it has none. */
 export function inboxDiffCounts(diff: string): string | null {
   let add = 0;
   let del = 0;
@@ -87,7 +73,6 @@ function kindOf(call: InboxToolCall): Kind {
   return "other";
 }
 
-/** A tool call in words: "Read a.ts", "Edited a.ts", "Ran bun test", "Searched for “tick”", "Used plannotator_inbox". */
 export function inboxToolStepWords(call: InboxToolCall): InboxStepWords {
   const input = call.input;
   const path = pick(input, PATH_KEYS) ?? str(call.path);
@@ -144,7 +129,6 @@ export function inboxToolStepWords(call: InboxToolCall): InboxStepWords {
   if (title) return { label: title };
   const name = str(call.name);
   if (!name) return { label: "Used a tool" };
-  // An MCP tool: its own name, without the server's prefix ("mcp__plannotator__plannotator_inbox").
   const mcp = /^mcp__.+?__(.+)$/.exec(name);
   return { label: `Used ${mcp ? mcp[1] : name}` };
 }

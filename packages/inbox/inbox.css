@@ -13823,8 +13823,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-apv-phone { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--success); color: var(--success-foreground, #fff); font-size: var(--ib-fs-15, 15px); font-weight: 500; }
 .pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }
 
-/* The rolling lines under "<agent> is working" (parts/RunSteps.tsx; owner, 2026-12-14): the step before, faded; the
-   step now, with its clock; its detail under it, faded. A new step rolls them up; reduced motion only fades. */
+/* Rolling lines (parts/RunSteps.tsx). */
 .ib-rs { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .pn-inbox .ib-rs-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
 .pn-inbox .ib-rs-reel:focus-visible, .pn-inbox .ib-rs-close:focus-visible, .pn-inbox .ib-rs-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

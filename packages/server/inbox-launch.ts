@@ -357,7 +357,6 @@ export function createInboxLaunch(options: {
   store: InboxStore;
   /** The mod's bridge poll: Claude Code's sessions say through it whether they are live and busy. */
   live: { runStateOf(session: string): LaunchLive | null; lastHeardOf?(session: string): number | null };
-  /** Each launched agent's steps (inbox-run-steps.ts): the hosts feed them, the windows read them. Tests may leave it out. */
   runSteps?: RunSteps;
   /** A started Antigravity session named itself (ACP's title update): the session's name, as the agentapi path names one. */
   sessionTitle?: (session: string, title: string) => void;
@@ -2489,7 +2488,6 @@ ${result.text}`);
       if (!enabled()) return json({ error: "Launch is off.", code: "launch_off" }, 404);
       return path.endsWith("check") ? await cloneCheck(req, via, door) : await cloneTargetRoute(req, via, door);
     }
-    // A launch's steps, for its rolling lines (inbox-run-steps.ts): what this Inbox holds in memory, null when none.
     const stepsOf = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/steps$/.exec(path);
     if (stepsOf && req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
@@ -2661,7 +2659,6 @@ ${result.text}`);
           memos.delete(launch.id);
           options.onChange();
           // `scratch_removed: false`: the folder was kept (not the one the Inbox made). Still starting: `run` removes it.
-          // Its rolling lines' steps go with it (inbox-run-steps.ts keeps each launch's until then).
           runSteps.forget(launch.id);
           return { ok: true, ...(launch.scratch && scratchRemoved !== null ? { scratch_removed: scratchRemoved } : {}) };
         })();
@@ -3924,6 +3921,7 @@ ${result.text}`);
      * go, as `abandon` removes them. A folder the person chose is never touched.
      */
     async stopEphemeral(launchId: string): Promise<void> {
+      runSteps.forget(launchId);
       // A reader's session leaves the list as before; the assistant's stays out of it once ended too (kept, the newest 200).
       if (!ephemeral.get(launchId)?.assistant) ephemeral.delete(launchId);
       for (const id of [...ephemeral.keys()].slice(0, Math.max(0, ephemeral.size - 200))) ephemeral.delete(id);

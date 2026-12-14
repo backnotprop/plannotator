@@ -270,7 +270,6 @@ export interface LaunchHostContext {
   displayFolder: (path: string) => string;
   /** The mod's bridge poll (createInboxLaunch's `live`), for a host whose sessions connect through the mod. */
   bridge: { runStateOf(session: string): LaunchLive | null };
-  /** The rolling lines' steps (inbox-run-steps-feed.ts): a host passes each raw event of a launch it runs. Absent in tests. */
   steps?: RunStepFeeds;
   /**
    * Whether an agent session belongs elsewhere than launch `launchId`: another launch (deleted or not) started it, or

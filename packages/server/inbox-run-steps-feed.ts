@@ -1,16 +1,4 @@
-/**
- * Each agent's own events, as steps (inbox-run-steps.ts): what the rolling lines under "<agent> is working" show. A
- * launcher passes its raw events here as it reads them, and nothing else changes in it; anything unknown is ignored,
- * so a new event type in an agent's next version costs a step, never the run.
- *
- *   Codex (app-server JSON-RPC)      turn/started, turn/completed, item/started, item/completed, the reasoning and
- *                                    agentMessage deltas
- *   Pi, Oh My Pi (RPC JSONL)         agent_start, agent_end, agent_settled, tool_execution_start/end, message_update
- *   OpenCode 2 (/api/event)          session.execution.*, session.tool.*, session.reasoning.*, session.text.*
- *   ACP: Antigravity, Vibe, Muse     session/update: tool_call, tool_call_update, agent_thought_chunk,
- *                                    agent_message_chunk (the turn is the `session/prompt` request, the launcher's)
- *   Claude Code (the plugin)         its `turn.step` chunks and `tool.call` ends, through the bridge (`claudeStep`)
- */
+// Unknown events are ignored: a new event type in an agent's next version costs a step, never the run.
 import { inboxDiffCounts, inboxToolStepWords } from "@plannotator/core/inbox-run-step-words";
 import type { RunSteps } from "./inbox-run-steps";
 
@@ -19,13 +7,11 @@ const obj = (value: unknown): Raw => (value && typeof value === "object" && !Arr
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 const id = (value: unknown): string | null => (typeof value === "string" && value ? value : typeof value === "number" ? String(value) : null);
 
-/** The last line of a command's output that says something: the detail under "Ran bun test". */
 export function lastOutputLine(output: string): string | undefined {
   const lines = output.split("\n").map((line) => line.trim()).filter(Boolean);
   return lines[lines.length - 1];
 }
 
-/** "+31 −12" summed over a change's files (each a unified diff), or undefined. */
 function diffDetail(diffs: readonly string[]): string | undefined {
   let add = 0;
   let del = 0;
@@ -39,7 +25,6 @@ function diffDetail(diffs: readonly string[]): string | undefined {
   return add || del ? `+${add} −${del}` : undefined;
 }
 
-/** "+3 −1": the lines an edit's old and new text differ by (no diff of its own: ACP's `diff` content, Claude's Edit). */
 export function textChangeDetail(oldText: string, newText: string): string | undefined {
   const before = oldText ? oldText.split("\n") : [];
   const after = newText ? newText.split("\n") : [];
@@ -65,11 +50,9 @@ export function textChangeDetail(oldText: string, newText: string): string | und
   return add || del ? `+${add} −${del}` : undefined;
 }
 
-/** Codex's items that are not a step of their own: its words come as deltas, the person's message is theirs. */
 const CODEX_NOT_STEPS = new Set(["userMessage", "agentMessage", "reasoning", "plan", "hookPrompt"]);
 
 export interface RunStepFeeds {
-  /** A turn a launcher knows by its own request (ACP's `session/prompt`): started, and answered. */
   turnStart(launchId: string): void;
   turnEnd(launchId: string): void;
   codex(launchId: string, method: string, params: unknown): void;
@@ -80,12 +63,18 @@ export interface RunStepFeeds {
 }
 
 export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
-  /** OpenCode names a tool when its input starts, and gives the input later with no name. */
-  const opencodeTools = new Map<string, string>();
+  // OpenCode names a tool when its input starts and gives the input later with no name; by launch, then call id.
+  const opencodeTools = new Map<string, Map<string, string>>();
+  // A Pi retry continues the same run: the agent_start after it is not a new turn.
+  const piRetrying = new Set<string>();
 
   return {
     turnStart: (launchId) => steps.turnStart(launchId),
-    turnEnd: (launchId) => steps.turnEnd(launchId),
+    turnEnd: (launchId) => {
+      piRetrying.delete(launchId);
+      opencodeTools.delete(launchId);
+      steps.turnEnd(launchId);
+    },
     codex(launchId, method, raw) {
       const params = obj(raw);
       switch (method) {
@@ -131,11 +120,13 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
       const event = obj(raw);
       switch (event.type) {
         case "agent_start":
+          if (piRetrying.delete(launchId)) return;
           return steps.turnStart(launchId);
         case "agent_end":
-          if (event.willRetry === true) return;
+          if (event.willRetry === true) return void piRetrying.add(launchId);
           return steps.turnEnd(launchId);
         case "agent_settled":
+          piRetrying.delete(launchId);
           return steps.turnEnd(launchId);
         case "tool_execution_start": {
           const key = id(event.toolCallId);
@@ -164,21 +155,24 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
       const type = text(event.type);
       if (type === "session.execution.started") return steps.turnStart(launchId);
       if (type === "session.execution.succeeded" || type === "session.execution.failed" || type === "session.execution.interrupted") {
-        opencodeTools.clear();
+        opencodeTools.delete(launchId);
         return steps.turnEnd(launchId);
       }
       if (type === "session.reasoning.delta") return steps.words(launchId, "Thinking", text(data.delta));
       if (type === "session.text.delta") return steps.words(launchId, "Writing", text(data.delta));
       const key = id(data.id);
       if (!key) return;
+      const named = opencodeTools.get(launchId) ?? new Map<string, string>();
       if (type === "session.tool.input.started") {
         const name = text(data.name);
-        opencodeTools.set(key, name);
+        named.set(key, name);
+        opencodeTools.set(launchId, named);
         return steps.begin(launchId, { key, ...inboxToolStepWords({ name }) });
       }
-      if (type === "session.tool.called") return steps.update(launchId, key, inboxToolStepWords({ name: opencodeTools.get(key) ?? null, input: data.input }));
+      // A step either way: OpenCode may send the call with no input.started before it.
+      if (type === "session.tool.called") return steps.begin(launchId, { key, ...inboxToolStepWords({ name: named.get(key) ?? (text(data.name) || null), input: data.input }) });
       if (type === "session.tool.success" || type === "session.tool.failed") {
-        opencodeTools.delete(key);
+        named.delete(key);
         return steps.finish(launchId, key, { failed: type === "session.tool.failed" });
       }
     },
@@ -199,7 +193,6 @@ export function createRunStepFeeds(steps: RunSteps): RunStepFeeds {
       const named = text(update.name) || text(meta.tool_name) || null;
       const diff = Array.isArray(update.content) ? update.content.map(obj).find((part) => part.type === "diff") : undefined;
       const detail = diff ? textChangeDetail(text(diff.oldText), text(diff.newText)) : undefined;
-      // A first report, or one that names the call better: the same step (by its id), its words again.
       if (kind === "tool_call" || update.title !== undefined || update.rawInput !== undefined) {
         const words = inboxToolStepWords({ name: named, kind: text(update.kind) || null, title: text(update.title) || null, path: text(location.path) || null, input: update.rawInput });
         const step = { key, label: words.label, detail: detail ?? words.detail };

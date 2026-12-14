@@ -1,17 +1,7 @@
-/**
- * The rolling lines under "<agent> is working" (owner, 2026-12-14, the prototype in the "Coordinator live streaming"
- * thread): the step the agent just finished, faded; the step it is on now, with its own clock; and a detail under
- * it (its thinking's words, a result, the lines changed). A new step rolls the lines up. They move only when the
- * agent does something; a turn the Inbox calls silent says so on the line above (inbox-run-line.ts). Pressing them opens every step the Inbox holds; the same list opens from the line
- * left when the turn is over ("Claude Code worked for 24 min · 47 steps").
- *
- * It only draws: RunLine.tsx reads the steps (data/runSteps.ts) and passes them in.
- */
 import { useEffect, useId, useState } from 'react';
 import { inboxNow } from '../data/runSteps';
 import type { InboxRunStep, InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 
-/** "12 s", "4 min", "1 h 5 min". */
 export function stepTime(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
   if (s < 60) return `${s} s`;
@@ -20,10 +10,8 @@ export function stepTime(ms: number): string {
   return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
 }
 
-/** "47 steps", "1 step". */
 export const stepCount = (n: number): string => `${n} ${n === 1 ? 'step' : 'steps'}`;
 
-/** A clock for the step now running: once a second while the turn is open and the window is shown. */
 function useSecondClock(on: boolean): void {
   const [, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -55,7 +43,6 @@ function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number; id: s
   );
 }
 
-/** The reel and its open list, under a working run line. */
 export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -99,7 +86,6 @@ export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
   );
 }
 
-/** The line left under the thread once the turn is over: "Claude Code worked for 24 min · 47 steps", and its steps. */
 export function RunStepsDone({ steps, name }: { steps: InboxRunSteps; name: string }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
