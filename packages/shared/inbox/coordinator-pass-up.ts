@@ -5,7 +5,7 @@
  * and the tests share it.
  */
 import { inboxPlanStates, type InboxPlanMessageLike } from "@plannotator/core/inbox-plan-block";
-import { isInboxNote, type InboxQuestion } from "@plannotator/core/inbox-types";
+import { isInboxCoordinatorPick, isInboxNote, type InboxQuestion } from "@plannotator/core/inbox-types";
 import { cleanLine, COORDINATOR_CAPS } from "./coordinator-fields";
 import type { InboxCoordinatorPassedUp } from "./coordinator-types";
 
@@ -64,7 +64,7 @@ export function passedUpNow(item: InboxCoordinatorPassedUp, thread: PassedUpThre
     if (!q) return out("gone");
     if (q.state === "open" || q.state === "picked") return out("waiting");
     if (q.state === "superseded") return out("replaced");
-    return out("answered", q.state === "sent" && q.picked_by?.id.startsWith("coo_") ? "coordinator" : "person");
+    return out("answered", q.state === "sent" && isInboxCoordinatorPick(q.picked_by) ? "coordinator" : "person");
   }
   const plan = inboxPlanStates(messages, isInboxNote).get(item.id);
   if (!plan) return out("gone");

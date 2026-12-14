@@ -9,7 +9,7 @@
  * the newest message the person had seen.
  */
 import type { InboxAgent, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
-import { isInboxNote } from "@plannotator/core/inbox-types";
+import { isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
 import type { InboxCoordinatorActivity, InboxCoordinatorThread } from "./coordinator-types";
 import { COORDINATOR_CAPS } from "./coordinator-fields";
@@ -147,10 +147,12 @@ export const activePulls = (t: Pick<CoordinatorThreadIn, "row">): PullIn[] => {
 /** When the Inbox saw it merged (its read). */
 const mergedAt = (p: PullIn) => (p.state === "merged" ? p.read_at : null);
 
-function lastActivity(t: CoordinatorThreadIn): { at: string; by: "agent" | "person"; words: string } | null {
+function lastActivity(t: CoordinatorThreadIn): { at: string; by: "agent" | "person" | "coordinator"; words: string } | null {
   const last = [...(t.thread?.messages ?? [])].reverse().find(words);
   if (!last) return null;
-  return { at: last.created_at, by: last.author.kind === "person" ? "person" : "agent", words: firstLine(last.body ?? "") };
+  // The coordinator's answer or plan reply is stored as the person's, but they did not write it.
+  const by = isInboxCoordinatorReply(last) ? "coordinator" : last.author.kind === "person" ? "person" : "agent";
+  return { at: last.created_at, by, words: firstLine(last.body ?? "") };
 }
 
 /** One line per thread (`list`). */
@@ -328,7 +330,7 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
       const acted = Number.isFinite(from) && (agentMessages(t).some((m) => after(m.created_at, from)) || (t.steps?.steps ?? []).some((s) => after(s.at, from)) || activePulls(t).some((p) => after(mergedAt(p), from) || after(p.checks_at, from)));
       const answer = answerWords(q);
       // The coordinator's own answer (`answer`, picked by it): never "They answered".
-      const byCoordinator = q.state === "sent" && !!q.picked_by?.id.startsWith("coo_");
+      const byCoordinator = q.state === "sent" && isInboxCoordinatorPick(q.picked_by);
       if (!byCoordinator && Number.isFinite(from) && !acted && now - from >= WONDER_ANSWER_QUIET_MS) wonder.push(`They answered "${answer ?? "it"}" ${since(at, now)} ago. Nothing since.`);
       return [{ ...base, answered: at, answer, acted_on: Number.isFinite(from) ? acted : null, answered_by: byCoordinator ? ("coordinator" as const) : ("person" as const) }];
     }

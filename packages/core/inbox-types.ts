@@ -358,6 +358,21 @@ export function isInboxAssistantRelay(message: { author: { kind: string }; coord
   return message.author.kind === "person" && message.coordinator_note?.kind === "assistant";
 }
 
+/**
+ * The person's coordinator answered a question or a plan for them (`coordinator_note` kind "answer" or "plan").
+ * Not an Inbox note: it is a reply for delivery, it closes the question and settles the plan. But the person did not
+ * write it, so it is no look, no act and no send of theirs: the row's unseen count, the look boundary, Recent activity
+ * and Last sent all read past it.
+ */
+export function isInboxCoordinatorReply(message: { author: { kind: string }; coordinator_note?: { kind: string } | null }): boolean {
+  return message.author.kind === "person" && (message.coordinator_note?.kind === "answer" || message.coordinator_note?.kind === "plan");
+}
+
+/** A question's pick is the person's coordinator's (`picked_by.id` is a coordinator's `coo_` id), not the person's. */
+export function isInboxCoordinatorPick(picker: { id: string } | null | undefined): boolean {
+  return !!picker && picker.id.startsWith("coo_");
+}
+
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
 /**
  * One of the Inbox's own notes to the asking agent: Mark read's set-aside
@@ -415,13 +430,15 @@ export function inboxPersonAnsweredSince(
     not_marked?: readonly string[] | null;
     ack_of?: string | null;
     tidy?: InboxTidyMark | null;
+    coordinator_note?: { kind: string } | null;
   }[],
   since: string,
 ): boolean {
   const after = Date.parse(since) || 0;
   return messages.some(
     (message) =>
-      (message.author.kind === "person" && !isInboxNote(message) && Date.parse(message.created_at) >= after) ||
+      // Their coordinator's answer or plan press is not the person answering (`isInboxCoordinatorReply`).
+      (message.author.kind === "person" && !isInboxNote(message) && !isInboxCoordinatorReply(message) && Date.parse(message.created_at) >= after) ||
       (message.author.kind === "agent" && message.ack != null && Date.parse(message.ack.at) >= after),
   );
 }

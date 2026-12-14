@@ -3438,6 +3438,15 @@ ${result.text}`);
       return root?.launch && !root.launch.deleted_at && hostOf(root.launch) ? { run: runOfRoot(root) } : null;
     },
     /**
+     * Every launch in the thread and its run line: the launches a person's message starts again (the subscriber's
+     * `maybeRespawn` above), a routine's run included. What a coordinator's answer or plan reply checks for one the
+     * person stopped, since that reply starts each of them, not only the newest.
+     */
+    threadRuns(threadId: string): { run: InboxRun | null }[] {
+      const run = store.scheduledRunOf(threadId);
+      return [...launchesOf(threadId), ...(run ? [run] : [])].flatMap((root) => (root.launch && !root.launch.deleted_at && hostOf(root.launch) ? [{ run: runOfRoot(root) }] : []));
+    },
+    /**
      * The launch of the thread's root itself (the message whose id is the thread's): the one a coordinator started.
      * Never a later launch in the thread, such as a session the person started there with a reply: `taken_over` when
      * one is the thread's newest launch. `to`: the root's own session.

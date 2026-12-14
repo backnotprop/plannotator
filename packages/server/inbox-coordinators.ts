@@ -238,7 +238,10 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
   const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
-  const passed = Array.isArray(passed_up) ? passed_up.map(passedUpOf).filter((p): p is InboxCoordinatorPassedUp => p !== null) : [];
+  // One per item: a file written by hand (or by two writers) that holds the same id twice keeps the first.
+  const passed = Array.isArray(passed_up)
+    ? passed_up.map(passedUpOf).filter((p, i, all): p is InboxCoordinatorPassedUp => p !== null && all.findIndex((q) => q?.id === p.id) === i)
+    : [];
   return {
     ...rest,
     thread_id: e.thread_id,

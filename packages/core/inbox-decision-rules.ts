@@ -8,7 +8,7 @@
  * browser-safe (no `node:`).
  */
 import type { DecisionExportState } from "./inbox-decisions";
-import { INBOX_HOST_NAMES, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "./inbox-types";
+import { INBOX_HOST_NAMES, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "./inbox-types";
 
 // ── A stored question's row (Decision data's rule; Settings -> Decision data reads the same) ──
 
@@ -78,6 +78,8 @@ export function decisionFateOf(question: DecisionFateFields, setAside: boolean, 
 /** The row of one stored question, or null when it is not a question an agent asked. */
 export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<string, InboxMessage>, headOf: (projectId: string) => string, closedByArchive: (message: InboxMessage) => boolean): DecisionRow | null {
   if (question.kind === "action") return null;
+  // The person's coordinator answered it for them: not a decision of the person's (Decision data and the export).
+  if (isInboxCoordinatorPick(question.picked_by)) return null;
   const message = byId.get(question.message_id);
   if (!message || message.author.kind !== "agent") return null;
   const asked = ms(message.created_at);
@@ -112,7 +114,7 @@ export function decisionRowOf(question: InboxQuestionRecord, byId: ReadonlyMap<s
  * "Answered in words" both read it.
  */
 export function ownWordsTime(message: InboxMessage, carried: ReadonlySet<string>): number | null {
-  if (message.author.kind !== "person" || isInboxNote(message) || (message.reask?.length ?? 0) > 0) return null;
+  if (message.author.kind !== "person" || isInboxNote(message) || isInboxCoordinatorReply(message) || (message.reask?.length ?? 0) > 0) return null;
   const at = ms(message.created_at);
   if (!readableTime(at) || carried.has(message.id)) return null;
   return at;

@@ -7,11 +7,15 @@
  * the person's own, is not delivered to the worker with the notice first, or reaches an agent the person stopped.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxPlanStates } from "@plannotator/core/inbox-actions";
-import { isInboxNote, type InboxAuthor, type InboxQuestion } from "@plannotator/core/inbox-types";
+import { lookBoundary } from "@plannotator/core/inbox-folding";
+import { decisionRowOf } from "@plannotator/shared/inbox/decision-data";
+import { agentAuthor, inboxFullReadAuthor } from "./inbox-mcp-read";
+import { inboxPersonAnsweredSince, isInboxNote, type InboxAuthor, type InboxQuestion, type InboxRun } from "@plannotator/core/inbox-types";
+import { ownWordsTime } from "../core/inbox-decision-rules";
 import { inboxWakeText } from "@plannotator/shared/inbox/connection";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -27,6 +31,7 @@ afterEach(() => {
 const T0 = Date.parse("2026-12-14T10:00:00Z");
 const WORKER: InboxAuthor = { kind: "agent", host: "codex", session: "ses_w", name: "Codex" };
 const OTHER: InboxAuthor = { kind: "agent", host: "pi", session: "ses_o", name: "Pi" };
+const STOPPED_BY_PERSON = { state: "stopped", stopped_by_person: true } as InboxRun;
 
 const SINGLE = ":::question\nRound half up or half even?\n\n- [ ] Half up\n- [ ] Half even\n\nRecommended: Half even\n:::";
 const MULTI = ":::question-multi\nWhich platforms ship first?\n\n- [ ] macOS\n- [ ] Linux\n- [ ] Windows\n:::";
@@ -42,15 +47,16 @@ const PLAN = [
   ":::",
 ].join("\n");
 
-function setup() {
+function setup(opts: { wakes?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-pass-up-"));
   dirs.push(dir);
-  const state = { now: T0, stopped: new Set<string>() };
+  // Each thread's launches, oldest first, as the launch engine lists them (`threadRuns`).
+  const state = { now: T0, runs: new Map<string, { run: InboxRun | null }[]>() };
   const store = InboxStore.open(dir, { now: () => new Date(state.now) });
   const project = store.ensureProject({ name: "ledger", root: "/work/ledger" });
   const send = (body: string, author: InboxAuthor = WORKER, reply_to?: string) => {
     state.now += 1000;
-    return store.sendMessage({ project_id: project.id, author, body, ...(reply_to ? { reply_to } : { subject: "Ledger rounding bug" }) }).message;
+    return store.sendMessage({ project_id: project.id, author, body, ...(opts.wakes ? { wakes: true } : {}), ...(reply_to ? { reply_to } : { subject: "Ledger rounding bug" }) }).message;
   };
   // The worker's thread: three questions in its root, then a plan.
   const asked = send(`Three questions.\n\n${SINGLE}\n\n${MULTI}\n\n${TEXT}`);
@@ -68,7 +74,8 @@ function setup() {
     threadOfMessage: (id) => store.message(id)?.thread_id ?? null,
     threadOwner: owner,
     reply: (id, input) => store.sendReply(id, input),
-    run: (id) => (state.stopped.has(id) ? { run: { state: "stopped", stopped_by_person: true } as never } : null),
+    runs: (id) => state.runs.get(id) ?? [],
+    delivery: (id) => store.listRow(id)?.delivery ?? null,
     now: () => state.now,
   });
   const route = createCoordinatorAgentRoute({
@@ -137,6 +144,18 @@ describe("pass-up", () => {
     expect(again.json.json).toMatchObject({ added: [], already: [w.qid("single")] });
     expect(w.entry().passed_up!.map((p) => p.why)).toEqual(["First."]);
     expect((w.coordinators.get(w.c.id)!.activity ?? []).filter((a) => a.kind === "passed_up")).toHaveLength(1);
+  });
+
+  test("the same id twice in coordinators.json reads as one (the first)", async () => {
+    const w = setup();
+    await w.call({ verb: "pass-up", item: w.qid("single"), why: "first" });
+    const file = join(w.dir, "inbox", "coordinators.json");
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    const managed = data.coordinators[0].managed.find((m: { thread_id: string }) => m.thread_id === w.thread);
+    managed.passed_up = [managed.passed_up[0], { ...managed.passed_up[0], why: "second" }];
+    writeFileSync(file, JSON.stringify(data));
+    const fresh = createInboxCoordinators(w.dir).get(w.c.id)!.managed.find((m) => m.thread_id === w.thread)!;
+    expect(fresh.passed_up!.map((p) => [p.id, p.why])).toEqual([[w.qid("single"), "first"]]);
   });
 
   test("no count cap: 12 questions passed up in one thread are all kept, over a fresh read of the file too", async () => {
@@ -253,13 +272,147 @@ describe("answer", () => {
 
   test("an agent the person stopped is not answered (a reply would start it again); a thread it does not hold neither", async () => {
     const w = setup();
-    w.state.stopped.add(w.thread);
+    w.state.runs.set(w.thread, [{ run: STOPPED_BY_PERSON }]);
     expect(await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half up"] })).toMatchObject({ status: 409, json: { code: "stopped_by_person" } });
     expect(await w.call({ verb: "plan", message: w.plan.id, outcome: "start" })).toMatchObject({ status: 409, json: { code: "stopped_by_person" } });
     expect(w.q("single").state).toBe("open");
     expect(w.store.pendingReplies("ses_w")).toEqual([]);
     const away = `${w.away.id}/${w.questions(w.away.id)[0]!.key}`;
     expect((await w.call({ verb: "answer", question: away, pick: ["Half up"] })).json.code).toBe("thread_not_managed");
+  });
+
+  test("an older launch in the thread the person stopped refuses too: the reply starts every launch there, not only the newest", async () => {
+    const w = setup();
+    // The person stopped the first session; a later one in the thread is live and idle (its run line says nothing).
+    w.state.runs.set(w.thread, [{ run: STOPPED_BY_PERSON }, { run: null }]);
+    expect(await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half up"] })).toMatchObject({ status: 409, json: { code: "stopped_by_person" } });
+    expect(await w.call({ verb: "plan", message: w.plan.id, outcome: "start" })).toMatchObject({ status: 409, json: { code: "stopped_by_person" } });
+    expect(w.q("single").state).toBe("open");
+  });
+
+  test("refused: a pick the person has not sent yet, and a permission prompt (only the person answers those)", async () => {
+    const w = setup();
+    const x = w.q("single");
+    w.store.savePicks(w.asked.id, [{ key: x.key, revision: x.revision, answer: { v: 1, key: x.key, kind: "single", prompt: x.prompt, selected: ["Half up"] } }]);
+    expect(w.q("single").state).toBe("picked");
+    expect(await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] })).toMatchObject({ status: 409, json: { code: "question_picked" } });
+    expect(w.q("single")).toMatchObject({ state: "picked", picked_by: { id: "person" } });
+    const permission = w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", host: "claude-code", session: "perm:ses_x", name: "Claude Code" }, body: `Allow it?\n\n${SINGLE}`, reply_to: w.asked.id, permission: true }).message;
+    const id = `${permission.id}/${w.questions(permission.id)[0]!.key}`;
+    const res = await w.call({ verb: "answer", question: id, pick: ["Half up"] });
+    expect(res).toMatchObject({ status: 409, json: { code: "permission_prompt" } });
+    expect(w.questions(permission.id)[0]!.state).toBe("open");
+  });
+
+  test("its session ended: the reply is saved for it as the person's would be, and the answer says so, never \"queued\"", async () => {
+    const w = setup({ wakes: true });
+    // The asking session stopped polling and is past the grace: the person's own reply reads "Saved for Codex. That session has ended".
+    w.store.setDeliveryPresence({ connection: () => null, askerLive: () => false });
+    const res = await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
+    expect(res.status).toBe(200);
+    expect(res.json.json).toMatchObject({ delivered: "saved", delivery: "ended" });
+    expect(res.json.text).toBe(`Answered ${w.qid("single")} for the person: Half even. Saved for Codex. That session has ended; it gets this only if it's resumed.`);
+    // Kept for that session, as the person's reply is: it gets it if it is resumed.
+    expect(w.store.pendingReplies("ses_w").map((m) => m.id)).toContain(res.json.json.reply);
+    const plan = await w.call({ verb: "plan", message: w.plan.id, outcome: "start" });
+    expect(plan.json.json).toMatchObject({ delivered: "saved", delivery: "ended" });
+    expect(plan.json.text.endsWith("Saved for Codex. That session has ended; it gets this only if it's resumed.")).toBe(true);
+    // Live and waiting: queued for its next turn.
+    const live = setup({ wakes: true });
+    live.store.setDeliveryPresence({ connection: () => ({ busy: null, idle_since: null, send_now: false }) as never, askerLive: () => true });
+    const queued = await live.call({ verb: "answer", question: live.qid("single"), pick: ["Half even"] });
+    expect(queued.json.json.delivered).toBe("queued");
+  });
+});
+
+describe("the coordinator's reply is not the person's", () => {
+  test("no look, no act, no send of theirs: unseen stays, Recent activity and Last sent stay, the row reads New, not Waiting on you", async () => {
+    const w = setup();
+    const before = w.store.listRow(w.thread)!;
+    expect(before.unseen).toBe(2);
+    expect(before.section).toBe("waiting");
+    await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
+    await w.call({ verb: "answer", question: w.qid("multi"), pick: ["Linux"] });
+    await w.call({ verb: "answer", question: w.qid("text"), words: "Harbor 2" });
+    // Its answers to the questions are no reply of the person's to the plan: the plan still waits on them.
+    expect(w.store.listRow(w.thread)).toMatchObject({ plan_waiting: true, section: "waiting", unseen: 2 });
+    await w.call({ verb: "plan", message: w.plan.id, outcome: "start" });
+    const row = w.store.listRow(w.thread)!;
+    // Nothing waits on the person any more, but they have not seen the two agent messages.
+    expect(row.waiting_since).toBeNull();
+    expect(row.plan_waiting).toBeUndefined();
+    expect(row.unseen).toBe(2);
+    expect(row.section).toBe("new");
+    expect(w.store.personActedAt(w.thread)).toBeNull();
+    expect(w.store.personLastSent(w.thread)).toBeNull();
+    expect(lookBoundary(w.store.windowThread(w.thread)!)).toBe(0);
+    // The coordinator's own view: the person still has 2 new, and the last activity is the coordinator's.
+    const show = (await w.call({ verb: "show", thread: w.thread })).json.json;
+    expect(show.last_activity.by).toBe("coordinator");
+    // The person's look then covers them, and its take-back gives the newest back.
+    expect(w.store.markSeen(w.thread).unseen).toBe(0);
+    const back = w.store.takeLookBack(w.thread);
+    expect(back.wrote).toBe(true);
+    expect(back.thread.unseen).toBe(1);
+  });
+
+  test("a worker reading its thread through MCP reads the answer and the plan press as the coordinator's, never the person's", async () => {
+    const w = setup();
+    const a = await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
+    const p = await w.call({ verb: "plan", message: w.plan.id, outcome: "start" });
+    for (const id of [a.json.json.reply, p.json.json.reply]) {
+      const reply = w.store.message(id)!;
+      expect(agentAuthor(reply.author, "ses_w", reply.coordinator_note)).toEqual({ kind: "agent", name: "the person's coordinator (Claude Code)" });
+      expect(inboxFullReadAuthor(reply).author).toEqual({ kind: "agent", name: "the person's coordinator (Claude Code)" });
+    }
+  });
+
+  test("Decision data and the decision export leave the coordinator's answers out of the person's decisions; the person's own stay", async () => {
+    const w = setup();
+    await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
+    w.personAnswers("multi", { selected: ["Linux"] });
+    const byId = new Map(w.store.windowThread(w.thread)!.messages.map((m) => [m.id, w.store.message(m.id)!]));
+    const rowOf = (kind: "single" | "multi") => decisionRowOf(w.store.questionRecord(w.qid(kind))!, byId, (x) => x, () => false);
+    expect(rowOf("single")).toBeNull();
+    expect(rowOf("multi")).toMatchObject({ fate: "answered" });
+  });
+
+  test("its answer is not the person answering since the checklist was set, and its Send back's comments are not the person's own words", async () => {
+    const w = setup();
+    const since = new Date(w.state.now).toISOString();
+    const a = await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
+    const b = await w.call({ verb: "plan", message: w.plan.id, outcome: "send_back", comments: "Keep the retention sweep at 03:00." });
+    expect(inboxPersonAnsweredSince(w.store.windowThread(w.thread)!.messages, since)).toBe(false);
+    expect(ownWordsTime(w.store.message(b.json.json.reply)!, new Set([a.json.json.reply]))).toBeNull();
+    w.personAnswers("multi", { selected: ["Linux"] });
+    expect(inboxPersonAnsweredSince(w.store.windowThread(w.thread)!.messages, since)).toBe(true);
+  });
+
+  test("the person takes back the coordinator's answer: the question is open again, theirs to answer or the coordinator's, and the person's Send records the person", async () => {
+    const w = setup();
+    const res = await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
+    w.store.takeBack(res.json.json.reply);
+    expect(w.q("single")).toMatchObject({ state: "open", answer: null, picked_by: null });
+    // The coordinator may answer it again; the person too, and then the pick is theirs.
+    const again = await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half up"] });
+    expect(again.status).toBe(200);
+    w.store.takeBack(again.json.json.reply);
+    w.personAnswers("single", { selected: ["Half even"] });
+    expect(w.q("single")).toMatchObject({ state: "sent", picked_by: { id: "person" } });
+  });
+
+  test("the person's Send of a pick the coordinator made and did not send records the person as the picker", async () => {
+    const w = setup();
+    const x = w.q("single");
+    // A coordinator's pick left unsent on the record (as a take-back did before it cleared one).
+    const record = w.store.questionRecord(w.qid("single"))!;
+    const at = new Date(w.state.now).toISOString();
+    (w.store as unknown as { appendQuestion: (r: unknown, at: string) => void }).appendQuestion({ ...record, answer: { v: 1, key: x.key, kind: "single", prompt: x.prompt, selected: ["Half even"] }, revision: record.revision + 1, picked_by: { id: w.c.id, name: "Release week" }, picked_at: at }, at);
+    expect(w.q("single").state).toBe("picked");
+    // The person's Send carries the stored pick (no answer of its own).
+    w.store.sendReply(w.asked.id, { idempotency_key: "person-send", words: "", questions: [{ key: x.key, revision: w.q("single").revision }] });
+    expect(w.q("single")).toMatchObject({ state: "sent", picked_by: { id: "person" } });
+    expect(w.store.personActedAt(w.thread)).not.toBeNull();
   });
 });
 
@@ -286,6 +439,16 @@ describe("plan", () => {
     expect((await w.call({ verb: "show", thread: w.thread })).json.json.passed_up[0]).toMatchObject({ state: "answered", answered_by: "coordinator" });
     // Once started, a second press is the store's own refusal.
     expect(await w.call({ verb: "plan", message: w.plan.id, outcome: "start" })).toMatchObject({ status: 409, json: { code: "plan_settled" } });
+  });
+
+  test("a plan its agent replaced with a newer one is refused, and nothing is written", async () => {
+    const w = setup();
+    const newer = w.send(PLAN.replace("04:00, after", "04:30, after"), WORKER, w.plan.id);
+    const res = await w.call({ verb: "plan", message: w.plan.id, outcome: "start" });
+    expect(res).toMatchObject({ status: 409, json: { code: "plan_superseded" } });
+    const states = inboxPlanStates(w.store.windowThread(w.thread)!.messages, isInboxNote);
+    expect([states.get(w.plan.id)?.state, states.get(newer.id)?.state]).toEqual(["superseded", "open"]);
+    expect(w.store.pendingReplies("ses_w")).toEqual([]);
   });
 
   test("send-back with comments reads sent back, its words to the worker; without comments it is refused", async () => {

@@ -6727,7 +6727,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
       threadOwner: (threadId) => store.threadOwner(threadId),
       reply: (messageId, input) => store.sendReply(messageId, input),
-      run: (threadId) => launch.threadRun(threadId),
+      runs: (threadId) => launch.threadRuns(threadId),
+      delivery: (threadId) => store.listRow(threadId)?.delivery ?? null,
       now: () => Date.now(),
     }),
     // start, tell, adopt, release, done (inbox-coordinator-run.ts): New message's own start and Ship's kind of note.

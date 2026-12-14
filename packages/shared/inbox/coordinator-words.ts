@@ -61,6 +61,12 @@ export const assistantRelayNotice = (name: string) => ASSISTANT_RELAY_NOTICE_TEM
 export const assistantRelayAuthor = (name: string | null | undefined) => `${name?.trim() || "An assistant"}, the person's assistant (passed on)`;
 
 /**
+ * DRAFT: how read_thread names the coordinator's answer or plan reply (server inbox-mcp-read.ts `agentAuthor`), stored in
+ * the person's place but never read as the person's. `host`: the coordinator's agent as the person sees it, or null.
+ */
+export const coordinatorReplyAuthor = (host: string | null) => (host ? `the person's coordinator (${host})` : "the person's coordinator");
+
+/**
  * DRAFT (with the notice): the assistant's words as a wake carries them, fenced by lines with the note's own tag and
  * each line started by "> ", so nothing inside reads as the Inbox's own (core inbox-assistant-fence.ts).
  */
