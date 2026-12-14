@@ -4,7 +4,7 @@
  *
  * - `GET /api/inbox/spaces` (`?thread_id=` the spaces an Inbox thread links to): `{ spaces: [{ id, title, kind, stage, seq, updated_at, origin_thread_id }] }`.
  * - `GET /api/inbox/spaces/:id` (`?since=<seq>&limit=<n>`): `{ id, seq, state, events, earlier_events?, later_events?, origin_thread_id, damaged? }`,
- *   one page of at most `limit` events (default and most `READ_SPACE_EVENTS`): with `since` the first after it and how many
+ *   one page of at most `limit` events (default and most `READ_SPACE_EVENTS`; a `since` or `limit` that is not a whole number, or a `limit` under 1, is `400 invalid_request`): with `since` the first after it and how many
  *   are left after them; without it the most recent and how many earlier ones it left out (`eventsPage`); `damaged:
  *   { seq, reason }` when the log is damaged there (it then takes no writes: `space_damaged`).
  * - `POST /api/inbox/spaces` `{ title, summary, kind?, repo?, thread_id?, idempotency_key }`: a space made by the person (always keyed).
@@ -62,11 +62,18 @@ export async function spacesRoute(
       }
       if (one) {
         const id = one[1]!;
-        const asked = url.searchParams.has("since") ? Number(url.searchParams.get("since")) : null;
-        const limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined;
+        // A malformed `since` or `limit` is refused, never read as the newest page.
+        const count = (name: string, least: number): number | null => {
+          const raw = url.searchParams.get(name);
+          if (raw === null) return null;
+          if (!/^\d+$/.test(raw) || Number(raw) < least) throw new InboxError("invalid_request", `${name}: a whole number, at least ${least}.`);
+          return Number(raw);
+        };
+        const asked = count("since", 0);
+        const limit = count("limit", 1) ?? undefined;
         const { state, damaged } = spaces.read(id);
         // One bounded page (`eventsPage`): never every event at once, here or through another computer's door and the relay.
-        const page = eventsPage(spaces.events(id), asked === null || !Number.isFinite(asked) ? null : Math.max(0, asked), limit);
+        const page = eventsPage(spaces.events(id), asked, limit);
         return json({ id, seq: state.seq, state, ...page, origin_thread_id: spaces.originOf(id), ...(damaged ? { damaged } : {}) });
       }
       return json({ error: "Not found.", code: "not_found" }, 404);

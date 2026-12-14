@@ -1415,7 +1415,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
   /**
    * One command under its key: a replay answers the recorded status and body
    * (`finish` settles a raw body first); otherwise `apply` runs once, and an
-   * answer under 500 is recorded. Replays match on method and door path, never
+   * answer under 500 is recorded, except a 429 (`space_busy`), which asks for the same write again. Replays match on method and door path, never
    * on the query or the body. A route that carries draft text (`carries`) is
    * never recorded, on disk or in memory, whatever it answered; one whose
    * answer can hold a canvas (`logs: "rev"`) is recorded with only its rev.
@@ -1446,7 +1446,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     if (late) return finish(json(late.body, late.status));
     const run = (async () => {
       const result = await apply();
-      if (carries !== "draft" && result.record && result.status !== undefined && result.status < 500) {
+      if (carries !== "draft" && result.record && result.status !== undefined && result.status < 500 && result.status !== 429) {
         let parsed: unknown = null;
         try {
           parsed = JSON.parse(result.answer ?? "");

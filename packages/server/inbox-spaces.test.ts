@@ -13,7 +13,7 @@ import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { createInboxDevices, doorReachOf, MACHINE_PLATFORM } from "./inbox-devices";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
-import { classifyAnswer, GATEWAY_STATUSES } from "./inbox-outbox";
+import { InboxOutbox, type OutboxEntry } from "./inbox-outbox";
 import { READ_SPACE_EVENTS } from "./inbox-mcp-spaces";
 import { personEvent } from "./inbox-spaces-person";
 import { spacesRoute } from "./inbox-spaces-routes";
@@ -274,18 +274,55 @@ describe("local spaces (experimental switch `spaces`)", () => {
     }
     // A limit past the bound is the bound: nothing answers with more.
     expect((await route("GET", `/api/inbox/spaces/${id}?since=0&limit=100000`)).body.events).toHaveLength(READ_SPACE_EVENTS);
+    // A since or limit that is not a whole number, or a limit under 1, is refused, never read as the newest page.
+    for (const query of ["since=abc", "since=-1", "limit=0", "limit=-5", "limit=abc"]) {
+      const refused = await route("GET", `/api/inbox/spaces/${id}?${query}`);
+      expect([query, refused.status, refused.body.code]).toEqual([query, 400, "invalid_request"]);
+    }
   });
 
-  test("a busy space is a retry the other computer's outbox counts (429), never one that reads as that computer away", async () => {
-    const { store, spaces } = world(true);
-    const id = (await spaces.create({ by: await spaces.actor({ kind: "person", name: "Ada" }), title: "Busy", summary: "" })).id;
-    const busy = new Proxy(spaces, { get: (target, prop) => (prop === "append" ? async () => { throw new InboxError("space_busy", "Another write to this space is still running. Try again."); } : Reflect.get(target, prop)) });
-    const url = new URL(`http://127.0.0.1:1/api/inbox/spaces/${id}/events`);
-    const req = new Request(url, { method: "POST", headers: { origin: "http://127.0.0.1:1", host: "127.0.0.1:1" }, body: JSON.stringify({ event: { type: "message.posted", text: "x" }, idempotency_key: "k", serverSession: SESSION }) });
-    const res = (await spacesRoute(req, url, url.pathname, { on: () => true, spaces: busy, store, personName: () => "Ada", serverSession: SESSION, json: (b, status = 200) => Response.json(b, { status }), readBody: async (r) => (await r.json()) as Record<string, unknown> }))!;
-    const answer = { status: res.status, body: await res.json() };
-    expect([answer.status, (answer.body as { code: string }).code, res.headers.get("retry-after")]).toEqual([429, "space_busy", "1"]);
-    expect([classifyAnswer(answer), GATEWAY_STATUSES.has(answer.status)]).toEqual(["retry", false]);
+  test("a busy space is a counted retry through the door, never the key's answer: the outbox's retry lands once", async () => {
+    const { data, store, spaces } = world(true);
+    const made = await spaces.create({ by: await spaces.actor({ kind: "person", name: "Ada" }), title: "Busy", summary: "" });
+    let busy = 1;
+    const once = new Proxy(spaces, { get: (target, prop) => (prop === "append" && busy-- > 0 ? async () => { throw new InboxError("space_busy", "Another write to this space is still running. Try again."); } : Reflect.get(target, prop)) });
+    const json = (b: unknown, status = 200) => Response.json(b, { status });
+    const readBody = async (r: Request) => (await r.json()) as Record<string, unknown>;
+    const door = createInboxDevices({
+      dataDir: data,
+      serverSession: SESSION,
+      port: () => 1,
+      registry: () => ({ v: 1, pid: process.pid, port: 1, url: "", version: "dev", token: "t".repeat(64), serverSession: SESSION, startedAt: "" }),
+      readBody,
+      dispatch: async (req) => (await spacesRoute(req, new URL(req.url), new URL(req.url).pathname, { on: () => true, spaces: once, store, personName: () => "Ada", serverSession: SESSION, json, readBody, personAtDoor: () => true }))!,
+      spacesOn: () => true,
+    });
+    const offer = (await (await door.windowRoute(new Request("http://127.0.0.1/api/inbox/pairing", { method: "POST", body: "{}" }), new URL("http://127.0.0.1/api/inbox/pairing")))!.json()) as Record<string, any>;
+    const pairUrl = new URL("http://127.0.0.1/api/inbox/device/pair");
+    const phone = (await (await door.door(new Request(pairUrl, { method: "POST", body: JSON.stringify({ code: offer.offer.code, name: "iPhone", platform: "ios" }) }), pairUrl)).json()) as Record<string, any>;
+    const outbox = InboxOutbox.open(join(data, "..", "here"));
+    const machine = "ibx_01K00000000000000000000000";
+    outbox.submit(machine, `spaces/${made.id}/events`, { event: { type: "message.posted", text: "landed once" }, idempotency_key: "busy-1" });
+    const answers: unknown[] = [];
+    const send = async (entry: OutboxEntry) => {
+      const url = new URL(`http://127.0.0.1/api/inbox/device/${entry.route}`);
+      const res = await door.door(new Request(url, { method: "POST", headers: { Authorization: `Bearer ${phone.token}` }, body: JSON.stringify(entry.body) }), url);
+      const body = (await res.json()) as Record<string, any>;
+      answers.push([res.status, body.code ?? body.seq, res.headers.get("retry-after")]);
+      return { status: res.status, body };
+    };
+    // Busy: a retry counted toward parking (not "unreachable", which reads as that computer away), then the same key lands.
+    expect(await outbox.drain(machine, send)).toBe("server_error");
+    expect(await outbox.drain(machine, send)).toBe("empty");
+    expect(answers).toEqual([
+      [429, "space_busy", "1"],
+      [200, made.state.seq + 1, null],
+    ]);
+    expect(outbox.get("busy-1")!.state).toBe("delivered");
+    // A phone resending the key gets the landed answer back; the event is in the log once.
+    await send(outbox.get("busy-1")!);
+    expect(answers.at(-1)).toEqual([200, made.state.seq + 1, null]);
+    expect(spaces.events(made.id).filter((r) => r.event.type === "message.posted").length).toBe(1);
   });
 
   test("the person's writes come from the window only", async () => {
