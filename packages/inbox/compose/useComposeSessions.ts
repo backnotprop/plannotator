@@ -16,15 +16,18 @@ export const COMPOSE_SESSIONS_REFRESH_MS = 5_000;
  * for another folder: a read slower than the refresh always has a newer one behind it, and must still land.
  *
  * A session the person named carries that name as its `label` (agents/agentNames.ts); New message sends no label.
+ * `machine`: a linked machine's sessions and launch block, through the forward (a coordinator that lives there).
  */
-export function useComposeSessions(active: boolean, loader?: ComposeSessionsLoader, trust: ComposeTrustPick | null = null) {
+export function useComposeSessions(active: boolean, loader?: ComposeSessionsLoader, trust: ComposeTrustPick | null = null, machine: string | null = null) {
   const [model, setModel] = useState<ComposeSessionsModel | null>(null);
   const trustNow = useRef(trust);
   trustNow.current = trust;
+  const machineNow = useRef(machine);
+  machineNow.current = machine;
   const load = useCallback(async () => {
     const pick = trustNow.current;
     try {
-      const next = await (loader ? loader(pick) : inboxApi.composeSessions(null, pick));
+      const next = await (loader ? loader(pick) : inboxApi.composeSessions(null, pick, machineNow.current));
       if (pick?.agent === trustNow.current?.agent && pick?.project === trustNow.current?.project) setModel(next);
       return next;
     } catch {

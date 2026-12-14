@@ -1,0 +1,221 @@
+/**
+ * A coordinator on a linked computer (mark `coordinators`; docs/agent-guides/inbox-coordinator.md, "The switch is per
+ * computer; its coordinators show on every linked computer"), in a real browser against two compiled Inboxes on
+ * loopback, linked both ways through the real CLI pairing. Studio is the window's computer; Laptop is the linked one,
+ * where an agent's chat is made a coordinator holding two other agents' threads. The `coordinator` switch is on on
+ * both. Agents speak through each Inbox's own MCP route. Nothing else is faked.
+ *
+ *  1. Before: Laptop's chat and its workers are ordinary rows in Studio's plain list.
+ *  2. Made a coordinator on Laptop: Studio's window shows its sidebar entry and its entry above the plain list, the
+ *     workers folded under it and gone from the list with the chat; Laptop's other thread stays a row.
+ *  3. Ended on Laptop: Studio's window unfolds them by itself (the change reaches it with no reload).
+ *
+ * Pictures: whole-window shots at 1440×900, light and dark, in PLANNOTATOR_COORDINATOR_LINKED_SHOTS or
+ * .local/test-results/coordinator-linked/. Made-up projects and people only. Build the binary first (see inbox.spec.ts).
+ */
+
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { scratchProject } from '../../scripts/inbox-sim';
+import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { NO_BROWSER } from '../helpers/no-browser';
+import { markTourDecided } from '../helpers/tour-decided';
+
+const repo = resolve(__dirname, '../..');
+const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
+const shots = resolve(process.env.PLANNOTATOR_COORDINATOR_LINKED_SHOTS ?? join(repo, '.local/test-results/coordinator-linked'));
+const CLOSED = 'http://127.0.0.1:9';
+const CHAT_SESSION = 'ses-laptop-release';
+
+interface Machine {
+  name: string;
+  root: string;
+  dataDir: string;
+  env: Record<string, string>;
+  id: string;
+  url: string;
+}
+
+let studio: Machine;
+let laptop: Machine;
+let context: BrowserContext;
+let page: Page;
+const errors: string[] = [];
+let folder = '';
+let chat = '';
+let workers: string[] = [];
+let other = '';
+let coordinator = '';
+
+function machine(name: string): Machine {
+  const root = inboxScratch(`plannotator-coordinator-linked-${name.toLowerCase()}-`);
+  const bin = join(root, 'bin');
+  const dataDir = join(root, 'data');
+  for (const dir of [bin, dataDir]) mkdirSync(dir, { recursive: true });
+  // Never a real tailscale: one that only fails.
+  writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(bin, 'tailscale'), 0o755);
+  markTourDecided(dataDir);
+  return {
+    name,
+    root,
+    dataDir,
+    id: '',
+    url: '',
+    env: {
+      PATH: `${bin}:/usr/bin:/bin`,
+      HOME: root,
+      PLANNOTATOR_DATA_DIR: dataDir,
+      PLANNOTATOR_TEST_SANDBOX: root,
+      PLANNOTATOR_BROWSER: NO_BROWSER,
+      NO_BROWSER,
+      PLANNOTATOR_EXPERIMENTAL: 'coordinator',
+      PLANNOTATOR_MACHINE_NAME: name,
+      PLANNOTATOR_INBOX_CONNECT: '0',
+      PLANNOTATOR_INBOX_PHONES: '0',
+      PLANNOTATOR_INBOX_NOTES: '0',
+      PLANNOTATOR_UPDATE_CHECK: '0',
+      NO_ANON_PING: '1',
+      PLANNOTATOR_RELAY_URL: CLOSED,
+      PLANNOTATOR_UPDATE_API_URL: `${CLOSED}/releases/latest`,
+      PLANNOTATOR_INSTALL_SCRIPT_URL: `${CLOSED}/install.sh`,
+      PLANNOTATOR_RELEASE_DOWNLOAD_URL: `${CLOSED}/download`,
+      PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
+    },
+  };
+}
+
+const cli = (m: Machine, ...args: string[]) => {
+  const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
+  return { status: run.status ?? -1, out: run.stdout ?? '', err: run.stderr ?? '' };
+};
+const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
+const read = async <T,>(m: Machine, path: string): Promise<T> => (await (await fetch(`${base(m)}${path}`)).json()) as T;
+
+async function start(m: Machine): Promise<void> {
+  const run = cli(m, '--background');
+  rememberInboxOf(m.dataDir);
+  expect(run.status, run.err).toBe(0);
+  m.url = run.out.trim();
+  await expect.poll(async () => (m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health').catch(() => ({ inbox_id: '' }))).inbox_id), { timeout: 15_000 }).not.toBe('');
+}
+
+/** An agent on Laptop writes a new thread (its `send_message`). */
+async function say(session: string, subject: string, body: string): Promise<string> {
+  const res = await fetch(`${base(laptop)}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, subject, body } } }),
+  });
+  const text = await res.text();
+  return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
+}
+
+/** A press in Laptop's own window (its Origin and page session). */
+async function pressOnLaptop(path: string, body: Record<string, unknown>): Promise<Record<string, any>> {
+  const { serverSession } = await read<{ serverSession: string }>(laptop, '/api/inbox/health');
+  const res = await fetch(`${base(laptop)}${path}`, { method: 'POST', headers: { Origin: base(laptop), 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, ...body }) });
+  expect(res.status, await res.clone().text()).toBe(200);
+  return (await res.json()) as Record<string, any>;
+}
+
+const settled = (on: Page) => on.evaluate(() => Promise.all(document.getAnimations().filter((motion) => motion.effect?.getTiming().iterations !== Infinity).map((motion) => motion.finished.catch(() => {}))));
+/** A whole-window shot, light and dark. */
+async function shot(name: string): Promise<void> {
+  await page.mouse.move(1, 1);
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await page.waitForTimeout(300);
+    await settled(page);
+    await page.screenshot({ path: join(shots, `${name}-${scheme}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+}
+
+const row = (thread: string) => page.locator(`.ib-lbody [data-thread-id="${thread}"]`);
+const entry = () => page.locator(`[data-co-inbox="${coordinator}"]`);
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  mkdirSync(shots, { recursive: true });
+  studio = machine('Studio');
+  laptop = machine('Laptop');
+  await start(studio);
+  await start(laptop);
+  const offered = cli(laptop, 'link', '--offer');
+  expect(offered.status, offered.err).toBe(0);
+  const linked = cli(studio, 'link', offered.out.trim(), '--address', base(laptop), '--back', base(studio));
+  expect(linked.status, linked.err).toBe(0);
+  expect(linked.out).toContain('both ways');
+  for (const m of [studio, laptop]) await fetch(`${base(m)}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
+  await expect
+    .poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((m) => m.id === laptop.id)?.marks?.includes('coordinators') ?? false, { timeout: 30_000 })
+    .toBe(true);
+  folder = scratchProject(join(laptop.root, 'src'), 'harbor');
+  chat = await say(CHAT_SESSION, 'Release week', 'Two threads are moving: the changelog and the signing fix. Alice Moreno reviews the changelog.');
+  workers = [
+    await say('ses-laptop-changelog', 'Harbor changelog', 'The changelog for 4.2 is drafted; three entries wait on Bob Tully.'),
+    await say('ses-laptop-signing', 'Signing fix', 'The signing fix is on a branch; the notarization step still fails on the CI runner.'),
+  ];
+  other = await say('ses-laptop-docs', 'Docs search', 'The docs search index is half the size now.');
+  context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  page = await context.newPage();
+  page.on('pageerror', (error) => errors.push(error.message));
+});
+
+test.afterAll(async () => {
+  try {
+    await context?.close();
+  } finally {
+    await removeInboxScratch();
+  }
+});
+
+test("1. Before: Laptop's chat and its workers are ordinary rows in Studio's list", async () => {
+  await page.goto(studio.url);
+  for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-co-inbox]')).toHaveCount(0);
+  await shot('01-before-laptop-rows-in-studio');
+});
+
+test("2. Made a coordinator on Laptop: Studio's window folds its workers under its entry, and its chat leaves the list", async () => {
+  coordinator = (await pressOnLaptop('/api/inbox/coordinators', { thread_id: chat, name: 'Release week' })).coordinator.id;
+  for (const thread of workers) {
+    const res = await fetch(`${base(laptop)}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: CHAT_SESSION }, verb: 'adopt', thread }) });
+    expect(res.status, await res.clone().text()).toBe(200);
+  }
+  // Studio's own read names it as Laptop's.
+  await expect
+    .poll(async () => {
+      const res = await fetch(`${base(studio)}/api/inbox/coordinators?machines=1`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+      return ((await res.json()) as { coordinators: { id: string; machine?: string; managed: unknown[] }[] }).coordinators.map((c) => [c.id, c.machine ?? null, c.managed.length]);
+    }, { timeout: 20_000 })
+    .toEqual([[coordinator, laptop.id, 2]]);
+  // The open window follows with no reload: its sidebar entry, its entry above the list, the rows folded away.
+  await expect(page.locator('[data-coordinator-nav]')).toContainText('Release week', { timeout: 20_000 });
+  await expect(entry()).toBeVisible({ timeout: 20_000 });
+  await expect(entry().locator('.ib-co-n')).toHaveText('2 threads');
+  for (const thread of [chat, ...workers]) await expect(row(thread)).toHaveCount(0);
+  await expect(row(other)).toBeVisible();
+  await entry().locator('.ib-co-inbox-head [aria-expanded]').click();
+  await expect(entry().locator('[data-co-child]')).toHaveCount(2);
+  for (const thread of workers) await expect(entry().locator(`[data-co-child="${thread}"]`)).toBeVisible();
+  await shot('02-after-laptop-coordinator-folded-in-studio');
+  // A reload draws the same.
+  await page.reload();
+  await expect(entry()).toBeVisible({ timeout: 20_000 });
+  for (const thread of [chat, ...workers]) await expect(row(thread)).toHaveCount(0);
+});
+
+test("3. Ended on Laptop: Studio's window unfolds the rows by itself", async () => {
+  await pressOnLaptop(`/api/inbox/coordinators/${coordinator}/end`, {});
+  await expect(entry()).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-coordinator-nav]')).toHaveCount(0);
+  for (const thread of [chat, ...workers, other]) await expect(row(thread)).toBeVisible({ timeout: 20_000 });
+  await shot('03-ended-on-laptop-rows-back-in-studio');
+  expect(errors).toEqual([]);
+});

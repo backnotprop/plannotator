@@ -27,7 +27,9 @@ export function CoordinatorProjects({ coordinator, names }: { coordinator: Inbox
   const { all, sits, ids } = ticksOf(coordinator);
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  const { model } = useComposeSessions(open);
+  // A linked computer's coordinator: its projects and folders are that computer's.
+  const machine = coordinator.machine ?? null;
+  const { model } = useComposeSessions(open, undefined, null, machine);
   const projects = model?.launch?.projects ?? [];
   const nameOf = (id: string) => projects.find((p) => p.id === id)?.name ?? names.get(id) ?? 'a project';
   const said = all ? 'All projects' : ids.length > 0 ? ticksLabel(ids.map(nameOf)) : 'No projects';
@@ -63,6 +65,7 @@ export function CoordinatorProjects({ coordinator, names }: { coordinator: Inbox
           home={model.home ?? null}
           phone={phone}
           drives={model.launch?.drives ?? null}
+          machine={machine}
           onPick={() => {}}
           onFolder={(folder, _name, _machine, create) => press(() => coordinatorWrites.addFolder(coordinator.id, folder, create))}
           onClose={() => {
