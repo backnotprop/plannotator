@@ -203,6 +203,7 @@
     "./inbox/coordinator-view": "./inbox/coordinator-view.ts",
     "./inbox/coordinator-words": "./inbox/coordinator-words.ts",
     "./inbox/coordinator-watch": "./inbox/coordinator-watch.ts",
+    "./inbox/coordinator-setup-words": "./inbox/coordinator-setup-words.ts",
     "./inbox/coordinator-switch-words": "./inbox/coordinator-switch-words.ts",
     "./inbox/coordinator-watch-words": "./inbox/coordinator-watch-words.ts",
     "./inbox/coordinator-wake": "./inbox/coordinator-wake.ts",

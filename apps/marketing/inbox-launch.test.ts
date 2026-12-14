@@ -274,17 +274,34 @@ describe('Plannotator Inbox launch switch', () => {
     }
   });
 
-  // The Any cloud agent page shows a webhook author the request an Other agent's wake sends. Its headers and the
-  // keys of its two bodies must be the ones the Inbox sends, so the page can't drift from the code.
+  // The Any cloud agent page shows a webhook author the request an Other agent's wake sends. Its headers and its two
+  // bodies, `text` included, must be the ones the Inbox sends for the same thread, so the page can't drift from the code.
   test("the Any cloud agent page's wake request is the one the Inbox sends", async () => {
     const cloud = await import('../../packages/core/inbox-cloud');
     const steps = AGENTS.find((a) => a.slug === 'any-cloud-agent')!.other.find((o) => o.title === 'The wake request')!.steps;
     const [request, body, testBody] = steps.map((s) => s.code ?? '');
     for (const [name, value] of Object.entries(cloud.inboxCloudWakeHeaders('other', 'KEY'))) expect(request).toContain(`${name}: ${value}`);
-    const wake = { name: 'Nightly fixer', thread: { id: 't', subject: 's', url: 'u' }, items: [{ id: 'm', at: 'a', body: 'b', files: 0 }], open: { questions: 0, actions: 0 } };
-    expect(Object.keys(JSON.parse(body!))).toEqual(Object.keys(cloud.inboxCloudWakeBody('other', wake)));
-    expect(Object.keys(JSON.parse(body!).messages[0])).toEqual(Object.keys((cloud.inboxCloudWakeBody('other', wake).messages as object[])[0]!));
+    const sample = JSON.parse(body!);
+    const wake = { name: sample.agent, thread: sample.thread, items: sample.messages, open: sample.still_open };
+    expect(sample).toEqual(cloud.inboxCloudWakeBody('other', wake));
     expect(JSON.parse(testBody!)).toEqual(cloud.inboxCloudTestBody('other', 'Nightly fixer'));
+  });
+
+
+  // Mistral Vibe's pixel M is the cells the Inbox draws, never the initial.
+  test('the Mistral Vibe mark is the Inbox app\'s and its pages show it', async () => {
+    const { VIBE_MARK_CELLS } = await import('../../packages/ui/components/icons/AgentIcons');
+    for (const page of [agentsPath, 'inbox/agents/mistral-vibe/index.html']) {
+      const html = await read(dist.on, page);
+      for (const c of VIBE_MARK_CELLS) expect(html, page).toContain(`d="${c.d}"`);
+    }
+  });
+
+  // An agent with its own page is set up there, not again on the Any MCP agent page.
+  test('the Any MCP agent page names no agent that has its own page', () => {
+    const any = LISTED_AGENTS.find((a) => a.slug === 'other-mcp-agents')!;
+    const words = [any.lede, ...any.setup.map((s) => `${s.do} ${s.see ?? ''}`), ...any.other.map((o) => o.title)].join('\n');
+    for (const agent of LISTED_AGENTS) if (agent !== any) expect(words, agent.name).not.toContain(agent.name);
   });
 
   // Each tier's line on the overview says what every agent in it has. The

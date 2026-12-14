@@ -18,8 +18,9 @@
 //   (AppIcon.tsx), one file for both themes as in the app.
 // - ChatGPT dot: the Dot's face the Inbox draws for host cloud-dot, the same
 //   CHATGPT_DOT_FACE_PATH, stroked in the text colour as the app does.
+// - Mistral Vibe: Mistral's pixel M, VibeIcon's VIBE_MARK_CELLS in their own colours.
 // inbox-launch.test.ts fails when these files drift from the app's.
-import { CHATGPT_DOT_FACE_PATH, GROK_BOT_CIRCLE_PATH, GROK_BOT_EYES_PATH } from '../../../../../packages/ui/components/icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, GROK_BOT_CIRCLE_PATH, GROK_BOT_EYES_PATH, VIBE_MARK_CELLS } from '../../../../../packages/ui/components/icons/AgentIcons';
 
 interface Props {
   slug: string;
@@ -59,7 +60,7 @@ const glyphs: Record<string, string> = {
   'any-cloud-agent': 'M2.25 15a4.5 4.5 0 0 0 4.5 4.5H18a3.75 3.75 0 0 0 1.332-7.257 3 3 0 0 0-3.758-3.848 5.25 5.25 0 0 0-10.233 2.33A4.502 4.502 0 0 0 2.25 15Z',
 };
 
-const initials: Record<string, string> = { 'mistral-vibe': 'V', 't3-code': 'T3' };
+const initials: Record<string, string> = { 't3-code': 'T3' };
 
 const image = images[slug];
 const glyph = glyphs[slug];
@@ -71,6 +72,8 @@ const glyph = glyphs[slug];
     <svg viewBox="16 16 60 60"><path class="ag-gk-body" d={GROK_BOT_CIRCLE_PATH} /><path class="ag-gk-eyes" d={GROK_BOT_EYES_PATH} /></svg>
   ) : slug === 'chatgpt-dot' ? (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" data-mark="chatgpt-dot"><path d={CHATGPT_DOT_FACE_PATH} /></svg>
+  ) : slug === 'mistral-vibe' ? (
+    <svg viewBox="4 4 56 56" shape-rendering="crispEdges" data-mark="mistral-vibe">{VIBE_MARK_CELLS.map((c) => <path fill={c.fill} d={c.d} />)}</svg>
   ) : image?.light ? (
     <>
       <img src={image.src} alt="" class="mark-on-dark" width={size} height={size} loading="lazy" decoding="async" />
