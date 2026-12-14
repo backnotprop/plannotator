@@ -20,6 +20,7 @@
  * (inbox-coordinator-run.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
  */
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
@@ -265,7 +266,10 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const name = cleanLine(ask.name ?? existing?.name, COORDINATOR_CAPS.status_line);
       if (!messageId || !name) throw bad("ask", "A new ask needs --from and --name.");
       const source = chat.thread?.messages.find((message) => message.id === messageId);
-      if (!source || source.author.kind !== "person" || source.coordinator_note || isInboxNote(source) || isInboxActionReport(source)) {
+      // Permission answers live only on the permission card. They have no message of their own to jump to.
+      const permissionAnswer = chat.thread?.messages.some((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session) &&
+        m.questions?.some((question) => question.sent_reply_id === messageId));
+      if (!source || source.author.kind !== "person" || permissionAnswer || source.coordinator_note || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
         throw bad("from", "Use a message from the person in this coordinator chat.");
       }
       if (!isAskState(ask.state)) throw bad("state", ASK_USAGE);

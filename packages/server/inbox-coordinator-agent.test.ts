@@ -270,10 +270,12 @@ describe("coordinator asks", () => {
   test("a request must link to the person's message in this chat and keep its source", async () => {
     const person = THREADS.msg_chat!.messages[0]!;
     const { call, coordinators, id } = setup({ chat: thread("msg_chat", "Chat", [
+      { ...person, id: "msg_allowed" }, { ...person, id: "msg_run", scheduled_run: { run: 1 } },
+      { ...msg("msg_chat", "msg_permission", 3, "Allow?", 1), author: { kind: "agent", session: "perm:agent" }, questions: [{ sent_reply_id: "msg_allowed" }] },
       person, { ...person, id: "msg_other_request" }, { ...person, id: "msg_note", ack_of: "msg_agent" },
       { ...person, id: "msg_auto", coordinator_note: { kind: "watch" } }, msg("msg_chat", "msg_agent", 4, "Reporting", 1),
     ]) });
-    for (const from of ["msg_led", "msg_agent", "msg_note", "msg_auto", "msg_missing"]) {
+    for (const from of ["msg_led", "msg_agent", "msg_note", "msg_auto", "msg_missing", "msg_allowed", "msg_run"]) {
       expect((await call({ ...create, from }))!.status).toBe(422);
     }
     for (const fields of [{ name: "\u0001" }, { key: "two words" }, { from: null }, { state: "working" }]) {

@@ -26,7 +26,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string };
 
@@ -61,7 +61,9 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const covered = narrow && showSide;
   // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
   // focuses the request, and records a return position without changing the route or worker tabs.
+  const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
   const jumpToAsk = (messageId: string) => {
+    if (pane.props.artifacts) pane.props.onArtifacts?.(false);
     setWorkerFocus(false);
     setShowSide(false);
     setAskMessage(messageId);
@@ -95,8 +97,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           {cloneElement(pane, {
             notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
             coordinatorChat: true, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
-            landing: askMessage ? { messageId: askMessage, questionKey: null, terms: [] } : pane.props.landing,
-            onLanded: askMessage ? () => setAskMessage(null) : pane.props.onLanded,
+            landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
+            onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
             covered: covered || pane.props.covered, parked: covered || pane.props.parked,
           })}
         </PaneScopeContext.Provider>

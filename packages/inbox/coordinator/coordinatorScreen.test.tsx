@@ -281,3 +281,50 @@ test("the list's steps: while a coordinator screen shows, the list reads ask for
   gridAskedByCoordinator(false);
   expect(listGridAsked()).toBe(false);
 });
+
+for (const phone of [false, true]) {
+  test.skipIf(!hasDom)(`Asks opens a folded original message from ${phone ? 'the phone Threads screen' : 'Artifacts'}`, async () => {
+    const { withCoordinator } = await import('./CoordinatorScreen');
+    const { CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } = await import('./coordinatorLazy');
+    await Promise.all([CoordinatorHeadPart.preload(), CoordinatorNoticePart.preload(), CoordinatorSidePart.preload()]);
+    const { ThreadPane } = await import('../components/Thread');
+    const { setCoordinatorsForTest, resetCoordinatorsForTest } = await import('./coordinatorStore');
+    const { useState } = await import('react');
+    const c = coordinator({ managed: [], asks: [{ key: 'mac', name: 'Clean install', state: 'open', message_id: 'msg_2' }] });
+    const thread = {
+      thread_id: c.thread_id, subject: 'Release checks', thread_name: null, resolved_at: null,
+      project: { id: 'prj_1', key: 'release', name: 'Release', root: '/release', created_at: iso(MIN) },
+      messages: Array.from({ length: 8 }, (_, i) => ({
+        id: i ? 'msg_' + i : c.thread_id, thread_id: c.thread_id, project_id: 'prj_1', seq: i + 1,
+        reply_to: i ? c.thread_id : null, subject: null, idempotency_key: null, resolved_at: null,
+        body: i === 2 ? 'Try a clean install on a Mac.' : 'Message ' + i,
+        author: i % 2 ? { kind: 'agent', host: 'codex', session: 'ses_a', name: null } : { kind: 'person' },
+        created_at: iso((10 - i) * MIN), person_seen_seq: 8,
+      })),
+    } as import('@plannotator/core/inbox-types').InboxThread;
+    globalThis.fetch = (async () => Response.json({ files: [], questions: [] })) as typeof fetch;
+    const frame = () => act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
+    function Chat() {
+      const [artifacts, setArtifacts] = useState(!phone);
+      return withCoordinator({ thread, phone, open: () => {} },
+        <ThreadPane thread={thread} sent={null} phone={phone} artifacts={artifacts} onArtifacts={setArtifacts}
+          onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
+    }
+    try {
+      setCoordinatorsForTest(true, [c]);
+      await render(<div className="pn-inbox"><Chat /></div>);
+      if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
+      else expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
+      const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
+      expect(original()).toBeNull();
+      await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-ask="mac"]')!.click());
+      for (let i = 0; i < 12 && !original()?.closest('.ib-q-target'); i++) await frame();
+      expect(host!.querySelector('[data-artifacts-view]')).toBeNull();
+      if (phone) expect(host!.querySelector('.ib-co-dock')!.hasAttribute('hidden')).toBe(true);
+      expect(original()?.textContent).toContain('Try a clean install');
+      expectFocusOn(original()!.closest<HTMLElement>('[data-message-article]')!, 'the message the person originally wrote');
+    } finally {
+      await act(async () => resetCoordinatorsForTest());
+    }
+  });
+}
