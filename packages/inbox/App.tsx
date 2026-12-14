@@ -6047,7 +6047,7 @@ function Inbox() {
           scope={decide.title}
           rows={latestRows}
           outbox={outbox}
-          start={decide.start}
+          start={decide.start} only={decide.question}
           startNonce={decide.startNonce}
           phone={phone}
           refresh={refreshDecisions}

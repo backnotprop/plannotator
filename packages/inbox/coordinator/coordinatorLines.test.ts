@@ -57,3 +57,8 @@ test('snooze keeps a worker, merged, finished and archived rows share one newest
   ]);
   expect(lines.find((l) => l.id === 'archived')!.place.mark).toBe('archived');
 });
+
+test('a draft answer keeps even a finished worker in Needs you until it is sent', () => {
+  expect(groupOfA(row('msg_a', { answered_not_sent: true, questions: { picked: 1, open: 0 } }))).toBe('needs_you');
+  expect(groupOfA(row('msg_a', { answered_not_sent: false }))).toBe('done');
+});

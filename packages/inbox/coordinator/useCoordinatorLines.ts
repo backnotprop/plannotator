@@ -88,6 +88,12 @@ export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFro
       stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,
       failed: coordinator.failed_threads?.includes(entry.thread_id) === true,
     });
+    // Picking is still a draft. Keep the row visible until Send closes the question in the worker.
+    if (row.answered_not_sent && place.group !== 'needs_you') {
+      place.group = 'needs_you';
+      place.mark = 'question';
+      place.why = 'Draft, not sent';
+    }
     if (place.group !== 'needs_you') {
       // A worker's archive is separate from a coordinator marking it done. A message after archive
       // returns it to normal placement. Keep a merged PR's own mark even in the archive.

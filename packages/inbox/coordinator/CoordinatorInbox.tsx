@@ -1,5 +1,8 @@
 /** A single expandable entry for a coordinator's work in the unfiltered Inbox. Pending decisions stay outside the fold. */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useListModel } from '../data/queries/list';
+import { gridRows } from '../grid/gridInput';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { Icon } from '../icons';
@@ -16,7 +19,10 @@ type Open = (row: InboxListRow) => void;
 function Entry({ coordinator, onOpen }: { coordinator: InboxCoordinator; onOpen: Open }) {
   const [open, setOpen] = useState(false);
   const { lines, groups, pending } = useCoordinatorLines(coordinator);
-  const name = coordinatorName(coordinator, null) || 'Coordinator';
+  const list = useListModel(useQueryClient());
+  const sections = list?.sections;
+  const chat = useMemo(() => sections && gridRows(sections).find((row) => row.thread_id === coordinator.thread_id), [sections, coordinator.thread_id]);
+  const name = coordinatorName(coordinator, chat ?? list?.snoozed?.find((row) => row.thread_id === coordinator.thread_id)) || 'Coordinator';
   const waiting = groups.find((group) => group.group === 'needs_you')?.lines.length ?? 0;
   if (pending) return null;
   return (

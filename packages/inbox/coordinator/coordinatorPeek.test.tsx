@@ -388,3 +388,30 @@ test.skipIf(!hasDom)('the first agent reply is tracked on sight, and uncovering 
   expect(looks).toEqual([2]);
   expect(host!.textContent).toBe('2');
 });
+
+test.skipIf(!hasDom)('only a waiting worker question in the decision queue opens that exact card', async () => {
+  const { WorkerHistory } = await import('./CoordinatorWorker');
+  const worker = line('msg_wait', 'Sign release', { open: 2, prompt: 'Which build?', section: 'waiting' });
+  const questions = ['sent', 'open', 'picked'].map((state, i) => ({
+    message_id: 'msg_ask', key: 'q-' + i, prompt: 'Question ' + i, kind: 'single', state,
+  }));
+  globalThis.fetch = (async () => Response.json({ cursor: 1, thread: {
+    thread_id: worker.id, messages: [{ id: 'msg_ask', author: { kind: 'agent' }, questions }],
+  } })) as typeof fetch;
+  const opened: string[] = [];
+  const decide = {
+    watch: () => () => {},
+    available: (_: string, id: string) => id !== 'msg_ask/q-1', // Waiting for the agent to re-ask.
+    open: (thread: string, id: string) => { opened.push(thread, id); },
+  };
+  await render(<WorkerHistory line={worker} visible open={() => {}} decide={decide} />);
+  await settle();
+  expect(document.querySelectorAll('.ib-co-question')).toHaveLength(3);
+  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-co-decide]');
+  expect(buttons).toHaveLength(1);
+  await act(async () => buttons[0]!.click());
+  expect(opened).toEqual([worker.id, 'msg_ask/q-2']);
+  await rerender(<WorkerHistory line={worker} visible open={() => {}} />);
+  expect(document.querySelector('[data-co-decide]')).toBeNull();
+  expect(document.querySelectorAll('.ib-co-question')).toHaveLength(3);
+});

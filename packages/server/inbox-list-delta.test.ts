@@ -100,11 +100,23 @@ describe("the window's list read, only what changed", () => {
     const previous = process.env.PLANNOTATOR_EXPERIMENTAL;
     process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
     try {
-      const { ids } = seed(InboxStore.open(dir));
+      const initial = InboxStore.open(dir);
+      const { ids, api } = seed(initial);
       const records = createInboxCoordinators(dir);
       const c = records.make({ thread_id: ids.asks, name: "Release" });
       records.add(c.id, { thread_id: ids.news, how: "adopted", from_message_id: null });
+      const worker = initial.sendMessage({ project_id: api, author: agent("ses_q"), body: QUESTION, thread: "Check build" }).message.id;
+      records.add(c.id, { thread_id: worker, how: "adopted", from_message_id: null });
       const inbox = await start(dir);
+      inbox.store.setSnooze(worker, new Date(Date.now() + 3600000).toISOString());
+      const decisions = async (query: string) => {
+        const response = await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/decisions${query}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+        return ((await response.json()) as Json).decisions.map((d: Json) => d.thread.id);
+      };
+      expect(await decisions("")).not.toContain(worker);
+      expect(await decisions("?worker=" + ids.asks)).not.toContain(worker);
+      expect(await decisions("?worker=" + worker)).toContain(worker);
+      expect(inbox.store.snoozedThreads().has(worker)).toBe(true);
       const path = WINDOW_LIST + "&grid=1";
       const reader = createListReader<Model>(async (since) => {
         const response = await fetch(`http://127.0.0.1:${inbox.port}${path}&same=1&since=${encodeURIComponent(since)}`, { headers: { "Sec-Fetch-Site": "same-origin" } });

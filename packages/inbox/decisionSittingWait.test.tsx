@@ -108,7 +108,7 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
       ),
     [],
   );
-  const { decideInThread, sittingDecisions, sittingRead, closeDecide } = useDecideSitting({
+  const { decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide } = useDecideSitting({
     settings,
     decisions,
     setDecisions,
@@ -128,10 +128,15 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
           Decide these {entry.count}
         </button>
       )}
+      {paneOpen && decideQuestion?.available(T, ALL[1]!.id) && (
+        <button data-one="" onClick={(event) => decideQuestion.open(T, ALL[1]!.id, event.currentTarget)}>Open second</button>
+      )}
       {decide && (
         <DecisionMode
           open={!decide.tucked}
           decisions={sittingDecisions}
+          only={decide.question}
+          start={decide.start}
           readFailed={sittingRead.failed}
           onReadAgain={sittingRead.retry}
           scope={decide.title}
@@ -224,3 +229,22 @@ test.skipIf(!hasDom)('(c) every read fails: it goes again, then says it could no
   expect(await until(() => q('[data-decision-scope]')?.textContent === SUBJECT, 2_000)).toBe(true);
   expect(q('[data-decision-read-failed]')).toBeNull();
 }, 15_000);
+
+test.skipIf(!hasDom)('a coordinator can decide just the second worker question and return focus to its disclosure', async () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<Window paneOpen />);
+  });
+  await flush();
+  const opener = q('[data-one]')!;
+  act(() => opener.click());
+  await flush();
+  expect(q('[data-decision-card]')?.getAttribute('data-decision-card')).toBe(ALL[1]!.id);
+  expect(q('[data-decision-next]')?.hasAttribute('disabled')).toBe(true);
+  act(() => q('[data-decision-close]')!.click());
+  await flush();
+  expect(await until(() => document.activeElement === opener, 500)).toBe(true);
+});

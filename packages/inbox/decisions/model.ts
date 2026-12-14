@@ -51,6 +51,7 @@ export function threadDecisions(decisions: readonly InboxDecision[], threadId: s
 export interface DecisionWatch {
   on: boolean;
   threads: Set<string>;
+  worker?: string;
   counts: ReadonlyMap<string, number>;
   readFor: ReadonlySet<string>;
 }
@@ -266,8 +267,15 @@ export function groupKeys(state: QueueState): string[] {
  * stages them as the thread does). Words, files and comments wait for the
  * thread's own Send.
  */
-export function groupSendTargets(thread: InboxThread, sessionKey: string): SendTarget[] {
-  return sendTargetsOf(thread).filter((t) => sessionKeyOfMessage(t.message) === sessionKey && (t.questions.length > 0 || t.skip.length > 0 || t.actions.length > 0));
+export function groupSendTargets(thread: InboxThread, sessionKey: string, only?: string): SendTarget[] {
+  // A single card opened from Coordinator sends only that answer. Narrow before grouping so a later draft
+  // in the same session cannot become the reply target or carry another pick or staged action with it.
+  const messages = only ? thread.messages.flatMap((m) => {
+    const questions = m.questions?.filter((q) => `${m.id}/${q.key}` === only);
+    return questions?.length ? [{ ...m, questions, actions: [] }] : [];
+  }) : thread.messages;
+  if (!messages.length) return [];
+  return sendTargetsOf({ ...thread, messages }).filter((t) => sessionKeyOfMessage(t.message) === sessionKey && (t.questions.length > 0 || t.skip.length > 0 || t.actions.length > 0));
 }
 
 // ─────────────────────────────── Chips ───────────────────────────────

@@ -34,6 +34,17 @@ const codeOf = (fn: () => unknown) => {
 };
 
 describe("the file", () => {
+  test("reading a pre-upgrade history preserves the release after a re-adoption", () => {
+    const dir = dataDir();
+    const c = createInboxCoordinators(dir).make({ thread_id: "msg_chat", name: null });
+    const entry = { thread_id: "msg_work", how: "adopted", added_at: c.created_at, from_message_id: null };
+    const managed = [{ ...entry, done_at: c.created_at }, { ...entry, released_at: c.created_at }];
+    writeFileSync(fileOf(dir), JSON.stringify({ v: 1, coordinators: [{ ...c, managed }] }));
+    const store = createInboxCoordinators(dir);
+    expect(store.get(c.id)!.managed.filter((m) => !m.released_at)).toEqual([]);
+    expect(store.setQuiet(c.id, entry.thread_id, true)).toBeNull();
+  });
+
   test("nothing is written until a coordinator is made; then 0600, and a new store reads it back", () => {
     const dir = dataDir();
     const first = createInboxCoordinators(dir);

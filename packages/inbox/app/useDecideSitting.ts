@@ -136,8 +136,10 @@ export function useDecideSitting({
     const title = named ? (named.thread.subject ?? named.thread.thread_name) : null;
     if (named && title) setDecide((current) => (current && current.thread === named.thread.id && current.title === null ? { ...current, title } : current));
   }, [named]);
+  const workerDock = useRef<HTMLElement | null>(null);
   const openDecide = (threadId: string, question?: string, opener?: HTMLElement) => {
     // Opened from the open-questions list, whose row goes with the list: focus comes back to its button.
+    workerDock.current = opener?.closest<HTMLElement>('.ib-co-dock') ?? null;
     decideOpener.current = opener ?? document.querySelector<HTMLElement>('section.ib-pane [data-open-questions]');
     const first = decisions ? threadDecisions(decisions, threadId)[0] : undefined;
     setDecide((current) => ({ thread: threadId, title: first ? (first.thread.subject ?? first.thread.thread_name) : null, tucked: false, question, start: question ?? null, startNonce: (current?.startNonce ?? 0) + 1 }));
@@ -150,13 +152,32 @@ export function useDecideSitting({
     void refreshList(true);
     const opener = decideOpener.current;
     // Sending can move the worker into a closed group and unmount its button.
-    const dock = decide?.question ? document.querySelector<HTMLElement>('.ib-co-tabs > .ib-co-tab') : null;
+    const dock = workerDock.current;
+    workerDock.current = null;
     decideOpener.current = null;
     requestAnimationFrame(() => {
-      const target = (opener?.isConnected ? opener : null) ?? dock ?? document.querySelector<HTMLElement>('section.ib-pane [data-open-questions]');
+      const fallback = dock?.querySelector<HTMLElement>('.ib-co-tabs > .ib-co-tab');
+      const target = (opener?.isConnected ? opener : null) ?? fallback ?? document.querySelector<HTMLElement>('section.ib-pane [data-open-questions]');
       target?.focus({ preventScroll: true });
     });
   };
-  const decideQuestion = decisionModeOn && !decide ? openDecide : undefined;
+  // Watch only an expanded worker. A waiting Re-ask can exclude just one question on a multi-agent thread.
+  const watchWorker = useCallback((threadId: string) => {
+    const current = decisionWatch.current;
+    current.worker = threadId;
+    if (current.threads.size >= 64) current.threads.clear();
+    current.threads.add(threadId);
+    void refreshDecisions();
+    return () => {
+      if (current.worker !== threadId) return;
+      delete current.worker;
+      void refreshDecisions();
+    };
+  }, [decisionWatch, refreshDecisions]);
+  const decideQuestion = decisionModeOn && !decide?.tucked ? {
+    watch: watchWorker,
+    available: (thread: string, id: string) => !!decisions?.some((d) => d.thread.id === thread && d.id === id),
+    open: openDecide,
+  } : undefined;
   return { decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched };
 }

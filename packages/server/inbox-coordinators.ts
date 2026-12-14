@@ -261,12 +261,15 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
   const activity = Array.isArray(rawActivity) ? rawActivity.map(activityOf).filter((a): a is InboxCoordinatorActivity => a !== null).slice(-COORDINATOR_CAPS.activity) : [];
   const pointed = rawPointed && typeof rawPointed === "object" && isText(rawPointed.thread_id) && isText(rawPointed.at) ? { thread_id: rawPointed.thread_id, at: rawPointed.at } : null;
+  // Older files can contain Done → re-adopt → release. An old Done entry must never undo that release.
+  const managed = c.managed.map(entryOf).filter((e): e is InboxCoordinatorThread => e !== null);
+  const latest = new Map(managed.map((m, i) => [m.thread_id, i]));
   return {
     ...rest,
     id: c.id,
     thread_id: c.thread_id,
     name: c.name ?? null,
-    managed: c.managed.map(entryOf).filter((e): e is InboxCoordinatorThread => e !== null),
+    managed: managed.filter((m, i) => !m.done_at || latest.get(m.thread_id) === i),
     created_at: c.created_at,
     ...(ended_at ? { ended_at } : {}),
     ...(asks.length ? { asks } : {}),

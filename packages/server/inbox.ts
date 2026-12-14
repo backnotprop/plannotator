@@ -7905,6 +7905,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // Each decision's project carries its repo (as a thread does), so refs on its card link there.
         // A snoozed thread's decisions wait with it (approval "inbox-snooze"): they come back with the thread.
         const snoozedNow = store.snoozedThreads();
+        // A worker expanded in its own coordinator can still be answered there without ending a personal snooze.
+        const worker = url.searchParams.get("worker");
+        if (worker && snoozedNow.has(worker) && !fromDeviceDoor.has(req) && req.headers.get("sec-fetch-site") === "same-origin" && coordinatorOn()
+          && coordinators.list().some((c) => !c.ended_at && c.managed.some((m) => m.thread_id === worker && !m.released_at))) {
+          snoozedNow.delete(worker);
+        }
         const open = store.openDecisions({ projectId: projectFilterOf(url) }).filter((decision) => !snoozedNow.has(decision.thread.id));
         await writerReposRead(open.map((decision) => store.message(decision.message.id)?.from_project));
         const decisions = open.map((decision) => {

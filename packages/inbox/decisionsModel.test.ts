@@ -201,6 +201,23 @@ describe("what the person's Send carries (nothing sends by itself)", () => {
 describe('the Send', () => {
   const agent = (id: string, session: string, questions: InboxQuestion[]): InboxMessageWire =>
     ({ id, thread_id: 'msg_t1', project_id: 'prj_1', author: { kind: 'agent', host: 'claude-code', session, name: null }, subject: null, body: '', created_at: '2026-10-24T10:00:00.000Z', reply_to: null, questions }) as unknown as InboxMessageWire;
+  test('a worker disclosure sends just the requested pick even with other drafts for the same agent', () => {
+    const selected = agent('msg_1', 'ses_a', [
+      question('q-1', { message_id: 'msg_1', state: 'picked', revision: 2 }),
+      question('q-2', { message_id: 'msg_1', state: 'picked', revision: 1 }),
+    ]);
+    const thread = { thread_id: 'msg_t1', messages: [
+      { ...selected, actions: [{ key: 'q-action', kind: 'action', state: 'picked', action_result: { by: 'person', outcome: 'done', staged: true } }] },
+      agent('msg_3', 'ses_a', [question('q-1', { message_id: 'msg_3', state: 'picked', revision: 1 })]),
+    ] } as unknown as InboxThread;
+    const targets = groupSendTargets(thread, 's:claude-code\u0000ses_a', 'msg_1/q-1');
+    expect(targets).toHaveLength(1);
+    expect(targets[0]!.message.id).toBe('msg_1');
+    expect(targets[0]!.questions).toEqual([{ key: 'q-1', revision: 2 }]);
+    expect(targets[0]!.actions).toEqual([]);
+    expect(groupSendTargets(thread, 's:claude-code\u0000ses_a', 'msg_1/gone')).toEqual([]);
+  });
+
   test("is the thread's own Send targets, kept to the group's session and to replies that carry an answer", () => {
     const thread = {
       thread_id: 'msg_t1',

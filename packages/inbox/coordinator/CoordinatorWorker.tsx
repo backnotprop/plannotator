@@ -42,7 +42,7 @@ function useWorker(line: CoordinatorLine, visible: boolean) {
       if (!controller.signal.aborted) setFailed(true);
     });
     return () => controller.abort();
-  }, [id, client, visible, attempt, line.row.last_at, line.row.questions?.open, line.place.group]);
+  }, [id, client, visible, attempt, line.row.last_at, line.row.questions?.open, line.row.questions?.picked, line.place.group]);
   const notice = failed ? (
     <div className="ib-co-retry" role="status">Couldn’t load thread. <button type="button" className="ib-co-link" onClick={retry}>Retry</button></div>
   ) : !held ? <div className="ib-co-retry" role="status">Loading…</div> : null;
@@ -63,6 +63,8 @@ function answerOf(q: InboxQuestion) {
 
 export function WorkerHistory({ line, open, visible, decide }: { line: CoordinatorLine; visible: boolean; open: (target: WorkerTarget) => void; decide?: ThreadSlotHost['decideQuestion'] }) {
   const { held, notice } = useWorker(line, visible);
+  const watch = visible && line.place.group === 'needs_you' ? decide?.watch : undefined;
+  useEffect(() => watch?.(line.id), [watch, line.id]);
   const questions = held?.thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind !== 'action') ?? [];
   questions.sort((a, b) => Number(pending(b)) - Number(pending(a)));
   return (
@@ -71,7 +73,7 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
       {!notice && !questions.length && <div className="ib-co-retry ib-co-empty-history">No questions yet</div>}
       {questions.map((q) => {
         const id = q.message_id + '/' + q.key;
-        const canDecide = pending(q) && line.place.group === 'needs_you' && decide;
+        const canDecide = pending(q) && watch && decide?.available(line.id, id) && decide.open;
         return (
           <div key={id} className="ib-co-answer">
             <button type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined}
