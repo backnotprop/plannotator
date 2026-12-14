@@ -96,6 +96,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   const session = first.sessionId;
   const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
   await expect(chatPane.locator('article[data-author="agent"]').first()).toBeVisible({ timeout: 30_000 });
+  // Its chat opens in place and says itself that the agent starts: no "Starting …" toast over its reply box.
+  await expect(page.getByText(/^Starting Claude Code/)).toHaveCount(0);
   const chat = (await chatPane.getAttribute('data-thread-id'))!;
   const as = (args: Record<string, unknown>) => mcp({ reply_to: first.id, agent_session: session, agent_host: 'claude-code', ...args });
   const settle = async (n: number) => expect(chatPane.locator('article.ib-message')).toHaveCount(n, { timeout: 30_000 });
@@ -165,6 +167,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await page.waitForTimeout(1500);
 
   const pane = chatPane;
+  // Its own open question counts on its sidebar row, as a thread's does in the list.
+  await expect(page.locator('[data-coordinator-nav] .ib-co-navn')).toBeVisible();
   // The header offers nothing to fold.
   await expect(pane.locator('[data-expand-all]')).toHaveCount(0);
   const shape = await feedShape(pane);
@@ -249,9 +253,13 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
   // Its turn ends: the foot empties and the face is back in the header.
+  const title = page.locator('[data-co-chat] .ib-co-head-name').first();
+  const titleAt = (await title.boundingBox())!.x;
   fake.configure({ hold: false });
   await expect(pane.locator('[data-co-run-foot]')).toHaveCount(0, { timeout: 60_000 });
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
+  // The title stays where it was when the face comes back.
+  expect(Math.abs((await title.boundingBox())!.x - titleAt)).toBeLessThanOrEqual(1);
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
