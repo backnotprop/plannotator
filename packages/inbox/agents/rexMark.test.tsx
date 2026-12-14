@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxAgentsGroup, InboxRexMark } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 let reduce = false;
@@ -35,6 +36,8 @@ const motion = (hasDom ? await import('./motion') : {}) as typeof import('./moti
 const faces = (hasDom ? await import('./agentFaces') : {}) as typeof import('./agentFaces');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
 const { layoutRexPile, REX_MARK_WORDS } = (hasDom ? await import('./rexMark') : {}) as typeof import('./rexMark');
+const { RowAgentTiles } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
+const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
 
 let root: Root | null = null;
 let realFetch: typeof fetch;
@@ -94,13 +97,117 @@ test.skipIf(!hasDom)('each status draws its own mark, named by the state words a
     </>,
   );
   const marks = [...el.querySelectorAll<HTMLElement>('.ib-rxm')];
-  expect(marks.map((m) => [m.dataset.rxState, m.getAttribute('aria-label'), m.getAttribute('title'), m.getAttribute('role')])).toEqual(cases.map(([, state, words]) => [state, words, words, 'img']));
+  // Named by its words; never the browser's own `title` (the app's tooltip says them, below).
+  expect(marks.map((m) => [m.dataset.rxState, m.getAttribute('aria-label'), m.hasAttribute('title'), m.getAttribute('role')])).toEqual(cases.map(([, state, words]) => [state, words, false, 'img']));
   // The mark sits inside the icon's own box (so every place that lays an icon out keeps its layout).
   expect(marks.every((m) => m.parentElement!.classList.contains('ib-mk'))).toBe(true);
   // Waiting kinds are the ones that wait (and gather in a pile).
   expect(marks.filter((m) => m.hasAttribute('data-rx-wait')).map((m) => m.dataset.rxState)).toEqual(['question', 'permission', 'signin']);
   expect(el.textContent).toBe('');
   expect(REX_MARK_WORDS.working).toBe('Working');
+});
+
+const tipText = () => document.querySelector('[data-pn-tooltip]')?.textContent ?? null;
+const wait = (ms: number) => act(async () => await new Promise((done) => setTimeout(done, ms)));
+async function pointAt(target: Element) {
+  await act(async () => {
+    target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    target.dispatchEvent(new MouseEvent('mouseenter'));
+    target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  });
+  await wait(300);
+}
+/** Focus from the keyboard: happy-dom has no `:focus-visible`, so the host says it matches. */
+async function keyboardFocus(host: HTMLElement) {
+  const own = host.matches.bind(host);
+  host.matches = (selector: string) => selector === ':focus-visible' || own(selector);
+  await act(async () => host.focus());
+  await wait(0);
+}
+
+test.skipIf(!hasDom)('each kind of mark: pointing at it, or keyboard focus on its row, shows its words in the app tooltip', async () => {
+  const cases: [InboxRexMark, string][] = [
+    [{ state: 'working' }, 'Working'],
+    [{ state: 'blocked', kind: 'question' }, 'Asking a question'],
+    [{ state: 'blocked', kind: 'permission' }, 'Asking for permission'],
+    [{ state: 'blocked', kind: 'auth' }, 'Needs sign-in'],
+    [{ state: 'blocked' }, 'Waiting on you'],
+    [{ state: 'done' }, 'Done'],
+    [{ state: 'idle' }, 'Idle'],
+    [{ state: 'error' }, 'Stopped on an error'],
+  ];
+  for (const [mark, words] of cases) {
+    setInboxAgents(list([agent('ses_t', mark)]));
+    const el = draw(
+      <button type="button" data-row="">
+        <HostMark host="claude-code" agent="ses_t" />
+        Release notes
+      </button>,
+    );
+    const shown = el.querySelector<HTMLElement>('.ib-rxm')!;
+    expect([shown.getAttribute('aria-label'), shown.hasAttribute('title'), tipText()]).toEqual([words, false, null]);
+    await pointAt(shown);
+    expect(tipText()).toBe(words);
+    act(() => root!.unmount());
+    document.body.innerHTML = '';
+    // Keyboard focus on the row it sits in.
+    const again = draw(
+      <button type="button" data-row="">
+        <HostMark host="claude-code" agent="ses_t" />
+        Release notes
+      </button>,
+    );
+    const row = again.querySelector<HTMLElement>('[data-row]')!;
+    await keyboardFocus(row);
+    expectFocusOn(row, 'the row');
+    expect(tipText()).toBe(words);
+    await act(async () => row.blur());
+    await wait(250);
+    expect(tipText()).toBe(null);
+    act(() => root!.unmount());
+    document.body.innerHTML = '';
+  }
+}, 30_000);
+
+test.skipIf(!hasDom)("the sidebar's mark: pointing at the status mark shows its words and does not open the face picker; its button's keyboard focus shows them too", async () => {
+  setInboxAgents(list([agent('ses_s', { state: 'blocked', kind: 'permission' })]));
+  const el = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
+  const button = el.querySelector<HTMLElement>('[data-agent-icon="ses_s"]')!;
+  const mark = button.querySelector<HTMLElement>('.ib-rxm')!;
+  await act(async () => {
+    mark.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    mark.dispatchEvent(new MouseEvent('mouseenter'));
+    mark.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+    mark.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  });
+  await wait(600);
+  expect([tipText(), button.hasAttribute('data-fan-open')]).toEqual(['Asking for permission', false]);
+  act(() => root!.unmount());
+  document.body.innerHTML = '';
+  const again = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
+  const own = again.querySelector<HTMLElement>('[data-agent-icon="ses_s"]')!;
+  await keyboardFocus(own);
+  expectFocusOn(own, "the sidebar's mark");
+  expect(tipText()).toBe('Asking for permission');
+});
+
+test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and tooltip say each tile's mark (the tile itself is hidden from a screen reader)", async () => {
+  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), agent('ses_w', { state: 'working' })]));
+  const participants = [
+    { host: 'claude-code', session: 'ses_p', name: 'Claude Code' },
+    { host: 'codex', session: 'ses_w', name: 'Codex' },
+  ];
+  const said = 'Claude Code, Asking for permission and Codex, Working';
+  for (const inList of [true, false]) {
+    const tiles = <RowAgentTiles participants={participants} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }} />;
+    const el = draw(inList ? <ListRows>{tiles}</ListRows> : tiles);
+    const named = el.querySelector<HTMLElement>('[data-row-agents]')!;
+    expect(named.getAttribute('aria-label')).toBe(said);
+    await pointAt(named);
+    expect(tipText()).toBe(said);
+    act(() => root!.unmount());
+    document.body.innerHTML = '';
+  }
 });
 
 test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record stale) has exactly today's icon; a mark goes when its record does", () => {

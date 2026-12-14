@@ -7,8 +7,8 @@
  * neither the icon is exactly today's.
  *
  * One component for every icon of an agent: `HostMark` (icons.tsx) draws it inside the icon's own box, and the
- * sidebar's animated mark (AgentMark.tsx) beside its face. No words are shown: the state's words are the mark's
- * `aria-label` and `title` only.
+ * sidebar's animated mark (AgentMark.tsx) beside its face. The state's words are the mark's `aria-label` and its
+ * tooltip (`Tip`): pointing at the mark opens it, and so does keyboard focus on the row or button it sits in.
  *
  * Motion is CSS, transform and opacity only; each agent has its own tempo and phase (`rexMarkSeed`). The mark is
  * drawn at rest at first (everything has long arrived when a page loads); a change while shown arrives with its own
@@ -20,11 +20,12 @@
  * and every waiting mark moves to the pile's outer corner, the first at the last tile's, each next one a step to its
  * left, clear of a "+N" chip. Done, idle and error marks stay on their own tile. Status never changes layout.
  */
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxAgent, InboxAgentsGroup, InboxRexMark } from '@plannotator/core/inbox-types';
 import { inboxAgentsNow } from '../agentsList';
 import { agentStatusOn, subscribeAgentStatus } from './agentStatus';
 import { RexMarkArc, RexMarkGlyph, RexMarkShape, rexMarkDiameter, rexMarkKey, rexMarkOffsets, rexMarkSeed, rexMarkWaits, type RexMarkKey, type RexMarkSize } from './rexMarkArt';
+import { Tip } from '../components/Tip';
 
 /** The state's words, for the mark's text alternative only (never shown). */
 export const REX_MARK_WORDS: Record<Exclude<RexMarkKey, 'answered'>, string> = {
@@ -153,6 +154,11 @@ export function useListRexMarks(): ReadonlyMap<string, string> | null {
   return useContext(ListRexMarks);
 }
 
+/** The marks a row's icons show (`rowRexMarks`), read by tiles drawn outside a list (a thread's header). */
+export function useRowRexMarks(): ReadonlyMap<string, string> {
+  return useSyncExternalStore(subscribeAgentStatus, rowRexMarks, rowRexMarks);
+}
+
 /** An icon's mark from the list's marks: what `useRexMarkOf(agent)` reads. */
 export function listedRexMark(marks: ReadonlyMap<string, string>, agent: string | null | undefined): ShownMark | null {
   return agent ? sharedMark(marks.get(agent) ?? '') : null;
@@ -184,6 +190,8 @@ export function resetRexMarkOnScreenForTest(): void {
 }
 
 const PILES = '.ib-atiles, .ib-ss-pile';
+/** What a mark can sit in that takes focus: a list row, the sidebar's mark, a picker's option. */
+const FOCUS_HOSTS = 'button, a[href], [role="option"]';
 /** A row tile's glyph box sits this far inside the 20 px tile ((20 - 13) / 2: --ib-mark-20 and --ib-mark-20-g). */
 const TILE_GLYPH_INSET = 3.5;
 const PILE_FAN = 2;
@@ -252,10 +260,19 @@ type Shown = { key: RexMarkKey; arrive: '' | 'now' | 'late'; out: RexMarkKey | n
 
 /**
  * The mark. `seed`: the agent's id (its tempo and phase). `size`: its icon's box before layout (then measured).
- * `side`: the sidebar's mark (its own offsets and halo).
+ * `side`: the sidebar's mark (its own offsets and halo). `label`: its words where it stands for something else than
+ * an agent's state (a coordinator's held thread, CoordinatorMark.tsx).
  */
-export function RexMark({ mark, seed, size = 16, side = false }: { mark: ShownMark; seed: string; size?: RexMarkSize; side?: boolean }) {
-  const ref = useRef<HTMLSpanElement>(null);
+export function RexMark({ mark, seed, size = 16, side = false, label }: { mark: ShownMark; seed: string; size?: RexMarkSize; side?: boolean; label?: string }) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  // The mark's element: a tooltip that arms later (Tip in a long thread) draws it anew, and its watchers follow it.
+  const [el, setEl] = useState<HTMLSpanElement | null>(null);
+  const hold = useCallback((node: HTMLSpanElement | null) => {
+    ref.current = node;
+    setEl(node);
+  }, []);
+  // Keyboard focus on the row or button the mark sits in shows its words, as pointing at it does.
+  const [focused, setFocused] = useState(false);
   const key = shownMarkKey(mark);
   const [shown, setShown] = useState<Shown>({ key, arrive: '', out: null, outHow: null, n: 0 });
   const [measured, setMeasured] = useState<RexMarkSize>(size);
@@ -291,7 +308,7 @@ export function RexMark({ mark, seed, size = 16, side = false }: { mark: ShownMa
       watchPile(pile);
       layoutRexPile(pile);
     }
-  }, [key, measured]);
+  }, [key, measured, el]);
   useEffect(
     () => () => {
       const pile = pileRef.current;
@@ -317,15 +334,42 @@ export function RexMark({ mark, seed, size = 16, side = false }: { mark: ShownMa
   }, [shown.n, shown.arrive]);
 
   // Off screen: paused.
+  useEffect(() => (el ? watchOnScreen(el) : undefined), [el]);
+
+  // The row or button it sits in, focused from the keyboard: its tooltip shows until focus leaves or Escape.
   useEffect(() => {
-    const el = ref.current;
-    return el ? watchOnScreen(el) : undefined;
-  }, []);
+    const host = el?.parentElement?.closest<HTMLElement>(FOCUS_HOSTS);
+    if (!host) return;
+    const onFocus = (event: FocusEvent) => {
+      if (event.target !== host) return;
+      let visible = false;
+      try {
+        visible = host.matches(':focus-visible');
+      } catch {
+        visible = false;
+      }
+      setFocused(visible);
+    };
+    const onBlur = (event: FocusEvent) => {
+      if (event.target === host) setFocused(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setFocused(false);
+    };
+    host.addEventListener('focus', onFocus);
+    host.addEventListener('blur', onBlur);
+    host.addEventListener('keydown', onKey);
+    return () => {
+      host.removeEventListener('focus', onFocus);
+      host.removeEventListener('blur', onBlur);
+      host.removeEventListener('keydown', onKey);
+      setFocused(false);
+    };
+  }, [el]);
 
   // A tap, the pointer resting on its row or the window coming back: one more pop for a waiting mark.
   const waits = rexMarkWaits(key);
   useEffect(() => {
-    const el = ref.current;
     if (!el || !waits) return;
     const nudge = () => {
       const t = Date.now();
@@ -342,7 +386,7 @@ export function RexMark({ mark, seed, size = 16, side = false }: { mark: ShownMa
       row?.removeEventListener('pointerdown', nudge);
       window.removeEventListener('focus', nudge);
     };
-  }, [waits]);
+  }, [waits, el]);
 
   const { tempo, phase } = rexMarkSeed(seed);
   const d = rexMarkDiameter(measured, key);
@@ -351,7 +395,7 @@ export function RexMark({ mark, seed, size = 16, side = false }: { mark: ShownMa
   const inset = inTile ? TILE_GLYPH_INSET : side ? -2 : 0;
   const bottom = corner.bottom - inset;
   const right = corner.right - inset;
-  const words = rexMarkWords(mark);
+  const words = label ?? rexMarkWords(mark);
   const layer = (layerKey: RexMarkKey, how: { arrive?: Shown['arrive']; out?: Shown['outHow'] }) => {
     const ld = rexMarkDiameter(measured, layerKey);
     const glyph = how.out === 'answered' ? 'answered' : layerKey;
@@ -388,21 +432,22 @@ export function RexMark({ mark, seed, size = 16, side = false }: { mark: ShownMa
     );
   };
   return (
-    <span
-      ref={ref}
-      className="ib-rxm"
-      role="img"
-      aria-label={words}
-      title={words}
-      data-rx-state={key}
-      data-rx-where={mark.where}
-      data-rx-wait={waits ? '' : undefined}
-      data-rx-size={measured}
-      data-rx-side={side ? '' : undefined}
-      style={{ width: d, height: d, bottom, ['--rx-r' as string]: `${right}px`, ['--rx-t' as string]: tempo.toFixed(3), ['--rx-p' as string]: phase.toFixed(3) }}
-    >
-      {shown.out && layer(shown.out, { out: shown.outHow })}
-      {layer(key, { arrive: shown.arrive })}
-    </span>
+    <Tip content={words} open={focused || undefined}>
+      <span
+        ref={hold}
+        className="ib-rxm"
+        role="img"
+        aria-label={words}
+        data-rx-state={key}
+        data-rx-where={mark.where}
+        data-rx-wait={waits ? '' : undefined}
+        data-rx-size={measured}
+        data-rx-side={side ? '' : undefined}
+        style={{ width: d, height: d, bottom, ['--rx-r' as string]: `${right}px`, ['--rx-t' as string]: tempo.toFixed(3), ['--rx-p' as string]: phase.toFixed(3) }}
+      >
+        {shown.out && layer(shown.out, { out: shown.outHow })}
+        {layer(key, { arrive: shown.arrive })}
+      </span>
+    </Tip>
   );
 }

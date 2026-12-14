@@ -38,6 +38,8 @@ export type AgentMarkPicks = 'all' | 'shared' | 'none';
  */
 export type AgentMarkSize = 24 | 44;
 
+const onStatusMark = (event: PointerEvent) => event.target instanceof Element && event.target.closest('.ib-rxm') !== null;
+
 export function AgentMark({
   id,
   host: ownHost,
@@ -188,8 +190,11 @@ export function AgentMark({
     clearTimeout(dwell.current);
     dwell.current = setTimeout(() => openFan('hover'), FAN_DWELL_MS);
   };
+  // The pointer on the status mark (rexMark.tsx) reads its tooltip: no picker until it moves onto the face.
+  const onMark = useRef(false);
   const onPointerEnter = (event: PointerEvent) => {
-    if (event.pointerType === 'touch' || fan?.open || dialog || quiet.current) return;
+    onMark.current = onStatusMark(event);
+    if (event.pointerType === 'touch' || fan?.open || dialog || quiet.current || onMark.current) return;
     rest();
   };
   const onPointerLeave = () => {
@@ -214,7 +219,13 @@ export function AgentMark({
     };
   };
   const onPointerMove = (event: PointerEvent) => {
-    if (quiet.current && !held.current && event.pointerType !== 'touch' && !fan?.open && !dialog) {
+    const mark = onStatusMark(event);
+    if (mark !== onMark.current && event.pointerType !== 'touch') {
+      onMark.current = mark;
+      if (mark) clearTimeout(dwell.current);
+      else if (!fan?.open && !dialog && !quiet.current) rest();
+    }
+    if (quiet.current && !held.current && event.pointerType !== 'touch' && !fan?.open && !dialog && !mark) {
       quiet.current = false;
       rest();
     }
