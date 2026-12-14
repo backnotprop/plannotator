@@ -64,9 +64,9 @@ export function usePaneFillVersion(): number {
  * the window shows checklists), or a question or action item open for the person (a launched agent's permission
  * prompt apart, as the pane leaves it out).
  */
-export function useReportPaneFill(threadId: string, messages: ThreadPaneInput['messages'], open: ThreadPaneInput['open'], checklist: ThreadPaneInput['checklist']): void {
+export function useReportPaneFill(threadId: string, messages: ThreadPaneInput['messages'], open: ThreadPaneInput['open'], checklist: ThreadPaneInput['checklist'], disabled = false): void {
   useVersion();
-  const on = watching > 0;
+  const on = !disabled && watching > 0;
   // The thread's lists are new objects on each of its draws: read again then, only while the offer watches.
   const report = useMemo(() => {
     if (!on) return null;

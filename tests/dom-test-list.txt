@@ -268,6 +268,7 @@ packages/ui/components/shell/edgeTip.test.tsx
 packages/ui/components/shell/sidebarPeek.test.tsx
 packages/ui/components/shell/sidebarReopen.test.tsx
 packages/ui/components/shell/sidebarShellAlone.test.tsx
+packages/ui/components/space/space.dom.test.tsx
 packages/inbox/fitCountsColumn.test.tsx
 packages/inbox/endedSession.test.tsx
 packages/inbox/savedLineResume.test.tsx
@@ -1132,13 +1133,6 @@ packages/inbox/scheduled/routineClearChoice.test.tsx
 packages/inbox/scheduled/routineTabs.test.tsx
 packages/inbox/scheduled/routineChanged.test.tsx
 packages/inbox/createRoutineWindow.test.tsx
-packages/inbox/plans/plansSidebar.test.tsx
-packages/inbox/plans/plansPage.test.tsx
-packages/inbox/plans/planDecision.test.tsx
-packages/inbox/plans/planHeader.test.tsx
-packages/inbox/plans/spacesHome.test.tsx
-packages/inbox/plans/spaceFaceDiagram.test.tsx
-packages/inbox/plans/planShare.test.tsx
 packages/ui/components/OpenInAppButton.line.test.tsx
 packages/ui/utils/openInLine.test.ts
 packages/editor/App.annotateView.test.tsx

@@ -3,7 +3,7 @@
  * it, and its pictures. Drawn inside parts/MessageView.tsx, which draws it again only when what it draws from changed.
  * Its pieces are hooks beside it, called in the order its effects always ran.
  */
-import { useCallback, useMemo, useRef, type MouseEvent as ReactMouseEvent } from 'react';
+import { useContext, useCallback, useMemo, useRef, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
@@ -21,7 +21,7 @@ import { InlineReuseLayer } from '../../reuse';
 import { SkillsLine } from '../../components/SkillsLine';
 import { noteSkillOpener } from '../../skillOpener';
 import { SkillChips } from './SkillChips';
-import { AsSentLink, SentFeedbackRows, SentRawText } from '../SentFeedback/SentFeedback';
+import { ReceiptDetails, AsSentLink, SentFeedbackRows, SentRawText } from '../SentFeedback/SentFeedback';
 import { useSentRows } from './useSentRows';
 import { PullDetailsLine } from '../../pulls/PullDetailsLine';
 import { HostMark } from '../../icons';
@@ -129,6 +129,7 @@ export function MessageBody({
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
   const annotatableEmbeds = useMemo(() => (embedAnnotate ? { ...htmlEmbeds, annotate: embedAnnotate } : htmlEmbeds), [htmlEmbeds, embedAnnotate]);
   // The person's own reply: what it carried as the quiet list (parts/SentFeedback), null to draw it as before.
+  const receipt = useContext(ReceiptDetails);
   const { sent, raw, toggleRaw, openRow } = useSentRows({ ownReply, replyParts, actionsSent, feedbackShown, sentAnswers, sentActions, sentComments, onOpenSentRow, onJumpQuestion });
 
   /** The sent reply's parts after the words (the rest, the feedback): read-only text (sentPartViewer.tsx). */
@@ -231,6 +232,7 @@ export function MessageBody({
         questionDecisionLines={false}
         // The Inbox draws the contract lines (Stakes, Shows, Why, Can't be undone), approval "inbox-decision-mode".
         questionContractLines
+        questionLayout="ledger"
         // Option lines (`Pros:`, `Cons:`, `Prototype:`) are read, not shown in the meaning line: the card draws the
         // Trade-offs table and the Try prototype tab (approval "inbox-question-tradeoffs").
         questionOptionLines
@@ -258,7 +260,13 @@ export function MessageBody({
       {sent && <SentFeedbackRows groups={sent.groups} onOpen={openRow} />}
       {!sent?.commentsAsRows && feedbackShown && <div data-reply-feedback="">{readOnlyViewer(feedbackBlocks, feedbackShown)}</div>}
       </>}
-      {sent && <AsSentLink agent={sent.agent} raw={raw} onToggle={toggleRaw} />}
+      {receipt !== null && (receipt || sent) ? (
+        <details className="ib-co-receipt" onToggle={(e) => { if (raw && !e.currentTarget.open) toggleRaw(); }}>
+          <summary>Message details</summary>
+          {receipt && <span>{receipt}</span>}
+          {sent && <AsSentLink agent={sent.agent} raw={raw} onToggle={toggleRaw} />}
+        </details>
+      ) : sent && <AsSentLink agent={sent.agent} raw={raw} onToggle={toggleRaw} />}
       {!raw && pullDetails && <PullDetailsLine details={pullDetails} />}
       {!raw && skills && <SkillsLine split={skills} onOpen={openSkill} />}
       {!raw && tagLabels && (

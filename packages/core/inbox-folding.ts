@@ -473,7 +473,7 @@ const LINES_READ_MAX = 2000;
 
 /** One thing a message holds, for its folded line. */
 export interface Holding {
-  kind: 'picks' | 'open' | 'todo' | 'answered' | 'files' | 'annotations' | 'guide' | 'delivered';
+  kind: 'picks' | 'open' | 'todo' | 'answered' | 'files' | 'annotations' | 'guide' | 'delivered' | 'waiting';
   /** What the line shows. */
   text: string;
   /** What a screen reader hears. */
@@ -489,7 +489,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * annotations and whether it was delivered. Open and unsent states are words,
  * never colour alone.
  */
-export function holdingsOf(message: InboxMessageWire, options: { delivered: boolean; picked?: (q: InboxQuestion) => boolean }): Holding[] {
+export function holdingsOf(message: InboxMessageWire, options: { delivered: boolean; /** It waits on a working agent with later ones (approval "inbox-send-all"): a small clock. */ waiting?: boolean; picked?: (q: InboxQuestion) => boolean }): Holding[] {
   const out: Holding[] = [];
   const questions = (message.questions ?? []).filter(live);
   const isPicked = options.picked ?? ((q: InboxQuestion) => q.state === 'picked');
@@ -510,6 +510,7 @@ export function holdingsOf(message: InboxMessageWire, options: { delivered: bool
   }
   if (message.guide) out.push(message.guide.walkthrough ? { kind: 'guide', text: 'Walkthrough', say: 'a walkthrough' } : { kind: 'guide', text: 'Guided review', say: 'a guided review' });
   if (options.delivered) out.push({ kind: 'delivered', text: 'Delivered', say: 'delivered' });
+  else if (options.waiting) out.push({ kind: 'waiting', text: '', say: 'undelivered' });
   return out;
 }
 

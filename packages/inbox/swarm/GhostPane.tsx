@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { holdPageMarkAbove } from '@plannotator/ui/utils/pageMarks';
-import { inboxAgentName, type InboxMessage, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxMessage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
 import { useThreadAuthorName } from '../thread/authorNameContext';
 import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
@@ -172,7 +172,7 @@ function GhostMessage({ message, threadId, agents }: { message: InboxMessage; th
     const named = nameOf({ author } as InboxMessageWire);
     if (named) return named;
     if (author.kind !== 'agent') return 'You';
-    return swarmMemberName({ session: author.session ?? '', host: author.host ?? null, name: author.name ?? null }, agents) ?? inboxAgentName(author);
+    return swarmMemberName({ session: author.session ?? '', host: author.host ?? null, name: author.name ?? 'An agent' }, agents);
   };
   const from = ghostFromWords(message, nameFor);
   const to = ghostToWords(message, (wire) => nameFor(wire.author));

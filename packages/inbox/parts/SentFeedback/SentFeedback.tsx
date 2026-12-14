@@ -5,7 +5,7 @@
  * message for the text stored for the agent, word for word; "Show as drawn" swaps back. The rows come from
  * thread/sentFeedbackRows.ts; MessageBody decides when they are drawn. Display only.
  */
-import { useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
+import { createContext, useLayoutEffect, useRef, useState, type FocusEvent } from 'react';
 import { ImageThumbnail } from '@plannotator/ui/components/ImageThumbnail';
 import { plural } from '../../format';
 import { Icon } from '../../icons';
@@ -16,6 +16,9 @@ import './sentFeedback.css';
 
 /** A group longer than this folds; folded, it shows `FOLD_SHOWN` rows. */
 export const FOLD_OVER = 6;
+
+/** A coordinator chat folds routine delivery into message details. Null keeps ordinary replies unchanged. */
+export const ReceiptDetails = createContext<string | null>(null);
 export const FOLD_SHOWN = 5;
 
 function Row({ row, onOpen, onFile }: { row: SentRow; onOpen?: (jump: SentRowJump) => void; onFile?: boolean }) {

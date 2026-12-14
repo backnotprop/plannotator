@@ -46,6 +46,8 @@ export interface CoordinatorThreadIn {
   steps: InboxSteps | null;
   /** Its agent was stopped (the launch engine's run line on this computer) and has not started again. */
   stopped?: boolean;
+  /** Its agent failed (the run line: its start, its clone, its last turn, or its CLI is gone). */
+  failed?: boolean;
 }
 
 /** "45 min", "3 h", "2 d". */
@@ -112,12 +114,13 @@ function gridInOf(t: CoordinatorThreadIn, row: InboxListRow): GridThreadIn {
 export function stateOf(t: CoordinatorThreadIn, now: number): CoordinatorStateName {
   if (t.entry.done_at) return "done";
   if (!t.row) return "unknown";
-  return STATE_OF[coordinatorPlaceOf(gridInOf(t, t.row), now, { release: null, stopped: t.stopped === true }).group];
+  return STATE_OF[coordinatorPlaceOf(gridInOf(t, t.row), now, { release: null, stopped: t.stopped === true, failed: t.failed === true }).group];
 }
 
-/** What its agent is doing: working, idle, blocked (and on what), stopped, or ended. */
-export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "stopped" | "ended" | null; blocked_on: string | null } {
+/** What its agent is doing: working, idle, blocked (and on what), stopped, failed, or ended. */
+export function doingOf(t: CoordinatorThreadIn): { doing: "working" | "idle" | "blocked" | "stopped" | "failed" | "ended" | null; blocked_on: string | null } {
   if (t.stopped) return { doing: "stopped", blocked_on: null };
+  if (t.failed) return { doing: "failed", blocked_on: null };
   const agent = t.agent;
   const mark = agent?.status_mark;
   if (mark?.state === "blocked" && mark.where === "terminal") return { doing: "blocked", blocked_on: mark.kind === "question" ? "question in its terminal" : "permission prompt in its terminal" };
@@ -239,6 +242,8 @@ function seenUpTo(thread: InboxThread | null): { seq: number; at: string | null 
 export interface CoordinatorChatIn {
   thread: InboxThread | null;
   session: string;
+  /** The sessions that ran it before, after a switch: what they told the person was told. */
+  former?: readonly string[];
   summary: { text: string; at: string } | null;
   activity: readonly InboxCoordinatorActivity[];
 }
@@ -266,7 +271,7 @@ function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told
   const labels = activePulls(t).map((p) => new RegExp(`(?:^|[^\\w#!])${p.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`));
   const mentions = (text: string) => text.includes(t.entry.thread_id) || (name.length >= 4 && text.toLowerCase().includes(name)) || labels.some((re) => re.test(text));
   const names = (m: InboxMessageWire) => m.id === t.entry.from_message_id || mentions(m.body ?? "");
-  const said = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && m.author.session === chat.session && words(m) && names(m));
+  const said = [...(chat.thread?.messages ?? [])].reverse().find((m) => m.author.kind === "agent" && (m.author.session === chat.session || chat.former?.includes(m.author.session ?? "")) && words(m) && names(m));
   const boundary = seenUpTo(t.thread).seq;
   const read = [...agentMessages(t)].reverse().find((m) => typeof m.seq === "number" && m.seq <= boundary);
   const summaryLine = chat.summary?.text.split("\n").find(mentions);

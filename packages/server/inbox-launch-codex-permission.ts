@@ -219,7 +219,7 @@ export function createCodexPermissions(
       const held = new Set([...pending.values()].map((p) => p.messageId));
       for (const root of options.roots()) {
         if (root.launch!.agent !== INBOX_CODEX_HOST) continue;
-        for (const { message } of openPermissionQuestions(store, root.thread_id)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
+        for (const { message } of openPermissionQuestions(store, root)) if (!held.has(message.id)) questions.withdraw(message.id, INBOX_PERMISSION_NO_LONGER_WAITING);
       }
     },
 

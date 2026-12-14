@@ -398,7 +398,7 @@ describe('a website-only change', () => {
   });
 
   test('the Website job and the site lane run the guards that scan every test file for a live endpoint', () => {
-    expect(SITE_GUARDS).toEqual(['tests/daily-ping-live-guard.test.ts', 'tests/feedback-live-url.test.ts', 'tests/spaces-host-pin.test.ts']);
+    expect(SITE_GUARDS).toEqual(['tests/daily-ping-live-guard.test.ts', 'tests/feedback-live-url.test.ts']);
     for (const f of SITE_GUARDS) expect(existsSync(join(repoRoot, f)), f).toBe(true);
     expect(SITE_GUARDS.filter((f) => CORE_GUARDS.includes(f))).toEqual([]);
     expect(run([ch('apps/marketing/src/pages/index.astro')]).site.unit).toEqual(expect.arrayContaining(SITE_GUARDS));

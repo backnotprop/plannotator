@@ -36,7 +36,7 @@ const THREADS: Record<string, InboxThread> = {
 const row = (id: string, extra: Partial<InboxListRow> = {}) =>
   ({ thread_id: id, project: { id: "prj_l", name: "ledger" }, thread_name: (THREADS[id] as { thread_name: string }).thread_name, subject: null, created_at: at(10), last_at: at(1), last_agent_at: at(1), section: "quiet", waiting_since: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null, actions: 0 }, sent: null, unseen: 2, ...extra }) as unknown as InboxListRow;
 
-function setup(start: { on?: boolean } = {}) {
+function setup(start: { on?: boolean; chat?: InboxThread } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-agent-"));
   roots.push(dir);
   const state = { on: start.on ?? true, now: T0, owner: "ses_coord", stopped: new Set<string>() };
@@ -50,7 +50,7 @@ function setup(start: { on?: boolean } = {}) {
     on: () => state.on,
     coordinators,
     threadOwner: (id) => (id === "msg_chat" ? { host: "claude-code", session: state.owner } : THREADS[id] ? { host: "codex", session: "ses_worker" } : null),
-    thread: (id) => THREADS[id] ?? null,
+    thread: (id) => id === "msg_chat" && start.chat ? start.chat : THREADS[id] ?? null,
     threadOfMessage: (id) => Object.values(THREADS).find((t) => t.messages.some((m) => m.id === id))?.thread_id ?? null,
     list: () => ({ rows: [row("msg_led", { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Round half up or half even?", actions: 0 }, section: "waiting" }), row("msg_fern"), row("msg_done")], agents: [{ id: "agt_w", session: "ses_worker", host: "codex", state: "idle", live: true, waiting: 1, started_at: at(10), last_seen_at: at(1), project: null } as unknown as InboxAgent] }),
     steps: () => null,
@@ -65,7 +65,7 @@ function setup(start: { on?: boolean } = {}) {
     const res = await route(req, new URL(req.url), init.door === true);
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { state, coordinators, id: c.id, call };
+  return { state, coordinators, id: c.id, call, dir };
 }
 
 describe("who may call", () => {
@@ -238,5 +238,54 @@ describe("keep what the person sees true", () => {
     expect((await call({ verb: "point", thread: "msg_other" }))?.json.code).toBe("thread_not_managed");
     for (let i = 0; i < 9; i++) await call({ verb: "point", thread: "msg_led" });
     expect((await call({ verb: "point", thread: "msg_led" }))?.status).toBe(429);
+  });
+});
+
+describe("coordinator asks", () => {
+  const create = { verb: "ask", key: "mac", from: "msg_chat", name: "Test on a Mac", state: "open" };
+
+  test("multiple requests from one message persist independently across retries, updates and an agent switch", async () => {
+    const { call, state, coordinators, dir, id } = setup();
+    let updates = 0;
+    const unsubscribe = coordinators.subscribe(() => updates++);
+    expect((await call({ verb: "asks" }))!.json.json.asks).toEqual([]);
+    expect((await call(create))!.status).toBe(200);
+    await call(create);
+    expect(updates).toBe(1);
+    await call({ ...create, key: "notes", name: "Release\nnotes" });
+    await call({ verb: "ask", key: "mac", state: "in-progress" });
+    state.owner = "ses_new";
+    expect((await call(create))!.status).toBe(403);
+    await call({ verb: "ask", key: "mac", state: "complete" }, { session: state.owner });
+    const read = (await call({ verb: "asks" }, { session: state.owner }))!.json.json.asks;
+    expect(read).toEqual([
+      { key: "mac", name: "Test on a Mac", message_id: "msg_chat", state: "complete" },
+      { key: "notes", name: "Release notes", message_id: "msg_chat", state: "open" },
+    ]);
+    expect(createInboxCoordinators(dir).get(id)!.asks).toEqual(read);
+    expect(updates).toBe(4);
+    unsubscribe();
+  });
+
+  test("a request must link to the person's message in this chat and keep its source", async () => {
+    const person = THREADS.msg_chat!.messages[0]!;
+    const { call, coordinators, id } = setup({ chat: thread("msg_chat", "Chat", [
+      { ...person, id: "msg_allowed" }, { ...person, id: "msg_run", scheduled_run: { run: 1 } },
+      { ...msg("msg_chat", "msg_permission", 3, "Allow?", 1), author: { kind: "agent", session: "perm:agent" }, questions: [{ sent_reply_id: "msg_allowed" }] },
+      person, { ...person, id: "msg_other_request" }, { ...person, id: "msg_note", ack_of: "msg_agent" },
+      { ...person, id: "msg_auto", coordinator_note: { kind: "watch" } }, msg("msg_chat", "msg_agent", 4, "Reporting", 1),
+    ]) });
+    for (const from of ["msg_led", "msg_agent", "msg_note", "msg_auto", "msg_missing", "msg_allowed", "msg_run"]) {
+      expect((await call({ ...create, from }))!.status).toBe(422);
+    }
+    for (const fields of [{ name: "\u0001" }, { key: "two words" }, { from: null }, { state: "working" }]) {
+      expect((await call({ ...create, ...fields }))!.status).toBe(422);
+    }
+    expect((await call(create, { door: true }))!.status).toBe(404);
+    expect((await call(create, { session: "ses_worker" }))!.status).toBe(403);
+    expect(coordinators.get(id)!.asks).toBeUndefined();
+    await call(create);
+    expect((await call({ ...create, from: "msg_other_request", state: "complete" }))!.status).toBe(422);
+    expect(coordinators.get(id)!.asks![0]).toMatchObject({ message_id: "msg_chat", state: "open" });
   });
 });

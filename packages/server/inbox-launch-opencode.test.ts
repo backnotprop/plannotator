@@ -300,7 +300,7 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     expect(t.rexTabs).toHaveLength(1);
     const { command, tab } = t.rexTabs[0]!;
     expect(tab).toBe("OpenCode");
-    expect(command).toContain(`cd '${t.folder}' && exec env PLANNOTATOR_INBOX_TOOL=1 PLANNOTATOR_INBOX_LAUNCHED_SESSION='${session}' PLANNOTATOR_DATA_DIR='${t.dataDir}' opencode2 --standalone --session '${session}'`);
+    expect(command).toContain(`cd '${t.folder}' && exec env PLANNOTATOR_INBOX_TOOL=1 PLANNOTATOR_INBOX_LAUNCHED_SESSION='${session}' PLANNOTATOR_DATA_DIR='${t.dataDir}' '${t.fake.bin}/opencode2' --standalone --session '${session}'`);
     // The person's words reach it as its first turn through the plugin, never on the command line.
     expect(command).not.toContain("readme");
     expect(t.fake.turns()).toEqual([]);
@@ -309,7 +309,8 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
   test("Rex, right after an Inbox restart (no check has run yet): the tab runs OpenCode 2 by the name it has here, `opencode` too", async () => {
     const { host, folder } = bareHost("opencode");
     const again = await host.rexCommand!({ id: "l1", agent: "opencode", folder, session: "ses_one", session_ref: "ses_one" } as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
-    expect(again.ok && again.command).toContain(" '/usr/bin/opencode' --standalone --session 'ses_one'");
+    // The resolved binary path (a bare name would loop through a symlink wrapper on some installs).
+    expect(again.ok && again.command).toMatch(/'[^']*opencode2?' --standalone --session 'ses_one'$/);
   });
 
   test("the Inbox closing while a Rex start's short-lived server makes its session: that server ends too", async () => {
@@ -369,12 +370,12 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
   }, 20_000);
 
   test("Rex: the tab's OpenCode gets --auto only when the launch has full permissions", async () => {
-    const { host, folder } = bareHost("opencode2");
+    const { host, folder, fake } = bareHost("opencode2");
     const base = { id: "l1", agent: "opencode", folder, session: "ses_one", session_ref: "ses_one" };
     const full = await host.rexCommand!({ ...base, full_permissions: true } as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
-    expect(full.ok && full.command).toContain(" '/usr/bin/opencode2' --standalone --auto --session 'ses_one'");
+    expect(full.ok && full.command).toContain(` '${fake.bin}/opencode2' --standalone --auto --session 'ses_one'`);
     const asks = await host.rexCommand!(base as unknown as InboxLaunchRecord, { name: "Tidy", login: {}, resume: true });
-    expect(asks.ok && asks.command).toContain(" '/usr/bin/opencode2' --standalone --session 'ses_one'");
+    expect(asks.ok && asks.command).toContain(` '${fake.bin}/opencode2' --standalone --session 'ses_one'`);
   });
 
   test("a plugin that fails to load in the started server fails the start with OpenCode's words, and the server ends", async () => {

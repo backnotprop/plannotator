@@ -387,6 +387,7 @@ export function isInboxNote(message: {
       !!message.ship_note ||
       message.coordinator_note?.kind === "tell" ||
       message.coordinator_note?.kind === "watch" ||
+      message.coordinator_note?.kind === "switch" ||
       message.coordinator_note?.kind === "assistant" ||
       !!message.moved_note ||
       (!!message.scheduled_run && message.scheduled_run.run === undefined) ||
@@ -753,8 +754,19 @@ export interface InboxMessage {
    * session owns (server inbox-assistant-relay.ts): an Inbox note to that owner, delivered and woken as a tell is;
    * `coordinator` is then the assistant's session, `name` its pairing's name and `host` its cloud host. Kept on this
    * field so a client that predates the kind still names it, never "You".
+   *
+   * `switch`: the person gave the coordinator's chat to another agent (server inbox-coordinator-switch.ts): the Inbox's
+   * note that tells that agent to catch up, addressed to it (`to`), with the `launch` that starts it when it is a new
+   * one. The chat moves by this message's `handoff`, which the store writes at once for an agent already running and,
+   * for a new one, as it records the note delivered: until then the chat is still its former agent's.
    */
-  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" };
+  coordinator_note?: { coordinator: string; name: string; host: string | null; kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" };
+  /**
+   * On an agent's message in a coordinator's chat written by a session that is not its agent while that agent runs
+   * (stamped as it is written, server inbox-mcp.ts): words in the chat, never a claim on it. The thread's owner and the
+   * person's next words pass over it (`inboxHolderOf`, `inboxWordsDefault`).
+   */
+  coordinator_guest?: true;
   /**
    * The person's own message, placed by the Inbox assistant (experimental switch `assistant`, server
    * inbox-assistant-router.ts): `placed` true, it went where the assistant chose, for `why`; false, the assistant could
@@ -1237,6 +1249,11 @@ export interface InboxSkillReaction {
 export interface InboxHandoff {
   /** The session that owned the thread before; null when there was none. */
   from: { host: string | null; session: string } | null;
+  /**
+   * A coordinator's switch only (`coordinator_note` `switch`): the session its new agent goes by now, when that is not
+   * the message's `to`: its conversation went on under a new id, or the app that runs it (T3 Code) names it otherwise.
+   */
+  as?: { host: string | null; session: string };
   /** The readable label the person picked for the new owner ("Claude Code (herdr)"). */
   label?: string | null;
   at: string;
@@ -1838,6 +1855,8 @@ export interface InboxDelivery {
    * held the turn, so it went in when the turn ended). Absent otherwise.
    */
   into_turn?: boolean;
+  /** How many messages went in as that one turn, this one among them (approval "inbox-send-all"). Absent: it went in alone. */
+  together?: number;
 }
 
 // ─────────────────────────────── Guided reviews (step 5) ───────────────────────────────
