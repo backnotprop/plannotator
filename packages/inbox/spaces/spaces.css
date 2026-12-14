@@ -6,6 +6,11 @@
 .ib-spc-state { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
 .ib-spc-side { flex: 1.1 1 0; min-width: 0; display: flex; flex-direction: column; }
 .ib-spc-head { border-bottom: 1px solid var(--border); }
+/* The sidebar toggle where the Inbox list's sits (inbox.css, `.ib-listcol > .ib-lhead`), so it does not move between pages. */
+.ib-spc-list > .ib-lhead > .ib-sb-trigger:first-child { margin-left: calc(max(13px, var(--ib-controls-left, 0px)) - max(22px, var(--ib-controls-left, 0px))); }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-spc-list > .ib-lhead > .ib-sb-trigger:first-child { margin-left: 0; }
+}
 .ib-spc-tabs { padding-inline: 8px; }
 .ib-spc-scroll { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 28px 40px 56px; }
 .ib-spc-body[hidden] { display: none; }
