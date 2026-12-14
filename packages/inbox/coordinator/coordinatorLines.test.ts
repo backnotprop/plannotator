@@ -18,7 +18,7 @@ const coordinator = {
   managed: [{ thread_id: 'msg_a', how: 'started', from_message_id: null, added_at: at(0), done_at: at(6) }],
 } as InboxCoordinator;
 const groupOfA = (...rows: InboxListRow[]) =>
-  coordinatorLinesOf(coordinator, { sections: [{ id: 'quiet', threads: rows }] as unknown as InboxListSection[], groups: null, machines: machinesModel(undefined), labels: new Map() }, NOW)[0]!.place.group;
+  coordinatorLinesOf(coordinator, { sections: [{ id: 'quiet', threads: rows }] as unknown as InboxListSection[], groups: null, machines: machinesModel(undefined), labels: {} }, NOW)[0]!.place.group;
 
 test('the person writes to it again and its agent works: Working; the agent stops: Done', () => {
   const again = { last_at: at(20), sent: { at: at(20), checked_at: at(20) } };
