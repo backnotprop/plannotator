@@ -40,6 +40,11 @@ export interface CoordinatorPlace {
 export interface CoordinatorGroupIn {
   /** The coordinator marked the thread done. */
   done?: boolean;
+  /**
+   * The thread its agent took something in last, or is being started for: what it works on now, as far as the Inbox
+   * knows. Read for a done thread only, whose agent is often used again for another thread.
+   */
+  current?: boolean;
   /** The release its merged work went out in, when a caller knows it (none does today). */
   release?: string | null;
   /** Its agent was stopped (by the person or the coordinator) and has not started again: stuck, never working. */
@@ -62,15 +67,16 @@ export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: Coordina
   const base = { steps, pr: line.pr, at: line.at };
   if (line.group === "you") return { ...base, group: "needs_you", mark: "question", why: line.ask };
   if (line.group === "land") return { ...base, group: "merged", mark: extra.release ? "shipped" : "merged", why: null };
-  const working = t.running || (t.agentState === "working" && t.agentHere);
-  // Marked done, then written to again: under Working while its agent works, back under Done when it stops (the owner, 2026-12-14).
-  if (extra.done) return working ? { ...base, group: "working", mark: "working", why: null } : { ...base, group: "done", mark: "done", why: null };
+  // Marked done, then written to again: under Working while its agent works on it, back under Done when it stops (the
+  // owner, 2026-12-14). A run line says only that its session is busy, so `current` says it is this thread's work.
+  if (extra.done) return extra.current && (t.running || t.agentState === "working") ? { ...base, group: "working", mark: "working", why: null } : { ...base, group: "done", mark: "done", why: null };
   if (line.detail?.bad) return { ...base, group: "stuck", mark: "stuck", why: line.detail.words };
   // A PR open for review waits on its reviewers, not on its agent: in review however quiet the agent is, or gone.
   if (line.pull?.state === "open" && line.dropped?.why !== "PR closed") return { ...base, group: "in_review", mark: "review", why: null };
   if (extra.stopped) return { ...base, group: "stuck", mark: "stuck", why: "Stopped" };
   if (line.group === "drop") return { ...base, group: "stuck", mark: "stuck", why: line.dropped?.why ?? null };
   if (line.group === "stale") return { ...base, group: "stuck", mark: "stuck", why: null };
+  const working = t.running || (t.agentState === "working" && t.agentHere);
   return { ...base, group: "working", mark: working ? "working" : "idle", why: null };
 }
 

@@ -107,14 +107,14 @@ describe("one group per thread", () => {
     expect(place({ agent: null, agentState: null }).group).toBe("working");
   });
 
-  test("marked done and its agent working again: under Working until it stops, whichever agent it is; a question still comes first", () => {
-    for (const again of [{ running: true }, { agentState: "working" as const, agentHere: true }]) {
-      expect(place(again, { done: true })).toMatchObject({ group: "working", mark: "working" });
+  test("marked done and its agent working on it again: under Working until it stops; a question still comes first", () => {
+    for (const again of [{ running: true }, { agentState: "working" as const, agentHere: false }]) {
+      expect(place(again, { done: true, current: true })).toMatchObject({ group: "working", mark: "working" });
+      // Busy with another thread: this one is still done.
+      expect(place(again, { done: true, current: false })).toMatchObject({ group: "done", mark: "done" });
     }
-    // Its agent at work in another thread is not this thread working.
-    expect(place({ agentState: "working", agentHere: false }, { done: true })).toMatchObject({ group: "done", mark: "done" });
-    expect(place({ agentState: "idle" }, { done: true })).toMatchObject({ group: "done", mark: "done" });
-    expect(place({ running: true, section: "stopped", open: 1, prompt: "Which?" }, { done: true }).group).toBe("needs_you");
+    expect(place({ agentState: "idle" }, { done: true, current: true })).toMatchObject({ group: "done", mark: "done" });
+    expect(place({ running: true, section: "stopped", open: 1, prompt: "Which?" }, { done: true, current: true }).group).toBe("needs_you");
   });
 
   test("steps: done of total, never past the total; none without a checklist", () => {
