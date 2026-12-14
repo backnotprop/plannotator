@@ -232,7 +232,8 @@ export function drawOpenQuestionsForm(button: HTMLElement, fit: FootFit): void {
   button.setAttribute('data-label-form', fit.form);
   button.toggleAttribute('data-fit-tight', fit.tight);
   const label = button.getAttribute('data-oq-label');
-  if ((fit.form === 'full' && !skipping && !answered) || !label) button.removeAttribute('aria-label');
+  const urgent = button.hasAttribute('data-oq-urgent');
+  if ((fit.form === 'full' && !skipping && !answered && !urgent) || !label) button.removeAttribute('aria-label');
   else button.setAttribute('aria-label', label);
 }
 

@@ -845,9 +845,9 @@ test.skipIf(!hasDom)('the stylesheet: the line is text at rest; "Step 3 of 6" an
   box.className = 'pn-inbox';
   const chev = '<span class="ib-st-edge"><button class="ib-btn ib-st-line"><span class="ib-st-words"><span class="ib-st-at">Step 3 of 6</span></span><span class="ib-oq-chev">v</span></button></span>';
   box.innerHTML = [
-    `<div class="ib-footrow" data-k="plain"><div class="ib-footbtns">${chev}</div></div>`,
-    `<div class="ib-footrow" data-fit="keys skip edit steps" data-k="row"><div class="ib-footbtns">${chev}</div></div>`,
-    `<div class="ib-footrow" data-k="own"><div class="ib-footbtns" data-steps-fit="">${chev}</div></div>`,
+    `<div class="ib-pfoot"><div class="ib-footrow" data-k="plain"><div class="ib-footbtns">${chev}</div></div></div>`,
+    `<div class="ib-pfoot"><div class="ib-footrow" data-fit="keys skip edit steps" data-k="row"><div class="ib-footbtns">${chev}</div></div></div>`,
+    `<div class="ib-pfoot"><div class="ib-footrow" data-k="own"><div class="ib-footbtns" data-steps-fit="">${chev}</div></div></div>`,
     '<div class="ib-oq-pos" data-phone=""><ul class="ib-sts"><li class="ib-st-row"><span class="ib-st-t" data-k="sheet">A long step</span></li></ul></div>',
     '<div class="ib-oq-pos"><ul class="ib-sts"><li class="ib-st-row"><span class="ib-st-t" data-k="desk">A long step</span></li></ul></div>',
   ].join('');

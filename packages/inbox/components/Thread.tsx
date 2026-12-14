@@ -5308,10 +5308,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
                   openRequest={trayRequest}
                 />
               )}
-              {/* The session ended (the note above says so): what the person can do about it, with Reply; one line on a phone too (thread/phoneFootFit.ts). */}
-              {endedActions}
-              {/* What is open comes right after the actions (Reply, the reaction, an ended session's two): the open questions at the buttons'
-                  usual gap; the checklist is the edge line at the row's right end (owner's pick "D · Edge line"). This is the tab order too. */}
+              {/* What is open comes right after Reply and the reaction, one group with them ("Uniform A"): the open questions, then
+                  Plan; then an ended session's two, then the checklist's line, each after a hairline. This is the tab order too. */}
               {/* The thread's open questions (approval "inbox-thread-open-questions"): a list that takes the person to each
                   card, with Re-ask at its foot (owner, 2026-10-23: the open questions again, in one message per session). */}
               {openQShown && (
@@ -5341,6 +5339,8 @@ export function ThreadPane({ inReviews = false, reviewView = null, onInReviews, 
               )}
               {/* A plan waiting for Start (plan/PlanWaiting.tsx), then the agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}
               <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
+              {/* The session ended (the note above says so): what the person can do about it; one line on a phone too (thread/phoneFootFit.ts). */}
+              {endedActions}
               {stepLists.length > 0 && (
                 <StepsButton
                   lists={stepLists}
