@@ -234,7 +234,8 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await phoneMine.locator('.ib-body').tap();
   await expect(phoneMine.locator('[data-message-more]')).toBeVisible();
-  await phone.locator('.ib-phead').first().tap();
+  await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
   await shoot(phone, 'phone');
   await tall(phone, 'phone-whole', { width: 393, height: 3400 });
 
