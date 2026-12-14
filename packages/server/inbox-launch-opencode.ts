@@ -1278,17 +1278,16 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
 
     /**
      * Its usage read: the list reads' binary and env (`listSource`, filtered by `openCodeListEnv`), so it reads the
-     * profile a session uses, in the home folder (no project's config or plugins), and in the list reads' turn, so two
-     * OpenCode starts never slow each other. Never killed before `hardLimitMs`: OpenCode may be renewing its login.
+     * profile a session uses, in the home folder (no project's config or plugins). Never in the list reads' turn: the
+     * models the message box waits for go first (the person, 2026-12-14). One at a time is the reader's own
+     * (inbox-opencode-usage.ts). Never killed before `hardLimitMs`: OpenCode may be renewing its login.
      */
-    usageRun(hardLimitMs: number) {
-      return oneAtATime(async () => {
-        const e = await ctx.environment();
-        const bin = binOf(e);
-        if (!bin) return null;
-        const env = openCodeListEnv((await listSource()).env);
-        return runUntilExit([bin, ...OPENCODE_USAGE_ARGS], env, hardLimitMs, { cwd: e.homeDir, platform: e.platform, which: e.which });
-      });
+    async usageRun(hardLimitMs: number) {
+      const e = await ctx.environment();
+      const bin = binOf(e);
+      if (!bin) return null;
+      const env = openCodeListEnv((await listSource()).env);
+      return runUntilExit([bin, ...OPENCODE_USAGE_ARGS], env, hardLimitMs, { cwd: e.homeDir, platform: e.platform, which: e.which });
     },
     choicesWhileReading: OPENCODE_CHOICES_READING,
 
