@@ -99,7 +99,7 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
 
   const noteFor = (c: InboxCoordinator, to: { host: string; session: string }, from: Owner | null) => ({
     to,
-    body: coordinatorSwitchBody({ name: c.name ?? store.message(c.thread_id)?.thread_name ?? null, chat: c.thread_id, from: hostName(from?.host), instructions: c.instructions?.text ?? null }),
+    body: coordinatorSwitchBody({ name: c.name ?? store.message(c.thread_id)?.thread_name ?? store.message(c.thread_id)?.subject ?? null, chat: c.thread_id, from: hostName(from?.host), instructions: c.instructions?.text ?? null }),
     coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "switch" as const },
   });
 
