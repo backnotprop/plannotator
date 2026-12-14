@@ -7028,7 +7028,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 }
 /* One centre line for the foot row: every mark (icons, the step mark, the keycap, the 👍's box) sits on the text's
    x-height centre. Flex centring puts a mark on the centre of Inter's content area, which is its cap-height centre;
-   the x-height centre is 0.04em lower ((ascent − descent − x-height) / 2, measured: 0.53 px at 13.5 px). */
+   the x-height centre is 0.04em lower (measured for Inter at the foot's sizes, 0.53 px at 13.5 px; not exact by
+   construction, so another font may sit a few tenths of a pixel off). */
 .pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-btn-kbd, .ib-ack-emoji, .ib-oq-chev) { translate: 0 0.04em; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-chev > .ib-ic { translate: none; }
 /* The answers, "↩ Reply R │ 👍" (the owner's pick "D · Ghost capsule", 2026-12-14). Off a phone: type at rest, no
@@ -7042,19 +7043,25 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack:not([aria-pressed="true"]) { border-color: transparent; background: transparent; }
   .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]),
   .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack { border-radius: 999px; }
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]):has(+ .ib-react) { padding-inline-end: 10px; border-start-end-radius: 0; border-end-end-radius: 0; }
-  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack { padding-inline: 10px; border-start-start-radius: 0; border-end-start-radius: 0; }
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]):has(+ .ib-react) { padding-inline-end: 10px; }
+  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack { padding-inline: 10px; }
+  /* The square inner corners and the hairline are the capsule's only while the 👍 is unpressed: a pressed 👍 (its
+     undo window) is its own green pill and Reply its own pill again; the boxes keep their size, so nothing moves. */
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]):has(+ .ib-react > .ib-btn.ib-ack:not([aria-pressed="true"])) { border-start-end-radius: 0; border-end-end-radius: 0; }
+  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack:not([aria-pressed="true"]) { border-start-start-radius: 0; border-end-start-radius: 0; }
   .pn-inbox .ib-footbtns > [data-reply-button] + .ib-react .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
-  /* The halves touch: the row's gap is taken back (8 px, 6 px when tight). */
+  /* The halves touch: the row's gap is taken back. 8 px and 6 px (tight) copy `.ib-footbtns`'s literal gaps, which
+     have no custom property: change them together. */
   .pn-inbox .ib-footbtns > [data-reply-button] + .ib-react { margin-inline-start: -8px; }
   .pn-inbox .ib-footrow[data-fit~="tight"] .ib-footbtns > [data-reply-button] + .ib-react,
   .pn-inbox .ib-footbtns:has(> [data-fit-tight]) > [data-reply-button] + .ib-react { margin-inline-start: -6px; }
-  .pn-inbox .ib-footbtns > [data-reply-button] + .ib-react::before { content: ""; position: absolute; z-index: 1; inset-inline-start: -0.5px; top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); pointer-events: none; }
-  /* Reached: the capsule's fill on both halves; the half under the pointer one step lighter. A pressed 👍 keeps its green. */
+  .pn-inbox .ib-footbtns > [data-reply-button] + .ib-react:has(> .ib-btn.ib-ack:not([aria-pressed="true"]))::before { content: ""; position: absolute; z-index: 1; inset-inline-start: -0.5px; top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); pointer-events: none; }
+  /* Reached (the pointer, or keyboard focus: a mouse click's lingering focus is not a reach): the capsule's fill on
+     both halves; the half under the pointer one step lighter. A pressed 👍 keeps its green and fills no Reply. */
   .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]):is(:hover, :focus-visible),
-  .pn-inbox .ib-pfoot .ib-footbtns:has(> [data-reply-button] + .ib-react:is(:hover, :focus-within)) > .ib-btn[data-reply-button],
+  .pn-inbox .ib-pfoot .ib-footbtns:not(:has(> [data-reply-button] + .ib-react > .ib-ack[aria-pressed="true"])):has(> [data-reply-button] + .ib-react:hover, > [data-reply-button] + .ib-react :focus-visible) > .ib-btn[data-reply-button],
   .pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-btn[data-reply-button]:is(:hover, :focus-visible)) > [data-reply-button] + .ib-react > .ib-btn.ib-ack:not([aria-pressed="true"]),
-  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react:focus-within > .ib-btn.ib-ack:not([aria-pressed="true"]) { background: var(--ib-ft-bg-s, var(--muted)); }
+  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react:has(:focus-visible) > .ib-btn.ib-ack:not([aria-pressed="true"]) { background: var(--ib-ft-bg-s, var(--muted)); }
   .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]):hover,
   .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack:not([aria-pressed="true"]):hover { background: var(--ib-ft-hover-s, color-mix(in oklch, var(--foreground) 12%, var(--muted))); }
   .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:focus-visible,
@@ -12437,6 +12444,8 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 /* A name is a small tooltip over its emoji, after a short rest (a sweep along the row shows none). */
 .ib-react-pop[data-reaction-tray] .ib-react-cell[data-tip]::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translate(-50%, 3px); padding: 3px 8px; border-radius: 7px; background: var(--foreground); color: var(--background); font-size: var(--ib-fs-12, 12px); font-weight: 550; line-height: 1.35; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 120ms ease-out, transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ib-react-pop[data-reaction-tray] .ib-react-cell[data-tip][data-highlighted]::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 380ms; }
+/* Opened by a resting pointer, nothing highlighted yet: the 👍's name shows at once (the foot's 👍 shows no words). */
+.ib-react-pop[data-reaction-tray]:not(:has(.ib-react-cell[data-highlighted])) .ib-react-cell[data-reaction="looks-good"][data-tip]::after { opacity: 1; transform: translate(-50%, 0); transition-delay: 0s; }
 @media (hover: hover) and (pointer: fine) {
   .ib-react-pop[data-reaction-tray] .ib-react-cell[data-highlighted] .ib-react-e:not(.ib-react-hole) { transform: translateY(-3px) scale(1.18); }
 }
