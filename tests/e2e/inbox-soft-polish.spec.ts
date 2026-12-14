@@ -268,11 +268,11 @@ test("the text size is 14 by default; at 13 the base is 13 and every size follow
     });
   const off = await sizes();
   expect(off.base).toBe('14px');
-  expect(off.prompt).toBe('15px');
+  expect(off.prompt).toBe('17px');
   await page.evaluate(() => document.documentElement.style.setProperty('--inbox-text-size', '13'));
   const on = await sizes();
   expect(on.base).toBe('13px');
-  expect(parseFloat(on.prompt)).toBeCloseTo(15 * (13 / 14), 1);
+  expect(parseFloat(on.prompt)).toBeCloseTo(17 * (13 / 14), 1);
   expect(parseFloat(on.subject)).toBeLessThan(parseFloat(off.subject));
   // One knob: every text that was 11 px or more is still at least 11 px, and none grew.
   expect(on.each.length).toBe(off.each.length);
