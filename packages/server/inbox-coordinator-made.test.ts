@@ -267,3 +267,38 @@ describe("the held notes' looks", () => {
     expect(state.looks).toBe(2);
   });
 });
+
+describe("the person saves other instructions", () => {
+  test("a running coordinator is told their words at once; cleared ones are said to be gone", () => {
+    const { coordinators, notes, state, tells, make } = setup();
+    state.live = true;
+    const c = make();
+    notes.instructionsChanged(coordinators.setInstructions(c.id, "Propose before you start anything in ledger."));
+    expect(tells.at(-1)!.body).toContain("Propose before you start anything in ledger.");
+    notes.instructionsChanged(coordinators.setInstructions(c.id, null));
+    expect(tells.at(-1)!.body).not.toContain("Propose");
+    expect(tells.length).toBe(3);
+  });
+
+  test("one not live is never started by a Save: it is told the newest words once, when it is live", () => {
+    const { coordinators, notes, state, tells, make } = setup();
+    const c = make();
+    notes.recapped("msg_chat");
+    notes.instructionsChanged(coordinators.setInstructions(c.id, "First words."));
+    notes.instructionsChanged(coordinators.setInstructions(c.id, "Second words."));
+    expect(tells).toEqual([]);
+    state.live = true;
+    expect(notes.check()).toBe(1);
+    expect(tells[0]!.body).toContain("Second words.");
+    expect(notes.check()).toBe(0);
+  });
+
+  test("while the made note is still held, only that one goes, as a made note", () => {
+    const { coordinators, notes, state, tells, make } = setup();
+    const c = make();
+    notes.instructionsChanged(coordinators.setInstructions(c.id, "Be brief."));
+    state.live = true;
+    expect(notes.check()).toBe(1);
+    expect(tells[0]!.body.startsWith(COORDINATOR_MADE_NOTE)).toBe(true);
+  });
+});

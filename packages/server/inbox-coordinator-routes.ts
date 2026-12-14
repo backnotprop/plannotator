@@ -60,6 +60,8 @@ export interface InboxCoordinatorRoutesOptions {
   serverSession: string;
   /** After a make that succeeded (the switch on, the window's press), once per coordinator: the Inbox tells the chat's agent (inbox-coordinator-made.ts). */
   onMade?: (coordinator: InboxCoordinator) => void;
+  /** After a Save that changed the instructions' text: the Inbox tells the chat's agent. */
+  onInstructions?: (coordinator: InboxCoordinator) => void;
 }
 
 const STATUS: Record<string, number> = {
@@ -145,7 +147,17 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       if (action === "instructions") {
         const text = body.instructions;
         if (text !== null && typeof text !== "string") throw new InboxError("validation_error", "instructions: text, or null to clear them.", { field: "instructions" });
-        return done(options.coordinators.setInstructions(id, text));
+        const before = options.coordinators.get(id)?.instructions?.text ?? null;
+        const saved = options.coordinators.setInstructions(id, text);
+        if ((saved.instructions?.text ?? null) !== before) {
+          // Saved whatever becomes of the note: the person's next words carry them too.
+          try {
+            options.onInstructions?.(saved);
+          } catch (error) {
+            process.stderr.write(`[coordinator] the instructions note for ${id} could not be written: ${error instanceof Error ? error.message : String(error)}\n`);
+          }
+        }
+        return done(saved);
       }
       if (action === "settings") {
         const patch = settingsPatchOf(body.settings);

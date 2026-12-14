@@ -35,7 +35,7 @@ const root = (id: string, extra: Partial<InboxMessage> = {}) => ({ id, thread_id
 // The launch engine's `startsIn`: the real pair rule, with Codex the one kind without a Rex tab command (as its host).
 const startsIn = (place: InboxStartInPlace, agent: string) => startInTakes(place, { agent, rexCommand: agent === "codex" ? undefined : ["run"] });
 
-function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean; offered?: (agent: string) => boolean } = {}) {
+function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean; offered?: (agent: string) => boolean; projectRootOf?: (folder: string) => Promise<string | null> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-run-"));
   dirs.push(dir);
   const state: { on: boolean; now: number; n: number; gate: Promise<void> | null; fail: boolean } = { on: opts.on ?? true, now: T0, n: 0, gate: null, fail: false };
@@ -69,6 +69,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     projects: () => [{ id: "prj_l", name: "ledger", root: "/work/ledger" }, { id: "prj_h", name: "harbor", root: "/work/harbor" }],
     trusts: opts.trusts ?? (() => !opts.untrusted),
     ...(opts.offered ? { offered: opts.offered } : {}),
+    ...(opts.projectRootOf ? { projectRootOf: opts.projectRootOf } : {}),
     startsIn,
     home: "/home/charlie",
     start: async (body, note) => {
@@ -555,6 +556,41 @@ describe("adopt, release, done", () => {
 });
 
 describe("the person's setup page", () => {
+  test("projects names what it looks after and where its chat is; instructions gives the person's words whole", async () => {
+    const w = setup();
+    const all = await w.call({ verb: "projects" });
+    expect(all.json.json).toEqual({
+      looks_after: "all",
+      projects: [
+        { id: "prj_l", name: "ledger", folder: "/work/ledger", yours: false },
+        { id: "prj_h", name: "harbor", folder: "/work/harbor", yours: true },
+      ],
+    });
+    w.coordinators.setSettings(w.me().id, { looks_after: ["prj_l"] });
+    expect((await w.call({ verb: "projects" })).json.json.projects.map((p: { id: string }) => p.id)).toEqual(["prj_l"]);
+    expect((await w.call({ verb: "instructions" })).json.json.instructions).toBeNull();
+    const long = "Propose before you start anything.\n".repeat(60).trim();
+    w.coordinators.setInstructions(w.me().id, long);
+    expect((await w.call({ verb: "instructions" })).json.text).toBe(long);
+  });
+
+  test("Looks after one project: a worktree beside its repository is in it; another project's folder is not", async () => {
+    const roots: Record<string, string> = { "/work/harbor-fix": "/work/harbor", "/work/ledger-fix": "/work/ledger" };
+    const w = setup({ projectRootOf: async (folder) => roots[folder] ?? null });
+    w.coordinators.setSettings(w.me().id, { looks_after: ["prj_h"] });
+    expect((await w.start({ project: undefined, folder: "/work/harbor-fix" })).status).toBe(200);
+    for (const folder of ["/work/ledger-fix", "/work/nowhere"]) expect((await w.start({ project: undefined, folder })).json.code).toBe("not_looked_after");
+    expect(w.started.length).toBe(1);
+  });
+
+  test("two starts in worktrees at once, with one place left: one is refused", async () => {
+    const w = setup({ projectRootOf: async () => "/work/harbor" });
+    w.coordinators.setSettings(w.me().id, { looks_after: ["prj_h"], max_open: 1 });
+    const both = await Promise.all(["/work/harbor-a", "/work/harbor-b"].map((folder) => w.start({ project: undefined, folder })));
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(w.started.length).toBe(1);
+  });
+
   test("Looks after one project: a start or an adopt outside it is refused, with nothing started or held; inside it works", async () => {
     const w = setup();
     w.coordinators.setSettings(w.me().id, { looks_after: ["prj_h"] });

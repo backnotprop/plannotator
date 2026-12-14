@@ -452,7 +452,9 @@ import { createShipReader } from "./inbox-ship-read";
 import { shipBinds, shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
 import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@plannotator/core/inbox-pull-handoff";
 import { createInboxShipRoutes } from "./inbox-ship-routes";
-import { createInboxCoordinators } from "./inbox-coordinators";
+import { coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
+import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
+import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
 import { coordinatorThreadIn, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
@@ -6668,7 +6670,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The chat's agent is told at once that it is a coordinator now (inbox-coordinator-made.ts).
     // Its agent still starting (New coordinator's Send): the same note once it is live, unless the recap told it first.
     onMade: (c) => coordinatorMadeNotes!.made(c),
+    onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
   });
+  // What its setup page says, under the recap and the made note (coordinator-setup-words.ts).
+  const coordinatorSetup = (c: InboxCoordinator): string => {
+    const looks = coordinatorSettings(c).looks_after;
+    return coordinatorSetupLines({ projects: looks === "all" ? null : looks.map((id) => store.project(id)?.name ?? id), instructions: c.instructions?.text });
+  };
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {
     threadOwner: (threadId: string) => store.threadOwner(threadId),
@@ -6703,6 +6711,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       root: (threadId) => store.message(threadId),
       threadOwner: (threadId) => store.threadOwner(threadId),
       projects: () => store.listProjects(),
+      projectRootOf: async (folder) => (await projectRoots.resolve(folder)).root,
       trusts: (agent, folder) => launch.trustsFolder(agent, folder),
       offered: (agent) => launch.offers(agent),
       startsIn: (place, agent) => launch.startsIn(place, agent),
@@ -6750,6 +6759,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launched: (c) => !!store.message(c.thread_id)?.launch,
     wakePending: (c, session) => store.pendingReplies(session).some((m) => m.thread_id === c.thread_id && m.coordinator_note?.kind === "watch"),
     onNotRunning: () => heldStoppedSoon(),
+    setup: coordinatorSetup,
     log: (line) => process.stderr.write(`${line}\n`),
   });
   // A new coordinator's agent still starting at the make: the made note is written once it is live (inbox-coordinator-made.ts).
@@ -6760,6 +6770,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     tellAsCoordinator: (id, input) => store.tellAsCoordinator(id, input),
     look: () => coordinatorReads.list(),
     chatLive: coordinatorChatLive,
+    setup: coordinatorSetup,
     // Its start failed, went missing or was stopped: not live, read without building the list (Try again starts it again).
     startEnded: (id) => {
       const run = launch.threadRun(id)?.run;

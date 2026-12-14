@@ -370,7 +370,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (ask.verb === "start" || ask.verb === "adopt" || ask.verb === "release" || ask.verb === "done" || ask.verb === "stop" || ask.verb === "restart" || ask.verb === "remind" || ask.verb === "forget") take(`${ask.verb}:${c.id}`, COORDINATOR_AGENT_RATES[ask.verb]);
       // A send opens a thread as a start does: the same starts a minute.
       if (ask.verb === "send") take(`start:${c.id}`, COORDINATOR_AGENT_RATES.start);
-      if (ask.verb === "reminders" || ask.verb === "agents") take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
+      if (ask.verb === "reminders" || ask.verb === "agents" || ask.verb === "projects" || ask.verb === "instructions") take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
       const result = isCoordinatorRunVerb(ask.verb) ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session) : isCoordinatorRemindVerb(ask.verb) ? await deps.remind!({ ...ask, verb: ask.verb }, c, req.signal) : answer(ask, c);
       return Response.json(result);
     } catch (error) {

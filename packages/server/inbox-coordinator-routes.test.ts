@@ -60,6 +60,8 @@ function setup(start: { on?: boolean } = {}) {
   const coordinators = createInboxCoordinators(dir);
   // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
   const tells: { threadId: string; input: Parameters<CoordinatorMadeStore["tellAsCoordinator"]>[1] }[] = [];
+  // What each Save that changed the instructions told the chat's agent.
+  const saves: (string | null)[] = [];
   const notes: CoordinatorMadeStore = {
     threadOwner: (threadId) => ({ host: "codex", session: `ses_${threadId}` }),
     tellAsCoordinator: (threadId, input) => {
@@ -82,6 +84,10 @@ function setup(start: { on?: boolean } = {}) {
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
     serverSession: SESSION,
     onMade: (c) => tellCoordinatorMade(notes, c),
+    onInstructions: (c) => {
+      if (state.failNote) throw new Error("disk full");
+      saves.push(c.instructions?.text ?? null);
+    },
     notRunning: () => state.notRunning,
     restart: async (c) => {
       if (state.restartFails) throw new InboxError("not_restarted", "It could not be started again.");
@@ -105,7 +111,7 @@ function setup(start: { on?: boolean } = {}) {
     if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { dir, state, coordinators, call, tells, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
+  return { dir, state, coordinators, call, tells, saves, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
 }
 
 const END = "/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/end";
@@ -327,6 +333,20 @@ describe("the person's parts", () => {
     expect((await call(at(id, "instructions"), { body: { instructions: 5 } }))?.status).toBe(422);
     expect(coordinators.get(id)?.instructions?.text).toBe("Propose first.\n At most two.\n\nBilling: tell me.");
     expect((await call(at(id, "instructions"), { body: { instructions: null } }))?.json.coordinator.instructions).toBeUndefined();
+  });
+
+  test("instructions: the agent is told when the words changed, never for the same words or a refused Save; a note that fails leaves them saved", async () => {
+    const { call, coordinators, saves, state } = setup();
+    const { id } = coordinators.make({ thread_id: "msg_chat", name: null });
+    const save = (instructions: string | null) => call(`/api/inbox/coordinators/${id}/instructions`, { body: { instructions } });
+    await save("Be brief.");
+    await save("  Be brief.  ");
+    expect((await save("x".repeat(4001)))?.status).toBe(422);
+    await save(null);
+    expect(saves).toEqual(["Be brief.", null]);
+    state.failNote = true;
+    expect((await save("Propose first."))?.status).toBe(200);
+    expect(coordinators.get(id)?.instructions?.text).toBe("Propose first.");
   });
 
   test("settings: each field checked, the rest kept, defaults until changed", async () => {
