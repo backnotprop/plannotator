@@ -551,7 +551,6 @@ export function Sidebar(props: SidebarProps) {
       <span id={refreshHintId} hidden>
         Refresh the list
       </span>
-      {props.onSpaces && <SpacesNav on={props.page === 'spaces'} onClick={pick(props.onSpaces)} />}
           </>
         );
       case 'board':
@@ -669,7 +668,7 @@ export function Sidebar(props: SidebarProps) {
   /** A stack's rows, each in a slot that names its item (the right-click menu's aim). */
   const stack = (list: readonly InboxSidebarItem[]) => {
     const drawnList = list.filter(shows);
-    return drawnList.map((item, at) => {
+    const rows = drawnList.map((item, at) => {
       const row = itemRow(item, drawnList, at);
       return row === null ? null : (
         <div key={item} className="ib-side-item" data-sidebar-item={item}>
@@ -677,6 +676,16 @@ export function Sidebar(props: SidebarProps) {
         </div>
       );
     });
+    // Spaces (spaces/SpacesNav.tsx): a row of its own, only the `spaces` switch decides it. It keeps the place right under
+    // Inbox's even while Inbox is not drawn (code review only, Customize), so the order never shifts.
+    if (props.onSpaces && list.includes('inbox')) {
+      rows.splice(list.slice(0, list.indexOf('inbox') + 1).filter(shows).length, 0, (
+        <div key="spaces" className="ib-side-item">
+          <SpacesNav on={props.page === 'spaces'} onClick={pick(props.onSpaces)} />
+        </div>
+      ));
+    }
+    return rows;
   };
   const bottom = layout.bottom.filter(shows);
   const brand = shows('logo') && (
