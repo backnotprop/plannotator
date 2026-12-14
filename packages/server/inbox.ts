@@ -295,7 +295,8 @@ import { createInboxImageCapture, inboxMessageImageRoute, type InboxImageCapture
 import { INBOX_DECISION_EXPORT_ROUTE, inboxAgentReads, inboxDecisionExportRoute } from "./inbox-decision-export";
 import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision-post";
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
-import { createInboxAccountsFor, switchTarget } from "./inbox-accounts";
+import { accountsTestOptions, createInboxAccountsFor, switchTarget } from "./inbox-accounts";
+import { createClaudeUsage } from "./inbox-claude-usage";
 import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
@@ -7440,6 +7441,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   /** Settings → Accounts (inbox-accounts.ts): this computer's Claude accounts, read through `cswap`. */
   const accounts = createInboxAccountsFor(agentEnvironment, options.accounts);
+  /** With `experimental.accounts`: one folder per account, each read by Claude Code itself (inbox-claude-usage.ts). */
+  const claudeUsage = createClaudeUsage({ environment: agentEnvironment, dataDir, cacheMs: accountsTestOptions(process.env).cacheMs, ...options.accounts });
+  const accountsOn = () => resolveExperimental(loadConfig(), "accounts");
 
   /** "Open in" for attachments: launches an app on this computer, so local only (never the tailnet, never the device door). */
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();
@@ -9370,7 +9374,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         const fresh = url.searchParams.get("fresh") === "1";
-        return json(machineAccounts ? await machines.accountsOf(machineAccounts[1]!, fresh, req.signal) : await accounts.read({ fresh }));
+        return json(machineAccounts ? await machines.accountsOf(machineAccounts[1]!, fresh, req.signal) : accountsOn() ? await claudeUsage.read({ fresh }) : await accounts.read({ fresh }));
       }
       // Switch this computer's Claude account (step 3): it writes the login Claude Code uses, so the same two
       // checks as the read, on the server and not only in the window. No door route and no forward reaches it:
