@@ -345,6 +345,11 @@ export function ThreadMore(
      */
     postDecisions?: { post: (ref: string) => void; addPullThenPost: () => void };
     launch?: ThreadMoreLaunch | null;
+    /** On phones these coordinator chat actions move here to keep room for the title and Threads. */
+    chatActions?: {
+      artifacts: { label: string; open: () => void } | null;
+      fold: { allOpen: boolean; toggle: () => void } | null;
+    };
   },
 ) {
   const { thread, phone, pin, priority, markRead, markUnread, archive, snooze, snoozeRequest = 0, requestGuide, addPull, postDecisions, launch } = props;
@@ -622,6 +627,17 @@ export function ThreadMore(
                   </>
                 )}
                 <PaneMenuItems />
+                {props.chatActions?.artifacts && (
+                  <Menu.Item className="ib-pmi" label={props.chatActions.artifacts.label} onClick={props.chatActions.artifacts.open}>
+                    <Icon name="artifacts" size={15} />{props.chatActions.artifacts.label}
+                  </Menu.Item>
+                )}
+                {props.chatActions?.fold && (
+                  <Menu.Item className="ib-pmi" label={props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'} onClick={props.chatActions.fold.toggle}>
+                    <Icon name={props.chatActions.fold.allOpen ? 'fold' : 'unfold'} size={15} />
+                    {props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'}
+                  </Menu.Item>
+                )}
                 {phone && <PaneMenuItem trigger={ref} />}
                 {phone && <QuestionsOnlyMenuItem trigger={ref} />}
                 {lead}

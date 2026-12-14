@@ -15,21 +15,7 @@ import { viewScopeOf, type PullViewScope } from '../pulls/viewScope';
 import { routeIdWithoutLinkTail } from '@plannotator/core';
 
 export interface Route {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'plans' | 'grid';
-  /**
-   * Plans (`#plans`, only while config.json `inboxPlans` is on; approval "inbox-plans"): the plan open (`#plans=pln_…`),
-   * the version read (`&v=3`; absent: the newest), the two versions compared (`&from=3&to=5`), and `#plans&new` for
-   * the get-started screen once there are plans. The file on screen: another of its documents (`&doc=doc_…`) or an
-   * artifact (`&file=<path>`); absent: the plan's main page. The Spaces home's scope: every plan by project
-   * (`#plans&all`), or one of the sidebar's projects (`#plans&project=<id>`, in `project`); absent: the home.
-   */
-  plan?: string | null;
-  planDoc?: string | null;
-  planFile?: string | null;
-  planVersion?: number | null;
-  planDiff?: { from: number; to: number } | null;
-  planNew?: boolean;
-  planAll?: boolean;
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid';
   /** Routines (`#routines`): the one open beside the list (`#routine=sch_…`, `#routine=new` for a new one). */
   scheduled?: string | null;
   /** The open routine's Runs tab (`#routine=sch_…&runs`); absent: its Edit tab. */
@@ -171,10 +157,9 @@ export function readRoute(): Route {
 }
 
 /**
- * The keys whose value is an id the window looks up: an Inbox or plan id, or a pull request's key. `file` is an
- * attachment id in a thread but an artifact's path in a plan (`#plans=…&file=<path>`), so a plan's is left alone.
+ * The keys whose value is an id the window looks up: an Inbox id, or a pull request's key.
  */
-const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'machine', 'initiative', 'board-project', 'board-initiative', 'in', 'plans', 'doc', 'routine', 'stack', 'layer', 'back', 'system', 'local'];
+const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'machine', 'initiative', 'board-project', 'board-initiative', 'in', 'routine', 'stack', 'layer', 'back', 'system', 'local'];
 
 /**
  * The ids with the punctuation a sentence put after the link taken off: `#thread=msg_…).` from a link an older
@@ -182,7 +167,6 @@ const ROUTE_ID_KEYS = ['thread', 'msg', 'file', 'guide', 'card', 'project', 'mac
  */
 function withoutLinkTails(params: URLSearchParams): URLSearchParams {
   for (const key of ROUTE_ID_KEYS) {
-    if (key === 'file' && params.has('plans')) continue;
     const value = params.get(key);
     if (value === null) continue;
     const id = routeIdWithoutLinkTail(value);
@@ -207,7 +191,6 @@ export function routeOf(fullHash: string): Route {
     const scheduled = params.get('routine') || null;
     return { page: 'scheduled', project: null, thread: null, scheduled, ...(scheduled && params.has('runs') ? { routineRuns: true } : {}) };
   }
-  if (params.has('plans')) return plansRouteOf(params);
   if (params.has('prs')) {
     const stack = params.get('stack') || null;
     const layer = stack ? params.get('layer') || null : null;
@@ -276,25 +259,5 @@ export function routeOf(fullHash: string): Route {
     board: thread && params.get('card') ? boardViewOf(params.get('from')) : undefined,
     boardProject: thread && params.get('card') ? params.get('board-project') || null : null,
     boardInitiative: thread && params.get('card') ? boardInitiativeOf(params.get('board-initiative'), null) : null,
-  };
-}
-
-const versionOf = (raw: string | null): number | null => (raw && /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : null);
-
-function plansRouteOf(params: URLSearchParams): Route {
-  const plan = params.get('plans') || null;
-  const from = versionOf(params.get('from'));
-  const to = versionOf(params.get('to'));
-  return {
-    page: 'plans',
-    project: plan ? null : params.get('project') || null,
-    thread: null,
-    plan,
-    planVersion: plan ? versionOf(params.get('v')) : null,
-    planDoc: plan && !params.get('file') ? params.get('doc') || null : null,
-    planFile: plan ? params.get('file') || null : null,
-    planDiff: plan && from !== null && to !== null && from !== to ? { from, to } : null,
-    planNew: !plan && params.has('new'),
-    planAll: !plan && !params.get('project') && params.has('all'),
   };
 }

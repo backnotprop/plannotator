@@ -21,7 +21,6 @@ export function hashOf(route: Route): string {
   else if (route.page === 'drafts') hash = 'drafts';
   else if (route.page === 'grid') hash = 'grid';
   else if (route.page === 'artifacts') hash = route.pinned ? 'artifacts=pinned' : 'artifacts';
-  else if (route.page === 'plans') hash = plansHash(route);
   else if (route.page === 'scheduled') hash = route.scheduled ? `routine=${encodeURIComponent(route.scheduled)}${route.routineRuns ? '&runs' : ''}` : 'routines';
   else if (route.page === 'board')
     hash =
@@ -128,12 +127,4 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
   }
   // Its own hashchange: a Back still on its way does not land in it (history.ts settleLanding).
   whileWritingRoute(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
-}
-
-function plansHash(route: Route): string {
-  if (!route.plan) return route.planNew ? 'plans&new' : route.project ? `plans&project=${encodeURIComponent(route.project)}` : route.planAll ? 'plans&all' : 'plans';
-  const base = `plans=${encodeURIComponent(route.plan)}${route.planFile ? `&file=${encodeURIComponent(route.planFile)}` : route.planDoc ? `&doc=${encodeURIComponent(route.planDoc)}` : ''}`;
-  if (route.planFile) return base;
-  if (route.planDiff) return `${base}&from=${route.planDiff.from}&to=${route.planDiff.to}`;
-  return route.planVersion ? `${base}&v=${route.planVersion}` : base;
 }
