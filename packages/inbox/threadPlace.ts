@@ -174,8 +174,9 @@ export const PLACE_HOLD_MS = 1200;
  * press anywhere in `inputRoot`, the thread's whole pane: its foot and header
  * act on the thread too, and any scroll that leaves the view somewhere the hold
  * did not put it: PageDown with focus on the page, an overlay scrollbar
- * dragged) or the app (a search result landing, a jump to a card, `n`, an
- * arrival followed; those also stop it before they scroll). Returns a
+ * dragged; but not the browser's own clamp, the view moved up to the new end
+ * of content that got shorter) or the app (a search result landing, a jump to
+ * a card, `n`, an arrival followed; those also stop it before they scroll). Returns a
  * function that stops it. `onPlaced` hears each time it puts the place back.
  */
 export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () => void, holdMs = PLACE_HOLD_MS, inputRoot: HTMLElement = body): () => void {
