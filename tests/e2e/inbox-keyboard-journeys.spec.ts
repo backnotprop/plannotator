@@ -600,11 +600,10 @@ test('S3: interrupted, a half-written reply survives everything', async () => {
   await press('Escape');
   await at('map closed', { focus: pane(), address: addr(checkout, { view: 'side' }), view: 'side' });
 
-  // Show keys on buttons off, then Single-key shortcuts off, in Settings; Escape comes back each time.
+  // Show keys on buttons is off by default; Single-key shortcuts off in Settings; Escape comes back each time.
   await press('g', 's');
   await at('G S', { focus: settingsHeading(), address: /^#settings/, view: 'settings' });
   await tabTo(page.locator('[data-settings-key-hints]'));
-  await press('Space');
   await expect(page.locator('[data-settings-key-hints]')).toHaveAttribute('aria-checked', 'false');
   await tabTo(page.locator('[data-settings-single-keys]'), { back: true });
   await press('Space');

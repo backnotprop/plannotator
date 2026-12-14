@@ -338,7 +338,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 800, height: 900 
       await openThread(t.release);
       await expect(button()).toBeVisible();
       await expect(button()).toHaveAttribute('aria-keyshortcuts', 'Q');
-      await expect(button().locator('kbd[data-shortcut-hint="inbox-thread.openItems"]')).toHaveAttribute('data-keycap', 'Q');
+      // Show keys on buttons is off by default: no keycap, and Q still opens the list.
+      await expect(button().locator('kbd[data-shortcut-hint]')).toHaveCount(0);
       await press('q');
       await expect(popup()).toBeVisible();
       await expect(button()).toHaveAttribute('aria-expanded', 'true');
