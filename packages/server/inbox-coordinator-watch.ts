@@ -780,7 +780,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
       if (newest && newest.id !== message.id) return null;
       const at = now();
-      return coordinatorRecap({ states: deps.threads(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c, at), reminders: c.reminders?.length ?? 0 });
+      return coordinatorRecap({ states: deps.threads(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0 });
     },
     wait(coordinatorId, filter, timeoutMs, signal) {
       return new Promise((resolve) => {

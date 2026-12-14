@@ -33,8 +33,6 @@ import { coordinatorToldStarted } from "@plannotator/shared/inbox/coordinator-wa
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 
 export const INBOX_COORDINATORS_FILE = "coordinators.json";
-/** The window of the day's cap on starts (inbox-coordinator-run.ts `COORDINATOR_RUN_LIMITS.day_ms`). */
-const STARTS_DAY_MS = 24 * 60 * 60_000;
 
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
@@ -338,14 +336,10 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   const heldEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null =>
     c.managed.filter((m) => m.thread_id === threadId && !m.released_at).at(-1) ?? null;
 
-  /**
-   * At most COORDINATOR_CAPS.released entries it let go of (released or done), the oldest let go first; a start of the
-   * last day stays.
-   */
-  const pruneReleased = (c: InboxCoordinator, now: number) => {
-    const counted = (m: InboxCoordinatorThread) => m.how !== "adopted" && now - Date.parse(m.added_at) < STARTS_DAY_MS;
+  /** At most COORDINATOR_CAPS.released entries it let go of (released or done), the oldest let go first. */
+  const pruneReleased = (c: InboxCoordinator) => {
     const goneAt = (m: InboxCoordinatorThread) => Date.parse(m.released_at ?? m.done_at ?? "") || 0;
-    const released = c.managed.filter((m) => !isLiveEntry(m) && !counted(m));
+    const released = c.managed.filter((m) => !isLiveEntry(m));
     const over = released.length - COORDINATOR_CAPS.released;
     if (over <= 0) return;
     const drop = new Set(released.sort((a, b) => goneAt(a) - goneAt(b)).slice(0, over));
@@ -357,7 +351,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     const entry = coordinator?.managed.find((m) => m.thread_id === threadId && isLiveEntry(m));
     if (!coordinator || !entry) return null;
     entry[field] = now.toISOString();
-    pruneReleased(coordinator, now.getTime());
+    pruneReleased(coordinator);
     save();
     return { ...entry };
   };
@@ -384,7 +378,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (there) return { ...there };
       const entry: InboxCoordinatorThread = { thread_id: input.thread_id, how: input.how, from_message_id: input.from_message_id, added_at: now.toISOString() };
       coordinator.managed.push(entry);
-      pruneReleased(coordinator, now.getTime());
+      pruneReleased(coordinator);
       save();
       return { ...entry };
     },

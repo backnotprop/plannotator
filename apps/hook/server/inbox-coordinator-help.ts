@@ -79,7 +79,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
 
 When you pass on what the person wants, quote their words. Do not approve, merge or release anything for them unless they asked for exactly that in your chat.
 
-Limits: 30 starts and sends a day, 20 reminders. There is no limit on open threads. A refusal says when it will work.
+Limits: 20 reminders. There is no limit on threads. A refusal says when it will work.
 
 **Keep what the person sees true**
 

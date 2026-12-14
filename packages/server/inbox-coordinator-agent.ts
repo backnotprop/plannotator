@@ -92,7 +92,6 @@ const STATUS: Record<string, number> = {
   flags_full: 409,
   coordinator_ended: 409,
   rate_limited: 429,
-  starts_today_full: 429,
   folder_untrusted: 409,
   project_not_found: 404,
   ghost_thread: 409,
