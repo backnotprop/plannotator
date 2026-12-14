@@ -744,6 +744,11 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
       terminal = Bun.spawn(["/bin/sh", "-c", `sleep 900 | ${run}`], { cwd: w.project, env: { ...env, TERM: "xterm-256color" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       const text = () => (existsSync(screen) ? readFileSync(screen, "utf8").replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-Za-z]|[\x00-\x08\x0b-\x1f]/g, "") : "");
       await waitFor("OpenCode's screen on the session", () => text().includes("409"), 60_000);
+      // The Terminal says it is there: its file names a pid whose command line is OpenCode's screen on this server.
+      const watcher = readdirSync(path.dirname(record.watchFile)).find((name) => name.startsWith(`${path.basename(record.watchFile)}.watch.${made.session}.`) && !name.endsWith(".tmp"));
+      expect(watcher).toBeDefined();
+      const ps = Bun.spawnSync(["/bin/ps", "-o", "command=", "-p", watcher!.split(".").at(-1)!], { env: { PATH: "/usr/bin:/bin" } }).stdout.toString();
+      expect(ps).toMatch(new RegExp(`--server ${record.url.replaceAll(".", "\\.")}(\\s|$)`));
 
       // The person answers in the Inbox: it reaches the session, and the Terminal shows it.
       await personSends(w, sent.message_id, "Retry with the same key.");

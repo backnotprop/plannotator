@@ -492,6 +492,27 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     await until("stopped once both Terminals closed", () => !fake.alive(pid));
   }, 30_000);
 
+  test("Stop right after Open in Terminal, before the Terminal's shell started: the server waits for it", async () => {
+    const { host, folder, fake, home } = bareHost("opencode2", { idleMs: 300 });
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    const launch = { id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord;
+    const made = await host.start(launch, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const pid = fake.starts()[0]!.pid;
+    const command = host.terminal({ ...launch, session_ref: made.session } as unknown as InboxLaunchRecord);
+    await host.stop(made.session);
+    // Terminal and the login shell take a while.
+    await Bun.sleep(1_000);
+    expect(fake.alive(pid)).toBe(true);
+    const terminal = Bun.spawn(["/bin/sh", "-c", command], { env: { PATH: `${fake.bin}:/usr/bin:/bin`, HOME: home }, stdout: "ignore", stderr: "ignore" });
+    cleanup.push(() => void (fake.alive(terminal.pid) && process.kill(terminal.pid, "SIGKILL"))); // inbox-guard: own child (the fake opencode2's screen)
+    await until("the Terminal on the server", () => fake.calls().some((c) => c.event === "cli" && c.argv.includes("--server") && (c as { password?: string }).password));
+    await Bun.sleep(900);
+    expect(fake.alive(pid)).toBe(true);
+    terminal.kill("SIGTERM");
+    await until("stopped once it closed", () => !fake.alive(pid));
+  }, 30_000);
+
   test("a watcher file whose pid another program now has does not keep the idle server", async () => {
     const { host, folder, fake, home } = bareHost("opencode2", { idleMs: 300 });
     cachedPlugin(home, "0.30.0", true, "1794443408253", true);

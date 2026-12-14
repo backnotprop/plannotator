@@ -113,6 +113,8 @@ export const openCodeSecretFile = (watchFile: string) => `${watchFile}.env`;
 export const openCodeWatcherPrefix = (watchFile: string, session: string) => `${watchFile}.watch.${session}`;
 /** How long a watcher file still being written counts as a Terminal. */
 const WATCHER_WRITE_MS = 5_000;
+/** How long a watch command just handed out counts as a Terminal while it opens (Terminal starting, the login shell's rc files). */
+const WATCHER_OPENING_MS = 15_000;
 
 export function openCodeHandoffCommand(bin: string, folder: string, session: string, pid: number, dataDir: string | null = null): string {
   return `/bin/sh -c ${shellQuote(`cd ${shellQuote(folder)} || exit 1; while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done; ${openCodeTerminalRun(bin, session, dataDir)}`)}`;
@@ -774,14 +776,21 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     try {
       const env: LaunchEnv = { PATH: "/usr/bin:/bin" };
       const command = Bun.spawnSync(["/bin/ps", "-o", "command=", "-p", String(pid)], { env, stdout: "pipe", stderr: "ignore", windowsHide: true }).stdout.toString();
-      return command.includes("--server") && command.includes(server.url);
+      return new RegExp(`--server '?${server.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'?(\\s|$)`).test(command);
     } catch {
-      return false;
+      // No ps here: alive is all that can be known.
+      return true;
     }
   };
   /** How many Terminals watch a session on `server` now; the file of one that closed is removed. */
+  // Watch commands handed out whose Terminal has not said it is there yet; one is used up by each Terminal that does.
+  const opening = new Map<OpenCodeServer, number[]>();
+  const seen = new Map<OpenCodeServer, Set<string>>();
   const watchersOf = (server: OpenCodeServer): number => {
     const prefix = `${basename(server.watchFile!)}.watch.`;
+    const known = seen.get(server) ?? new Set<string>();
+    seen.set(server, known);
+    const soon = (opening.get(server) ?? []).filter((until) => until > Date.now());
     let live = 0;
     try {
       for (const name of readdirSync(listDir)) {
@@ -796,12 +805,17 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
           else rmSync(file, { force: true });
           continue;
         }
+        if (!known.has(name)) {
+          known.add(name);
+          soon.shift();
+        }
         const pid = Number(/\.(\d+)$/.exec(name)?.[1]);
         if (!server.exited && pid > 0 && watchesServer(pid, server)) live++;
         else rmSync(file, { force: true });
       }
     } catch {}
-    return live;
+    opening.set(server, soon);
+    return server.exited ? 0 : live + soon.length;
   };
   const idleTimers = new Map<OpenCodeServer, ReturnType<typeof setTimeout>>();
   const retireIfIdle = (server: OpenCodeServer) => {
@@ -876,6 +890,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   };
   const watchCommand = (s: OpenCodeServer) => {
     const server = s.shared!;
+    opening.set(server, [...(opening.get(server) ?? []), Date.now() + WATCHER_OPENING_MS]);
     return openCodeWatchCommand(binName, s.folder, s.session!, server.url, openCodeSecretFile(server.watchFile!), openCodeWatcherPrefix(server.watchFile!, s.session!));
   };
   const makeCurrent = (server: OpenCodeServer) => {
