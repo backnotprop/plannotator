@@ -124,6 +124,28 @@ describe('a slash command sent from the Inbox', () => {
     expect(session.host.toasts).toEqual([])
   }, 40_000)
 
+  // Catches: a slash command folded into one turn with plain messages waiting next to it, where it is only words and never runs.
+  test('waiting with plain messages in its thread, it goes in a turn of its own and runs; the plain ones are not swallowed', async () => {
+    const { session, reply, delivery } = await world()
+    await session.startTurn('a long tool call')
+    const before = await reply('k1', 'Use Parquet.')
+    const slash = await reply('k2', '/grill-me the plan')
+    const after = await reply('k3', 'Keep a CSV too.')
+    await Bun.sleep(1_000)
+    expect(session.host.submits).toEqual([])
+    session.endTurn()
+    await until('the run', () => session.host.ran.length > 0)
+    expect(session.host.ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the plan' }])
+    await until('all three delivered', async () => (await Promise.all([before, slash, after].map(delivery))).every(Boolean))
+    const turnOf = (id: string) => session.host.submits.filter((text) => text.includes(`(${id})`))
+    expect(turnOf(before)).toHaveLength(1)
+    expect(turnOf(slash)).toHaveLength(1)
+    expect(turnOf(after)).toHaveLength(1)
+    expect(turnOf(before)[0]).not.toContain(`(${slash})`)
+    expect(turnOf(slash)[0]).not.toContain(`(${after})`)
+    expect(turnOf(after)[0]).toContain('Keep a CSV too.')
+  }, 40_000)
+
   // Catches: a short name making the person type the plugin prefix.
   test('a short name runs the one command it ends', async () => {
     const { session, reply } = await world()
