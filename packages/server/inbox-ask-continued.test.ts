@@ -66,7 +66,7 @@ function world(host = "claude-code", times: InboxAskTimes = { connectWaitMs: 2_0
   const window = (path: string, body?: Record<string, unknown>) =>
     new Request(`${BASE}${path}`, { method: body ? "POST" : "GET", headers: { "sec-fetch-site": "same-origin", "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const route = (req: Request) => ask.route(req, new URL(req.url), "local");
-  const read = async () => (await (await route(window(`/api/inbox/threads/${thread.thread_id}/ask`)))!.json()) as { can_ask: boolean; ask_reason?: string };
+  const read = async () => (await (await route(window(`/api/inbox/threads/${thread.thread_id}/ask`)))!.json()) as { can_ask: boolean; ask_reason?: string; ask_possible?: boolean };
   const canAsk = async () => (await read()).can_ask;
   const turns = async () => ((await (await route(window(`/api/inbox/threads/${thread.thread_id}/ask`)))!.json()) as { running: string | null; conversation: { turns: InboxAskTurn[] } });
   /**
@@ -185,11 +185,12 @@ test("no continuing session, one that did not say it can answer, or one of anoth
 
   const olderMod = world();
   await olderMod.poll("ses-old", "claude-code", {});
-  expect(await olderMod.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer" });
+  // Its kind can answer (`ask_possible`): Side's Debug can find out why this one doesn't.
+  expect(await olderMod.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer", ask_possible: true });
 
   const linked = world("claude-code", undefined, ["ses-old"]);
   linked.pass(60 * 60_000);
-  expect(await linked.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer" });
+  expect(await linked.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer", ask_possible: true });
 
   const other = world();
   await other.poll("ses-new", "opencode", { ...CONTINUES, [INBOX_ASK_POLL_FIELD]: true });
@@ -198,7 +199,10 @@ test("no continuing session, one that did not say it can answer, or one of anoth
   // An agent that never answers live: whatever its connection says.
   const codex = world("codex");
   await codex.poll("ses-old", "codex", { [INBOX_ASK_POLL_FIELD]: true });
-  expect(await codex.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer" });
+  expect(await codex.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer", ask_possible: false });
+  // Pi has a review bridge but its Inbox connection never says `ask`: not connected, and no kind of answer to find.
+  const pi = world("pi");
+  expect(await pi.read()).toMatchObject({ can_ask: false, ask_reason: "not_connected", ask_possible: false });
 
   const asks = world();
   await asks.poll("ses-new", "claude-code", { ...CONTINUES, [INBOX_ASK_POLL_FIELD]: true });

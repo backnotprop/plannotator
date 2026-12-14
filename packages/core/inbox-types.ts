@@ -610,6 +610,8 @@ export const INBOX_MCP_WAKE_MIN_VERSIONS: Readonly<Record<string, string>> = { c
 export type InboxAskReason = "not_connected" | "session_ended" | "agent_cannot_answer";
 export interface InboxAskReasonField {
   ask_reason?: InboxAskReason;
+  /** Whether the owner's kind of agent can answer Ask at all (the server's `hostAnswers`); absent from an older Inbox. */
+  ask_possible?: boolean;
 }
 
 /** How the person sees an agent: the name it gave, else its host's name, else "An agent". */
@@ -1820,6 +1822,12 @@ export interface InboxRun {
   trust?: { warning: string | null };
   /** `claude attach <ref>` from the folder, for Copy; null before the session exists. */
   attach_command: string | null;
+  /** `working`: when the agent last wrote anything (null: nothing since its process started). Absent: its host can't tell. Additive. */
+  last_output_at?: string | null;
+  /** `working`: known silent: the host tells its output, no call is open, and nothing came for `INBOX_RUN_SILENT_AFTER_MS` or more. Additive. */
+  silent?: true;
+  /** With `silent`: the moment the quiet began (the later of `last_output_at` and the turn's start), which the line counts N from. Additive. */
+  silent_since?: string;
   /** `failed`, in a folder the Send made (Create a folder): that folder as the person knows it (`~/…`); the line says it was made and stays (E8). */
   made_folder?: string;
   /** A launch that clones first (E1-E11): the repo, the percent once git says one (after a few seconds), why it failed, and what it brings. */
