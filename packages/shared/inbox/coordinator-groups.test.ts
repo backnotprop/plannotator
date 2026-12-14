@@ -93,6 +93,12 @@ describe("one group per thread", () => {
     expect(place({ pulls: [pull({ checks: "passing" })] }, { stopped: true }).group).toBe("in_review");
   });
 
+  test("a failed agent is stuck, never working, however recently it moved", () => {
+    expect(place(quietFor(GRID_MIN), { failed: true })).toMatchObject({ group: "stuck", mark: "stuck", why: "Failed" });
+    expect(place({ open: 1, prompt: "Half up or half even?", waiting_since: iso(GRID_MIN) }, { failed: true }).group).toBe("needs_you");
+    expect(place(quietFor(GRID_MIN), { failed: true, done: true }).group).toBe("done");
+  });
+
   test("working: working now draws the live ring; open and quiet under three hours draws idle", () => {
     expect(place({ running: true })).toMatchObject({ group: "working", mark: "working" });
     expect(place({ agentState: "working", agentHere: true }).mark).toBe("working");

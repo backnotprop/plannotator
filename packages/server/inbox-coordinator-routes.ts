@@ -10,7 +10,7 @@
  *   Once made, `onMade` tells the chat's agent (inbox-coordinator-made.ts).
  * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; the threads it held are let go.
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
- * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, max_open?, looks_after? } }`.
+ * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, looks_after? } }`.
  * - `POST /api/inbox/coordinators/:id/flags` `{ thread_id, question_id, decision: "dismissed" | "kept" }`.
  * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
  *   sends every line it shows). Kept, so the same words written again stay cleared (coordinator-cleared.ts).
@@ -51,6 +51,8 @@ export interface InboxCoordinatorRoutesOptions {
   projectExists: (id: string) => boolean;
   /** Whether a thread's agent is stopped now (the launch engine's run line). Absent: none read as stopped. */
   stopped?: (threadId: string) => boolean;
+  /** Whether a thread's agent failed now (the same run line). Absent: none read as failed. */
+  failed?: (threadId: string) => boolean;
   /** The watch's word that a coordinator's own session is not running while urgent news waits (coordinator-wake.ts). Absent: never. */
   notRunning?: (id: string) => CoordinatorNotRunning | null;
   /** The person's Restart of a coordinator's own session; throws an `InboxError` when it could not. Absent: refused. */
@@ -121,14 +123,16 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
   const notFound = () => json({ error: "Not found", code: "not_found" }, 404);
   const windowOnly = () => json({ error: "This is the Inbox window's.", code: "window_only" }, 403);
   const view = (c: InboxCoordinator): InboxCoordinator => ({ ...c, name: c.name ?? options.root(c.thread_id)?.thread_name ?? null });
-  /** The list's answer: a live coordinator's held threads whose agent is stopped now, too. */
+  /** The list's answer: a live coordinator's held threads whose agent is stopped, or failed, now, too. */
   const listed = (c: InboxCoordinator): InboxCoordinator => {
-    const stopped = c.ended_at || !options.stopped ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id).filter((id) => options.stopped!(id));
+    const held = c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id);
+    const stopped = held.filter((id) => options.stopped?.(id) === true);
+    const failed = held.filter((id) => options.failed?.(id) === true);
     const notRunning = c.ended_at ? null : (options.notRunning?.(c.id) ?? null);
     // Its chat's agent now (the thread's owner), so the window draws its face whether the Inbox launched it or not.
     const agent = c.ended_at ? null : (options.owner?.(c.thread_id) ?? null);
     const switching = c.ended_at ? null : (options.switching?.of(c) ?? null);
-    return { ...view(c), ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(switching ? { switching } : {}) };
+    return { ...view(c), ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(switching ? { switching } : {}) };
   };
 
   const answer = async (req: Request, path: string): Promise<Response | null> => {

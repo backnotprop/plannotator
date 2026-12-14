@@ -81,6 +81,7 @@ export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFro
       done: !!entry.done_at,
       current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
       stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,
+      failed: coordinator.failed_threads?.includes(entry.thread_id) === true,
     });
     lines.push({ id: entry.thread_id, entry, row, thread, place, machine: machine ? (from.machines.names.get(machine) ?? null) : null });
   }
