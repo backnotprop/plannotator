@@ -9,6 +9,7 @@ import { INBOX_SERVICE_WORKER, inboxServiceWorkerResponse } from "./inbox-servic
 const ORIGIN = "https://inbox.example";
 
 interface FakeWindow {
+  frameType: "top-level" | "nested" | "auxiliary" | "none";
   focus: () => Promise<FakeWindow | null>;
   postMessage: (message: unknown) => void;
 }
@@ -46,9 +47,10 @@ function worker(windows: FakeWindow[] = []) {
 }
 
 /** A running Inbox window: what it was told, in order. */
-function runningWindow(focusReturns: "self" | "null" = "self") {
+function runningWindow(focusReturns: "self" | "null" = "self", frameType: FakeWindow["frameType"] = "top-level") {
   const log: unknown[] = [];
   const win: FakeWindow = {
+    frameType,
     focus: async () => {
       log.push("focus");
       return focusReturns === "self" ? win : null;
@@ -86,6 +88,22 @@ describe("the Inbox service worker", () => {
   test("a tapped notice with no window open opens the app at the thread", async () => {
     const w = worker();
     await w.tap({ thread: "msg_abc123" });
+    expect(w.clientCalls.at(-1)).toEqual({ openWindow: "https://inbox.example/#thread=msg_abc123" });
+  });
+
+  test("a same-origin iframe listed first is passed over: the top-level window comes forward", async () => {
+    const frame = runningWindow("self", "nested");
+    const top = runningWindow();
+    await worker([frame.win, top.win]).tap({ thread: "msg_abc123" });
+    expect(frame.log).toEqual([]);
+    expect(top.log).toEqual(["focus", { type: "open-thread", thread: "msg_abc123" }]);
+  });
+
+  test("only iframes open: the app opens in a new window at the thread", async () => {
+    const frame = runningWindow("self", "nested");
+    const w = worker([frame.win]);
+    await w.tap({ thread: "msg_abc123" });
+    expect(frame.log).toEqual([]);
     expect(w.clientCalls.at(-1)).toEqual({ openWindow: "https://inbox.example/#thread=msg_abc123" });
   });
 

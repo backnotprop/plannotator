@@ -23,7 +23,9 @@ self.addEventListener("notificationclick", function (event) {
   var names = !!data && typeof data === "object" && "thread" in data;
   var thread = names && typeof data.thread === "string" && data.thread ? data.thread : null;
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (windows) {
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (all) {
+      // A same-origin iframe is a window client too: only a top-level window can be brought forward.
+      var windows = all.filter(function (client) { return client.frameType === "top-level"; });
       if (windows.length === 0) {
         var path = thread ? "/#thread=" + encodeURIComponent(thread) : "/";
         return self.clients.openWindow(new URL(path, self.location.origin).href);

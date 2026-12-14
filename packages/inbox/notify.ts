@@ -278,6 +278,19 @@ function supported(): boolean {
 }
 
 /**
+ * The page's service worker container, or undefined without one. Reading `navigator.serviceWorker` throws where storage
+ * is blocked (Firefox), so every read goes through here.
+ */
+function serviceWorkerContainer(): ServiceWorkerContainer | undefined {
+  if (typeof navigator === 'undefined') return undefined;
+  try {
+    return navigator.serviceWorker ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * This page runs as an installed app (an iPhone home-screen app, Chrome's installed app on Android or the desktop)
  * under the Inbox's service worker: its notices go through the worker (packages/server/inbox-service-worker.ts),
  * whose tap opens their thread. An iPhone has suspended the page by the time the person taps, so a page notice's
@@ -285,7 +298,7 @@ function supported(): boolean {
  */
 function installedUnderWorker(): boolean {
   if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
-  if (!navigator.serviceWorker?.controller) return false;
+  if (!serviceWorkerContainer()?.controller) return false;
   return (
     (navigator as Navigator & { standalone?: boolean }).standalone === true ||
     (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
@@ -297,7 +310,7 @@ function installedUnderWorker(): boolean {
  * no active worker or the worker refused.
  */
 async function showThroughWorker(title: string, options: InboxNotificationOptions): Promise<boolean> {
-  const container = typeof navigator === 'undefined' ? undefined : navigator.serviceWorker;
+  const container = serviceWorkerContainer();
   if (!container) return false;
   try {
     const registration = await container.getRegistration();
@@ -696,7 +709,7 @@ export function useInboxNotifications(options: {
   // A notice shown through the worker was tapped (inbox-service-worker.ts): the worker brought this window forward and
   // names the thread (null: a burst's, the list). As a click on a page notice.
   useEffect(() => {
-    const container = typeof navigator === 'undefined' ? undefined : navigator.serviceWorker;
+    const container = serviceWorkerContainer();
     if (!container) return;
     const tapped = (event: MessageEvent) => {
       const notice = tappedNotice(event.data);

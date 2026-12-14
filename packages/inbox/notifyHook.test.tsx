@@ -764,6 +764,26 @@ describe.if(hasDom)('useInboxNotifications', () => {
       });
       expect(opened).toEqual(['t1', '(list)']);
     });
+
+    test('a browser whose navigator.serviceWorker throws (Firefox, storage blocked) mounts and notifies through the page', async () => {
+      act(() => root?.unmount());
+      host?.remove();
+      tabs.length = 0;
+      for (const name of ['serviceWorker', 'standalone']) savedNav[name] = Object.getOwnPropertyDescriptor(navigator, name);
+      Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        get: () => {
+          throw new DOMException('The operation is insecure.', 'SecurityError');
+        },
+      });
+      Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+      mountTabs(1);
+      await batch([], list([{ id: 'old', section: 'waiting' }]));
+      await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+      await settle();
+      expect(raised).toHaveLength(1);
+      expect(raised[0]!.title.startsWith('billing-svc: Claude Code')).toBe(true);
+    });
   });
 
   test('the window report carries this tab: one id per page, its permission and origin', () => {

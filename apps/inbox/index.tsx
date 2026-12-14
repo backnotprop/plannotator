@@ -8,8 +8,13 @@ readSettingsAtLoad();
 
 // The service worker that shows notices on a phone and opens a tapped notice's thread (packages/server/inbox-service-worker.ts).
 // The browser allows one only over HTTPS or on this computer.
-if (window.isSecureContext && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});
+// Reading `navigator.serviceWorker` throws where storage is blocked (Firefox): the Inbox runs without the worker there.
+try {
+  if (window.isSecureContext && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {});
+  }
+} catch {
+  // No worker: notices are the page's own.
 }
 
 const rootElement = document.getElementById('root');
