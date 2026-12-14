@@ -31,7 +31,8 @@ function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now:
 }
 
 function AccountRow({ row, group, now }: { row: OverviewRow; group: OverviewGroup; now: Date }) {
-  const sub = [row.note, row.extra, row.stale && row.readAt !== null ? `read ${ageText(row.readAt, now.getTime())}` : null].filter(Boolean).join(' · ');
+  const agents = row.agents > 0 ? `${row.agents} ${row.agents === 1 ? 'agent' : 'agents'}` : null;
+  const sub = [row.note, agents, row.extra, row.stale && row.readAt !== null ? `read ${ageText(row.readAt, now.getTime())}` : null].filter(Boolean).join(' · ');
   return (
     <div className="ib-ov-row" role="listitem" data-ov-row={row.key} data-stale={row.stale ? '' : undefined}>
       <div className="ib-ov-who">

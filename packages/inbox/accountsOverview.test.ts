@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { InboxAccount } from '@plannotator/core/inbox-types';
-import { overviewGroups, overviewNearLimit, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
+import type { InboxAccount, InboxAgent } from '@plannotator/core/inbox-types';
+import { overviewGroups, overviewNearLimit, runningAgents, STALE_AFTER_MS, type OverviewInput, type OverviewMeter } from './accountsOverview';
 
 const NOW = Date.parse('2026-12-14T17:00:00Z');
 const inHours = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -62,6 +62,24 @@ describe('the Accounts overview', () => {
     // Refused now: amber, whatever its figure.
     expect(meterOf(oc.cells[2]).high).toBe(true);
     expect(overviewNearLimit(groups)).toEqual({ tool: 'claude-code', pct: 91 });
+  });
+
+  test('running agents count on the account in use on their own machine, and an ended one never counts', () => {
+    const agent = (host: string, state: InboxAgent['state'] = 'working') => ({ host, state }) as InboxAgent;
+    const running = runningAgents([
+      { agents: [agent('claude-code'), agent('claude-code', 'idle'), agent('claude-code', 'ended'), agent('codex'), agent('pi')], total: 5, ended_today: 1 },
+      { machine: 'm1', agents: [agent('claude-code')], total: 1, ended_today: 0 },
+    ]);
+    const groups = overviewGroups(
+      input({
+        claude: { read: { state: 'accounts', accounts: [claude(), claude({ number: 2, alias: 'side', active: false })] }, at: NOW },
+        machines: [{ id: 'm1', name: 'Mac mini', read: { state: 'accounts', accounts: [claude({ alias: 'studio' })] } }],
+        codex: { read: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Plus', limits: [] }, at: NOW },
+        running,
+      }),
+    );
+    expect(groups[0]!.rows.map((r) => [r.name, r.agents])).toEqual([['work', 2], ['side', 0], ['studio', 1]]);
+    expect(groups[1]!.rows[0]!.agents).toBe(1);
   });
 
   test('signed out or unreadable rows say what is wrong; a missing tool shows no group', () => {

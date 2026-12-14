@@ -4,7 +4,8 @@ import type { InboxCodexAccount, InboxOpenCodeUsage } from '@plannotator/core/in
 import { inboxApi } from './api';
 import { readOpenCodeUsage } from './codexAccount';
 import { useAccounts, type AccountsView } from './useAccounts';
-import { overviewGroups, type OverviewGroup, type Timed } from './accountsOverview';
+import { overviewGroups, runningAgents, type OverviewGroup, type Timed } from './accountsOverview';
+import { useInboxAgents } from './agentsList';
 
 export const EVERY_MS = 15 * 60_000;
 export const BACK_AFTER_MS = 5 * 60_000;
@@ -24,6 +25,7 @@ const inFront = () => document.visibilityState === 'visible' && document.hasFocu
 
 export function OverviewProvider({ children }: { children: ReactNode }) {
   const { view, machines, read, reading } = useAccounts();
+  const agents = useInboxAgents();
   const [claude, setClaude] = useState<Timed<AccountsView> | null>(null);
   const [machinesAt, setMachinesAt] = useState(() => Date.now());
   const [codex, setCodex] = useState<Timed<InboxCodexAccount> | null>(null);
@@ -73,10 +75,10 @@ export function OverviewProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   const value = useMemo<Overview>(() => {
-    const groups = overviewGroups({ claude, machines, machinesAt, codex, opencode, now });
+    const groups = overviewGroups({ claude, machines, machinesAt, codex, opencode, running: runningAgents(agents), now });
     const readAts = groups.flatMap((group) => group.rows.map((row) => row.readAt)).filter((at): at is number => at !== null);
     return { groups, busy: reading || others > 0, newest: readAts.length > 0 ? Math.max(...readAts) : null, now, refresh };
-  }, [claude, machines, machinesAt, codex, opencode, now, reading, others, refresh]);
+  }, [claude, machines, machinesAt, codex, opencode, agents, now, reading, others, refresh]);
 
   return <OverviewContext.Provider value={value}>{children}</OverviewContext.Provider>;
 }
