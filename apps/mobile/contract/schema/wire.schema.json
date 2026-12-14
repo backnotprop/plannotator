@@ -3024,6 +3024,9 @@
         },
         "into_turn": {
           "type": "boolean"
+        },
+        "together": {
+          "type": "number"
         }
       },
       "required": [
@@ -3800,6 +3803,29 @@
               "type": "null"
             }
           ]
+        },
+        "as": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "session"
+          ],
+          "additionalProperties": true
         },
         "label": {
           "anyOf": [
@@ -5236,6 +5262,7 @@
                 "assistant",
                 "send",
                 "start",
+                "switch",
                 "tell",
                 "watch"
               ],
@@ -5249,6 +5276,10 @@
             "kind"
           ],
           "additionalProperties": true
+        },
+        "coordinator_guest": {
+          "type": "boolean",
+          "const": true
         },
         "routed_by": {
           "type": "object",

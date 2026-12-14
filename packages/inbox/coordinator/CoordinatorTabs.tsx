@@ -21,6 +21,7 @@ export interface TabsProps {
   obscured?: boolean;
   onCompact: (compact: boolean) => void;
   onBack: () => void;
+  onJumpToAsk?: (messageId: string) => void;
   workerFocus: boolean;
   onWorkerFocus: (active: boolean) => void;
   openOutside: (id: string) => void;
@@ -36,7 +37,7 @@ interface DockProps extends TabsProps {
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
 export function CoordinatorTabs({ coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
-  onCompact, onBack, workerFocus, onWorkerFocus, openOutside }: DockProps) {
+  onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
   const [tabs, setTabs] = useState<string[]>([]);
   const id = target?.id;
@@ -99,7 +100,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
         </div>
       </nav>
       <div className="ib-co-panel" hidden={!!id}>
-        <CoordinatorList coordinator={coordinator} lines={lines} face={coordinatorFaceOf(thread)} onOpen={(key) => show({ id: key })}
+        <CoordinatorList coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk} face={coordinatorFaceOf(thread)} onOpen={(key) => show({ id: key })}
           history={(line) => <WorkerHistory line={line} open={show} visible={viewing && !id} />} />
       </div>
       {tabs.map((key) => {

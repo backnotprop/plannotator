@@ -20,8 +20,10 @@
  * (inbox-coordinator-run.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
  */
-import { isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import { isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
+import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
@@ -33,7 +35,7 @@ import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemi
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "status", "summary", "flag", "unflag", "point", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /**
@@ -41,7 +43,7 @@ export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
  * coordinator; starts (with sends), adopts, releases, dones, stops and restarts per coordinator (a tell has its own one per thread a
  * minute).
  */
-export const COORDINATOR_AGENT_RATES = { read: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
+export const COORDINATOR_AGENT_RATES = { read: 60, ask: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
 const WINDOW_MS = 60_000;
 
 export interface CoordinatorAgentDeps {
@@ -120,13 +122,15 @@ const STATUS: Record<string, number> = {
   wait_interrupted: 503,
 };
 
-const FIELDS = ["verb", "thread", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout"];
+const FIELDS = ["verb", "thread", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "project", "folder", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 
 interface Ask {
   verb: CoordinatorVerb;
   thread?: string;
+  key?: string;
+  from?: string;
   line?: string;
   text?: string;
   clear?: boolean;
@@ -167,7 +171,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["thread", "line", "text", "question", "why", "state", "agent", "project", "folder", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout"] as const) {
+  for (const field of ["thread", "key", "from", "line", "text", "question", "why", "state", "agent", "project", "folder", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -182,7 +186,10 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   // `send`: a session's shape (a T3 Code thread's included, at most its 4096 characters), never echoed back when it is not.
   if (ask.to !== undefined) ask.to = ask.to.trim();
   if (ask.to !== undefined && !isInboxSessionId(ask.to) && !isT3ThreadId(ask.to)) throw bad("to", "a running agent's session (plannotator inbox coordinator agents).");
-  if (ask.state !== undefined && !(COORDINATOR_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_STATES.join(", ")}.`);
+  if (ask.verb === "ask") {
+    if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
+    if (!isAskState(ask.state)) throw bad("state", ASK_USAGE);
+  } else if (ask.state !== undefined && !(COORDINATOR_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_STATES.join(", ")}.`);
   const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], flag: ["question", "why"], unflag: ["question"], point: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], restart: ["thread"] };
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
   if (ask.verb === "summary" && (ask.text === undefined) === !ask.clear) throw bad("text", "the summary's lines, or clear.");
@@ -246,6 +253,29 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
       return entry;
     };
+    if (ask.verb === "asks" || ask.verb === "ask") {
+      const row = (item: InboxCoordinatorAsk) => [item.key, item.state, item.message_id, item.name].join("  ");
+      if (ask.verb === "asks") {
+        take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
+        const asks = c.asks ?? [];
+        return { text: asks.map(row).join("\n") || "No asks yet.", json: { asks } };
+      }
+      take(`ask:${c.id}`, COORDINATOR_AGENT_RATES.ask);
+      const existing = c.asks?.find((item) => item.key === ask.key);
+      const messageId = ask.from ?? existing?.message_id;
+      const name = cleanLine(ask.name ?? existing?.name, COORDINATOR_CAPS.status_line);
+      if (!messageId || !name) throw bad("ask", "A new ask needs --from and --name.");
+      const source = chat.thread?.messages.find((message) => message.id === messageId);
+      // Permission answers live only on the permission card. They have no message of their own to jump to.
+      const permissionAnswer = chat.thread?.messages.some((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session) &&
+        m.questions?.some((question) => question.sent_reply_id === messageId));
+      if (!source || source.author.kind !== "person" || permissionAnswer || source.coordinator_note || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
+        throw bad("from", "Use a message from the person in this coordinator chat.");
+      }
+      if (!isAskState(ask.state)) throw bad("state", ASK_USAGE);
+      const item = deps.coordinators.setAsk(c.id, { key: ask.key!, state: ask.state, message_id: messageId, name });
+      return { text: row(item), json: item };
+    }
     if (ask.verb === "list") {
       take(`read:${c.id}`, COORDINATOR_AGENT_RATES.read);
       const list = deps.list();
