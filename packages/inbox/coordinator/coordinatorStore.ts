@@ -150,7 +150,6 @@ export const coordinatorWrites = {
   instructions: (id: string, text: string | null) => write(`/coordinators/${id}/instructions`, { instructions: text }),
   settings: (id: string, patch: Partial<InboxCoordinatorSettings>) => write(`/coordinators/${id}/settings`, { settings: patch }),
   addFolder: (id: string, folder: string, create: boolean) => write(`/coordinators/${id}/settings`, { settings: {}, add_folder: folder, ...(create ? { create: true } : {}) }),
-  decide: (id: string, threadId: string, questionId: string, decision: 'dismissed' | 'kept') => write(`/coordinators/${id}/flags`, { thread_id: threadId, question_id: questionId, decision }),
   clear: (id: string, lines: readonly string[], rules: ClearRules) => clearLines(id, lines, rules),
   /** Its own session not running: start it again (the answer carries its state after, so the warning goes). */
   restart: (id: string) => write(`/coordinators/${id}/restart`, {}),

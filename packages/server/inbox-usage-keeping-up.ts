@@ -46,7 +46,7 @@
  *    skill emoji's reply (a reaction, not words) or a Re-ask press.
  * Taken-back messages count nowhere. Action items are not questions.
  */
-import { isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
+import { isInboxCoordinatorReply, isInboxNote, type InboxMessage, type InboxQuestionRecord } from "@plannotator/core/inbox-types";
 import { USAGE_SHARE_MIN } from "@plannotator/core/usage-metrics";
 import type { UsageRawFacts } from "@plannotator/shared/usage-report";
 import { decisionRowOf, reaskedLookup, type DecisionDataInput } from "@plannotator/shared/inbox/decision-data";
@@ -79,7 +79,7 @@ const hasWords = (text: unknown): boolean => typeof text === "string" && text.tr
 
 /** Whether a person's message is an answer they wrote (not a note the Inbox wrote, a reaction or a Re-ask press). */
 function personAnswer(m: InboxMessage): boolean {
-  if (m.author.kind !== "person" || isInboxNote(m)) return false;
+  if (m.author.kind !== "person" || isInboxNote(m) || isInboxCoordinatorReply(m)) return false;
   if ((m.reask?.length ?? 0) > 0) return false;
   return !m.skill_reaction;
 }

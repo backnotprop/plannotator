@@ -3,7 +3,8 @@
  * something coordinator-shaped draws (coordinatorLazy.tsx), never in the window's main bundle. Its stylesheet comes
  * with it, put in the page when the chunk arrives (as the canvas's does).
  *
- * - `CoordinatorNotice`: restart notices, flags and related workers attached to chat messages.
+ * - `CoordinatorNotice`: restart notices, passed-up items and related workers attached to chat messages.
+ * - `CoordinatorPassedUp`: the passed-up items in the chat's "Only the questions".
  * - `CoordinatorHead`: persistent identity, Recap and the narrow layout's Threads button.
  * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat.
@@ -22,6 +23,8 @@ import { CoordinatorTabs, type TabsProps } from './CoordinatorTabs';
 import { Modal } from '../components/Updates';
 import { SidebarTrigger } from '../shell/sidebar';
 import { CoordinatorUnder } from './CoordinatorChat';
+import { PassedUpView } from './PassedUp';
+import type { PassedUpItem } from './passedUpItems';
 import { CoordinatorFace, CoordinatorTitle, CoordinatorPresence as RecapBody, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { chatAgentHost } from './CoordinatorStillFace';
 import { CoordinatorPage } from './CoordinatorPage';
@@ -67,6 +70,11 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
 }
 
 /** The recap is an explicit read. Opening the chat leaves its unread or linked message in place. */
+/** Its face at the chat's foot while it works; the header's gives way meanwhile (coordinator.css). */
+export function CoordinatorRunFace({ coordinator, thread }: { coordinator: InboxCoordinator; thread: InboxThread }) {
+  return <CoordinatorFace chat={coordinator.thread_id} host={chatAgentHost(coordinator, thread.messages[0])} name={coordinatorName(coordinator, thread)} size={20} moving />;
+}
+
 export function CoordinatorHead({ coordinator, thread, phone, sidebar, compact, showList }: HeaderProps) {
   const recap = useContext(RecapContext);
   const lines = useCoordinatorLines(coordinator);
@@ -132,6 +140,19 @@ export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers
       <CoordinatorSwitching coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} />
       <CoordinatorPresence coordinator={coordinator} thread={thread} lines={lines} onOpen={open} phone={phone} onToast={onToast} />
       <CoordinatorUnder coordinator={coordinator} lines={lines} messageIds={messageIds} onOpen={open} />
+    </>
+  );
+}
+
+export function CoordinatorPassedUp({ coordinator, items, open }: { coordinator: InboxCoordinator; items: readonly PassedUpItem[]; open: (thread: string) => void }) {
+  const lines = useCoordinatorLines(coordinator);
+  return (
+    <>
+      {items.map((item) => (
+        <article key={`${item.thread_id}:${item.id}`} className="ib-qo-group" data-qo-passed-up={item.id}>
+          <PassedUpView item={item} line={lines.byId.get(item.thread_id) ?? null} onOpen={open} />
+        </article>
+      ))}
     </>
   );
 }
