@@ -9144,7 +9144,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await ghostRoute(req, url, { store, serverSession }, readBody, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
-      // `coordinator` (inbox-coordinator-routes.ts): this computer's window only; the plain 404 while the switch is off.
+      // `coordinator` (inbox-coordinator-routes.ts): the window's, and a linked computer's window through the door; the plain 404 while the switch is off.
       if (path.startsWith("/api/inbox/coordinators")) {
         const answer = await coordinatorRoutes(req, path);
         if (answer) return answer;
