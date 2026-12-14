@@ -50,7 +50,8 @@ const STEPS = [
   tool('t2', 'edit', { path: 'src/projects/ProjectMenu.tsx' }),
   done('t2', { result: { content: [], details: { diff: '@@\n-  ticked\n+  ticked: Set<string>\n+  onTick\n' } } }),
   tool('t3', 'bash', { command: 'cd /w/app && bun test projects' }),
-  done('t3', { isError: true }, 3000),
+  { gate: 'more' },
+  done('t3', { isError: true }),
   tool('t4', 'grep', { pattern: 'tickedProjects' }),
   done('t4'),
   think('Two windows can tick at once, ', 600),
@@ -141,11 +142,14 @@ test('working, gone quiet and finished: Pi’s own steps under its run line, on 
   // 1. Working: the lines follow Pi, a step at a time; the line counts them.
   await expect(lines(desk).filter({ hasText: 'Read projectTicks.ts' })).toBeVisible({ timeout: 30_000 });
   await expect(run.locator('[data-run-steps]')).toBeVisible();
-  await expect(lines(desk).filter({ hasText: /^Ran bun test projects/ })).toBeVisible({ timeout: 15_000 });
+  // Pi waits inside its command (the gate): the step before faded, the command running with its own clock.
+  await expect(desk.locator('.ib-rs-row[data-s="1"]')).toContainText('Ran bun test projects', { timeout: 15_000 });
   await expect(desk.locator('.ib-rs-row[data-s="0"]')).toContainText('Edited ProjectMenu.tsx');
-  await expect(desk.locator('.ib-rs-row.ib-rs-dt')).toBeVisible();
-  await expect(run.locator('.ib-run-text')).toContainText(/^Pi is working.* · 4 steps$/);
+  await expect(desk.locator('.ib-rs-row[data-s="0"] i')).toHaveText(/^\d+ s$/);
+  await expect(desk.locator('.ib-rs-row[data-s="-1"]')).toContainText('Read projectTicks.ts');
+  await expect(run.locator('.ib-run-text')).toHaveText(/^Pi is working( · \d+ min)? · 4 steps$/);
   await shot(desk, 'desktop-1-working');
+  fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'Ticks now merge by project id' });
   // The thinking it ends on: its last whole sentence under it.
   await expect(desk.locator('.ib-rs-row[data-s="1"]')).toContainText('Thinking', { timeout: 15_000 });
   await expect(desk.locator('.ib-rs-row.ib-rs-dt')).toHaveText('Two windows can tick at once, so the store has to merge them by id.');

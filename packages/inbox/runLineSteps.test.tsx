@@ -117,3 +117,15 @@ test.skipIf(!hasDom)('frames merge: a burst adds up, a late frame of an older tu
   const next = turn([step(1, 'D')], { turn_at: T0 + 60_000 });
   expect(mergeRunSteps(merged, next).steps.map((s) => s.label)).toEqual(['D']);
 });
+
+test.skipIf(!hasDom)('a window whose clock runs ahead of the Inbox’s (a phone’s): never quiet from that alone, and quiet after real silence', () => {
+  setSystemTime(new Date(T0 + 5 * 60_000));
+  const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
+  // Heard at the Inbox's T0+1 s, arriving at this window's T0+5 min 0.2 s.
+  act(() => takeRunStepsFrame(JSON.stringify(turn([step(1, 'Thinking', { detail: 'Hm.' })])), T0 + 5 * 60_000 + 200));
+  expect(el.querySelector('.ib-run')!.hasAttribute('data-quiet')).toBe(false);
+  expect(rows(el).at(-1)).toBe('2 Hm.');
+  act(() => setSystemTime(new Date(T0 + 8 * 60_000)));
+  frame(turn([step(1, 'Thinking', { detail: 'Hm.' })]));
+  expect(rows(el).at(-1)).toBe('2 No activity for 3 min');
+});

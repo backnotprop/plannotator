@@ -565,8 +565,10 @@ async function extension() {
     const asked = terminal ? null : await askDialog();
     // Config `steps`: the run's own RPC events, as Pi streams them while it works (the rolling lines), each
     // `{ event, waitMs }`: wait, then write the event.
+    // `{ gate }`: wait there until config `open` names it (a spec looks at the lines midway).
     for (const step of terminal ? [] : (config().steps ?? [])) {
       if (stopped || generation !== turnGeneration) break;
+      while (step.gate && !(config().open ?? []).includes(step.gate) && !stopped) await sleep(100);
       await sleep(step.waitMs ?? 0);
       if (step.event) out(step.event);
     }

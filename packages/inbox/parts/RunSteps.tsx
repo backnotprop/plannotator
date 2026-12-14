@@ -9,6 +9,7 @@
  * It only draws: RunLine.tsx reads the steps (data/runSteps.ts) and passes them in.
  */
 import { useEffect, useId, useState } from 'react';
+import { inboxNow } from '../data/runSteps';
 import { inboxRunQuiet, type InboxRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 
 /** "12 s", "4 min", "1 h 5 min". */
@@ -61,7 +62,7 @@ export function RunStepsReel({ steps }: { steps: InboxRunSteps }) {
   const listId = useId();
   // The clock only redraws once a second; the time itself is read now, so a frame that lands between ticks is current.
   useSecondClock(steps.ended_at === undefined);
-  const now = Date.now();
+  const now = inboxNow();
   const quiet = inboxRunQuiet(steps, now);
   const shown = steps.steps.slice(-3);
   const current: InboxRunStep | undefined = steps.steps[steps.steps.length - 1];

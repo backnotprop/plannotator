@@ -53,15 +53,28 @@ export const runSteps = {
   clear(): void {
     turns.clear();
     read.clear();
+    ahead = null;
     tell();
   },
 };
 
+/**
+ * How far this window's clock runs ahead of the Inbox's (ms): the steps' times are the Inbox's, and a phone's clock may
+ * be off. A frame leaves the Inbox within a quarter second of its `heard_at`, so the least gap seen between a frame's
+ * arrival and its `heard_at` is the clocks' difference (and a little travel). Zero before the first frame.
+ */
+let ahead: number | null = null;
+
+/** Now on the Inbox's clock: what the steps' times are measured against. */
+export const inboxNow = (): number => Date.now() - (ahead ?? 0);
+
 /** `event: run-steps`: the frame's data into the store; a frame that is not usable is skipped. */
-export function takeRunStepsFrame(data: string): void {
+export function takeRunStepsFrame(data: string, arrived = Date.now()): void {
   try {
     const steps = readInboxRunSteps(JSON.parse(data));
-    if (steps) runSteps.take(steps);
+    if (!steps) return;
+    ahead = Math.min(ahead ?? Infinity, arrived - steps.heard_at);
+    runSteps.take(steps);
   } catch {
   }
 }

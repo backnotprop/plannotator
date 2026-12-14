@@ -61,7 +61,9 @@ export interface FakePiConfig {
   /** How long a turn works before it answers (ms, default 600). */
   workMs?: number;
   /** The run's own RPC events, written in order while a delivered turn works (the rolling lines): wait `waitMs`, then write `event`. */
-  steps?: { event?: Record<string, unknown>; waitMs?: number }[];
+  steps?: { event?: Record<string, unknown>; waitMs?: number; gate?: string }[];
+  /** The `gate`s of `steps` the turn may pass. */
+  open?: string[];
   /** Keep the turn running until cleared. */
   hold?: boolean;
   /** The answer's first word. */

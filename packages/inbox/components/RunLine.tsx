@@ -12,7 +12,7 @@ import { Tip } from './Tip';
 import { OwnRunLine } from './OwnRunLine';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
-import { useRunSteps } from '../data/runSteps';
+import { inboxNow, useRunSteps } from '../data/runSteps';
 import { RunStepsDone, RunStepsReel, stepCount } from '../parts/RunSteps';
 import { inboxRunQuiet } from '@plannotator/core/inbox-run-steps';
 
@@ -487,7 +487,7 @@ function AgentRunLine({
   }
 
   return (
-    <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} data-quiet={turnSteps && inboxRunQuiet(turnSteps, Date.now()) ? '' : undefined} tabIndex={-1}>
+    <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} data-quiet={turnSteps && inboxRunQuiet(turnSteps, inboxNow()) ? '' : undefined} tabIndex={-1}>
       <span className="ib-run-main">
         {icon === 'spin' ? <span className="ib-run-spin" aria-hidden="true" /> : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
