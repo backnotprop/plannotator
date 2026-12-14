@@ -253,9 +253,11 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
   };
 
   const start = async (ask: CoordinatorRunAsk, c: InboxCoordinator, session: string) => {
-    const agent = ask.agent ?? coordinatorSettings(c).starts_with ?? undefined;
     // The fixed kinds, and Antigravity only while New message offers it (unless its off switch is set): read per start.
     const startable = coordinatorStartAgents((kind) => deps.offered?.(kind) === true);
+    // "The chat's agent" (no starts_with): the host of the chat's owner now, the one the page's Agent row shows.
+    const chatHost = deps.threadOwner(c.thread_id)?.host ?? null;
+    const agent = ask.agent ?? coordinatorSettings(c).starts_with ?? (chatHost && startable.includes(chatHost) ? chatHost : undefined);
     if (!agent) throw bad("agent", `which agent to start: ${startable.join(", ")}.`);
     if (!startable.includes(agent)) throw bad("agent", `one of ${startable.join(", ")}.`);
     if ((ask.project === undefined) === (ask.folder === undefined)) throw bad("project", "a project (--project) or a folder (--folder), one of them.");

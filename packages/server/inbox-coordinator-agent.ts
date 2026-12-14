@@ -24,7 +24,7 @@ import { inboxHostName, isInboxActionReport, isInboxNote, isInboxSessionId, isT3
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorStartAgents, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_STATES, listLineOf, personOf, questionId, showOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
@@ -276,7 +276,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           ? [`Their instructions for you${Number.isFinite(savedAt) ? ` (saved ${ageWords(t - savedAt)} ago)` : ""}:`, ...instructions.text.split("\n").map((l) => (l ? `  ${l}` : ""))]
           : ["They gave you no instructions."];
         const clears = cleared.map((x) => `  summary line they cleared (${x.at}): ${x.text}`);
-        return { text: [head, ...wrote, settingsText(settings, deps.projects), ...clears, ...threads.map(personText)].join("\n"), json };
+        return { text: [head, ...wrote, settingsText(settings, deps.projects, deps.threadOwner(c.thread_id)?.host ?? null),...clears, ...threads.map(personText)].join("\n"), json };
       }
       let entry = liveEntry(c, ask.thread!);
       if (!entry) {
@@ -387,11 +387,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
 }
 
 /** The person's settings in the words of their page; a project not on this computer reads as its id. */
-function settingsText(s: InboxCoordinatorSettings, projects: CoordinatorAgentDeps["projects"]): string {
-  const starts = s.starts_with ? `start new threads with ${inboxHostName(s.starts_with)}` : "you name the agent for each new thread";
+function settingsText(s: InboxCoordinatorSettings, projects: CoordinatorAgentDeps["projects"], chatHost: string | null): string {
+  // "The chat's agent": the chat's own host, when `start` can start it.
+  const startsWith = s.starts_with ?? (chatHost && coordinatorStartAgents(() => true).includes(chatHost) ? chatHost : null);
   const known = s.looks_after === "all" ? [] : projects();
   const looks = s.looks_after === "all" ? "every project" : s.looks_after.map((id) => known.find((p) => p.id === id)?.name ?? id).join(", ");
-  return `Their settings: ${starts} · look after ${looks}`;
+  return `Their settings: ${startsWith ? `start new threads with ${inboxHostName(startsWith)} · ` : ""}look after ${looks}`;
 }
 
 function personText(p: ReturnType<typeof personOf>): string {

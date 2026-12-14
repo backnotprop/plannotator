@@ -67,7 +67,7 @@ Log each request the person makes in this chat. They can select it under Threads
 
 **Run threads**
 
-- \`start\`: a new agent session in its own thread. Give the agent, the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting.
+- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting.
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
 - \`agents\`: the agents already running that you can write to: those in the projects you look after, and any cloud agent the person has connected. Each with its session, name, agent, project, and "cloud" for one that runs in the cloud.
   \`plannotator inbox coordinator agents\`
@@ -204,7 +204,7 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread>]
 plannotator inbox coordinator agent <thread>
-plannotator inbox coordinator start --agent <${COORDINATOR_START_AGENTS.join("|")}> (--project <name> | --folder <path>) --name <name> --body <text | ->
+plannotator inbox coordinator start [--agent <${COORDINATOR_START_AGENTS.join("|")}>] (--project <name> | --folder <path>) --name <name> --body <text | ->
 plannotator inbox coordinator agents
 plannotator inbox coordinator send <session> --name <name> --body <text | ->
 plannotator inbox coordinator tell <thread> <text | ->

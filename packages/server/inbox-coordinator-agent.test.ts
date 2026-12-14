@@ -193,7 +193,7 @@ describe("see", () => {
     expect(none?.json.json.instructions).toBeNull();
     expect(none?.json.json.settings).toEqual({ starts_with: null, looks_after: "all" });
     expect(none?.json.text).toContain("They gave you no instructions.");
-    expect(none?.json.text).toContain("Their settings: you name the agent for each new thread · look after every project");
+    expect(none?.json.text).toContain("Their settings: start new threads with Claude Code · look after every project");
 
     coordinators.setInstructions(id, "Never merge without my yes.\nKeep at most two threads open on harbor.", new Date(T0 - 3 * H));
     coordinators.setSettings(id, { starts_with: "codex", looks_after: ["prj_h", "prj_gone"] });

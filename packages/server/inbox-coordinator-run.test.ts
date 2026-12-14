@@ -116,7 +116,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
   };
   const start = (extra: Record<string, unknown> = {}) => call({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Refunds come out one cent off. Done means a PR with green checks.", ...extra });
   const me = () => coordinators.get(mine.id)!;
-  return { state, coordinators, call, start, started, told, me, roots, other, dir, sessions };
+  return { state, coordinators, call, start, started, told, me, roots, other, dir, sessions, owners };
 }
 
 describe("off, the door, and who may call", () => {
@@ -166,6 +166,7 @@ describe("start", () => {
     const mainsNone = "agent: which agent to start: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe.";
     // Off: no `offered` at all (as before this change), and one that says no: the same refusals, byte for byte.
     for (const off of [setup(), setup({ offered: () => false })]) {
+      off.owners.msg_chat!.host = "t3";
       const refused = await off.start({ agent: "antigravity" });
       expect([refused.status, refused.json.code, refused.json.error]).toEqual([422, "validation_error", mains]);
       const none = await off.start({ agent: undefined });
@@ -182,8 +183,25 @@ describe("start", () => {
     // Each offered-only kind (COORDINATOR_WHEN_OFFERED) is asked once, Muse Code's too.
     expect(asked).toEqual(["antigravity", "muse"]);
     expect((await on.start({ agent: "grok" })).json.error).toBe("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, antigravity.");
+    on.owners.msg_chat!.host = "t3";
     expect((await on.start({ agent: undefined })).json.error).toBe("agent: which agent to start: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, antigravity.");
     expect((await on.start({ agent: "codex", name: "Codex too" })).status).toBe(200);
+  });
+
+  test("no --agent: the person's starts_with, else the chat's own agent (\"The chat's agent\"); --agent wins; a chat agent it cannot start keeps the refusal", async () => {
+    const w = setup();
+    expect((await w.start({ agent: undefined })).status).toBe(200);
+    expect(w.started[0]!.body.to).toEqual({ launch: { agent: "claude-code", project_id: "prj_l" } });
+    w.coordinators.setSettings(w.me().id, { starts_with: "pi" });
+    expect((await w.start({ agent: undefined, name: "Second" })).status).toBe(200);
+    expect(w.started[1]!.body.to).toEqual({ launch: { agent: "pi", project_id: "prj_l" } });
+    expect((await w.start({ agent: "opencode", name: "Third" })).status).toBe(200);
+    expect(w.started[2]!.body.to).toEqual({ launch: { agent: "opencode", project_id: "prj_l" } });
+    const t3 = setup();
+    t3.owners.msg_chat!.host = "t3";
+    const refused = await t3.start({ agent: undefined });
+    expect([refused.status, refused.json.error]).toEqual([422, "agent: which agent to start: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe."]);
+    expect(t3.started).toEqual([]);
   });
 
   test("refused, with nothing started: an agent it cannot start, no or two places, a project not here, a folder its agent does not trust", async () => {
