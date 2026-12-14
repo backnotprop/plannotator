@@ -200,6 +200,9 @@ test("no continuing session, one that did not say it can answer, or one of anoth
   const codex = world("codex");
   await codex.poll("ses-old", "codex", { [INBOX_ASK_POLL_FIELD]: true });
   expect(await codex.read()).toMatchObject({ can_ask: false, ask_reason: "agent_cannot_answer", ask_possible: false });
+  // Pi has a review bridge but its Inbox connection never says `ask`: not connected, and no kind of answer to find.
+  const pi = world("pi");
+  expect(await pi.read()).toMatchObject({ can_ask: false, ask_reason: "not_connected", ask_possible: false });
 
   const asks = world();
   await asks.poll("ses-new", "claude-code", { ...CONTINUES, [INBOX_ASK_POLL_FIELD]: true });

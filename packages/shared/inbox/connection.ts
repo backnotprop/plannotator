@@ -2224,6 +2224,12 @@ export const INBOX_STEER_POLLS_POLL_FIELD = 'steer_polls'
 export const INBOX_ASK_POLL_FIELD = 'ask'
 
 /**
+ * The agents whose Inbox connection can say `ask` (INBOX_ASK_POLL_FIELD): today only Claude Code's mod. `ask_possible`
+ * on `GET …/ask`; another agent's connection never says it, so its threads are never asked live.
+ */
+export const INBOX_ASK_HOSTS: readonly string[] = ['claude-code']
+
+/**
  * Set (`true`) on every poll answer while a question waits for this session
  * and its Ask AI client has not connected, and a held poll ends at once. The
  * connection then runs the client against `inboxAskBridgeBase(session)`, with

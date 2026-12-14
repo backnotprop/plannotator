@@ -19,12 +19,12 @@ export interface SideDebugStart {
 }
 
 /**
- * Whether a debug can find something (the owner, 2026-12-14): an agent not connected, or one that can't answer here
- * though its kind can (`ask_possible`: an older plugin, live on a linked computer). Never an ended session, never a
- * kind that can't answer Ask at all.
+ * Whether a debug can find something (the owner, 2026-12-14): the owner's kind of agent can answer Ask
+ * (`ask_possible`) and this session is not connected, or can't answer here (an older plugin, live on a linked
+ * computer). Never an ended session, never a kind that can't answer Ask at all, nor when an older Inbox doesn't say.
  */
 export function sideDebugHelps(reason: InboxAskReason | undefined, askPossible: boolean | undefined): boolean {
-  return reason === 'not_connected' || (reason === 'agent_cannot_answer' && askPossible === true);
+  return askPossible === true && (reason === 'not_connected' || reason === 'agent_cannot_answer');
 }
 
 /** What Debug starts, or null: starting agents is off (no block), that agent can't start here, or the folder isn't there. */

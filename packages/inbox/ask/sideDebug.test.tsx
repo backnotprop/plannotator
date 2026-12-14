@@ -260,6 +260,7 @@ test.skipIf(!hasDom)('another open thread already has the debug name: Debug open
 for (const [what, ask, card_] of [
   ['an agent of a kind that can answer, connected but unable to here', { ask_reason: 'agent_cannot_answer', ask_possible: true }, true],
   ['a kind of agent that can never answer Ask (Codex)', { ask_reason: 'agent_cannot_answer', ask_possible: false, agent: { host: 'codex', name: 'Codex' } }, false],
+  ['a kind of agent that can never answer Ask, not connected (Pi)', { ask_reason: 'not_connected', ask_possible: false, agent: { host: 'pi', name: 'Pi' } }, false],
   ['an Inbox that does not say whether the kind can answer', { ask_reason: 'agent_cannot_answer', ask_possible: undefined }, false],
   ['an ended session', { ask_reason: 'session_ended' }, false],
 ] as const) {
