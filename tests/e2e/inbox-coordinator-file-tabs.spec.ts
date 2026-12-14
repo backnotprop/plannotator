@@ -239,3 +239,49 @@ for (const colorScheme of ['light', 'dark'] as const)
       await context.close();
     }
   });
+
+test('the chat\'s file over a worker\'s file: each tab closes and stays closed, and the viewer keeps its keys', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#thread=${chat}`);
+    await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator('.ib-co-worker:not([hidden])').locator('[data-attachment-name="notes.md"]').first().click();
+    await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    await fileTab(page, worker).focus();
+    await page.keyboard.press('Delete');
+    await expect(fileTab(page, worker)).toHaveCount(0);
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    // Full screen, then Escape in the viewer closes the file, as it does beside any thread.
+    await page.locator('[data-co-wide-toggle]').click();
+    await viewer(page).locator('img').first().click();
+    await page.keyboard.press('Escape');
+    await expect(fileTab(page, 'chat')).toHaveCount(0);
+    await expect(threadTab(page, worker)).toHaveCount(1);
+  } finally {
+    await context.close();
+  }
+});
+
+test('with Open to the side on, the chat\'s file is still drawn in its tab', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${url}#settings/appearance`);
+    const toggle = page.locator('[data-settings-split-view] button[role="switch"]');
+    if ((await toggle.getAttribute('aria-checked')) === 'false') await toggle.click();
+    await expect(page.locator('[data-settings-split-view="on"]')).toHaveCount(1);
+    await page.goto(`${url}#thread=${chat}`);
+    await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
+    const view = page.locator('.ib-view').filter({ has: page.locator('img') }).first();
+    const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
+    const box = (await view.boundingBox())!;
+    expect(Math.abs(box.y - (strip.y + strip.height))).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.x - strip.x)).toBeLessThanOrEqual(9);
+  } finally {
+    await context.close();
+  }
+});

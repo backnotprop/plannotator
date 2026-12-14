@@ -70,6 +70,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     if (fileNow) {
       setChatFileTab({ state: 'open', file: fileNow, name: fileNameIn(thread, fileNow.id) });
       setShowSide(true);
+      setTarget(null);
+      setWorkerFocus(false);
     } else if (chatFileTab.state === 'open') setChatFileTab({ state: 'none' });
   }
   const show = useCallback((next: WorkerTarget | null) => {
@@ -86,19 +88,14 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setSpeakers(null);
     setOnTop(null);
     setWorkerFocus(false);
+    setChatFileTab({ state: 'none' });
+    setWideTabs(false);
   }
   if (!coordinator) return <StatusOnTop.Provider value={null}><CoordinatorRecap><PaneScopeContext.Provider value={scope}>{pane}</PaneScopeContext.Provider></CoordinatorRecap>{null}</StatusOnTop.Provider>;
   const narrow = phone || compact;
-  const frontFile = fileNow ?? (target?.file && !fileNow ? target.file : null);
-  const wide = !narrow && (frontFile ? frontFile.view === 'full' : wideTabs);
-  const toggleWide = () => {
-    if (frontFile) {
-      const view = wide ? ('side' as const) : ('full' as const);
-      if (fileNow) pane.props.onOpenFile?.({ ...fileNow, view }, { replace: true });
-      else if (target?.file) show({ ...target, file: { ...target.file, view } });
-    } else setWideTabs(!wide);
-  };
-  const covered = (narrow && showSide) || wide;
+  const wide = !narrow && wideTabs;
+  // The chat's own viewer is in its pane: that pane keeps its keys while its file is in front.
+  const covered = ((narrow && showSide) || wide) && !fileNow;
   // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
   // focuses the request, and records a return position without changing the route or worker tabs.
   const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
@@ -119,7 +116,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     tab: chatFileTab.state === 'none' ? null : chatFileTab,
     open: chatFileTab.state === 'open',
     show: () => {
-      if (chatFileTab.state === 'behind') pane.props.onOpenFile?.({ ...chatFileTab.file, view: 'side' });
+      if (chatFileTab.state === 'behind') pane.props.onOpenFile?.({ ...chatFileTab.file, view: 'side' }, { replace: true });
     },
     remove: () => (fileNow ? closeChatFile('none') : setChatFileTab({ state: 'none' })),
   };
@@ -154,7 +151,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
-          chatFile={chatFile} wide={wide} onWide={toggleWide} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={back} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
+          chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={back} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
   );

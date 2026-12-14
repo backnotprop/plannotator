@@ -337,20 +337,21 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 .pn-inbox .ib-co-tabs .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
 .ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
 
-/* A file tab: the owning thread's own viewer, placed over the tabs' panels. */
-.pn-inbox .ib-main:has(> .ib-co-dock) { --co-dock-w: clamp(360px, 37%, 452px); }
-.pn-inbox .ib-main:has(> .ib-co-dock[data-co-file]:not([data-compact])) { --co-dock-w: clamp(420px, 56%, 980px); }
-.pn-inbox .ib-main:has(> .ib-co-dock[data-co-wide]) { --co-dock-w: 100%; }
-.pn-inbox .ib-main:has(> .ib-co-dock[data-co-file="chat"]:not([hidden]):not([data-compact])) > .ib-view:not(.ib-full),
-.pn-inbox .ib-main:has(> .ib-co-dock[data-co-file="chat"]:is([data-compact], [data-co-wide]):not([hidden])) > .ib-view {
+/* A file tab: the owning thread's own viewer, placed over the tabs' panels. The chat's is the dock's sibling, in
+   .ib-main or, with split view, in its .ib-panedock; the viewer's own full screen stays the window's on a wide window. */
+.pn-inbox .ib-main:has(.ib-co-dock) { position: relative; --co-dock-w: clamp(360px, 37%, 452px); }
+.pn-inbox .ib-main:has(.ib-co-dock[data-co-file]:not([data-compact])) { --co-dock-w: clamp(420px, 56%, 980px); }
+.pn-inbox .ib-main:has(.ib-co-dock[data-co-wide]) { --co-dock-w: 100%; }
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"]:not([hidden]):not([data-compact])) > .ib-view:not(.ib-full),
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"][data-compact]:not([hidden])) > .ib-view {
   position: absolute; top: var(--co-file-top, 53px); left: var(--co-file-left, auto); width: var(--co-file-w, var(--co-dock-w)); height: var(--co-file-h, auto);
   right: auto; bottom: auto; z-index: 2; border-radius: 0; box-shadow: none; border: 0;
 }
-.pn-inbox .ib-main:has(> .ib-co-dock[data-co-file="chat"]:not([hidden])) > .ib-pane.ib-withfile { flex: 1 1 auto; width: auto; border-right: 0; }
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"]:not([hidden])) > .ib-pane.ib-withfile { flex: 1 1 auto; width: auto; border-right: 0; }
 .ib-co-worker[data-co-file] { position: relative; }
 .pn-inbox .ib-co-worker[data-co-file] section.ib-pane { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .pn-inbox .ib-co-worker[data-co-file] .ib-view:not(.ib-full),
-.pn-inbox .ib-co-dock:is([data-compact], [data-co-wide]) .ib-co-worker[data-co-file] .ib-view { position: absolute; inset: 0; z-index: 2; border-radius: 0; box-shadow: none; }
+.pn-inbox .ib-co-dock[data-compact] .ib-co-worker[data-co-file] .ib-view { position: absolute; inset: 0; z-index: 2; border-radius: 0; box-shadow: none; }
 .ib-co-panel .ib-co-row { padding-inline-start: 30px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
 .ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 96px)); }

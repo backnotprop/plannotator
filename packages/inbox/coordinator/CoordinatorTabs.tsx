@@ -51,8 +51,8 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
   const [tabs, setTabs] = useState<string[]>([]);
   const [workerFiles, setWorkerFiles] = useState<ReadonlyMap<string, CoordinatorFileTab>>(new Map());
   const chatOpen = !!chatFile?.open;
-  const id = chatOpen ? undefined : target?.id;
-  const fileOf = chatOpen ? undefined : target?.file;
+  const id = target?.id;
+  const fileOf = target?.file;
   if (target?.id && target.file && workerFiles.get(target.id)?.file !== target.file) {
     setWorkerFiles(new Map(workerFiles).set(target.id, { file: target.file, name: target.fileName ?? 'File' }));
   }
@@ -105,7 +105,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
     if (!viewing) return;
     const tab = dock.current?.querySelector<HTMLButtonElement>('.ib-co-tabs [role="tab"][aria-selected="true"]');
     if (id || compact || chatOpen) tab?.focus({ preventScroll: true });
-  }, [id, fileOf, chatOpen, viewing, compact, tabs.length]);
+  }, [id, !!fileOf, chatOpen, viewing, compact, tabs.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = (key: string) => {
     setTabs(tabs.filter((t) => t !== key));
@@ -118,7 +118,7 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
     requestAnimationFrame(() => {
       const root = dock.current;
       const row = id === key && root?.querySelector<HTMLButtonElement>(`[data-co-row="${CSS.escape(key)}"]`);
-      (row || root?.querySelector<HTMLButtonElement>('.ib-co-tabs button[aria-pressed="true"]'))?.focus();
+      (row || root?.querySelector<HTMLButtonElement>('.ib-co-tabs [role="tab"][aria-selected="true"]'))?.focus();
     });
   };
 
@@ -163,7 +163,10 @@ export function CoordinatorTabs({ coordinator, thread, lines, host, target, show
     <div ref={dock} className="ib-co-dock" hidden={!visible} data-worker-active={viewing && (compact || workerFocus || chatOpen) || undefined} data-compact={compact || undefined}
       data-co-file={chatOpen ? 'chat' : fileOf ? 'worker' : undefined} data-co-wide={wide || undefined}>
       <nav ref={nav} className="ib-co-tabs" aria-label="Coordinator threads">
-        {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : onWide}>‹ Chat</button>}
+        {(compact || wide) && <button type="button" className="ib-co-btn" onClick={compact ? onBack : () => {
+          onWide?.();
+          requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[data-co-wide-toggle]')?.focus());
+        }}>‹ Chat</button>}
         <SpaceTabs tabs={strip} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={!compact && onWide ? (
             <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
