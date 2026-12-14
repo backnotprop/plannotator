@@ -37,7 +37,7 @@ export interface RowTipProps extends TipProps {
    * about to be drawn again.
    */
   armed?: boolean;
-  /** Mounted on first use outside a list too (an agent's status mark, agents/rexMark.tsx). */
+  /** Mounted on first use outside a list too (an agent's icon with a status mark, icons.tsx; the sidebar's mark). */
   lazy?: boolean;
 }
 
@@ -103,7 +103,7 @@ function LazyTip({ armed: armedByRow, children, ...tip }: TipProps & { armed: bo
     );
   }
   const props = children.props as ChildHandlers;
-  const on = (event: SyntheticEvent<HTMLElement>) => handle(own, props, setArmedHere, event, tip.when);
+  const on = (event: SyntheticEvent<HTMLElement>) => handle(own, props, setArmedHere, event);
   // base-ui's trigger marks its element so; drawn the same before the tip mounts.
   const trigger = { 'data-base-ui-tooltip-trigger': '', onPointerEnter: on, onPointerOver: on, onMouseOver: on, onMouseMove: on, onPointerLeave: on, onPointerDown: on, onFocus: on };
   // A control that can be disabled has its tip on a wrapper (`Tip`), so the wrapper is the trigger.
@@ -126,22 +126,22 @@ function ArmedTip({ tip, own, children }: { tip: Omit<TipProps, 'children'>; own
 }
 
 /** A waiting trigger's events (React's own event types), each after the child's own handler. */
-function handle(own: Waiting, props: ChildHandlers, arm: (armed: boolean) => void, event: SyntheticEvent<HTMLElement>, when: TipProps['when']): void {
+function handle(own: Waiting, props: ChildHandlers, arm: (armed: boolean) => void, event: SyntheticEvent<HTMLElement>): void {
   switch (event.type) {
     // React's enter, from the pointerout of what the pointer left: the earliest event of the move.
     case 'pointerenter':
       props.onPointerEnter?.(event as PointerEvent<HTMLElement>);
-      if (opensTips(event as PointerEvent<HTMLElement>)) enter(own, arm, event as PointerEvent<HTMLElement>, when);
+      if (opensTips(event as PointerEvent<HTMLElement>)) enter(own, arm, event as PointerEvent<HTMLElement>);
       return;
     // React derives no enter when what the pointer left was itself just drawn again (its out reached no one):
     // the over events always come.
     case 'pointerover':
       props.onPointerOver?.(event as PointerEvent<HTMLElement>);
-      if (opensTips(event as PointerEvent<HTMLElement>)) enter(own, arm, event as PointerEvent<HTMLElement>, when);
+      if (opensTips(event as PointerEvent<HTMLElement>)) enter(own, arm, event as PointerEvent<HTMLElement>);
       return;
     case 'mouseover':
       props.onMouseOver?.(event as ReactMouseEvent<HTMLElement>);
-      if (!fromTouch((event as ReactMouseEvent<HTMLElement>).nativeEvent)) enter(own, arm, event as ReactMouseEvent<HTMLElement>, when);
+      if (!fromTouch((event as ReactMouseEvent<HTMLElement>).nativeEvent)) enter(own, arm, event as ReactMouseEvent<HTMLElement>);
       return;
     case 'mousemove': {
       props.onMouseMove?.(event as ReactMouseEvent<HTMLElement>);
@@ -180,10 +180,9 @@ function drop(own: Waiting): void {
  * Armed in the next task, never inside the event: a press with no hover before it (a pen's first touch) brings its
  * own over events, and a trigger drawn again there would take the press's down and click with the old element. A
  * trigger gone before its task arms nothing: React drops the state of a component no longer drawn, and its element
- * is gone with it. Nor does one whose tip would not open then (`when`: the pointer came in on a status mark inside a
- * row's agent tiles, which has its own tooltip); the pointer's next over event asks again.
+ * is gone with it.
  */
-function enter(own: Waiting, arm: (armed: boolean) => void, event: ReactMouseEvent<HTMLElement>, when: TipProps['when']): void {
+function enter(own: Waiting, arm: (armed: boolean) => void, event: ReactMouseEvent<HTMLElement>): void {
   if (own.pressed) return;
   const at = { x: event.clientX, y: event.clientY };
   if (own.entry) {
@@ -193,7 +192,7 @@ function enter(own: Waiting, arm: (armed: boolean) => void, event: ReactMouseEve
   const timer = setTimeout(() => {
     const waiting = own.entry;
     own.entry = null;
-    if (!waiting || (when && !when(waiting.drawn))) return;
+    if (!waiting) return;
     flushSync(() => arm(true));
     greet(own.node, waiting);
   }, 0);

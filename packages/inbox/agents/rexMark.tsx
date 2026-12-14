@@ -7,9 +7,10 @@
  * neither the icon is exactly today's.
  *
  * One component for every icon of an agent: `HostMark` (icons.tsx) draws it inside the icon's own box, and the
- * sidebar's animated mark (AgentMark.tsx) beside its face. The state's words are the mark's `aria-label` and its
- * tooltip, mounted when the pointer first reaches the mark. Keyboard focus on a list row shows its agent tiles' one
- * tooltip, which says each tile's state (RowAgents.tsx); on the sidebar's face button, the mark's own.
+ * sidebar's animated mark (AgentMark.tsx) beside its face. The state's words are the mark's `aria-label`. Pointed at,
+ * the sidebar's mark says them in its own tooltip (its face opens the face picker); anywhere else the whole icon is
+ * one target whose tooltip names the agent and its state (icons.tsx), or the row's agent tiles' one tooltip does
+ * (RowAgents.tsx).
  *
  * Motion is CSS, transform and opacity only; each agent has its own tempo and phase (`rexMarkSeed`). The mark is
  * drawn at rest at first (everything has long arrived when a page loads); a change while shown arrives with its own
@@ -21,7 +22,7 @@
  * and every waiting mark moves to the pile's outer corner, the first at the last tile's, each next one a step to its
  * left, clear of a "+N" chip. Done, idle and error marks stay on their own tile. Status never changes layout.
  */
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxAgent, InboxAgentsGroup, InboxRexMark } from '@plannotator/core/inbox-types';
 import { inboxAgentsNow } from '../agentsList';
 import { agentStatusOn, subscribeAgentStatus } from './agentStatus';
@@ -257,14 +258,11 @@ function watchPile(pile: Element): void {
 
 type Shown = { key: RexMarkKey; arrive: '' | 'now' | 'late'; out: RexMarkKey | null; outHow: 'answered' | 'fade' | null; n: number };
 
-/** The pointer on a mark's hit box, kept on the mark: its row's agent tooltip waits meanwhile (RowAgents.tsx). */
-const pointed = (event: PointerEvent<HTMLElement>) => event.currentTarget.parentElement?.toggleAttribute('data-rx-on', event.type === 'pointerenter');
-
 /**
  * The mark. `seed`: the agent's id (its tempo and phase). `size`: its icon's box before layout (then measured).
- * `side`: the sidebar's mark (its own offsets and halo). `quiet`: its words are said beside it (a coordinator's held
- * thread, CoordinatorMark.tsx), so it has no tooltip and no name of its own. `open`: its tooltip shows (the sidebar's
- * mark while its button has keyboard focus).
+ * `side`: the sidebar's mark (its own offsets, halo and tooltip). `quiet`: its words are said beside it (a
+ * coordinator's held thread, CoordinatorMark.tsx), so it has no name of its own. `open`: the sidebar mark's tooltip
+ * shows (while its button has keyboard focus).
  */
 export function RexMark({ mark, seed, size = 16, side = false, quiet = false, open }: { mark: ShownMark; seed: string; size?: RexMarkSize; side?: boolean; quiet?: boolean; open?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -415,12 +413,14 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
     >
       {shown.out && layer(shown.out, { out: shown.outHow })}
       {layer(key, { arrive: shown.arrive })}
-      {/* What the pointer reaches: its tooltip, mounted on first use (RowTip.tsx). The sidebar's stops at its face
-          button's edge, so a press past it is still its row's. */}
-      {!quiet && (
+      {/* What the pointer reaches (rexMark.css says where). The sidebar's has its tooltip, mounted on first use
+          (RowTip.tsx), and stops at its face button's edge, so a press past it is still its row's. */}
+      {side ? (
         <RowTip content={words} lazy open={open || undefined}>
-          <span className="ib-rxm-hit" style={side ? { right: Math.max(0, -right), bottom: Math.max(0, -bottom) } : undefined} onPointerEnter={pointed} onPointerLeave={pointed} />
+          <span className="ib-rxm-hit" style={{ right: Math.max(0, -right), bottom: Math.max(0, -bottom) }} />
         </RowTip>
+      ) : (
+        !quiet && <span className="ib-rxm-hit" />
       )}
     </span>
   );

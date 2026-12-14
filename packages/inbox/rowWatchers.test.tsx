@@ -242,13 +242,13 @@ test.skipIf(!hasDom)("a row's tooltips wait with two hooks each and one handler;
 const PLAIN_ROW_HOOKS = 9;
 
 /**
- * What a row whose agent carries a status mark adds: the mark's own drawing (its state, size, pop and their effects),
- * its tooltip waiting (two), and the tiles' keyboard tooltip (a ref and one read of keyboard focus). An eager
- * tooltip would add about 120.
+ * What a row whose agent carries a status mark adds: the mark's own drawing (its state, size, pop and their effects)
+ * and the tiles' keyboard tooltip (a ref and one read of keyboard focus). The mark has no tooltip of its own (the
+ * tiles' says its state); an eager tooltip would add about 120.
  */
-const MARKED_ROW_EXTRA_HOOKS = 19;
+const MARKED_ROW_EXTRA_HOOKS = 17;
 
-test.skipIf(!hasDom)("a row whose agent carries a status mark holds only the mark's few hooks: its tooltip and the tiles' keyboard one wait; a click on the mark opens the row", () => {
+test.skipIf(!hasDom)("a row whose agent carries a status mark holds only the mark's few hooks and no tooltip of its own; a click on the mark opens the row", () => {
   act(() => setInboxAgents(agentsWith({ ses_0: { state: 'working' } })));
   const opened: string[] = [];
   const el = mount([listRow(0), listRow(1)]);
@@ -256,7 +256,7 @@ test.skipIf(!hasDom)("a row whose agent carries a status mark holds only the mar
   expect(rexOf(marked!)).toBe('working');
   expect(rowHooks(plain!)).toBe(PLAIN_ROW_HOOKS);
   expect(rowHooks(marked!) - rowHooks(plain!)).toBe(MARKED_ROW_EXTRA_HOOKS);
-  expect(ownerHooks(marked!.querySelector('.ib-rxm-hit')!)).toBe(2);
+  expect(marked!.querySelectorAll('.ib-mk-hit, .ib-rxm-hit[data-base-ui-tooltip-trigger]').length).toBe(0);
   // A press on the mark is its row's.
   act(() => root!.render(<SidebarProvider><InboxList title="Inbox" path={null} sections={[{ id: 'new', label: 'New', threads: [listRow(0), listRow(1)] }]} filtered={false} narrow={false} selectedThreadId={null} notice={null} onShowNew={none} onOpen={(row) => opened.push(row.thread_id)} phone={false} onRowAction={none} /></SidebarProvider>));
   act(() => rowEls(el)[0]!.querySelector<HTMLElement>('.ib-rxm-hit')!.click());
@@ -398,8 +398,8 @@ test.skipIf(!hasDom)("one agent's Rex mark changing draws again only that agent'
   // (A revision past the faces test's: a stream's older revision is ignored.)
   expect(drawsDuring(el, FaceOfMark, () => act(() => void hearAgentFacesEvent({ faces: { ses_1: { face: 'glass', sessions: [] } }, rev: 10 })))).toBe(ROWS / 3);
   expect(el.querySelectorAll('[data-agent-face="glass"]').length).toBe(ROWS / 3);
-  // The third agent finishes: only its 20 rows' tiles draw again (their words say it), each with its mark's tooltip.
-  expect(drawsDuring(el, RowTip, () => act(() => setInboxAgents(agentsWith({ ses_0: { state: 'blocked', kind: 'permission' }, ses_2: { state: 'done' } }))))).toBe((ROWS / 3) * 2);
+  // The third agent finishes: only its 20 rows' tiles draw again (their words say it), one tooltip each.
+  expect(drawsDuring(el, RowTip, () => act(() => setInboxAgents(agentsWith({ ses_0: { state: 'blocked', kind: 'permission' }, ses_2: { state: 'done' } }))))).toBe(ROWS / 3);
   expect(rowEls(el).filter((row, i) => i % 3 === 2 && row.querySelector('[data-row-agents]')?.getAttribute('aria-label') === 'Claude Code, Done').length).toBe(ROWS / 3);
 });
 

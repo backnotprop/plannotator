@@ -3,8 +3,9 @@
  * words wrong or shown as visible text; a mark on an agent that has none (not started in Rex, a stale record): its
  * icon must be exactly today's; a mark that stays once its record is gone; motion under reduced motion (a change must
  * simply swap the mark); a mark that pops at page load; the sidebar's mark missing; a pile whose waiting marks do not
- * gather on its outer corner side by side, gather the done ones too, or cover its "+N" chip; a mark's tooltip that
- * does not open, opens beside its row tiles' own, or takes a press that was its row's.
+ * gather on its outer corner side by side, gather the done ones too, or cover its "+N" chip; a marked icon whose
+ * tooltip does not open or does not name the agent and its state, a second tooltip beside a row tiles' own, or a
+ * press on the mark taken from its row.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server: the agents list is set.
  */
@@ -123,7 +124,7 @@ async function pointAt(target: Element) {
 }
 const hitOf = (el: Element) => el.querySelector<HTMLElement>('.ib-rxm-hit')!;
 
-test.skipIf(!hasDom)('each kind of mark: pointing at it shows its words in the app tooltip, never the browser title', async () => {
+test.skipIf(!hasDom)('each kind of mark: pointing at its icon, the mark included, shows the agent and its state in one app tooltip, never the browser title', async () => {
   const cases: [InboxRexMark, string][] = [
     [{ state: 'working' }, 'Working'],
     [{ state: 'blocked', kind: 'question' }, 'Asking a question'],
@@ -144,8 +145,9 @@ test.skipIf(!hasDom)('each kind of mark: pointing at it shows its words in the a
     );
     const shown = el.querySelector<HTMLElement>('.ib-rxm')!;
     expect([shown.getAttribute('aria-label'), shown.hasAttribute('title'), openTooltips()]).toEqual([words, false, []]);
-    await pointAt(hitOf(el));
-    expect(openTooltips()).toEqual([words]);
+    // One target over the icon and its mark (rexMark.css); the mark has none of its own.
+    await pointAt(el.querySelector('.ib-mk-hit')!);
+    expect([openTooltips(), el.querySelectorAll('[data-base-ui-tooltip-trigger]').length]).toEqual([[`Claude Code, ${words}`], 1]);
     act(() => root!.unmount());
     document.body.innerHTML = '';
   }
@@ -224,25 +226,18 @@ test.skipIf(!hasDom)("a coordinator's held thread that needs you: its words say 
   expect(openTooltips()).toEqual([]);
 });
 
-test.skipIf(!hasDom)("in a list row, pointing at a tile's mark opens the mark's tooltip alone; moving onto it from the tiles closes theirs", async () => {
+test.skipIf(!hasDom)("in a list row, pointing straight at a tile's mark shows the tiles' one tooltip, the agent and its state; no tile has one of its own", async () => {
   setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' })]));
-  const tiles = () => <RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_p', name: 'Claude Code' }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }} />;
-  // Straight onto the mark: its tooltip mounts (the trigger drawn again) and opens; the tiles' waits.
-  const el = draw(<ListRows>{tiles()}</ListRows>);
-  await pointAt(hitOf(el));
-  expect(openTooltips()).toEqual(['Asking for permission']);
-  act(() => root!.unmount());
-  document.body.innerHTML = '';
-  // The tiles' tooltip open, then the pointer moves onto the mark: one tooltip, the mark's.
-  const moved = draw(
+  const el = draw(
     <TooltipProvider>
-      <ListRows>{tiles()}</ListRows>
+      <ListRows>
+        <RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_p', name: 'Claude Code' }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }} />
+      </ListRows>
     </TooltipProvider>,
   );
-  await pointAt(moved.querySelector('[data-row-agents]')!);
+  expect(el.querySelector('.ib-mk-hit')).toBeNull();
+  await pointAt(hitOf(el));
   expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
-  await pointAt(hitOf(moved));
-  expect(openTooltips()).toEqual(['Asking for permission']);
 });
 
 test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record stale) has exactly today's icon; a mark goes when its record does", () => {

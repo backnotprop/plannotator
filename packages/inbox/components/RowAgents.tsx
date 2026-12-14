@@ -21,9 +21,6 @@ export function rowScriptOf(row: Pick<InboxListRow, 'participants'>, agent: RowA
   return rowIsScript(row, agent) ? { project } : undefined;
 }
 
-/** Not while the pointer is on a tile's status mark, which opens its own tooltip (agents/rexMark.tsx). */
-const offStatusMark = (tiles: Element) => tiles.querySelector('.ib-rxm[data-rx-on]') === null;
-
 /** The tiles' tooltip: the agents in words; a script's says where it posted ("Script in billing-svc"). */
 export function scriptTip(words: string, script: RowScript | undefined): string {
   return script ? `${words} in ${script.project}` : words;
@@ -194,26 +191,22 @@ function OwnRowAgents(props: RowAgentsProps) {
 }
 
 /**
- * The tiles' one tooltip: every agent in words, each tile's state with it. With a status mark it also shows while
- * the row has keyboard focus (`MarkedRowTip`), unless the row's badge card does; never while the pointer is on a
- * mark, which says its own.
+ * The tiles' one tooltip, their marks included (no tile has one of its own): every agent in words, each tile's state
+ * with it. With a status mark it also shows while the row has keyboard focus (`MarkedRowTip`), unless the row's badge
+ * card does.
  */
 function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, { tip = true, script, card = false }: RowAgentsProps, said: string) {
   if (!tip) return drawn;
   const content = scriptTip(words, script);
   if (said && !card) return <MarkedRowTip content={content}>{drawn}</MarkedRowTip>;
-  return (
-    <RowTip content={content} when={offStatusMark}>
-      {drawn}
-    </RowTip>
-  );
+  return <RowTip content={content}>{drawn}</RowTip>;
 }
 
 function MarkedRowTip({ content, children }: { content: string; children: ReactElement<{ ref?: Ref<HTMLElement> }> }) {
   const ref = useRef<HTMLElement>(null);
   const open = useKeyboardOn(ref);
   return (
-    <RowTip content={content} when={offStatusMark} open={open || undefined}>
+    <RowTip content={content} open={open || undefined}>
       {cloneElement(children, { ref })}
     </RowTip>
   );
@@ -229,7 +222,7 @@ function drawRowAgents(props: RowAgentsProps, labels: SessionLabels, said: strin
       <span className="ib-atiles" aria-hidden="true">
         {shown.map((g) => (
           <span className="ib-atile" key={g.name} data-agent-host={g.host ?? ''}>
-            <HostMark host={g.mark ?? g.host} agent={g.session} script={g.script} />
+            <HostMark host={g.mark ?? g.host} agent={g.session} script={g.script} tip={false} />
           </span>
         ))}
       </span>
@@ -284,7 +277,7 @@ function drawRowAgentTiles(props: RowAgentsProps, labels: SessionLabels, said: s
     <span className="ib-atiles" role="img" aria-label={words} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)}>
       {shown.map((g) => (
         <span className="ib-atile" key={g.name} aria-hidden="true" data-agent-host={g.host ?? ''}>
-          <HostMark host={g.mark ?? g.host} agent={g.session} script={g.script} />
+          <HostMark host={g.mark ?? g.host} agent={g.session} script={g.script} tip={false} />
         </span>
       ))}
       {more > 0 && (
