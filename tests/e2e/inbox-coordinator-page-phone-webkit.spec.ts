@@ -3,8 +3,8 @@
  * the compiled binary. Its header was wider than the screen and its Back button, focused on open, sat past the edge: the
  * whole page opened pushed off to the left with no way to drag it back.
  *
- * At 320, 390 and 430 px and on its side, light and dark: nothing is past an edge, every control can be tapped, each
- * menu is the phone's sheet and its choice is kept, Save can be reached above the keyboard, Back returns to the chat.
+ * At 320, 390 and 430 px and on its side, light and dark: nothing is past an edge, every control can be tapped, the
+ * agent sheet and project picker keep their choices, Save can be reached above the keyboard, Back returns to the chat.
  *
  * Pictures: PLANNOTATOR_COORDINATOR_PAGE_SHOTS (default .local/proof/coordinator-page-phone).
  */
@@ -30,6 +30,7 @@ test.beforeAll(async () => {
   const root = inboxScratch('inbox-coordinator-page-phone-');
   const [home, dataDir] = [join(root, 'home'), join(root, 'data')];
   for (const dir of [home, dataDir]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true } }));
   markTourDecided(dataDir);
   const env = {
     PATH: '/usr/bin:/bin',
@@ -90,9 +91,9 @@ const faults = (page: Page, root: string) =>
       if (/auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1) bad.push(`scrolls sideways (${el.scrollWidth} in ${el.clientWidth}): ${what}`);
       if (r.left < -0.5 || r.right > width + 0.5) bad.push(`past the edge (${Math.round(r.left)}..${Math.round(r.right)} of ${width}): ${what}`);
       // A thread's name in an activity line is a link inside a sentence; its line is the target.
-      if (!el.matches('button:not(.ib-co-link), [role^="menuitem"]')) continue;
+      if (!el.matches('button:not(.ib-co-link), [role^="menuitem"], [role="option"]')) continue;
       const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
-      const box = el.closest('.ib-co-pagebody, .ib-pm')?.getBoundingClientRect();
+      const box = el.closest('.ib-co-pagebody, .ib-pm, .ib-cp-list')?.getBoundingClientRect();
       if (y < 0 || y > innerHeight || (box && (y < box.top || y > box.bottom))) continue;
       // A 44 px touch around its middle, drawn that tall or not.
       for (const at of [y - 21, y, y + 21]) {
@@ -146,7 +147,7 @@ const SIZES = [
 ];
 for (const { name, width, height } of SIZES)
   for (const colorScheme of ['light', 'dark'] as const)
-    test(`${name} ${colorScheme}: the page opens in place, its menus are sheets, and it can be edited and left`, async ({ browser }) => {
+    test(`${name} ${colorScheme}: the page opens in place, its phone pickers keep their choices, and it can be edited and left`, async ({ browser }) => {
       const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme, reducedMotion: 'reduce' });
       const page = await context.newPage();
       const shot = async (what: string) => {
@@ -186,19 +187,32 @@ for (const { name, width, height } of SIZES)
         await expect(setup(page).getByText('harbor_release_notes_')).toBeVisible();
         expect(await faults(page, '[data-coordinator-page]')).toEqual([]);
 
-        // Each menu a sheet, its choice kept: the last kind of agent offered, and the longest project name.
-        for (const [label, choice] of [['Starts new threads with', 'Vibe'], ['Looks after', LONG]] as const) {
-          const trigger = setup(page).getByRole('button', { name: `${label}:` });
-          await trigger.tap();
-          const menu = page.locator('.ib-pm-pos[data-phone] .ib-pm');
-          await expect(menu).toBeVisible();
-          if (label === 'Starts new threads with') await shot('menu');
-          // Its lowest rows may be under the fold on a short screen: every one is checked as it is now.
-          expect(await faults(page, '.ib-pm')).toEqual([]);
-          await menu.getByRole('menuitemradio', { name: choice, exact: true }).tap();
-          await expect(menu).toHaveCount(0);
-          await expect(trigger).toHaveAccessibleName(`${label}: ${choice}`);
-        }
+        const agent = setup(page).getByRole('button', { name: /^Starts new threads with:/ });
+        await agent.tap();
+        const menu = page.locator('.ib-pm-pos[data-phone] .ib-pm');
+        await expect(menu).toBeVisible();
+        await shot('menu');
+        expect(await faults(page, '.ib-pm')).toEqual([]);
+        await menu.getByRole('menuitemradio', { name: 'Vibe', exact: true }).tap();
+        await expect(menu).toHaveCount(0);
+        await expect(agent).toHaveAccessibleName('Starts new threads with: Vibe');
+
+        const looks = setup(page).getByRole('button', { name: /^Looks after:/ });
+        await looks.tap();
+        const picker = setup(page).locator('[data-compose-folders][data-phone]');
+        const all = picker.getByRole('option', { name: /^All projects/ });
+        await expect(all).toHaveAttribute('aria-selected', 'true');
+        await expect(picker.getByRole('option', { name: new RegExp('^' + LONG) })).toHaveAttribute('aria-selected', 'true');
+        expect(await faults(page, '[data-compose-folders]')).toEqual([]);
+        // Turning off All leaves the coordinator's own long-named project selected.
+        await all.tap();
+        await expect(all).toHaveAttribute('aria-selected', 'false');
+        await shot('projects');
+        const back = picker.getByRole('button', { name: 'Back' });
+        if (name === 'side') await back.press('Enter');
+        else await back.tap();
+        await expect(picker).toHaveCount(0);
+        await expect(looks).toHaveAccessibleName(`Looks after: ${LONG}`);
         await shot('chosen');
         expect(await faults(page, '[data-coordinator-page]')).toEqual([]);
 

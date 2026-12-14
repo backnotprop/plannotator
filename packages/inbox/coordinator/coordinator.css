@@ -490,8 +490,9 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 }
 /* "Looks after": New coordinator's folder menu, under its button on the setup page. */
-.ib-co-ticks { position: relative; }
-.ib-co-ticks > .ib-cp-picker.ib-cp-folders { top: calc(100% + 4px); left: auto; right: 0; width: min(440px, calc(100vw - 48px)); white-space: normal; }
+.ib-co-ticks { position: relative; display: flex; min-width: 0; }
+.ib-co-ticks > .ib-cp-picker { white-space: normal; }
+.ib-co-ticks > .ib-cp-picker.ib-cp-folders:not([data-phone]) { top: calc(100% + 4px); left: auto; right: 0; width: min(440px, calc(100vw - 48px)); }
 
 /* Which agent runs it (CoordinatorAgent.tsx): the menu's rows name the agent, then its project muted; the new agent's
    choice and the start under way sit under the row, inside "How it runs". */
