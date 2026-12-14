@@ -15,8 +15,8 @@
  *
  * A real Chromium against the compiled binary: picks, a comment on an attached
  * file and an open question, with and without the file beside the thread, at
- * 1440, 1280, 900, 810 (stacked), 390 and 320 (phones), and a thread with 12
- * questions left open. Screenshots in $PLANNOTATOR_THREAD_FOOT_SHOTS (default
+ * 1440, 1280, 900, 810 (stacked), 390 and 320 (phones), and a thread with 10
+ * questions left open and a long draft (3 picks, 12 comments). Screenshots in $PLANNOTATOR_THREAD_FOOT_SHOTS (default
  * .local/proof/thread-foot/). The first test only takes them, so it also runs
  * against an older binary for "before" pictures (`--grep pictures`).
  */
@@ -87,10 +87,12 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await post(`/api/inbox/messages/${checkout.message_id}/picks`, {
     questions: [{ key: checkout.questions[0]!.key, revision: 0, answer: { v: 1, key: checkout.questions[0]!.key, kind: 'single', prompt: checkout.questions[0]!.prompt, selected: ['Yes'] } }],
   });
+  // The onboarding draft is long enough ("3 picks, 12 comments") that a 440 px thread has to drop its words (step 4).
   await post(`/api/inbox/messages/${many.message_id}/picks`, {
-    questions: [{ key: many.questions[0]!.key, revision: 0, answer: { v: 1, key: many.questions[0]!.key, kind: 'single', prompt: many.questions[0]!.prompt, selected: ['Keep'] } }],
+    questions: many.questions.slice(0, 3).map((q) => ({ key: q.key, revision: 0, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['Keep'] } })),
   });
-  for (const [sent, id] of [[checkout, 'ann-checkout'], [many, 'ann-many']] as const) {
+  const comments = [[checkout, 'ann-checkout'], ...Array.from({ length: 12 }, (_, i) => [many, i === 0 ? 'ann-many' : `ann-many-${i + 1}`])] as [Sent, string][];
+  for (const [sent, id] of comments) {
     await post('/api/inbox/annotations', {
       attachment_id: sent.attachments![0]!.id,
       version: 'current',
@@ -263,24 +265,24 @@ for (const width of [390, 320]) {
 
 test('step 4 keeps the comment count in the Draft pill; the pick words go', async () => {
   const { page } = world;
-  // Beside a file the thread is 440 wide: "12" open questions take the row to step 4 (the checkout's "1" stops at
-  // step 3, its words whole, the comment count among them).
+  // Beside a file the thread is 440 wide: the onboarding draft's "3 picks, 12 comments" take the row to step 4 (the
+  // checkout's "1 pick, 1 comment" stops at step 3, its words whole, the comment count among them).
   for (const l of [{ width: 1440, file: true, thread: 'many' }, { width: 1280, file: true, thread: 'many' }] as Layout[]) {
     await open(l);
     const m = await measure(page);
     expect(m.fit, nameOf(l)).toContain('draft');
     await expect(page.locator('.ib-pfoot [data-draft-pill-count]'), nameOf(l)).toBeVisible();
-    await expect(page.locator('.ib-pfoot [data-draft-pill-count]')).toHaveText('1');
+    await expect(page.locator('.ib-pfoot [data-draft-pill-count]')).toHaveText('12');
     // Visually hidden text (a 1 px clipped box), not removed.
     expect(await page.locator('.ib-pfoot .ib-draft-foot .ib-st').evaluate((el) => el.getBoundingClientRect().width), nameOf(l)).toBeLessThanOrEqual(1);
     // The words stay for a screen reader: Send is described by all of it.
-    await expect(page.locator('.ib-pfoot [data-foot-buttons] .ib-btn.ib-pri')).toHaveAccessibleDescription(/^Draft, 1 pick, 1 comment\b/);
+    await expect(page.locator('.ib-pfoot [data-foot-buttons] .ib-btn.ib-pri')).toHaveAccessibleDescription(/^Draft, 3 picks, 12 comments\b/);
     // The pill's count is the comments button; the clipped words leave the Tab order.
     const words = page.locator('.ib-pfoot button[data-draft-comments]');
     expect(await words.evaluate((el: HTMLElement) => (el.focus(), document.activeElement === el)), nameOf(l)).toBe(false);
     const pill = page.locator('.ib-pfoot button[data-draft-pill-count]');
     await pill.click();
-    await expect(page.getByRole('dialog', { name: '1 comment', exact: true })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '12 comments', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(pill).toBeFocused();
   }

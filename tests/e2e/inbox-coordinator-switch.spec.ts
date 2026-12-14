@@ -161,6 +161,28 @@ test.afterAll(async () => {
   }
 });
 
+test('the coordinator and agent headings fold independently and retain the chat portrait across reloads', async () => {
+  const crew = page.locator('[data-sidebar-section="coordinators"]');
+  const agents = page.locator('[data-sidebar-section="agents"]');
+  const row = page.locator('[data-coordinator-nav]');
+  const face = row.locator('img');
+  await expect(face).toBeVisible();
+  await expect.poll(() => face.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  const portrait = await face.getAttribute('src');
+  await expect(pane().locator('[data-co-head] img')).toHaveAttribute('src', portrait!);
+  await crew.click();
+  await expect(row).toHaveCount(0);
+  await expect(agents).toHaveAttribute('aria-expanded', 'true');
+  await page.reload();
+  await expect(crew).toHaveAttribute('aria-expanded', 'false');
+  await agents.click();
+  await crew.click();
+  await expect(agents).toHaveAttribute('aria-expanded', 'false');
+  await expect(face).toHaveAttribute('src', portrait!);
+  await expect(row).toHaveAttribute('aria-current', 'page');
+  await agents.click();
+});
+
 test('a new agent: picked from the chat\'s "…" with its model, Pi stays in charge while it starts, then it has the chat', async () => {
   // Slow enough to see the start, and to reload in the middle of it.
   fake.configure({ startDelayMs: 6_000, workMs: 300, body: 'I have taken over. The changelog and the download page are moving. The signing fix waits on you.' });
@@ -228,5 +250,12 @@ test('a phone: the same menu as a sheet', async () => {
   await openSwitch();
   await expect(menu().locator('[data-co-agent-start="claude-code"]')).toBeVisible();
   await shot('08-phone-menu');
+  // The new agent's models fill the phone's screen, as New message's do.
+  await menu().locator('[data-co-agent-start="claude-code"]').click();
+  await setup().locator('[data-co-agent-new="claude-code"] [data-compose-choice]').click();
+  const picker = setup().locator('.ib-cp-picker[data-phone]');
+  await expect(picker).toBeVisible();
+  expect(await picker.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+  await shot('09-phone-models');
   expect(errors).toEqual([]);
 });

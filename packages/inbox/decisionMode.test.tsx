@@ -5,7 +5,7 @@
  * seeds Claude Code asking two questions, one Stopped, and Codex asking one in the same thread).
  *
  * What is proved: on by default, and no global way in (no sidebar row, no list-header button); the one way in,
- * "Decide these N" in a thread's open-questions list, only from two decisions; the Capabilities switch off hides it
+ * "Decide these N" in a thread's open-questions list ("Decide this one" with one); the Capabilities switch off hides it
  * and the route. Each card is the thread's own question card, and its answer is the thread's draft ("Draft"). Nothing
  * sends without the person's press (the old 5 s Hold is gone): Send sends only what is answered, one reply per agent
  * session, and leaves the rest open. Closing asks nothing and keeps every answer as a draft, words typed just before
@@ -363,7 +363,7 @@ test.skipIf(!hasDom)('on by default with no global way in; the Capabilities swit
   }
 }, 40_000);
 
-test.skipIf(!hasDom)('the thread\'s way in: "Decide these N" at the top of its open-questions list from two decisions, none at one', async () => {
+test.skipIf(!hasDom)('the thread\'s way in: "Decide these N" at the top of its open-questions list, and "Decide this one" with one decision', async () => {
   const single = await otherThread(`ses_one_${world.decide.sessionB}`, ['Bump the lockfile now?']);
   try {
     const el = await renderApp(`#thread=${world.decide.a}`);
@@ -375,13 +375,16 @@ test.skipIf(!hasDom)('the thread\'s way in: "Decide these N" at the top of its o
     expect(entry.getAttribute('aria-haspopup')).toBe('dialog');
     // The list's first row, before the questions.
     expect(list.querySelector('[data-thread-decide], [data-open-question]')).toBe(entry);
-    // A thread with one decision: answered on its card, no Decide row.
+    // A thread with one decision offers it too, and its dialog holds that one.
     unmountApp();
     const other = await renderApp(`#thread=${single}`);
     const one = await openQuestionsOf(other, single);
-    await until(() => one.querySelectorAll('[data-open-question]').length === 1, "the one-question thread's list");
-    await settle();
-    expect(one.querySelector('[data-thread-decide]')).toBeNull();
+    await until(() => one.querySelector('[data-thread-decide]') !== null, 'Decide this one');
+    expect(one.querySelector('[data-thread-decide]')!.textContent?.trim()).toBe('Decide this one');
+    await openDecide(other, single);
+    expect(dialog()!.querySelector('[data-decision-head]')!.textContent).toContain('1 of 1');
+    closeDialog();
+    await until(() => dialog() === null, 'the dialog to close');
   } finally {
     await apiPost(`/api/inbox/messages/${single}/resolve`, { resolved: true });
   }

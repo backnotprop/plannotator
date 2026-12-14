@@ -95,7 +95,7 @@ export function useDecideSitting({
   }, [decisionWatch]);
   // The sitting's thread is always one of them.
   if (decisionModeOn && decide) watch(decide.thread);
-  /** A thread's "Decide these N": decision mode on, no sitting going, and two or more of its decisions waiting. */
+  /** A thread's "Decide these N": decision mode on, no sitting going, and one or more of its decisions waiting. */
   const decideInThread = (threadId: string) => {
     if (decisionModeOn) watch(threadId);
     if (!decisionModeOn || !decisions || decide) return null;
