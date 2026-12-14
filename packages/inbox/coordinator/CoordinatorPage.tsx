@@ -1,7 +1,7 @@
 /**
  * A coordinator's own page, "Instructions and setup" (docs/agent-guides/inbox-coordinator.md; the owner's yes on the
  * drawn page, 2026-12-03): the person's own instructions (kept in the Inbox, edited in place), how it runs (the agent
- * that runs it, CoordinatorAgent.tsx; the one it starts threads with, how many at once, what it looks after), its recent
+ * that runs it, CoordinatorAgent.tsx; the one it starts threads with, what it looks after), its recent
  * activity, and Stop coordinator. Reached from the chat's "…" menu; it takes the chat's place until Back to
  * chat. On a phone its header is every phone screen's: Back first, named by the chat, then the title. Reminders are not
  * drawn yet: nothing sets one.

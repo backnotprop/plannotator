@@ -443,6 +443,8 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
   .pn-inbox .ib-co-switching :is(.ib-co-link, .ib-run-btn) { position: relative; }
   .pn-inbox .ib-co-switching .ib-co-link::after { content: ''; position: absolute; inset: -14px -10px; }
   .pn-inbox .ib-co-switching .ib-run-btn::after { content: ''; position: absolute; inset: -11px -2px; }
+  /* Cancel's touch, 14 px up from its words, stays off the run line's own buttons. */
+  .pn-inbox .ib-co-switching > .ib-co-hint { margin-top: 14px; }
 }
 
 /* A Threads row's peek (CoordinatorPeek.tsx; the owner's pick "One quiet fill": "fill is fine only when open"). Only
