@@ -5183,7 +5183,7 @@ function Inbox() {
       />
     );
   } else if (route.page === 'accounts') {
-    main = <AccountsPage phone={phone} />;
+    main = <AccountsPage phone={phone} adding={settings?.experimental?.accounts?.on === true} />;
   } else if (route.page === 'drafts') {
     main = (
       <DraftsPage

@@ -1,0 +1,33 @@
+import type { InboxExperimentalSettings } from '../api';
+import type { ExperimentalSwitch } from '../capabilities';
+import { Switch } from './SoundRow';
+
+/**
+ * Settings → Capabilities → Experimental → Several accounts (docs/agent-guides/inbox-accounts.md), after Super threads.
+ * Off by default. On, the Accounts page has Add account, and an added account's row has Remove; each account keeps its
+ * own folder, so several stay signed in at once. One set across linked computers. Locked while PLANNOTATOR_EXPERIMENTAL
+ * decides it. Nothing while the Inbox reports no such switch (an older one).
+ */
+export function AccountsSwitchRow({
+  experimental,
+  onToggleExperimental,
+}: {
+  experimental: InboxExperimentalSettings | null;
+  onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
+}) {
+  const value = experimental?.accounts;
+  if (!value || !onToggleExperimental) return null;
+  return (
+    <div className="ib-prow" data-settings-accounts-switch="">
+      <span className="ib-txt">
+        <span className="ib-l" id="ib-accounts-switch-label">Several accounts</span>
+        <span className="ib-desc">
+          {value.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${value.env ? 'on' : 'off'}.` : 'Add more Claude accounts on the Accounts page, each signed in once, and see the usage of every one.'}
+        </span>
+      </span>
+      <span className="ib-ctl">
+        <Switch on={value.on} labelledBy="ib-accounts-switch-label" disabled={value.env !== null} onClick={() => onToggleExperimental(!value.on, 'accounts')} />
+      </span>
+    </div>
+  );
+}

@@ -1,8 +1,11 @@
-import { useEffect, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { HostMark, Icon } from '../icons';
 import { useOverview } from '../useOverview';
 import { ageText, overviewNearLimit, resetText, type OverviewCell, type OverviewGroup, type OverviewRow } from '../accountsOverview';
 import { SidebarTrigger } from '../shell/sidebar';
+import { inboxApi } from '../api';
+import { useAccounts } from '../useAccounts';
+import { AccountAdd } from './AccountAdd';
 
 function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now: Date }) {
   if ('none' in cell) {
@@ -30,7 +33,26 @@ function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now:
   );
 }
 
-function AccountRow({ row, group, now }: { row: OverviewRow; group: OverviewGroup; now: Date }) {
+/** Remove on an added account's row (experimental.accounts): signs that folder out, then deletes it. Main has none. */
+function RemoveAccount({ removable, name, onRemoved }: { removable: { id: string; machine: string | null }; name: string; onRemoved: () => void }) {
+  const [state, setState] = useState<'idle' | 'removing' | 'failed'>('idle');
+  const remove = async () => {
+    setState('removing');
+    const answer = await inboxApi.claudeAccountRemove(removable.id, removable.machine).catch(() => null);
+    if (answer?.state === 'removed' || answer?.state === 'not_found') onRemoved();
+    else setState('failed');
+  };
+  return (
+    <div className="ib-ov-act" data-ov-remove={state}>
+      {state === 'failed' && <span className="ib-ov-rmfail">Couldn’t sign out; kept.</span>}
+      <button type="button" className="ib-ov-txt ib-ov-rm" aria-label={`Remove ${name}`} disabled={state === 'removing'} onClick={() => void remove()}>
+        {state === 'removing' ? 'Removing…' : 'Remove'}
+      </button>
+    </div>
+  );
+}
+
+function AccountRow({ row, group, now, onRemoved }: { row: OverviewRow; group: OverviewGroup; now: Date; onRemoved: (() => void) | null }) {
   const agents = row.agents > 0 ? `${row.agents} ${row.agents === 1 ? 'agent' : 'agents'}` : null;
   const sub = [row.note, agents, row.extra, row.stale && row.readAt !== null ? `read ${ageText(row.readAt, now.getTime())}` : null].filter(Boolean).join(' · ');
   return (
@@ -54,12 +76,17 @@ function AccountRow({ row, group, now }: { row: OverviewRow; group: OverviewGrou
       ) : (
         row.cells.map((cell, i) => <Meter key={group.columns[i]} cell={cell} column={group.columns[i]!} now={now} />)
       )}
+      {onRemoved && row.removable && <RemoveAccount removable={row.removable} name={row.name} onRemoved={onRemoved} />}
     </div>
   );
 }
 
-export function AccountsPage({ phone }: { phone: boolean }) {
+export function AccountsPage({ phone, adding = false }: { phone: boolean; adding?: boolean }) {
   const { groups, busy, newest, now, refresh } = useOverview();
+  const { machines } = useAccounts();
+  const [addOpen, setAddOpen] = useState(false);
+  const readAgain = () => refresh(true);
+  const add = adding && addOpen ? <AccountAdd rows={groups.find((group) => group.tool === 'claude-code')?.rows ?? []} machines={machines.map(({ id, name }) => ({ id, name }))} onAdded={readAgain} onClose={() => setAddOpen(false)} /> : null;
   useEffect(() => refresh(), [refresh]);
   const clock = new Date(now);
 
@@ -83,7 +110,13 @@ export function AccountsPage({ phone }: { phone: boolean }) {
           <Icon name="refresh" size={15} />
           Refresh
         </button>
+        {adding && (
+          <button type="button" className="ib-btn ib-sm ib-ov-addbtn" data-ov-add-open="" disabled={addOpen} onClick={() => setAddOpen(true)}>
+            Add account
+          </button>
+        )}
       </div>
+      {!groups.some((group) => group.tool === 'claude-code') && add}
       {groups.length === 0 && !busy && <p className="ib-ov-empty">No Claude Code, Codex or OpenCode account found on this computer.</p>}
       {groups.map((group) => (
         <section key={group.tool} className="ib-ov-tool" aria-label={group.name} data-ov-tool={group.tool}>
@@ -101,9 +134,10 @@ export function AccountsPage({ phone }: { phone: boolean }) {
           {group.line && <p className="ib-ov-line">{group.line}</p>}
           <div role="list">
             {group.rows.map((row) => (
-              <AccountRow key={row.key} row={row} group={group} now={clock} />
+              <AccountRow key={row.key} row={row} group={group} now={clock} onRemoved={adding ? readAgain : null} />
             ))}
           </div>
+          {group.tool === 'claude-code' && add}
         </section>
       ))}
     </section>

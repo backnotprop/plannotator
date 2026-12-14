@@ -45,6 +45,7 @@ import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
 import { AssistantSettings } from '../assistant/AssistantSettings';
 import { AssistantSwitchRow } from '../assistant/AssistantSwitchRow';
 import { SuperSwitchRow } from '../super/SuperSwitchRow';
+import { AccountsSwitchRow } from './AccountsSwitchRow';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
@@ -634,6 +635,7 @@ function CapabilitiesSection({
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <SuperSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <AccountsSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">
