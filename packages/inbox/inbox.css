@@ -6969,7 +6969,11 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-st-line[data-popup-open] .ib-oq-chev { transform: none; }
 /* A finger gets 44 px without the row growing. */
 @media (pointer: coarse) { .ib-st-line::after { content: ""; position: absolute; inset: -6px 0; } }
-.ib-st-words { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+/* One line, never a cut letter: the name ends in "…" down to a few letters; short of that, it leaves with its "·"
+   (and the tail with its own) for a second line that is never shown, and "Step 3 of 6" stays whole. */
+.ib-st-words { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 0 6px; line-height: 1.25; height: 1.25em; min-width: 0; overflow: hidden; }
+.ib-st-lead { display: flex; align-items: center; gap: 6px; flex: 1 0 3.5em; min-width: 0; max-width: max-content; }
+.ib-st-trail { display: flex; align-items: center; gap: 6px; flex: none; }
 .ib-st-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
 .ib-st-at, .ib-st-dot, .ib-st-tail { flex: none; color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib-st-line[data-steps-state="waiting"] .ib-st-name, .ib-st-line[data-steps-state="waiting"] .ib-st-tail { color: var(--ib-st-amber); }

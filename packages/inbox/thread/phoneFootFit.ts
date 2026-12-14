@@ -57,8 +57,9 @@ export function fitPhoneFootRow(row: HTMLElement): PhoneFootFit | null {
     else row.removeAttribute('data-fit');
     if (oq) drawOpenQuestionsForm(oq, { form: fit.form, tight: false });
     const boxes = lineBoxes(buttons);
-    // The checklist's line is sized as if empty (inbox.css `.ib-st-edge`): its words must fit inside it too ("· as of 2:40 PM").
-    const stepsFit = [...buttons.querySelectorAll<HTMLElement>('.ib-st-words')].every((w) => w.scrollWidth <= w.clientWidth + 1);
+    // The checklist's line is sized as if empty (inbox.css `.ib-st-edge`): its words must all stay on it too ("· as of
+    // 2:40 PM"); what does not fit goes to a hidden second line.
+    const stepsFit = [...buttons.querySelectorAll<HTMLElement>('.ib-st-words')].every((w) => w.scrollWidth <= w.clientWidth + 1 && w.scrollHeight <= w.clientHeight + 1);
     if (onOneRow(boxes.map((r) => r.top + r.height / 2)) && boxes.every((r) => r.right <= width.right + 1 && r.left >= width.left - 1) && stepsFit) return fit;
   }
   return fit;

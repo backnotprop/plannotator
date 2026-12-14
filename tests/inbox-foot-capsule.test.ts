@@ -44,6 +44,23 @@ describe('the uniform foot', () => {
     for (const rule of joins) for (const s of rule.selectors.filter(thumb)) expect(s, s).toContain('.ib-ack:not([aria-pressed="true"])');
   });
 
+  test('the step line never shows a cut letter: the name keeps a few letters and its "…", or leaves the line whole with its "·"', () => {
+    const one = (selector: string) => {
+      const rule = rules.find((r) => r.selectors.includes(selector));
+      expect(rule, selector).toBeDefined();
+      return (prop: string) => decl(rule!, prop)?.split(':').slice(1).join(':').trim();
+    };
+    // What does not fit goes to a second line that is never shown, not under the clip at the line's end.
+    const words = one('.ib-st-words');
+    expect([words('flex-wrap'), words('overflow')]).toEqual(['wrap', 'hidden']);
+    expect(`${words('line-height')}em`).toBe(words('height')!);
+    // The name with its "·" is one piece that never shrinks below its few letters, and grows no wider than its words.
+    const lead = one('.ib-st-lead');
+    expect(lead('flex')).toMatch(/^1 0 [1-9][\d.]*em$/);
+    expect(lead('max-width')).toBe('max-content');
+    expect(one('.ib-st-trail')('flex')).toBe('none');
+  });
+
   test("a mouse click's lingering focus does not fill the group: it fills on keyboard focus (focus-visible) only", () => {
     const fills = rules.filter((r) => r.selectors.some((s) => s.includes('.ib-footbtns')) && /background/.test(props(r).join()));
     expect(fills.length).toBeGreaterThan(0);
