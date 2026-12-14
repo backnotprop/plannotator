@@ -56,6 +56,12 @@ describe.if(hasDom)('HtmlViewer resourcePolicy', () => {
     expect((await render({ resourcePolicy: 'self-contained', sandbox: 'allow-scripts', hostNavigates: false })))
       .toBe(frame);
   });
+  test('a host whose pages send forms (hosted Spaces) gets the forms sandbox it asks for, never same-origin', async () => {
+    const { render } = mount();
+    const frame = await render({ resourcePolicy: 'self-contained', sandbox: 'allow-scripts allow-forms' });
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+    expect(frame.srcdoc).toContain("form-action 'none'");
+  });
   test('policy changes replace the frame in both directions, while unchanged policies keep it', async () => {
     const { render } = mount();
     const original = await render();
