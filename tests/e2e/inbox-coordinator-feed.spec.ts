@@ -402,7 +402,7 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   await expect.poll(() => footInView(pane), { timeout: 10_000 }).toBe(true);
   fake.configure({ hold: false, answer: 'The changelog is done.' });
   await expect(pane.getByText('The changelog is done.')).toBeInViewport({ timeout: 60_000 });
-  await expect(page.getByText(/^1 new$/)).toHaveCount(0);
+  await expect(pane.locator('.ib-npill-wrap').getByText(/1 new/)).toBeHidden();
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
