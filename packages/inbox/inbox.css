@@ -7026,6 +7026,54 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   .ib-footbtns:has(> .ib-st-edge) .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
   .pn-inbox .ib-footbtns:has(> .ib-st-edge) .ib-btn.ib-ack { min-width: 44px; justify-content: center; }
 }
+/* One centre line for the foot row: every mark (icons, the step mark, the keycap, the 👍's box) sits on the text's
+   x-height centre. Flex centring puts a mark on the centre of Inter's content area, which is its cap-height centre;
+   the x-height centre is 0.04em lower ((ascent − descent − x-height) / 2, measured: 0.53 px at 13.5 px). */
+.pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-btn-kbd, .ib-ack-emoji, .ib-oq-chev) { translate: 0 0.04em; }
+.pn-inbox .ib-pfoot .ib-footrow .ib-oq-chev > .ib-ic { translate: none; }
+/* The answers, "↩ Reply R │ 👍" (the owner's pick "D · Ghost capsule", 2026-12-14). Off a phone: type at rest, no
+   pill; 👍 without its words (they stay its name, and its tip says them). Reached (the pointer on either, or focus in
+   either), both fill in as one capsule, the hairline between, the half under the pointer a step lighter. Only colours
+   change, so nothing moves or resizes; each half is its own target (32 px tall) with its own focus ring. The hairline
+   is the 👍's (`.ib-react::before`), so it leaves with it. A phone keeps its foot. */
+/* (Not the phone query: written out, as `not (… or …)` does not survive the build's minifier.) */
+@media (width > 767px) and (height > 500px), (width > 1023px), (width > 767px) and (pointer: fine), (width > 767px) and (pointer: none) {
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]),
+  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack:not([aria-pressed="true"]) { border-color: transparent; background: transparent; }
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]),
+  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack { border-radius: 999px; }
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]):has(+ .ib-react) { padding-inline-end: 10px; border-start-end-radius: 0; border-end-end-radius: 0; }
+  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack { padding-inline: 10px; border-start-start-radius: 0; border-end-start-radius: 0; }
+  .pn-inbox .ib-footbtns > [data-reply-button] + .ib-react .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
+  /* The halves touch: the row's gap is taken back (8 px, 6 px when tight). */
+  .pn-inbox .ib-footbtns > [data-reply-button] + .ib-react { margin-inline-start: -8px; }
+  .pn-inbox .ib-footrow[data-fit~="tight"] .ib-footbtns > [data-reply-button] + .ib-react,
+  .pn-inbox .ib-footbtns:has(> [data-fit-tight]) > [data-reply-button] + .ib-react { margin-inline-start: -6px; }
+  .pn-inbox .ib-footbtns > [data-reply-button] + .ib-react::before { content: ""; position: absolute; z-index: 1; inset-inline-start: -0.5px; top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); pointer-events: none; }
+  /* Reached: the capsule's fill on both halves; the half under the pointer one step lighter. A pressed 👍 keeps its green. */
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]):is(:hover, :focus-visible),
+  .pn-inbox .ib-pfoot .ib-footbtns:has(> [data-reply-button] + .ib-react:is(:hover, :focus-within)) > .ib-btn[data-reply-button],
+  .pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-btn[data-reply-button]:is(:hover, :focus-visible)) > [data-reply-button] + .ib-react > .ib-btn.ib-ack:not([aria-pressed="true"]),
+  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react:focus-within > .ib-btn.ib-ack:not([aria-pressed="true"]) { background: var(--ib-ft-bg-s, var(--muted)); }
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:not([data-edit-draft]):hover,
+  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack:not([aria-pressed="true"]):hover { background: var(--ib-ft-hover-s, color-mix(in oklch, var(--foreground) 12%, var(--muted))); }
+  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:focus-visible,
+  .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  @media (prefers-reduced-motion: reduce) {
+    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button], .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack { transition: none; }
+  }
+  /* Forced colors drop the fill: the reached capsule keeps its edge. */
+  @media (forced-colors: active) {
+    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]:is(:hover, :focus-visible),
+    .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack:is(:hover, :focus-visible) { border-color: ButtonText; }
+    .pn-inbox .ib-footbtns > [data-reply-button] + .ib-react::before { background: ButtonText; }
+  }
+  /* A finger on a touch computer gets 44 px without the row growing. */
+  @media (pointer: coarse) {
+    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button], .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack { position: relative; }
+    .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn[data-reply-button]::after, .pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button] + .ib-react > .ib-btn.ib-ack::after { content: ""; position: absolute; inset: -6px 0; }
+  }
+}
 .ib-stpie { flex: none; }
 .ib-stpie .o { fill: none; stroke: color-mix(in oklch, var(--foreground) 30%, transparent); stroke-width: 1.3; }
 .ib-stpie .w { fill: color-mix(in oklch, var(--foreground) 55%, transparent); }
