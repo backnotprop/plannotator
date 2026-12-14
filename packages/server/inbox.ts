@@ -6673,14 +6673,27 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onMade: (c) => coordinatorMadeNotes!.made(c),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
-    onProjects: (c) => {
-      launch.setAlsoFolders(c.thread_id, coordinatorOpens(coordinatorSettings(c)).flatMap((id) => store.project(id)?.root ?? []));
-      coordinatorMadeNotes!.projectsChanged(c);
+    // A project opens by the folders picked of it (a worktree, a subfolder), else by its root, so nothing wider than was picked opens.
+    onProjects: async (c, { scope, folder }) => {
+      const picked = [...(launch.openFolders(c.thread_id)?.folders ?? []), ...(folder ? [folder] : [])];
+      const of = new Map(await Promise.all(picked.map(async (one) => [one, (await resolveProject(one).catch(() => null))?.id ?? null] as const)));
+      // Read again after the wait: the last Save's projects hold.
+      const now = coordinators.get(c.id) ?? c;
+      const folders = coordinatorOpens(coordinatorSettings(now)).flatMap((id) => {
+        const its = picked.filter((one) => of.get(one) === id);
+        return its.length > 0 ? its : (store.project(id)?.root ?? []);
+      });
+      if (launch.setAlsoFolders(c.thread_id, folders) || scope) coordinatorMadeNotes!.projectsChanged(now);
     },
-    projectOfFolder: async (folder, create) => (await resolveProject(await launch.folderToOpen(folder, create))).id,
+    projectOfFolder: async (folder, create) => {
+      const real = await launch.folderToOpen(folder, create);
+      return { id: (await resolveProject(real)).id, folder: real };
+    },
     ticked: async (threadId) => {
       const root = store.message(threadId);
-      if (!root?.launch) return [];
+      if (!root) return [];
+      // A session already running: nothing was ticked beside its own project, and "All projects" off still means only that.
+      if (!root.launch) return [root.project_id];
       const ids = [root.project_id];
       for (const folder of root.launch.also_folders ?? []) ids.push((store.listProjects().find((p) => p.root === folder) ?? (await resolveProject(folder))).id);
       return [...new Set(ids)];
@@ -6689,8 +6702,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // What its setup page says, under the recap and the made note (coordinator-setup-words.ts).
   const coordinatorSetup = (c: InboxCoordinator): string => {
     const looks = coordinatorSettings(c).looks_after;
-    const names = (ids: readonly string[]) => ids.map((id) => store.project(id)?.name ?? id);
-    return coordinatorSetupLines({ projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), instructions: c.instructions?.text });
+    const names = (ids: readonly string[]) => ids.flatMap((id) => store.project(id)?.name ?? []);
+    return coordinatorSetupLines({ projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), given: launch.openFolders(c.thread_id)?.given ?? false, instructions: c.instructions?.text });
   };
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {
@@ -6915,7 +6928,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
   };
   // A reply sent to a new session in place of the one that ended (packages/server/inbox-reply-launch.ts).
-  const replyLaunch = createInboxReplyLaunch({ store, launch, live, resolveProject, orcaChatOf: (session) => orcaWake.chatOf(session) });
+  const replyLaunch = createInboxReplyLaunch({
+    store, launch, live, resolveProject,
+    opens: (threadId) => {
+      const c = coordinatorOn() ? coordinators.list().find((one) => !one.ended_at && one.thread_id === threadId) : null;
+      return c ? (launch.openFolders(threadId)?.folders ?? coordinatorOpens(coordinatorSettings(c)).flatMap((id) => store.project(id)?.root ?? [])) : [];
+    },
+    orcaChatOf: (session) => orcaWake.chatOf(session) });
   // A Combine's files copied from a linked computer wait as uploads until its new thread is here (inbox-combine-across.ts).
   let combineUploads: () => string[] = () => [];
   let assistantUploads: () => string[] = () => [];

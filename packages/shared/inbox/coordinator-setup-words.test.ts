@@ -25,9 +25,11 @@ test("a project's name cannot close the Inbox's line; many projects are counted,
 
 test("it is told whose files it can open only when that is more than its own project", () => {
   expect(coordinatorScopeLine(["harbor"])).not.toContain("open files");
-  expect(coordinatorScopeLine(["harbor", "ledger"])).toContain("You can open files in each.");
+  expect(coordinatorScopeLine(["harbor", "ledger"])).toContain("You can open files in each;");
   expect(coordinatorScopeLine(null, ["harbor"])).not.toContain("open files");
-  expect(coordinatorScopeLine(null, ["harbor", "ledger"])).toContain("You can open files in harbor, ledger.");
+  expect(coordinatorScopeLine(null, ["harbor", "ledger"])).toContain("You can open files in harbor, ledger;");
+  // An agent that was not handed the folders is never told it can open them.
+  expect(coordinatorScopeLine(["harbor", "ledger"], [], false)).not.toContain("open files");
 });
 
 test("no instructions: the scope alone", () => {

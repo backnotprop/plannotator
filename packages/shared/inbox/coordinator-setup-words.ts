@@ -35,13 +35,17 @@ const namesOf = (projects: readonly string[]) => {
 
 /**
  * The projects it looks after (`null`: every project on this computer), and the ones whose files it can open
- * (`opens`, with every project; a list of projects opens them all). Only said past one: its own is always open.
+ * (`opens`, with every project; a list of projects opens them all). Only said past one: its own is always open. `given` false: this agent was
+ * not handed the others' folders, so nothing is promised of them.
  */
-export function coordinatorScopeLine(projects: readonly string[] | null, opens: readonly string[] = []): string {
+export function coordinatorScopeLine(projects: readonly string[] | null, opens: readonly string[] = [], given = true): string {
   const where = "Their ids and folders: plannotator inbox coordinator projects";
+  // A session already running gets a folder added now only when it starts again.
+  const later = "; one added while you are running opens the next time you start";
+  if (projects?.length === 0) return "[The projects the person chose for you are no longer in their Inbox, so you look after none now. They choose others on your setup page.]";
   const start = "When code needs changing in one, start an agent there.";
-  if (projects === null) return `[You look after every project on this computer. ${opens.length > 1 ? `You can open files in ${namesOf(opens)}. ${start} ` : ""}${where}]`;
-  return `[You look after these projects only: ${namesOf(projects)}. ${projects.length > 1 ? `You can open files in each. ${start} ` : ""}${where}]`;
+  if (projects === null) return `[You look after every project on this computer. ${given && opens.length > 1 ? `You can open files in ${namesOf(opens)}${later}. ${start} ` : ""}${where}]`;
+  return `[You look after these projects only: ${namesOf(projects)}. ${projects.length > 1 ? `${given ? `You can open files in each${later}. ` : ""}${start} ` : ""}${where}]`;
 }
 
 /** The person's instructions, in their words; "" when there are none. */
@@ -57,8 +61,8 @@ export function coordinatorInstructionsLines(text: string | null | undefined): s
 }
 
 /** Both, as a wake carries them. */
-export function coordinatorSetupLines(setup: { projects: readonly string[] | null; opens?: readonly string[]; instructions: string | null | undefined }): string {
-  return [coordinatorScopeLine(setup.projects, setup.opens), coordinatorInstructionsLines(setup.instructions)].filter(Boolean).join("\n\n");
+export function coordinatorSetupLines(setup: { projects: readonly string[] | null; opens?: readonly string[]; given?: boolean; instructions: string | null | undefined }): string {
+  return [coordinatorScopeLine(setup.projects, setup.opens, setup.given), coordinatorInstructionsLines(setup.instructions)].filter(Boolean).join("\n\n");
 }
 
 /** The note the person's Save of the instructions writes to a running coordinator. */

@@ -93,7 +93,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_HOST, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -186,6 +186,8 @@ export type InboxLaunchTarget = (
 export type InboxLaunchAlso = { project_id: string } | { folder: string };
 /** As many as a coordinator may look after. */
 export const LAUNCH_ALSO_MAX = COORDINATOR_CAPS.looks_after;
+/** The agents whose host hands `also_folders` to the session. */
+const LAUNCH_ALSO_AGENTS: ReadonlySet<string> = new Set(["claude-code", "codex", INBOX_ANTIGRAVITY_HOST]);
 
 function alsoOfTarget(value: Record<string, unknown>): { also?: InboxLaunchAlso[] } {
   if (value.also === undefined) return {};
@@ -3147,13 +3149,26 @@ ${result.text}`);
       }
     },
 
-    /** A coordinator's projects changed: the folders its chat's agent opens besides its own, from its next start on. */
-    setAlsoFolders(rootId: string, folders: readonly string[]): void {
-      const launch = store.message(rootId)?.launch;
-      if (!launch || launch.deleted_at) return;
+    /**
+     * The folders a thread's newest launch opens (its own first), and whether its agent is given the others: Claude
+     * Code, Codex and Antigravity, not one T3 Code or Orca runs. Null with no launch (a session the person started).
+     */
+    openFolders(threadId: string): { folders: string[]; given: boolean } | null {
+      const launch = launchesOf(threadId).at(-1)?.launch;
+      if (!launch || launch.deleted_at) return null;
+      return { folders: [launch.folder, ...(launch.also_folders ?? [])], given: LAUNCH_ALSO_AGENTS.has(launch.agent) && !inboxLaunchInT3(launch) && !inboxLaunchInOrca(launch) };
+    },
+
+    /** A coordinator's projects changed: the folders its chat's agent opens besides its own, from its next start on. True when they changed. */
+    setAlsoFolders(threadId: string, folders: readonly string[]): boolean {
+      const message = launchesOf(threadId).at(-1);
+      const launch = message?.launch;
+      if (!launch || launch.deleted_at) return false;
       const also = [...new Set(folders)].filter((folder) => folder !== launch.folder);
       // None before and none now: an ordinary launch stays as it is.
-      if (JSON.stringify(also) !== JSON.stringify(launch.also_folders ?? [])) store.settleLaunch(rootId, { also_folders: also });
+      if (JSON.stringify(also) === JSON.stringify(launch.also_folders ?? [])) return false;
+      store.settleLaunch(message.id, { also_folders: also });
+      return true;
     },
 
     /**

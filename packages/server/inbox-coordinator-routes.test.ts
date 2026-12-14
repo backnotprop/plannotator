@@ -89,11 +89,11 @@ function setup(start: { on?: boolean } = {}) {
       if (state.failNote) throw new Error("disk full");
       saves.push(c.instructions?.text ?? null);
     },
-    onProjects: (c) => void projects.push(c.settings),
+    onProjects: async (c) => void projects.push(c.settings),
     ticked: async () => ["prj_a", "prj_b"],
     projectOfFolder: async (folder) => {
       if (folder !== "~/code/notes") throw new InboxError("folder_missing", `${folder} isn't there. Pick another folder.`);
-      return "prj_b";
+      return { id: "prj_b", folder: "/code/notes" };
     },
     notRunning: () => state.notRunning,
     restart: async (c) => {
@@ -381,6 +381,16 @@ describe("the person's parts", () => {
     await save({ looks_after: ["prj_a"] });
     await save({ looks_after: "all", opens: ["prj_a"] });
     expect(projects).toHaveLength(2);
+  });
+
+  test("a project deleted since it was ticked neither shows nor refuses the next press; one never ticked is still refused", async () => {
+    const { call, coordinators } = setup();
+    const id = made(coordinators);
+    coordinators.setSettings(id, { looks_after: ["prj_a", "prj_gone"] });
+    expect((await call("/api/inbox/coordinators"))?.json.coordinators[0].settings.looks_after).toEqual(["prj_a"]);
+    expect((await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a", "prj_gone", "prj_b"] } } }))?.json.coordinator.settings.looks_after).toEqual(["prj_a", "prj_b"]);
+    expect(coordinators.get(id)!.settings!.looks_after).toEqual(["prj_a", "prj_b"]);
+    expect((await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a", "prj_never"] } } }))?.status).toBe(422);
   });
 
   test("a folder added joins what is ticked, with every project or a list; one that isn't there changes nothing", async () => {

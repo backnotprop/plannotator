@@ -3,7 +3,7 @@
  * on its setup page: the one it sits in (`start`), the others whose files it opens too (`also`), and whether it looks
  * after every project. Pure, so both places tick the same way.
  */
-import { folderProject, type LaunchProject } from '../compose/model';
+import { folderProject, SCRATCH_PICK, type LaunchProject } from '../compose/model';
 
 /** One is always ticked: a coordinator sits somewhere. */
 export interface CoordinatorTicks {
@@ -11,14 +11,19 @@ export interface CoordinatorTicks {
   also: readonly LaunchProject[];
 }
 
+/** A scratch folder with nothing ticked beside it is only where To starts by default: the first project picked takes its place. */
+const onlyScratch = ({ start, also }: CoordinatorTicks) => start.id === SCRATCH_PICK && also.length === 0;
+
 /** A press on a project: ticked or unticked. Unticking the one it sits in moves it to the next; the last one stays. */
 export function toggleTick({ start, also }: CoordinatorTicks, project: LaunchProject): CoordinatorTicks {
   if (project.id === start.id) return also.length > 0 ? { start: also[0]!, also: also.slice(1) } : { start, also };
+  if (onlyScratch({ start, also })) return { start: project, also };
   return also.some((p) => p.id === project.id) ? { start, also: also.filter((p) => p.id !== project.id) } : { start, also: [...also, project] };
 }
 
 /** "Add a folder…": ticked, and left ticked when it was already. */
 export function addTick(ticks: CoordinatorTicks, project: LaunchProject): CoordinatorTicks {
+  if (onlyScratch(ticks)) return { start: project, also: [] };
   return project.id === ticks.start.id || ticks.also.some((p) => p.id === project.id) ? ticks : { ...ticks, also: [...ticks.also, project] };
 }
 

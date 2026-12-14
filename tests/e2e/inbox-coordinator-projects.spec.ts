@@ -61,6 +61,8 @@ test('ticked projects and an added folder reach the agent, and the setup page ch
     });
     await response.text();
   }
+  mkdirSync(join(at('mono'), 'packages', 'api'), { recursive: true });
+  spawnSync('/usr/bin/git', ['init', '-q'], { cwd: at('mono'), env: { PATH: '/usr/bin:/bin', HOME: home } });
   const context = await browser.newContext({ viewport: { width: 1180, height: 800 }, deviceScaleFactor: 2, colorScheme: 'light' });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -113,10 +115,36 @@ test('ticked projects and an added folder reach the agent, and the setup page ch
     await page.screenshot({ path: join(shots, '5-setup.png') });
     await option('website').click();
     await expect.poll(() => record()?.settings.looks_after.length).toBe(3);
+
+    // A folder inside a repository the Inbox has not seen: that folder opens, never the whole repository.
+    await page.locator('.ib-co-ticks [data-compose-folder-other]').click();
+    await page.locator('.ib-co-ticks [data-home-folders] input').fill('~/code/mono/packages/api');
+    await page.locator('.ib-co-ticks [data-home-folders] [role="option"]').filter({ hasText: 'Add api' }).click();
+    await expect.poll(() => record()?.settings.looks_after.length).toBe(4);
+
+    // Stopped and started again by a reply: the same session, with what is ticked now.
+    await page.keyboard.press('Escape');
+    await page.locator('[data-co-back]').click();
+    const run = JSON.parse(readFileSync(join(dataDir, 'inbox', 'coordinators.json'), 'utf8')).coordinators[0].thread_id as string;
+    await page.locator(`section.ib-pane[data-thread-id="${run}"] [data-thread-more]`).click();
+    await page.locator('[data-launch-item="stop"]').click();
+    const chat = page.locator(`section.ib-pane[data-thread-id="${run}"]`);
+    await expect(chat.locator('[data-run="stopped"]')).toBeVisible();
+    const box = chat.getByRole('textbox', { name: /^(Reply|Message)/ });
+    if (!(await box.isVisible())) await chat.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true }).click();
+    await box.fill('Please go on.');
+    await chat.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+    await expect.poll(() => fake.calls().filter((call) => call.argv[0] === 'respawn').length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(opened, { timeout: 30_000 }).toEqual([[at('ledger'), at('notes'), at('mono/packages/api')]]);
+    await page.screenshot({ path: join(shots, '6-restarted.png') });
+
+    await page.locator('section.ib-pane [data-thread-more]').first().click();
+    await page.locator('[data-coordinator-item="page"]').click();
+    await looks.click();
     await option('All projects').click();
     await expect(looks).toContainText('All projects');
     await expect.poll(() => record()?.settings).toMatchObject({ looks_after: 'all' });
-    expect(record()!.settings.opens).toHaveLength(3);
+    expect(record()!.settings.opens).toHaveLength(4);
     expect(errors).toEqual([]);
   } finally {
     fake.stopAll();

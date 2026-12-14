@@ -536,6 +536,21 @@ describe("Claude Code as a launch host", () => {
     expect(settings.env.PATH).toBe(w.login.PATH);
   });
 
+  test("a restart opens the folders ticked now, closes the ones taken out, and keeps the person's own", async () => {
+    const w = world();
+    const file = join(w.dataDir, "inbox", "launch", "lch_1", "settings.json");
+    const opened = () => (JSON.parse(readFileSync(file, "utf8")) as { permissions: { additionalDirectories?: string[] } }).permissions.additionalDirectories;
+    await w.host.start({ ...w.launch, also_folders: ["/code/ledger"] }, { name: "Desk", login: w.login });
+    const key = (JSON.parse(readFileSync(file, "utf8")) as { env: unknown }).env;
+    expect(opened()).toEqual(["/code/ledger"]);
+    await w.host.resume({ ...w.launch, also_folders: ["/code/website"] });
+    expect(opened()).toEqual(["/code/website"]);
+    // The session's own key and the rest of the file stay as its start wrote them.
+    expect((JSON.parse(readFileSync(file, "utf8")) as { env: unknown }).env).toEqual(key);
+    await w.host.resume({ ...w.launch, also_folders: [] });
+    expect(opened()).toEqual([]);
+  });
+
   test("a restart runs with the login env, as a start does: it may be the call that starts the supervisor its session inherits", async () => {
     const w = world({ login: { FROM_LOGIN: "yes" } });
     const result = await w.host.resume(w.launch);

@@ -3,7 +3,7 @@
  * to sit, an added folder gone from the menu or sent as a project id, or a tick lost when one is added twice.
  */
 import { expect, test } from 'bun:test';
-import { folderProject, type LaunchProject } from '../compose/model';
+import { folderProject, SCRATCH_PICK, type LaunchProject } from '../compose/model';
 import { addTick, alsoOfTicks, tickRows, ticksLabel, toggleTick } from './coordinatorTicks';
 
 const project = (name: string): LaunchProject => ({ id: `prj_${name}`, name, root: `/code/${name}`, exists: true });
@@ -28,4 +28,11 @@ test('a folder added stays ticked when added again, is a row until it is a proje
 
 test('the button names two and counts the rest', () => {
   expect([[harbor], [harbor, ledger], [harbor, ledger, website]].map((ps) => ticksLabel(ps.map((p) => p.name)))).toEqual(['harbor', 'harbor, ledger', 'harbor, ledger +1']);
+});
+
+test("a scratch folder gives its place to the first project or folder picked, and keeps it once something is ticked beside it", () => {
+  const scratch: LaunchProject = { id: SCRATCH_PICK, name: 'scratch', root: '/scratch', exists: true };
+  expect(toggleTick({ start: scratch, also: [] }, harbor)).toEqual({ start: harbor, also: [] });
+  expect(addTick({ start: scratch, also: [] }, notes)).toEqual({ start: notes, also: [] });
+  expect(toggleTick({ start: scratch, also: [harbor] }, ledger)).toEqual({ start: scratch, also: [harbor, ledger] });
 });

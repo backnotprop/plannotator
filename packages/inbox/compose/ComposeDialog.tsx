@@ -1177,7 +1177,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         data-compose-folder-machine={start.machine ?? undefined}
         data-compose-folder-new={start.create ? '' : undefined}
         data-compose-folder-clone={start.clone ? start.clone.slug : undefined}
-        aria-label={`Start in: ${co.label(start.project.name)}, ${start.create ? `a new folder at ${start.folder}, made when you send` : start.clone ? `${start.folder}, cloned from ${start.clone.host}/${start.clone.slug} when you send` : tildePath(start.project.root, startHome)}${startMachineName ? `, on ${startMachineName}${startAsleep ? ', asleep' : ''}` : ''}${start.project.exists ? '' : ', not there any more'}. Change`}
+        aria-label={`Start in: ${co.label(start.project)}, ${start.create ? `a new folder at ${start.folder}, made when you send` : start.clone ? `${start.folder}, cloned from ${start.clone.host}/${start.clone.slug} when you send` : tildePath(start.project.root, startHome)}${startMachineName ? `, on ${startMachineName}${startAsleep ? ', asleep' : ''}` : ''}${start.project.exists ? '' : ', not there any more'}. Change`}
         onClick={() => {
           setPicker(false);
           setFolderMenu((open) => !open);
@@ -1187,7 +1187,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         {start.create && <Icon name="folderPlus" size={15} />}
         {/* C13: a clone carries the git mark until the Send clones it. */}
         {start.clone && <Icon name="gitBranch" size={15} />}
-        {start.project.exists ? <bdi>{co.label(start.project.name)}</bdi> : <s>{start.project.name}</s>}
+        {start.project.exists ? <bdi>{co.label(start.project)}</bdi> : <s>{start.project.name}</s>}
         {/* Another machine's project names its machine, as the list's rows do ("billing-svc · Mac mini"). */}
         {startMachineName && (
           <span className="ib-cp-on" data-compose-machine={start.machine ?? undefined}>
@@ -1735,7 +1735,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
               ? undefined
               : (pick) => {
                   const clone: ComposeClone = { url: pick.url, host: pick.repo.host, slug: pick.repo.slug, ...(pick.repo.branch ? { branch: pick.repo.branch } : {}) };
-                  setStartPick({ agent: start.agent, projectId: `folder:${pick.folder}`, machine: pick.machine, folder: { path: pick.folder, name: pick.name, clone } });
+                  if (!start.create && !start.clone) coMenu?.beside(); setStartPick({ agent: start.agent, projectId: `folder:${pick.folder}`, machine: pick.machine, folder: { path: pick.folder, name: pick.name, clone } });
                   setFolderMenu(false);
                   setError(null);
                   const on = pick.machine ? (machineGroups.groups.find((g) => g.machine === pick.machine)?.name ?? null) : null;
@@ -1749,7 +1749,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           clonePicked={start.clone && start.folder ? { folder: start.folder, machine: start.machine } : null}
           folderPicked={start.folder ? { folder: start.folder, machine: start.machine } : null} kept={keptPaths.current}
           onScratch={(machine) => {
-            setStartPick({ agent: start.agent, projectId: SCRATCH_PICK, machine });
+            if (coMenu?.scratch()) return; setStartPick({ agent: start.agent, projectId: SCRATCH_PICK, machine });
             setFolderMenu(false);
             setError(null);
             textRef.current?.focus();
