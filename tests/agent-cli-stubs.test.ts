@@ -148,6 +148,7 @@ const OWN_FAKES = new Set([
   "inbox-launch-trust.spec.ts",
   "inbox-launch-trust-compose.spec.ts",
   "inbox-launch-pi.spec.ts",
+  "inbox-rolling-lines.spec.ts",
   "inbox-remote-launch-picker.spec.ts",
 ]);
 
