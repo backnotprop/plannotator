@@ -183,7 +183,6 @@ export function routeOf(fullHash: string): Route {
   if (params.has('whats-new')) return { page: 'whats-new', project: null, thread: null, version: params.get('whats-new') };
   if (params.has('tour')) return { page: 'tour', project: null, thread: null, step: tourStepOf(params.get('tour')) };
   if (params.has('drafts')) return { page: 'drafts', project: null, thread: null };
-  // The Accounts overview (the sidebar's Accounts row): every account of every tool, here and on linked machines.
   if (params.has('accounts') && !params.get('thread')) return { page: 'accounts', project: null, thread: null };
   // Grid (approval "inbox-agent-grid"): `#grid`; with the switch off the page sends the address to the Inbox.
   if (params.has('grid') && !params.get('thread')) return { page: 'grid', project: null, thread: null };

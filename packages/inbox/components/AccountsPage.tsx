@@ -1,14 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
-import type { InboxCodexAccount, InboxOpenCodeUsage } from '@plannotator/core/inbox-types';
-import { inboxApi } from '../api';
-import { readOpenCodeUsage } from '../codexAccount';
+import { useEffect, type CSSProperties } from 'react';
 import { HostMark, Icon } from '../icons';
-import { useAccounts, type AccountsView } from '../useAccounts';
-import { ageText, overviewGroups, resetText, type OverviewCell, type OverviewGroup, type OverviewRow, type Timed } from '../accountsOverview';
+import { useOverview } from '../useOverview';
+import { ageText, overviewNearLimit, resetText, type OverviewCell, type OverviewGroup, type OverviewRow } from '../accountsOverview';
 import { SidebarTrigger } from '../shell/sidebar';
-
-/** The clock the rows' ages and "Refresh needed" are read against moves on by itself this often; nothing is read again. */
-const CLOCK_MS = 30_000;
 
 function Meter({ cell, column, now }: { cell: OverviewCell; column: string; now: Date }) {
   if ('none' in cell) {
@@ -63,59 +57,9 @@ function AccountRow({ row, group, now }: { row: OverviewRow; group: OverviewGrou
   );
 }
 
-/**
- * The Accounts page (#accounts): every account of Claude Code, Codex and OpenCode the Inbox can read, here and on
- * each linked machine, with what is used of each limit and when it resets (accountsOverview.ts). Read when the page
- * opens and on Refresh; the reads keep their own short reuse on the server.
- */
 export function AccountsPage({ phone }: { phone: boolean }) {
-  const { view, machines, read, reading } = useAccounts();
-  const [claude, setClaude] = useState<Timed<AccountsView> | null>(null);
-  const [machinesAt, setMachinesAt] = useState(() => Date.now());
-  const [codex, setCodex] = useState<Timed<InboxCodexAccount> | null>(null);
-  const [opencode, setOpenCode] = useState<Timed<InboxOpenCodeUsage> | null>(null);
-  const [others, setOthers] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-
-  // When each answer came: a row's age counts from it.
-  useEffect(() => {
-    if (view) setClaude({ read: view, at: Date.now() });
-  }, [view]);
-  useEffect(() => setMachinesAt(Date.now()), [machines]);
-
-  const readOthers = useCallback(() => {
-    let live = true;
-    // Two reads, Codex's and OpenCode's.
-    setOthers((n) => n + 2);
-    const done = () => live && setOthers((n) => n - 1);
-    inboxApi
-      .codexAccount()
-      .then((answer) => live && setCodex({ read: answer.account, at: Date.now() }))
-      .catch(() => {})
-      .finally(done);
-    readOpenCodeUsage()
-      .then((answer) => live && setOpenCode({ read: answer.usage, at: Date.now() }))
-      .catch(() => {})
-      .finally(done);
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  // Opening the page reads every tool again.
-  useEffect(() => {
-    void read({ fresh: true });
-    return readOthers();
-  }, [read, readOthers]);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), CLOCK_MS);
-    return () => clearInterval(timer);
-  }, []);
-
-  const groups = useMemo(() => overviewGroups({ claude, machines, machinesAt, codex, opencode, now }), [claude, machines, machinesAt, codex, opencode, now]);
-  const busy = reading || others > 0;
-  const readAts = groups.flatMap((group) => group.rows.map((row) => row.readAt)).filter((at): at is number => at !== null);
-  const newest = readAts.length > 0 ? Math.max(...readAts) : null;
+  const { groups, busy, newest, now, refresh } = useOverview();
+  useEffect(() => refresh(), [refresh]);
   const clock = new Date(now);
 
   return (
@@ -132,10 +76,7 @@ export function AccountsPage({ phone }: { phone: boolean }) {
           type="button"
           className="ib-ov-refresh"
           disabled={busy}
-          onClick={() => {
-            void read({ fresh: true });
-            readOthers();
-          }}
+          onClick={() => refresh(true)}
           data-ov-refresh=""
         >
           <Icon name="refresh" size={15} />
@@ -165,5 +106,28 @@ export function AccountsPage({ phone }: { phone: boolean }) {
         </section>
       ))}
     </section>
+  );
+}
+
+export function AccountsRow({ on, onOpen }: { on: boolean; onOpen: () => void }) {
+  const near = overviewNearLimit(useOverview().groups);
+  return (
+    <button
+      type="button"
+      className={`ib-nav${on ? ' ib-on' : ''}`}
+      aria-current={on ? 'page' : undefined}
+      aria-label={near ? `Accounts: ${near.pct} percent used` : undefined}
+      data-accounts-nav=""
+      onClick={onOpen}
+    >
+      <Icon name="user" />
+      Accounts
+      {near && (
+        <span className="ib-usage-fig" data-accounts-figure="">
+          <HostMark host={near.tool} />
+          {near.pct}%
+        </span>
+      )}
+    </button>
   );
 }
