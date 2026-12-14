@@ -2254,6 +2254,12 @@
         "status_marks": {
           "type": "boolean",
           "const": true
+        },
+        "past_cap": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxAgent"
+          }
         }
       },
       "required": [
@@ -5259,7 +5265,9 @@
             "kind": {
               "type": "string",
               "enum": [
+                "answer",
                 "assistant",
+                "plan",
                 "send",
                 "start",
                 "switch",

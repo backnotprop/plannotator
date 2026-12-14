@@ -6,7 +6,7 @@
  */
 import { createContext, createElement, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { INBOX_OH_MY_PI_RUNTIME, type InboxAgentsGroup } from '@plannotator/core/inbox-types';
-import { inboxAgentsNow, onInboxAgentsSet } from '../agentsList';
+import { inboxAgentsNow, onInboxAgentsSet, withPastCap } from '../agentsList';
 import { usePictureWorld } from '../pictureWorld';
 
 const NONE: ReadonlySet<string> = new Set();
@@ -34,7 +34,7 @@ export function ohMyPiSessionsOf(groups: readonly InboxAgentsGroup[] | null): Re
 export function useMarkHost(host: string | null | undefined, agent: string | null | undefined): string | null | undefined {
   const world = usePictureWorld();
   const asks = host === 'pi' && !!agent;
-  const isOmp = () => !!agent && ohMyPiSessionsOf(world ? world.agents : inboxAgentsNow()).has(agent);
+  const isOmp = () => !!agent && ohMyPiSessionsOf(world ? world.agents : withPastCap(inboxAgentsNow())).has(agent);
   const [omp, setOmp] = useState(() => asks && isOmp());
   useEffect(() => {
     if (!asks) return;
@@ -48,7 +48,7 @@ export function useMarkHost(host: string | null | undefined, agent: string | nul
 }
 
 const ListOhMyPi = createContext<ReadonlySet<string> | null>(null);
-const ompNow = () => ohMyPiSessionsOf(inboxAgentsNow());
+const ompNow = () => ohMyPiSessionsOf(withPastCap(inboxAgentsNow()));
 
 /**
  * Around a list's rows (rowParts.tsx `ListRows`): the Oh My Pi sessions heard once for every row's icon, as the faces

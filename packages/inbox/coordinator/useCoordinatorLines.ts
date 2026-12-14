@@ -90,7 +90,7 @@ export function coordinatorLinesOf(coordinator: InboxCoordinator, from: LinesFro
 
 export function useCoordinatorLines(coordinator: InboxCoordinator | null): CoordinatorLines {
   const list = useListModel(useQueryClient());
-  const groups = useInboxAgents();
+  const groups = useInboxAgents(true);
   const labels = useSessionLabels();
   const now = useMinuteClock();
   const sections = list?.sections ?? null;

@@ -50,7 +50,7 @@ export interface OpenQuestionsReask {
  * Decision mode's one way in (experimental, approval "inbox-decision-mode",
  * thread only since the owner's 2026-10-27 call): "Decide these N", the
  * list's first row. The caller passes it only while decision mode is on and
- * two or more of this thread's decisions wait (`decideEntryShown`).
+ * one or more of this thread's decisions wait (`decideEntryShown`).
  */
 export interface OpenQuestionsDecide {
   /** The thread's decisions in the queue (the projection's, for this thread). */
