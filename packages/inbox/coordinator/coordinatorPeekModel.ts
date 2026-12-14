@@ -24,12 +24,7 @@ export interface PeekEvent {
   at: string;
   /** Whether `at` is drawn: not for a merge (`at` is when the Inbox saw it, not when it merged). */
   timed: boolean;
-  /** The coordinator's own start line ("Started it" / "Took it on", or its activity line saying so). */
-  start?: true;
 }
-
-/** Whether a row has something worth opening: a step still to do, or an event other than its start line. */
-export const peekWorthOpening = (stepsLeft: boolean, events: readonly PeekEvent[]): boolean => stepsLeft || events.some((e) => !e.start);
 
 /** How many things that happened a peek shows. */
 export const PEEK_EVENTS = 2;
@@ -64,11 +59,10 @@ export function peekEvents(
   mine.forEach((a, i) => {
     // A summary line is the coordinator's word to the person, not something that happened in the thread.
     if (a.kind === 'summary' || shown.has(a.text) || gone.has(clearedKey(a.text))) return;
-    const start = a.kind === 'started' || a.kind === 'adopted';
-    out.push({ key: `act-${i}`, who: { kind: 'coordinator' }, text: a.text, at: a.at, timed: true, ...(start ? { start: true as const } : {}) });
+    out.push({ key: `act-${i}`, who: { kind: 'coordinator' }, text: a.text, at: a.at, timed: true });
   });
   // Its own entry, unless an activity line already says it.
-  if (!mine.some((a) => a.kind === 'started' || a.kind === 'adopted')) out.push({ key: 'added', who: { kind: 'coordinator' }, text: entry.how === 'adopted' ? 'Took it on' : 'Started it', at: entry.added_at, timed: true, start: true });
+  if (!mine.some((a) => a.kind === 'started' || a.kind === 'adopted')) out.push({ key: 'added', who: { kind: 'coordinator' }, text: entry.how === 'adopted' ? 'Took it on' : 'Started it', at: entry.added_at, timed: true });
   if (thread.sent) out.push({ key: 'sent', who: { kind: 'person' }, text: 'You replied', at: thread.sent.at, timed: true });
   for (const pull of thread.pulls) {
     const name = pull.label ? `PR ${pull.label}` : 'PR';

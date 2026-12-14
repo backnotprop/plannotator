@@ -6,6 +6,7 @@ import { parseRestartAgents } from './restartAgents';
 import { readHello, type RestartHello } from './sessionAdopt';
 import { scheduledFrame, scheduledMachineFrame } from './scheduled/store';
 import { readRunStateFrame, runEvents } from './data/runEvents';
+import { runStepsReconnected, takeRunStepsFrame } from './data/runSteps';
 import { observePinReceipts } from './outboxReceipt';
 import { shipEvents } from './data/shipEvents';
 import { coordinatorEvents } from './coordinator/coordinatorEvents';
@@ -30,7 +31,7 @@ export interface InboxEventWindow {
   origin: string;
 }
 
-export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
+export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
   name: InboxEventFrameName;
@@ -84,6 +85,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       return;
     case 'hello':
       observePinReceipts();
+      runStepsReconnected();
       handlers.onConnect?.(readHello(frame.data) ?? undefined);
       scheduledFrame('connect');
       spacesHeard(null);
@@ -160,6 +162,10 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       return;
     case 'snoozes':
       handlers.onSnoozes?.();
+      return;
+    case 'run-steps':
+      // A launched agent's steps (data/runSteps.ts): the rolling lines under "<agent> is working".
+      takeRunStepsFrame(frame.data);
       return;
     case 'runs': {
       // A run card's state changed here: the run store reads those cards again (data/runEvents.ts).

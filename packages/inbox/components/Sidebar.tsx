@@ -40,7 +40,7 @@ import { SectionSortToggle } from './SectionSortToggle';
 import { CheckFailingRow, UpdateButton } from './Updates';
 import { HelpMenu, whatsNewRelease, type HelpFeedbackTab } from './HelpMenu';
 import { useWhatsNewSeen } from '../whatsNewSeen';
-import { UsageRow } from './Usage';
+import { AccountsRow } from './AccountsPage';
 import type { UpdateCheckFailing } from '../api';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { ShortcutHint, useShortcutAria, withShortcut } from '../shortcuts/hint';
@@ -50,7 +50,7 @@ import { SpacesNav } from '../spaces/SpacesNav';
 import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'spaces';
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces';
   /** Spaces (the hidden switch `spaces`, spaces/SpacesRoute.tsx): the row right under Inbox, as Spaces' sidebar has it. Absent: no row. */
   onSpaces?: () => void;
   /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Deprecated → Grid is on. */
@@ -227,11 +227,8 @@ export interface SidebarProps {
    * Absent: no "?" on the Settings row (the onboarding tour's sidebar).
    */
   onFeedback?: (tab: HelpFeedbackTab) => void;
-  /** Opens or closes the Usage peek from its row (components/Usage.tsx), which shows only where `cswap` is. Absent: no row. */
-  onUsage?: (row: HTMLElement) => void;
-  usageOpen?: boolean;
-  /** `cswap` is on this computer: the row is there before the first read answers. */
-  usageInstalled?: boolean;
+  /** Opens the Accounts page (#accounts) from its row at the foot, the sidebar item `usage`. Absent: no row. */
+  onAccounts?: () => void;
   /** The foot stays hidden until it knows every row it will hold, so none arrives late and moves the others. */
   footHeld?: boolean;
   /**
@@ -454,8 +451,7 @@ export function Sidebar(props: SidebarProps) {
     grid: Boolean(props.onGrid),
     scheduled: Boolean(props.onScheduled),
     reviews: Boolean(props.onPulls),
-    // The Usage row decides itself whether it shows (components/Usage.tsx); the menu offers it only where `cswap` is.
-    usage: Boolean(props.onUsage),
+    usage: Boolean(props.onAccounts),
     search: Boolean(props.onSearch),
     compose: Boolean(props.onCompose),
     help: Boolean(props.onFeedback),
@@ -631,7 +627,7 @@ export function Sidebar(props: SidebarProps) {
       case 'copy-prompt':
         return <ConnectAgentPill mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':
-        return <UsageRow installed={props.usageInstalled ?? false} open={props.usageOpen ?? false} onOpen={(row) => pick(() => props.onUsage?.(row))()} />;
+        return <AccountsRow on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
       case 'settings':
         // Controls side by side, never one inside the other: the row opens Settings, "?" opens the Help menu
         // (components/HelpMenu.tsx; it sits where the keyboard button was, so it keeps that button's place and class),
@@ -1004,7 +1000,7 @@ export function Sidebar(props: SidebarProps) {
         {restartAgents.total > 0 && props.onRestartSessions && <RestartSessionsRow agents={restartAgents} onOpen={pick(props.onRestartSessions)} />}
         {stack(bottom.slice(noticesAfter))}
       </div>
-      <SidebarMenu menu={menu} layout={layout} drawn={props.usageInstalled ? drawn : new Set([...drawn].filter((item) => item !== 'usage'))} reviewOnly={props.reviewOnly === true} />
+      <SidebarMenu menu={menu} layout={layout} drawn={drawn} reviewOnly={props.reviewOnly === true} />
     </aside>
   );
 }

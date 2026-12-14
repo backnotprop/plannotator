@@ -9,6 +9,7 @@ import { FolderMenu } from '../compose/FolderMenu';
 import { composerToast } from '../compose/openComposer';
 import { useComposeSessions } from '../compose/useComposeSessions';
 import { Icon } from '../icons';
+import { usePhone } from '../phone';
 import { errorToast } from '../toastError';
 import { coordinatorWrites } from './coordinatorStore';
 import { ticksLabel } from './coordinatorTicks';
@@ -22,6 +23,7 @@ function ticksOf(coordinator: InboxCoordinator) {
 }
 
 export function CoordinatorProjects({ coordinator, names }: { coordinator: InboxCoordinator; names: ReadonlyMap<string, string> }) {
+  const phone = usePhone();
   const { all, sits, ids } = ticksOf(coordinator);
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -59,7 +61,7 @@ export function CoordinatorProjects({ coordinator, names }: { coordinator: Inbox
           projects={projects}
           selected={sits}
           home={model.home ?? null}
-          phone={false}
+          phone={phone}
           drives={model.launch?.drives ?? null}
           onPick={() => {}}
           onFolder={(folder, _name, _machine, create) => press(() => coordinatorWrites.addFolder(coordinator.id, folder, create))}

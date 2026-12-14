@@ -4,7 +4,8 @@
  * a scratch HOME (tests/helpers/fake-agents.ts). `--background` (what agents
  * run) never connects; a person's `plannotator inbox` does, whether it starts
  * the Inbox or finds one an agent started; a later run connects an agent
- * installed since and says so once; PLANNOTATOR_INBOX_CONNECT=0 skips it.
+ * installed since and says so once; PLANNOTATOR_INBOX_CONNECT=0 and
+ * --no-connect skip it.
  */
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
@@ -124,6 +125,25 @@ test("a person's run that starts the Inbox connects once it listens; PLANNOTATOR
   reader.releaseLock();
   expect(err).toContain("Plannotator Inbox: http://localhost:");
   expect(err).toContain("Connected Codex to the Inbox.");
+  expect(adds(w)).toEqual(["codex"]);
+}, 60_000);
+
+test("--no-connect (Plannotator Desktop's start) serves the Inbox and connects nothing; a typed run still connects", async () => {
+  const w = world();
+  w.install("codex");
+  const dataDir = join(w.home, ".plannotator");
+  const proc = Bun.spawn([process.execPath, "run", entry, "inbox", "--no-open", "--no-connect"], { cwd: w.root, env: envOf(w), stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+  const deadline = Date.now() + 30_000;
+  while (!inboxEntryOf(dataDir) && Date.now() < deadline) await Bun.sleep(100);
+  expect(inboxEntryOf(dataDir)).not.toBeNull();
+  // Long enough for a connect run that started once the Inbox listened to have called the fake agent.
+  await Bun.sleep(1_500);
+  expect(proc.exitCode).toBeNull();
+  expect(w.calls()).toEqual([]);
+
+  const typed = await cli(w, ["inbox", "--no-open"]);
+  expect(typed.code).toBe(0);
+  expect(typed.stderr).toContain("Connected Codex to the Inbox.");
   expect(adds(w)).toEqual(["codex"]);
 }, 60_000);
 

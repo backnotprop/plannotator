@@ -703,6 +703,7 @@ export function createCodexLaunchHost(
       else if (message.method === "item/completed") p.openItems.delete(itemId);
     }
     if (message.method === "turn/started" || message.method === "turn/completed") p.openItems.clear();
+    ctx.steps?.codex(p.launchId, message.method, params);
     switch (message.method) {
       case "turn/started": {
         const id = params.turn?.id;
@@ -794,6 +795,7 @@ export function createCodexLaunchHost(
       p.exited = true;
       p.exitCode = code;
       p.turn = null;
+      ctx.steps?.turnEnd(p.launchId);
       p.ready = false;
       for (const waiter of p.waiters.values()) waiter.reject(new RpcError("Codex is not running"));
       p.waiters.clear();
