@@ -13894,6 +13894,9 @@ html[data-desktop] .ib-brand .ib-brand-desk {
   background: var(--ib-place-bg, var(--card)); box-shadow: 0 0 0 1.5px var(--ib-place-ring, transparent);
 }
 .ib-place-mark > * { width: 75%; height: 75%; }
+.ib-place-img { border-radius: 22%; }
+/* boat's blue sails vanish on a dark disc: in dark, the light chip of the dark Paper drawing. */
+:root:not(.light) .ib-place-mark:has(> .ib-place-boat) { --ib-place-bg: #ededed; --ib-place-ring: var(--card); }
 .ib-place-hit { z-index: 8; pointer-events: auto; }
 .ib-place[data-place-alt] .ib-place-status { animation: ib-place-status 10s linear infinite; }
 .ib-place[data-place-alt] .ib-place-mark { animation: ib-place-mark 10s linear infinite; }

@@ -629,7 +629,9 @@ in 0.42.0 (proven by diffing the mounted `outerHTML` against the base commit).
   fade, CSS, paused off screen); with none, the place alone, still. Reduced
   motion: both, still. `tip(hit)` wraps a hit area over the disc in the host's
   tooltip; without it the badge takes no pointer. `--ib-place-bg` and
-  `--ib-place-ring` colour the disc (a dark mark on a dark theme). Styles ship
+  `--ib-place-ring` colour the disc. `inbox-thread/placeMarks`: `BoatPlaceMark`
+  and `ConductorPlaceMark`, the services' official art for `place` (boat's
+  sails get a light chip on a dark theme). Styles ship
   in `inbox-thread.css`. 100 alternating badges cost about 2.5 ms of main
   thread a second with the CPU slowed 4×; still ones cost nothing.
 - **`CommentPopover` `mentionSource`** (0.43.2 adds `heading?` above the list
