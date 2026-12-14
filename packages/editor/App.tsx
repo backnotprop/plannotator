@@ -8063,6 +8063,7 @@ const App: React.FC = () => {
                     mode={effectiveEditorMode}
                     fillHeight={gridDiffPaperFillsView}
                     codeDocument={planDiffCodeDocument}
+                    imageBaseDir={linkedDocHook.isActive ? activeDocBaseDir : imageBaseDir}
                   />
                 </div>
               )}

@@ -16,7 +16,7 @@
  *   thread's words, every keystroke goes through the reply box's own change
  *   (Thread.tsx `changeReply`), and Send is the thread's Send, with its rules
  *   and refusals, kept in full screen.
- * - Minimize (the double chevron at the card's top right) is the toolbar's »:
+ * - Minimize (the chevron at the card's top right) is the toolbar's »:
  *   the card, the toolbar and everything else that floats gather into one
  *   corner control (`onGather`; `tucked`: inert, flown into the corner in
  *   inbox.css). The corner control says "Draft" while a draft waits; one press
@@ -447,7 +447,7 @@ export function FullScreenComposer({
           <Icon name={waiting || mode === 'reply' ? 'reply' : 'comment'} size={phone ? 18 : 13} />
           {/* A phone names only a waiting draft: the toolbar takes the rest of the row. */}
           {(!phone || waiting) && <span className="ib-fcomp-pilll">{phone ? 'Draft' : pillText}</span>}
-          {!phone && <Icon name="chevsU" size={12} />}
+          {!phone && <Icon name="chevU" size={12} />}
         </button>
       </div>
       </>

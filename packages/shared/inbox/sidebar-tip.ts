@@ -31,7 +31,7 @@ export interface SidebarTipState {
   /** This Inbox keeps first use (a release build). A dev build keeps none, so it asks for no tenure. */
   tenure: boolean;
   saved: SidebarTipSaved | undefined;
-  /** The message rail tip's record (`inboxReveals.ticks_tip`): no new drawing while a window holds that card unseen. */
+  /** The message rail pointer's record (`inboxReveals.rail_tip`): no new drawing while a window holds that card unseen. */
   other?: SeenTipSaved;
 }
 

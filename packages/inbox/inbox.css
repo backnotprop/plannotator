@@ -2661,7 +2661,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-fvpos { display: inline-flex; }
 /* The peek from the toolbar's N/M: under it, at its right edge. */
 .ib-fvpeek { position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; white-space: normal; }
-/* The corner control: all that is left while the tools are gathered. Small and quiet: the double chevron, "Draft" while a
+/* The corner control: all that is left while the tools are gathered. Small and quiet: the chevron, "Draft" while a
    reply draft waits, the comment count, an amber dot when the file changed since it was sent. Bottom right (approval
    "inbox-fullscreen-gather"); above a foot that stays (an image's comment row without the composer). */
 .pn-inbox .ib-fvhandle { position: absolute; bottom: calc(16px + var(--ib-fvfoot, 0px)); right: calc(16px + env(safe-area-inset-right)); height: 32px; min-width: 32px; padding: 0 9px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 10px; border: 1px solid color-mix(in oklch, var(--border) 85%, transparent); background: color-mix(in oklch, var(--popover) 94%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: var(--muted-foreground); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28); font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: auto; transition: opacity 180ms ease-out 220ms, transform 300ms cubic-bezier(0.22, 1, 0.36, 1) 200ms, visibility 0s linear 0s; }
