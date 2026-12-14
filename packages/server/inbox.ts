@@ -9412,7 +9412,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           if (!body) return stale();
           const name = accountName(body.name);
           if (!name) throw new InboxError("validation_error", "name: the account's name, one line, at most 80 characters.", { field: "name" });
-          return json(machine ? await machines.claudeAccountOf(machine, { op: "add", name }) : await claudeAccounts.add(name));
+          return json(machine ? await machines.claudeAccountOf(machine, { op: "add", name }) : await claudeAccounts.add(name, { here: thisComputersWindow(req, via) }));
         }
         if (code) {
           if (req.method !== "POST") return json({ error: "Use POST." }, 405);

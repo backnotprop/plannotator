@@ -1583,7 +1583,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const answer = body as Record<string, unknown>;
       const word = (value: unknown) => (typeof value === "string" && /^[\w-]{1,40}$/.test(value) ? value : undefined);
       const url = typeof answer.url === "string" && answer.url.startsWith("https://") && answer.url.length <= 4096 ? answer.url : answer.url === null ? null : undefined;
-      const picked: Record<string, unknown> = { state: word(answer.state), id: word(answer.id), url, sameAs: Number.isInteger(answer.sameAs) ? answer.sameAs : undefined, ok: typeof answer.ok === "boolean" ? answer.ok : undefined };
+      const picked: Record<string, unknown> = { state: word(answer.state), id: word(answer.id), url, code: typeof answer.code === "boolean" ? answer.code : undefined, sameAs: Number.isInteger(answer.sameAs) ? answer.sameAs : undefined, ok: typeof answer.ok === "boolean" ? answer.ok : undefined };
       return Object.fromEntries(Object.entries(picked).filter(([, value]) => value !== undefined));
     } catch {
       return { state: peer.state === "online" ? "unreachable" : "offline" };
