@@ -23,6 +23,8 @@ import type {
   InboxCoordinator,
   InboxCoordinatorAsk,
   InboxCoordinatorActivity,
+  InboxCoordinatorOpened,
+  InboxCoordinatorOpenedWhat,
   InboxCoordinatorPassedUp,
   InboxCoordinatorReminder,
   InboxCoordinatorSettings,
@@ -78,6 +80,8 @@ export interface InboxCoordinatorStore {
   log(id: string, input: { kind: InboxCoordinatorActivity["kind"]; thread_id: string | null; text: string }, now?: Date): InboxCoordinatorActivity;
   /** Points the person at a thread it holds (null: at none). Null answer: it does not hold the thread. */
   point(id: string, threadId: string | null, now?: Date): InboxCoordinator | null;
+  /** What it opened in a tab beside its chat (`open`); the caller checks it is its own. */
+  open(id: string, what: InboxCoordinatorOpenedWhat, name: string, now?: Date): InboxCoordinatorOpened;
   /**
    * Its pass over its threads: begun (with how many it looks at; the last one's end is kept as `last_ended_at`), or
    * ended (`false`; nothing when none was begun).
@@ -237,11 +241,24 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   };
 }
 
+function openedOf(value: unknown): InboxCoordinatorOpened | null {
+  const o = value as Partial<InboxCoordinatorOpened> | null;
+  const w = o?.what as Record<string, unknown> | undefined;
+  const name = cleanLine(o?.name, COORDINATOR_CAPS.status_line);
+  if (!o || typeof o !== "object" || !w || typeof w !== "object" || !name || !isText(o.at)) return null;
+  const what: InboxCoordinatorOpenedWhat | null =
+    w.kind === "thread" && isText(w.thread_id) ? { kind: "thread", thread_id: w.thread_id }
+    : w.kind === "file" && isText(w.thread_id) && isText(w.attachment_id) ? { kind: "file", thread_id: w.thread_id, attachment_id: w.attachment_id }
+    : w.kind === "path" && isText(w.path) && isText(w.message_id) ? { kind: "path", path: w.path, message_id: w.message_id }
+    : null;
+  return what ? { what, name, at: o.at } : null;
+}
+
 function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, ...rest } = c;
+  const { ended_at, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
   const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
@@ -253,6 +270,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
   const activity = Array.isArray(rawActivity) ? rawActivity.map(activityOf).filter((a): a is InboxCoordinatorActivity => a !== null).slice(-COORDINATOR_CAPS.activity) : [];
   const pointed = rawPointed && typeof rawPointed === "object" && isText(rawPointed.thread_id) && isText(rawPointed.at) ? { thread_id: rawPointed.thread_id, at: rawPointed.at } : null;
+  const opened = openedOf(rawOpened);
   // Older files can contain Done → re-adopt → release. An old Done entry must never undo that release.
   const managed = c.managed.map(entryOf).filter((e): e is InboxCoordinatorThread => e !== null);
   const latest = new Map(managed.map((m, i) => [m.thread_id, i]));
@@ -271,6 +289,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     ...(rawSettings !== undefined ? { settings: settingsOf(rawSettings) } : {}),
     ...(activity.length ? { activity } : {}),
     ...(pointed ? { pointed } : {}),
+    ...(opened ? { opened } : {}),
     ...(pass ? { pass } : {}),
     ...(reminders.length ? { reminders } : {}),
     ...(Object.keys(watched).length ? { watched } : {}),
@@ -531,6 +550,14 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       else c.pointed = { thread_id: threadId, at: now.toISOString() };
       save();
       return copy(c);
+    },
+    open(id, what, name, now = new Date()) {
+      const c = live(id);
+      const opened = openedOf({ what, name, at: now.toISOString() });
+      if (!opened) throw new InboxError("validation_error", "open: a thread, a file or a path, and its name.", { field: "open" });
+      c.opened = opened;
+      save();
+      return { ...opened, what: { ...opened.what } };
     },
     setPass(id, running, now = new Date()) {
       const c = live(id);

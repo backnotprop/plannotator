@@ -295,13 +295,15 @@ import { createInboxImageCapture, inboxMessageImageRoute, type InboxImageCapture
 import { INBOX_DECISION_EXPORT_ROUTE, inboxAgentReads, inboxDecisionExportRoute } from "./inbox-decision-export";
 import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision-post";
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
-import { createInboxAccountsFor, switchTarget } from "./inbox-accounts";
+import { accountsTestOptions, createInboxAccountsFor, switchTarget } from "./inbox-accounts";
+import { createClaudeUsage } from "./inbox-claude-usage";
 import { INBOX_ACCOUNT_SWITCHING, INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
-import { createInboxOpenInRoute, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
+import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
-import { recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
+import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
-import { assertInboxUploadsPending, inboxBodyForAgent, inboxDiskFullError, inboxUploadAttachments, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { inboxBodyForAgent, inboxDiskFullError, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
@@ -820,6 +822,8 @@ export interface InboxServerOptions {
   codeReview?: boolean;
   /** The canvas, decided here instead of config.json `inboxCanvas` (tests). Absent: config.json decides on every request. */
   canvas?: boolean;
+  /** The experimental switch `coordinator`, decided here instead of config.json and PLANNOTATOR_EXPERIMENTAL (tests: two Inboxes in one process). Absent: they decide on every request. */
+  coordinator?: boolean;
   /** Code review only, decided here instead of config.json `inboxReviewOnly` (tests). Takes effect only with Code review on. */
   reviewOnly?: boolean;
   /**
@@ -3983,7 +3987,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The thread's side pane, "Work and decisions" (docs/agent-guides/inbox-window.md), off by default: a window feature only, nothing an agent reads. */
   const threadPaneOn = () => resolveExperimental(loadConfig(), "thread-pane");
   /** `coordinator` (docs/agent-guides/inbox-coordinator.md), off by default, this computer's own: never a capability shared with a linked computer. */
-  const coordinatorOn = () => resolveExperimental(loadConfig(), "coordinator");
+  const coordinatorOn = () => options.coordinator ?? resolveExperimental(loadConfig(), "coordinator");
+  /** A linked computer's streams that asked `coordinators=1`: told when the switch turns, either way, so it reads again (its 404 then is none). */
+  const coordinatorSwitchListeners = new Set<() => void>();
   /** `super` (`PLANNOTATOR_EXPERIMENTAL=super`), off by default, local-only while Step 1 proves storage and pacing. */
   const superThreadsOn = () => resolveExperimental(loadConfig(), "super");
   /** `assistant` (docs/agent-guides/inbox-assistant.md), off by default: the Inbox assistant. */
@@ -4800,7 +4806,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const saved = loadConfig().experimental as Record<string, unknown> | undefined;
     if (Object.entries(change).some(([key, on]) => saved?.[key] !== on)) throw new InboxError("config_not_saved", "config.json could not be saved; nothing changed. A config.json that is not valid JSON is never written over: fix or remove it.");
     // The coordinators' watch runs its timer only while the switch is on: it looks again (and stops when turned off).
-    if (change.coordinator !== undefined) coordinatorWatch?.changed();
+    if (change.coordinator !== undefined) {
+      coordinatorWatch?.changed();
+      for (const listener of coordinatorSwitchListeners) listener();
+    }
     if (change.super !== undefined) {
       superThreads?.changed();
       scheduled.sync();
@@ -5188,14 +5197,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A ship changed (started, stopped, the watch saw a change, the agent logged a step): the ships are read again. Windows only.
         const onShips = () => send(`event: ships\ndata: {}\n\n`);
         if (windowId) shipListeners.add(onShips);
-        // `coordinator`'s record changed (inbox-coordinators.ts): read it again. This computer's windows only (never through a device door), and only while the switch is on.
+        // `coordinator`'s record changed (inbox-coordinators.ts): read it again. This computer's windows, and a linked
+        // computer that asks (`coordinators=1`, mark `coordinators`); never a phone; only while the switch is on.
         const onCoordinators = () => coordinatorOn() && send(`event: coordinators\ndata: {}\n\n`);
-        const stopRecord = windowId && !fromDeviceDoor.has(req) ? coordinators.subscribe(onCoordinators) : () => {};
+        const coordinatorsAsked = url.searchParams.get("coordinators") === "1" && fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM;
+        const coordinatorsHeard = (windowId && !fromDeviceDoor.has(req)) || coordinatorsAsked;
+        const stopRecord = coordinatorsHeard ? coordinators.subscribe(onCoordinators) : () => {};
         // Which held threads' agents are stopped moved (a Stop, a start again): the record's answer says so, so read it again.
-        if (windowId && !fromDeviceDoor.has(req)) heldStoppedListeners.add(onCoordinators);
+        if (coordinatorsHeard) heldStoppedListeners.add(onCoordinators);
+        // The switch turned, on or off: that linked computer reads again, so turned off its coordinators go there at once.
+        const onCoordinatorSwitch = () => send(`event: coordinators\ndata: {}\n\n`);
+        if (coordinatorsAsked) coordinatorSwitchListeners.add(onCoordinatorSwitch);
         const stopCoordinators = () => {
           stopRecord();
           heldStoppedListeners.delete(onCoordinators);
+          coordinatorSwitchListeners.delete(onCoordinatorSwitch);
         };
         // Super Threads quiet/surfaced counts travel off-list (at most once per 10s) so raw/quiet bursts never invalidate rowsMemo.
         const stopSuperCounts =
@@ -6834,6 +6850,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (!coordinatorWatch?.restart(c.id)) throw new InboxError("not_restarted", "It could not be started again; try again in a moment.");
     },
     fromDeviceDoor: (req) => fromDeviceDoor.has(req),
+    machineDoor: (req) => ((door) => (door?.platform === MACHINE_PLATFORM ? { window: door.window } : null))(fromDeviceDoor.get(req)),
+    far: () => machines.farCoordinators.read(),
+    holds: (threadId) => !!store.thread(threadId),
     readBody: (req) => readBody(req),
     json,
     serverSession,
@@ -6908,6 +6927,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
     projects: () => store.listProjects(),
     offered: (agent) => launch.offers(agent),
+    // `open <path>`: what the window's file view would show.
+    fileHere: async (path) => {
+      const file = await checkInboxReadableFile([path], inboxViewRefusal(inboxDataDirs(store.dir, options.openInHome ?? homedir())));
+      return "code" in file ? file.code : "ok";
+    },
     readBody: (req) => readBody(req),
     // remind, reminders, forget, wait (inbox-coordinator-remind.ts): kept in the record, fired by the watch below.
     remind: createCoordinatorRemind({ coordinators, watch: () => coordinatorWatch, now: () => Date.now() }),
@@ -7510,6 +7534,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
   /** Settings → Accounts (inbox-accounts.ts): this computer's Claude accounts, read through `cswap`. */
   const accounts = createInboxAccountsFor(agentEnvironment, options.accounts);
+  /** With `experimental.accounts`: one folder per account, each read by Claude Code itself (inbox-claude-usage.ts). */
+  const claudeUsage = createClaudeUsage({ environment: agentEnvironment, dataDir, cacheMs: accountsTestOptions(process.env).cacheMs, ...options.accounts });
+  const accountsOn = () => resolveExperimental(loadConfig(), "accounts");
 
   /** "Open in" for attachments: launches an app on this computer, so local only (never the tailnet, never the device door). */
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();
@@ -9190,7 +9217,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await ghostRoute(req, url, { store, serverSession }, readBody, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
-      // `coordinator` (inbox-coordinator-routes.ts): this computer's window only; the plain 404 while the switch is off.
+      // `coordinator` (inbox-coordinator-routes.ts): the window's, and a linked computer's window through the door; the plain 404 while the switch is off.
       if (path.startsWith("/api/inbox/coordinators")) {
         const answer = await coordinatorRoutes(req, path);
         if (answer) return answer;
@@ -9438,7 +9465,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
         const fresh = url.searchParams.get("fresh") === "1";
-        return json(machineAccounts ? await machines.accountsOf(machineAccounts[1]!, fresh, req.signal) : await accounts.read({ fresh }));
+        return json(machineAccounts ? await machines.accountsOf(machineAccounts[1]!, fresh, req.signal) : accountsOn() ? await claudeUsage.read({ fresh }) : await accounts.read({ fresh }));
       }
       // Switch this computer's Claude account (step 3): it writes the login Claude Code uses, so the same two
       // checks as the read, on the server and not only in the window. No door route and no forward reaches it:
@@ -10459,14 +10486,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // (its uploads are gone by then); the rest checks the message first.
             // A reply to an earlier run of a routine says that run ended (inbox-scheduled.ts); a replay answers as before.
             if (!(tagKey && store.replyByKey(messageId, tagKey))) scheduled.checkReply(messageId, body.to);
-            const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
-            if (!Array.isArray(uploads)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
-            const replayKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
-            const fresh = uploads.length > 0 && !store.replyByKey(messageId, replayKey);
-            if (fresh && !store.message(messageId)) throw new InboxError("message_not_found", `No message ${messageId}.`);
-            const attachments = fresh ? await inboxUploadAttachments(store.dir, uploads, new Date().toISOString()) : [];
-            // The same Send while this one copied is a replay, below; another Send of these files already has them.
-            if (fresh && !store.replyByKey(messageId, replayKey)) assertInboxUploadsPending(store.dir, uploads, attachments);
+            // With the pictures pasted into the answers it sends, whichever window sent it (answer-files.ts).
+            const { attachments, uploads } = await replyAttachments(store, messageId, body, new Date().toISOString());
             let result: ReturnType<typeof store.sendReply>;
             try {
               result = store.sendReply(messageId, {
@@ -10533,8 +10554,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (typeof body.clear_draft === "string") {
               const threadId = store.message(messageId)?.thread_id;
               const words = typeof body.words === "string" ? body.words : undefined;
-              const sentUploads = uploads.filter((id): id is string => typeof id === "string");
-              if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, sentUploads)) {
+              if (threadId && store.clearSentReplyDraft(threadId, body.clear_draft, words, uploads)) {
                 usage.count("inbox.drafts.sent");
                 for (const listener of draftListeners) listener(threadId);
               }
@@ -10553,9 +10573,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // Sent: the uploads are the reply's attachments now, so no reply draft names them any more (one that kept
             // a paste this Send did not carry, or another thread's): each draft that changed is told to its windows.
             else if (attachments.length > 0) {
-              const sentIds = uploads.filter((id): id is string => typeof id === "string");
-              removeInboxUploads(store.dir, sentIds);
-              for (const threadId of store.dropSentUploadsFromReplyDrafts(sentIds)) for (const listener of draftListeners) listener(threadId);
+              removeInboxUploads(store.dir, uploads);
+              for (const threadId of store.dropSentUploadsFromReplyDrafts(uploads)) for (const listener of draftListeners) listener(threadId);
             }
             // `with_thread` (the window's Send, its last reply): the thread as a read of it would answer now, so the
             // sent reply is drawn from this answer, with no read of the thread after it.
@@ -10938,6 +10957,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ownVersions: () => ({ current: version, latest: updates.knownLatest() }),
       gridOn,
       canvasOn: () => canvasCap.on(),
+      coordinatorOn: () => coordinatorOn(),
       // As a compose draft saved here: the windows read their Drafts again.
       onDraftsKept: () => {
         for (const listener of draftListeners) listener(null);

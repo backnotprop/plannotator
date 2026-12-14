@@ -1,0 +1,234 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAgentEnvironmentFor } from "./inbox-agents";
+import { CLAUDE_USAGE_ARGS, CLAUDE_USAGE_INPUT, claudeAccountDir, createClaudeUsage, parseClaudeUsage, readClaudeAccountFolders } from "./inbox-claude-usage";
+
+const soon = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+const line = (id: string, response: unknown) => JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: id, response } });
+const signedIn = (five: number, week: number, extra: Record<string, unknown> = {}) =>
+  [
+    line("init", { commands: [{ name: "x".repeat(200_000) }], account: { tokenSource: "claude.ai", email: "someone@example.test", organizationName: "Org" } }),
+    line("usage", {
+      subscription_type: "max",
+      rate_limits_available: true,
+      rate_limits: { five_hour: { utilization: five, resets_at: soon(2) }, seven_day: { utilization: week, resets_at: soon(48) }, seven_day_opus: null, seven_day_sonnet: null, ...extra },
+    }),
+  ].join("\n");
+// What Claude Code 2.1.346 answered in an empty folder, and with only ANTHROPIC_API_KEY set (boat, 2026-12-14).
+const noLogin = [line("init", { account: { tokenSource: "none", apiProvider: "firstParty" } }), line("usage", { subscription_type: null, rate_limits_available: false, rate_limits: null })].join("\n");
+const apiKey = [line("init", { account: { tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" } }), line("usage", { subscription_type: null, rate_limits_available: false, rate_limits: null })].join("\n");
+
+describe("parseClaudeUsage", () => {
+  test("a signed-in folder: its windows and plan, and nothing else of what Claude Code says", () => {
+    const read = parseClaudeUsage(signedIn(42, 7, { seven_day_opus: { utilization: 12, resets_at: soon(30) } }));
+    expect(read.usageStatus).toBe("ok");
+    expect(read.plan).toBe("max");
+    expect(read.usage?.fiveHour?.pct).toBe(42);
+    expect(read.usage?.sevenDay?.pct).toBe(7);
+    expect(read.usage?.scoped).toEqual([expect.objectContaining({ name: "Opus", pct: 12 })]);
+    expect(JSON.stringify(read)).not.toContain("example.test");
+    expect(JSON.stringify(read)).not.toContain("Org");
+  });
+
+  test("no login and an API key are told apart by initialize's account", () => {
+    expect(parseClaudeUsage(noLogin).usageStatus).toBe("no_credentials");
+    expect(parseClaudeUsage(apiKey).usageStatus).toBe("api_key");
+  });
+
+  test("a window whose reset has passed shows no figure; no answer at all is a failed read", () => {
+    const passed = parseClaudeUsage(signedIn(99, 5).replace(/"five_hour":\{"utilization":99,"resets_at":"[^"]+"\}/, `"five_hour":{"utilization":99,"resets_at":"${new Date(Date.now() - 60_000).toISOString()}"}`));
+    expect(passed.usage?.fiveHour).toBeNull();
+    expect(passed.usage?.sevenDay?.pct).toBe(5);
+    expect(parseClaudeUsage("not json\n")).toMatchObject({ usageStatus: null, usageError: "no_answer", usage: null });
+  });
+});
+
+describe("readClaudeAccountFolders", () => {
+  const dirs: string[] = [];
+  afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+  test("only ids that stay inside the accounts folder, each once", () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "pn-acct-list-"));
+    dirs.push(dataDir);
+    mkdirSync(join(dataDir, "inbox"));
+    writeFileSync(
+      join(dataDir, "inbox", "accounts.json"),
+      JSON.stringify({ claude: [{ id: "work", name: "Work" }, { id: "../../.claude", name: "Escape" }, { id: "work", name: "Twice" }, { id: "Home", name: "Upper" }, { id: "side", name: "" }, { id: "play", name: "Play" }] }),
+    );
+    expect(readClaudeAccountFolders(dataDir)).toEqual([
+      { id: "work", name: "Work" },
+      { id: "play", name: "Play" },
+    ]);
+  });
+});
+
+describe("createClaudeUsage", () => {
+  const dirs: string[] = [];
+  afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+  /**
+   * A fake `claude`, alone on the PATH: it keeps its input, logs its arguments and CLAUDE_CONFIG_DIR, then prints
+   * `answer` from its folder (Main: the bin folder; an account: that folder), after `delay` seconds if one is there.
+   */
+  function setup() {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-usage-")));
+    dirs.push(root);
+    const bin = join(root, "bin");
+    const dataDir = join(root, "data");
+    const home = join(root, "home");
+    mkdirSync(bin);
+    mkdirSync(join(dataDir, "inbox"), { recursive: true });
+    mkdirSync(home);
+    const script = [
+      "#!/bin/sh",
+      `BIN='${bin}'`,
+      'HERE="${CLAUDE_CONFIG_DIR:-$BIN}"',
+      'N=$$',
+      '/bin/cat > "$BIN/stdin-$N"',
+      'printf "%s|%s|%s\\n" "${CLAUDE_CONFIG_DIR:-main}" "$PWD" "$*" >> "$BIN/calls.log"',
+      'if [ -f "$HERE/delay" ]; then /bin/sleep "$(/bin/cat "$HERE/delay")"; fi',
+      '/bin/cat "$HERE/answer"',
+    ].join("\n");
+    writeFileSync(join(bin, "claude"), script + "\n");
+    chmodSync(join(bin, "claude"), 0o755);
+    const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: bin } });
+    const calls = () => (existsSync(join(bin, "calls.log")) ? readFileSync(join(bin, "calls.log"), "utf8").trim().split("\n") : []);
+    const account = (id: string, name: string, answer: string) => {
+      const dir = claudeAccountDir(dataDir, id);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "answer"), answer);
+      const file = join(dataDir, "inbox", "accounts.json");
+      const list = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { claude: [] };
+      list.claude.push({ id, name });
+      writeFileSync(file, JSON.stringify(list));
+      return dir;
+    };
+    return { bin, dataDir, home, environment, calls, account };
+  }
+
+  test("Main runs with the environment as it is, each added account with only its own folder, and both read in one answer", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(30, 60));
+    const work = t.account("work", "Work", signedIn(80, 10));
+    t.account("spare", "Spare", noLogin);
+    const read = await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read();
+    expect(read.state).toBe("accounts");
+    if (read.state !== "accounts") return;
+    expect(read.accounts.map((a) => [a.alias, a.active, a.usageStatus, a.usage?.fiveHour?.pct ?? null, a.plan, a.email])).toEqual([
+      ["Main", true, "ok", 30, "max", null],
+      ["Work", false, "ok", 80, "max", null],
+      ["Spare", false, "no_credentials", null, null, null],
+    ]);
+    const calls = t.calls().sort();
+    expect(calls).toHaveLength(3);
+    const byDir = new Map(calls.map((call) => [call.split("|")[0], call]));
+    expect(byDir.has("main")).toBe(true);
+    expect(byDir.get(work)).toBeDefined();
+    // The exact arguments, run from home: no prompt, no settings or MCP servers of the folder's, no transcript.
+    expect(byDir.get("main")!.split("|").slice(1)).toEqual([t.home, CLAUDE_USAGE_ARGS.join(" ")]);
+    for (const file of readdirSync(t.bin).filter((name) => name.startsWith("stdin-"))) expect(readFileSync(join(t.bin, file), "utf8")).toBe(CLAUDE_USAGE_INPUT);
+  });
+
+  test("an added account named main is read from its own folder, not served Main's reading", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(11, 11));
+    t.account("main", "Main too", signedIn(77, 77));
+    const read = await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read();
+    expect(read.state === "accounts" && read.accounts.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([
+      ["Main", 11],
+      ["Main too", 77],
+    ]);
+    expect(t.calls()).toHaveLength(2);
+  });
+
+  test("an added account runs without the login variables that would outrank its folder; Main keeps them", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(1, 1));
+    t.account("work", "Work", signedIn(2, 2));
+    // The fake logs which of the variables it was given, per folder.
+    const script = readFileSync(join(t.bin, "claude"), "utf8").replace("/bin/cat \"$HERE/answer\"", 'printf "%s:%s%s%s\\n" "${CLAUDE_CONFIG_DIR:-main}" "${CLAUDE_CODE_OAUTH_TOKEN:+oauth}" "${ANTHROPIC_API_KEY:+key}" "${ANTHROPIC_AUTH_TOKEN:+auth}" >> "$BIN/vars.log"\n/bin/cat "$HERE/answer"');
+    writeFileSync(join(t.bin, "claude"), script);
+    const env = { ...t.environment.env, CLAUDE_CODE_OAUTH_TOKEN: "stand-in", ANTHROPIC_API_KEY: "stand-in", ANTHROPIC_AUTH_TOKEN: "stand-in" };
+    const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: t.home, env });
+    await createClaudeUsage({ environment, dataDir: t.dataDir }).read();
+    const vars = readFileSync(join(t.bin, "vars.log"), "utf8").trim().split("\n").sort();
+    expect(vars).toEqual([`${claudeAccountDir(t.dataDir, "work")}:`, "main:oauthkeyauth"].sort());
+  });
+
+  test("one run per account at a time, and its answer serves the next read; Refresh reads again once that time has passed", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(10, 10));
+    writeFileSync(join(t.bin, "delay"), "0.2");
+    const usage = createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, cacheMs: 1_500 });
+    await Promise.all([usage.read(), usage.read(), usage.read({ fresh: true })]);
+    expect(t.calls()).toHaveLength(1);
+    await usage.read({ fresh: true });
+    expect(t.calls()).toHaveLength(1);
+    await Bun.sleep(1_600);
+    await usage.read({ fresh: true });
+    expect(t.calls()).toHaveLength(2);
+  });
+
+  test("a slow run is waited for only so long, never killed: its answer is the next read's", async () => {
+    const t = setup();
+    writeFileSync(join(t.bin, "answer"), signedIn(55, 5));
+    writeFileSync(join(t.bin, "delay"), "0.6");
+    const usage = createClaudeUsage({ environment: t.environment, dataDir: t.dataDir, timeoutMs: 100, hardLimitMs: 10_000 });
+    const first = await usage.read();
+    expect(first.state === "accounts" && first.accounts[0]).toMatchObject({ usageStatus: null, usageError: "timeout", usageAgeSeconds: null });
+    await Bun.sleep(800);
+    const second = await usage.read();
+    expect(second.state === "accounts" && second.accounts[0]?.usage?.fiveHour?.pct).toBe(55);
+    expect(t.calls()).toHaveLength(1);
+  });
+
+  test("no claude on the PATH is not installed, and runs nothing", async () => {
+    const t = setup();
+    rmSync(join(t.bin, "claude"));
+    expect(await createClaudeUsage({ environment: t.environment, dataDir: t.dataDir }).read()).toEqual({ state: "not_installed" });
+  });
+});
+
+describe("GET /api/inbox/accounts", () => {
+  const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+  const savedExperimental = process.env.PLANNOTATOR_EXPERIMENTAL;
+  const stops: (() => void)[] = [];
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop();
+    process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
+    if (savedExperimental === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    else process.env.PLANNOTATOR_EXPERIMENTAL = savedExperimental;
+  });
+
+  test("off, it is today's claude-swap read and runs no claude; with experimental.accounts, Claude Code's own", async () => {
+    const { startInboxServer } = await import("./inbox");
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "pn-acct-route-")));
+    const bin = join(root, "bin");
+    const home = join(root, "home");
+    const dataDir = join(root, "data");
+    for (const dir of [bin, home, dataDir]) mkdirSync(dir);
+    stops.push(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(bin, "claude"), `#!/bin/sh\n/bin/cat > /dev/null\nprintf x >> '${bin}/runs'\n/bin/cat '${bin}/answer'\n`);
+    chmodSync(join(bin, "claude"), 0o755);
+    writeFileSync(join(bin, "answer"), signedIn(64, 20));
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    const server = await startInboxServer({
+      dataDir,
+      binaryPath: null,
+      version: "dev",
+      agentEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: bin } }),
+      accounts: { cacheMs: 0 },
+    });
+    stops.unshift(() => server.stop());
+    const read = async () => (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/accounts?fresh=1`)).json()) as { state: string; accounts?: { alias: string; usage: { fiveHour: { pct: number } | null } | null }[] };
+    expect(await read()).toEqual({ state: "not_installed" });
+    expect(existsSync(join(bin, "runs"))).toBe(false);
+    writeFileSync(join(dataDir, "config.json"), JSON.stringify({ experimental: { accounts: true } }));
+    const on = await read();
+    expect(on.state).toBe("accounts");
+    expect(on.accounts?.map((a) => [a.alias, a.usage?.fiveHour?.pct])).toEqual([["Main", 64]]);
+  });
+});

@@ -124,6 +124,8 @@ function account(row: unknown): InboxAccount | null {
     usageRetryAt: text(row.usageRetryAt),
     usage: accountUsage(row.usage),
     usageAgeSeconds: typeof row.usageAgeSeconds === "number" && Number.isFinite(row.usageAgeSeconds) && row.usageAgeSeconds >= 0 ? row.usageAgeSeconds : null,
+    // A linked machine's folder-per-account read names the plan (inbox-claude-usage.ts).
+    ...(word(row.plan) ? { plan: word(row.plan) } : {}),
   };
 }
 

@@ -26,6 +26,8 @@ export interface ThreadPaneProps {
   fullSidebar?: boolean;
   onFull?: (on: boolean) => void;
   notice?: ReactNode;
+  /** Under the bar, above the scrolling body. */
+  headLine?: ReactNode;
   /** At the top of the pane's foot, above the reply box: "Reconnecting…" and its Reload when no list is beside it. */
   footNote?: ReactNode;
   thread: InboxThread;

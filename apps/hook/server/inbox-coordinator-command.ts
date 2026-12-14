@@ -11,6 +11,7 @@
  * bad usage and every verb say only that it is off, and no Inbox is started.
  */
 
+import { resolve } from "node:path";
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { ASK_KEY_ERROR, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { COORDINATOR_STATES } from "@plannotator/shared/inbox/coordinator-view";
@@ -26,7 +27,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "quiet", "unquiet", "pass", "projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "projects", "instructions", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -59,6 +60,7 @@ export interface CoordinatorCall {
   reminder?: string;
   all?: boolean;
   timeout?: string;
+  path?: string;
   item?: string;
   pick?: string[];
   words?: string;
@@ -92,6 +94,7 @@ const TAKES: Record<Verb, string[]> = {
   status: [],
   summary: ["--clear"],
   point: [],
+  open: [],
   quiet: [],
   unquiet: [],
   pass: [],
@@ -116,7 +119,8 @@ const TAKES: Record<Verb, string[]> = {
   plan: ["--comments"],
 };
 
-export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordinatorCommand {
+/** `cwd`: where a relative path for `open` starts. */
+export function parseCoordinatorCommand(argv: readonly string[], cwd = process.cwd()): ParsedCoordinatorCommand {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
   const picks: string[] = [];
@@ -207,6 +211,11 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       const [thread, on, timeout] = ["--thread", "--on", "--timeout"].map(value);
       if (rest.length || flags.has("--any") === !!thread || !!thread !== (on !== undefined) || (timeout !== undefined && coordinatorDuration(timeout) === null)) return { ok: false, error: "coordinator wait takes --thread <t> --on <event>[,<event>], or --any; then --timeout <dur> if any." };
       return done({ ...(thread ? { thread, on } : { any: true }), ...(timeout ? { timeout } : {}) });
+    }
+    case "open": {
+      const error = one("a thread's or a message's id (msg_…), or a file's path");
+      if (error) return { ok: false, error };
+      return done(/^msg_[A-Za-z0-9_]+$/.test(rest[0]!) ? { thread: rest[0] } : { path: resolve(cwd, rest[0]!) });
     }
     case "pass":
       if (rest.length !== 1 || (rest[0] !== "start" && rest[0] !== "done")) return { ok: false, error: "coordinator pass takes start or done." };
