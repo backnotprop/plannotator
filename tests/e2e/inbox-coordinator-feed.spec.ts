@@ -363,10 +363,20 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   await expect(pane.locator('.ib-co-head > .ib-co-face')).toBeVisible();
   await page.waitForTimeout(shots ? 1500 : 0);
 
-  // Another turn, so the chat holds read messages that an ordinary thread would fold.
-  fake.configure({ hold: false, answer: 'Signing still waits on Apple.' });
+  // The chat just fits, and the person's send is what first makes it overflow: the view follows it to the
+  // foot's "Pi is working", and the answer lands in view, with no "1 new".
+  const room = await pane.locator('.ib-pbody').evaluate((b) => b.clientHeight - b.scrollHeight);
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: wide.width, height: wide.height - room + 20 });
+  await expect.poll(() => pane.locator('.ib-pbody').evaluate((b) => b.scrollHeight <= b.clientHeight)).toBe(true);
+  fake.configure({ hold: true, answer: 'Signing still waits on Apple.' });
   await replyIn(pane, 'How is the signing fix going?');
-  await expect(pane.getByText('Signing still waits on Apple.')).toBeVisible({ timeout: 60_000 });
+  await expect(foot.locator('.ib-run')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => footInView(pane), { timeout: 10_000 }).toBe(true);
+  fake.configure({ hold: false, answer: 'Signing still waits on Apple.' });
+  await expect(pane.getByText('Signing still waits on Apple.', { exact: false })).toBeInViewport({ timeout: 60_000 });
+  await expect(pane.locator('.ib-npill-wrap').getByText(/1 new/)).toBeHidden();
+  await page.setViewportSize(wide);
   await expect(foot).toHaveCount(0, { timeout: 60_000 });
   await page.waitForTimeout(1500);
 
@@ -394,15 +404,6 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   await page.waitForTimeout(300);
   expect(await foldedOrEmpty(), 'a header click folds nothing').toBe(0);
 
-  // The person's send: the view follows it to the foot, and the answer lands in view with no "1 new".
-  await pane.locator('.ib-pbody').evaluate((body) => body.scrollTo({ top: body.scrollHeight }));
-  fake.configure({ hold: true, answer: 'The changelog is done.' });
-  await replyIn(pane, 'Tell me when the changelog is done.');
-  await expect(foot.locator('.ib-run')).toBeVisible({ timeout: 30_000 });
-  await expect.poll(() => footInView(pane), { timeout: 10_000 }).toBe(true);
-  fake.configure({ hold: false, answer: 'The changelog is done.' });
-  await expect(pane.getByText('The changelog is done.')).toBeInViewport({ timeout: 60_000 });
-  await expect(pane.locator('.ib-npill-wrap').getByText(/1 new/)).toBeHidden();
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();
