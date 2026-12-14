@@ -104,6 +104,7 @@ import {
   displayInboxSubject,
   type InboxThreadNaming,
   inboxThreadNameKey,
+  isInboxAssistantRelay,
   isInboxNote,
   inboxSavedResume,
   inboxPersonAnsweredSince,
@@ -126,6 +127,7 @@ import {
   inboxWordsDefault,
   inboxRemovedNow,
   inboxActiveHandoff,
+  inboxHandoffOwner,
   inboxCanRemove,
   inboxFirstPostSinceRemoval,
   inboxHolderOf,
@@ -3861,12 +3863,51 @@ export class InboxStore {
   /** A switch note as its delivery records it: with the hand-off that moves the chat. Any other message, and a switch a later one replaced, unchanged. */
   private withSwitch(message: InboxMessage, at: string): InboxMessage {
     if (message.coordinator_note?.kind !== "switch" || message.handoff || this.switchReplaced(message)) return message;
-    return { ...message, ...this.switchedFrom(this.threadOwner(message.thread_id), at) };
+    let from = this.threadOwner(message.thread_id);
+    // It wrote before its connection said it took the note, in a chat whose agent was gone: the agent before it.
+    if (from?.session === message.to?.session) {
+      const all = this.threadMessages(message.thread_id);
+      from = this.ownerOf(all.slice(0, all.findIndex((m) => m.id === message.id)));
+    }
+    return { ...message, ...this.switchedFrom(from, at) };
   }
 
-  /** A switch that never takes the chat: the person cancelled it, or picked another agent since. */
+  /** A switch that never takes the chat: the person cancelled it, picked another agent since, or a reply of theirs gave the chat to one. */
   private switchReplaced(note: InboxMessage): boolean {
-    return !!note.handoff?.undone_at || this.switchNotes.get(note.thread_id)?.at(-1) !== note.id;
+    return !!note.handoff?.undone_at || this.switchNotes.get(note.thread_id)?.at(-1) !== note.id || this.coordinatorSwitchOvertaken(note);
+  }
+
+  /** Whether, since this switch was asked for, a reply of the person's gave the chat to another agent (`took_over`). */
+  coordinatorSwitchOvertaken(note: InboxMessage): boolean {
+    const all = this.threadMessages(note.thread_id);
+    for (let i = all.length - 1; i >= 0 && all[i]!.id !== note.id; i--) if (all[i]!.took_over && all[i]!.to?.session !== note.to?.session) return true;
+    return false;
+  }
+
+  /** The agent a switch gave the chat to goes by another session now (`InboxHandoff.as`): the chat follows it. */
+  rebindCoordinatorSwitch(messageId: string, as: { host: string | null; session: string }): void {
+    const note = this.messages.get(messageId);
+    if (!note?.handoff || note.handoff.undone_at || note.coordinator_note?.kind !== "switch" || inboxHandoffOwner(note)?.session === as.session) return;
+    this.appendMessage({ ...note, handoff: { ...note.handoff, as: { host: as.host, session: as.session } } }, this.stamp());
+  }
+
+  /** The agent whose own words are the newest in a thread after `note` (another agent's, `coordinator_guest`, never count), or null. */
+  latestWriterSince(note: InboxMessage): { host: string | null; session: string } | null {
+    const all = this.threadMessages(note.thread_id);
+    for (let i = all.length - 1; i >= 0 && all[i]!.id !== note.id; i--) {
+      const message = all[i]!;
+      const session = message.author.kind === "agent" ? inboxHolderOf(message) : null;
+      if (session && message.author.kind === "agent") return { host: message.author.host ?? null, session };
+    }
+    return null;
+  }
+
+  /** The sessions of the switches that moved nothing (cancelled or replaced): never this chat's agent by writing in it. */
+  coordinatorCancelled(threadId: string): InboxMessage[] {
+    return (this.switchNotes.get(threadId) ?? []).flatMap((id) => {
+      const note = this.messages.get(id);
+      return note?.handoff?.undone_at ? [note] : [];
+    });
   }
 
   /** The person cancels a switch its new agent has not taken: the chat stays with its agent. False when it was taken meanwhile. */
@@ -3899,7 +3940,8 @@ export class InboxStore {
 
   /** The sessions a switch took this thread from, oldest first (the one it is with now never among them). */
   coordinatorFormerAgents(threadId: string): { host: string | null; session: string }[] {
-    const holds = this.coordinatorSwitchOf(threadId)?.to?.session;
+    const now = this.coordinatorSwitchOf(threadId);
+    const holds = now ? inboxHandoffOwner(now)?.session : undefined;
     const out = new Map<string, { host: string | null; session: string }>();
     for (const id of this.switchNotes.get(threadId) ?? []) {
       const handoff = this.messages.get(id)?.handoff;
@@ -3926,7 +3968,7 @@ export class InboxStore {
     const checked = this.messages.get(note.thread_id)?.agent_checked_seq ?? 0;
     const held = new Set(this.handover.handedTo(from));
     for (const message of this.threadMessages(note.thread_id)) {
-      if (message.author.kind !== "person" || message.delivery || message.launch || message.tidy || isInboxNote(message) || !this.isOwner(message, from)) continue;
+      if (message.author.kind !== "person" || message.delivery || message.launch || message.tidy || (isInboxNote(message) && !isInboxAssistantRelay(message)) || !this.isOwner(message, from)) continue;
       if (!message.to && checked >= (this.messageSeq.get(message.id) ?? 0)) continue;
       if (held.has(message.id) || inboxClaimDirs(this.dir, message.id, from).some((dir) => existsSync(dir))) continue;
       const { t3_wait: _wait, ...rest } = message;
@@ -4427,7 +4469,10 @@ export class InboxStore {
    * latest (the window's `followedSession`, the same rule).
    */
   threadOwner(threadId: string, isLive?: (session: string) => boolean): { host: string | null; session: string } | null {
-    const messages = this.threadMessages(threadId);
+    return this.ownerOf(this.threadMessages(threadId), isLive);
+  }
+
+  private ownerOf(messages: readonly InboxMessage[], isLive?: (session: string) => boolean): { host: string | null; session: string } | null {
     // An agent the person removed never owns the thread (inbox-removed.ts): it passes to the latest agent still in it.
     const removed = inboxRemovedNow(messages);
     const kept = (session: string) => !removed.has(session);
@@ -4445,7 +4490,8 @@ export class InboxStore {
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index]!;
       if (handoffActive(message)) {
-        if (kept(message.to!.session)) return { host: message.to!.host, session: message.to!.session };
+        const holder = inboxHandoffOwner(message)!;
+        if (kept(holder.session)) return { host: holder.host ?? null, session: holder.session };
         break;
       }
       if (message.took_over) break;
@@ -6496,7 +6542,9 @@ export class InboxStore {
    * read the thread before the switch) goes to the agent the chat is with now. Null: no switch, or not a former agent's.
    */
   private switchedAgentFor(message: InboxMessage, addressed: string | null): InboxAddressee | null {
-    const holds = this.coordinatorSwitchOf(message.thread_id)?.to;
+    const held = this.coordinatorSwitchOf(message.thread_id);
+    const now = held ? inboxHandoffOwner(held) : null;
+    const holds = held?.to && now ? { host: now.host ?? held.to.host, session: now.session } : null;
     const asked = addressed ?? (message.author.kind === "agent" ? (message.author.session ?? null) : null);
     return holds && asked && this.coordinatorFormerAgents(message.thread_id).some((former) => former.session === asked) ? holds : null;
   }

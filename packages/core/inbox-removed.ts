@@ -49,6 +49,8 @@ export interface RemovalMessage {
   scheduled_change?: unknown;
   ship_note?: unknown;
   coordinator_guest?: boolean;
+  coordinator_note?: { kind: string } | null;
+  handoff?: { undone_at?: string | null; as?: { session: string } } | null;
 }
 
 /** One of the Inbox's own notes (core `isInboxNote`'s rule, read here without importing the types module). */
@@ -126,7 +128,9 @@ export function inboxHolderOf(message: RemovalMessage): string | null {
     const session = message.author.session ?? null;
     return session && !isInboxPermissionSession(session) && !message.scheduled_change && !message.coordinator_guest ? session : null;
   }
-  const to = message.to?.session ?? null;
+  // A coordinator given to another agent that has not taken it (its start waits, failed or was cancelled) gives nothing.
+  if (message.coordinator_note?.kind === "switch" && (!message.handoff || message.handoff.undone_at)) return null;
+  const to = message.handoff?.as?.session ?? message.to?.session ?? null;
   return to && !isInboxPermissionSession(to) ? to : null;
 }
 

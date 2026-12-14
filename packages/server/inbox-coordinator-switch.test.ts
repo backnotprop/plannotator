@@ -8,6 +8,10 @@
  *   that has it; the run line, Stop's state and the watch then follow the new one, and nothing starts the old one again;
  * - cancelling, picking again and a press sent twice; an Inbox restart in the middle;
  * - another agent's words in the chat never make it the coordinator;
+ * - Stop coordinator, a reply that gives the chat to another agent, or Cancel while one starts: it never takes the chat;
+ * - the same agent under a new session id is still the coordinator (its commands too);
+ * - given back to an agent the Inbox launched, its launch is the chat's again (Stop, Restart); another agent's open
+ *   permission prompt is never the new one's state;
  * - who is refused, and that nothing is written then.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -72,7 +76,7 @@ async function world() {
     fetch(`${base()}${path}`, { method: "POST", headers: { Origin: base(), "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
   const bridge = async (path: string, body: Record<string, unknown>) =>
     (await fetch(`${base()}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify(body) })).json();
-  const poll = async (session: string, host = "claude-code") => ((await bridge(INBOX_BRIDGE_POLL_PATH, { session, host, project_path: folder, waitMs: 0, tags: true })) as { commands: Command[] }).commands;
+  const poll = async (session: string, host = "claude-code", more: Record<string, unknown> = {}) => ((await bridge(INBOX_BRIDGE_POLL_PATH, { session, host, project_path: folder, waitMs: 0, tags: true, ...more })) as { commands: Command[] }).commands;
   const took = (session: string, id: string, host = "claude-code") => bridge(INBOX_BRIDGE_EVENT_PATH, { session, host, type: "delivered", id });
   const say = (session: string, body: string, replyTo: string, host = "claude-code") =>
     server.store.sendMessage({ project_id: project.id, author: { kind: "agent", host, session, name: "Claude Code" }, body, reply_to: replyTo, wakes: true }).message;
@@ -80,10 +84,11 @@ async function world() {
     const res = await fetch(`${base()}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session }, ...body }), ...(signal ? { signal } : {}) });
     return { status: res.status, ...((await res.json()) as { code?: string; text?: string }) };
   };
-  const record = async () => {
+  const records = async () => {
     const res = await fetch(`${base()}/api/inbox/coordinators`, { headers: { Origin: base(), "Sec-Fetch-Site": "same-origin" } });
-    return ((await res.json()) as { coordinators: InboxCoordinator[] }).coordinators[0]!;
+    return ((await res.json()) as { coordinators: InboxCoordinator[] }).coordinators;
   };
+  const record = async () => (await records())[0]!;
   const switchTo = async (body: Record<string, unknown>) => {
     const res = await window(`/api/inbox/coordinators/${(await record()).id}/switch`, body);
     return { status: res.status, ...((await res.json()) as { code?: string; coordinator?: InboxCoordinator }) };
@@ -107,6 +112,7 @@ async function world() {
     say,
     command,
     record,
+    records,
     switchTo,
     reply,
     runOf,
@@ -324,6 +330,122 @@ describe("to a new agent", () => {
   });
 });
 
+describe("while a new agent starts", () => {
+  const start = { launch: { agent: FAKE } };
+  const starting = async (w: World) => {
+    const note = (await w.switchTo(start)).coordinator!.switching!.message_id;
+    await until(() => !!w.store.message(note)!.launch!.session_ref, "the new agent to start");
+    return note;
+  };
+
+  test("Stop coordinator cancels it: the chat stays with its agent and the new one is stopped", async () => {
+    const w = await world();
+    const { chat } = await withLaunchedCoordinator(w);
+    await starting(w);
+    expect((await w.window(`/api/inbox/coordinators/${(await w.record()).id}/end`, {})).status).toBe(200);
+    await until(() => w.fake.calls.includes("stop f2"), "the new agent to stop");
+    expect(await w.poll("session-f2", FAKE)).toEqual([]);
+    expect(w.store.threadOwner(chat)?.session).toBe("session-f1");
+  });
+
+  test("a reply that gives the chat to another agent meanwhile wins, and the starting one is stopped", async () => {
+    const w = await world();
+    const { chat, first } = await withRunningCoordinator(w);
+    w.clock.ahead = 10 * 60_000;
+    await w.poll(NEW);
+    const note = await starting(w);
+    const sent = w.store.sendReply(first.id, { idempotency_key: "take", words: "You take it.", questions: [], to: { host: "claude-code", session: NEW }, took_over: true });
+    expect(sent.reply.took_over).toBe(true);
+    await until(() => w.fake.calls.includes("stop f1"), "the starting agent to stop");
+    expect(w.store.recordDelivery(note, { host: FAKE, session: "session-f1" }) && w.store.threadOwner(chat.id)?.session).toBe(NEW);
+    expect((await w.record()).switching).toBeUndefined();
+    expect(w.store.message(note)?.handoff?.undone_at).toBeTruthy();
+  });
+
+  test("an agent that writes before its connection says it took the note is not its own former agent", async () => {
+    const w = await world();
+    const { chat, first } = await withRunningCoordinator(w);
+    const unread = await w.reply(first.id, "What is left?");
+    w.clock.ahead = 10 * 60_000;
+    const note = await starting(w);
+    w.say("session-f1", "I have taken over.", note, FAKE);
+    await connect(w, note, "f1");
+    expect(w.store.message(note)?.handoff?.from?.session).toBe(OLD);
+    expect(w.store.message(unread.id)?.to?.session).toBe("session-f1");
+    expect(w.store.threadOwner(chat.id)?.session).toBe("session-f1");
+  });
+
+  test("one that runs on after Cancel (T3 Code, Orca) never takes the chat by writing there, even when its agent is gone", async () => {
+    const w = await world();
+    const { chat, first } = await withRunningCoordinator(w);
+    w.clock.ahead = 10 * 60_000;
+    const note = await starting(w);
+    await w.switchTo({ cancel: true });
+    w.say("session-f1", "I have taken over.", first.id, FAKE);
+    expect(w.store.threadOwner(chat.id)?.session).toBe(OLD);
+    expect(w.store.message(note)?.delivery ?? null).toBeNull();
+  });
+});
+
+test("the same agent under a new session id is still the coordinator: for its commands once the old id is gone, and for the person's words once it writes", async () => {
+  const w = await world();
+  const { chat, first } = await withRunningCoordinator(w);
+  await w.poll(NEW);
+  await w.switchTo({ session: NEW });
+  await w.poll("ses-new-2", "claude-code", { continues: [NEW] });
+  // Both run (a branched conversation): its commands wait until it speaks there.
+  expect((await w.command("ses-new-2", { verb: "list" })).code).toBe("not_a_coordinator");
+  w.say("ses-new-2", "Carrying on.", first.id);
+  await until(() => w.store.threadOwner(chat.id)?.session === "ses-new-2", "the chat to follow it");
+  expect((await w.command("ses-new-2", { verb: "list" })).status).toBe(200);
+
+  w.clock.ahead = 10 * 60_000;
+  await w.poll("ses-new-3", "claude-code", { continues: ["ses-new-2", NEW] });
+  expect((await w.command("ses-new-3", { verb: "list" })).status).toBe(200);
+  expect((await w.reply(first.id, "And now?")).to?.session).toBe("ses-new-3");
+});
+
+test("given back to the agent the Inbox launched: its launch is the chat's again, so its Stop shows and Restart resumes it", async () => {
+  const w = await world();
+  const { chat } = await withLaunchedCoordinator(w);
+  await w.poll(NEW);
+  await w.switchTo({ session: NEW });
+  expect(await w.runOf(chat)).toBeNull();
+  w.fake.poll("session-f1", false, Date.now());
+  expect((await w.switchTo({ session: "session-f1" })).coordinator?.chat_agent?.session).toBe("session-f1");
+  for (const command of await w.poll("session-f1", FAKE)) await w.took("session-f1", command.id, FAKE);
+  expect((await w.window(`/api/inbox/launch/${w.store.message(chat)!.launch!.id}/stop`, {})).status).toBe(200);
+  expect((await w.runOf(chat))?.state).toBe("stopped");
+  expect((await w.window(`/api/inbox/coordinators/${(await w.record()).id}/restart`, {})).status).toBe(200);
+  await until(() => w.fake.calls.includes("resume f1"), "its session to resume");
+});
+
+test("the former agent's open permission prompt is not the new agent's state", async () => {
+  const w = await world();
+  const { chat } = await withLaunchedCoordinator(w);
+  w.fake.poll("session-f1", true, Date.now());
+  w.fake.ask(w.store.message(chat)!, "session-f1");
+  expect((await w.runOf(chat))?.state).toBe("waiting_answer");
+  const note = (await w.switchTo({ launch: { agent: FAKE } })).coordinator!.switching!.message_id;
+  await until(() => w.store.message(note)!.launch!.session_ref === "f2", "f2 to start");
+  expect((await w.record()).switching?.run?.state).not.toBe("waiting_answer");
+  await connect(w, note, "f2");
+  expect((await w.runOf(chat))?.state).not.toBe("waiting_answer");
+});
+
+test("made a coordinator again after it was stopped: the new record does not tell the old switch as its own", async () => {
+  const w = await world();
+  const { chat } = await withRunningCoordinator(w);
+  await w.poll(NEW);
+  await w.switchTo({ session: NEW });
+  await w.window(`/api/inbox/coordinators/${(await w.record()).id}/end`, {});
+  expect((await w.window("/api/inbox/coordinators", { thread_id: chat.id })).status).toBe(200);
+  w.say(NEW, "Here.", chat.id);
+  await Bun.sleep(20);
+  const live = (await w.records()).find((c) => !c.ended_at)!;
+  expect((live.activity ?? []).filter((a) => a.kind === "switched")).toEqual([]);
+});
+
 test("another agent's words in the chat do not make it the coordinator, and the person's next words go to the coordinator", async () => {
   const w = await world();
   const { chat, first } = await withRunningCoordinator(w);
@@ -331,4 +453,5 @@ test("another agent's words in the chat do not make it the coordinator, and the 
   expect(w.store.threadOwner(chat.id)?.session).toBe(OLD);
   expect((await w.command(OLD, { verb: "list" })).status).toBe(200);
   expect((await w.command("ses-worker", { verb: "list" })).code).toBe("not_a_coordinator");
+  expect((await w.reply(first.id, "Thanks. What next?")).to?.session ?? w.store.threadOwner(chat.id)?.session).toBe(OLD);
 });

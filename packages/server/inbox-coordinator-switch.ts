@@ -15,7 +15,7 @@
  * told, when it runs (never started for it), with the hand-off's own notice.
  */
 import type { InboxComposeProject, InboxLaunchRecord, InboxMessage, InboxProject, InboxRun } from "@plannotator/core/inbox-types";
-import { INBOX_HOST_NAMES } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, inboxHandoffOwner, inboxLaunchInOrca, inboxLaunchInT3 } from "@plannotator/core/inbox-types";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import { isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import type { InboxCoordinator, InboxCoordinatorSwitching } from "@plannotator/shared/inbox/coordinator-types";
@@ -31,13 +31,15 @@ type Owner = { host: string | null; session: string };
 export interface CoordinatorSwitchDeps {
   on: () => boolean;
   coordinators: Pick<InboxCoordinatorStore, "list" | "get" | "setSwitched">;
-  store: Pick<InboxStore, "message" | "threadOwner" | "switchCoordinatorAgent" | "coordinatorSwitchOf" | "coordinatorSwitchWaiting" | "cancelCoordinatorSwitch" | "tellSwitchedAway" | "recordDelivery">;
+  store: Pick<InboxStore, "message" | "threadOwner" | "switchCoordinatorAgent" | "coordinatorSwitchOf" | "coordinatorSwitchWaiting" | "cancelCoordinatorSwitch" | "tellSwitchedAway" | "recordDelivery" | "coordinatorSwitchOvertaken" | "rebindCoordinatorSwitch" | "latestWriterSince">;
   /** The sessions New message's To offers now, by project: the running agents the person can pick. */
   sessions: () => readonly InboxComposeProject[];
-  launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "runOfMessage" | "stopMessage">;
+  launch: Pick<InboxLaunch, "enabled" | "target" | "prepare" | "abandon" | "begin" | "runOfMessage" | "stopMessage" | "appWriterOf">;
   resolveProject: (path: string) => Promise<InboxProject>;
   /** Whether a session runs now: only such a former agent is told. */
   running: (session: string) => boolean;
+  /** The sessions a running one's conversation goes on from (a new id for the same agent). */
+  continues: (session: string) => readonly string[];
   /** The chat moved: the former agent's waits end, nothing of it is said to be not running, and a face picked for it stays. */
   onSwitched: (coordinatorId: string, from: Owner | null, to: string) => void;
   log: (line: string) => void;
@@ -97,9 +99,9 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
     return null;
   };
 
-  const noteFor = (c: InboxCoordinator, to: { host: string; session: string }, from: Owner | null) => ({
+  const noteFor = (c: InboxCoordinator, to: { host: string; session: string }, from: Owner | null, launch?: InboxLaunchRecord) => ({
     to,
-    body: coordinatorSwitchBody({ name: c.name ?? store.message(c.thread_id)?.thread_name ?? store.message(c.thread_id)?.subject ?? null, chat: c.thread_id, from: hostName(from?.host), instructions: c.instructions?.text ?? null }),
+    body: coordinatorSwitchBody({ name: c.name ?? store.message(c.thread_id)?.thread_name ?? store.message(c.thread_id)?.subject ?? null, chat: c.thread_id, from: hostName(from?.host), instructions: c.instructions?.text ?? null, write_first: !!launch && launch.agent !== "claude-code" && (inboxLaunchInT3(launch) || inboxLaunchInOrca(launch)) }),
     coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "switch" as const },
   });
 
@@ -135,7 +137,7 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
       const now = liveOf(c.id);
       const waiting = waitingOf(now);
       if (waiting) cancelNote(waiting.note);
-      note = store.switchCoordinatorAgent(now.thread_id, { ...noteFor(now, prepared.to, store.threadOwner(now.thread_id)), launch: prepared.launch, ...(key ? { idempotency_key: key } : {}) });
+      note = store.switchCoordinatorAgent(now.thread_id, { ...noteFor(now, prepared.to, store.threadOwner(now.thread_id), prepared.launch), launch: prepared.launch, ...(key ? { idempotency_key: key } : {}) });
     } catch (error) {
       deps.launch.abandon(prepared.launch, prepared.project);
       throw error;
@@ -164,16 +166,37 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
     throw new InboxError("validation_error", "session, launch or cancel: which agent the coordinator goes to.", { field: "session" });
   };
 
+  /**
+   * The chat's agent wrote under another session than the switch named: its conversation went on under a new id, or its
+   * app (T3 Code) runs it under one only its words show. The chat follows it, as any chat follows its agent's words.
+   */
+  const follow = (note: InboxMessage) => {
+    const owner = inboxHandoffOwner(note);
+    const wrote = store.latestWriterSince(note);
+    if (!owner || !wrote || wrote.session === owner.session) return;
+    if (deps.continues(wrote.session).includes(owner.session) || deps.launch.appWriterOf(note.id) === wrote.session) store.rebindCoordinatorSwitch(note.id, wrote);
+  };
+
   /** Every coordinator whose chat moved since its record last said so: what is left of its former agent is settled once. */
   const settle = () => {
     queued = false;
     if (closed) return;
     stopStrays();
+    const all = deps.coordinators.list();
+    for (const c of all) {
+      // Nothing is left to take: the person stopped the coordinator, or a reply of theirs gave its chat to another agent.
+      const waiting = store.coordinatorSwitchWaiting(c.thread_id);
+      const gone = !isLiveCoordinator(c) && !all.some((other) => other.thread_id === c.thread_id && isLiveCoordinator(other));
+      if (waiting && (gone || store.coordinatorSwitchOvertaken(waiting))) cancelNote(waiting);
+    }
     if (!deps.on()) return;
-    for (const c of deps.coordinators.list()) {
+    for (const c of all) {
       if (!isLiveCoordinator(c)) continue;
       const note = store.coordinatorSwitchOf(c.thread_id);
-      if (!note?.handoff || c.switched?.message_id === note.id) continue;
+      if (!note?.handoff) continue;
+      follow(note);
+      // Settled before, or with an earlier coordinator of this chat.
+      if (c.switched?.message_id === note.id || note.handoff.at < c.created_at) continue;
       const from = note.handoff.from;
       try {
         const was = hostName(from?.host);
@@ -214,6 +237,10 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
         if (!isLiveCoordinator(c)) continue;
         const note = store.coordinatorSwitchWaiting(c.thread_id);
         if (note?.to?.session === session) store.recordDelivery(note.id, { host: note.to.host, session });
+        // Its conversation goes on under this id, and the one before it is gone: the commands are still its agent's.
+        const held = store.coordinatorSwitchOf(c.thread_id);
+        const owner = held && inboxHandoffOwner(held);
+        if (held && owner && owner.session !== session && deps.continues(session).includes(owner.session) && !deps.running(owner.session)) store.rebindCoordinatorSwitch(held.id, { host: owner.host ?? null, session });
       }
     },
     /** The store changed: settled after the write that changed it is done. */

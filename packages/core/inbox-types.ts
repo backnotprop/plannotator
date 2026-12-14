@@ -1249,6 +1249,11 @@ export interface InboxSkillReaction {
 export interface InboxHandoff {
   /** The session that owned the thread before; null when there was none. */
   from: { host: string | null; session: string } | null;
+  /**
+   * A coordinator's switch only (`coordinator_note` `switch`): the session its new agent goes by now, when that is not
+   * the message's `to`: its conversation went on under a new id, or the app that runs it (T3 Code) names it otherwise.
+   */
+  as?: { host: string | null; session: string };
   /** The readable label the person picked for the new owner ("Claude Code (herdr)"). */
   label?: string | null;
   at: string;

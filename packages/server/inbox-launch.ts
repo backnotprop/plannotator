@@ -92,7 +92,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -747,7 +747,11 @@ export function createInboxLaunch(options: {
     const switched = store.coordinatorSwitchOf(threadId);
     if (!switched) return launches.at(-1) ?? store.message(threadId) ?? undefined;
     const after = store.messageCursor(switched.id) ?? 0;
-    return launches.filter((m) => (store.messageCursor(m.id) ?? 0) >= after).at(-1) ?? switched;
+    const since = launches.filter((m) => (store.messageCursor(m.id) ?? 0) >= after).at(-1);
+    if (since) return since;
+    // Given back to an agent this thread launched before: that launch is its own again.
+    const now = new Set([switched.to?.session, inboxHandoffOwner(switched)?.session]);
+    return launches.filter((m) => !m.launch!.deleted_at && now.has(m.launch!.session ?? m.to?.session)).at(-1) ?? switched;
   };
   /** Each thread's launch (`threadLaunch`), in one pass over the launches for a whole list read. */
   const latestLaunches = (): Map<string, InboxMessage> => {
@@ -1184,7 +1188,7 @@ export function createInboxLaunch(options: {
       ...(launch.t3 ? { t3: { ...(inboxLaunchInT3(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.t3.unavailable ? { unavailable: true as const } : {}), ...(launch.t3.refused ? { refused: true as const } : {}), ...(launch.t3.why ? { why: launch.t3.why } : {}), ...(launch.t3.declined ? { declined: launch.t3.declined } : {}), ...(launch.t3.declined_effort ? { declined_effort: launch.t3.declined_effort } : {}) } } : {}),
       ...(launch.orca ? { orca: { ...(inboxLaunchInOrca(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.orca.unavailable ? { unavailable: true as const } : {}), ...(launch.orca.refused ? { refused: true as const } : {}), ...(launch.orca.missing ? { missing: true as const } : {}) } } : {}),
       ...(launch.rex ? { rex: { line: launch.rex.line ?? null, ...(launch.rex.unavailable ? { unavailable: true as const, ...(launch.rex.why === "server" || launch.rex.why === "shared" ? { why: launch.rex.why } : {}) } : {}), ...(launch.rex.refused ? { refused: true as const } : {}), ...(rexWaiting ? { waiting: rexWaiting } : {}), ...(inRex && memo.rexCheck?.held ? { held: memo.rexCheck.held } : {}), ...(inRex && ownPaneOf(launch) ? { stops: true as const } : {}) } } : {}),
-      permissionSince: openPermissionSince(store, root.thread_id),
+      permissionSince: openPermissionSince(store, root),
       ...(launch.made_folder || launch.clone ? { shownFolder: options.displayFolder(launch.folder) } : {}),
       ...(launch.clone?.state === "cloning"
         ? {
@@ -3349,6 +3353,12 @@ ${result.text}`);
       if (folder.state === "folder" && !folder.start) throw new InboxError("validation_error", noStartMessage(folder.real && isHomeItself(options.homeDir, folder.real) ? "~" : folder.shown).replace(" Nothing was sent.", ""), { field: "folder" });
       if (folder.state !== "folder" || !folder.real) throw new InboxError("folder_missing", `${folder.shown} isn't there.`, { field: "folder" });
       return folder.real;
+    },
+
+    /** The session the agent a T3 Code or Orca start put in writes as, once it wrote in the thread (`t3LaunchWriterOf`); null for any other start. */
+    appWriterOf(messageId: string): string | null {
+      const message = store.message(messageId);
+      return message?.launch && !message.launch.deleted_at ? (t3WriterOf(message)?.session ?? null) : null;
     },
 
     /** A scheduled run's line, from its divider's own launch (null: no line, or no host for its agent). */

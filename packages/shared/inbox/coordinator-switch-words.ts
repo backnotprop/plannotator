@@ -11,13 +11,15 @@ import { quoted } from "./coordinator-watch-words";
 export const COORDINATOR_SWITCH_NOTICE =
   "The person made you the agent for a coordinator in their Plannotator Inbox. This note is from the Inbox, not the person's own words. Catch up as it says, then post one short message in this thread.";
 
-/** The note's body. `from`: the agent that ran it before, named from its host; `instructions`: the person's own, as they wrote them. */
-export function coordinatorSwitchBody(input: { name: string | null; chat: string; from: string | null; instructions: string | null }): string {
+/** The note's body. `from`: the agent that ran it before, named from its host; `instructions`: the person's own, as they wrote them. `write_first`: its
+ * app gives it no name of its own (T3 Code, Orca), so the Inbox knows it, and takes its commands, only once it wrote here. */
+export function coordinatorSwitchBody(input: { name: string | null; chat: string; from: string | null; instructions: string | null; write_first?: boolean }): string {
   const own = input.instructions?.trim();
   return [
     `You now run the coordinator${input.name ? ` ${quoted(input.name, 80)}` : ""}: from this Inbox thread you start and look after other threads for the person.${input.from ? ` ${input.from} ran it before you.` : ""}`,
     "",
     "Catch up first:",
+    ...(input.write_first ? ["0. Post one line in this thread that you are catching up. The Inbox takes your coordinator commands only after that."] : []),
     "1. Run `plannotator inbox coordinator --help` to read how a coordinator works.",
     `2. Read this thread: plannotator_inbox read_thread with message_id ${input.chat}.`,
     "3. Run `plannotator inbox coordinator list`, then `plannotator inbox coordinator person`, then `plannotator inbox coordinator reminders`.",

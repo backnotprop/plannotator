@@ -13,7 +13,7 @@
  */
 import { formerAgents, isSwitchNote } from './thread/switchNotes';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
+import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxTag, type InboxThread } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
 import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TagMode, TaggableModel, TaggableSession } from './api';
@@ -365,7 +365,8 @@ export function threadParticipants(thread: InboxThread, everyone = false): Inbox
   };
   for (const message of thread.messages) {
     if (message.author.kind === 'agent') add(message.author.host ?? null, message.author.session, message.author.name);
-    else if ((message.started_by_person || isSwitchNote(message)) && message.to) add(message.to.host, message.to.session);
+    else if (isSwitchNote(message)) { const to = inboxHandoffOwner(message); add(to?.host ?? null, to?.session); }
+    else if (message.started_by_person && message.to) add(message.to.host, message.to.session);
     for (const tag of messageTags(message)) add(tag.host, tag.session, tag.name);
   }
   return out;

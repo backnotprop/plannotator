@@ -6790,6 +6790,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launch,
     resolveProject,
     running: (session) => live.isSessionLive(session),
+    continues: (session) => live.continuesOf(session),
     onSwitched: (id, from, to) => {
       coordinatorWatch?.switched(id);
       heldStoppedSoon();
@@ -6810,15 +6811,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (!inCoordinatorChat(threadId)) return false;
     const owner = store.threadOwner(threadId);
     if (!owner || owner.session === session || isInboxPermissionSession(session)) return false;
+    // The person cancelled it before it took the chat: what it still writes (T3 Code and Orca run on) never takes it.
+    if (store.coordinatorCancelled(threadId).some((m) => m.to?.session === session)) return true;
     if (live.continuesOf(session).includes(owner.session) || store.coordinatorSwitchWaiting(threadId)?.to?.session === session) return false;
     // In T3 Code and Orca the chat's own agent writes under a session of its own: there only one that works elsewhere is another.
-    const own = launch.launchOfThread(threadId);
+    const own = store.coordinatorSwitchWaiting(threadId)?.launch ?? launch.launchOfThread(threadId);
     if (own && (inboxLaunchInT3(own) || inboxLaunchInOrca(own))) {
       const first = store.firstThreadsBySession().get(session);
       if (!first || first.id === threadId) return false;
     }
     return thereInThread(live, launch, threadId).askerLive(owner.session);
   });
+  // Stop coordinator while a new agent starts: that start is cancelled (inbox-coordinator-switch.ts `settle`).
+  const unsubscribeCoordinatorSwitch = coordinators.subscribe(() => coordinatorSwitch?.changed());
   const unsubscribeCoordinatorWatch = store.subscribe(() => {
     coordinatorWatch?.changed();
     coordinatorMadeNotes?.changed();
@@ -10850,6 +10855,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     pullRiskAuto?.stop();
     shipWatch.close();
     unsubscribeCoordinatorWatch();
+    unsubscribeCoordinatorSwitch();
     coordinatorWatch?.close();
     coordinatorMadeNotes?.close();
     coordinatorSwitch?.close();
