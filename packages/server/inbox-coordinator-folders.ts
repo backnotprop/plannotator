@@ -1,0 +1,21 @@
+/**
+ * The folders a coordinator's agent opens after its projects changed (docs/agent-guides/inbox-coordinator.md, "Several
+ * projects"). Nothing wider than was picked ever opens: a project ticked now opens by the folder picked of it (a
+ * worktree, a subfolder), else by its root; one ticked before keeps the folders it had, so a picked folder that is
+ * gone closes instead of turning into its whole repository. Pure.
+ */
+export function coordinatorFolders(input: {
+  /** The projects ticked now, and before this change (none when the launch never had any folders of its own). */
+  ids: readonly string[];
+  before: readonly string[];
+  /** The folders open now and the one just added, each with the projects it belongs to (none: gone, or not known). */
+  picked: readonly { folder: string; projects: readonly string[] }[];
+  rootOf: (id: string) => string | null;
+}): string[] {
+  const folders = input.ids.flatMap((id) => {
+    const its = input.picked.filter((one) => one.projects.includes(id)).map((one) => one.folder);
+    const root = its.length > 0 || input.before.includes(id) ? null : input.rootOf(id);
+    return root ? [root] : its;
+  });
+  return [...new Set(folders)];
+}

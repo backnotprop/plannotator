@@ -55,7 +55,7 @@ function setup(start: { on?: boolean } = {}) {
   roots.push(dir);
   // `live`: the chat's agent is live now; `failNote`: the note cannot be written.
   // `notRunning`: the watch's word for a coordinator whose session is not running; `restarts`: the Restarts it got.
-  const state = { on: start.on ?? true, live: true, failNote: false, notRunning: null as CoordinatorNotRunning | null, restarts: [] as string[], restartFails: false };
+  const state = { on: start.on ?? true, live: true, failNote: false, notRunning: null as CoordinatorNotRunning | null, restarts: [] as string[], restartFails: false, slowProjects: undefined as Promise<void> | undefined };
   const doors = new WeakSet<Request>();
   const coordinators = createInboxCoordinators(dir);
   // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
@@ -89,7 +89,10 @@ function setup(start: { on?: boolean } = {}) {
       if (state.failNote) throw new Error("disk full");
       saves.push(c.instructions?.text ?? null);
     },
-    onProjects: async (c) => void projects.push(c.settings),
+    onProjects: async (c) => {
+      await state.slowProjects;
+      projects.push(c.settings);
+    },
     ticked: async () => ["prj_a", "prj_b"],
     projectOfFolder: async (folder) => {
       if (folder !== "~/code/notes") throw new InboxError("folder_missing", `${folder} isn't there. Pick another folder.`);
@@ -391,6 +394,20 @@ describe("the person's parts", () => {
     expect((await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a", "prj_gone", "prj_b"] } } }))?.json.coordinator.settings.looks_after).toEqual(["prj_a", "prj_b"]);
     expect(coordinators.get(id)!.settings!.looks_after).toEqual(["prj_a", "prj_b"]);
     expect((await call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a", "prj_never"] } } }))?.status).toBe(422);
+  });
+
+  test("a Save that waits holds the next: neither answers with what the other replaced", async () => {
+    const { call, coordinators, state } = setup();
+    const id = made(coordinators);
+    let go = () => {};
+    state.slowProjects = new Promise<void>((resolve) => (go = resolve));
+    const first = call(at(id, "settings"), { body: { settings: { looks_after: ["prj_a"] } } });
+    const second = call(at(id, "settings"), { body: { settings: { max_open: 7 } } });
+    await Bun.sleep(5);
+    expect(coordinators.get(id)!.settings?.max_open).not.toBe(7);
+    go();
+    expect((await first)?.json.coordinator.settings.looks_after).toEqual(["prj_a"]);
+    expect((await second)?.json.coordinator.settings).toMatchObject({ looks_after: ["prj_a"], max_open: 7 });
   });
 
   test("a folder added joins what is ticked, with every project or a list; one that isn't there changes nothing", async () => {

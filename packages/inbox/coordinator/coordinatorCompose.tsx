@@ -75,7 +75,7 @@ export function useCoordinatorCompose(asked: boolean | undefined, keptOnDraft = 
       if (fromDraft && sent.coordinator) void makeSentCoordinator(sent.threadId, composerToast, sent.coordinatorScope);
     },
     /** The folder menu's ticks while the chip is pressed and To starts on this computer; `setStart`: the one it sits in moved. */
-    menu: (start: { project: LaunchProject; machine: string | null }, projects: readonly LaunchProject[], setStart: (project: LaunchProject) => void) => {
+    menu: (start: { project: LaunchProject; machine: string | null; create?: unknown; clone?: unknown }, projects: readonly LaunchProject[], setStart: (project: LaunchProject) => void) => {
       if (!pressed || start.machine) return null;
       const now: CoordinatorTicks = { start: start.project, also: beside(start.project) };
       const keep = (next: CoordinatorTicks) => {
@@ -84,7 +84,8 @@ export function useCoordinatorCompose(asked: boolean | undefined, keptOnDraft = 
       };
       const ticks: FolderTicks = { ids: new Set([start.project.id, ...also.map((p) => p.id)]), sits: start.project.id, all, onAll: () => setAll(!all), onToggle: (project) => keep(toggleTick(now, project)) };
       // A folder the Send makes, or clones into, can only be the one it sits in: the one it sat in stays ticked beside it.
-      const keepStart = () => folderOfTick(start.project) !== null || projects.some((p) => p.id === start.project.id) ? setAlso([...now.also, start.project]) : undefined;
+      // One still to be made or cloned is not there to open: it goes.
+      const keepStart = () => !start.create && !start.clone && (folderOfTick(start.project) !== null || projects.some((p) => p.id === start.project.id)) ? setAlso([...now.also, start.project]) : undefined;
       // "New scratch folder": the same; pressed again, it gives its place back to the first project ticked (true: done).
       const scratch = () => {
         if (start.project.id !== SCRATCH_PICK) return void keepStart();

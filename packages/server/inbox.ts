@@ -454,6 +454,7 @@ import { inboxNoticeOf, shipActive, shipsMergedShown, type InboxShip } from "@pl
 import { createInboxShipRoutes } from "./inbox-ship-routes";
 import { coordinatorSettings, createInboxCoordinators } from "./inbox-coordinators";
 import { coordinatorOpens } from "@plannotator/shared/inbox/coordinator-fields";
+import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
@@ -6673,17 +6674,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onMade: (c) => coordinatorMadeNotes!.made(c),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
-    // A project opens by the folders picked of it (a worktree, a subfolder), else by its root, so nothing wider than was picked opens.
-    onProjects: async (c, { scope, folder }) => {
-      const picked = [...(launch.openFolders(c.thread_id)?.folders ?? []), ...(folder ? [folder] : [])];
-      const of = new Map(await Promise.all(picked.map(async (one) => [one, (await resolveProject(one).catch(() => null))?.id ?? null] as const)));
-      // Read again after the wait: the last Save's projects hold.
-      const now = coordinators.get(c.id) ?? c;
-      const folders = coordinatorOpens(coordinatorSettings(now)).flatMap((id) => {
-        const its = picked.filter((one) => of.get(one) === id);
-        return its.length > 0 ? its : (store.project(id)?.root ?? []);
-      });
-      if (launch.setAlsoFolders(c.thread_id, folders) || scope) coordinatorMadeNotes!.projectsChanged(now);
+    onProjects: async (c, { before, folder }) => {
+      const open = launch.openFolders(c.thread_id);
+      // Looked up, never made: a project the person deleted stays deleted while its folder is still open here.
+      const picked = await Promise.all([...(open?.folders ?? []), ...(folder ? [folder] : [])].map(async (one) => {
+        const own = store.projectByRoot(one)?.id;
+        const found = await findProjects(one).catch(() => null);
+        return { folder: one, projects: [...(own ? [own] : []), ...(found?.projects.map((p) => p.id) ?? [])] };
+      }));
+      // Read again after the wait: stopped meanwhile, nothing is opened or told.
+      const now = coordinators.get(c.id);
+      if (!now || now.ended_at) return;
+      const ids = coordinatorOpens(coordinatorSettings(now));
+      const changed = launch.setAlsoFolders(c.thread_id, coordinatorFolders({ ids, before: open?.also ? (before ?? ids) : [], picked, rootOf: (id) => store.project(id)?.root ?? null }));
+      if (changed || before) coordinatorMadeNotes!.projectsChanged(now);
     },
     projectOfFolder: async (folder, create) => {
       const real = await launch.folderToOpen(folder, create);
@@ -6699,11 +6703,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return [...new Set(ids)];
     },
   });
+  // Whether its agent was handed the ticked projects' folders: not once the chat went to a session that launch did not start.
+  const coordinatorGiven = (threadId: string): boolean => {
+    const open = launch.openFolders(threadId);
+    const owner = store.threadOwner(threadId)?.session;
+    return !!open?.given && (!owner || !open.session || owner === open.session);
+  };
   // What its setup page says, under the recap and the made note (coordinator-setup-words.ts).
   const coordinatorSetup = (c: InboxCoordinator): string => {
     const looks = coordinatorSettings(c).looks_after;
     const names = (ids: readonly string[]) => ids.flatMap((id) => store.project(id)?.name ?? []);
-    return coordinatorSetupLines({ projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), given: launch.openFolders(c.thread_id)?.given ?? false, instructions: c.instructions?.text });
+    return coordinatorSetupLines({ projects: looks === "all" ? null : names(looks), opens: names(coordinatorSettings(c).opens), given: coordinatorGiven(c.thread_id), instructions: c.instructions?.text });
   };
   // What a coordinator's commands and the Inbox's watch read of the threads it holds.
   const coordinatorReads = {

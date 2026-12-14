@@ -76,6 +76,21 @@ test('ticked projects and an added folder reach the agent, and the setup page ch
     await d.locator('[data-compose-folder]').click();
     const row = (name: string) => d.locator('[data-compose-folders] [role="option"]').filter({ hasText: name }).first();
     await expect(row('harbor')).toContainText('Sits here');
+
+    // A folder to be made, then a scratch folder instead, then back: the folder never made is not left behind to open.
+    const button = d.locator('[data-compose-folder]');
+    await d.locator('[data-compose-folder-other]').click();
+    await d.locator('[data-home-folders] input').fill('~/code/new-app');
+    await d.locator('[data-home-folders] [role="option"]').filter({ hasText: 'Create new-app' }).click();
+    await expect(button).toContainText('new-app, harbor');
+    await button.click();
+    await d.locator('[data-compose-folder-option]').filter({ hasText: 'New scratch folder' }).click();
+    await expect(button).not.toContainText('new-app');
+    await button.click();
+    await d.locator('[data-compose-folder-option]').filter({ hasText: 'New scratch folder' }).click();
+    await expect(button).toHaveText('harbor');
+    await expect(row('harbor')).toContainText('Sits here');
+
     await row('ledger').click();
     await row('website').click();
     await expect(d.locator('[data-compose-folder]')).toContainText('harbor, ledger +1');

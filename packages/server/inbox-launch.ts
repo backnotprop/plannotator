@@ -3150,13 +3150,14 @@ ${result.text}`);
     },
 
     /**
-     * The folders a thread's newest launch opens (its own first), and whether its agent is given the others: Claude
+     * The folders a thread's newest launch opens (its own first), its session, and whether its agent is given the others (`also`: it has some on record): Claude
      * Code, Codex and Antigravity, not one T3 Code or Orca runs. Null with no launch (a session the person started).
      */
-    openFolders(threadId: string): { folders: string[]; given: boolean } | null {
-      const launch = launchesOf(threadId).at(-1)?.launch;
+    openFolders(threadId: string): { folders: string[]; also: boolean; session: string | null; given: boolean } | null {
+      const message = launchesOf(threadId).at(-1);
+      const launch = message?.launch;
       if (!launch || launch.deleted_at) return null;
-      return { folders: [launch.folder, ...(launch.also_folders ?? [])], given: LAUNCH_ALSO_AGENTS.has(launch.agent) && !inboxLaunchInT3(launch) && !inboxLaunchInOrca(launch) };
+      return { also: !!launch.also_folders, session: message.to?.session ?? null, folders: [launch.folder, ...(launch.also_folders ?? [])], given: LAUNCH_ALSO_AGENTS.has(launch.agent) && !inboxLaunchInT3(launch) && !inboxLaunchInOrca(launch) };
     },
 
     /** A coordinator's projects changed: the folders its chat's agent opens besides its own, from its next start on. True when they changed. */

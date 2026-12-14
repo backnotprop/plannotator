@@ -62,8 +62,8 @@ export interface InboxCoordinatorRoutesOptions {
   onMade?: (coordinator: InboxCoordinator) => void;
   /** After a Save that changed the instructions' text: the Inbox tells the chat's agent. */
   onInstructions?: (coordinator: InboxCoordinator) => void;
-  /** After a Save that changed its projects: the Inbox opens their folders to the chat's agent and tells it. */
-  onProjects?: (coordinator: InboxCoordinator, change: { scope: boolean; folder: string | null }) => Promise<void>;
+  /** After a Save that changed its projects (`before`: the ones open until then; null: only a folder was added): the Inbox opens their folders to the chat's agent and tells it. */
+  onProjects?: (coordinator: InboxCoordinator, change: { before: readonly string[] | null; folder: string | null }) => Promise<void>;
   /** New coordinator's ticked projects, as its Send started the chat: the one it sits in, then the others. Absent: none. */
   ticked?: (threadId: string) => Promise<string[]>;
   /** "Add a folder…" on the setup page: that folder's project, made when it is new; throws an `InboxError` in the person's words. */
@@ -138,6 +138,19 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}) };
   };
 
+  const turns = new Map<string, Promise<void>>();
+  const turnOf = async (id: string): Promise<() => void> => {
+    const before = turns.get(id);
+    let end = () => {};
+    const mine = new Promise<void>((resolve) => (end = resolve));
+    turns.set(id, mine);
+    await before;
+    return () => {
+      if (turns.get(id) === mine) turns.delete(id);
+      end();
+    };
+  };
+
   const answer = async (req: Request, path: string): Promise<Response | null> => {
     const one = ONE_RE.exec(path);
     if (path !== INBOX_COORDINATORS_ROUTE && !one) return null;
@@ -175,41 +188,47 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         return done(saved);
       }
       if (action === "settings") {
-        const patch = settingsPatchOf(body.settings);
-        if (isFieldRefusal(patch)) throw new InboxError("validation_error", patch.message, { field: patch.field });
-        if (patch.starts_with && !options.knownAgent(patch.starts_with)) throw new InboxError("validation_error", "starts_with: an agent's id, or null.", { field: "starts_with" });
-        const was = options.coordinators.get(id);
-        // A project deleted since it was ticked goes with the next Save: it has no row to untick, and must not refuse every press.
-        const ticked = was ? [...coordinatorOpens(coordinatorSettings(was))] : [];
-        const there = (ids: string[]) => ids.filter((one) => options.projectExists(one) || !ticked.includes(one));
-        if (Array.isArray(patch.looks_after)) patch.looks_after = there(patch.looks_after);
-        if (patch.opens) patch.opens = there(patch.opens);
-        if (Array.isArray(patch.looks_after) && patch.looks_after.length === 0) throw new InboxError("validation_error", "looks_after: none of those projects is in this Inbox any more.", { field: "looks_after" });
-        if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
-        if (patch.opens && !patch.opens.every(options.projectExists)) throw new InboxError("validation_error", "opens: this Inbox's project ids.", { field: "opens" });
-        let folder: string | null = null;
-        // Added to what is ticked now, so two windows adding at once keep both.
-        if (body.add_folder !== undefined) {
-          if (typeof body.add_folder !== "string" || !options.projectOfFolder) throw new InboxError("validation_error", "add_folder: a folder's path.", { field: "add_folder" });
-          const { id: added, folder: picked } = await options.projectOfFolder(body.add_folder, body.create === true);
-          folder = picked;
-          const now = options.coordinators.get(id);
-          const { looks_after, opens } = { ...COORDINATOR_DEFAULT_SETTINGS, ...(now ? coordinatorSettings(now) : {}), ...patch };
-          const ids = [...new Set([...(looks_after === "all" ? opens : looks_after).filter(options.projectExists), added])];
-          if (ids.length > COORDINATOR_CAPS.looks_after) throw new InboxError("validation_error", `A coordinator looks after up to ${COORDINATOR_CAPS.looks_after} projects.`, { field: "add_folder" });
-          if (looks_after === "all") patch.opens = ids;
-          else patch.looks_after = ids;
-        }
-        const saved = options.coordinators.setSettings(id, patch);
-        const scope = !!was && scopeKey(was) !== scopeKey(saved);
-        if (scope || folder) {
-          try {
-            await options.onProjects?.(saved, { scope, folder });
-          } catch (error) {
-            process.stderr.write(`[coordinator] the projects of ${id} were saved, not told: ${error instanceof Error ? error.message : String(error)}\n`);
+        // One Save of a coordinator at a time: a Save waits on git, and the next must build on what it saved.
+        const release = await turnOf(id);
+        try {
+          const patch = settingsPatchOf(body.settings);
+          if (isFieldRefusal(patch)) throw new InboxError("validation_error", patch.message, { field: patch.field });
+          if (patch.starts_with && !options.knownAgent(patch.starts_with)) throw new InboxError("validation_error", "starts_with: an agent's id, or null.", { field: "starts_with" });
+          const was = options.coordinators.get(id);
+          // A project deleted since it was ticked goes with the next Save: it has no row to untick, and must not refuse every press.
+          const ticked = was ? [...coordinatorOpens(coordinatorSettings(was))] : [];
+          const there = (ids: string[]) => ids.filter((one) => options.projectExists(one) || !ticked.includes(one));
+          if (Array.isArray(patch.looks_after)) patch.looks_after = there(patch.looks_after);
+          if (patch.opens) patch.opens = there(patch.opens);
+          if (Array.isArray(patch.looks_after) && patch.looks_after.length === 0) throw new InboxError("validation_error", "looks_after: none of those projects is in this Inbox any more.", { field: "looks_after" });
+          if (Array.isArray(patch.looks_after) && !patch.looks_after.every(options.projectExists)) throw new InboxError("validation_error", "looks_after: this Inbox's project ids, or \"all\".", { field: "looks_after" });
+          if (patch.opens && !patch.opens.every(options.projectExists)) throw new InboxError("validation_error", "opens: this Inbox's project ids.", { field: "opens" });
+          let folder: string | null = null;
+          // Added to what is ticked now, so two windows adding at once keep both.
+          if (body.add_folder !== undefined) {
+            if (typeof body.add_folder !== "string" || !options.projectOfFolder) throw new InboxError("validation_error", "add_folder: a folder's path.", { field: "add_folder" });
+            const { id: added, folder: picked } = await options.projectOfFolder(body.add_folder, body.create === true);
+            folder = picked;
+            const now = options.coordinators.get(id);
+            const { looks_after, opens } = { ...COORDINATOR_DEFAULT_SETTINGS, ...(now ? coordinatorSettings(now) : {}), ...patch };
+            const ids = [...new Set([...(looks_after === "all" ? opens : looks_after).filter(options.projectExists), added])];
+            if (ids.length > COORDINATOR_CAPS.looks_after) throw new InboxError("validation_error", `A coordinator looks after up to ${COORDINATOR_CAPS.looks_after} projects.`, { field: "add_folder" });
+            if (looks_after === "all") patch.opens = ids;
+            else patch.looks_after = ids;
           }
+          const saved = options.coordinators.setSettings(id, patch);
+          const scope = !!was && scopeKey(was) !== scopeKey(saved);
+          if (scope || folder) {
+            try {
+              await options.onProjects?.(saved, { before: scope ? ticked : null, folder });
+            } catch (error) {
+              process.stderr.write(`[coordinator] the projects of ${id} were saved, not told: ${error instanceof Error ? error.message : String(error)}\n`);
+            }
+          }
+          return done(options.coordinators.get(id) ?? saved);
+        } finally {
+          release();
         }
-        return done(saved);
       }
       if (action === "clear") return done(options.coordinators.clearLines(id, clearLinesOf(body.lines)));
       if (action === "restart") {

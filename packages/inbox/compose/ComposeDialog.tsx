@@ -1722,7 +1722,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
                   // A folder that is one of that machine's projects already is that project (its trust facts and all).
                   const machineHome = machine ? (there.reads.get(machine)?.home ?? null) : home;
                   const known = create ? undefined : blockOf(machine)?.projects.find((p) => p.exists && tildePath(p.root, machineHome) === folder);
-                  if (coMenu && !create) return coMenu.add(folder, name, known); else if (!start.create && !start.clone) coMenu?.beside();
+                  if (coMenu && !create) return coMenu.add(folder, name, known); else coMenu?.beside();
                   setStartPick(known ? { agent: start.agent, projectId: known.id, machine } : { agent: start.agent, projectId: `folder:${folder}`, machine, folder: { path: folder, name, ...(create ? { create: true } : {}) } });
                   setFolderMenu(false);
                   setError(null);
@@ -1735,7 +1735,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
               ? undefined
               : (pick) => {
                   const clone: ComposeClone = { url: pick.url, host: pick.repo.host, slug: pick.repo.slug, ...(pick.repo.branch ? { branch: pick.repo.branch } : {}) };
-                  if (!start.create && !start.clone) coMenu?.beside(); setStartPick({ agent: start.agent, projectId: `folder:${pick.folder}`, machine: pick.machine, folder: { path: pick.folder, name: pick.name, clone } });
+                  coMenu?.beside(); setStartPick({ agent: start.agent, projectId: `folder:${pick.folder}`, machine: pick.machine, folder: { path: pick.folder, name: pick.name, clone } });
                   setFolderMenu(false);
                   setError(null);
                   const on = pick.machine ? (machineGroups.groups.find((g) => g.machine === pick.machine)?.name ?? null) : null;
