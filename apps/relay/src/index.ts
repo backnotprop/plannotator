@@ -24,15 +24,23 @@
  *   PUT    /v1/mailboxes/:mbx/devices/:dev/liveactivity    device bearer: the Live Activity's push token
  *   PUT    .../apns takes `topic`; POST .../push takes `kind: "live"` (counts only)
  *
+ * Account ties (src/accounts/tie.ts), the Inbox's relay pass in `X-Plannotator-Account`:
+ *   POST   /v1/mailboxes                optional pass: the mailbox is made tied to its account
+ *   POST   /v1/mailboxes/:mbx/claim     Inbox bearer and a pass: tie an existing mailbox (204; 409 another account)
+ *   DELETE /v1/mailboxes/:mbx/claim     Inbox bearer: untie it (204, also when untied)
+ * No other route reads the header.
+ *
  * Owner-deployed (`wrangler deploy` from this folder, never from CI); lanes
  * run it under `wrangler dev` only.
  */
+import { Account } from "./account";
+import { ACCOUNT_HEADER, passDeps, presentedPass, type TieRefusal } from "./accounts/tie";
 import { braked } from "./brake";
 import { CreateBrake } from "./create-brake";
 import { plainHttp } from "./https-only";
 import { DEVICE_ID, HASH, Mailbox, SIGNAL_TOKEN, WEBSOCKET_MESSAGE_LIMIT, json, refuse, type Env } from "./mailbox";
 
-export { CreateBrake, Mailbox };
+export { Account, CreateBrake, Mailbox };
 
 /**
  * The `simple.period` of the `[[ratelimits]]` block, echoed as `Retry-After`.
@@ -94,6 +102,25 @@ function mailboxId(): string {
   return `mbx_${btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 
+/**
+ * `POST .../claim` (mailbox secret and a relay pass): ties the mailbox to the pass's account, `204`.
+ * `DELETE .../claim` (mailbox secret alone): unties it, `204`, also when it was not tied.
+ */
+async function claimRoute(req: Request, env: Env, stub: DurableObjectStub<Mailbox>, mailbox: string): Promise<Response> {
+  if (req.method !== "POST" && req.method !== "DELETE") return refuse(404, "not_found");
+  const secret = /^Bearer\s+(\S+)$/i.exec((req.headers.get("authorization") ?? "").trim())?.[1];
+  if (!secret) return refuse(401, "unauthorized");
+  let refused: TieRefusal | null;
+  if (req.method === "DELETE") refused = await stub.untie(secret, mailbox);
+  else {
+    if (!req.headers.has(ACCOUNT_HEADER)) return refuse(401, "pass_required");
+    const presented = await presentedPass(req, passDeps(env));
+    if ("refusal" in presented) return refuse(presented.refusal.status, presented.refusal.code);
+    refused = await stub.claim(secret, presented.person!, mailbox);
+  }
+  return refused ? refuse(refused.status, refused.code) : new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const insecure = plainHttp(req);
@@ -114,20 +141,30 @@ export default {
         hash = undefined;
       }
       if (typeof hash !== "string" || !HASH.test(hash)) return refuse(400, "bad_request", "secret_sha256: 64 lowercase hex.");
+      // Optional: with a relay pass the mailbox is made tied to that account, or not made at all.
+      const presented = await presentedPass(req, passDeps(env));
+      if ("refusal" in presented) return refuse(presented.refusal.status, presented.refusal.code);
       // Made through an RPC on the object, never a fetchable path: a client cannot reach creation under an id it picks.
       const id = mailboxId();
-      if (!(await env.MAILBOX.get(env.MAILBOX.idFromName(id)).create(hash))) return refuse(500, "internal_error", "The mailbox could not be made.");
-      return json({ mailbox_id: id }, 201);
+      const stub = env.MAILBOX.get(env.MAILBOX.idFromName(id));
+      const made = presented.person ? await stub.create(hash, { person: presented.person, mailbox: id }) : await stub.create(hash);
+      if (made === true) return json({ mailbox_id: id }, 201);
+      if (made === false) return refuse(500, "internal_error", "The mailbox could not be made.");
+      return refuse(made.status, made.code);
     }
     const match = /^\/v1\/mailboxes\/([^/]+)(\/.+)$/.exec(url.pathname);
     if (!match) return refuse(404, "not_found");
     if (!MAILBOX_ID.test(match[1]!)) return refuse(404, "mailbox_not_found");
+    const stub = env.MAILBOX.get(env.MAILBOX.idFromName(match[1]!));
+    if (match[2] === "/claim") return claimRoute(req, env, stub, match[1]!);
     const route = routeOf(req.method, match[2]!);
     if (!route) return refuse(404, "not_found");
     if (route.auth && !/^Bearer\s+\S+$/i.test((req.headers.get("authorization") ?? "").trim())) return refuse(401, "unauthorized");
     const body = req.method === "GET" || req.method === "HEAD" ? undefined : await cappedBody(req, route.max);
     if (body === null) return refuse(413, "body_too_large");
-    const stub = env.MAILBOX.get(env.MAILBOX.idFromName(match[1]!));
-    return stub.fetch(`https://mailbox${match[2]}${url.search}`, { method: req.method, headers: req.headers, body });
+    // No other route reads the pass, and it never reaches a mailbox object.
+    const headers = new Headers(req.headers);
+    headers.delete(ACCOUNT_HEADER);
+    return stub.fetch(`https://mailbox${match[2]}${url.search}`, { method: req.method, headers, body });
   },
 } satisfies ExportedHandler<Env>;

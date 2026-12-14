@@ -49,6 +49,8 @@ export function standInSignIn(options: { account?: StandInAccount; computerName?
     passDelayMs: 0,
     /** Relay passes last this long (seconds). */
     passSeconds: 900,
+    /** /v1/relay-token answers 429 rate_limited with Retry-After: 3600 (more than 30 an hour for one computer). */
+    passBusy: false,
   };
   let passes = 0;
   let deviceAsked = 0;
@@ -121,9 +123,12 @@ export function standInSignIn(options: { account?: StandInAccount; computerName?
       if (req.method === "GET" && url.pathname === "/v1/me") return Response.json({ ...account, ...(mode.name === null ? {} : { name: mode.name }), computer: computer! });
       if (req.method === "POST" && url.pathname === "/v1/relay-token") {
         if (mode.passDelayMs) await Bun.sleep(mode.passDelayMs);
+        if (mode.passBusy) return Response.json({ error: { code: "rate_limited", message: "Too many requests." } }, { status: 429, headers: { "Retry-After": "3600" } });
         passes += 1;
         const iat = nowSeconds();
-        return Response.json({ token: jwt({ iss: `http://127.0.0.1:${server.port}`, aud: "plannotator-relay", sub: account.id, sid: computer!.id, jti: `j${passes}`, iat, exp: iat + mode.passSeconds }) });
+        const exp = iat + mode.passSeconds;
+        // As the account service answers it (its agents.md § 2d): the pass and when it ends.
+        return Response.json({ token: jwt({ iss: `http://127.0.0.1:${server.port}`, aud: "plannotator-relay", sub: account.id, sid: computer!.id, jti: `j${passes}`, iat, exp }), expires_at: new Date(exp * 1000).toISOString() });
       }
       if (req.method === "POST" && url.pathname === "/v1/sign-out") {
         keys.delete(key);

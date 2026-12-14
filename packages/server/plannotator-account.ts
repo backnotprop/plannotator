@@ -26,8 +26,8 @@ import { childPath } from "@plannotator/shared/child-env";
 import { normalizeSpacesUrl } from "@plannotator/shared/spaces/url";
 import { fileVault, spawnVaultRun, systemSecretVault, type InboxSecretVault } from "./inbox-secret-vault";
 
-/** The sign-in service's production origin, as the handbook names it. `PLANNOTATOR_ACCOUNT_URL` points elsewhere (staging, a test). */
-export const PLANNOTATOR_ACCOUNT_ORIGIN = "https://spaces.plannotator.ai";
+/** The account service's production origin (owner's pick, 2026-12-14). `PLANNOTATOR_ACCOUNT_URL` points elsewhere (staging, a test). */
+export const PLANNOTATOR_ACCOUNT_ORIGIN = "https://app.plannotator.ai";
 /**
  * The production sign-in site is live (owner decision 2026-12-10). False until it launches, then flipped in a one-line
  * PR. While false, signing in is offered only to a computer pointed at a test site (`PLANNOTATOR_ACCOUNT_URL`): no
@@ -177,6 +177,8 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
   let lastMe: { computerId: string; me: AccountMe } | null = null;
   let pass: { token: string; until: number; computerId: string } | null = null;
   let asking: Promise<string | null> | null = null;
+  /** The service answered 429 for a pass: none is asked for again before this (its Retry-After). */
+  let passHeldUntil = 0;
 
   const meta = (): AccountMeta | null => {
     try {
@@ -240,6 +242,7 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
     untieRelay();
     lastMe = null;
     pass = null;
+    passHeldUntil = 0;
     if (had) changed();
   };
 
@@ -336,21 +339,29 @@ export function createPlannotatorAccount(options: PlannotatorAccountOptions) {
       }
       lastMe = { computerId: me.computer.id, me };
       pass = null;
+      passHeldUntil = 0;
       changed();
       return me;
     },
     /**
-     * A relay pass (`POST /v1/relay-token`): kept until RELAY_PASS_MARGIN_MS before it ends, and one request however
-     * many ask at once. Null when signed out. Throws AccountUnreachableError.
+     * A relay pass (`POST /v1/relay-token`, answering `{ token, expires_at }`): kept until RELAY_PASS_MARGIN_MS before
+     * it ends, and one request however many ask at once. Null when signed out, and quietly null while the service's
+     * 429 holds (its Retry-After, an hour by default): the relay calls then go without a pass. Throws
+     * AccountUnreachableError.
      */
     relayToken(): Promise<string | null> {
       const current = meta();
-      if (!current) return Promise.resolve(null);
+      if (!current || now() < passHeldUntil) return Promise.resolve(null);
       if (pass && pass.computerId === current.computer_id && now() < pass.until - RELAY_PASS_MARGIN_MS) return Promise.resolve(pass.token);
       asking ??= (async () => {
         try {
           const answer = await authed("POST", "/v1/relay-token");
           if (!answer) return null;
+          if (answer.status === 429) {
+            const wait = Number(answer.headers.get("retry-after"));
+            passHeldUntil = now() + (Number.isFinite(wait) && wait > 0 ? wait : 3600) * 1000;
+            return null;
+          }
           if (!answer.ok) throw new AccountUnreachableError();
           const token = str(((await answer.json().catch(() => null)) as { token?: unknown } | null)?.token);
           if (!token) throw new AccountUnreachableError();

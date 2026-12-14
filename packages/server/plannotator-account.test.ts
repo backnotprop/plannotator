@@ -53,7 +53,8 @@ test("tests never reach a real sign-in address: the preload pins it to a closed 
 test("signing in is off until the real site is live: no origin without PLANNOTATOR_ACCOUNT_URL, production once live", () => {
   expect(accountOrigin({})).toBe(ACCOUNT_SIGN_IN_LIVE ? PLANNOTATOR_ACCOUNT_ORIGIN : null);
   expect(accountOrigin({}, false)).toBeNull();
-  expect(accountOrigin({}, true)).toBe(PLANNOTATOR_ACCOUNT_ORIGIN);
+  // Production sign-ins go to the account service's own host (the relay trusts passes from it alone).
+  expect(accountOrigin({}, true)).toBe("https://app.plannotator.ai");
   expect(accountOrigin({ PLANNOTATOR_ACCOUNT_URL: "http://127.0.0.1:4100" }, false)).toBe("http://127.0.0.1:4100");
 });
 
@@ -168,6 +169,24 @@ test("a relay pass that answers 401 forgets the key too", async () => {
   w.service.remove((await w.account.computerKey())!);
   expect(await w.account.relayToken()).toBeNull();
   expect(w.account.signedIn()).toBe(false);
+});
+
+test("a relay pass answered 429: quietly none, still signed in, and not asked for again until its Retry-After has passed", async () => {
+  const w = world();
+  await signInByBrowser(w);
+  w.service.mode.passBusy = true;
+  expect(await w.account.relayToken()).toBeNull();
+  expect(w.account.signedIn()).toBe(true);
+  const asked = () => w.service.calls.filter((call) => call.path === "/v1/relay-token").length;
+  expect(asked()).toBe(1);
+  w.service.mode.passBusy = false;
+  w.advance(59 * 60_000);
+  expect(await w.account.relayToken()).toBeNull();
+  expect(asked()).toBe(1);
+  w.advance(2 * 60_000);
+  expect(await w.account.relayToken()).toMatch(/^ey/);
+  expect(asked()).toBe(2);
+  expect(w.service.calls.filter((call) => call.path === "/v1/relay-token").every((call) => call.method === "POST" && call.auth?.startsWith("Bearer pct_"))).toBe(true);
 });
 
 test("sign-out tells the service, then forgets the key; with the service down it still forgets it", async () => {

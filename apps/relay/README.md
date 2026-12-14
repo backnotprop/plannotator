@@ -1,6 +1,6 @@
 # Plannotator Inbox relay
 
-A Cloudflare Worker with one Durable Object per mailbox. It carries pushes, and a paired phone's reads and answers, between a person's Inbox and their phones, and holds only what it cannot read: hashes, each phone's relay switch, its one push token (APNs or FCM), and envelopes sealed under keys made at pairing on the computer and the phone. The wire contract is `adr/implementation/inbox-mobile.md`, section 4, with section 10 for Android (FCM).
+A Cloudflare Worker with one Durable Object per mailbox. It carries pushes, and a paired phone's reads and answers, between a person's Inbox and their phones, and holds only what it cannot read: hashes, each phone's relay switch, its one push token (APNs or FCM), envelopes sealed under keys made at pairing on the computer and the phone, and, for a mailbox tied to an account, that account's id and the tying computer's id. The wire contract is `adr/implementation/inbox-mobile.md`, section 4, with section 10 for Android (FCM).
 
 ## Push
 
@@ -26,9 +26,18 @@ The overrides `APNS_ORIGIN`, `FCM_ORIGIN` and `FCM_OAUTH_ORIGIN` exist only for 
 
 A paired cloud agent (contract section 13, "Through the relay") is a device registered with `kind: "agent"`: carriage off for good (`carriage`, `apns`, `fcm` and pushes answer `403 agent_device`), and only results are kept for it, never a record item. It posts sealed commands and reads its own results like a phone, and acknowledges one result at a time (`ack { item }`). Its signal, `GET /v1/mailboxes/:mbx/signals/<token>`, needs no login and answers only `{ signal }`, a random value the Inbox changes (`POST .../devices/:dev/signal`) when the person writes in one of that agent's threads; it is limited to 20 reads a minute per signal (`src/limits.ts`). Removing the device deletes its signal with everything else it held. Cloud agents need no Worker secret: a relay deployed without the Apple and Google keys carries them.
 
+## Accounts
+
+A signed-in Inbox ties its mailbox to the person's Plannotator account with a relay pass, a 15-minute EdDSA JWT from the account service's `POST /v1/relay-token`, sent in `X-Plannotator-Account` (contract section 4, "Accounts"; `src/accounts/`). The relay trusts one account service per Worker, `ACCOUNT_ORIGIN` in `wrangler.toml`: the pass's `iss` must be exactly that origin, its `aud` exactly `plannotator-relay`, its `sub` a `usr_` id, and its signature a key from `<ACCOUNT_ORIGIN>/api/auth/jwks`. The keys are read over https only, within 5 s and 64 KiB, following no redirect; read again for an unknown `kid` at most once a minute, and never used once an hour old.
+
+- `POST /v1/mailboxes` with a pass makes the mailbox tied; `POST /v1/mailboxes/:mbx/claim` (mailbox bearer and a pass) ties an existing one, `409 account_conflict` when it is tied to another account; `DELETE /v1/mailboxes/:mbx/claim` (mailbox bearer) unties it.
+- A request without the header works exactly as before; no other route reads it. A mailbox, a phone and a cloud agent need no account.
+- The tie is written in the mailbox's row (the truth) and in the account's `Account` object (`src/account.ts`), the index of its mailboxes; the index is written first and cleared last, so a reader of the index confirms with the mailbox.
+
 ## What the relay sees, and its limits
 
 - It sees ids, hashes of the bearers, each device's relay switch and push token, sizes and timing. Everything else is sealed under keys it never holds.
+- A mailbox tied to an account (below) also holds two ids on its own row: the account's `usr_` id and the id of the signed-in computer that tied it (`account_sub`, `account_sid`). That account's `Account` object holds the ids of the mailboxes tied to it, each with that computer id and the time of the tie, and deletes itself when the last one is untied. Never a name, an email, a computer's name, or the pass itself: the pass is checked and dropped, and never reaches a mailbox object. A log line names a refused pass only by the check it failed (`relay: pass 401 aud`), and an account only by the first 12 hex of the SHA-256 of its id.
 - Anything held, a down item, a result or a command, is deleted once it is 30 days old: an alarm on the mailbox, set for its oldest row (`src/limits.ts`; `HELD_MAX_AGE_SECONDS` may only shorten it, for the proof).
 - A device may hold at most 50 commands or 64 MiB of them; past that a command answers `429 too_many_held`.
 - The Worker refuses a request before it wakes a mailbox when its route is unknown, it has no bearer where one is needed, or its body is too large by `Content-Length` (64 KiB, or 32 MiB and a little for a command).
@@ -54,7 +63,9 @@ wrangler deploy
 
 `FCM_SERVICE_ACCOUNT` is the key file Google's console downloads for a service account of the Firebase project (it names `project_id`, `client_email`, `private_key_id` and `private_key`); the account needs permission to send through the Firebase Cloud Messaging API. Pipe the file in (`wrangler secret put FCM_SERVICE_ACCOUNT < key.json`) and keep it out of the repository.
 
-`wrangler deploy` also applies the Durable Object migrations in `wrangler.toml` (`v1` the mailboxes, `v2` the `CreateBrake` counts). To check the brake after a deploy, send 21 or more creates with an invalid body (`-d '{}'`), one `curl` per request so each opens its own connection: the first 20 answer `400`, the rest `429` until the minute ends.
+`wrangler deploy` also applies the Durable Object migrations in `wrangler.toml` (`v1` the mailboxes, `v2` the `CreateBrake` counts, `v3` the `Account` index).
+
+The staging copy, `plannotator-relay-staging` at its workers.dev address, trusts only the staging account service and shares no storage, route or secret with the relay above: `wrangler deploy --env staging` from this folder. An Inbox signed in to the staging account service needs `PLANNOTATOR_RELAY_URL` pointed at it: the production relay refuses a staging pass (`401 pass_invalid`). To check the brake after a deploy, send 21 or more creates with an invalid body (`-d '{}'`), one `curl` per request so each opens its own connection: the first 20 answer `400`, the rest `429` until the minute ends.
 
 After a deploy, `./live-check.sh` (not part of CI) checks the live relay: its plain answers, https only, a wrong token gets 401 or 404, and the creation brake answers 429; it makes no mailbox and leaves no data. Run it at most once a minute: it spends that minute's creations from your address.
 

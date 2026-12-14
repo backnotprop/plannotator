@@ -39,6 +39,13 @@ class_name = "Mailbox"
 name = "CREATE_BRAKE"
 class_name = "CreateBrake"
 
+# One object per account id (`usr_…` from a verified relay pass): the index of
+# the mailboxes tied to that account (src/account.ts), on SQLite storage. Only
+# the mailbox objects reach it.
+[[durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "Account"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Mailbox"]
@@ -46,6 +53,10 @@ new_sqlite_classes = ["Mailbox"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["CreateBrake"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Account"]
 
 # The cheap first filter on anonymous mailbox creation (POST /v1/mailboxes
 # only), the same rule guides.show puts on its create route
@@ -67,3 +78,60 @@ namespace_id = "1002"
 # Add a TestFlight or development build's id here, comma-separated, and deploy.
 [vars]
 APNS_TOPICS = "ai.plannotator.app"
+# The account service's origin, exactly (https, no trailing slash): the only
+# `iss` a relay pass may carry, and where its keys are read,
+# <origin>/api/auth/jwks (src/accounts/keys.ts). Not a secret. Unset or not an
+# https origin: a request carrying a pass answers 503 accounts_unavailable
+# (a request without one is unaffected).
+ACCOUNT_ORIGIN = "https://app.plannotator.ai"
+
+# The staging copy: `wrangler deploy --env staging` makes a SEPARATE Worker,
+# plannotator-relay-staging, at its workers.dev address, that trusts only the
+# staging account service. It shares nothing with the Worker above: its own
+# name, so its own Durable Object namespaces and storage; its own rate limit
+# namespace; no custom domain; no secrets (pushes answer no_apns_key /
+# no_fcm_key). `routes` and `migrations` are inherited by an environment
+# unless set, so `routes = []` is required (inherited, it would move
+# relay.plannotator.ai to the copy); `durable_objects`, `ratelimits` and
+# `vars` are not inherited and are written out. Keep the migrations below in
+# step with the top-level ones.
+[env.staging]
+name = "plannotator-relay-staging"
+workers_dev = true
+routes = []
+
+[[env.staging.durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "Mailbox"
+
+[[env.staging.durable_objects.bindings]]
+name = "CREATE_BRAKE"
+class_name = "CreateBrake"
+
+[[env.staging.durable_objects.bindings]]
+name = "ACCOUNT"
+class_name = "Account"
+
+[[env.staging.migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mailbox"]
+
+[[env.staging.migrations]]
+tag = "v2"
+new_sqlite_classes = ["CreateBrake"]
+
+[[env.staging.migrations]]
+tag = "v3"
+new_sqlite_classes = ["Account"]
+
+[[env.staging.ratelimits]]
+name = "MAILBOX_CREATE_LIMITER"
+namespace_id = "1003"
+
+  [env.staging.ratelimits.simple]
+  limit = 20
+  period = 60
+
+[env.staging.vars]
+APNS_TOPICS = "ai.plannotator.app"
+ACCOUNT_ORIGIN = "https://plannotator-edge.plannotator.workers.dev"

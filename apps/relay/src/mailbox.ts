@@ -7,7 +7,9 @@
  * gave for it, and the envelopes in transit: down items for the phone,
  * commands up for the Inbox. Never a key, a secret, a subject or a body: a
  * push's envelope goes to Apple or Google and is not kept. Logs carry ids and
- * status codes only.
+ * status codes only. A mailbox tied to an account (src/accounts/tie.ts) also
+ * holds that account's id and the tying sign-in's id; its logs name the
+ * account only by a hash.
  *
  * Deleted: a down item when the phone acknowledges it; every down item of a
  * phone that turns carriage off; a command when the Inbox reports it applied;
@@ -26,6 +28,9 @@
  * socket with no tag, accepted before 1.1, is the Inbox's.
  */
 import { DurableObject } from "cloudflare:workers";
+import type { Account } from "./account";
+import type { Person } from "./accounts/pass";
+import { accountTag, claimMailbox, tieSchema, untieMailbox, writeTie, type TieIndex, type TieRefusal } from "./accounts/tie";
 import type { CreateBrake } from "./create-brake";
 import { apnsBody, sendPush, type ApnsEnvironment } from "./apns";
 import { FcmAuthError, parseServiceAccount, sendFcm } from "./fcm";
@@ -35,6 +40,10 @@ import { allowedTopics, deviceTopic, isBundleId, liveTopic, RELAY_VERSION } from
 
 export interface Env {
   MAILBOX: DurableObjectNamespace<Mailbox>;
+  /** One Account object per account id: the index of its tied mailboxes (src/account.ts). */
+  ACCOUNT: DurableObjectNamespace<Account>;
+  /** The account service's origin, exactly: its relay passes' `iss`, and its keys at `<origin>/api/auth/jwks`. Unset: a pass answers 503. */
+  ACCOUNT_ORIGIN?: string;
   /** Cloudflare's rate limiting binding on mailbox creation, the rule guides.show uses (wrangler.toml): the cheap first filter. Absent: no creation off loopback. */
   MAILBOX_CREATE_LIMITER?: RateLimit;
   /** One CreateBrake object per client address: the hard count behind the binding. Absent: no creation off loopback. */
@@ -197,6 +206,8 @@ export class Mailbox extends DurableObject<Env> {
     if (!commandColumns.includes("handed")) {
       this.sql.exec("ALTER TABLE commands ADD COLUMN handed INTEGER NOT NULL DEFAULT 1");
     }
+    // The account tie (src/accounts/tie.ts): `account_sub` and `account_sid`, both null while untied.
+    tieSchema(this.sql);
     this.schemaReady = true;
   }
 
@@ -365,11 +376,48 @@ export class Mailbox extends DurableObject<Env> {
    * named with a fresh random id, never a path `fetch` serves, so no client
    * request reaches it. A mailbox that already has its hash keeps it: false.
    */
-  async create(hash: string): Promise<boolean> {
+  async create(hash: string, tie?: { person: Person; mailbox: string }): Promise<boolean | TieRefusal> {
     if (!HASH.test(hash) || this.secretHash() !== null) return false;
+    // With a pass: listed in the account's index first, so a mailbox is never tied without being listed.
+    if (tie) {
+      try {
+        await this.ties().tie(tie.person.sub, tie.mailbox, tie.person.sid);
+      } catch {
+        return { status: 503, code: "try_again" };
+      }
+    }
     this.schema();
     this.sql.exec("INSERT INTO mailbox (secret_sha256) VALUES (?)", hash);
+    if (tie) {
+      writeTie(this.sql, tie.person);
+      console.log(`relay: tie ${tie.mailbox} account ${await accountTag(tie.person.sub)}`);
+    }
     return true;
+  }
+
+  private ties(): TieIndex {
+    const of = (sub: string) => this.env.ACCOUNT.get(this.env.ACCOUNT.idFromName(sub));
+    return { tie: (sub, mailbox, sid) => of(sub).tie(mailbox, sid), untie: (sub, mailbox) => of(sub).untie(mailbox) };
+  }
+
+  /** The Inbox's own secret, checked against the mailbox's hash: a refusal, or null. */
+  private async owner(secret: string): Promise<TieRefusal | null> {
+    const hash = this.secretHash();
+    if (!hash) return { status: 404, code: "mailbox_not_found" };
+    return (await sha256Hex(secret)) === hash ? null : { status: 401, code: "unauthorized" };
+  }
+
+  /** `POST /v1/mailboxes/:mbx/claim`: an RPC, the mailbox secret and a verified pass (src/accounts/tie.ts). */
+  async claim(secret: string, person: Person, mailbox: string): Promise<TieRefusal | null> {
+    return (await this.owner(secret)) ?? claimMailbox(this.sql, person, mailbox, this.ties());
+  }
+
+  /** `DELETE /v1/mailboxes/:mbx/claim`: an RPC, the mailbox secret alone. Untied already: nothing to do. */
+  async untie(secret: string, mailbox: string): Promise<TieRefusal | null> {
+    const refused = await this.owner(secret);
+    if (refused) return refused;
+    await untieMailbox(this.sql, mailbox, this.ties());
+    return null;
   }
 
   /** `PUT .../devices/:dev` (7.27): the same hash again changes nothing; another hash starts the device over. */
