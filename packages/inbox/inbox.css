@@ -7106,25 +7106,24 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
    construction, so another font may sit a few tenths of a pixel off). */
 .pn-inbox .ib-pfoot .ib-footrow :is(.ib-ic, .ib-st-mark, .ib-stg, [data-plan-book], .ib-btn-kbd, .ib-ack-emoji, .ib-oq-chev) { translate: 0 0.04em; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-chev > .ib-ic { translate: none; }
-/* The thread foot as one system (the owner's pick "Uniform A", 2026-12-14). At rest every control is words on one
-   baseline, packed at the start: no fill, no edge (a pressed 👍 keeps its tint for its undo seconds). Reached (the
-   pointer, or keyboard focus: a mouse click's lingering focus is not a reach) a quiet pill paints behind words that do
-   not move: only colours change. Amber needs the person, the shimmer works, a muted check is done. The answers (Send,
-   Reply or Edit draft, 👍, the open questions, Plan) are one group of segments with a seam between; reaching one gives
-   it its own pill and hides the seams that touch it. A hairline starts each further group (an ended session's
-   actions, the step line, the draft note). An open list or checklist shows only its turned chevron. */
+/* The thread foot as one system (the owner's picks "Uniform A" and "No pipes, groups set apart", 2026-12-14). At rest
+   every control is words on one baseline, packed at the start: no fill, no edge, no line between (a pressed 👍 keeps
+   its tint for its undo seconds). Reached (the pointer, or keyboard focus: a mouse click's lingering focus is not a
+   reach) a pill paints behind words that do not move; held down, the pill deepens and gives a little. Amber needs the
+   person, the shimmer works, a muted check is done. Space alone groups the row: the answers (Send, Reply or Edit
+   draft, 👍) sit close, and each further group (the open questions, an ended session's actions, the step line, the
+   draft note) starts `--ib-foot-group` further on. An open list or checklist shows only its turned chevron. */
 .pn-inbox .ib-pfoot {
-  --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 55%, transparent);
-  /* The reached pill: a tint of the text over the foot, so it shows on every theme (some themes' --muted is no
-     darker than their --card). Strengths match the default theme's earlier muted pill. */
-  --ib-foot-reach: color-mix(in oklab, var(--foreground) 3%, transparent);
-  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+  /* The pill: a tint of the text over the foot, so it shows on every theme (some themes' --muted is no darker than
+     their --card), at about 1.2:1 against the foot in dark and light themes alike (Material 3's hover layer is 8%);
+     held, a step deeper. */
+  --ib-foot-reach: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 12%, transparent);
   --ib-foot-send: color-mix(in oklab, var(--primary) 82%, var(--foreground));
 }
 :root.light .pn-inbox .ib-pfoot {
-  --ib-foot-hair: color-mix(in oklch, var(--muted-foreground) 65%, transparent);
-  --ib-foot-reach: color-mix(in oklab, var(--foreground) 6.5%, transparent);
-  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --ib-foot-reach: color-mix(in oklab, var(--foreground) 10%, transparent);
+  --ib-foot-reach-on: color-mix(in oklab, var(--foreground) 14%, transparent);
 }
 :root:not(.light) .pn-inbox .ib-pfoot { --ib-foot-send: color-mix(in oklab, var(--primary) 70%, white); }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { border-color: transparent; background: transparent; box-shadow: none; border-radius: 999px; }
@@ -7132,77 +7131,52 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-btn.ib-pri { color: var(--ib-foot-send); font-weight: 600; }
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):focus-visible { background: var(--ib-foot-reach); }
 @media (hover: hover) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):hover { background: var(--ib-foot-reach); } }
+/* Held down (a finger too): the pill deepens and the control gives a little, back at once on release. Not Reply's
+   hold to talk, which has its own press. */
+.pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [aria-pressed="true"]):active { background: var(--ib-foot-reach-on); }
+@media (prefers-reduced-motion: no-preference) {
+  .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not([data-reply-hold]) { transition: scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:not(:disabled, [data-reply-hold]):active { scale: 0.97; }
+}
 .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:focus-visible { position: relative; z-index: 2; outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[aria-expanded="true"] { color: var(--ib-ft-fg-s); }
 /* 👍 shows no words, on a phone too (they stay its name, and its tip says them to the keyboard). */
 .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; margin: 0; }
 .pn-inbox .ib-pfoot .ib-footbtns .ib-btn.ib-ack { padding-inline: 10px; justify-content: center; }
 /* Apple's 👍 inks only the left ~3/4 of its advance, on its right in either direction: trim the advance to the ink, so
-   the glyph sits centred between its seams with Reply's inner gap (ReactionTray.tsx marks it; other emoji and other
+   the glyph sits centred in its pill with Reply's inner gap (ReactionTray.tsx marks it; other emoji and other
    platforms' 👍 fill their advance). A whole-pixel size keeps the bitmap on the centre line at every text size. */
 .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji[data-apple-thumb] { margin-left: -0.04em; margin-right: -0.29em; }
 @supports (font-size: round(1px, 1px)) {
   .pn-inbox .ib-pfoot .ib-footbtns .ib-ack .ib-ack-emoji { font-size: round(var(--ib-fs-15, 15px), 1px); }
 }
-/* Every line the same (the owner's pick, 2026-12-14): the answers' segments, and the groups after them (an ended
-   session's actions, the step line, the draft note), each take the row's gap back (`--ib-foot-gap`: the literal 8 px
-   gap, 6 px tight; change them together) and draw a 1 × 14 line on the edge they share, a seam inside the answers and
-   a hairline before a group. Beside a line a control pads 10 px inside its 1 px edge (the draft note has no edge:
-   11 px), so every line has 11 px to the words on each side. Padding never depends on the 👍's press. */
-.pn-inbox .ib-pfoot .ib-footrow { --ib-foot-gap: 8px; }
+/* Space groups the row (the owner's pick "No pipes, groups set apart", 2026-12-14). Every control after the first
+   takes the row's gap back (`--ib-foot-gap`: the literal 8 px gap, 6 px tight; change them together), so neighbours'
+   boxes meet and their pills never overlap; where they meet each pads 10 px inside its 1 px edge (the draft note has
+   no edge: 11 px), 22 px word to word. A group (the open questions, an ended session's actions, the step line, the
+   draft note) then starts `--ib-foot-group` further on: 12 px, the least that reads as a break, as each pixel of it
+   comes off the step's name when the row is short of room. Padding never depends on the 👍's press. */
+.pn-inbox .ib-pfoot .ib-footrow { --ib-foot-gap: 8px; --ib-foot-group: 12px; }
 .pn-inbox .ib-pfoot .ib-footrow[data-fit~="tight"], .pn-inbox .ib-pfoot .ib-footbtns:has(> [data-fit-tight]) { --ib-foot-gap: 6px; }
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn, .ib-footended, .ib-st-edge),
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button],
-.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { position: relative; margin-inline-start: calc(-1 * var(--ib-foot-gap)); }
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn),
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { margin-inline-start: calc(-1 * var(--ib-foot-gap)); }
+/* Siblings by `~`, never `+`: an open list puts Base UI's focus guards beside its button, and a rule that read the
+   button's neighbour would let the row jump while the list is open. */
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge),
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn:not(.ib-oq-btn ~ .ib-oq-btn),
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { position: relative; margin-inline-start: calc(var(--ib-foot-group) - var(--ib-foot-gap)); }
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn,
 .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button],
 .pn-inbox .ib-pfoot .ib-footended > .ib-btn:first-child { padding-inline-start: 10px; }
 .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus { padding-inline-start: 11px; }
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri,
-.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(+ .ib-react),
-.pn-inbox .ib-pfoot .ib-footbtns > [data-reply-button]:has(~ .ib-oq-btn),
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn:not(.ib-pc-chip):has(~ .ib-pc-chip),
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:has(+ :is(.ib-footended, .ib-st-edge)),
-.pn-inbox .ib-pfoot .ib-footbtns:has(+ .ib-footstatus) > .ib-btn:last-child,
-.pn-inbox .ib-pfoot .ib-footbtns:has(+ .ib-footstatus) > .ib-st-edge:last-child > .ib-btn,
+.pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:has(~ :is(.ib-btn, .ib-react, .ib-footended, .ib-st-edge)),
+.pn-inbox .ib-pfoot .ib-footbtns:has(+ .ib-footstatus) > .ib-btn,
+.pn-inbox .ib-pfoot .ib-footbtns:has(+ .ib-footstatus) > .ib-st-edge > .ib-btn,
 .pn-inbox .ib-pfoot .ib-footended > .ib-btn:last-child { padding-inline-end: 10px; }
-/* A pressed 👍 is its own green pill: no seam. */
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-oq-btn, .ib-footended, .ib-st-edge)::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button]::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]))::before,
-.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus::before { content: ""; position: absolute; z-index: 1; inset-inline-start: -0.5px; top: 50%; width: 1px; height: 14px; margin-top: -7px; translate: 0 0.04em; background: var(--ib-foot-hair); pointer-events: none; }
-/* The control you reach is its own pill; its neighbours stay words, and the lines that touch it step aside until you
-   leave (a line against the pill's round end reads as a bracket). The 👍's tray keeps its live region (`.ib-sr`) next
-   to it, so the 👍's neighbour is one further on. */
-.pn-inbox .ib-pfoot .ib-footbtns > :is([data-reply-button], .ib-oq-btn):focus-visible::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:is(.ib-pri, [data-reply-button], .ib-oq-btn):focus-visible + :is(.ib-react, .ib-oq-btn, .ib-footended, .ib-st-edge)::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-pri:focus-visible ~ [data-reply-button]::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):focus-visible)::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):focus-visible) + .ib-sr + :is(.ib-oq-btn, .ib-footended, .ib-st-edge)::before,
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge):has(> .ib-btn:first-child:focus-visible)::before,
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-footended:has(> .ib-btn:last-child:focus-visible) + .ib-st-edge::before,
-.pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-btn:last-child:focus-visible, > .ib-footended:last-child > .ib-btn:last-child:focus-visible, > .ib-st-edge:last-child > .ib-btn:focus-visible, > .ib-react:nth-last-child(2) > .ib-ack:not([aria-pressed="true"]):focus-visible) + .ib-footstatus::before { opacity: 0; }
-/* A pressed 👍 is a pill for as long as it is on: the line after it steps aside too. */
-.pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack[aria-pressed="true"]) + .ib-sr + :is(.ib-oq-btn, .ib-footended, .ib-st-edge)::before,
-.pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-react:nth-last-child(2) > .ib-ack[aria-pressed="true"]) + .ib-footstatus::before { opacity: 0; }
-@media (hover: hover) {
-  .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react > .ib-ack:not([aria-pressed="true"]):hover { background: var(--ib-foot-reach-on); }
-  .pn-inbox .ib-pfoot .ib-footbtns > :is([data-reply-button], .ib-oq-btn):not(:disabled):hover::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:is(.ib-pri, [data-reply-button], .ib-oq-btn):not(:disabled):hover + :is(.ib-react, .ib-oq-btn, .ib-footended, .ib-st-edge)::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri:not(:disabled):hover ~ [data-reply-button]::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):hover)::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-react:has(> .ib-ack:not([aria-pressed="true"]):hover) + .ib-sr + :is(.ib-oq-btn, .ib-footended, .ib-st-edge)::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge):has(> .ib-btn:first-child:not(:disabled):hover)::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-footended:has(> .ib-btn:last-child:not(:disabled):hover) + .ib-st-edge::before,
-  .pn-inbox .ib-pfoot .ib-footbtns:has(> .ib-btn:last-child:not(:disabled):hover, > .ib-footended:last-child > .ib-btn:last-child:not(:disabled):hover, > .ib-st-edge:last-child > .ib-btn:not(:disabled):hover, > .ib-react:nth-last-child(2) > .ib-ack:not([aria-pressed="true"]):hover) + .ib-footstatus::before { opacity: 0; }
-}
 /* A group the row wrapped onto a line of its own (footFit.ts `markFootWraps`) starts at the line's start: moved over
-   its gap, not rid of it, so the row breaks where it did. */
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped] { inset-inline-start: var(--ib-foot-gap); }
-.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped] { inset-inline-start: calc(var(--ib-foot-gap) - 11px); }
-.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped]::before,
-.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped]::before { content: none; }
+   its space, not rid of it, so the row breaks where it did. */
+.pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-footended, .ib-st-edge)[data-foot-wrapped] { inset-inline-start: calc(var(--ib-foot-gap) - var(--ib-foot-group)); }
+.pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus[data-foot-wrapped] { inset-inline-start: calc(var(--ib-foot-gap) - var(--ib-foot-group) - 11px); }
 /* Needs the person: a question that holds up work or stopped the agent turns the item amber, its keycap with it. */
 .pn-inbox .ib-pfoot .ib-footrow .ib-oq-btn[data-oq-urgent] { color: var(--ib-st-amber-text); }
 /* Its leading "?" is a mark, not words: the mark amber, which light themes do not darken to near black. */
@@ -7235,9 +7209,6 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 @media (prefers-reduced-motion: reduce) { .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn { transition: none; } }
 @media (forced-colors: active) {
   .pn-inbox .ib-pfoot :is(.ib-footrow, [data-foot-archived], .ib-archnote) .ib-btn:is(:hover, :focus-visible) { border-color: ButtonText; }
-  .pn-inbox .ib-pfoot .ib-footbtns > :is(.ib-react, .ib-oq-btn, .ib-footended, .ib-st-edge)::before,
-  .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button]::before,
-  .pn-inbox .ib-pfoot .ib-footrow > .ib-footstatus::before { background: ButtonText; }
 }
 .ib-stpie { flex: none; }
 .ib-stpie .o { fill: none; stroke: color-mix(in oklch, var(--foreground) 30%, transparent); stroke-width: 1.3; }

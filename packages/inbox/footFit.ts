@@ -221,7 +221,7 @@ function rowMids(row: Element): number[] {
 
 /**
  * Marks each group after the answers (an ended session's pair, the step line, the draft status) that the row wrapped
- * onto a line of its own with `data-foot-wrapped`: there it drops its gap and hairline (inbox.css). Not without layout.
+ * onto a line of its own with `data-foot-wrapped`: there it starts at the line's start, not a group's space in (inbox.css). Not without layout.
  */
 export function markFootWraps(row: HTMLElement): void {
   if (row.getBoundingClientRect().width <= 0) return;

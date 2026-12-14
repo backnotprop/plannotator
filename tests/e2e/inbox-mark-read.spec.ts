@@ -316,14 +316,14 @@ test('the foot after a pick: the buttons on the left, the draft status right aft
   const send = async () => box('.ib-pfoot [data-foot-buttons] .ib-btn.ib-pri');
   const reask = async () => box('.ib-pfoot [data-foot-buttons] [data-open-questions]');
   // Wide: one line. Send first, the status after the last button ("N open questions", which holds Re-ask), packed
-  // left after a group's hairline ("Uniform A"), in full words at this width (narrower, the row shortens before it
-  // wraps: inbox-thread-foot.spec.ts).
+  // left a group's space after them (no line between), in full words at this width (narrower, the row shortens before
+  // it wraps: inbox-thread-foot.spec.ts).
   await page.setViewportSize({ width: 1920, height: 1000 });
   await expect.poll(async () => Math.round((await box('.ib-pfoot [data-foot-status]')).y - (await send()).y)).toBeLessThan(10);
   const wide = { row: await box('.ib-pfoot [data-foot-row]'), status: await box('.ib-pfoot [data-foot-status]'), words: await box('.ib-pfoot [data-foot-status] [data-draft-foot]'), send: await send(), reask: await reask() };
   expect(Math.abs(wide.status.y + wide.status.height / 2 - (wide.send.y + wide.send.height / 2))).toBeLessThan(2);
-  // What the eye reads: the note's words begin after the button ends (the boxes themselves share the hairline's edge).
-  expect(wide.words.x).toBeGreaterThan(wide.reask.x + wide.reask.width);
+  // What the eye reads: the note's words begin a group's space after the button ends (12 px, then the note's 11 px).
+  expect(wide.words.x - (wide.reask.x + wide.reask.width)).toBeGreaterThan(20);
   expect(wide.words.x - (wide.reask.x + wide.reask.width)).toBeLessThan(32);
   expect(wide.status.x + wide.status.width).toBeLessThan(wide.row.x + wide.row.width + 1);
   await shot('04d-foot-status-right');
