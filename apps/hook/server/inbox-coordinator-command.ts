@@ -26,7 +26,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "pass", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "pass", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -91,8 +91,6 @@ const TAKES: Record<Verb, string[]> = {
   asks: [],
   status: [],
   summary: ["--clear"],
-  flag: ["--why"],
-  unflag: [],
   point: [],
   pass: [],
   start: ["--agent", "--model", "--effort", "--project", "--folder", "--name", "--body"],
@@ -230,16 +228,6 @@ export function parseCoordinatorCommand(argv: readonly string[]): ParsedCoordina
       const text = rest.join("\n").trim();
       if (!text) return { ok: false, error: "coordinator summary takes its lines, - to read them from stdin, or --clear." };
       return done({ text });
-    }
-    case "flag": {
-      const error = one("a question's id");
-      const why = flags.get("--why");
-      if (error || typeof why !== "string" || !why.trim()) return { ok: false, error: error ?? "coordinator flag takes --why <one sentence>." };
-      return done({ question: rest[0], why });
-    }
-    case "unflag": {
-      const error = one("a question's id");
-      return error ? { ok: false, error } : done({ question: rest[0] });
     }
     case "pass-up": {
       const why = value("--why");

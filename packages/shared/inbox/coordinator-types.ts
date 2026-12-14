@@ -60,8 +60,6 @@ export interface InboxCoordinatorThread {
   told?: { state: string; at: string; key?: string; person?: string; seen?: string; finished?: string; reported?: string; silent?: string; asked?: string; crashed?: string; ended?: { key: string; at: string } } | null;
   /** The coordinator's short line on where the thread is (`COORDINATOR_CAPS.status_line`), and when it wrote it. */
   status_line?: { text: string; at: string } | null;
-  /** Questions in the thread the coordinator thinks may no longer matter. The person dismisses or keeps each. */
-  flagged?: InboxCoordinatorFlag[];
   /** Oldest first. Whether one was answered since is read from the thread, never stored here. */
   passed_up?: InboxCoordinatorPassedUp[];
 }
@@ -75,21 +73,6 @@ export interface InboxCoordinatorPassedUp {
   prompt: string;
   from_message_id?: string | null;
   at: string;
-}
-
-/** A question in a held thread the coordinator flagged: it proposes; the person decides. */
-export interface InboxCoordinatorFlag {
-  question_id: string;
-  /** Why it may no longer matter, in the coordinator's words. */
-  why: string;
-  /** The question's words as the coordinator quoted them, when it did. */
-  question?: string | null;
-  /** The chat message it hangs under, when there is one. */
-  from_message_id?: string | null;
-  at: string;
-  /** The person's answer: dismissed (it no longer matters) or kept (it still matters). */
-  decision?: "dismissed" | "kept" | null;
-  decided_at?: string | null;
 }
 
 /** A summary line the person cleared: its cleaned text, and when. */
@@ -106,6 +89,7 @@ export interface InboxCoordinatorSettings {
   looks_after: "all" | string[];
 }
 
+/** `flagged`: an older build's, still in the log. */
 export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted" | "switched" | "passed_up" | "answered" | "planned";
 
 /** One line of what the coordinator did. Appended only; the oldest fall off past `COORDINATOR_CAPS.activity`. */

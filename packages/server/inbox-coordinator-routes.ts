@@ -11,7 +11,6 @@
  * - `POST /api/inbox/coordinators/:id/end` `{ serverSession }`: end it; the threads it held are let go.
  * - `POST /api/inbox/coordinators/:id/instructions` `{ instructions: text | null }`: the person's own instructions.
  * - `POST /api/inbox/coordinators/:id/settings` `{ settings: { starts_with?, looks_after? } }`.
- * - `POST /api/inbox/coordinators/:id/flags` `{ thread_id, question_id, decision: "dismissed" | "kept" }`.
  * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
  *   sends every line it shows). Kept, so the same words written again stay cleared (coordinator-cleared.ts).
  * - `POST /api/inbox/coordinators/:id/restart` `{}`: the person's Restart of its own session when it is not running
@@ -77,7 +76,6 @@ const STATUS: Record<string, number> = {
   already_coordinator: 409,
   thread_held: 409,
   coordinator_ended: 409,
-  flag_not_found: 404,
   not_restarted: 409,
   already_its_agent: 409,
   agent_at_work: 409,
@@ -85,17 +83,9 @@ const STATUS: Record<string, number> = {
   launch_off: 409,
 };
 
-const ACTIONS = ["end", "instructions", "settings", "flags", "clear", "restart", "switch"] as const;
+const ACTIONS = ["end", "instructions", "settings", "clear", "restart", "switch"] as const;
 // Written out (not built from ACTIONS), so the route table and the phone's contract read each route from it.
-const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|flags|clear|restart|switch)$/;
-// A question's id is `<message id>/<key>`, as the coordinator's `flag` names it.
-const KEY_RE = /^[A-Za-z0-9_-]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
-
-function keyOf(value: unknown, field: string): string {
-  if (typeof value !== "string" || !KEY_RE.test(value)) throw new InboxError("validation_error", `${field}: an id.`, { field });
-  return value;
-}
-
+const ONE_RE = /^\/api\/inbox\/coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|clear|restart|switch)$/;
 function threadIdOf(value: unknown): string {
   if (typeof value !== "string" || !/^[A-Za-z0-9_]{1,80}$/.test(value)) throw new InboxError("validation_error", "thread_id: a thread on this computer.", { field: "thread_id" });
   return value;
@@ -174,20 +164,14 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
         return done(options.coordinators.get(id)!);
       }
       if (action === "clear") return done(options.coordinators.clearLines(id, clearLinesOf(body.lines)));
-      if (action === "restart") {
-        const c = options.coordinators.get(id);
-        if (!c) throw new InboxError("coordinator_not_found", "No such coordinator.");
-        if (c.ended_at) throw new InboxError("coordinator_ended", "That coordinator has ended.");
-        if (!options.restart) throw new InboxError("not_restarted", "It could not be started again.");
-        await options.restart(c);
-        // Its state now (starting: nothing to warn of), so the window's warning goes with the answer.
-        return done(options.coordinators.get(id) ?? c);
-      }
-      const decision = body.decision;
-      if (decision !== "dismissed" && decision !== "kept") throw new InboxError("validation_error", 'decision: "dismissed" or "kept".', { field: "decision" });
-      const flag = options.coordinators.decideFlag(id, threadIdOf(body.thread_id), keyOf(body.question_id, "question_id"), decision);
-      if (!flag) throw new InboxError("flag_not_found", "No such flagged question.");
-      return done(options.coordinators.get(id)!);
+      // restart
+      const c = options.coordinators.get(id);
+      if (!c) throw new InboxError("coordinator_not_found", "No such coordinator.");
+      if (c.ended_at) throw new InboxError("coordinator_ended", "That coordinator has ended.");
+      if (!options.restart) throw new InboxError("not_restarted", "It could not be started again.");
+      await options.restart(c);
+      // Its state now (starting: nothing to warn of), so the window's warning goes with the answer.
+      return done(options.coordinators.get(id) ?? c);
     }
     const threadId = threadIdOf(body.thread_id);
     const name = nameOf(body.name);

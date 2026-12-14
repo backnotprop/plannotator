@@ -203,7 +203,6 @@ const answerWords = (q: InboxQuestion): string | null => {
 /** One thread's whole state (`show`). */
 export function showOf(t: CoordinatorThreadIn, now: number) {
   const { doing, blocked_on } = doingOf(t);
-  const flags = t.entry.flagged ?? [];
   const list = t.steps?.steps ?? [];
   return {
     id: t.entry.thread_id,
@@ -218,8 +217,7 @@ export function showOf(t: CoordinatorThreadIn, now: number) {
       .filter(waiting)
       .map((q) => {
         const asked = messageOf(t, q.message_id)?.created_at ?? null;
-        const flag = flags.find((f) => f.question_id === questionId(q));
-        return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), flagged: !!flag && flag.decision !== "dismissed", since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
+        return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
       }),
     last_activity: lastActivity(t),
     line: t.entry.status_line ? { text: t.entry.status_line.text, set: t.entry.status_line.at } : null,
@@ -294,8 +292,8 @@ function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told
  * - Merged, and nothing of the thread ever told to them (`lastTold` finds nothing and has no gap): "Merged #N <age> ago.
  *   They were never told." The Inbox keeps when it saw the merge, not when it happened, so anything told before that
  *   may have come after the merge: when anything was told, or the record has a gap, the line is not made.
- * - A question waiting on them more than a day with work done since, and no flag of the coordinator's on it unless they
- *   answered that flag "It still matters": "Asked <age> ago. The work moved on: …".
+ * - A question waiting on them more than a day with work done since, not passed up to them: "Asked <age> ago. The work
+ *   moved on: …".
  * - An answer with no agent message, step or PR change after it for 2 hours: "They answered "…" <age> ago. Nothing since."
  * - A question replaced while their pick on it was not sent: "Their pick on "…" was never sent."
  * - A thread the coordinator started that needs them and that they never opened: "They have never opened this thread."
@@ -303,7 +301,7 @@ function lastTold(t: CoordinatorThreadIn, chat: CoordinatorChatIn): { told: Told
 export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: number) {
   const seen = seenUpTo(t.thread);
   const { told, gap } = lastTold(t, chat);
-  const flags = t.entry.flagged ?? [];
+  const passedUp = new Set((t.entry.passed_up ?? []).map((p) => p.id));
   const wonder: string[] = [];
   const state = stateOf(t, now);
   for (const p of activePulls(t)) {
@@ -313,15 +311,12 @@ export function personOf(t: CoordinatorThreadIn, chat: CoordinatorChatIn, now: n
   const questions = questionsOf(t).flatMap((q) => {
     const asked = messageOf(t, q.message_id)?.created_at ?? null;
     const askedAt = asked ? Date.parse(asked) : now;
-    const flag = flags.find((f) => f.question_id === questionId(q));
-    const base = { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), flagged: !!flag && flag.decision !== "dismissed" };
+    const base = { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now) };
     if (waiting(q)) {
       const moved = sinceAsked(t, askedAt);
       const parts = [moved.steps_done ? `${moved.steps_done} step${moved.steps_done === 1 ? "" : "s"} done` : null, ...moved.prs, moved.messages ? `${moved.messages} message${moved.messages === 1 ? "" : "s"} from its agent` : null].filter((x): x is string => !!x);
-      // A flag already puts the question to them; once they dismiss it the question stays open but is settled. Only
-      // "It still matters" (`kept`) brings the line back.
-      const flagSettles = !!flag && flag.decision !== "kept";
-      if (!flagSettles && now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
+      // Passed up, it is already put to them in the coordinator's chat.
+      if (!passedUp.has(questionId(q)) && now - askedAt > WONDER_QUESTION_AGE_MS && parts.length) wonder.push(`Asked ${since(asked, now)} ago. The work moved on: ${parts.join(", ")}. Does the question still matter?`);
       return [base];
     }
     if (q.state === "sent" || q.state === "answered_in_reply") {

@@ -22,7 +22,6 @@ import type {
   InboxCoordinator,
   InboxCoordinatorAsk,
   InboxCoordinatorActivity,
-  InboxCoordinatorFlag,
   InboxCoordinatorPassedUp,
   InboxCoordinatorReminder,
   InboxCoordinatorSettings,
@@ -59,8 +58,6 @@ export interface InboxCoordinatorStore {
   setInstructions(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** Changes the named settings (checked by the caller: `settingsPatchOf`); answers them whole. */
   setSettings(id: string, patch: Partial<InboxCoordinatorSettings>): InboxCoordinator;
-  /** The person's answer to a flag. Null: no such flag on a thread it holds. */
-  decideFlag(id: string, threadId: string, questionId: string, decision: "dismissed" | "kept", now?: Date): InboxCoordinatorFlag | null;
   /** Summary lines the person cleared (each cleaned; one already cleared is cleared again, now). Bounded as coordinator-cleared.ts says. */
   clearLines(id: string, lines: readonly string[], now?: Date): InboxCoordinator;
 
@@ -71,10 +68,6 @@ export interface InboxCoordinatorStore {
   setAsk(id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
-  /** Flags a question in a held thread (again: its words change and the person's answer is cleared). Past the cap of flags waiting on the person a new one is refused (`flags_full`); past the total, the oldest answered ones fall off, never a waiting one. */
-  flag(id: string, threadId: string, input: { question_id: string; why: string; question?: string | null; from_message_id?: string | null }, now?: Date): InboxCoordinatorFlag | null;
-  /** Takes a flag back. False: no such flag on a thread it holds. */
-  unflag(id: string, threadId: string, questionId: string): boolean;
   /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
   passUp(id: string, threadId: string, items: readonly Omit<InboxCoordinatorPassedUp, "at">[], now?: Date): { added: InboxCoordinatorPassedUp[]; already: InboxCoordinatorPassedUp[] } | null;
   takeBack(id: string, threadId: string, ids: readonly string[]): string[];
@@ -161,41 +154,14 @@ function stampedOf(value: unknown, clean: (text: unknown) => string | null): { t
   return text ? { text, at: v.at } : null;
 }
 
-function flagOf(value: unknown): InboxCoordinatorFlag | null {
-  const f = value as Partial<InboxCoordinatorFlag> | null;
-  if (!f || typeof f !== "object" || !isText(f.question_id) || !isText(f.at)) return null;
-  const why = cleanLine(f.why, COORDINATOR_CAPS.why);
-  if (!why) return null;
-  const decided = (f.decision === "dismissed" || f.decision === "kept") && isText(f.decided_at);
-  return {
-    ...f,
-    question_id: f.question_id,
-    why,
-    question: cleanLine(f.question, COORDINATOR_CAPS.question),
-    from_message_id: isText(f.from_message_id) ? f.from_message_id : null,
-    at: f.at,
-    decision: decided ? f.decision! : null,
-    decided_at: decided ? f.decided_at! : null,
-  };
-}
-
 /**
- * A thread's flags, bounded at `COORDINATOR_CAPS.flagged_total`: the ones the person answered longest ago fall off
- * first; a flag still waiting on them never does (the waiting cap keeps them well under the total; a file edited past it
- * by hand keeps its newest).
+ * A flag an older build wrote, still waiting on the person, read as the passed-up question that replaced flags (the
+ * person, 2026-12-14). One the person dismissed or kept is dropped.
  */
-function boundedFlags(flags: InboxCoordinatorFlag[]): InboxCoordinatorFlag[] {
-  let over = flags.length - COORDINATOR_CAPS.flagged_total;
-  if (over <= 0) return flags;
-  const drop = new Set(
-    flags
-      .filter((f) => f.decision)
-      .sort((a, b) => (a.decided_at ?? "").localeCompare(b.decided_at ?? ""))
-      .slice(0, over),
-  );
-  over -= drop.size;
-  const kept = flags.filter((f) => !drop.has(f));
-  return over > 0 ? kept.slice(over) : kept;
+function flagAsPassedUp(value: unknown): InboxCoordinatorPassedUp | null {
+  const f = value as { question_id?: unknown; why?: unknown; question?: unknown; from_message_id?: unknown; at?: unknown; decision?: unknown } | null;
+  if (!f || typeof f !== "object" || !isText(f.question_id) || !f.question_id.includes("/") || f.decision === "dismissed" || f.decision === "kept") return null;
+  return passedUpOf({ id: f.question_id, kind: "question", why: f.why, prompt: isText(f.question) ? f.question : f.question_id, from_message_id: f.from_message_id, at: f.at });
 }
 
 function activityOf(value: unknown): InboxCoordinatorActivity | null {
@@ -224,7 +190,7 @@ const endedOf = (value: unknown) => {
 
 // Fields this build does not know are kept as they are, so a newer build's record survives an older build's write.
 function entryOf(value: unknown): InboxCoordinatorThread | null {
-  const e = value as Partial<InboxCoordinatorThread> | null;
+  const e = value as (Partial<InboxCoordinatorThread> & { flagged?: unknown }) | null;
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "sent" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
   const { told: rawTold, done_at, released_at, status_line, flagged, passed_up, ...rest } = e;
@@ -233,11 +199,9 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
       ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...toldLastsOf(rawTold), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
-  const flags = Array.isArray(flagged) ? boundedFlags(flagged.map(flagOf).filter((f): f is InboxCoordinatorFlag => f !== null)) : [];
   // A file written by hand, or by two writers, may hold the same id twice: the first is kept.
-  const passed = Array.isArray(passed_up)
-    ? passed_up.map(passedUpOf).filter((p, i, all): p is InboxCoordinatorPassedUp => p !== null && all.findIndex((q) => q?.id === p.id) === i)
-    : [];
+  const passed = [...(Array.isArray(passed_up) ? passed_up.map(passedUpOf) : []), ...(Array.isArray(flagged) ? flagged.map(flagAsPassedUp) : [])]
+    .filter((p, i, all): p is InboxCoordinatorPassedUp => p !== null && all.findIndex((q) => q?.id === p.id) === i);
   return {
     ...rest,
     thread_id: e.thread_id,
@@ -248,7 +212,6 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
     ...(released_at ? { released_at } : {}),
     ...(told ? { told } : {}),
     ...(line ? { status_line: line } : {}),
-    ...(flags.length ? { flagged: flags } : {}),
     ...(passed.length ? { passed_up: passed } : {}),
   };
 }
@@ -431,15 +394,6 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       save();
       return copy(c);
     },
-    decideFlag(id, threadId, questionId, decision, now = new Date()) {
-      const c = live(id);
-      const flag = heldEntry(c, threadId)?.flagged?.find((f) => f.question_id === questionId);
-      if (!flag) return null;
-      flag.decision = decision;
-      flag.decided_at = now.toISOString();
-      save();
-      return { ...flag };
-    },
     clearLines(id, lines, now = new Date()) {
       const c = live(id);
       const cleared = withCleared(c.cleared, lines, now.toISOString(), c.summary);
@@ -481,38 +435,6 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       else delete c.cleared;
       save();
       return copy(c);
-    },
-    flag(id, threadId, input, now = new Date()) {
-      const entry = heldEntry(live(id), threadId);
-      const why = cleanLine(input.why, COORDINATOR_CAPS.why);
-      if (!entry || !why || !isText(input.question_id)) return null;
-      const flag: InboxCoordinatorFlag = {
-        question_id: input.question_id,
-        why,
-        question: cleanLine(input.question, COORDINATOR_CAPS.question),
-        from_message_id: isText(input.from_message_id) ? input.from_message_id : null,
-        at: now.toISOString(),
-        decision: null,
-        decided_at: null,
-      };
-      const others = (entry.flagged ?? []).filter((f) => f.question_id !== input.question_id);
-      // Only the flags still waiting on the person count: full is refused, so none of those falls off, and every one
-      // counted can be taken back (unflag refuses an answered one). Answered ones fall off past the total, oldest first.
-      if (others.filter((f) => !f.decision).length >= COORDINATOR_CAPS.flagged) {
-        throw new InboxError("flags_full", `This thread already has ${COORDINATOR_CAPS.flagged} flags waiting on the person, the most it keeps. Take one back (unflag), or leave this question unflagged.`, { limit: COORDINATOR_CAPS.flagged });
-      }
-      entry.flagged = boundedFlags([...others, flag]);
-      save();
-      return { ...flag };
-    },
-    unflag(id, threadId, questionId) {
-      const entry = heldEntry(live(id), threadId);
-      if (!entry?.flagged?.some((f) => f.question_id === questionId)) return false;
-      const rest = entry.flagged.filter((f) => f.question_id !== questionId);
-      if (rest.length) entry.flagged = rest;
-      else delete entry.flagged;
-      save();
-      return true;
     },
     passUp(id, threadId, items, now = new Date()) {
       const entry = heldEntry(live(id), threadId);

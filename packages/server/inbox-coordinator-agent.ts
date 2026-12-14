@@ -15,7 +15,7 @@
  * Every text is cleaned and capped as the record's store does (packages/shared/inbox/coordinator-fields.ts).
  *
  * Verbs: `list` (`state`), `show` (`thread`, `any`), `person` (`thread`), `agent` (`thread`), `status` (`thread`,
- * `line`), `summary` (`text` or `clear`), `flag` (`question`, `why`), `unflag` (`question`), `point` (`thread`), `pass`
+ * `line`), `summary` (`text` or `clear`), `point` (`thread`), `pass`
  * (`pass`: "start" or "done"; done only while one runs, `409 pass_not_running`), the run verbs
  * (inbox-coordinator-run.ts), and `pass-up` (`item`, `why`), `take-back` (`item`), `answer` (`question`, `pick` or
  * `words`, `why`) and `plan` (`message`, `outcome`, `comments`) (inbox-coordinator-answer.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
@@ -38,7 +38,7 @@ import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "flag", "unflag", "point", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
+export const COORDINATOR_VERBS = ["list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "pass", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /**
@@ -46,7 +46,7 @@ export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
  * coordinator; starts (with sends), adopts, releases, dones, stops and restarts per coordinator (a tell has its own one per thread a
  * minute).
  */
-export const COORDINATOR_AGENT_RATES = { read: 60, ask: 60, status: 6, summary: 6, flag: 10, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
+export const COORDINATOR_AGENT_RATES = { read: 60, ask: 60, status: 6, summary: 6, point: 10, pass: 6, start: 6, adopt: 10, release: 10, done: 10, stop: 10, restart: 6, remind: 10, forget: 10 } as const;
 const WINDOW_MS = 60_000;
 
 export interface CoordinatorAgentDeps {
@@ -94,9 +94,6 @@ const STATUS: Record<string, number> = {
   thread_not_found: 404,
   question_not_found: 404,
   question_not_open: 409,
-  flag_decided: 409,
-  flag_not_found: 404,
-  flags_full: 409,
   coordinator_ended: 409,
   rate_limited: 429,
   folder_untrusted: 409,
@@ -227,7 +224,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (!isAskState(ask.state)) throw bad("state", ASK_USAGE);
   } else if (ask.state !== undefined && !(COORDINATOR_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_STATES.join(", ")}.`);
-  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], flag: ["question", "why"], unflag: ["question"], point: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
+  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
   if (ask.verb === "summary" && (ask.text === undefined) === !ask.clear) throw bad("text", "the summary's lines, or clear.");
   if (ask.verb === "forget" && (ask.reminder === undefined) === !ask.all) throw bad("reminder", "a reminder's id, or all.");
@@ -400,38 +397,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const saved = deps.coordinators.setPass(c.id, false, new Date(t));
       return { text: 'Pass done. The person sees "up to date" and how long ago.', json: { pass: saved.pass ?? null } };
     }
-    if (ask.verb === "point") {
-      managedEntry(ask.thread!);
-      take(`point:${c.id}`, COORDINATOR_AGENT_RATES.point);
-      const pointed = deps.coordinators.point(c.id, ask.thread!);
-      return { text: `Pointed the person at ${ask.thread}.`, json: { thread: ask.thread, pointed: true, at: pointed?.pointed?.at ?? null } };
-    }
-    // flag, unflag: a question waiting on the person, in a thread on its own live list.
-    const match = QUESTION_RE.exec(ask.question!);
-    if (!match) throw bad("question", "a question's id, <message id>/<key> (show lists them).");
-    const threadId = deps.threadOfMessage(match[1]!);
-    if (!threadId || !liveEntry(c, threadId)) {
-      if (threadId) managedEntry(threadId);
-      throw new InboxError("question_not_found", `No question ${ask.question} in a thread you coordinate.`);
-    }
-    const entry = liveEntry(c, threadId)!;
-    const flag = entry.flagged?.find((f) => f.question_id === ask.question) ?? null;
-    if (ask.verb === "unflag") {
-      if (!flag) throw new InboxError("flag_not_found", `You have not flagged ${ask.question}.`);
-      if (flag.decision) throw new InboxError("flag_decided", `The person already answered that flag (${flag.decision === "kept" ? "It still matters" : "dismissed"}).`);
-      deps.coordinators.unflag(c.id, threadId, ask.question!);
-      return { text: `Unflagged ${ask.question}.`, json: { question: ask.question, flagged: false } };
-    }
-    const question = deps.thread(threadId)?.messages.find((m) => m.id === match[1])?.questions?.find((q) => questionId(q) === ask.question) ?? null;
-    if (!question) throw new InboxError("question_not_found", `No question ${ask.question} in a thread you coordinate.`);
-    if (question.state !== "open" && question.state !== "picked") throw new InboxError("question_not_open", `${ask.question} is not waiting on the person (${question.state}).`);
-    if (flag?.decision) throw new InboxError("flag_decided", `The person already answered your flag on it (${flag.decision === "kept" ? "It still matters" : "dismissed"}).`);
-    const why = cleanLine(ask.why, COORDINATOR_CAPS.why);
-    if (!why) throw bad("why", "one sentence: why it may no longer matter.");
-    take(`flag:${c.id}`, COORDINATOR_AGENT_RATES.flag);
-    const saved = deps.coordinators.flag(c.id, threadId, { question_id: ask.question!, why, question: question.prompt });
-    deps.coordinators.log(c.id, { kind: "flagged", thread_id: threadId, text: why });
-    return { text: `Flagged ${ask.question}: ${why}`, json: { question: ask.question, flagged: true, why: saved?.why ?? why } };
+    // point
+    managedEntry(ask.thread!);
+    take(`point:${c.id}`, COORDINATOR_AGENT_RATES.point);
+    const pointed = deps.coordinators.point(c.id, ask.thread!);
+    return { text: `Pointed the person at ${ask.thread}.`, json: { thread: ask.thread, pointed: true, at: pointed?.pointed?.at ?? null } };
   };
 
   return async (req: Request, url: URL, fromDeviceDoor: boolean): Promise<Response | null> => {
@@ -479,7 +449,7 @@ function passedUpCount(items: readonly PassedUpNow[]): string | null {
 function personText(p: ReturnType<typeof personOf> & { passed_up: readonly PassedUpNow[] }): string {
   const head = `${p.id} · ${p.name} · ${p.never_opened ? "never opened" : `seen up to ${p.seen_up_to ?? "not known"}`} · ${p.unseen} new to them${p.line_now ? ` · line: ${p.line_now}` : ""}`;
   const told = p.last_told ? `  last told (${p.last_told.where}, ${p.last_told.at}): ${p.last_told.words}` : "  never told";
-  const questions = p.questions.map((q) => `  question ${q.id} ${q.state}${"answered_by" in q && q.answered_by === "coordinator" ? " by you" : ""}${q.age ? ` ${q.age}` : ""}${q.flagged ? " flagged" : ""}: ${q.prompt}`);
+  const questions = p.questions.map((q) => `  question ${q.id} ${q.state}${"answered_by" in q && q.answered_by === "coordinator" ? " by you" : ""}${q.age ? ` ${q.age}` : ""}: ${q.prompt}`);
   return [head, told, ...questions, ...p.passed_up.map((x) => `  ${passedUpLine(x)}`), ...p.would_wonder.map((w) => `  would wonder: ${w}`)].join("\n");
 }
 
@@ -490,7 +460,7 @@ function showText(s: ReturnType<typeof showOf> & { passed_up: readonly PassedUpN
     s.runs.project ? `project: ${s.runs.project}` : null,
     s.steps ? `steps ${s.steps.done}/${s.steps.total}: ${s.steps.list.map((x) => `[${x.state}] ${x.text}`).join("; ")}` : "steps: none",
     ...s.prs.map((p) => `pr ${p.ref} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}${p.review ? `, review ${p.review}` : ""}${p.merged_at ? `, merged ${p.merged_at}` : ""}, release: none known`),
-    ...s.questions.map((q) => `question ${q.id} ${q.state}${q.age ? ` ${q.age}` : ""}${q.flagged ? " flagged" : ""}: ${q.prompt} (since asked: ${q.since_asked.steps_done} steps done, ${q.since_asked.messages} messages${q.since_asked.prs.length ? `, ${q.since_asked.prs.join(", ")}` : ""})`),
+    ...s.questions.map((q) => `question ${q.id} ${q.state}${q.age ? ` ${q.age}` : ""}: ${q.prompt} (since asked: ${q.since_asked.steps_done} steps done, ${q.since_asked.messages} messages${q.since_asked.prs.length ? `, ${q.since_asked.prs.join(", ")}` : ""})`),
     ...s.passed_up.map(passedUpLine),
     s.last_activity ? `last: ${s.last_activity.by} ${s.last_activity.at}: ${s.last_activity.words}` : null,
     `line: ${s.line ? `${s.line.text} (set ${s.line.set})` : "none"}`,

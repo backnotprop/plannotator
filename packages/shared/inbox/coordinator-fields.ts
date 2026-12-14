@@ -5,7 +5,7 @@
  * Every text is cleaned the same way: control characters and bidirectional overrides are taken out (a tab reads as a
  * space; CRLF as one line break), and outer space is trimmed. A one-line field folds line breaks into spaces. What the
  * person writes (instructions, settings) is refused past its cap, so none of their words is lost unseen; what the
- * coordinator writes (status lines, summary, flags, activity) is cut at its cap.
+ * coordinator writes (status lines, summary, activity) is cut at its cap.
  */
 import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
@@ -19,14 +19,8 @@ export const COORDINATOR_CAPS = {
   summary_lines: 8,
   /** Characters in the person's instructions. */
   instructions: 4000,
-  /**
-   * A flag: its reason, its quoted question; flags per thread waiting on the person (an 11th is refused), and flags
-   * kept per thread in all (past it the oldest the person already answered fall off; a waiting one never does).
-   */
+  /** The reason the coordinator gives with its own answer. */
   why: 280,
-  question: 400,
-  flagged: 10,
-  flagged_total: 40,
   /** Activity lines kept (the oldest fall off), and characters in one. */
   activity: 100,
   activity_text: 200,
