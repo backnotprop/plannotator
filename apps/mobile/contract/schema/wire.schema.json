@@ -3024,6 +3024,9 @@
         },
         "into_turn": {
           "type": "boolean"
+        },
+        "together": {
+          "type": "number"
         }
       },
       "required": [
