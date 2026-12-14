@@ -1,7 +1,7 @@
 export { SpaceState } from "./SpaceState";
 export { SpacePeople, agentLine, initials, peopleOrder } from "./SpacePeople";
 export { SpaceText } from "./SpaceText";
-export { SpaceTabs, type SpaceTab } from "./SpaceTabs";
+export { SpaceTabs, spaceTabPanelProps, type SpaceTab } from "./SpaceTabs";
 export {
   SpaceOverview,
   SpaceFileCard,

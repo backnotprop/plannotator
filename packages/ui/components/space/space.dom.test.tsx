@@ -8,7 +8,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { act } from 'react';
+import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { SpacePerson, SpaceStateView } from './types';
 
@@ -130,31 +130,59 @@ const overviewView = (over: Partial<import('./SpaceOverview').SpaceOverviewView>
 const noLinks = { signedIn: true, canAdd: false, canRemove: false, onAdd: async () => ({ error: '' }), onRemove: async () => undefined };
 const noop = () => {};
 
-test.skipIf(!hasDom)('tabs open on click, and only closable tabs close, by their button or a middle click', () => {
-  const opened: string[] = [];
-  const closed: string[] = [];
-  const host = draw(
-    <space.SpaceTabs
-      tabs={[
-        { key: 'overview', label: 'Overview' },
-        { key: 'thread', label: 'Thread', fresh: '3 new', closable: true },
-        { key: 'plan', label: 'Plan' },
-      ]}
-      active="thread"
-      onOpen={(key) => opened.push(key)}
-      onClose={(key) => closed.push(key)}
-    />,
-  );
-  const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-  expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
-  expect(tabs[1]!.textContent).toBe('Thread3 new');
-  act(() => tabs[0]!.click());
-  expect(opened).toEqual(['overview']);
-  expect([...host.querySelectorAll('.pn-space-tab-close')].map((b) => b.getAttribute('aria-label'))).toEqual(['Close Thread']);
-  act(() => host.querySelector<HTMLButtonElement>('.pn-space-tab-close')!.click());
-  act(() => tabs[1]!.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })));
-  act(() => tabs[2]!.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })));
-  expect(closed).toEqual(['thread', 'thread']);
+test.skipIf(!hasDom)('tabs follow the tabs pattern: one Tab stop, arrows and Home/End open, Delete and a middle click close, focus lands on the new tab', () => {
+  const Strip = () => {
+    const [open, setOpen] = React.useState(['overview', 'thread', 'plan', 'file:a.md']);
+    const [active, setActive] = React.useState('thread');
+    return (
+      <>
+        <space.SpaceTabs
+          idPrefix="s1"
+          tabs={open.map((key) => ({ key, label: key === 'file:a.md' ? 'a.md' : key, closable: key === 'thread' || key === 'file:a.md', ...(key === 'thread' ? { fresh: '3 new' } : {}) }))}
+          active={active}
+          onOpen={setActive}
+          onClose={(key) => {
+            setOpen((was) => was.filter((k) => k !== key));
+            if (key === active) setActive('overview');
+          }}
+        />
+        <div {...space.spaceTabPanelProps('s1', active)}>body</div>
+      </>
+    );
+  };
+  const host = draw(<Strip />);
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const selected = () => tabs().find((t) => t.getAttribute('aria-selected') === 'true')!;
+  expect(tabs().map((t) => t.tabIndex)).toEqual([-1, 0, -1, -1]);
+  expect(selected().textContent).toBe('thread3 new');
+  const panel = host.querySelector('[role="tabpanel"]')!;
+  expect(panel.getAttribute('aria-labelledby')).toBe(selected().id);
+  expect(selected().getAttribute('aria-controls')).toBe(panel.id);
+  expect([...host.querySelectorAll<HTMLButtonElement>('.pn-space-tab-close')].map((b) => [b.tabIndex, b.getAttribute('aria-hidden')])).toEqual([
+    [-1, 'true'],
+    [-1, 'true'],
+  ]);
+  const key = (target: HTMLElement, k: string) => act(() => target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })));
+  selected().focus();
+  key(selected(), 'ArrowRight');
+  expect(selected().textContent).toBe('plan');
+  expect(document.activeElement).toBe(selected());
+  key(selected(), 'End');
+  expect(selected().textContent).toBe('a.md');
+  key(selected(), 'Home');
+  expect(selected().textContent).toBe('overview');
+  key(selected(), 'ArrowLeft');
+  expect(selected().textContent).toBe('a.md');
+  key(selected(), 'Delete');
+  expect(tabs().map((t) => t.textContent)).toEqual(['overview', 'thread3 new', 'plan']);
+  expect(document.activeElement).toBe(selected());
+  expect(selected().textContent).toBe('overview');
+  key(selected(), 'Delete');
+  expect(tabs().length).toBe(3);
+  act(() => tabs()[2]!.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })));
+  expect(tabs().length).toBe(3);
+  act(() => tabs()[1]!.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })));
+  expect(tabs().map((t) => t.textContent)).toEqual(['overview', 'plan']);
 });
 
 test.skipIf(!hasDom)('past 60 artifacts the first 48 show until "Show all"; a host card replaces the default only where it draws one', () => {
@@ -230,4 +258,93 @@ test.skipIf(!hasDom)('a kind mark fades when done, turns amber when it waits on 
   expect(space.kindTone({ stage: 'writing', needsYou: false, agents: 1 })).toBe('accent');
   expect(space.kindTone({ stage: 'sent_back', needsYou: false, agents: 0 })).toBe('accent');
   expect(space.kindTone({ stage: 'writing', needsYou: false, agents: 0 })).toBe('icon');
+});
+
+test.skipIf(!hasDom)('the Overview hands every open back to the host, and a new space shows only Thread, Decisions and Links', () => {
+  const calls: string[] = [];
+  const host = draw(
+    <space.SpaceOverview
+      overview={overviewView({
+        thread: { questions: 1, forYou: true, fresh: '10 new' },
+        decisions: { count: 4, today: 1 },
+        files: [{ path: 'docs/plan.md', subtitle: 'Full plan', kind: 'markdown' }],
+        artifacts: [{ id: 'art1', path: 'shot.png', name: 'Shot', comments: 1, face: { type: 'image', src: 'x.png' } }],
+      })}
+      links={noLinks}
+      onOpenThread={(filter) => calls.push(`thread:${filter}`)}
+      onOpenFile={(path) => calls.push(`file:${path}`)}
+      onOpenArtifact={(id, from) => calls.push(`artifact:${id}:${from.tagName}`)}
+    />,
+  );
+  const rows = [...host.querySelectorAll<HTMLButtonElement>('.pn-space-ov-row')];
+  expect(rows.map((r) => r.textContent)).toEqual(['Thread1 question for you· 10 new', 'Decisions4 · 1 new today']);
+  act(() => rows[0]!.click());
+  act(() => rows[1]!.click());
+  act(() => host.querySelector<HTMLButtonElement>('.pn-space-file-card')!.click());
+  act(() => host.querySelector<HTMLButtonElement>('.pn-space-art-open')!.click());
+  expect(calls).toEqual(['thread:all', 'thread:decisions', 'file:docs/plan.md', 'artifact:art1:BUTTON']);
+  expect(host.querySelector('.pn-space-art-badge')?.textContent).toBe('11 open comment');
+  const img = host.querySelector('img');
+  if (img !== null) act(() => img.dispatchEvent(new Event('error')));
+  expect(host.querySelector('img')).toBeNull();
+  expect(host.querySelector('.pn-space-art-doc-word')?.textContent).toBe('Image');
+
+  act(() =>
+    root!.render(
+      <space.SpaceOverview
+        overview={overviewView()}
+        links={{ ...noLinks, canAdd: true }}
+        onOpenThread={noop}
+        onOpenFile={noop}
+        onOpenArtifact={noop}
+      />,
+    ),
+  );
+  expect([...host.querySelectorAll('.pn-space-ov-row')].map((r) => r.textContent)).toEqual(['Thread', 'Decisions0']);
+  expect([...host.querySelectorAll('.pn-space-ov-heading')].map((h) => h.textContent)).toEqual(['Links']);
+});
+
+test.skipIf(!hasDom)('a failed remove shows its error even where the viewer cannot add; read-only links have no menu', async () => {
+  const host = draw(
+    <space.SpaceOverview
+      overview={overviewView({ links: [{ url: 'https://x.test/1', key: 'x#1', provider: 'github', meta: 'Open' }] })}
+      links={{ ...noLinks, canRemove: true, onRemove: async () => 'Not allowed' }}
+      onOpenThread={noop}
+      onOpenFile={noop}
+      onOpenArtifact={noop}
+    />,
+  );
+  expect(host.querySelector('.pn-space-link-input')).toBeNull();
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('.pn-space-link-more-button')!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const remove = [...document.querySelectorAll<HTMLElement>('.pn-space-link-menu-item')].find((i) => i.textContent === 'Remove link')!;
+  await act(async () => {
+    remove.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe('Not allowed');
+
+  act(() =>
+    root!.render(
+      <space.SpaceOverview
+        overview={overviewView({ links: [{ url: 'https://x.test/1', key: 'x#1', provider: 'github', meta: 'Open' }] })}
+        onOpenThread={noop}
+        onOpenFile={noop}
+        onOpenArtifact={noop}
+      />,
+    ),
+  );
+  expect(host.querySelector('.pn-space-link-more-button')).toBeNull();
+  expect(host.querySelectorAll('.pn-space-link-row').length).toBe(1);
+});
+
+test.skipIf(!hasDom)('an "Updated …" note with no status sentence is a note, not the sentence', () => {
+  const host = draw(<space.SpaceState space={view({ statusNote: { text: 'Updated on Nov 15 · Claude Code', warn: false } })} />);
+  const note = host.querySelector('.pn-space-status > p')!;
+  expect(note.className).toBe('pn-space-note');
+  const css = require('node:fs').readFileSync(require('node:path').join(import.meta.dir, 'space.css'), 'utf8') as string;
+  expect(css).not.toMatch(/\.pn-space-status\s*>\s*p:first-child/);
+  expect(css).toMatch(/\.pn-space-status-text\s*\{[^}]*font-size:\s*16px/);
 });

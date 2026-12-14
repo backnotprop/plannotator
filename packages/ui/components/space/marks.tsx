@@ -52,7 +52,8 @@ export const KindIcon = ({
   </span>
 );
 
-const isPlanDoc = (path: string) => /plan/iu.test(path.split("/").at(-1) ?? path);
+/** "plan" or "plans" as a word in the file name: passkeys-plan.md, not explanation.md. */
+const isPlanDoc = (path: string) => /(^|[^a-z0-9])plans?([^a-z0-9]|$)/iu.test(path.split("/").at(-1) ?? path);
 
 const fileIcon = (path: string, kind: SpaceFileKind) =>
   kind === "markdown" && isPlanDoc(path)
