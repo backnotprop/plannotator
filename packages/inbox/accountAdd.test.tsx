@@ -1,0 +1,158 @@
+/**
+ * Add account and Remove on the Accounts page (experimental.accounts; components/AccountAdd.tsx, AccountsPage.tsx),
+ * against a stand-in Inbox: no real Claude Code, no real Inbox.
+ */
+import { afterEach, expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+const hasDom = typeof document !== 'undefined';
+const { AccountsPage } = (hasDom ? await import('./components/AccountsPage') : {}) as typeof import('./components/AccountsPage');
+const { AccountsProvider } = (hasDom ? await import('./useAccounts') : {}) as typeof import('./useAccounts');
+const { OverviewProvider } = (hasDom ? await import('./useOverview') : {}) as typeof import('./useOverview');
+const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+
+const realFetch = globalThis.fetch;
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+  globalThis.fetch = realFetch;
+});
+
+const usage = (pct: number) => ({ fiveHour: { pct, resetsAt: null, countdown: null, clock: null }, sevenDay: { pct, resetsAt: null, countdown: null, clock: null }, scoped: [] });
+const account = (number: number, alias: string, id?: string) => ({ number, alias, email: null, organizationName: null, isOrganization: false, active: number === 1, usageStatus: null, usageError: null, usageRetryAt: null, usage: usage(10 * number), usageAgeSeconds: 0, plan: 'max', ...(id ? { id } : {}) });
+
+/** A stand-in Inbox: the accounts read, and Add and Remove's routes as packages/server/inbox-claude-accounts.ts answers them. */
+function inbox(options: { signIn?: Record<string, unknown>; remove?: string } = {}) {
+  const asked: string[] = [];
+  const world = { accounts: [account(1, 'Main'), account(2, 'work', 'acc-work')], finish: false };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const method = init?.method ?? 'GET';
+    if (path.startsWith('/api/inbox/accounts')) asked.push(`${method} ${path}${init?.body && method !== 'DELETE' ? ` ${String(init.body)}` : ''}`);
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (path.startsWith('/api/inbox/accounts/claude/acc-new')) {
+      if (method === 'DELETE') return json({ state: 'removed' });
+      if (!world.finish) return json({ state: 'signing_in', url: 'https://claude.ai/oauth/authorize' });
+      if (options.signIn) return json(options.signIn);
+      world.accounts = [...world.accounts, account(3, 'side', 'acc-side')];
+      return json({ state: 'done' });
+    }
+    if (path === '/api/inbox/accounts/claude' && method === 'POST') return json({ id: 'acc-new', state: 'signing_in', url: 'https://claude.ai/oauth/authorize' });
+    if (path === '/api/inbox/accounts/claude/acc-work' && method === 'DELETE') {
+      if (options.remove === 'failed') return json({ state: 'failed' });
+      world.accounts = world.accounts.filter((a) => a.id !== 'acc-work');
+      return json({ state: 'removed' });
+    }
+    if (path.startsWith('/api/inbox/accounts')) return json({ state: 'accounts', accounts: world.accounts });
+    if (path.startsWith('/api/inbox/machines')) return json({ machines: [] });
+    if (path.startsWith('/api/inbox/codex/account')) return json({ account: { state: 'missing' } });
+    if (path.startsWith('/api/inbox/opencode/usage')) return json({ usage: { state: 'missing' } });
+    return json({});
+  }) as typeof fetch;
+  return { asked, world };
+}
+
+async function until(check: () => boolean, what: string, ms = 6000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await act(() => new Promise<void>((r) => setTimeout(r, 25)));
+  }
+}
+
+async function page(adding: boolean) {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(
+      <SidebarProvider>
+        <AccountsProvider>
+          <OverviewProvider>
+            <AccountsPage phone={false} adding={adding} />
+          </OverviewProvider>
+        </AccountsProvider>
+      </SidebarProvider>,
+    );
+  });
+  await until(() => host!.querySelector('[data-ov-row="claude-code:self:2"]') !== null, 'the rows');
+  return host;
+}
+
+const rowKeys = (el: HTMLElement) => [...el.querySelectorAll('[data-ov-tool="claude-code"] [data-ov-row]')].map((row) => row.getAttribute('data-ov-row'));
+const type = (input: HTMLInputElement, value: string) =>
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const click = (el: Element | null) => act(() => (el as HTMLElement).click());
+const button = (el: HTMLElement, words: string) => [...el.querySelectorAll('button')].find((b) => b.textContent === words) ?? null;
+
+test.skipIf(!hasDom)('with the switch off there is no Add account and no Remove', async () => {
+  inbox();
+  const el = await page(false);
+  expect(el.querySelector('[data-ov-add-open]')).toBeNull();
+  expect(el.querySelector('.ib-ov-rm')).toBeNull();
+}, 20_000);
+
+test.skipIf(!hasDom)('Add account: the name goes to the sign-in, the row follows it, and once done the accounts are read again with the new one in them', async () => {
+  const { asked, world } = inbox();
+  const el = await page(true);
+  await click(el.querySelector('[data-ov-add-open]'));
+  await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'side');
+  await click(button(el, 'Sign in with Claude'));
+  await until(() => el.querySelector('[data-ov-add="signing"]') !== null, 'the sign-in row');
+  expect(asked).toContain('POST /api/inbox/accounts/claude {"name":"side"}');
+  expect(el.querySelector('[data-ov-copy-link]')).not.toBeNull();
+  world.finish = true;
+  await until(() => rowKeys(el).includes('claude-code:self:3'), 'the new row');
+  expect(el.querySelector('[data-ov-add]')).toBeNull();
+  expect(asked.some((call) => call.startsWith('GET /api/inbox/accounts?fresh=1'))).toBe(true);
+}, 20_000);
+
+test.skipIf(!hasDom)('Cancel while signing in stops that sign-in', async () => {
+  const { asked } = inbox();
+  const el = await page(true);
+  await click(el.querySelector('[data-ov-add-open]'));
+  await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'side');
+  await click(button(el, 'Sign in with Claude'));
+  await until(() => el.querySelector('[data-ov-add="signing"]') !== null, 'the sign-in row');
+  await click(button(el.querySelector('[data-ov-add="signing"]')!, 'Cancel'));
+  await until(() => asked.includes('DELETE /api/inbox/accounts/claude/acc-new'), 'the cancel');
+  expect(el.querySelector('[data-ov-add]')).toBeNull();
+}, 20_000);
+
+test.skipIf(!hasDom)('the same account again adds nothing and names the row it already is', async () => {
+  const { world } = inbox({ signIn: { state: 'duplicate', sameAs: 2 } });
+  const el = await page(true);
+  await click(el.querySelector('[data-ov-add-open]'));
+  await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'again');
+  await click(button(el, 'Sign in with Claude'));
+  world.finish = true;
+  await until(() => el.querySelector('[data-ov-add="duplicate"]') !== null, 'the duplicate line');
+  expect(el.querySelector('[data-ov-add="duplicate"]')!.textContent).toContain('That sign-in was work, already on the list. Nothing was added.');
+  expect(rowKeys(el)).toEqual(['claude-code:self:1', 'claude-code:self:2']);
+}, 20_000);
+
+test.skipIf(!hasDom)('Remove: only an added account has it; it removes that folder and reads again, and a failed sign-out keeps the row and says so', async () => {
+  const { asked } = inbox();
+  const el = await page(true);
+  expect(el.querySelector('[data-ov-row="claude-code:self:1"] .ib-ov-rm')).toBeNull();
+  await click(el.querySelector('[aria-label="Remove work"]'));
+  await until(() => !rowKeys(el).includes('claude-code:self:2'), 'the row to go');
+  expect(asked).toContain('DELETE /api/inbox/accounts/claude/acc-work');
+
+  act(() => root!.unmount());
+  host!.remove();
+  inbox({ remove: 'failed' });
+  const again = await page(true);
+  await click(again.querySelector('[aria-label="Remove work"]'));
+  await until(() => again.querySelector('[data-ov-remove="failed"]') !== null, 'the failure');
+  expect(again.querySelector('[data-ov-remove="failed"]')!.textContent).toContain('Couldn’t sign out; kept.');
+  expect(rowKeys(again)).toContain('claude-code:self:2');
+}, 20_000);

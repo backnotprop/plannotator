@@ -463,23 +463,11 @@ export function inboxAskOn(settings: Pick<SettingsModel, 'via'> | null | undefin
 }
 
 /** Settings → Capabilities → Experimental: each feature's switch, and whether the env var decides it. */
-/** Add account's sign-in, as `POST`/`GET /api/inbox/accounts[/<machine>]/claude[/<id>]` answer it. A linked machine adds its read's words. */
-export type InboxClaudeSignIn =
-  | { id?: string; state: 'signing_in'; url: string | null }
-  | { id?: string; state: 'done' }
-  | { id?: string; state: 'duplicate'; sameAs: number }
-  | { id?: string; state: 'failed' | 'not_found' | 'needs_update' | 'offline' | 'unreachable' };
-export type InboxClaudeRemove = { state: 'removed' | 'not_found' | 'failed' | 'needs_update' | 'offline' | 'unreachable' };
-const claudeAccountUrl = (machine: string | null, id?: string, tail = '') =>
-  inboxUrl(`/accounts${machine ? `/${encodeURIComponent(machine)}` : ''}/claude${id ? `/${encodeURIComponent(id)}${tail}` : ''}`);
-
 export interface InboxExperimentalSettings {
   /** Decision mode's old place, kept for an older window; read `SettingsModel.decision_mode`. */
   decision_mode?: { on: boolean; env: boolean | null };
-  /** Grid (approval "inbox-agent-grid"), Swarm (swarm/swarmOn.ts), Work and decisions (threadPane/threadPaneOn.ts), Coordinator and the Inbox assistant (each sent only while on by an older Inbox); each absent from an older Inbox. */
-  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null }; assistant?: { on: boolean; env: boolean | null };
-  /** Several accounts (components/AccountsSwitchRow.tsx): the Accounts page's Add account and Remove. Absent from an older Inbox. */
-  accounts?: { on: boolean; env: boolean | null };
+  /** Grid (approval "inbox-agent-grid"), Swarm (swarm/swarmOn.ts), Work and decisions (threadPane/threadPaneOn.ts), Coordinator and the Inbox assistant (each sent only while on by an older Inbox), Several accounts (components/AccountsSwitchRow.tsx); each absent from an older Inbox. */
+  grid?: { on: boolean; env: boolean | null }; swarm?: { on: boolean; env: boolean | null }; thread_pane?: { on: boolean; env: boolean | null }; coordinator?: { on: boolean; env: boolean | null }; super?: { on: boolean; env: boolean | null }; assistant?: { on: boolean; env: boolean | null }; accounts?: { on: boolean; env: boolean | null };
 }
 
 /** One live agent session of a thread's project (New message, record 5.x). */
@@ -906,16 +894,6 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
   // events): any other answer can echo another machine's id (a kept draft names its project).
   if (machine) rememberMachine(idsIn(answer), machine);
   return answer;
-}
-
-/** A DELETE that carries the page's server session, as `post` does (Remove on the Accounts page). */
-async function deleteWithSession<T>(path: string): Promise<T> {
-  const response = await fetch(path, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Plannotator-Load': pageLoad },
-    body: JSON.stringify(pageSession ? { serverSession: pageSession } : {}),
-  });
-  return readJson<T>(response);
 }
 
 /** A native pin keeps its editor open through a held write. Other threads' Sends need not wait for that machine. */
@@ -1984,11 +1962,6 @@ export const inboxApi = {
   switchAccount: (target: InboxAccountSwitchTarget) => post<InboxAccountSwitch>(inboxUrl('/accounts/switch'), { ...target }),
   /** A linked machine's, through its door. One call per machine, so a slow one holds up only itself. */
   machineAccounts: (machine: string, fresh = false) => get<InboxMachineAccountsRead>(inboxUrl(`/accounts/${encodeURIComponent(machine)}`, fresh ? 'fresh=1' : undefined)),
-  /** Add and Remove (experimental.accounts, packages/server/inbox-claude-accounts.ts), here or on a linked machine (`machine`). */
-  claudeAccountAdd: (name: string, machine: string | null) => post<InboxClaudeSignIn>(claudeAccountUrl(machine), { name }),
-  claudeAccountStatus: (id: string, machine: string | null) => get<InboxClaudeSignIn>(claudeAccountUrl(machine, id)),
-  claudeAccountCode: (id: string, code: string, machine: string | null) => post<{ ok?: boolean; state?: string }>(claudeAccountUrl(machine, id, '/code'), { code }),
-  claudeAccountRemove: (id: string, machine: string | null) => deleteWithSession<InboxClaudeRemove>(claudeAccountUrl(machine, id)),
   /** Settings → Agents and the agent-note dialog (packages/server/inbox-agents.ts, inbox-agent-notes.ts). */
   agents: () => get<InboxAgentsModel>(inboxUrl('/agents')),
   saveAgent: (agent: InboxAgentId, change: { reach?: boolean; reminder?: boolean; note?: boolean }) =>

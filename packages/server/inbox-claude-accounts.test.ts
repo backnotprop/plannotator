@@ -274,4 +274,20 @@ describe("the routes", () => {
     expect(await removed.json()).toEqual({ state: "removed" });
     expect(readClaudeAccountFolders(t.dataDir)).toEqual([]);
   });
+
+  test("Settings → Experimental → Several accounts: the settings say it, and turning it on there opens Add and Remove", async () => {
+    const { startInboxServer } = await import("./inbox");
+    const t = setup();
+    process.env.PLANNOTATOR_DATA_DIR = t.dataDir;
+    delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    const server = await startInboxServer({ dataDir: t.dataDir, binaryPath: null, version: "dev", agentEnvironment: t.environment, accounts: { cacheMs: 0 } });
+    stops.push(() => server.stop());
+    const api = `http://127.0.0.1:${server.port}/api/inbox`;
+    const switchOf = async () => ((await (await fetch(`${api}/settings`)).json()) as { experimental?: { accounts?: unknown } }).experimental?.accounts;
+    expect(await switchOf()).toEqual({ on: false, env: null });
+    const saved = await fetch(`${api}/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ experimental: { accounts: true } }) });
+    expect(saved.status).toBe(200);
+    expect(await switchOf()).toEqual({ on: true, env: null });
+    expect((await fetch(`${api}/accounts/claude`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "" }) })).status).toBe(422);
+  });
 });

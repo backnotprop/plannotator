@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
-import { inboxApi, type InboxClaudeSignIn } from '../api';
+import { claudeAccounts, type InboxClaudeSignIn } from '../data/claudeAccounts';
 import type { OverviewRow } from '../accountsOverview';
 
 const POLL_MS = 1500;
@@ -49,7 +49,7 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
   useEffect(() => {
     if (!signingId) return;
     const timer = setInterval(() => {
-      inboxApi.claudeAccountStatus(signingId, machine).then((answer) => answered(answer, signingId), () => undefined);
+      claudeAccounts.status(signingId, machine).then((answer) => answered(answer, signingId), () => undefined);
     }, POLL_MS);
     return () => clearInterval(timer);
     // `answered` reads only state setters and props that stay for the sign-in's life.
@@ -61,7 +61,7 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
     if (!given || busy) return;
     setBusy(true);
     try {
-      const answer = await inboxApi.claudeAccountAdd(given, machine);
+      const answer = await claudeAccounts.add(given, machine);
       answered(answer, answer.id ?? '');
     } catch {
       if (live.current) setStep({ kind: 'failed', text: 'The sign-in couldn’t start. Nothing was added.' });
@@ -71,14 +71,14 @@ export function AccountAdd({ rows, machines, onAdded, onClose }: { rows: Overvie
   };
 
   const cancel = () => {
-    if (step.kind === 'signing') void inboxApi.claudeAccountRemove(step.id, machine).catch(() => undefined);
+    if (step.kind === 'signing') void claudeAccounts.remove(step.id, machine).catch(() => undefined);
     onClose();
   };
 
   const sendCode = async () => {
     if (step.kind !== 'signing' || !code.trim()) return;
     setBusy(true);
-    await inboxApi.claudeAccountCode(step.id, code.trim(), machine).catch(() => undefined);
+    await claudeAccounts.code(step.id, code.trim(), machine).catch(() => undefined);
     if (live.current) {
       setBusy(false);
       setCode('');

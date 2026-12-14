@@ -3,7 +3,7 @@ import { HostMark, Icon } from '../icons';
 import { useOverview } from '../useOverview';
 import { ageText, overviewNearLimit, resetText, type OverviewCell, type OverviewGroup, type OverviewRow } from '../accountsOverview';
 import { SidebarTrigger } from '../shell/sidebar';
-import { inboxApi } from '../api';
+import { claudeAccounts } from '../data/claudeAccounts';
 import { useAccounts } from '../useAccounts';
 import { AccountAdd } from './AccountAdd';
 
@@ -38,7 +38,7 @@ function RemoveAccount({ removable, name, onRemoved }: { removable: { id: string
   const [state, setState] = useState<'idle' | 'removing' | 'failed'>('idle');
   const remove = async () => {
     setState('removing');
-    const answer = await inboxApi.claudeAccountRemove(removable.id, removable.machine).catch(() => null);
+    const answer = await claudeAccounts.remove(removable.id, removable.machine).catch(() => null);
     if (answer?.state === 'removed' || answer?.state === 'not_found') onRemoved();
     else setState('failed');
   };
