@@ -398,6 +398,8 @@ interface OpenCodeServer {
 export const LET_GO_MS = 3_000;
 /** The shared server stops this long after its last session left. */
 export const SHARED_IDLE_MS = 60_000;
+/** How long the next Inbox waits for a recorded shared server to answer before it looks at its command line. */
+export const ADOPT_MS = 30_000;
 
 /** What the Inbox holds of a server's process: its own child, or the shared server an earlier Inbox started. */
 interface ServerProc {
@@ -471,8 +473,9 @@ interface Spawning {
   done: Promise<void>;
 }
 
-export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { readyMs?: number; pluginMs?: number; listMs?: number; idleMs?: number } = {}) {
+export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { readyMs?: number; pluginMs?: number; listMs?: number; idleMs?: number; adoptMs?: number } = {}) {
   const idleMs = options.idleMs ?? SHARED_IDLE_MS;
+  const adoptMs = options.adoptMs ?? ADOPT_MS;
   const readyMs = options.readyMs ?? READY_MS;
   const pluginMs = options.pluginMs ?? PLUGIN_MS;
   const listMs = options.listMs ?? OPENCODE_LIST_RUN_MS;
@@ -825,6 +828,25 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     }
   };
   /**
+   * Whether a recorded pid is still its server: it answers with its own password (a wrong one: another server took the
+   * port), or, silent for `ADOPT_MS` (just woken, busy), its command line is that server's own `serve --port`.
+   */
+  const answersAsOurs = async (server: OpenCodeServer, record: SharedRecord): Promise<"ours" | "not ours" | "hung"> => {
+    const until = Date.now() + adoptMs;
+    while (pidAlive(record.pid)) {
+      const info = await call(server, "GET", "/api/info", undefined, 2_000).catch(() => null);
+      if (info) return info.ok ? "ours" : "not ours";
+      if (Date.now() > until) break;
+      await Bun.sleep(500);
+    }
+    if (!pidAlive(record.pid) || process.platform === "win32") return "not ours";
+    const port = new URL(record.url).port;
+    const env: LaunchEnv = { PATH: "/usr/bin:/bin" };
+    const ps = Bun.spawn(["/bin/ps", "-o", "command=", "-p", String(record.pid)], { env, stdout: "pipe", stderr: "ignore", windowsHide: true });
+    const command = (await new Response(ps.stdout).text()).trim();
+    return /\bserve\b/.test(command) && command.includes(`--port ${port}`) ? "hung" : "not ours";
+  };
+  /**
    * An earlier Inbox's shared servers, still running: their sessions go on here. Taken at once, so no start, Stop
    * or Terminal sees them missing; one that does not answer to its own password is let go without a signal.
    */
@@ -851,12 +873,14 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       if (current && !shared) shared = server;
       checks.push(
         (async () => {
-          const info = await call(server, "GET", "/api/info", undefined, 2_000).catch(() => null);
-          if (!info?.ok) return watched.forget();
+          const answer = await answersAsOurs(server, record);
+          if (answer === "not ours") return watched.forget();
           watched.trust();
+          // Ours but not answering (hung): stopped, so a reply continues its sessions on a server that answers.
+          if (answer === "hung") return void end(server, "close");
           listen(server);
           ctx.log(`opencode: adopted the shared opencode serve at ${record.url} (pid ${record.pid}), ${server.members!.size} session(s)`);
-          for (const h of server.members!) await replayPending(h);
+          await Promise.all([...server.members!].map(replayPending));
           retireIfIdle(server);
         })(),
       );
@@ -870,6 +894,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     return Promise.all(checks).then(() => undefined);
   };
   let adopted: Promise<void> = Promise.resolve();
+  let adopting = false;
   const sharedServer = async (login: Readonly<LaunchEnv>): Promise<SpawnResult> => {
     await adopted;
     const base = openCodeSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg(), null, "");
@@ -1213,7 +1238,10 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   };
 
   // Once everything it uses is defined.
-  adopted = adoptRecorded().catch((error) => ctx.log(`opencode: could not adopt the shared servers: ${error instanceof Error ? error.message : String(error)}`));
+  adopting = true;
+  adopted = adoptRecorded()
+    .catch((error) => ctx.log(`opencode: could not adopt the shared servers: ${error instanceof Error ? error.message : String(error)}`))
+    .finally(() => (adopting = false));
   return {
     agent: OPENCODE,
     name: OPENCODE_NAME,
@@ -1422,6 +1450,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
           const s = target as OpenCodeServer;
           if (!s.exited && s.session) void call(s, "POST", `/api/session/${s.session}/prompt`, { text }).catch(() => undefined);
         },
+        settling: () => adopting,
       });
       return permissions;
     },

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_PERMISSION_ALLOW_ONCE } from "@plannotator/core/inbox-permission";
@@ -483,7 +483,13 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     const root = await t.send("Please APPROVE this.");
     await until("OpenCode asked", () => t.fake.calls().some((c) => c.event === "turn"));
     await Bun.sleep(300);
+    // OpenCode slow to list what waits: the Inbox sweeps meanwhile and must not withdraw the card.
+    t.fake.set({ pendingListMs: 1_500 });
     t.restart();
+    for (let i = 0; i < 20; i++) {
+      t.launch.sweep(true);
+      await Bun.sleep(100);
+    }
     const cards = () => t.store.threadMessageIds(root.id).filter((m) => t.store.message(m)!.author.kind === "agent" && t.store.questionsOf(m).length > 0);
     const id = await until("the card", () => cards()[0]);
     await Bun.sleep(500);
@@ -505,6 +511,27 @@ describe("OpenCode through the launch engine, against the fake opencode2", () =>
     t.restart();
     expect((await t.stopRoute(launchId)).status).toBe(200);
     await until("interrupted", () => t.fake.http("POST", /\/interrupt$/).length > 0);
+  }, 30_000);
+
+  test("a recorded server that is ours but never answers is stopped, its session stopped too; one whose pid another program took is never signalled", async () => {
+    const { host, folder, fake, home, dataDir, again } = bareHost("opencode2");
+    cachedPlugin(home, "0.30.0", true, "1794443408253", true);
+    mkdirSync(join(dataDir, "launch", "l1"), { recursive: true });
+    const made = await host.start({ id: "l1", agent: "opencode", folder } as unknown as InboxLaunchRecord, { name: "Tidy", login: {} });
+    if (!made.ok) throw new Error(made.text);
+    const pid = fake.starts()[0]!.pid;
+    host.close();
+    fake.set({ infoHangs: true });
+    const next = again({ adoptMs: 500 });
+    await until("the hung server stopped", () => !fake.alive(pid));
+    await until("its session stopped", async () => (((await next.sessions())(made.session) as { state?: string }).state === "stopped" ? true : null));
+
+    // A record naming a live program that is not a server of ours (this test's own process): let go, never signalled.
+    const recordFile = join(dataDir, "inbox", "opencode-server.json");
+    writeFileSync(recordFile, JSON.stringify({ servers: [{ pid: process.pid, url: "http://127.0.0.1:9", password: "x", envKey: "k", watchFile: join(dataDir, "inbox", "opencode-sessions-0a.json"), current: true }] }));
+    const third = again({ adoptMs: 300 });
+    await until("the record dropped", () => (existsSync(recordFile) ? null : true));
+    expect(third).toBeDefined();
   }, 30_000);
 
   test("a session that joins while the idle server waits to stop keeps it running", async () => {

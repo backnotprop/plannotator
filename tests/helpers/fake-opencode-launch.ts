@@ -30,6 +30,10 @@ export interface FakeOpenCodeLaunchState {
    * `{PASSWORD}` in it become the server's HOME and its own password, as an error that quotes them would.
    */
   sessionRefusal?: { status: number; body: unknown };
+  /** `GET /api/info` never answers (a hung server). */
+  infoHangs?: boolean;
+  /** How long listing a session's pending permissions takes. */
+  pendingListMs?: number;
 }
 
 export type FakeOpenCodeLaunchCall =
@@ -188,6 +192,7 @@ const server = http.createServer(async (req, res) => {
   const body = req.method === "GET" ? null : await readBody(req);
   if (url.pathname !== "/api/event" && url.pathname !== "/api/info") log({ event: "http", method: req.method, path: url.pathname, body, ...(url.search ? { query: Object.fromEntries(url.searchParams) } : {}) });
   const now = state();
+  if (url.pathname === "/api/info" && now.infoHangs) return;
   if (url.pathname === "/api/info") return send(200, { version: now.version || "2.2.7", pid: process.pid });
   if (url.pathname === "/api/event") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("data: " + JSON.stringify({ type: "server.connected", data: {} }) + "\n\n"); streams.add(res); req.on("close", () => streams.delete(res)); return; }
   if (url.pathname === "/api/plugin") {
@@ -236,7 +241,7 @@ const server = http.createServer(async (req, res) => {
   }
   if ((m = /^\/api\/session\/([^/]+)\/form\/([^/]+)$/.exec(url.pathname)) && req.method === "DELETE") return send(204);
   // What waits on the person, as OpenCode lists it: the same objects as the events.
-  if ((m = /^\/api\/session\/([^/]+)\/permission$/.exec(url.pathname)) && req.method === "GET") return send(200, { data: [...permissions.values()].map((p) => p.asked).filter((a) => a.sessionID === m[1]) });
+  if ((m = /^\/api\/session\/([^/]+)\/permission$/.exec(url.pathname)) && req.method === "GET") return setTimeout(() => send(200, { data: [...permissions.values()].map((p) => p.asked).filter((a) => a.sessionID === m[1]) }), now.pendingListMs || 0);
   if ((m = /^\/api\/session\/([^/]+)\/form$/.exec(url.pathname)) && req.method === "GET") return send(200, { data: [] });
   return send(404, {});
 });
