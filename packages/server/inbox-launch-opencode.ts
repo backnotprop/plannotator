@@ -425,19 +425,31 @@ const signal = (pid: number, name: NodeJS.Signals) => {
   } catch {}
 };
 
-/** A process this Inbox did not start: ended once its pid is gone. */
-const watchPid = (pid: number): Spawned => ({
-  proc: { pid, kill: (name) => signal(pid, name ?? "SIGTERM") },
-  exited: new Promise<number>((done) => {
-    const timer = setInterval(() => {
-      if (pidAlive(pid)) return;
+/**
+ * A process this Inbox did not start: ended once its pid is gone. Signalled only once `trust()` proved it the server
+ * (a process that took a dead server's pid is never signalled); `forget()` ends it here without a signal.
+ */
+const watchPid = (pid: number): Spawned & { trust(): void; forget(): void } => {
+  let trusted = false;
+  let done!: (code: number) => void;
+  const exited = new Promise<number>((resolve) => (done = resolve));
+  const timer = setInterval(() => {
+    if (pidAlive(pid)) return;
+    clearInterval(timer);
+    done(0);
+  }, 500);
+  (timer as { unref?: () => void }).unref?.();
+  return {
+    proc: { pid, kill: (name) => void (trusted && signal(pid, name ?? "SIGTERM")) },
+    exited,
+    stderr: null,
+    trust: () => void (trusted = true),
+    forget: () => {
       clearInterval(timer);
       done(0);
-    }, 500);
-    (timer as { unref?: () => void }).unref?.();
-  }),
-  stderr: null,
-});
+    },
+  };
+};
 
 export const openCodeWatchListFile = (dataDir: string, id: string) => join(dataDir, "inbox", `opencode-sessions-${id}.json`);
 
@@ -697,24 +709,27 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const sharesNow = () => installedOpenCodePlugin(cacheHome())?.shares === true;
   const liveHosts = (server: OpenCodeServer) => [...server.hosts!.values()].filter((h) => !h.exited);
   const listDir = join(ctx.dataDir, "inbox");
-  // The shared server outlives the Inbox that started it: the next one adopts it from this record.
+  // The shared servers outlive the Inbox that started them: the next one adopts them from this record.
   const recordFile = join(listDir, "opencode-server.json");
   type SharedRecord = { pid: number; url: string; password: string; envKey: string; watchFile: string };
-  const writeRecord = (record: SharedRecord) => {
+  const readRecords = (): (SharedRecord & { current?: boolean })[] => {
     try {
-      mkdirSync(listDir, { recursive: true, mode: 0o700 });
-      writeFileSync(`${recordFile}.${process.pid}.tmp`, JSON.stringify(record), { mode: 0o600 });
-      renameSync(`${recordFile}.${process.pid}.tmp`, recordFile);
-    } catch (error) {
-      ctx.log(`opencode: could not keep the shared server's record: ${error instanceof Error ? error.message : String(error)}`);
+      const servers = (JSON.parse(readFileSync(recordFile, "utf8")) as { servers?: unknown }).servers;
+      return Array.isArray(servers) ? servers.filter((r): r is SharedRecord => typeof r?.pid === "number" && typeof r.url === "string" && typeof r.password === "string" && typeof r.envKey === "string" && typeof r.watchFile === "string") : [];
+    } catch {
+      return [];
     }
   };
-  const readRecord = (): SharedRecord | null => {
+  const records = new Map<OpenCodeServer, SharedRecord>();
+  const writeRecords = () => {
     try {
-      const r = JSON.parse(readFileSync(recordFile, "utf8")) as Partial<SharedRecord>;
-      return typeof r.pid === "number" && typeof r.url === "string" && typeof r.password === "string" && typeof r.envKey === "string" && typeof r.watchFile === "string" ? (r as SharedRecord) : null;
-    } catch {
-      return null;
+      if (records.size === 0) return rmSync(recordFile, { force: true });
+      mkdirSync(listDir, { recursive: true, mode: 0o700 });
+      const servers = [...records].map(([server, record]) => ({ ...record, current: server === shared }));
+      writeFileSync(`${recordFile}.${process.pid}.tmp`, JSON.stringify({ servers }), { mode: 0o600 });
+      renameSync(`${recordFile}.${process.pid}.tmp`, recordFile);
+    } catch (error) {
+      ctx.log(`opencode: could not keep the shared servers' record: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
   const writeWatchList = (server: OpenCodeServer) => {
@@ -738,7 +753,10 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     if (idleTimers.has(server)) return;
     const timer = setTimeout(() => {
       idleTimers.delete(server);
-      if (!closed && server.members!.size === 0) void end(server, "close");
+      if (closed || server.members!.size > 0) return;
+      // No start may take a server that is stopping.
+      if (shared === server) shared = null;
+      void end(server, "close");
     }, idleMs);
     (timer as { unref?: () => void }).unref?.();
     idleTimers.set(server, timer);
@@ -772,6 +790,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     server.members = new Set();
     server.watchFile = record.watchFile;
     server.envKey = record.envKey;
+    records.set(server, record);
+    writeRecords();
     void server.ended.then((code) => {
       clearTimeout(idleTimers.get(server));
       idleTimers.delete(server);
@@ -785,56 +805,71 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
         h.release?.(code);
       }
       if (shared === server) shared = null;
-      if (readRecord()?.pid === server.proc.pid) rmSync(recordFile, { force: true });
+      records.delete(server);
+      writeRecords();
       for (const file of [record.watchFile, openCodeWatchSeenFile(record.watchFile)]) rmSync(file, { force: true });
       threads?.onChange();
     });
   };
-  const makeCurrent = (server: OpenCodeServer, record: SharedRecord) => {
+  const makeCurrent = (server: OpenCodeServer) => {
     const old = shared;
     shared = server;
-    writeRecord(record);
+    writeRecords();
     if (old) retireIfIdle(old);
   };
-  /** An earlier Inbox's shared server, still running: its sessions go on here. Anything else of its is removed. */
-  const adopt = async () => {
-    const record = readRecord();
-    const keep = new Set<string>();
-    if (record && pidAlive(record.pid)) {
-      const auth = `Basic ${btoa(`opencode:${record.password}`)}`;
-      const probe = { url: record.url, auth, folder: ctx.homeDir } as OpenCodeServer;
-      const info = await call(probe, "GET", "/api/info", undefined, 2_000).catch(() => null);
-      // Only the server that answers to its own password: never a process that took its pid. Its plugin was checked at its start.
-      if (info?.ok) {
-        const server = serverRecord({ launchId: "", folder: ctx.homeDir, session: null, log: ctx.log }, record.url, auth, [], watchPid(record.pid));
-        track(server, record);
-        listen(server);
-        let listed: { sessions?: unknown; launches?: Record<string, { launch?: unknown; folder?: unknown }> } = {};
-        try {
-          listed = JSON.parse(readFileSync(record.watchFile, "utf8"));
-        } catch {}
-        for (const session of parseOpenCodeWatchList(JSON.stringify(listed))) {
-          const of = listed.launches?.[session];
-          if (typeof of?.launch !== "string" || typeof of.folder !== "string" || !existsSync(ctx.launchDir(of.launch))) continue;
-          const h = hostOn(server, { id: of.launch, folder: of.folder } as InboxLaunchRecord, session);
-          h.busyFromPolls = true;
-        }
-        writeWatchList(server);
-        shared = server;
-        keep.add(basename(record.watchFile));
-        ctx.log(`opencode: adopted the shared opencode serve at ${record.url} (pid ${record.pid}), ${server.members!.size} session(s)`);
-        retireIfIdle(server);
-      }
+  /** What a session on an adopted server waits on: OpenCode's asks raised while no Inbox listened. */
+  const replayPending = async (h: OpenCodeServer) => {
+    for (const [route, type] of [["permission", "permission.asked"], ["form", "form.created"]] as const) {
+      const pending = await json<{ data?: Record<string, unknown>[] }>(h, "GET", `/api/session/${h.session}/${route}`).catch(() => null);
+      for (const data of pending?.data ?? []) onEvent(h, { type, data });
     }
-    if (!shared) rmSync(recordFile, { force: true });
+  };
+  /**
+   * An earlier Inbox's shared servers, still running: their sessions go on here. Taken at once, so no start, Stop
+   * or Terminal sees them missing; one that does not answer to its own password is let go without a signal.
+   */
+  const adoptRecorded = () => {
+    const keep = new Set<string>();
+    const checks: Promise<void>[] = [];
+    for (const record of readRecords()) {
+      if (!pidAlive(record.pid)) continue;
+      const watched = watchPid(record.pid);
+      const server = serverRecord({ launchId: "", folder: ctx.homeDir, session: null, log: ctx.log }, record.url, `Basic ${btoa(`opencode:${record.password}`)}`, [], watched);
+      const { current, ...kept } = record as SharedRecord & { current?: boolean };
+      track(server, kept);
+      keep.add(basename(record.watchFile));
+      let listed: { sessions?: unknown; launches?: Record<string, { launch?: unknown; folder?: unknown }> } = {};
+      try {
+        listed = JSON.parse(readFileSync(record.watchFile, "utf8"));
+      } catch {}
+      for (const session of parseOpenCodeWatchList(JSON.stringify(listed))) {
+        const of = listed.launches?.[session];
+        if (typeof of?.launch !== "string" || typeof of.folder !== "string" || !existsSync(ctx.launchDir(of.launch))) continue;
+        hostOn(server, { id: of.launch, folder: of.folder } as InboxLaunchRecord, session).busyFromPolls = true;
+      }
+      writeWatchList(server);
+      if (current && !shared) shared = server;
+      checks.push(
+        (async () => {
+          const info = await call(server, "GET", "/api/info", undefined, 2_000).catch(() => null);
+          if (!info?.ok) return watched.forget();
+          watched.trust();
+          listen(server);
+          ctx.log(`opencode: adopted the shared opencode serve at ${record.url} (pid ${record.pid}), ${server.members!.size} session(s)`);
+          for (const h of server.members!) await replayPending(h);
+          retireIfIdle(server);
+        })(),
+      );
+    }
+    writeRecords();
     try {
       for (const name of readdirSync(listDir)) {
-        const base = name.replace(/\.seen$/, "");
-        if (/^opencode-sessions-[0-9a-f]+\.json/.test(name) && !keep.has(base)) rmSync(join(listDir, name), { force: true });
+        if (/^opencode-sessions-[0-9a-f]+\.json/.test(name) && !keep.has(name.replace(/\.seen$/, ""))) rmSync(join(listDir, name), { force: true });
       }
     } catch {}
+    return Promise.all(checks).then(() => undefined);
   };
-  const adopted = adopt().catch((error) => ctx.log(`opencode: could not adopt the shared server: ${error instanceof Error ? error.message : String(error)}`));
+  let adopted: Promise<void> = Promise.resolve();
   const sharedServer = async (login: Readonly<LaunchEnv>): Promise<SpawnResult> => {
     await adopted;
     const base = openCodeSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg(), null, "");
@@ -849,10 +884,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const password = randomBytes(24).toString("base64url");
       const watchFile = openCodeWatchListFile(ctx.dataDir, randomBytes(6).toString("hex"));
       const env = openCodeSpawnEnv(login.PATH ? login : ((await ctx.environment()).env as LaunchEnv), dataDirArg(), null, password, watchFile);
-      let record: SharedRecord | null = null;
       const started = await boot({ launchId: "", folder: ctx.homeDir, cwd: ctx.homeDir, session: null, env, password, path, log: ctx.log, spawn: (argv) => detached(argv, { cwd: ctx.homeDir, env } as BootOptions), prepare: (server) => {
-        record = { pid: server.proc.pid, url: server.url, password, envKey: key, watchFile };
-        track(server, record);
+        track(server, { pid: server.proc.pid, url: server.url, password, envKey: key, watchFile });
         writeWatchList(server);
       } });
       if (!started.ok) {
@@ -862,7 +895,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       const server = started.server;
       if (server.exited) return started;
       // Two boots under different envs: the newest env's is the one later starts use.
-      if (!shared || shared.exited || key === wanted) makeCurrent(server, record!);
+      if (!shared || shared.exited || key === wanted) makeCurrent(server);
       return started;
     })().finally(() => {
       if (sharing?.result === result) sharing = null;
@@ -927,7 +960,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   const end = async (s: OpenCodeServer, why: Ending): Promise<number | null> => {
     if (s.exited) return s.exitCode;
     if (s.shared) {
-      if (s.session && s.busySince !== null && why !== "close") await call(s, "POST", `/api/session/${s.session}/interrupt`, {}, STOP_MS).catch(() => undefined);
+      // Adopted, its turn state unknown until a turn edge: an interrupt of an idle session changes nothing.
+      if (s.session && (s.busySince !== null || s.busyFromPolls) && why !== "close") await call(s, "POST", `/api/session/${s.session}/interrupt`, {}, STOP_MS).catch(() => undefined);
       letGo(s, why);
       if (s.session && why !== "close") await letGoSeen(s.shared, s.session);
       return 0;
@@ -1178,6 +1212,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
     return undefined;
   };
 
+  // Once everything it uses is defined.
+  adopted = adoptRecorded().catch((error) => ctx.log(`opencode: could not adopt the shared servers: ${error instanceof Error ? error.message : String(error)}`));
   return {
     agent: OPENCODE,
     name: OPENCODE_NAME,
@@ -1406,8 +1442,8 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       for (const timer of idleTimers.values()) clearTimeout(timer);
       for (const s of new Set([...procs.values(), ...serving])) {
         if (s.exited) continue;
-        // The shared server and its sessions outlive this Inbox: the next one adopts them.
-        if (s.hosts || s.shared) {
+        // A shared server with sessions outlives this Inbox, with them: the next one adopts them.
+        if (s.shared || (s.hosts && s.members!.size > 0)) {
           s.events.abort();
           continue;
         }

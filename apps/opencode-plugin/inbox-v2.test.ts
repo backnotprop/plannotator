@@ -652,10 +652,9 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
       `process.exit(0);`,
     ].join("\n"));
     const first = Bun.spawnSync([process.execPath, script], { cwd: w.root, env: { ...process.env, ...worldEnv(w) }, stdout: "pipe", stderr: "pipe" });
-    const made = JSON.parse(first.stdout.toString().trim().split("\n").at(-1) ?? "{}") as { ok?: boolean; session?: string; text?: string };
-    if (!made.ok || !made.session) throw new Error(`the first Inbox could not start OpenCode: ${made.text ?? first.stderr.toString()}`);
     const recordFile = path.join(w.dataDir, "inbox", "opencode-server.json");
-    const record = JSON.parse(readFileSync(recordFile, "utf8")) as { pid: number; url: string; password: string };
+    const recorded = () => (existsSync(recordFile) ? (JSON.parse(readFileSync(recordFile, "utf8")).servers as { pid: number; url: string; password: string }[]) : []);
+    const pids = recorded().map((server) => server.pid);
     const alive = (pid: number) => {
       try {
         process.kill(pid, 0); // inbox-guard: own child (OpenCode's shared server)
@@ -665,6 +664,9 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
       }
     };
     try {
+      const made = JSON.parse(first.stdout.toString().trim().split("\n").at(-1) ?? "{}") as { ok?: boolean; session?: string; text?: string };
+      if (!made.ok || !made.session) throw new Error(`the first Inbox could not start OpenCode: ${made.text ?? first.stderr.toString()}`);
+      const record = recorded()[0]!;
       expect(alive(record.pid)).toBe(true);
       w.proof(`the first Inbox process started ${made.session} on opencode serve pid ${record.pid} and exited; the server runs on`);
 
@@ -682,10 +684,10 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
       await waitFor("the reply at the model", () => wakeRequests(m).length === 1, 60_000);
       await Bun.sleep(3_000);
       expect(wakeRequests(m)).toHaveLength(1);
-      expect(JSON.parse(readFileSync(recordFile, "utf8")).pid).toBe(record.pid);
+      expect(recorded().map((server) => server.pid)).toEqual([record.pid]);
       w.proof(`after the restart, the person's reply woke ${made.session} once, on the same server (pid ${record.pid})`);
     } finally {
-      if (alive(record.pid)) process.kill(record.pid, "SIGKILL"); // inbox-guard: own child (OpenCode's shared server)
+      for (const pid of pids) if (alive(pid)) process.kill(pid, "SIGKILL"); // inbox-guard: own child (OpenCode's shared server)
     }
   }, 900_000);
 

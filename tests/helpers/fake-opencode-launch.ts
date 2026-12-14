@@ -144,8 +144,9 @@ async function turn(session, text, command) {
   const tool = /APPROVE:([\w-]+)/.exec(text);
   if (text.includes("APPROVE")) {
     const id = "per_" + Math.random().toString(36).slice(2, 12);
-    const decided = new Promise((resolve) => permissions.set(id, resolve));
-    emit("permission.asked", tool ? { id, sessionID: session, action: tool[1], resources: ["*"], save: ["*"] } : { id, sessionID: session, action: "shell", resources: ["touch approved.txt"], save: ["touch *"] });
+    const asked = tool ? { id, sessionID: session, action: tool[1], resources: ["*"], save: ["*"] } : { id, sessionID: session, action: "shell", resources: ["touch approved.txt"], save: ["touch *"] };
+    const decided = new Promise((resolve) => permissions.set(id, Object.assign(resolve, { asked })));
+    emit("permission.asked", asked);
     const decision = await decided;
     if (decision === "reject") { s.busy = false; emit("session.execution.interrupted", { sessionID: session }); return; }
   }
@@ -234,6 +235,9 @@ const server = http.createServer(async (req, res) => {
     return send(204);
   }
   if ((m = /^\/api\/session\/([^/]+)\/form\/([^/]+)$/.exec(url.pathname)) && req.method === "DELETE") return send(204);
+  // What waits on the person, as OpenCode lists it: the same objects as the events.
+  if ((m = /^\/api\/session\/([^/]+)\/permission$/.exec(url.pathname)) && req.method === "GET") return send(200, { data: [...permissions.values()].map((p) => p.asked).filter((a) => a.sessionID === m[1]) });
+  if ((m = /^\/api\/session\/([^/]+)\/form$/.exec(url.pathname)) && req.method === "GET") return send(200, { data: [] });
   return send(404, {});
 });
 server.listen(port, "127.0.0.1");
