@@ -149,7 +149,8 @@ export function createCoordinatorAnswer(deps: CoordinatorAnswerDeps) {
     const parts = questionParts(item);
     const messageId = parts?.message ?? item;
     const { entry, thread, message } = held(c, messageId, () => (parts ? new InboxError("question_not_found", W.noQuestion(item)) : new InboxError("plan_not_found", W.nothingThere(item))));
-    const why = ask.why === undefined ? null : cleanLine(ask.why, COORDINATOR_CAPS.why);
+    // The whole sentence, never cut (the owner, 2026-12-14: "no limits anywhere").
+    const why = ask.why === undefined ? null : cleanLine(ask.why, Number.POSITIVE_INFINITY);
     let items: Omit<InboxCoordinatorPassedUp, "at">[];
     if (parts) {
       const q = questionsOf(message).find((x) => x.key === parts.key);

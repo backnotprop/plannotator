@@ -172,6 +172,23 @@ describe("pass-up", () => {
     expect(fresh.passed_up!.map((p) => p.id)).toEqual(ids);
   });
 
+  test("no text cap: a long prompt and a long why are kept whole, over a fresh read of the file too; a flag's why is still cut", async () => {
+    const w = setup();
+    const prompt = `Which of these refunds should the fix correct, ${"counting every partial refund and every chargeback reversal on the way, ".repeat(8)}in the end?`;
+    const why = `It changes statements customers already have, ${"and the support team has to explain each corrected line to the customer who asks, ".repeat(5)}so it is yours.`;
+    expect(prompt.length).toBeGreaterThan(400);
+    expect(why.length).toBeGreaterThan(280);
+    const m = w.send(`Long.\n\n:::question\n${prompt}\n\n- [ ] Only new refunds\n- [ ] Everything since January\n:::`, WORKER, w.asked.id);
+    const id = `${m.id}/${w.questions(m.id)[0]!.key}`;
+    expect((await w.call({ verb: "pass-up", item: id, why })).status).toBe(200);
+    expect(w.entry().passed_up!.map((p) => [p.prompt, p.why])).toEqual([[prompt, why]]);
+    const fresh = createInboxCoordinators(w.dir).get(w.c.id)!.managed.find((x) => x.thread_id === w.thread)!;
+    expect(fresh.passed_up!.map((p) => [p.prompt, p.why])).toEqual([[prompt, why]]);
+    // Flags keep their own caps: only pass-up's text is whole.
+    expect((await w.call({ verb: "flag", question: id, why })).status).toBe(200);
+    expect(w.entry().flagged![0]!.why.length).toBe(280);
+  });
+
   test("refusals: a thread it does not hold, no such question or plan, one not waiting on the person, a plan already started", async () => {
     const w = setup();
     const away = `${w.away.id}/${w.questions(w.away.id)[0]!.key}`;
