@@ -283,6 +283,20 @@ describe('Plannotator Inbox launch switch', () => {
     }
   });
 
+  // Devin's D is the path the Inbox draws for host cloud-devin, never the initial.
+  test('the Devin mark is the Inbox app\'s and its pages show it', async () => {
+    const { DEVIN_D_PATH } = await import('../../packages/ui/components/icons/AgentIcons');
+    for (const page of [agentsPath, 'inbox/agents/devin/index.html']) {
+      expect(await read(dist.on, page), page).toContain(`d="${DEVIN_D_PATH}"`);
+    }
+  });
+
+  // Devin in the cloud and Devin Desktop each link to the other's page.
+  test('the Devin and Devin Desktop pages link to each other', async () => {
+    expect(await read(dist.on, 'inbox/agents/devin/index.html')).toContain('href="/inbox/agents/devin-desktop/"');
+    expect(await read(dist.on, 'inbox/agents/devin-desktop/index.html')).toContain('href="/inbox/agents/devin/"');
+  });
+
   // An agent with its own page is set up there, not again on the Any MCP agent page.
   test('the Any MCP agent page names no agent that has its own page', () => {
     const any = LISTED_AGENTS.find((a) => a.slug === 'other-mcp-agents')!;

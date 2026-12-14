@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, DEVIN_D_PATH, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
@@ -366,7 +366,7 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       // Devin in the cloud: a plain letter D, drawn here (no brand asset in the repo).
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-devin">
-          <path d="M7 5.5h4a6.5 6.5 0 0 1 0 13H7Z" />
+          <path d={DEVIN_D_PATH} />
         </svg>
       );
     default:
