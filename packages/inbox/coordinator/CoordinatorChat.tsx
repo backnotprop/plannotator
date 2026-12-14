@@ -1,8 +1,5 @@
 /**
- * The coordinator's pieces in its chat (docs/agent-guides/inbox-coordinator.md). The chat is the ordinary thread view;
- * these are added to it without changing it:
- * - "Since you were last here": the coordinator's summary, in its presence above the messages (CoordinatorPresence.tsx),
- *   a line per line it wrote; a held thread's name in a line is a link, and the line carries that thread's state icon.
+ * Related threads and flagged questions in the chat (docs/agent-guides/inbox-coordinator.md).
  * - Under the chat message a thread came from: one line per thread it holds, and the Inbox's own wait card
  *   (components/RowBadge.tsx `WaitCard`) for a thread held up on the person. Drawn into that message's article.
  * - Flagged questions: "Dismiss the question" / "It still matters", the person's answer to the coordinator.
@@ -52,7 +49,6 @@ export function SinceLine({ text, lines, onOpen, end = null }: { text: string; l
 
 function ThreadLine({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
   const marks = useCoordinatorMarks(line.id);
-  const status = line.entry.status_line?.text;
   const card = line.place.group === 'needs_you' ? cardOf(line.row) : undefined;
   return (
     <div className="ib-co-tline-w">
@@ -66,17 +62,6 @@ function ThreadLine({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
         <span className="ib-co-tstate" data-co-group={line.place.group} aria-hidden="true">
           {markWords(line.place.mark)}
         </span>
-        {status && (
-          <span className="ib-co-tstatus" dir="auto">
-            {status}
-          </span>
-        )}
-        {line.place.steps && (
-          <span className="ib-co-tsteps">
-            <Icon name="todo" size={13} />
-            {`${line.place.steps.done}/${line.place.steps.total}`}
-          </span>
-        )}
       </button>
       {card && <div className="ib-co-card">{card}</div>}
     </div>

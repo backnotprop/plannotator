@@ -257,7 +257,7 @@ test.skipIf(!hasDom)('the steps read is aborted when the peek closes or the list
     act(() => root!.unmount());
     root = null;
     expect(signals[1]!.aborted).toBe(true);
-    // A stalled read (a linked computer asleep) is given up at the PR reads' time; with nothing to show, the peek closes itself.
+    // A stalled read (a linked computer asleep) is given up at the PR reads' time; the person can retry without reopening the row.
     await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([BARE])} onOpen={() => {}} />);
     await act(async () => count('msg_bare')!.click());
     await settle();
@@ -266,8 +266,11 @@ test.skipIf(!hasDom)('the steps read is aborted when the peek closes or the list
     await act(async () => timers.at(-1)!());
     await settle();
     expect(signals[2]!.aborted).toBe(true);
-    expect(peek('msg_bare')).toBeNull();
-    expect(count('msg_bare')!.getAttribute('aria-expanded')).toBe('false');
+    expect(count('msg_bare')!.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => peek('msg_bare')!.querySelector('button')!.click());
+    await settle();
+    expect(signals).toHaveLength(4);
+    expect(signals[3]!.aborted).toBe(false);
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
@@ -311,4 +314,77 @@ test.skipIf(!hasDom)("pointing at the count keeps the row's hover link (the coun
   // Leaving the row's place altogether drops it.
   await act(async () => toggle.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
   expect(row.hasAttribute('data-co-hover')).toBe(false);
+});
+
+test.skipIf(!hasDom)('a completed worker keeps its answer under the chevron. The question opens one reusable tab without losing the disclosure', async () => {
+  const { CoordinatorTabs } = await import('./CoordinatorTabs');
+  const { useState } = await import('react');
+  const done = line('msg_done', 'Completed worker', { steps: { done: 4, total: 4, doing: null, at: iso(MIN) } },
+    { status_line: { text: 'Proposed next step: Compare tablet sizes', at: iso(MIN) } });
+  const c = { ...coordinator(), managed: [done.entry, PAGE.entry] };
+  const chat = { thread_id: c.thread_id, messages: [] } as unknown as import('@plannotator/core/inbox-types').InboxThread;
+  const reads: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    reads.push(path);
+    if (path.includes('/steps')) return Response.json({ on: true, steps: [] });
+    const questions = [{ message_id: 'msg_q', key: 'q-one', prompt: 'Which layout?', kind: 'single', state: 'sent', answer: { selected: ['Desktop'] } }];
+    return Response.json({ cursor: 1, thread: { thread_id: done.id, messages: [{ id: 'msg_q', questions, author: { kind: 'agent' } }] } });
+  }) as typeof fetch;
+  const selected: unknown[] = [];
+  function Dock() {
+    const [target, setTarget] = useState<import('./CoordinatorScreen').WorkerTarget | null>(null);
+    return <CoordinatorTabs coordinator={c} thread={chat} phone={false} compact={false} visible lines={linesOf([done, PAGE])}
+      target={target} show={(t) => { selected.push(t); setTarget(t); }} onBack={() => {}} onCompact={() => {}} onWorkerFocus={() => {}}
+      workerFocus={false} openOutside={() => {}} />;
+  }
+  await render(<Dock />);
+  expect(reads).toHaveLength(0);
+  expect(li(done.id).querySelector('.ib-co-suggestion')).toBeNull();
+  expect(li(done.id).querySelector('[data-co-group="needs_you"]')).toBeNull();
+  await act(async () => count(done.id)!.click());
+  await settle();
+  expect(li(done.id).querySelector('.ib-co-suggestion')?.textContent).toContain('Compare tablet sizes');
+  const answer = peek(done.id)!.querySelector<HTMLButtonElement>('.ib-co-question')!;
+  expect(answer.textContent).toContain('Desktop');
+  expect(reads.some((r) => r.includes('/seen') || r.includes(PAGE.id))).toBe(false);
+  await act(async () => answer.click());
+  expect(selected.at(-1)).toEqual({ id: done.id, messageId: 'msg_q', questionKey: 'q-one' });
+  const list = document.querySelector<HTMLButtonElement>('.ib-co-tabs > .ib-co-tab')!;
+  await act(async () => list.click());
+  expect(count(done.id)?.getAttribute('aria-expanded')).toBe('true');
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-co-row="msg_done"]')!.click());
+  expect(document.querySelectorAll('.ib-co-tabstrip .ib-co-tab')).toHaveLength(1);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close Completed worker"]')!.click());
+  expect(list.getAttribute('aria-pressed')).toBe('true');
+  expect(document.querySelectorAll('.ib-co-tabstrip .ib-co-tab')).toHaveLength(0);
+});
+
+test.skipIf(!hasDom)('the first agent reply is tracked on sight, and uncovering a tab does not read new arrivals', async () => {
+  const { useWorkerLook } = await import('./CoordinatorWorker');
+  const looks: number[] = [];
+  const writes: Promise<unknown>[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init: RequestInit) => {
+    looks.push(JSON.parse(String(init.body)).through_seq);
+    return Response.json({});
+  }) as typeof fetch;
+  const actions = { trackLook: (_id: string, write: Promise<unknown>) => { writes.push(write); }, refreshList: async () => {} };
+  function Watch({ selected = true, active = true, reply = false }) {
+    const messages = [{ author: { kind: 'user' }, seq: 1 }, ...(reply ? [{ author: { kind: 'agent' }, seq: 2 }] : [])];
+    const thread = { messages } as import('@plannotator/core/inbox-types').InboxThread;
+    const { through } = useWorkerLook(actions, 'msg_worker', thread, selected, active);
+    return <span>{through ?? 'none'}</span>;
+  }
+  await render(<Watch />);
+  expect(host!.textContent).toBe('0');
+  await rerender(<Watch active={false} reply />);
+  await rerender(<Watch reply />);
+  expect(looks).toEqual([]);
+  expect(host!.textContent).toBe('0');
+  await rerender(<Watch selected={false} active={false} reply />);
+  await rerender(<Watch reply />);
+  await act(async () => { await Promise.all(writes); });
+  expect(writes).toHaveLength(1);
+  expect(looks).toEqual([2]);
+  expect(host!.textContent).toBe('2');
 });

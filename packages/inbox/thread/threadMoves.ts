@@ -5,6 +5,7 @@
  * after the thread's last message at that time, so before the next one, or at the thread's end.
  */
 import type { InboxRemoval, InboxThread } from '@plannotator/core/inbox-types';
+import { isSwitchNote } from './switchNotes';
 import { agentName, handoffName, messageTags, namesList } from '../tags';
 
 export interface ThreadMove {
@@ -40,7 +41,8 @@ export function threadMovesOf(
   }
   const joined = new Set<string>();
   for (const m of thread.messages) {
-    if (m.author.kind !== 'person') continue;
+    // A coordinator's chat given to another agent says so in its own line (parts/SwitchLine.tsx).
+    if (m.author.kind !== 'person' || isSwitchNote(m)) continue;
     const handed = !!(m.handoff && !m.handoff.undone_at && m.to);
     if (handed) put(m.id, { kind: 'handoff', names: nameOf(m.to!.session, handoffName(m), 'handoff'), host: m.to!.host });
     const added = messageTags(m).filter((t) => t.joined && !joined.has(t.session));

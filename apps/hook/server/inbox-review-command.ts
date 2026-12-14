@@ -10,7 +10,7 @@
  * on."). What it turns is stamped as the person's flip (`inboxCapabilityFlips`), so a linked computer's older flip never
  * turns it back.
  *
- * Then, as `plannotator plans` shows Plans: starts the Inbox detached when it is not running, shows Reviews in the
+ * Then: starts the Inbox detached when it is not running, shows Reviews in the
  * window used last (else opens a new tab on `#reviews`), and prints the URL on stdout (the line before it on stderr).
  * A first run then connects the agents it finds, as `--open` does on the run that turns the Inbox on.
  */

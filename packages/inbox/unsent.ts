@@ -11,20 +11,23 @@
  */
 import { onReplyDraftUnsavedChange, replyDraftUnsaved } from './replyDraft';
 
-let open: { subject: string; files: boolean; writing?: boolean } | null = null;
+type Reply = { subject: string; files: boolean; writing?: boolean };
+const defaultPane = {};
+const open = new Map<object, Reply>();
 
 /**
  * The open thread's reply box: its subject, whether it holds pasted files and whether it is open with words or
  * files in it (`writing`), else null (no thread open).
  */
-export function reportUnsentReply(value: { subject: string; files: boolean; writing?: boolean } | null): void {
-  open = value;
+export function reportUnsentReply(value: Reply | null, pane: object = defaultPane): void {
+  if (value) open.set(pane, value);
+  else open.delete(pane);
   syncBeforeUnload();
 }
 
 /** The open thread's reply box is open with words or files in it, wherever focus is (saved as a draft or not). */
 export function replyBeingWritten(): boolean {
-  return open?.writing === true;
+  return [...open.values()].some((reply) => reply.writing);
 }
 
 /**
@@ -40,8 +43,8 @@ export function reportUnsentCompose(unsaved: boolean): void {
 
 /** What a restart would lose, by the thread's subject, else null. */
 export function unsentReply(): { subject: string } | null {
-  if (open?.files) return { subject: open.subject };
-  if (replyDraftUnsaved()) return { subject: open?.subject ?? 'a reply' };
+  for (const reply of open.values()) if (reply.files) return { subject: reply.subject };
+  if (replyDraftUnsaved()) return { subject: open.size === 1 ? open.values().next().value!.subject : 'a reply' };
   return null;
 }
 
