@@ -9633,6 +9633,12 @@
             "$ref": "#/$defs/InboxListRow"
           }
         },
+        "coordinator_rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxListRow"
+          }
+        },
         "pins": {
           "type": "array",
           "items": {

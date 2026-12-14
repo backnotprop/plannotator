@@ -61,6 +61,16 @@ const whenIdle = (run: () => void) => {
   };
 };
 
+// A tap focuses and enters the face before its click: mounting then would swap the button under the
+// finger and lose the click. Only a mouse hover or keyboard focus mounts early; a tap mounts on its click.
+const keyboardFocus = (el: Element) => {
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return false;
+  }
+};
+
 interface Intent {
   readonly id: string;
   readonly press: boolean;
@@ -95,10 +105,23 @@ export const SpacePeople = ({
   const labels = spaceLabels(given);
   const groups = peopleOrder(people);
   const prefix = useId();
+  const room = Math.max(1, Math.floor(max));
+  const fits = groups.length <= room ? groups.length : Math.max(1, room - 1);
+  const rest = groups.slice(fits);
+  const byId = new Map(groups.map((group) => [group.person.id, group]));
+  const idsOf = new Map<string, readonly string[]>([
+    ...groups.slice(0, fits).map((group) => [`${prefix}-${group.person.id}`, [group.person.id]] as const),
+    [`${prefix}-more`, rest.map((group) => group.person.id)] as const,
+  ]);
   const [handle, setHandle] = useState<Handle>();
   const row = useRef<HTMLDivElement>(null);
   const intent = useRef<Intent | undefined>(undefined);
   const focused = useRef<string | undefined>(undefined);
+  const openIds = useRef<readonly string[]>([]);
+  // A press before the mount opens the card through the handle, which Base UI doesn't count as a press;
+  // the next press on that face then closes it, as a press-opened card does.
+  const replayed = useRef<string | undefined>(undefined);
+  const [gone, setGone] = useState(false);
 
   const ready = () => {
     const active = document.activeElement;
@@ -129,6 +152,8 @@ export const SpacePeople = ({
     if (handle === undefined || wanted === undefined) return undefined;
 
     if (wanted.press) {
+      replayed.current = wanted.id;
+      openIds.current = idsOf.get(wanted.id) ?? [];
       handle.open(wanted.id);
 
       return undefined;
@@ -146,12 +171,17 @@ export const SpacePeople = ({
     };
   }, [handle]);
 
+  useEffect(() => {
+    const present = new Set(people.map((one) => one.id));
+
+    if (handle?.isOpen !== true || openIds.current.length === 0 || openIds.current.some((id) => present.has(id))) return;
+
+    handle.close();
+    setGone(true);
+  }, [people, handle]);
+
   if (groups.length === 0) return null;
 
-  const room = Math.max(1, Math.floor(max));
-  const fits = groups.length <= room ? groups.length : Math.max(1, room - 1);
-  const rest = groups.slice(fits);
-  const byId = new Map(groups.map((group) => [group.person.id, group]));
 
   const trigger = (id: string, label: string, shown: readonly Group[], face: ReactNode) =>
     handle !== undefined ? (
@@ -165,6 +195,13 @@ export const SpacePeople = ({
         closeDelay={120}
         aria-label={label}
         className="pn-space-face-button"
+        onClick={(event) => {
+          if (replayed.current !== id || !handle.isOpen) return;
+
+          event.preventBaseUIHandler();
+          replayed.current = undefined;
+          handle.close();
+        }}
       >
         {face}
       </Popover.Trigger>
@@ -177,11 +214,14 @@ export const SpacePeople = ({
         aria-haspopup="dialog"
         aria-expanded={false}
         className="pn-space-face-button"
-        onPointerEnter={() => {
+        onPointerEnter={(event) => {
+          if (event.pointerType !== "mouse") return;
           if (intent.current?.press !== true) intent.current = { id, press: false, at: performance.now() };
           ready();
         }}
-        onFocus={ready}
+        onFocus={(event) => {
+          if (keyboardFocus(event.currentTarget)) ready();
+        }}
         onClick={() => {
           intent.current = { id, press: true, at: performance.now() };
           ready();
@@ -212,9 +252,25 @@ export const SpacePeople = ({
           </span>,
         )}
       {handle !== undefined && (
-        <Popover.Root handle={handle}>
+        <Popover.Root
+          handle={handle}
+          onOpenChange={(open, details) => {
+            if (!open) {
+              replayed.current = undefined;
+
+              return;
+            }
+
+            const trigger = details.trigger?.id;
+
+            setGone(false);
+            if (trigger !== undefined) openIds.current = idsOf.get(trigger) ?? [];
+            // Another face took the card over: a later press on the replayed face opens it, not closes it.
+            if (trigger !== undefined && trigger !== replayed.current) replayed.current = undefined;
+          }}
+        >
           {({ payload }) => {
-            const shown = (payload ?? []).flatMap((id) => byId.get(id) ?? []);
+            const shown = gone ? [] : (payload ?? []).flatMap((id) => byId.get(id) ?? []);
 
             return shown.length === 0 ? null : (
               <Popover.Portal container={portalContainer}>

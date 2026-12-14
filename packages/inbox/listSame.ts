@@ -53,7 +53,7 @@ export function sameListModel(held: object | null | undefined, next: object | nu
     if (left === right) continue;
     if (key === 'sections') {
       if (!sameSections(left as InboxListSection[] | undefined, right as InboxListSection[] | undefined)) return false;
-    } else if (key === 'snoozed' || key === 'pins') {
+    } else if (key === 'snoozed' || key === 'pins' || key === 'coordinator_rows') {
       if (!sameRows(left as InboxListRow[] | undefined, right as InboxListRow[] | undefined)) return false;
     } else if (!sameJson(left, right)) return false;
   }

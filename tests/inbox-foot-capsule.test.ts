@@ -266,10 +266,11 @@ describe('the uniform foot', () => {
       expect(short.group, `${rowAttrs}${btnsAttrs}`).toBeLessThan(roomy.group);
       expect(short.group, `${rowAttrs}${btnsAttrs}`).toBeGreaterThan(0);
     }
-    // The step line's least width gives back every group space it and the group before it add.
+    // The step line's least width gives back every group space it and the groups before it add.
     expect(row('', '[data-foot-close]').room).toBe('var(--ib-foot-group)');
     expect(row('', '[data-foot-close]', 'oq').room).toBe('calc(2 * var(--ib-foot-group))');
     expect(row('', '[data-foot-close]', 'ended').room).toBe('calc(2 * var(--ib-foot-group))');
+    expect(row('', '[data-foot-close]', 'oq', 'ended').room).toBe('calc(3 * var(--ib-foot-group))');
     const least = rules.filter((r) => r.selectors.some((s) => s.endsWith('.ib-st-edge')) && decl(r, 'min-width')).map((r) => decl(r, 'min-width'));
     expect(least.length).toBeGreaterThan(0);
     for (const d of least) expect(d).toContain('- var(--ib-st-room, 0px)');
