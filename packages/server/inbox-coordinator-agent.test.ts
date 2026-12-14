@@ -234,8 +234,8 @@ describe("see", () => {
 });
 
 describe("keep what the person sees true", () => {
-  test("status: cleaned, cut at 120, logged; only its own live threads; six a minute per thread", async () => {
-    const { call, coordinators, id, state } = setup();
+  test("status: cleaned, cut at 120, logged; only its own live threads; no cap on how many", async () => {
+    const { call, coordinators, id } = setup();
     const res = await call({ verb: "status", thread: "msg_led", line: `tests red\nsince 08:50\u0000 ${"x".repeat(200)}` });
     expect(res?.json.json.was).toBeNull();
     const line = coordinators.get(id)!.managed[0]!.status_line!.text;
@@ -243,12 +243,9 @@ describe("keep what the person sees true", () => {
     expect(Array.from(line).length).toBe(120);
     expect(coordinators.get(id)!.activity?.at(-1)).toMatchObject({ kind: "status", thread_id: "msg_led" });
     for (const thread of ["msg_other", "msg_done", "msg_far"]) expect((await call({ verb: "status", thread, line: "x" }))?.json.code).toBe("thread_not_managed");
-    for (let i = 0; i < 5; i++) expect((await call({ verb: "status", thread: "msg_led", line: `waiting ${i}` }))?.status).toBe(200);
-    const capped = await call({ verb: "status", thread: "msg_led", line: "one too many" });
-    expect(capped).toMatchObject({ status: 429, json: { code: "rate_limited", retry_after_s: 60 } });
-    expect((await call({ verb: "status", thread: "msg_fern", line: "another thread" }))?.status).toBe(200);
-    state.now += 61_000;
-    expect((await call({ verb: "status", thread: "msg_led", line: "a minute on" }))?.json.json).toEqual({ thread: "msg_led", line: "a minute on", was: "waiting 4" });
+    // Once 6 a minute per thread (429 rate_limited): 20 in the same instant all land.
+    for (let i = 0; i < 20; i++) expect((await call({ verb: "status", thread: "msg_led", line: `waiting ${i}` }))?.status).toBe(200);
+    expect((await call({ verb: "status", thread: "msg_led", line: "same minute" }))?.json.json).toEqual({ thread: "msg_led", line: "same minute", was: "waiting 19" });
   });
 
   test("summary: at most 8 lines; --clear clears", async () => {
@@ -285,13 +282,14 @@ describe("keep what the person sees true", () => {
     expect(coordinators.get(id)!.managed[0]!.flagged).toBeUndefined();
   });
 
-  test("point: a thread on its own live list; ten a minute", async () => {
+  test("point: a thread on its own live list; any number a minute", async () => {
     const { call, coordinators, id } = setup();
     expect((await call({ verb: "point", thread: "msg_fern" }))?.json.json).toMatchObject({ thread: "msg_fern", pointed: true });
     expect(coordinators.get(id)!.pointed?.thread_id).toBe("msg_fern");
     expect((await call({ verb: "point", thread: "msg_other" }))?.json.code).toBe("thread_not_managed");
-    for (let i = 0; i < 9; i++) await call({ verb: "point", thread: "msg_led" });
-    expect((await call({ verb: "point", thread: "msg_led" }))?.status).toBe(429);
+    // Once ten a minute (429 rate_limited).
+    for (let i = 0; i < 20; i++) expect((await call({ verb: "point", thread: "msg_led" }))?.status).toBe(200);
+    expect(coordinators.get(id)!.pointed?.thread_id).toBe("msg_led");
   });
 });
 

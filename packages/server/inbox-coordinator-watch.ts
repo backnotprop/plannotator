@@ -9,7 +9,7 @@
  * at once with a change note (§3a), which also names any other news; otherwise, when anything a digest shows changed,
  * the digest (§3b) goes. Nothing changed: nothing goes. The last wake and the last digest are kept in the record
  * (`watched`), so an Inbox restart cannot wake it again inside the gap. Its own wakes (a reminder, a `wait` return)
- * share another clock: at most one a minute (`COORDINATOR_SELF_GAP_MS`, v2 §E).
+ * go as soon as they are due.
  *
  * `wait`: a coordinator's waits read from one place per filter (its thread and events, or `--any`): one watch loop is
  * one filter, so each loop gets every event its filter matches once, oldest first, whatever other loops do: the events
@@ -17,8 +17,7 @@
  * returns. A filter's place is forgotten once no wait of it has been open for `COORDINATOR_WAIT_KEEP_MS` (2 min): a
  * loop that stopped does not hand old news to a later `wait`. What a wait returned is taken off the Inbox's own notes
  * and digests, and what a note told is taken off every filter's waits (v2 §E: nobody hears an event twice). A wait
- * whose caller went away is dropped at once. At most `COORDINATOR_WAITS_MAX` open per coordinator (the oldest ends,
- * `replaced`); a `wait` forces a look at most once per `COORDINATOR_WATCH_SETTLE_MS`. A pending wait is itself proof
+ * whose caller went away is dropped at once; a `wait` looks at once. A pending wait is itself proof
  * its session lives: its waits end (`ended`, exit 3) only on a definite end (the coordinator ended, the switch off, its
  * chat's run stopped or its session ended), never on a failed turn, a gap in its presence or an agent missing from the
  * list. The Inbox shutting down ends them `interrupted` (exit 4): a watch loop runs them again.
@@ -45,9 +44,6 @@ import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinator
 export const COORDINATOR_WATCH_MS = 2 * 60_000;
 export const COORDINATOR_WATCH_SETTLE_MS = 15_000;
 export const COORDINATOR_WATCH_GAP_MS = 15 * 60_000;
-export const COORDINATOR_SELF_GAP_MS = 60_000;
-/** At most this many `wait`s open per coordinator; one more ends the oldest. */
-export const COORDINATOR_WAITS_MAX = 4;
 /** A wait filter's read position is forgotten once none of its waits has been open for this long. */
 export const COORDINATOR_WAIT_KEEP_MS = 2 * 60_000;
 
@@ -106,8 +102,6 @@ export type CoordinatorWaitResult =
   | { event: CoordinatorEvent; thread: string; name: string; detail: string; at: string; more: number }
   | { event: "timeout"; waited: string }
   | { ended: true }
-  /** More than `COORDINATOR_WAITS_MAX` waits were open: this, the oldest, ended. */
-  | { replaced: true }
   /** The Inbox is shutting down (an update, a restart): run the same wait again. */
   | { interrupted: true };
 
@@ -212,10 +206,9 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       return handle;
     });
   const clearTimer = deps.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
-  /** Per coordinator: its last Inbox wake and its last digest (also in the record, `watched`), its last self-wake, where each of its wait filters reads from. */
+  /** Per coordinator: its last Inbox wake and its last digest (also in the record, `watched`), where each of its wait filters reads from. */
   const lastWake = new Map<string, number>();
   const lastDigest = new Map<string, number>();
-  const lastSelf = new Map<string, number>();
   const places = new Map<string, Map<string, WaitPlace>>();
   const waiters = new Set<Waiter>();
   /** What the watch told per coordinator and thread, kept here too: a `told` the record could not save is not told again. */
@@ -240,7 +233,6 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const wrote = chatPersonOf(deps.chat(c)).last_wrote;
     return wrote && Date.parse(wrote) > Date.parse(streak.since) ? 0 : streak.count;
   };
-  let lastForced = Number.NEGATIVE_INFINITY;
   let soon: unknown = null;
   let soonAt = Number.POSITIVE_INFINITY;
   let tick: unknown = null;
@@ -382,7 +374,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     return hits.sort((a, b) => a.hit.at - b.hit.at);
   };
 
-  /** Each filter with a wait open gets its oldest event not yet its; one return a minute for all of them. */
+  /** Each filter with a wait open gets its oldest event not yet its, now. */
   const resolveWaits = (c: InboxCoordinator, threads: CoordinatorThreadIn[], at: number, eventsOf: EventsOf, readOf: (t: CoordinatorThreadIn) => ReturnType<typeof coordinatorWatchRead>) => {
     for (const w of [...waiters]) if (w.c === c.id && w.signal?.aborted) dropWait(w);
     const mine = places.get(c.id);
@@ -397,26 +389,18 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       if (hits.length === 0) raise(place, at);
       else due.push({ place, w, hits });
     }
-    if (due.length === 0) return;
-    const last = lastSelf.get(c.id);
-    if (last !== undefined && at - last < COORDINATOR_SELF_GAP_MS) {
-      // Held by the pace: each filter's events stay its own, for its next return.
-      lookIn(COORDINATOR_SELF_GAP_MS - (at - last));
-      return;
-    }
-    // The filter whose event is oldest returns now; the others in the minutes after.
+    // Oldest event first. Each return reads what the one before it told (`wasOf` reads the told kept here).
     due.sort((a, b) => a.hits[0]!.hit.at - b.hits[0]!.hit.at);
-    const { place, w, hits } = due[0]!;
-    if (due.length > 1) lookIn(COORDINATOR_SELF_GAP_MS);
-    const first = hits[0]!;
-    const thread = first.t.entry.thread_id;
-    lastSelf.set(c.id, at);
-    place.returned.set(eventId(thread, first.hit), first.hit.at);
-    if (hits.length === 1) raise(place, at);
-    // What it now heard from its wait is not told again in a note or a digest (v2 §E): exactly what was returned.
-    const after = coordinatorToldAfterWait(readOf(first.t), wasOf(c, first.t), first.hit.event, first.hit.key);
-    if (after) setTold(c, [{ thread_id: thread, ...after }], at);
-    finishWait(w, { event: first.hit.event, thread, name: coordinatorWatchThread(first.t).name, detail: first.hit.detail, at: coordinatorIsoSeconds(new Date(first.hit.at).toISOString()), more: hits.length - 1 });
+    for (const { place, w, hits } of due) {
+      const first = hits[0]!;
+      const thread = first.t.entry.thread_id;
+      place.returned.set(eventId(thread, first.hit), first.hit.at);
+      if (hits.length === 1) raise(place, at);
+      // What it now heard from its wait is not told again in a note or a digest (v2 §E): exactly what was returned.
+      const after = coordinatorToldAfterWait(readOf(first.t), wasOf(c, first.t), first.hit.event, first.hit.key);
+      if (after) setTold(c, [{ thread_id: thread, ...after }], at);
+      finishWait(w, { event: first.hit.event, thread, name: coordinatorWatchThread(first.t).name, detail: first.hit.detail, at: coordinatorIsoSeconds(new Date(first.hit.at).toISOString()), more: hits.length - 1 });
+    }
   };
 
   /** What a note told the coordinator (per thread, the events it covers, or all) is not returned by a wait after it. */
@@ -542,17 +526,12 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (wokeOf(c)) setWatched(c, { woke: null });
     if (!target) return 0;
     let written = 0;
-    // Its reminders: their own clock, one wake a minute at most for all that are due.
+    // Its reminders: their own clock, one note for all that are due.
     if (due.length) {
-      const last = lastSelf.get(c.id);
-      if (last !== undefined && at - last < COORDINATOR_SELF_GAP_MS) lookIn(COORDINATOR_SELF_GAP_MS - (at - last));
-      else {
-        lastSelf.set(c.id, at);
-        if (deps.note(c, target, due.map((d) => d.line).join("\n"))) {
-          deps.coordinators.forgetReminders(c.id, due.map((d) => d.id));
-          written += 1;
-        } else deps.log(`[coordinator watch] a reminder for ${c.id} could not be written; tried again in a minute`);
-      }
+      if (deps.note(c, target, due.map((d) => d.line).join("\n"))) {
+        deps.coordinators.forgetReminders(c.id, due.map((d) => d.id));
+        written += 1;
+      } else deps.log(`[coordinator watch] a reminder for ${c.id} could not be written; tried again at the next look`);
     }
     if (news.length === 0 && changes.size === 0) return written;
     const last = kept(c, lastWake.get(c.id), "wake_at");
@@ -620,7 +599,6 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       } else deps.log(`[coordinator watch] the note to wake ${c.id} could not be written`);
     }
     if (due.length) {
-      lastSelf.set(c.id, at);
       if (deps.note(c, target, due.map((d) => d.line).join("\n"))) {
         deps.coordinators.forgetReminders(c.id, due.map((d) => d.id));
         written += 1;
@@ -706,7 +684,6 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
         if (closed) return resolve({ interrupted: true });
         if (!deps.on() || signal?.aborted) return resolve({ ended: true });
         const at = now();
-        const open = [...waiters].filter((w) => w.c === coordinatorId);
         // Its filter's place: what its loop's last return held back, and what came since, come first; a new filter
         // (or one whose loop stopped a while ago) starts now.
         const place = placeOf(coordinatorId, filter, at);
@@ -715,14 +692,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
         w.timer = setTimer(() => finishWait(w, { event: "timeout", waited: coordinatorDurationWords(timeoutMs) }), timeoutMs);
         signal?.addEventListener("abort", () => dropWait(w), { once: true });
         waiters.add(w);
-        for (const old of open.slice(0, Math.max(0, open.length + 1 - COORDINATOR_WAITS_MAX))) finishWait(old, { replaced: true });
         arm();
-        // A look now, at most once per settle: a spinning caller cannot force a look on every call.
-        const since = at - lastForced;
-        if (since >= COORDINATOR_WATCH_SETTLE_MS) {
-          lastForced = at;
-          lookIn(0);
-        } else lookIn(COORDINATOR_WATCH_SETTLE_MS - since);
+        lookIn(0);
       });
     },
     notRunning(coordinatorId) {
@@ -742,7 +713,6 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     switched(coordinatorId) {
       for (const w of [...waiters]) if (w.c === coordinatorId) finishWait(w, { ended: true });
       places.delete(coordinatorId);
-      lastSelf.delete(coordinatorId);
       setNotRunning(coordinatorId, null);
     },
     restart(coordinatorId) {

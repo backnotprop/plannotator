@@ -20,12 +20,11 @@ export const COORDINATOR_CAPS = {
   /** Characters in the person's instructions. */
   instructions: 4000,
   /**
-   * A flag: its reason, its quoted question; flags per thread waiting on the person (an 11th is refused), and flags
-   * kept per thread in all (past it the oldest the person already answered fall off; a waiting one never does).
+   * A flag: its reason, its quoted question; flags kept per thread in all (past it the oldest the person already
+   * answered fall off; a waiting one never does).
    */
   why: 280,
   question: 400,
-  flagged: 10,
   flagged_total: 40,
   /** Activity lines kept (the oldest fall off), and characters in one. */
   activity: 100,
@@ -37,7 +36,7 @@ export const COORDINATOR_CAPS = {
   agent: 40,
   /**
    * Threads it let go of (released or done) kept per coordinator: past it the ones let go longest ago fall off (adopt
-   * and release over and over never grows the file), except a start of the last 24 hours, which the day's cap counts.
+   * and release over and over never grows the file).
    */
   released: 100,
 } as const;

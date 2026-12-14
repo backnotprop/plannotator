@@ -20,7 +20,7 @@ import { inboxWakeText } from "@plannotator/shared/inbox/connection";
 import * as modContract from "../../apps/hook/hooks/mod/inbox-contract";
 import { codexWakeText } from "./inbox-codex-wake";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { COORDINATOR_AGENT_RATES, createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
+import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
 import { createCoordinatorRun, COORDINATOR_RUN_LIMITS } from "./inbox-coordinator-run";
 import { createInboxCoordinators } from "./inbox-coordinators";
 
@@ -246,23 +246,19 @@ describe("start", () => {
     });
   });
 
-  test("no limit on how many are open: every start and send stays open, past the old most of 12; adopted threads do not count; 30 starts and sends in 24 hours, then when it works again", async () => {
+  test("no limit: a send and 40 starts in the same instant all go through and stay open; adopted threads do not count", async () => {
     const w = setup();
     expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
     expect((await w.call({ verb: "send", to: "ses_ledger", name: "Weekly changelog", body: "Draft the changelog." })).status).toBe(200);
+    // Once 30 starts and sends a day (429 starts_today_full) and 6 starts a minute (429 rate_limited).
     let last = null as Awaited<ReturnType<typeof w.start>> | null;
-    for (let i = 1; i < COORDINATOR_RUN_LIMITS.starts_per_day; i++) {
-      w.state.now += 20_000; // under the route's starts a minute
+    for (let i = 1; i <= 40; i++) {
       last = await w.start({ name: `Start ${i}` });
       expect(last.status).toBe(200);
     }
-    // None done or released: all 30 open at once.
-    expect(last!.json.json.started_open).toBe(COORDINATOR_RUN_LIMITS.starts_per_day);
-    const day = await w.start({ name: "One more" });
-    expect([day.status, day.json.code]).toEqual([429, "starts_today_full"]);
-    expect(day.json.retry_after_s).toBeGreaterThan(23 * 3600);
-    w.state.now = T0 + COORDINATOR_RUN_LIMITS.day_ms + 1;
-    expect((await w.start({ name: "Next day" })).status).toBe(200);
+    expect(last!.json.json).toMatchObject({ name: "Start 40", agent: "codex", project: "ledger", started_open: 41 });
+    expect(w.started.length).toBe(41);
+    expect(w.me().managed.filter((m) => m.how === "started")).toHaveLength(40);
   });
 });
 
@@ -436,18 +432,20 @@ describe("agents and send: a new thread to an agent already running", () => {
 });
 
 describe("tell", () => {
-  test("a note to the thread's own session, marked as the coordinator's and not the person's; one a minute; only its own live threads", async () => {
+  test("a note to the thread's own session, marked as the coordinator's and not the person's; any number a minute; only its own live threads", async () => {
     const w = setup();
     await w.start();
     expect((await w.call({ verb: "tell", thread: "msg_flaky", text: "Stop retrying." })).json.code).toBe("thread_not_managed");
     const told = await w.call({ verb: "tell", thread: "msg_new1", text: "Stop\u0007 retrying." });
     expect(told.status).toBe(200);
     expect(w.told[0]).toEqual({ thread: "msg_new1", input: { body: "Stop retrying.", to: { host: "codex", session: "ses_new1" }, coordinator_note: { coordinator: w.me().id, name: "Release week", host: "claude-code", kind: "tell" } } });
+    // Once one per thread a minute (429 rate_limited): the second, in the same instant, is told too.
     const again = await w.call({ verb: "tell", thread: "msg_new1", text: "And another." });
-    expect([again.status, again.json.code]).toEqual([429, "rate_limited"]);
-    w.state.now += COORDINATOR_RUN_LIMITS.tell_ms;
+    expect(again.json.json).toEqual({ thread: "msg_new1", delivered: "queued", message: expect.any(String) });
+    expect(w.told[1]).toMatchObject({ thread: "msg_new1", input: { body: "And another." } });
+    expect(w.me().activity?.filter((a) => a.kind === "told" && a.thread_id === "msg_new1")).toHaveLength(2);
     expect((await w.call({ verb: "tell", thread: "msg_new1", text: "x".repeat(9000) })).status).toBe(200);
-    expect((w.told[1]!.input.body as string).length).toBe(COORDINATOR_RUN_LIMITS.body);
+    expect((w.told[2]!.input.body as string).length).toBe(COORDINATOR_RUN_LIMITS.body);
   });
 
   test("the agent reads a tell as the coordinator's and a start with the launched line: never as the person's own words", () => {
@@ -586,40 +584,33 @@ describe("whose name its messages carry", () => {
   });
 });
 
-describe("caps and races", () => {
-  test("adopt and release go through the route's caps a minute", async () => {
+describe("no caps; races", () => {
+  test("15 adopts and releases in the same instant all go through", async () => {
     const w = setup();
-    for (let i = 0; i < COORDINATOR_AGENT_RATES.adopt; i++) {
-      expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
+    // Once 10 adopts and 10 releases a minute (429 rate_limited).
+    for (let i = 0; i < 15; i++) {
+      expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).json.text).toBe("Adopted msg_flaky.");
       expect((await w.call({ verb: "release", thread: "msg_flaky" })).status).toBe(200);
     }
-    const adopt = await w.call({ verb: "adopt", thread: "msg_flaky" });
-    expect([adopt.status, adopt.json.code]).toEqual([429, "rate_limited"]);
-    w.state.now += 60_000;
-    expect((await w.call({ verb: "adopt", thread: "msg_flaky" })).status).toBe(200);
+    expect(w.me().activity?.filter((a) => a.kind === "adopted")).toHaveLength(15);
   });
 
-  test("a start that fails gives its place back; two starts at once cannot both take the day's last place", async () => {
+  test("a start that fails writes nothing; two starts at once both go through", async () => {
     const w = setup();
-    for (let i = 1; i < COORDINATOR_RUN_LIMITS.starts_per_day; i++) {
-      w.state.now += 20_000; // under the route's starts a minute
-      expect((await w.start({ name: `Start ${i}` })).status).toBe(200);
-    }
-    w.state.now += 60_000; // a fresh minute for the route's starts a minute
     w.state.fail = true;
     expect((await w.start({ name: "Fails" })).json.code).toBe("launch_off");
+    expect(w.me().managed.some((m) => m.how === "started")).toBe(false);
     w.state.fail = false;
     let open!: () => void;
     w.state.gate = new Promise<void>((resolve) => (open = resolve));
-    const first = w.start({ name: "Last" });
-    const second = await w.start({ name: "Second" });
-    expect([second.status, second.json.code]).toEqual([429, "starts_today_full"]);
+    const first = w.start({ name: "First" });
+    const second = w.start({ name: "Second" });
     open();
-    expect((await first).status).toBe(200);
-    expect(w.started.length).toBe(COORDINATOR_RUN_LIMITS.starts_per_day);
+    expect([(await first).status, (await second).status]).toEqual([200, 200]);
+    expect(w.started.length).toBe(2);
   });
 
-  test("the record does not grow without bound through adopt and release; a start of the last day is kept for the day's cap", async () => {
+  test("the record does not grow without bound through adopt and release; the ones let go longest ago fall off first", async () => {
     const w = setup();
     const id = w.me().id;
     let at = T0;
@@ -631,8 +622,8 @@ describe("caps and races", () => {
       w.coordinators.release(id, "msg_flaky", new Date(at));
     }
     const managed = w.me().managed;
-    expect(managed.length).toBeLessThanOrEqual(COORDINATOR_CAPS.released + 1);
-    expect(managed.some((m) => m.thread_id === "msg_started")).toBe(true);
+    expect(managed.length).toBeLessThanOrEqual(COORDINATOR_CAPS.released);
+    expect(managed.some((m) => m.thread_id === "msg_started")).toBe(false);
   });
 });
 
