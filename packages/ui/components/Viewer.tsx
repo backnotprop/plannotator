@@ -483,6 +483,8 @@ export interface ViewerProps {
    *  Other… words, tells the host so it can offer Undo (see `QuestionBlock`
    *  `acceptBehavior`). Absent: today's button. */
   questionAcceptBehavior?: QuestionAcceptBehavior;
+  /** The Inbox's flat fact rows and recommendation under the choice. */
+  questionLayout?: QuestionBlockProps['layout'];
   /** The one-tap question card (see `QuestionBlock` `compact`). Absent: today's card. */
   questionCompact?: QuestionBlockProps['compact'];
   /** Makes a question's "Records a decision" tag a toggle button
@@ -1103,6 +1105,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onQuestionPictureZoom,
   questionPictureSize,
   questionAcceptBehavior,
+  questionLayout,
   questionCompact,
   onToggleQuestionDecisionRecording,
   onOpenQuestionDecision,
@@ -2538,6 +2541,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onQuestionPictureZoom={onQuestionPictureZoom}
                   questionPictureSize={questionPictureSize}
                   questionAcceptBehavior={questionAcceptBehavior}
+                  questionLayout={questionLayout}
                   questionCompact={questionCompact}
                 />
               );
