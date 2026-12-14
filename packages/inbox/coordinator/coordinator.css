@@ -339,9 +339,10 @@ button.ib-co-head > .ib-ic { color: var(--muted-foreground); flex: none; }
 
 /* A file tab: the owning thread's own viewer, placed over the tabs' panels. The chat's is the dock's sibling, in
    .ib-main or, with split view, in its .ib-panedock; the viewer's own full screen stays the window's on a wide window. */
-.pn-inbox .ib-main:has(.ib-co-dock) { position: relative; --co-dock-w: clamp(360px, 37%, 452px); }
-.pn-inbox .ib-main:has(.ib-co-dock[data-co-file]:not([data-compact])) { --co-dock-w: clamp(420px, 56%, 980px); }
-.pn-inbox .ib-main:has(.ib-co-dock[data-co-wide]) { --co-dock-w: 100%; }
+.pn-inbox .ib-main:has(.ib-co-dock) { position: relative; }
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock) { --co-dock-w: clamp(360px, 37%, 452px); }
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file]:not([data-compact])) { --co-dock-w: clamp(420px, 56%, 980px); }
+.pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-wide]) { --co-dock-w: 100%; }
 .pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"]:not([hidden]):not([data-compact])) > .ib-view:not(.ib-full),
 .pn-inbox :is(.ib-main, .ib-panedock):has(> .ib-co-dock[data-co-file="chat"][data-compact]:not([hidden])) > .ib-view {
   position: absolute; top: var(--co-file-top, 53px); left: var(--co-file-left, auto); width: var(--co-file-w, var(--co-dock-w)); height: var(--co-file-h, auto);

@@ -89,13 +89,13 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setOnTop(null);
     setWorkerFocus(false);
     setChatFileTab({ state: 'none' });
+    setSeenFile('');
     setWideTabs(false);
   }
   if (!coordinator) return <StatusOnTop.Provider value={null}><CoordinatorRecap><PaneScopeContext.Provider value={scope}>{pane}</PaneScopeContext.Provider></CoordinatorRecap>{null}</StatusOnTop.Provider>;
   const narrow = phone || compact;
   const wide = !narrow && wideTabs;
-  // The chat's own viewer is in its pane: that pane keeps its keys while its file is in front.
-  const covered = ((narrow && showSide) || wide) && !fileNow;
+  const covered = (narrow && showSide) || wide;
   // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
   // focuses the request, and records a return position without changing the route or worker tabs.
   const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
@@ -139,7 +139,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   return (
     <StatusOnTop.Provider value={onTop}>
       <CoordinatorRecap owner={coordinator.id}>
-        <PaneScopeContext.Provider value={workerFocus || covered ? { ...scope, active: false } : scope}>
+        {/* The chat's viewer is in its pane: while its file is in front, the pane keeps its keys though it is covered. */}
+        <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow) ? { ...scope, active: false } : scope}>
           {cloneElement(pane, {
             notice, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
             coordinatorChat: true, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
