@@ -1256,6 +1256,8 @@ let lateLink: Promise<void> | null = null
  * start, one read of the mark (nothing once linked or when a switch keeps the Inbox off). Once it says on, the session
  * links as a start would have: `plannotator_inbox` registered (or kept for `/plannotator-inbox on` while a
  * PLANNOTATOR_INBOX=off start lasts) and the session's link made, so the reply wake, Ask AI and auto reload work.
+ * The link takes the process's off state as a start's does: an off session polls as off and delivers nothing.
+ * A refused registration links nothing and is not tried again, as at a start.
  * The first prompt's reminder is not given: that prompt is past.
  */
 async function linkLateInbox($: Engine): Promise<void> {
@@ -1267,7 +1269,10 @@ async function linkLateInbox($: Engine): Promise<void> {
     settings.inboxTool = true
     await registerInboxTool($, settings)
     const instance = inboxTools ? await currentMod($) : null
-    if (instance && inboxTools) instance.linkInbox(inboxTools)
+    if (!instance || !inboxTools) return
+    instance.linkInbox(inboxTools)
+    // Off stays off: a session started with PLANNOTATOR_INBOX=off (or turned off since) polls as off, as at start.
+    instance.inbox?.setInboxOff(inboxOffState().off)
   })().finally(() => {
     lateLink = null
   })
