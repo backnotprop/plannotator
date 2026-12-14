@@ -5,7 +5,8 @@
  * - `GET /api/inbox/spaces` (`?thread_id=` the spaces an Inbox thread links to): `{ spaces: [{ id, title, kind, stage, seq, updated_at, origin_thread_id }] }`.
  * - `GET /api/inbox/spaces/:id` (`?since=<seq>`): `{ id, seq, state, events, origin_thread_id, damaged? }`, events after `since` (default all); `damaged: { seq, reason }` when the log is damaged there (it then takes no writes: `space_damaged`).
  * - `POST /api/inbox/spaces` `{ title, summary, kind?, repo?, thread_id?, idempotency_key? }`: a space made by the person.
- * - `POST /api/inbox/spaces/:id/events` `{ event, idempotency_key? }`: one event by the person; answers `{ seq, stage, replayed }`.
+ * - `POST /api/inbox/spaces/:id/events` `{ event, idempotency_key? }`: one event by the person, of the types in
+ *   inbox-spaces-person.ts (else `event_not_allowed`); answers `{ seq, stage, replayed }`.
  */
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { Event, SpaceKind } from "@plannotator/shared/inbox/spaces/contract";
@@ -13,12 +14,13 @@ import { spaceRequestHash, type SpaceStore } from "@plannotator/shared/inbox/spa
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
+import { personEvent } from "./inbox-spaces-person";
 
 type Json = (body: unknown, status?: number) => Response;
 
 export const SPACES_OFF_BODY = { error: "Spaces are off on this computer.", code: "spaces_off" } as const;
 
-const STATUS: Record<string, number> = { not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_damaged: 409, space_busy: 503 };
+const STATUS: Record<string, number> = { not_found: 404, invalid_request: 400, invalid_transition: 409, idempotency_conflict: 409, space_damaged: 409, space_busy: 503, event_not_allowed: 400 };
 
 export async function spacesRoute(
   req: Request,
@@ -79,8 +81,10 @@ export async function spacesRoute(
     }
     if (events) {
       const event = Event.safeParse(body.event);
-      if (!event.success || event.data.type === "plan.created") throw new InboxError("invalid_request", event.success ? "A space is made with POST /api/inbox/spaces." : event.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
-      const written = await spaces.append(events[1]!, { by, event: event.data, ...(key ? { idempotency: { key, request: spaceRequestHash(event.data) } } : {}) });
+      if (!event.success) throw new InboxError("invalid_request", event.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+      const id = events[1]!;
+      const recorded = personEvent(event.data, spaces.state(id), (actor) => spaces.onRecord(actor));
+      const written = await spaces.append(id, { by, event: recorded, ...(key ? { idempotency: { key, request: spaceRequestHash(event.data) } } : {}) });
       return json({ ...written.result, replayed: written.replayed });
     }
     return json({ error: "Not found.", code: "not_found" }, 404);

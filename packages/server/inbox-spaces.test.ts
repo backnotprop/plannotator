@@ -122,6 +122,33 @@ describe("local spaces (experimental switch `spaces`)", () => {
     expect(Object.values(read.state.people).map((p) => (p as { id: string }).id).find((id) => id.startsWith("usr_"))).toMatch(/^usr_[0-9a-f]{32}$/);
   });
 
+  test("the person writes only what this Inbox can honour: no files, no made-up actors", async () => {
+    const { call, route } = world(true);
+    const space = JSON.parse((await call("create_space", { title: "Passkeys", summary: "" })).content[0]!.text);
+    await call("send_version", { spaceId: space.id, title: "Passkeys", summary: "", phases: [{ name: "Build", steps: [{ id: "s1", title: "Add the table" }] }] });
+    const author = (await route("GET", `/api/inbox/spaces/${space.id}`)).body.state.author;
+    const post = (event: Record<string, unknown>) => route("POST", `/api/inbox/spaces/${space.id}/events`, { event });
+    const madeUp = { kind: "agent", id: `agt_${"0".repeat(32)}`, name: "Someone" };
+    const sha = "a".repeat(64);
+    for (const event of [
+      { type: "file.approved", path: "notes.md", sha256: sha },
+      { type: "plan.handed", agent: author },
+      { type: "comments.sent", to: author, comments: [{ id: "c1", anchor: { kind: "plan" }, text: "x" }] },
+      { type: "plan.started", version: 1, agent: madeUp, comments: [] },
+      { type: "message.posted", text: "See this.", tags: [madeUp] },
+      { type: "comment.added", comment: { id: "c1", anchor: { kind: "file", path: "a.md", sha256: sha }, text: "x" } },
+      { type: "plan.created", title: "x", summary: "" },
+    ]) {
+      const answer = await post(event);
+      expect({ type: event.type, status: answer.status, code: answer.body.code }).toEqual({ type: event.type, status: 400, code: "event_not_allowed" });
+    }
+    expect((await route("GET", `/api/inbox/spaces/${space.id}`)).body.seq).toBe(2);
+    // The real agent, named as on record whatever name the window sent.
+    expect((await post({ type: "plan.started", version: 1, agent: { ...author, name: "Renamed" }, comments: [] })).body).toMatchObject({ seq: 3, stage: "started" });
+    expect((await route("GET", `/api/inbox/spaces/${space.id}`)).body.state.agent).toEqual(author);
+    expect((await post({ type: "message.posted", text: "Thanks", tags: [author] })).status).toBe(200);
+  });
+
   test("the person's writes come from the window only", async () => {
     const { route } = world(true);
     const url = new URL("http://127.0.0.1:1/api/inbox/spaces");

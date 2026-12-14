@@ -283,6 +283,11 @@ export class SpaceStore {
     return { kind: who.kind, id, name: who.name.trim().slice(0, 120) || (who.kind === "person" ? "You" : "Agent") };
   }
 
+  /** Whether an Actor id was minted here (`actors.jsonl`). */
+  onRecord(id: string): boolean {
+    return readJsonLines<{ key: string; id: string }>(join(this.root, "actors.jsonl")).some((line) => line.id === id);
+  }
+
   /** Link an Inbox thread to a space (local only: never an event). The first link is the space's origin. */
   async link(spaceId: string, threadId: string): Promise<void> {
     this.state(spaceId);
