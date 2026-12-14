@@ -830,7 +830,8 @@ export class InboxWake {
       run = Promise.reject(error);
     }
     void run
-      .catch((error) => this.target.notify(`Ask AI stopped: ${error instanceof Error ? error.message : String(error)}`))
+      // Nothing to tell the person here: the thread shows the question unanswered, and the next `ask_waits` starts again.
+      .catch(() => undefined)
       .finally(() => {
         this.asking = false;
         if (this.askRelease === release) this.askRelease = null;

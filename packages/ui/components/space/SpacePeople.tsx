@@ -161,7 +161,10 @@ export const SpacePeople = ({
 
     const timer = setTimeout(
       () => {
-        if (document.getElementById(wanted.id)?.matches(":hover") === true) handle.open(wanted.id);
+        if (document.getElementById(wanted.id)?.matches(":hover") !== true) return;
+
+        openIds.current = idsOf.get(wanted.id) ?? [];
+        handle.open(wanted.id);
       },
       Math.max(0, hoverDelay - (performance.now() - wanted.at)),
     );

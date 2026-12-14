@@ -41,6 +41,7 @@ import {
 import { expectMeasuredCost } from "../../tests/helpers/inbox-tool-cost";
 import { openCode2PlanReminder } from "./plan-reminder";
 import { lastMessage, messageText, startScriptedModel, type ScriptedModel, type ScriptedRequest, type ScriptedTurn } from "../../tests/helpers/scripted-model";
+import { aiSession, postAsk, readAsk, runQuery, type AskAnswer } from "../../tests/helpers/inbox-ask-window";
 
 const opencodeBin = process.env.OPENCODE2_BIN;
 const tarball = process.env.OPENCODE_PLUGIN_TARBALL;
@@ -486,6 +487,40 @@ describe.skipIf(!opencodeBin || !tarball)("OpenCode 2 ↔ Plannotator Inbox (the
     const answered = (await thread(w, asked.thread_id)).messages.at(-1);
     expect(answered?.author).toMatchObject({ kind: "agent", session });
     w.proof(`a prompt typed into the wake's turn took it over: 1 wake row, 0 interrupts; the wake's answer (reply_to ${replyId}) landed in the thread: Replied`);
+  }, 900_000);
+
+  test("Ask AI on the thread: the question runs as a turn of the session that owns it, and its answer streams to the window and is saved", async () => {
+    const w = createInboxWorld("plannotator-inbox-oc2-", "02b-ask-ai", "opencode2");
+    worlds.push(w);
+    knob(w, true);
+    startInbox(w);
+    const QUESTION_ASKED = "Which key does a retry reuse?";
+    const ANSWER = "A retry reuses the same idempotency key.";
+    const m = model((request) => {
+      const last = lastMessage(request);
+      return last.role === "user" && last.text.includes(QUESTION_ASKED) ? { text: ANSWER } : null;
+    });
+    const host = await openOpenCode(w, m);
+    const session = await newSession(host);
+    await type(host, session, "Ask the person what to do on a 409.");
+    await waitFor("the send_message result", () => m.requests.some((request) => lastMessage(request).role === "tool"), 60_000);
+    await idle(host, session);
+    const asked = sentFrom(m);
+    const inbox = JSON.parse(readFileSync(path.join(w.dataDir, "inbox", "inbox.json"), "utf8")) as { port: number; serverSession: string };
+
+    // The session's polls said it can answer: the window offers Ask on its thread.
+    await waitFor("the thread to offer Ask", async () => ((await (await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/threads/${asked.thread_id}/ask`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { can_ask?: boolean }).can_ask === true, 30_000);
+    const posted = await postAsk(inbox, asked.thread_id, "turn-0001", QUESTION_ASKED);
+    expect(posted.status).toBe(200);
+    const providerId = ((await posted.json()) as AskAnswer).provider_id!;
+    const query = runQuery(inbox, await aiSession(inbox, providerId, asked.thread_id), QUESTION_ASKED);
+    await waitFor("the answer to stream to the window", () => query.messages.some((message) => message.type === "result" || message.type === "done") || query.messages.map((message) => message.delta ?? "").join("").includes(ANSWER), 90_000);
+    expect(query.messages.map((message) => message.delta ?? "").join("")).toContain(ANSWER);
+    // The question was a turn of the owning session (the model saw it there), and the answer is saved with the thread.
+    expect(m.requests.some((request) => lastMessage(request).text.includes(QUESTION_ASKED))).toBe(true);
+    const saved = await waitFor("the saved answer", async () => (await readAsk(inbox, asked.thread_id)).conversation?.turns.find((turn) => turn.id === "turn-0001")?.answer);
+    expect(saved).toContain(ANSWER);
+    w.proof(`Ask AI on thread ${asked.thread_id}: the question ran in OpenCode session ${session}; the window streamed and saved: ${saved}`);
   }, 900_000);
 
   test("two OpenCode 2 servers on one session: the reply goes to the one the person works in, once", async () => {
