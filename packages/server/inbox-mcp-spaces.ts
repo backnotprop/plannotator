@@ -35,6 +35,9 @@ const ITEM_ID = Key.optional().describe("The item it is about.");
 
 type Identity = { agent_session?: string; agent_name?: string; agent_host?: string };
 
+/** read_space without since: the state and at most this many of the most recent events (`earlier_events`: how many it left out). */
+export const READ_SPACE_EVENTS = 200;
+
 function whoOf(input: Identity): ActorWho {
   const host = input.agent_host?.trim() || null;
   return { kind: "agent", host, session: input.agent_session?.trim() || null, name: input.agent_name?.trim() || host || "Agent" };
@@ -252,7 +255,12 @@ export function registerInboxSpaceTools(server: McpServer, context: InboxSpacesM
         const events = spaces.events(input.spaceId);
         const keep = spaceKinds[state.kind ?? "plan"].keep;
         const damage = damaged ? { damaged } : {};
-        if (input.since === undefined) return result({ id: input.spaceId, seq: state.seq, keep, state, thread: events.map(outwardEvent), ...damage });
+        if (input.since === undefined) {
+          // The state and the most recent events; the earlier ones are read with since.
+          const thread = events.slice(-READ_SPACE_EVENTS);
+          const earlier = events.length - thread.length;
+          return result({ id: input.spaceId, seq: state.seq, keep, state, thread: thread.map(outwardEvent), ...(earlier > 0 ? { earlier_events: earlier } : {}), ...damage });
+        }
         // A read mints no actor: an agent with none here has no previous write, so its digest has no "since" lines.
         const by = { id: spaces.findActor(whoOf(input)) ?? "" };
         return result({ id: input.spaceId, seq: state.seq, events: events.filter((r) => r.seq > input.since!).map(outwardEvent), ...damage }, spaceDigest(state, events, by.id, state.seq + 1));

@@ -133,10 +133,25 @@ export class SpaceStore {
     return folded;
   }
 
-  /** The recorded events after `since` (0: all), in order, up to a damaged line. */
+  /**
+   * The recorded events after `since` (0: all), in order, up to a damaged line. A whole log the fold took (its state is
+   * the cache's, checked against the log) is read as it was written, line by line, without being validated and folded
+   * again; a damaged one is folded to find where it stops.
+   */
   events(id: string, since = 0): Recorded[] {
-    if (!existsSync(join(this.dir(id), "events.jsonl"))) throw new InboxError("not_found", "No such space.");
-    return this.recorded(readLines(join(this.dir(id), "events.jsonl")).lines).events.filter((r) => r.seq > since);
+    const { damaged } = this.read(id);
+    const lines = readLines(join(this.dir(id), "events.jsonl")).lines;
+    if (damaged) return this.recorded(lines).events.filter((r) => r.seq > since);
+    const out: Recorded[] = [];
+    for (const line of lines) {
+      try {
+        const recorded = JSON.parse(line) as Recorded;
+        if (recorded.seq > since) out.push(recorded);
+      } catch {
+        // A crash's cut line, as the fold skips it.
+      }
+    }
+    return out;
   }
 
   /**

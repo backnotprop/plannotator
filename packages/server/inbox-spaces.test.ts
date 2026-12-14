@@ -11,6 +11,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
+import { READ_SPACE_EVENTS } from "./inbox-mcp-spaces";
 import { spacesRoute } from "./inbox-spaces-routes";
 
 type Tool = { handler: (input: Record<string, unknown>, extra: unknown) => Promise<{ content: { text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean }> };
@@ -174,6 +175,16 @@ describe("local spaces (experimental switch `spaces`)", () => {
     expect((await call("read_space", { spaceId: one, since: 0, agent_session: "ses-reader" })).isError).toBeUndefined();
     expect((await bare("read_space", { spaceId: one, since: 0 })).isError).toBeUndefined();
     expect(readFileSync(actors, "utf8")).toBe(before);
+  });
+
+  test("read_space without since: the state and the most recent events; since reaches the rest", async () => {
+    const { call, spaces } = world(true);
+    const id = JSON.parse((await call("create_space", { title: "Long", summary: "" })).content[0]!.text).id;
+    const by = await spaces.actor({ kind: "agent", host: "claude-code", session: AGENT.agent_session, name: "Claude Code" });
+    for (let i = 0; i < READ_SPACE_EVENTS + 4; i++) await spaces.append(id, { by, event: { type: "message.posted", text: `note ${i}` } });
+    const read = JSON.parse((await call("read_space", { spaceId: id })).content[0]!.text);
+    expect([read.seq, read.thread.length, read.earlier_events, read.thread[0].seq]).toEqual([READ_SPACE_EVENTS + 5, READ_SPACE_EVENTS, 5, 6]);
+    expect(JSON.parse((await call("read_space", { spaceId: id, since: 0 })).content[0]!.text).events).toHaveLength(READ_SPACE_EVENTS + 5);
   });
 
   test("the person's writes come from the window only", async () => {

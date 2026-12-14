@@ -77,8 +77,26 @@ export function readJsonLines<T>(path: string): T[] {
 
 /** Append one line (JSON text, no newline), after a newline when the file ends mid-line. */
 export function appendLine(path: string, line: string): void {
-  const torn = readLines(path).torn;
-  appendFileSync(path, `${torn ? "\n" : ""}${line}\n`, { mode: 0o600 });
+  appendFileSync(path, `${endsMidLine(path) ? "\n" : ""}${line}\n`, { mode: 0o600 });
+}
+
+/** Whether a file's last byte is not a newline (a crash cut its last line): one byte read, not the file. */
+function endsMidLine(path: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return false;
+  }
+  try {
+    const { size } = fstatSync(fd);
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 0x0a;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Write a whole file: a temp name, then renamed into place, so a reader never sees half of it. */
