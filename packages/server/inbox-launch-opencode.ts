@@ -6,7 +6,7 @@ import { inboxLaunchTokenOk, OPENCODE_LIST_RUN_MS, openCodeSessionModel, parseOp
 import type { InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
-import { OPENCODE_LAUNCH_ENV, OPENCODE_LAUNCH_SESSION_ENV, openCodeSessionIdOk } from "@plannotator/shared/inbox/opencode-launch";
+import { OPENCODE_FORM_ELSEWHERE, OPENCODE_LAUNCH_ENV, OPENCODE_LAUNCH_SESSION_ENV, openCodeEventData, openCodeSessionIdOk } from "@plannotator/shared/inbox/opencode-launch";
 import { stripJsonComments } from "./agent-files";
 import { agentVersionRun, createAgentEnvironmentFor, openCodeGeneration, openCodePluginInstalled, type AgentEnvironment } from "./inbox-agents";
 import { launchChoiceCache } from "./inbox-launch-choice";
@@ -29,7 +29,6 @@ const PLUGIN_MS = 60_000;
 const REQUEST_MS = 15_000;
 const STOP_MS = 5_000;
 const NOTE_ERROR_MAX = 300;
-const NOTE_TITLE_MAX = 80;
 
 export function openCodeCause(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
@@ -331,10 +330,6 @@ export function openCodeTurnErrorNote(error: string): string {
   return shown ? `OpenCode's turn ended with an error: ${shown}` : "OpenCode's turn ended with an error.";
 }
 
-export function openCodeFormNote(title: unknown): string {
-  const shown = launchNoteText(title, NOTE_TITLE_MAX);
-  return shown ? `OpenCode asked something the Inbox can't show yet (“${shown}”); answered Cancel.` : "OpenCode asked something the Inbox can't show yet; answered Cancel.";
-}
 
 const freePort = () =>
   new Promise<number>((done, fail) => {
@@ -420,7 +415,7 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
   };
 
   const onEvent = (s: OpenCodeServer, event: { type?: unknown; data?: Record<string, any> }) => {
-    const data = event.data ?? {};
+    const data: Record<string, any> = openCodeEventData(event.type, event.data) ?? {};
     if (!s.session || data.sessionID !== s.session) return;
     switch (event.type) {
       case "session.execution.started":
@@ -458,9 +453,13 @@ export function createOpenCodeLaunchHost(ctx: LaunchHostContext, options: { read
       case "form.created": {
         const id = data.id ?? data.formID;
         if (typeof id !== "string") return;
-        void call(s, "DELETE", `/api/session/${s.session}/form/${encodeURIComponent(id)}`).catch(() => undefined);
-        ctx.startLog(s.launchId, `opencode form ${id} answered cancelled`);
-        note(s.launchId, s.session, openCodeFormNote(data.title ?? data.questions?.[0]?.question), `opencode-form-${s.launchId}-${id}`);
+        // Nobody sees OpenCode's own screen here: cancelled with words that send the model to the Inbox, so the turn
+        // goes on and the question comes as an Inbox question (a cancel without them ends the turn).
+        const sent = call(s, "DELETE", `/api/session/${s.session}/form/${encodeURIComponent(id)}?message=${encodeURIComponent(OPENCODE_FORM_ELSEWHERE)}`);
+        void sent.then(
+          (response) => ctx.startLog(s.launchId, `opencode form ${id}: ${response.ok ? "sent to ask in the Inbox" : `could not be cancelled (${response.status})`}`),
+          () => ctx.startLog(s.launchId, `opencode form ${id}: could not be cancelled`),
+        );
         return;
       }
     }

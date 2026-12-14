@@ -28,7 +28,7 @@ export interface FakeOpenCodeLaunchState {
 
 export type FakeOpenCodeLaunchCall =
   | { event: "start"; pid: number; argv: string[]; cwd: string; env: Record<string, string> }
-  | { event: "http"; pid: number; method: string; path: string; body: any }
+  | { event: "http"; pid: number; method: string; path: string; body: any; query?: Record<string, string> }
   | { event: "turn"; pid: number; session: string; text: string }
   | { event: "stop"; pid: number; why: string }
   | { event: "cli"; pid: number; argv: string[] };
@@ -132,7 +132,8 @@ async function turn(session, text, command) {
     const decision = await decided;
     if (decision === "reject") { s.busy = false; emit("session.execution.interrupted", { sessionID: session }); return; }
   }
-  if (text.includes("ASK")) emit("form.created", { id: "frm_" + Math.random().toString(36).slice(2, 10), sessionID: session, title: "Which colour?" });
+  // "ASK": OpenCode's own question tool shows a form, in the shape OpenCode 2.3 sends (nested under "form").
+  if (text.includes("ASK")) emit("form.created", { form: { id: "frm_" + Math.random().toString(36).slice(2, 10), sessionID: session, title: "Questions", metadata: { kind: "question" }, fields: [{ key: "q0", title: "Colour", description: "Which colour?", type: "string", options: [{ value: "Red", label: "Red" }] }] } });
   await sleep(state().turnMs ?? 200);
   const failTurn = state().failTurn;
   if (failTurn) { s.busy = false; emit("session.execution.failed", { sessionID: session, error: { message: failTurn } }); return; }
@@ -153,7 +154,7 @@ const server = http.createServer(async (req, res) => {
   if (req.headers.authorization !== auth) return send(401, { _tag: "UnauthorizedError" });
   const url = new URL(req.url, "http://x");
   const body = req.method === "GET" ? null : await readBody(req);
-  if (url.pathname !== "/api/event" && url.pathname !== "/api/info") log({ event: "http", method: req.method, path: url.pathname, body });
+  if (url.pathname !== "/api/event" && url.pathname !== "/api/info") log({ event: "http", method: req.method, path: url.pathname, body, ...(url.search ? { query: Object.fromEntries(url.searchParams) } : {}) });
   const now = state();
   if (url.pathname === "/api/info") return send(200, { version: now.version || "2.2.7", pid: process.pid });
   if (url.pathname === "/api/event") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write("data: " + JSON.stringify({ type: "server.connected", data: {} }) + "\n\n"); streams.add(res); req.on("close", () => streams.delete(res)); return; }
