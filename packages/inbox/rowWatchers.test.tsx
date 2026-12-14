@@ -241,6 +241,57 @@ test.skipIf(!hasDom)("a row's tooltips wait with two hooks each and one handler;
  */
 const PLAIN_ROW_HOOKS = 9;
 
+/**
+ * What a row whose agent carries a status mark adds: the mark's own drawing (its state, size, pop and their effects)
+ * and the tiles' keyboard tooltip (a ref and one read of keyboard focus). The mark has no tooltip of its own (the
+ * tiles' says its state); an eager tooltip would add about 120.
+ */
+const MARKED_ROW_EXTRA_HOOKS = 17;
+
+test.skipIf(!hasDom)("a row whose agent carries a status mark holds only the mark's few hooks and no tooltip of its own; a click on the mark opens the row", () => {
+  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'working' } })));
+  const opened: string[] = [];
+  const el = mount([listRow(0), listRow(1)]);
+  const [marked, plain] = rowEls(el);
+  expect(rexOf(marked!)).toBe('working');
+  expect(rowHooks(plain!)).toBe(PLAIN_ROW_HOOKS);
+  expect(rowHooks(marked!) - rowHooks(plain!)).toBe(MARKED_ROW_EXTRA_HOOKS);
+  expect(marked!.querySelectorAll('.ib-mk-hit, .ib-rxm-hit[data-base-ui-tooltip-trigger]').length).toBe(0);
+  // A press on the mark is its row's.
+  act(() => root!.render(<SidebarProvider><InboxList title="Inbox" path={null} sections={[{ id: 'new', label: 'New', threads: [listRow(0), listRow(1)] }]} filtered={false} narrow={false} selectedThreadId={null} notice={null} onShowNew={none} onOpen={(row) => opened.push(row.thread_id)} phone={false} onRowAction={none} /></SidebarProvider>));
+  act(() => rowEls(el)[0]!.querySelector<HTMLElement>('.ib-rxm-hit')!.click());
+  expect(opened).toEqual(['thr_0']);
+});
+
+test.skipIf(!hasDom)("keyboard focus on a row with two marked agents shows one tooltip with both agents' states, kept as the tiles are drawn again; Escape hides it and still reaches the window; a row with a badge card shows the card alone", async () => {
+  act(() => setInboxAgents(agentsWith({ ses_0: { state: 'working' }, ses_2: { state: 'blocked', kind: 'permission' } })));
+  const two = listRow(0, { participants: [{ host: 'claude-code', session: 'ses_0', name: null }, { host: 'codex', session: 'ses_2', name: null }] } as Partial<InboxListRow>);
+  const holding = listRow(1, { author: { kind: 'agent', host: 'claude-code', session: 'ses_0', name: null }, section: 'holding', thread_name: 'Fix login redirect', questions: { open: 1, picked: 0, stopped: false, holds_up: ['the install page'], prompt: null }, waits: [{ message_id: 'thr_1', key: 'q-1', position: 0, prompt: 'Which page?', stopped: null, holds_up: ['the install page'] }] } as Partial<InboxListRow>);
+  const el = mount([two, holding]);
+  const row = () => rowEls(el).find((r) => r.dataset.threadId === 'thr_0')!;
+  // happy-dom matches :focus-visible for every focus, so this is a keyboard focus.
+  act(() => row().focus());
+  await settle(50);
+  expect(openTooltips()).toEqual(['Claude Code, Working and Codex, Asking for permission']);
+  await settle();
+  expectFocusOn(row(), 'the row');
+  expect(openTooltips()).toEqual(['Claude Code, Working and Codex, Asking for permission']);
+  let reached = null as boolean | null;
+  const onKey = (event: KeyboardEvent) => void (reached = !event.defaultPrevented);
+  window.addEventListener('keydown', onKey);
+  act(() => void row().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  window.removeEventListener('keydown', onKey);
+  await settle();
+  expect(reached).toBe(true);
+  expect(openTooltips()).toEqual([]);
+  // The holding row's agent is marked too: its card alone opens.
+  const held = rowEls(el).find((r) => r.dataset.threadId === 'thr_1')!;
+  expect(rexOf(held)).toBe('working');
+  act(() => held.focus());
+  await settle(50);
+  expect([document.querySelectorAll('[data-wait-card]').length, openTooltips().length]).toEqual([1, 1]);
+});
+
 /** A reply waiting on a busy agent since `minutes` ago (approval "inbox-busy-agent-reply"). */
 const waitingReply = (minutes: number): InboxListRow['delivery'] => ({ kind: 'reply', state: 'queued', reason: 'working', send_now: false, message_id: 'msg_r', at: null, host: 'claude-code', name: null, waiting_since: new Date(Date.now() - minutes * 60_000).toISOString() }) as InboxListRow['delivery'];
 
@@ -347,6 +398,9 @@ test.skipIf(!hasDom)("one agent's Rex mark changing draws again only that agent'
   // (A revision past the faces test's: a stream's older revision is ignored.)
   expect(drawsDuring(el, FaceOfMark, () => act(() => void hearAgentFacesEvent({ faces: { ses_1: { face: 'glass', sessions: [] } }, rev: 10 })))).toBe(ROWS / 3);
   expect(el.querySelectorAll('[data-agent-face="glass"]').length).toBe(ROWS / 3);
+  // The third agent finishes: only its 20 rows' tiles draw again (their words say it), one tooltip each.
+  expect(drawsDuring(el, RowTip, () => act(() => setInboxAgents(agentsWith({ ses_0: { state: 'blocked', kind: 'permission' }, ses_2: { state: 'done' } }))))).toBe(ROWS / 3);
+  expect(rowEls(el).filter((row, i) => i % 3 === 2 && row.querySelector('[data-row-agents]')?.getAttribute('aria-label') === 'Claude Code, Done').length).toBe(ROWS / 3);
 });
 
 test.skipIf(!hasDom)('a waiting tooltip on a control that takes keyboard focus shows on that focus, keeps it, and Escape hides it', async () => {
