@@ -273,4 +273,25 @@ try {
     expect(reopened.events(id).map((r) => r.event.type)).toEqual(["plan.created"]);
     expect(await refusal(() => reopened.state("pln_../../etc"))).toBe("not_found: No such space.");
   });
+
+  test("the windows hear each event that lands, once; a replay or a refusal says nothing, and a failing listener refuses nothing", async () => {
+    const { store, agent } = await world();
+    const heard: [string, number][] = [];
+    store.listen(() => {
+      throw new Error("a closed stream");
+    });
+    const off = store.listen((id, seq) => heard.push([id, seq]));
+    const { id } = await store.create({ by: agent, title: "Passkeys", summary: "" });
+    const key = { key: "msg-1", request: spaceRequestHash({ text: "hi" }) };
+    await store.append(id, { by: agent, event: { type: "message.posted", text: "hi" }, idempotency: key });
+    await store.append(id, { by: agent, event: { type: "message.posted", text: "hi" }, idempotency: key });
+    expect(await refusal(() => store.append(id, { by: agent, event: version(3) }))).toStartWith("invalid_transition");
+    off();
+    await store.append(id, { by: agent, event: { type: "message.posted", text: "after" } });
+    expect(heard).toEqual([
+      [id, 1],
+      [id, 2],
+    ]);
+    expect(store.state(id).seq).toBe(3);
+  });
 });

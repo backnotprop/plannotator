@@ -4,7 +4,7 @@
  * /api/experimental/usage/limits`, a private OpenCode server that answers the OpenCode Console workspace its login
  * is signed in to, with OpenCode Go's three windows when the workspace has Go, and exits. No model is asked. The
  * launch host runs it (`usageRun`, inbox-launch-opencode.ts): the binary and env its model lists use, in the home
- * folder so no project's config or plugins load, and in the list reads' turn.
+ * folder so no project's config or plugins load, never in the list reads' turn (the message box's models go first).
  *
  * What must stay true here:
  *  - Plannotator never reads, stores or moves credentials, and never signs anyone in or out. OpenCode reads its own

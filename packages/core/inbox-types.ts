@@ -365,9 +365,9 @@ export function isInboxCoordinatorReply(message: { author: { kind: string }; coo
   return message.author.kind === "person" && (message.coordinator_note?.kind === "answer" || message.coordinator_note?.kind === "plan");
 }
 
-/** A coordinator's id starts `coo_`. */
-export function isInboxCoordinatorPick(picker: { id: string } | null | undefined): boolean {
-  return !!picker && picker.id.startsWith("coo_");
+/** A coordinator's id starts `coo_`. Picks stored before pickers had an id have none. */
+export function isInboxCoordinatorPick(picker: { id?: unknown } | null | undefined): boolean {
+  return typeof picker?.id === "string" && picker.id.startsWith("coo_");
 }
 
 /** The hosts whose names the Inbox knows, keyed by `author.host`. */
