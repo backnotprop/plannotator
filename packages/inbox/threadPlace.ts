@@ -190,7 +190,17 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
   const anchoring = body.style.overflowAnchor;
   body.style.overflowAnchor = 'none';
   const onScroll = () => {
-    if (Math.abs(body.scrollTop - heldAt) > 1) stop();
+    if (Math.abs(body.scrollTop - heldAt) <= 1) return;
+    // The browser's own clamp, not a scroll: the content got shorter under a view held at its end (a thread at its
+    // foot while the sidebar springs back and its pictures shrink), and the browser moved the view up to the new end.
+    // The hold goes on, and puts the place back once the content is long enough again. The person's own scrolls
+    // stop it by their wheel, touch, key or press; an overlay scrollbar dragged up is not at the end.
+    const end = Math.max(0, body.scrollHeight - body.clientHeight);
+    if (body.scrollTop < heldAt && Math.abs(body.scrollTop - end) <= 1) {
+      heldAt = body.scrollTop;
+      return;
+    }
+    stop();
   };
   const observer = new ResizeObserver(() => {
     if (restorePlace(body, place)) {
