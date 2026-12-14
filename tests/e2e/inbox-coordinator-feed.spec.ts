@@ -386,8 +386,13 @@ test('while the coordinator works, its face moves at the foot with its rolling l
   await page.unroute(coordinators);
   const step = pane.locator('[data-fold-step]');
   while (await step.count()) await step.first().click();
-  expect(await pane.locator('article.ib-message').evaluateAll((all) => all.filter((a) => a.hasAttribute('data-folded') || a.getBoundingClientRect().height < 30 || !a.textContent?.trim()).length), 'no folded or empty message after a reload').toBe(0);
-  await expect(pane.getByText('How is the signing fix going?')).toBeVisible();
+  const foldedOrEmpty = () => pane.locator('article.ib-message').evaluateAll((all) => all.filter((a) => a.hasAttribute('data-folded') || a.getBoundingClientRect().height < 30 || !a.textContent?.trim()).length);
+  expect(await foldedOrEmpty(), 'no folded or empty message after a reload').toBe(0);
+  await expect(pane.getByText('How is the signing fix going?', { exact: true })).toBeVisible();
+  // A click on a message's header folds an ordinary thread's message; in the feed it stays as it is.
+  await pane.locator('article[data-author="agent"] [data-fold-head]').first().dispatchEvent('click');
+  await page.waitForTimeout(300);
+  expect(await foldedOrEmpty(), 'a header click folds nothing').toBe(0);
 
   // The person's send: the view follows it to the foot, and the answer lands in view with no "1 new".
   await pane.locator('.ib-pbody').evaluate((body) => body.scrollTo({ top: body.scrollHeight }));

@@ -26,8 +26,6 @@ export interface FoldState {
   threadId: string;
   /** Messages shown as one line. A message that arrives later is not in it, so it shows open. */
   folded: Set<string>;
-  /** Decided for the coordinator chat, which folds nothing. A pane can become one after it opens (the coordinators load later). */
-  feed?: boolean;
   /** The middle of each long read run ("N earlier messages"), by run. */
   hidden: string[][];
   /**
