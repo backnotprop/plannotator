@@ -474,6 +474,7 @@ import { coordinatorNoteName, createCoordinatorRun } from "./inbox-coordinator-r
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
 import { createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
+import { createCoordinatorAnswer } from "./inbox-coordinator-answer";
 import { coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { createInboxShipStore } from "./inbox-ship-store";
@@ -6852,6 +6853,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody: (req) => readBody(req),
     // remind, reminders, forget, wait (inbox-coordinator-remind.ts): kept in the record, fired by the watch below.
     remind: createCoordinatorRemind({ coordinators, watch: () => coordinatorWatch, now: () => Date.now() }),
+    answers: createCoordinatorAnswer({
+      coordinators,
+      thread: (threadId) => store.windowThread(threadId),
+      threadOfMessage: (messageId) => store.message(messageId)?.thread_id ?? null,
+      threadOwner: (threadId) => store.threadOwner(threadId),
+      reply: (messageId, input) => store.sendReply(messageId, input),
+      runs: (threadId) => launch.threadRuns(threadId),
+      delivery: (threadId) => store.listRow(threadId)?.delivery ?? null,
+      now: () => Date.now(),
+    }),
     // start, tell, adopt, release, done (inbox-coordinator-run.ts): New message's own start and Ship's kind of note.
     run: createCoordinatorRun({
       coordinators,

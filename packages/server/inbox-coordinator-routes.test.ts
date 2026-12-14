@@ -297,7 +297,6 @@ describe("the person's parts", () => {
     const bodies: [string, Record<string, unknown>][] = [
       ["instructions", { instructions: "Mine" }],
       ["settings", { settings: { starts_with: "codex" } }],
-      ["flags", { thread_id: "msg_x", question_id: "q1", decision: "kept" }],
       ["clear", { lines: ["Merged: harbor docs links"] }],
     ];
     for (const [action, body] of bodies) {
@@ -449,20 +448,12 @@ describe("the person's parts", () => {
     expect(coordinators.get(id)?.settings).toEqual({ starts_with: "codex", looks_after: ["prj_a", "prj_b"], opens: [] });
   });
 
-  test("flags: the person dismisses or keeps what the coordinator flagged, by the question's id; an ended coordinator takes no writes", async () => {
+  test("an ended coordinator takes no writes; the old flags route is gone", async () => {
     const { call, coordinators } = setup();
     const id = made(coordinators);
-    coordinators.add(id, { thread_id: "msg_dry", how: "started", from_message_id: "msg_say" });
-    // A question's id is `<message id>/<key>`, as the coordinator's `flag` names it.
-    coordinators.flag(id, "msg_dry", { question_id: "msg_q1/q-9a1c", why: "The run moved to Studio.", question: "Which Node version?" });
-    const kept = await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1/q-9a1c", decision: "kept" } });
-    expect(kept?.json.coordinator.managed[0].flagged[0]).toMatchObject({ question_id: "msg_q1/q-9a1c", decision: "kept", decided_at: expect.any(String) });
-    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1/q-2", decision: "kept" } }))).toMatchObject({ status: 404, json: { code: "flag_not_found" } });
-    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1/q-9a1c", decision: "later" } }))?.status).toBe(422);
-    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "a/b/c", decision: "kept" } }))?.status).toBe(422);
     coordinators.end(id);
     expect((await call(at(id, "instructions"), { body: { instructions: "x" } }))).toMatchObject({ status: 409, json: { code: "coordinator_ended" } });
-    expect((await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1/q-9a1c", decision: "dismissed" } }))?.json.code).toBe("coordinator_ended");
+    expect(await call(at(id, "flags"), { body: { thread_id: "msg_dry", question_id: "msg_q1/q-9a1c", decision: "dismissed" } })).toBeNull();
   });
 
   test("the window's temporary dev route is gone: the coordinator writes through its own commands", async () => {

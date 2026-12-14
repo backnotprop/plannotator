@@ -2,8 +2,8 @@
  * The coordinator screen's pieces (packages/inbox/coordinator/), rendered on their own, no server: the record is set as
  * a read would leave it and the window's writes answered by a stand-in fetch. What this catches: the list's groups out
  * of order or miscounted, a quiet second line on a thread that neither needs the person nor is stuck, the hover link
- * not stepping both sides, a flag's answer not sent or not shown, the page's instructions not editable in place (or
- * focus lost on the way), and the coordinator's point not scrolling and filling a fresh row (or moving a stale one).
+ * not stepping both sides, the page's instructions not editable in place (or focus lost on the way), and the
+ * coordinator's point not scrolling and filling a fresh row (or moving a stale one).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -180,31 +180,6 @@ test.skipIf(!hasDom)('the hover link: pointing at a thread in the chat steps its
   await act(async () => listRow.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })));
   await act(async () => document.querySelector<HTMLElement>('[data-co-row="msg_export"]')!.focus());
   expect(pane.querySelector('[data-co-line="msg_export"]')!.hasAttribute('data-co-hover')).toBe(true);
-});
-
-test.skipIf(!hasDom)('a flagged question: Dismiss and It still matters send the person\'s answer, and the answer shows', async () => {
-  const { CoordinatorUnder } = await import('./CoordinatorChat');
-  const { setCoordinatorsForTest, useCoordinators } = await import('./coordinatorStore');
-  const flagged = (decision: 'dismissed' | 'kept' | null) =>
-    coordinator({ managed: [{ ...LINES[4]!.entry, flagged: [{ question_id: 'msg_q1', why: 'The run moved to Studio.', question: 'Which Node version on Laptop?', at: iso(MIN), decision, decided_at: decision ? iso(0) : null }] }] });
-  setCoordinatorsForTest(true, [flagged(null)]);
-  const sent = answerWrites((body) => flagged(body.decision as 'dismissed' | 'kept'));
-  function Live() {
-    const live = useCoordinators().live[0];
-    return live ? <CoordinatorUnder coordinator={live} lines={linesOf(LINES)} messageIds={new Set()} onOpen={() => {}} /> : null;
-  }
-  await render(<Live />);
-  expect(document.querySelector('[data-co-flag="msg_q1"]')?.textContent).toContain('“Which Node version on Laptop?”');
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-co-dismiss]')!.click());
-  expect(sent).toEqual([{ path: '/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/flags', body: expect.objectContaining({ thread_id: 'msg_page', question_id: 'msg_q1', decision: 'dismissed' }) }]);
-  expect(document.querySelector('[data-co-flag="msg_q1"] .ib-co-flagdone')?.textContent).toBe('Dismissed');
-  expect(document.querySelector('[data-co-dismiss]')).toBeNull();
-
-  setCoordinatorsForTest(true, [flagged(null)]);
-  await act(async () => {});
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-co-keep]')!.click());
-  expect(sent[1]!.body.decision).toBe('kept');
-  expect(document.querySelector('[data-co-flag="msg_q1"] .ib-co-flagdone')?.textContent).toBe('Kept');
 });
 
 test.skipIf(!hasDom)('the page: Edit opens the instructions in place with focus there; Save sends them and focus comes back to Edit; Cancel keeps the old words', async () => {
