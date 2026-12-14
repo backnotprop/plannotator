@@ -47,7 +47,7 @@ import {
 } from "@plannotator/shared/annotate-bundle";
 import { formatIgnoredReviewWords, parseReviewArgs, resolveReviewTarget, withReviewDirectory } from "@plannotator/shared/review-args";
 import { urlToMarkdown, isConvertedSource } from "@plannotator/shared/url-to-markdown";
-import { buildLocalWorkspaceReview, type WorkspaceDiffType } from "@plannotator/server/review-workspace";
+import { buildLocalWorkspaceReview, noWorkspaceReposMessage, type WorkspaceDiffType } from "@plannotator/server/review-workspace";
 import { statSync } from "fs";
 import path from "path";
 import { resolveValidatedTargetAgent } from "./agent-switch";
@@ -263,7 +263,7 @@ export async function handleReviewCommand(
         hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
       });
       if (workspace.repos.length === 0) {
-        client.app.log({ level: "error", message: "Not in a VCS repo and no nested Git/JJ/GitButler repositories were found." });
+        client.app.log({ level: "error", message: noWorkspaceReposMessage(cwd) });
         return;
       }
       rawPatch = workspace.rawPatch;

@@ -60,6 +60,7 @@ import {
 	WorkspaceReviewSession,
 	type WorkspaceDiffType,
 } from "./generated/review-workspace.ts";
+import { noWorkspaceReposMessage } from "./generated/review-workspace-node.ts";
 import {
 	getPlanBrowserHtml,
 	getReviewBrowserHtml,
@@ -872,7 +873,7 @@ async function createCodeReviewBrowserSession(
 				hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
 			});
 			if (workspace.repos.length === 0) {
-				throw new Error("Not in a VCS repo and no nested Git/JJ/GitButler repositories were found.");
+				throw new Error(noWorkspaceReposMessage(cwd));
 			}
 			rawPatch = workspace.rawPatch;
 			gitRef = workspace.gitRef;

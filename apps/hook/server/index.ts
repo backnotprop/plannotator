@@ -302,7 +302,7 @@ import {
 import path from "path";
 import { tmpdir } from "os";
 import { createInterface } from "node:readline/promises";
-import { buildLocalWorkspaceReview, type WorkspaceDiffType } from "@plannotator/server/review-workspace";
+import { buildLocalWorkspaceReview, noWorkspaceReposMessage, type WorkspaceDiffType } from "@plannotator/server/review-workspace";
 import {
   createAnnotateOutcomeEmitter,
   supportsAnnotateApprovalNotes,
@@ -1964,7 +1964,7 @@ if (args[0] === "sessions") {
         hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
       });
       if (workspace.repos.length === 0) {
-        console.error("Not in a VCS repo and no nested Git/JJ/GitButler repositories were found.");
+        console.error(noWorkspaceReposMessage(reviewCwd));
         process.exit(1);
       }
       rawPatch = workspace.rawPatch;
@@ -3081,7 +3081,7 @@ if (args[0] === "sessions") {
         hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
       });
       if (workspace.repos.length === 0) {
-        console.error("Not in a VCS repo and no nested Git/JJ/GitButler repositories were found.");
+        console.error(noWorkspaceReposMessage(cwd));
         process.exit(1);
       }
       rawPatch = workspace.rawPatch;

@@ -26,6 +26,7 @@ import {
   prefixPatchPaths,
   resolveWorkspaceFilePath,
   discoverWorkspaceRepoPaths,
+  noWorkspaceReposMessage,
   WorkspaceReviewSession,
   type WorkspaceRepoRuntimeState,
 } from "./review-workspace";
@@ -670,6 +671,51 @@ describe("review-workspace", () => {
 
       expect(repos).toHaveLength(1);
       expect(repos[0]).toBe(realRepo);
+    }, GIT_FIXTURE_TIMEOUT_MS);
+
+    it("skips hidden folders, so caches and settings cannot spend the walk", () => {
+      const root = makeTempDir("plannotator-workspace-hidden-");
+
+      // A repo kept in a hidden folder (a cache, a worktree store, editor state)
+      // is not a workspace repo: the walk never enters one.
+      const inCache = join(root, ".cache", "some-tool");
+      mkdirSync(inCache, { recursive: true });
+      initRepo(inCache);
+      const inWorktrees = join(root, ".claude", "worktrees", "fix");
+      mkdirSync(inWorktrees, { recursive: true });
+      initRepo(inWorktrees);
+
+      const realRepo = join(root, "projects", "app");
+      mkdirSync(realRepo, { recursive: true });
+      initRepo(realRepo);
+
+      expect(discoverWorkspaceRepoPaths(root)).toEqual([realRepo]);
+    }, GIT_FIXTURE_TIMEOUT_MS);
+
+    it("discovers inside a hidden folder the person named as the target", () => {
+      // Only folders BELOW the root are skipped, so an explicitly named hidden
+      // folder (a dotfiles repo, a scratch workspace) still reviews.
+      const root = join(makeTempDir("plannotator-workspace-hidden-root-"), ".dots");
+      const repo = join(root, "app");
+      mkdirSync(repo, { recursive: true });
+      initRepo(repo);
+
+      expect(discoverWorkspaceRepoPaths(root)).toEqual([repo]);
+    }, GIT_FIXTURE_TIMEOUT_MS);
+
+    it("says which folder it looked in and where to point it instead", () => {
+      const root = makeTempDir("plannotator-workspace-message-");
+
+      const message = noWorkspaceReposMessage(root);
+
+      // The bug this guards: a walk that found nothing named no folder at all,
+      // so a run from the home folder read as "you have no repositories".
+      expect(message).toContain(root);
+      expect(message).toContain("hidden folders are skipped");
+      expect(message).toContain("plannotator review <path>");
+      expect(noWorkspaceReposMessage(root, { command: "/plannotator-review <path>" })).toContain(
+        "/plannotator-review <path>",
+      );
     }, GIT_FIXTURE_TIMEOUT_MS);
 
     it("returns empty array when root has no git repos", () => {

@@ -8,7 +8,9 @@ OpenCode: event handler intercepts command
         ↓
 VCS provider captures local changes (Git, GitButler, JJ, or P4 where supported). When review runs from a
 non-VCS parent that contains nested Git/JJ/GitButler repos, child diffs are combined with
-folder-prefixed paths.
+folder-prefixed paths. The nested walk skips hidden folders (`.cache`, `.config`, `.claude`, …) and stops
+at each repo; a folder with nothing to review fails by name: the path it searched and
+`plannotator review <path>` (`noWorkspaceReposMessage`, shared by both runtimes).
         ↓
 Review server starts, opens browser with diff viewer
         ↓

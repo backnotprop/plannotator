@@ -27,6 +27,29 @@ const SKIP_DIRS = new Set([
 
 const VCS_MARKERS = [".jj", ".git"] as const;
 
+/**
+ * What a workspace walk is over, in the words the person can act on. A folder
+ * that is not a repo and holds none below it used to answer "no repositories
+ * were found" with no target named, which reads as "you have no repos" when the
+ * walk simply started somewhere else (the home folder spends its budget in
+ * `~/Library` and dot-folders before it reaches `~/Desktop`).
+ */
+export function noWorkspaceReposMessage(
+  root: string,
+  options: { command?: string } = {},
+): string {
+  return [
+    `No Git, JJ or GitButler repository in ${root} or the folders below it (hidden folders are skipped).`,
+    `Point it at a repository, or at a folder that holds them: ${options.command ?? "plannotator review <path>"}`,
+  ].join("\n");
+}
+
+/** `name`'s hidden folders: caches, settings and editor state live there, and
+ *  walking them spends the discovery budget before real projects. */
+function isHiddenDirectory(name: string): boolean {
+  return name.startsWith(".");
+}
+
 export interface WorkspacePathEntry {
   label: string;
 }
@@ -215,7 +238,7 @@ function collectWorkspaceRepos(
 
   for (const entry of entries) {
     if (state.visitedRealPaths.size >= state.limit) return;
-    if (SKIP_DIRS.has(entry.name)) continue;
+    if (SKIP_DIRS.has(entry.name) || isHiddenDirectory(entry.name)) continue;
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     collectWorkspaceRepos(root, resolve(current, entry.name), state, results);
   }
@@ -223,6 +246,10 @@ function collectWorkspaceRepos(
 
 /**
  * Discovers the first Git, GitButler, or JJ repository below each workspace path.
+ *
+ * A repository that sits in a hidden folder is not discovered (the workspace
+ * root itself is always read, so `review ~/.dots` still works), and neither are
+ * the folders in `SKIP_DIRS`.
  *
  * Directory symlinks and junctions are followed while their logical paths are
  * retained for labels and file routing. Each canonical directory is traversed

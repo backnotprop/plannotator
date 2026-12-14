@@ -29,6 +29,7 @@ export {
 export {
   aggregateWorkspacePatch,
   discoverWorkspaceRepoPaths,
+  noWorkspaceReposMessage,
   prefixWorkspacePatchPaths as prefixPatchPaths,
   resolveWorkspaceFilePath,
   type WorkspacePatchAggregate,
