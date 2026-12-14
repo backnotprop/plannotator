@@ -105,8 +105,11 @@ const annotatableFrame = (page: Page, messageId: string) => frameOf(page, `[data
 
 /** What the agent was handed from the page: every "Sent from the page" row's words, once settled. */
 async function agentLines(world: World): Promise<string[]> {
-  const thread = (await world.agent.readThread(world.sent.thread_id as string)) as { messages: { author: { kind: string }; body: string; page_actions?: { settled_at?: string } }[] };
-  return thread.messages.filter((m) => m.page_actions?.settled_at).flatMap((m) => m.body.split('\n').filter((line) => line.startsWith('- ')));
+  // A row's words carry its lines only once its burst settled (before: the header alone).
+  const thread = (await world.agent.readThread(world.sent.thread_id as string)) as { messages: { author: { kind: string }; body: string }[] };
+  return thread.messages
+    .filter((m) => m.author.kind === 'person' && m.body.startsWith('[The person clicked in your page'))
+    .flatMap((m) => m.body.split('\n').filter((line) => line.startsWith('- ')));
 }
 
 /** The pen on, then off: the block's annotatable frame (HtmlViewer) stays, in Interact. */

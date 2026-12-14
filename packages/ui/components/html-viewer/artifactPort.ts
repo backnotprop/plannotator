@@ -21,7 +21,7 @@ export function answerArtifactAction(port: MessagePort, id: string, result: Prom
     }
   };
   Promise.resolve(result).then(
-    (answer) => post(answer ?? { ok: true }),
+    (answer) => post((answer as ArtifactActionResult | undefined) ?? { ok: true }),
     () => post({ ok: false, reason: 'failed' }),
   );
 }
