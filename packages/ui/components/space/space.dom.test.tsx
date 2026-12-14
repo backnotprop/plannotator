@@ -11,6 +11,7 @@ import { afterEach, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { expectFocusOn } from '../../../../tests/helpers/focus';
+import type { SpaceThreadPart } from './SpaceThread';
 import type { SpacePerson, SpaceStateView } from './types';
 
 const hasDom = typeof document !== 'undefined';
@@ -261,7 +262,7 @@ test.skipIf(!hasDom)('a kind mark fades when done, turns amber when it waits on 
   expect(space.kindTone({ stage: 'writing', needsYou: false, agents: 0 })).toBe('icon');
 });
 
-const group = (key: string, parts: import('./SpaceThread').SpaceThreadPart[]) => ({
+const group = (key: string, parts: SpaceThreadPart[]) => ({
   key,
   avatar: <span />,
   name: 'Claude Code',
@@ -387,7 +388,7 @@ test.skipIf(!hasDom)('an empty thread says so, decisions are a list, and questio
   card.focus();
   act(() => root!.render(thread({ groups: [asked('answered')] })));
   expect(host.querySelector('.pn-space-th-answered')?.textContent).toBe('You answered: Cookie');
-  expect(document.activeElement).toBe(host.querySelector('.pn-space-th-question'));
+  expectFocusOn(host.querySelector('.pn-space-th-question'), 'the answered question');
 });
 
 test.skipIf(!hasDom)('attachments, files and links call the host; a link that is not http(s) is no link', () => {
