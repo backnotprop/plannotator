@@ -614,12 +614,13 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                 <SideOffCard icon={sideButton.icon ?? <MessagesSquareIcon />} off={sideButton.off} action={sideButton.offAction} />
               ) : sideButton ? (
                 // The host's own drawing (`sideButton`): icon-only, as its neighbours are, named by its tooltip.
-                // Off: the same button, dimmed and inert, named by why.
+                // Off: the same button, inert, named by why, its mark gray and dimmed as an ended agent's mark is
+                // (the Inbox's Agents view): a brand color at low opacity reads as a pale tint on a light theme.
                 <ToolbarButton
                   onClick={sideButton.off ? () => {} : pressSide}
                   icon={sideButton.icon ?? <MessagesSquareIcon />}
                   label={sideButton.off ?? sideButton.label}
-                  className={sideButton.off ? "text-foreground opacity-40 cursor-default" : "text-foreground hover:bg-muted"}
+                  className={sideButton.off ? "text-foreground grayscale opacity-[0.55] cursor-default" : "text-foreground hover:bg-muted"}
                   dataAttributes={{ 'data-annotation-side': '', ...(sideButton.off ? { 'aria-disabled': 'true' } : {}) }}
                 />
               ) : (

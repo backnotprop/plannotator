@@ -92,7 +92,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
-import { inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
+import { inboxHandoffOwner, inboxHostName, inboxId, isInboxAssistantRelay, isInboxNote, inboxLaunchInRex, inboxLaunchInOrca, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxSavedResume, type InboxComposeLaunch, type InboxLaunchInner, type InboxLaunchAgent, type InboxLaunchFrom, type InboxLaunchRecord, type InboxLaunchTrust, type InboxLaunchUntrusted, type InboxListRow, type InboxMessage, type InboxProject, type InboxRun } from "@plannotator/core/inbox-types";
 import { inboxLaunchedSession, inboxRunOf, INBOX_REX_MAY_RUN, INBOX_REX_NOT_HERE_AGAIN, INBOX_REX_REFUSED_AGAIN, INBOX_REX_SERVER_AWAY_AGAIN, INBOX_REX_SHARED_AGAIN, INBOX_REX_STILL_RUNS, INBOX_RUN_IN_REX_COULDNT, INBOX_RUN_IN_REX_ELSEWHERE, INBOX_RUN_IN_REX_NO_ANSWER, INBOX_RUN_IN_REX_NO_TAB, INBOX_RUN_IN_REX_OPEN, INBOX_RUN_IN_REX_STOP, INBOX_RUN_IN_T3_AGAIN, INBOX_RUN_IN_T3_OPEN, INBOX_RUN_IN_T3_STOP, INBOX_RUN_START_GRACE_MS, type InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import { INBOX_T3_DRIVERS } from "@plannotator/core/inbox-launch-choice";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -725,18 +725,62 @@ export function createInboxLaunch(options: {
   function sessionHeld(session: string, launchId: string): boolean {
     return roots().some((m) => m.launch!.id !== launchId && (m.launch!.session_ref === session || m.launch!.session === session));
   }
+  /**
+   * What a coordinator's chat says of the agent this switch's start put in (`t3WriterOf`): the note is in the middle of a
+   * thread others wrote in, so never a session that wrote there before it, nor words that answer another switch's note.
+   * Its first turn says to answer its own note: while another start of the same agent is in the chat, only that tells.
+   */
+  const switchedWords = (note: InboxMessage, all: readonly InboxMessage[]): InboxMessage[] => {
+    const at = all.findIndex((m) => m.id === note.id);
+    const before = new Set(all.slice(0, at).flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])));
+    const rivals = all.filter((m) => m.id !== note.id && m.launch?.agent === note.launch!.agent && isAppOwned(m.launch));
+    // The first of its kind to answer the note, and new to the Inbox, is it, whoever answers later (Claude Code in T3 Code
+    // writes as its T3 thread). A worker with a thread of its own may answer the note too: never it.
+    const ofKind = (host: string | null | undefined) => host === note.launch!.agent || (note.launch!.agent === "claude-code" && host === t3.agent);
+    const answered = all.find((m) => m.author.kind === "agent" && m.reply_to === note.id && ofKind(m.author.host) && !!m.author.session && !before.has(m.author.session) && !sessionElsewhere(m.author.session, note.launch!.id))?.author;
+    const it = answered?.kind === "agent" ? answered.session : null;
+    return all.filter((m) => m.author.kind !== "agent" || !m.author.session || (it ? m.author.session === it : rivals.length === 0 && !before.has(m.author.session)));
+  };
   /** The agent a T3 start of this root's launch put in its thread, once it wrote there (`t3LaunchWriterOf`); null otherwise. */
   const t3WriterOf = (root: InboxMessage): { host: string; session: string } | null => {
     const launch = root.launch!;
     // In Orca the chat's Claude writes as its own Claude Code session, as Codex does in T3 Code.
     if (!inboxLaunchInT3(launch) && !inboxLaunchInOrca(launch)) return null;
     const firsts = store.firstThreadsBySession();
-    const messages = store.threadMessageIds(root.thread_id).flatMap((id) => store.message(id) ?? []);
+    const all = store.threadMessageIds(root.thread_id).flatMap((id) => store.message(id) ?? []);
+    const messages = root.coordinator_note?.kind === "switch" ? switchedWords(root, all) : all;
     const own = launch.session_ref && root.to && !root.to.session.startsWith("launch:") ? root.to.session : null;
     return t3LaunchWriterOf(messages, { threadId: root.thread_id, agent: launch.agent, since: Date.parse(launch.started_at), own }, (session) => firsts.get(session)?.id ?? null, (session) => sessionElsewhere(session, launch.id));
   };
-  /** The launch a thread's run line, row and reply follow: a routine's newest run, else its latest launched message, else the thread's root. */
-  const threadLaunch = (threadId: string): InboxMessage | undefined => store.scheduledRunOf(threadId) ?? launchesOf(threadId).at(-1) ?? store.message(threadId) ?? undefined;
+  /**
+   * The launch a thread's run line, row and reply follow: a routine's newest run, else its latest launched message, else the thread's root.
+   * A coordinator's chat given to another agent (store `switchCoordinatorAgent`): never the launch of an agent that has
+   * not taken it yet, and once one did, that agent's own or a later one; its note itself when nothing launched that agent.
+   */
+  const threadLaunch = (threadId: string): InboxMessage | undefined => {
+    const run = store.scheduledRunOf(threadId);
+    if (run) return run;
+    const launches = launchesOf(threadId).filter((m) => m.coordinator_note?.kind !== "switch" || (m.handoff && !m.handoff.undone_at));
+    const switched = store.coordinatorSwitchOf(threadId);
+    if (!switched) return launches.at(-1) ?? store.message(threadId) ?? undefined;
+    const after = store.messageCursor(switched.id) ?? 0;
+    const since = launches.filter((m) => (store.messageCursor(m.id) ?? 0) >= after).at(-1);
+    if (since) return since;
+    // Given back to an agent this thread launched before: that launch is its own again.
+    const now = new Set([switched.to?.session, inboxHandoffOwner(switched)?.session]);
+    return launches.filter((m) => !m.launch!.deleted_at && now.has(m.launch!.session ?? m.to?.session)).at(-1) ?? switched;
+  };
+  /** Each thread's launch (`threadLaunch`), in one pass over the launches for a whole list read. */
+  const latestLaunches = (): Map<string, InboxMessage> => {
+    const latest = new Map(roots().map((m) => [m.thread_id, m]));
+    for (const threadId of latest.keys()) {
+      if (!store.hasCoordinatorSwitch(threadId)) continue;
+      const own = threadLaunch(threadId);
+      if (own?.launch) latest.set(threadId, own);
+      else latest.delete(threadId);
+    }
+    return latest;
+  };
   /** The thread's root, when it was launched (not deleted) by a host of this Inbox. */
   const rootLaunchOf = (threadId: string): InboxMessage | undefined => {
     const root = store.message(threadId);
@@ -958,9 +1002,10 @@ export function createInboxLaunch(options: {
   /**
    * What waits for `session` from the person, oldest first: never the note that its questions moved (resolve_message's
    * `moved_to`), nor Ship's stop or closed line (`ship_note` `stop`). Those go to a session that comes on its own; they
-   * never start or respawn one. Ship's watch notes do: the agent's job is not done until the PR is merged.
+   * never start or respawn one. Ship's watch notes do: the agent's job is not done until the PR is merged. Nor the
+   * notice to an agent a coordinator's chat was taken from.
    */
-  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && m.ship_note?.kind !== "stop");
+  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && m.ship_note?.kind !== "stop" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session));
 
   /**
    * A turn waits for the session: the root or a reply is not taken yet, or it
@@ -1160,7 +1205,7 @@ export function createInboxLaunch(options: {
       ...(launch.t3 ? { t3: { ...(inboxLaunchInT3(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.t3.unavailable ? { unavailable: true as const } : {}), ...(launch.t3.refused ? { refused: true as const } : {}), ...(launch.t3.why ? { why: launch.t3.why } : {}), ...(launch.t3.declined ? { declined: launch.t3.declined } : {}), ...(launch.t3.declined_effort ? { declined_effort: launch.t3.declined_effort } : {}) } } : {}),
       ...(launch.orca ? { orca: { ...(inboxLaunchInOrca(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.orca.unavailable ? { unavailable: true as const } : {}), ...(launch.orca.refused ? { refused: true as const } : {}), ...(launch.orca.missing ? { missing: true as const } : {}) } } : {}),
       ...(launch.rex ? { rex: { line: launch.rex.line ?? null, ...(launch.rex.unavailable ? { unavailable: true as const, ...(launch.rex.why === "server" || launch.rex.why === "shared" ? { why: launch.rex.why } : {}) } : {}), ...(launch.rex.refused ? { refused: true as const } : {}), ...(rexWaiting ? { waiting: rexWaiting } : {}), ...(inRex && memo.rexCheck?.held ? { held: memo.rexCheck.held } : {}), ...(inRex && ownPaneOf(launch) ? { stops: true as const } : {}) } } : {}),
-      permissionSince: openPermissionSince(store, root.thread_id),
+      permissionSince: openPermissionSince(store, root),
       ...(launch.made_folder || launch.clone ? { shownFolder: options.displayFolder(launch.folder) } : {}),
       ...(launch.clone?.state === "cloning"
         ? {
@@ -3327,6 +3372,12 @@ ${result.text}`);
       return folder.real;
     },
 
+    /** The session the agent a T3 Code or Orca start put in writes as, once it wrote in the thread (`t3LaunchWriterOf`); null for any other start. */
+    appWriterOf(messageId: string): string | null {
+      const message = store.message(messageId);
+      return message?.launch && !message.launch.deleted_at ? (t3WriterOf(message)?.session ?? null) : null;
+    },
+
     /** A scheduled run's line, from its divider's own launch (null: no line, or no host for its agent). */
     runOfMessage(messageId: string): InboxRun | null {
       const message = store.message(messageId);
@@ -3370,6 +3421,17 @@ ${result.text}`);
       if (!root.launch!.session_ref && !root.launch!.clone && starting.has(root.launch!.id)) throw new InboxError("still_starting", "It is still starting; try again in a moment.");
       return stopLaunch(root, host, "coordinator");
     },
+    /** The thread's launch as its run line follows it (`threadLaunch`), deleted or not; null when its agent was not launched here. */
+    launchOfThread(threadId: string): InboxLaunchRecord | null {
+      return threadLaunch(threadId)?.launch ?? null;
+    },
+    /** Try again for the launch the thread's run line follows (a coordinator's chat after a switch: its agent now), not its root's. */
+    async retryLatest(threadId: string): Promise<InboxRun | null> {
+      const message = threadLaunch(threadId);
+      const host = message?.launch && !message.launch.deleted_at ? hostOf(message.launch) : null;
+      if (!message || !host) throw new InboxError("launch_not_found", "The Inbox did not start this thread's agent, so it cannot start it again.");
+      return retryLaunch(message, host);
+    },
     async retryThread(threadId: string): Promise<InboxRun | null> {
       const root = rootLaunchOf(threadId);
       const host = root ? hostOf(root.launch!) : null;
@@ -3402,7 +3464,7 @@ ${result.text}`);
     /** The list's row decorator (a launched row gets its run word, the switch off too: it governs new starts only). */
     rowDecorator(): <T extends InboxListRow>(row: T) => T {
       // One pass over the launches per list read, not one per row.
-      const latest = new Map(roots().map((m) => [m.thread_id, m]));
+      const latest = latestLaunches();
       const pending = pendingOnePass();
       return (row) => inOnePass(() => decorate(row, latest.get(row.thread_id) ?? null), pending);
     },
@@ -3419,7 +3481,7 @@ ${result.text}`);
      * a hidden thread back). One pass over the launches per list read.
      */
     attentionSince(): (threadId: string) => string | null {
-      const latest = new Map(roots().map((m) => [m.thread_id, m]));
+      const latest = latestLaunches();
       return (threadId) => {
         const root = latest.get(threadId);
         const run = root ? runOfRoot(root) : null;

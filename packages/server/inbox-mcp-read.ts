@@ -326,6 +326,8 @@ export function clip(text: string, max: number): string {
 export function agentAuthor(author: InboxMessageWire["author"], caller: string | null = null, note?: InboxMessageWire["coordinator_note"]): AgentAuthor {
   // The person's assistant's words passed on (inbox-assistant-relay.ts): stored in the person's place, never read as theirs.
   if (author.kind === "person" && note?.kind === "assistant") return { kind: "agent", name: assistantRelayAuthor(note.name) };
+  // The note that gave a coordinator to another agent (inbox-coordinator-switch.ts): the Inbox's words, not the person's.
+  if (author.kind === "person" && note?.kind === "switch") return { kind: "agent", name: "Plannotator Inbox" };
   if (author.kind === "person") return { kind: "person" };
   const you = !!caller && author.session === caller;
   return { kind: "agent", name: inboxAgentName(author), ...(you ? { you: true as const } : {}) };
@@ -549,13 +551,13 @@ export function inboxFullReadLines<M extends { viewing?: unknown; sent_from?: un
 
 /**
  * A full read's record (`format: "full"`, here and from a linked computer): the person's assistant's passed-on words
- * (inbox-assistant-relay.ts), stored in the person's place, carry the author the windowed read gives them (`agentAuthor`),
+ * (inbox-assistant-relay.ts) and a coordinator's switch note, stored in the person's place, carry the author the windowed read gives them (`agentAuthor`),
  * so they never count or read as the person's. Every other record is unchanged.
  */
 export function inboxFullReadAuthor<M extends { author?: unknown; coordinator_note?: unknown }>(message: M): M {
   const author = message.author as { kind?: unknown } | undefined;
   const note = message.coordinator_note as InboxMessageWire["coordinator_note"] | undefined;
-  if (author?.kind !== "person" || note?.kind !== "assistant") return message;
+  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch")) return message;
   return { ...message, author: agentAuthor(author as InboxMessageWire["author"], null, note) };
 }
 
