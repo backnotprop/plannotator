@@ -3,7 +3,8 @@
  * words wrong or shown as visible text; a mark on an agent that has none (not started in Rex, a stale record): its
  * icon must be exactly today's; a mark that stays once its record is gone; motion under reduced motion (a change must
  * simply swap the mark); a mark that pops at page load; the sidebar's mark missing; a pile whose waiting marks do not
- * gather on its outer corner side by side, gather the done ones too, or cover its "+N" chip.
+ * gather on its outer corner side by side, gather the done ones too, or cover its "+N" chip; a mark's tooltip that
+ * does not open, opens beside its row tiles' own, or takes a press that was its row's.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. No server: the agents list is set.
  */
@@ -40,6 +41,7 @@ const { RowAgentTiles } = (hasDom ? await import('../components/RowAgents') : {}
 const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
 const { TooltipProvider } = (hasDom ? await import('@plannotator/ui/components/Tooltip') : {}) as typeof import('@plannotator/ui/components/Tooltip');
 const { openTooltips } = await import('../testing/tooltip');
+const { CoordinatorMark } = (hasDom ? await import('../coordinator/CoordinatorMark') : {}) as typeof import('../coordinator/CoordinatorMark');
 
 let root: Root | null = null;
 let realFetch: typeof fetch;
@@ -211,6 +213,14 @@ test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and 
       document.body.innerHTML = '';
     }
   }
+});
+
+test.skipIf(!hasDom)("a coordinator's held thread that needs you: its words say it once, and its mark opens no tooltip of its own", async () => {
+  const el = draw(<CoordinatorMark mark="question" seed="thr_a" />);
+  const mark = el.querySelector<HTMLElement>('.ib-rxm')!;
+  expect([mark.getAttribute('aria-hidden'), el.querySelectorAll('[aria-label]').length, el.querySelector('.ib-sr')?.textContent]).toEqual(['true', 0, 'Needs you']);
+  await pointAt(mark);
+  expect(openTooltips()).toEqual([]);
 });
 
 test.skipIf(!hasDom)("in a list row, pointing at a tile's mark opens the mark's tooltip alone; moving onto it from the tiles closes theirs", async () => {
