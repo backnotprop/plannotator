@@ -151,7 +151,7 @@ export const TIERS: TierInfo[] = [
     short: 'Paired in Settings → Cloud agents and reached through the relay',
     has: ['tool'],
     baseline: 'Inbox through the relay, paired in Settings',
-    note: 'Only a webhook wakes one. Without it the agent checks for your messages itself',
+    note: 'Your reply wakes one through its webhook or API trigger. Without one it checks for your messages itself',
   },
 ];
 
@@ -1540,14 +1540,68 @@ export const AGENTS: Agent[] = [
     limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Devin Desktop.', src: 'apps/hook/server/cli.ts' }],
     examples: ['Ask Devin Desktop to send you a question when it needs a decision. Answer it in the Inbox.'],
   },
+  // Grok Build, xAI's coding agent (CLI). Its MCP setup: https://docs.grok.com/build/features/mcp-servers
+  // (`grok mcp add <name> -- <command>`, [mcp_servers.<name>] in ~/.grok/config.toml, /mcps refreshes with r).
+  // Not in AG: another CLI named `grok` takes another `mcp add` syntax, so the Inbox doesn't run it for you.
+  {
+    slug: 'grok-build',
+    name: 'Grok Build',
+    tier: 'mcp',
+    lede: 'Grok Build reaches the Inbox through MCP. It sends you messages and questions and reads your answers when it checks.',
+    diff: 'Inbox only · you add it with one command',
+    inbox: {
+      tool: {
+        level: 'part',
+        label: 'MCP by hand',
+        detail: 'Add the Inbox with `grok mcp add`. The Inbox doesn’t connect Grok Build for you.',
+        src: 'HAR (grok); AG has no entry for it; docs.grok.com/build/features/mcp-servers',
+      },
+      reply: notWoken('WAKE (grok not in it)'),
+      start: noStart,
+      permissions: noPermissions,
+    },
+    plannotator: {
+      plan: noPlan('AG and apps/ have no Grok Build plan hook'),
+      review: { level: 'no', label: 'No', detail: 'There is no review command for Grok Build. You can run `plannotator review` in a terminal.', src: 'apps/ has no Grok Build integration' },
+      annotate: { level: 'no', label: 'No', detail: 'There is no annotate command for Grok Build. You can run `plannotator annotate` in a terminal.', src: 'apps/ has no Grok Build integration' },
+      ask: noAsk,
+    },
+    setup: [
+      { do: 'Install Plannotator.', code: INSTALL },
+      openInbox('The Inbox opens in your browser.'),
+      {
+        do: 'Add the Inbox to Grok Build. In a Grok Build session that is already open, run `/mcps` and press `r` to load it.',
+        code: 'grok mcp add plannotator-inbox -- plannotator inbox mcp',
+        prompt: 'after',
+      },
+    ],
+    other: [
+      {
+        title: 'By hand',
+        steps: [{ do: 'Add this to Grok Build’s config.', file: '~/.grok/config.toml', code: '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]' }],
+      },
+      onWindows,
+    ],
+    check: readCheck('Grok Build'),
+    trouble: [
+      {
+        symptom: 'Grok Build doesn’t list `plannotator-inbox`',
+        fix: 'Run `grok mcp doctor plannotator-inbox`. It says why the server didn’t start.',
+        src: 'docs.grok.com/build/features/mcp-servers (troubleshooting: grok mcp doctor)',
+      },
+      neverWoken('Grok Build'),
+    ],
+    limits: [{ text: 'You can run `plannotator review` or `plannotator annotate` in a terminal next to Grok Build.', src: 'apps/hook/server/cli.ts' }],
+    examples: ['Ask Grok Build to send you a question when it needs a decision. Answer it in the Inbox.'],
+  },
   {
     slug: 'other-mcp-agents',
     name: 'Any MCP agent',
     tier: 'mcp',
-    lede: 'VS Code and Devin Desktop and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
+    lede: 'VS Code and Zed and Goose and JetBrains and the Claude app reach the Inbox through MCP. So does any agent that speaks MCP.',
     diff: 'Inbox only · you add it in most apps',
     inbox: {
-      tool: mcpTool('Add `plannotator inbox mcp` as a stdio MCP server named `plannotator-inbox`. The Inbox’s first screen and Settings give the exact step for each app.', 'IB:323-336; AG (windsurf, claude-app)'),
+      tool: mcpTool('Add `plannotator inbox mcp` as a stdio MCP server named `plannotator-inbox`. The Inbox’s first screen and Settings give the exact step for each app.', 'IB:323-336; AG (claude-app)'),
       reply: notWoken('IB:353'),
       start: noStart,
       permissions: noPermissions,
@@ -1560,12 +1614,11 @@ export const AGENTS: Agent[] = [
     },
     setup: [
       { do: 'Install Plannotator.', code: INSTALL },
-      openInbox('Devin Desktop and the Claude app are connected if it finds them. Editors are never changed for you.'),
+      openInbox('The Claude app is connected if it finds it. Editors are never changed for you.'),
       { do: 'Add the Inbox to your agent as a stdio MCP server named `plannotator-inbox`. Settings → Agents has the exact step for your app.', code: 'plannotator inbox mcp', prompt: 'after' },
     ],
     other: [
       { title: 'VS Code', steps: [{ do: 'Use Install in VS Code in Settings → Agents, or run this.', code: 'code --add-mcp \'{"name":"plannotator-inbox","type":"stdio","command":"plannotator","args":["inbox","mcp"]}\'' }] },
-      { title: 'Devin Desktop', steps: [{ do: 'Adds it in every project.', code: 'devin mcp add -s user plannotator-inbox -- plannotator inbox mcp' }] },
       { title: 'Zed', steps: [{ do: 'Merge it into Zed’s settings.', file: '~/.config/zed/settings.json', code: '{ "context_servers": { "plannotator-inbox": { "command": "plannotator", "args": ["inbox", "mcp"], "env": {} } } }' }] },
       { title: 'The Claude app', steps: [{ do: 'Merge it into `mcpServers` in Claude → Settings → Developer → Edit Config. Then quit and reopen Claude.', code: MCP_JSON }] },
       { title: 'JetBrains', steps: [{ do: 'Paste it in Settings → Tools → AI Assistant → Model Context Protocol (MCP) → Add.', code: MCP_JSON }] },
