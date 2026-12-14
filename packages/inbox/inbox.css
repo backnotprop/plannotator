@@ -6988,6 +6988,19 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* A new step: its words rise 6 px into place once. */
 .ib-st-words[data-moved] { animation: ib-st-rise 240ms var(--ib-st-calm) both; }
 @keyframes ib-st-rise { from { opacity: 0; transform: translateY(6px); } }
+/* The session working on this very step (`data-steps-live`): a soft band sweeps across the step's name, 2.2 s, then
+   rests 1.2 s with the name plain. The band is the name's own paint (background-clip: text), only its position moves;
+   its dimmest point stays readable (at least 4.5:1). None with reduced motion; a hidden tab paints nothing. */
+@media (prefers-reduced-motion: no-preference) {
+  .ib-st-name[data-steps-live] {
+    background: linear-gradient(90deg, var(--foreground) 40%, color-mix(in oklch, var(--foreground) 45%, var(--muted-foreground)) 50%, var(--foreground) 60%) 100% 0 / 250% 100% no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: ib-st-shimmer 3.4s ease-in-out infinite;
+  }
+}
+@keyframes ib-st-shimmer { 0% { background-position: 100% 0; } 65%, 100% { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
   .ib-st-words[data-moved] { animation: none; }
   .ib-st-mark .r, .ib-st-mark .d { transition: none; }

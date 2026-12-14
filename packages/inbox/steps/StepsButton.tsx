@@ -138,7 +138,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
                 <span className="ib-st-dot ib-st-at">·</span>
               </>
             )}
-            <span className="ib-st-name" dir="auto">
+            <span className="ib-st-name" dir="auto" data-steps-live={line.live ? '' : undefined}>
               {line.words}
             </span>
             {line.tail && (

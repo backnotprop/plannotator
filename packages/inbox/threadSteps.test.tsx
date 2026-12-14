@@ -444,6 +444,24 @@ test.skipIf(!hasDom)('a new step: the words move once and the live region says t
   expect(button()!.querySelector('[data-moved]')).not.toBeNull();
 });
 
+test.skipIf(!hasDom)('the name shimmers only while the session works on that step: never waiting, next, idle, ended or done; never in what is said', () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  act(() => void (root = createRoot(host!)));
+  const live = (list: InboxStepsWire) => {
+    act(() => root!.render(<StepsButton lists={[list]} phone={false} onWaiting={() => null} />));
+    return [...button()!.querySelectorAll('[data-steps-live]')].map((n) => n.textContent);
+  };
+  expect(live(withStatuses(['done', 'doing', 'todo']))).toEqual(['Retry worker on pg-boss']);
+  expect(said()).toBe('');
+  expect(live(list('working'))).toEqual([]);
+  expect(live(withStatuses(['done', 'todo', 'todo']))).toEqual([]);
+  expect(live(withStatuses(['done', 'doing', 'todo'], 'idle'))).toEqual([]);
+  expect(live(withStatuses(['done', 'doing', 'todo'], 'ended'))).toEqual([]);
+  expect(live(withStatuses(['done', 'done', 'done']))).toEqual([]);
+});
+
 test.skipIf(!hasDom)('the time on the step follows the clock once a minute with no new read; never while the tab is hidden; none without a time; gone on unmount', () => {
   const T0 = new Date(2026, 10, 3, 15, 0).getTime();
   const fresh = withStatuses(['done', 'doing', 'todo']);
@@ -830,6 +848,17 @@ test.skipIf(!hasDom)('the stylesheet: the line is text at rest; "Step 3 of 6" an
     // (happy-dom computes no line clamp: the wrap is what it can read.)
     expect(text('sheet').whiteSpace).toBe('normal');
     expect(text('desk').whiteSpace).toBe('nowrap');
+    // The name's shimmer exists only where motion is welcome: reduced motion gets the plain name.
+    const shimmer: string[] = [];
+    const walk = (rules: CSSRuleList, media: string | null) => {
+      for (const rule of [...rules]) {
+        if ('media' in rule && 'cssRules' in rule) walk((rule as CSSMediaRule).cssRules, (rule as CSSMediaRule).media.mediaText);
+        else if ((rule as CSSStyleRule).selectorText?.includes('data-steps-live')) shimmer.push(media ?? 'none');
+      }
+    };
+    walk(style.sheet!.cssRules, null);
+    expect(shimmer.length).toBeGreaterThan(0);
+    for (const media of shimmer) expect(media).toContain('prefers-reduced-motion: no-preference');
   } finally {
     box.remove();
     style.remove();

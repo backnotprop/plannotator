@@ -29,6 +29,8 @@ export interface EdgeLine {
   spokenTail: string;
   /** Its words change with the clock alone (the time on the step, "quiet 2 hours"): the line is drawn again each minute. */
   ticks?: boolean;
+  /** The session is working on this very step (the filled dot): the step's name shimmers. Never while it waits, idles, ended or is done. */
+  live?: boolean;
 }
 
 
@@ -69,5 +71,6 @@ export function stepsEdgeLine(
     return { ...base, mark: 'idle', tail: quiet ? `quiet ${quiet.long}` : 'quiet', spokenTail: quiet ? `Quiet ${quiet.spoken}.` : 'Quiet.', ticks: true };
   }
   const on = current.status === 'doing' ? inboxAge(current.at, now.getTime()) : null;
-  return { ...base, mark: 'working', tail: on?.long ?? null, spokenTail: on ? `${on.spoken} on this step.` : '', ticks: current.status === 'doing' };
+  const doing = current.status === 'doing';
+  return { ...base, mark: 'working', tail: on?.long ?? null, spokenTail: on ? `${on.spoken} on this step.` : '', ticks: doing, live: doing };
 }
