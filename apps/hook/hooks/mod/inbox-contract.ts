@@ -2270,7 +2270,7 @@ export function inboxTogether(waiting: readonly InboxReplyCommand[], first: Inbo
   }
   if (!urgent) return group
   // The press may be on one past a note that goes in alone: the ones before the note still share their turn.
-  const pressed = waiting.map((command) => command.now === true && command.thread_id === first.thread_id).lastIndexOf(true)
+  const pressed = waiting.map((command) => command.now === true).lastIndexOf(true)
   return group.filter((command) => command === first || waiting.indexOf(command) <= pressed)
 }
 
